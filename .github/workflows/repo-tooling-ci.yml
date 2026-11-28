@@ -90,6 +90,10 @@ jobs:
   format-and-lint:
     name: Format and lint
     needs: changes
+    # Runs unless the run was cancelled. A failed or skipped decision must not
+    # skip this job: a skipped job reports as passing. Only the two format and
+    # lint steps are gated below.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # Observed 0.28-5.37min over the last 20 successful runs (p95 0.38min) --
     # one outlier at 5.37min, so timeout is set well above that, not the p95.
@@ -298,6 +302,11 @@ jobs:
       # Without a `permissions` key a job's token gets the repository default,
       # which is write to contents, packages and actions. Fails a workflow
       # where any job would run under that default.
+      # The format-and-lint job must run when its decision job fails. Fails a
+      # workflow whose job guard or step gates drift from that.
+      - name: Repo tooling gate test
+        run: python3 -m unittest discover -s scripts -p 'test_repo_tooling_ci_gate.py'
+
       - name: Workflow permissions test
         run: python3 -m unittest discover -s scripts -p 'test_workflow_permissions.py'
 
