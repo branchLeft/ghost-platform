@@ -86,5 +86,49 @@ class StoreRulesTests(unittest.TestCase):
         self.assertTrue(any("SQL SECURITY DEFINER" in v for v in report.violations))
 
 
+    def test_commented_out_row_policy_is_red(self) -> None:
+        # The policy is still in the text, but a SQL comment disables it: the store must not pass.
+        events_policy = (
+            "CREATE ROW POLICY IF NOT EXISTS site_isolation_events ON analytics.analytics_events "
+            "USING site_uuid = getSetting('analytics_site') TO analytics_query;"
+        )
+        sql = _sql().replace(events_policy, "-- " + events_policy)
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(
+            any("analytics.analytics_events" in v and "row policy" in v for v in report.violations)
+        )
+
+    def test_allow_all_row_policy_is_red(self) -> None:
+        sql = _sql() + (
+            "\nCREATE ROW POLICY IF NOT EXISTS allow_all ON analytics.analytics_events "
+            "USING 1 TO analytics_query;"
+        )
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("USING is not the site filter" in v for v in report.violations))
+
+    def test_lowercase_row_policy_is_red(self) -> None:
+        sql = _sql() + (
+            "\ncreate row policy if not exists allow_all on analytics.analytics_events "
+            "using 1 to analytics_query;"
+        )
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("USING is not the site filter" in v for v in report.violations))
+
+    def test_wildcard_grant_is_red(self) -> None:
+        sql = _sql() + "\nGRANT SELECT ON *.* TO analytics_query;"
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("*.*" in v for v in report.violations))
+
+    def test_comma_list_grant_beyond_the_store_is_red(self) -> None:
+        sql = _sql() + "\nGRANT SELECT ON analytics.analytics_events, analytics.other TO analytics_query;"
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("analytics.other" in v for v in report.violations))
+
+    def test_lowercase_grant_is_red(self) -> None:
+        sql = _sql() + "\ngrant insert on analytics.analytics_events to analytics_query;"
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("analytics_query holds INSERT" in v for v in report.violations))
+
+
 if __name__ == "__main__":
     unittest.main()
