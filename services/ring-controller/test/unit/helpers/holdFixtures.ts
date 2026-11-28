@@ -82,12 +82,15 @@ export interface FakeIssue {
   title: string;
   body: string;
   labels: string[];
+  state: 'open' | 'closed';
   pull_request?: unknown;
 }
 
 export interface FakeTracker {
   fetch: typeof fetch;
   issues: FakeIssue[];
+  /** Labels that exist. Creating an issue with any other is refused: no label is made on the way. */
+  labels: Set<string>;
   /** Every request as `METHOD path`. */
   requests: string[];
   /** Every Authorization header value seen. */
@@ -108,6 +111,7 @@ function json(status: number, body: unknown): Response {
 export function fakeTracker(appId: string, repo: string): FakeTracker {
   const tracker: FakeTracker = {
     issues: [],
+    labels: new Set<string>(),
     requests: [],
     authorizations: [],
     tokenRequests: [],
@@ -137,15 +141,39 @@ export function fakeTracker(appId: string, repo: string): FakeTracker {
       if (bearer !== 'installation-token') return json(401, { message: 'Bad credentials' });
       if (url.pathname === `/repos/${repo}/issues` && method === 'GET') {
         const label = url.searchParams.get('labels') ?? '';
+        const state = url.searchParams.get('state') ?? 'open';
         const perPage = Number(url.searchParams.get('per_page'));
         const page = Number(url.searchParams.get('page'));
-        const matching = tracker.issues.filter((i) => i.labels.includes(label));
+        const matching = tracker.issues.filter(
+          (i) => i.labels.includes(label) && (state === 'all' || i.state === state)
+        );
         return json(200, matching.slice((page - 1) * perPage, page * perPage));
       }
+      if (url.pathname.startsWith(`/repos/${repo}/labels/`) && method === 'GET') {
+        const name = decodeURIComponent(url.pathname.slice(`/repos/${repo}/labels/`.length));
+        return tracker.labels.has(name) ? json(200, { name }) : json(404, { message: 'Not Found' });
+      }
+      if (url.pathname === `/repos/${repo}/labels` && method === 'POST') {
+        const { name } = JSON.parse(String(init?.body)) as { name: string };
+        if (tracker.labels.has(name)) return json(422, { message: 'already_exists' });
+        tracker.labels.add(name);
+        return json(201, { name });
+      }
       if (url.pathname === `/repos/${repo}/issues` && method === 'POST') {
-        const body = JSON.parse(String(init?.body)) as Omit<FakeIssue, 'number' | 'html_url'>;
+        const body = JSON.parse(String(init?.body)) as Omit<
+          FakeIssue,
+          'number' | 'html_url' | 'state'
+        >;
+        if (body.labels.some((l) => !tracker.labels.has(l))) {
+          return json(422, { message: 'Validation Failed: label does not exist' });
+        }
         const number = 500 + tracker.issues.length;
-        const issue = { ...body, number, html_url: `https://tracker.invalid/${number}` };
+        const issue: FakeIssue = {
+          ...body,
+          state: 'open',
+          number,
+          html_url: `https://tracker.invalid/${number}`,
+        };
         tracker.issues.push(issue);
         return json(201, issue);
       }

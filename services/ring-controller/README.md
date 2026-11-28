@@ -350,7 +350,10 @@ register and nothing here reaches the pager.
   each time, under the signing key's permission rules. A key that is not
   placed, or is refused, is a failure: the record stays unfiled and the age
   gauge climbs. The idempotence key is a marker line in the item's body, searched
-  for (open and closed) before anything is created.
+  for (open and closed) before anything is created. Each label the item carries
+  is checked and made first, idempotently, so no label depends on the tracker
+  making one on the way; a label that can be neither found nor made refuses the
+  filing.
 - **The incident lifecycle is the estate's own.** The item is an issue
   labelled `incident` in the tracker, and says it closes only with a link to
   its entry in `INCIDENTS.md` of the operations docs (standards OPS-5), written

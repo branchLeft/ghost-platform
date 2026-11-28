@@ -99,12 +99,78 @@ describe('the filer files an incident issue', () => {
         title: 't',
         body: 'other',
         labels: ['incident'],
+        state: 'open',
       });
     }
     await filer.file(recordFor());
     expect(tracker.issues).toHaveLength(101);
     await filer.file(recordFor());
     expect(tracker.issues).toHaveLength(101);
+  });
+
+  it('finds an item that has been closed, so a closed incident is never filed twice', async () => {
+    const { tracker, filer } = await setup();
+    const first = await filer.file(recordFor());
+    const [issue] = tracker.issues;
+    (issue as { state: string }).state = 'closed';
+
+    const again = await filer.file(recordFor());
+    expect(again).toEqual({ number: first.number, url: first.url, created: false });
+    expect(tracker.issues).toHaveLength(1);
+    expect(
+      tracker.requests.filter((r) => r.startsWith('POST') && r.endsWith('/issues'))
+    ).toHaveLength(1);
+  });
+});
+
+describe('the labels exist before the item does', () => {
+  it('makes each missing label once, before the item, and leaves existing ones alone', async () => {
+    const { tracker, filer } = await setup();
+    tracker.labels.add('repo:ghost-platform');
+    await filer.file(recordFor());
+    await filer.file(recordFor({ key: holdKey(held({ reason: 'gate-red' })), reason: 'gate-red' }));
+
+    expect([...tracker.labels].sort()).toEqual(['incident', 'repo:ghost-platform']);
+    expect(
+      tracker.requests.filter((r) => r.startsWith('POST') && r.endsWith('/labels'))
+    ).toHaveLength(1);
+    const firstLabelMade = tracker.requests.findIndex(
+      (r) => r.endsWith('/labels') && r.startsWith('POST')
+    );
+    const firstIssueMade = tracker.requests.findIndex(
+      (r) => r.endsWith('/issues') && r.startsWith('POST')
+    );
+    expect(firstLabelMade).toBeGreaterThan(-1);
+    expect(firstLabelMade).toBeLessThan(firstIssueMade);
+  });
+
+  it('treats a label another run made in between as present', async () => {
+    const { tracker } = await setup();
+    const inner = tracker.fetch;
+    let raced = false;
+    const racing: typeof fetch = async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (!raced && init?.method === 'POST' && path.endsWith('/labels')) {
+        raced = true;
+        tracker.labels.add(JSON.parse(String(init.body)).name);
+      }
+      return inner(url, init);
+    };
+    const dir = await makeTempDir('ring-controller-filer-');
+    dirs.push(dir);
+    const racer = createGitHubAppHoldFiler(
+      { appId: '123', installationId: '456', keyPath: await writeAppKey(dir) },
+      { fetch: racing, now: () => T0 }
+    );
+    expect((await racer.file(recordFor())).created).toBe(true);
+    expect(raced).toBe(true);
+  });
+
+  it('files nothing, and says tracker-refused, when a label can be neither found nor made', async () => {
+    const { tracker, filer } = await setup();
+    tracker.failPath = { contains: '/labels', status: 403 };
+    expect((await failure(filer.file(recordFor()))).code).toBe('tracker-refused');
+    expect(tracker.issues).toEqual([]);
   });
 });
 

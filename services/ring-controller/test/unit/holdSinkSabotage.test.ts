@@ -238,3 +238,72 @@ describe('a missing key never counts as filed', () => {
     expect(await neverFiled(realFiler, realSink)).toBe(true);
   });
 });
+
+describe('the tracker search and the labels', () => {
+  async function recordOf() {
+    return {
+      schema: 1 as const,
+      key: holdKey(held()),
+      digest: held().digest,
+      releaseVersion: held().version,
+      reason: held().reason,
+      ring: held().at,
+      raisedAt: T0,
+      attempts: 0,
+    };
+  }
+
+  async function filerOn(mod: FilerModule) {
+    const root = await dir();
+    const keyPath = await writeAppKey(root);
+    const tracker = fakeTracker('1', realFiler.TRACKER_REPO);
+    const filer = mod.createGitHubAppHoldFiler(
+      { appId: '1', installationId: '2', keyPath },
+      { fetch: tracker.fetch, now: () => T0 }
+    );
+    return { tracker, filer };
+  }
+
+  /** The item was filed and then closed: the next filing must find it and file nothing. */
+  async function closedItemFound(mod: FilerModule): Promise<boolean> {
+    const { tracker, filer } = await filerOn(mod);
+    await filer.file(await recordOf());
+    (tracker.issues[0] as { state: string }).state = 'closed';
+    await filer.file(await recordOf());
+    return tracker.issues.length === 1;
+  }
+
+  it('a search for open items only files a closed incident again (red); the real search reads all (green)', async () => {
+    await pair(
+      sabotagedFiler({
+        file: 'holdFiler.ts',
+        find: '&state=all&',
+        replace: '&state=open&',
+      }),
+      realFiler,
+      closedItemFound
+    );
+  });
+
+  /** A tracker with no `incident` label, which refuses an item naming a label that does not exist. */
+  async function labelMadeFirst(mod: FilerModule): Promise<boolean> {
+    const { tracker, filer } = await filerOn(mod);
+    const filed = await filer.file(await recordOf()).then(
+      () => true,
+      () => false
+    );
+    return filed && tracker.labels.has('incident') && tracker.issues.length === 1;
+  }
+
+  it('a filer that leaves the label to the tracker cannot file (red); the real filer makes it first (green)', async () => {
+    await pair(
+      sabotagedFiler({
+        file: 'holdFiler.ts',
+        find: 'await ensureLabels(token);',
+        replace: '',
+      }),
+      realFiler,
+      labelMadeFirst
+    );
+  });
+});

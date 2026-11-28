@@ -59,6 +59,8 @@ export interface HoldFilerDependencies {
   readonly loadKey?: typeof loadRsaPrivateKeyFile;
 }
 
+const LABEL_COLOUR = 'b60205';
+const LABEL_DESCRIPTION = 'An incident: closes only with a link to its incident-log entry.';
 const API_ROOT = 'https://api.github.com';
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_TIMEOUT_MS = 2147483647;
@@ -179,6 +181,33 @@ export function createGitHubAppHoldFiler(
     }
   }
 
+  /** One request whose answer is read by status alone. */
+  async function probe(
+    method: 'GET' | 'POST',
+    path: string,
+    bearer: string,
+    body?: unknown
+  ): Promise<number> {
+    const signal = AbortSignal.timeout(timeout);
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${bearer}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    try {
+      const res = await doFetch(`${API_ROOT}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+      });
+      return res.status;
+    } catch {
+      throw new HoldFilingError(signal.aborted ? 'timeout' : 'unreachable');
+    }
+  }
+
   async function mintToken(): Promise<string> {
     let key;
     try {
@@ -223,6 +252,28 @@ export function createGitHubAppHoldFiler(
     return undefined;
   }
 
+  /**
+   * Makes sure each label the item carries exists, so the item never depends
+   * on the tracker making one on the way. A label that is there is left as it
+   * is; one made by another run between the check and the make is as good.
+   * Any other answer refuses the filing, with nothing created.
+   */
+  async function ensureLabels(token: string): Promise<void> {
+    for (const name of labels) {
+      const path = `/repos/${repo}/labels/${encodeURIComponent(name)}`;
+      const found = await probe('GET', path, token);
+      if (found === 200) continue;
+      if (found !== 404) throw new HoldFilingError('tracker-refused');
+      const made = await probe('POST', `/repos/${repo}/labels`, token, {
+        name,
+        color: LABEL_COLOUR,
+        description: LABEL_DESCRIPTION,
+      });
+      // 422: another run made it first.
+      if (made !== 201 && made !== 422) throw new HoldFilingError('tracker-refused');
+    }
+  }
+
   function filed(issue: unknown, created: boolean): FiledHold {
     const i = issue as Partial<IssueRecord> | null;
     if (!i || !Number.isSafeInteger(i.number) || typeof i.html_url !== 'string') {
@@ -237,6 +288,7 @@ export function createGitHubAppHoldFiler(
       const item = buildHoldItem(record);
       const existing = await findExisting(token, holdMarker(record.key));
       if (existing) return filed(existing, false);
+      await ensureLabels(token);
       const created = await call('POST', `/repos/${repo}/issues`, token, 'tracker-refused', {
         title: item.title,
         body: item.body,
