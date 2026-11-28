@@ -1597,7 +1597,7 @@
       "approved-by": "Rob, owner choice 'Grant until 24 Dec (recommended)' on the Desk, answered 2026-11-24 00:24 UTC; recorded in the private workspace tracker, issue 2133, comment 7118039810"
     },
     {
-      "vulnerability": "cve-2026-129975",
+      "vulnerability": "CVE-2026-129975",
       "package": "gpgme",
       "image": "ghcr.io/branchleft/percona-server",
       "reason": "No fix: Red Hat rates RHEL 9 gpgme Affected with no RHEL fix. The newest UBI 9 build (1.15.1-6.el9) is already installed by the image's microdnf update. The server never runs gpg, and gpgme cannot be removed: libdnf (microdnf's package manager library) requires it. Reachability of the server process is not yet shown. Pending the owner's decision on the SEC-5 scan exemption. Revisit when UBI ships a gpgme fix, then remove this entry.",
@@ -1605,10 +1605,10 @@
       "expires": "2026-12-28"
     },
     {
-      "vulnerability": "cve-2026-129483",
+      "vulnerability": "CVE-2026-129483",
       "package": "cyrus-sasl-lib",
       "image": "ghcr.io/branchleft/percona-server",
-      "reason": "Red Hat rates this RHEL 9 cyrus-sasl Not affected; grype reports no fix only because it has no RHEL state for it (the only fix is in Hummingbird, a different product). The newest UBI 9 build (2.1.27-22.el9) is already installed by the image's microdnf update. Reachability of the SRP plugin in the running server is not yet shown. Pending the owner's decision on the SEC-5 scan exemption. Revisit when UBI ships a fix, then remove this entry.",
+      "reason": "No fix: Red Hat rates this RHEL 9 cyrus-sasl Not affected; grype reports no fix only because it has no RHEL state for it (the only fix is in Hummingbird, a different product). The newest UBI 9 build (2.1.27-22.el9) is already installed by the image's microdnf update. Reachability of the SRP plugin in the running server is not yet shown. Pending the owner's decision on the SEC-5 scan exemption. Revisit when UBI ships a fix, then remove this entry.",
       "granted": "2026-11-28",
       "expires": "2026-12-28"
     }
