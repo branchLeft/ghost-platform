@@ -1,6 +1,6 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { execFile } from 'node:child_process';
+import { readFile, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { GateReport, GateResult } from './gates.js';
 
 /**
@@ -13,46 +13,124 @@ import type { GateReport, GateResult } from './gates.js';
 
 export const GATE_SET_REPORT_SCHEMA = 'branchleft-gate-report/1';
 
+/**
+ * The seven gates gate-set requires, cheapest first. Mirrors `REQUIRED_GATES`
+ * in gate-set/gate-set.mjs; a test fails if the two lists drift apart.
+ */
+export const REQUIRED_GATES: readonly string[] = Object.freeze([
+  'overlay-check',
+  'smoke',
+  'storage',
+  'theme-scan',
+  'mail',
+  'content-policy',
+  'node-env',
+]);
+
+/** The child's own limit. Matches the controller's runGatesMs, so a late child is killed, not left writing. */
+export const DEFAULT_GATE_SET_TIMEOUT_MS = 30 * 60 * 1000;
+
+/** The only variables the gate-set child receives: its container runtime and a working directory. */
+const CHILD_ENV_KEYS: readonly string[] = [
+  'PATH',
+  'HOME',
+  'TMPDIR',
+  'DOCKER_HOST',
+  'DOCKER_CONFIG',
+];
+
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 
-/** Runs gate-set and resolves with its exit code. Injected so tests never start a container. */
+export interface GateSetRunOptions {
+  timeoutMs: number;
+  env: Record<string, string>;
+}
+
+/**
+ * Runs gate-set and resolves with its exit code. Injected so tests never
+ * start a container. A child killed at its limit rejects.
+ */
 export type GateSetRun = (
   script: string,
-  args: readonly string[]
-) => Promise<{ exitCode: number; stderr: string }>;
+  args: readonly string[],
+  options: GateSetRunOptions
+) => Promise<{ exitCode: number }>;
 
 export interface GateSetRunnerConfig {
   /** Absolute path to `gate-set/gate-set.mjs` in the checkout or bundle. */
   gateSetScript: string;
   /** The image reference the gates run against, for one digest. */
   imageOf: (digest: string) => string;
-  /** Absolute directory gate-set writes its record into. */
+  /**
+   * Absolute directory gate-set writes its record into. The directory is owned
+   * by the controller and must be private to it: nothing else may write into it,
+   * since a record there is what the release is judged on.
+   */
   outDir: string;
+  /** Kill the child after this many milliseconds. Defaults to DEFAULT_GATE_SET_TIMEOUT_MS. */
+  timeoutMs?: number;
+  /**
+   * The environment the child is given a minimal subset of. Passed in by the
+   * caller (the process entry is the only reader of the process environment);
+   * empty when left out, so the child then gets no variables at all.
+   */
+  environment?: Readonly<Record<string, string | undefined>>;
   run?: GateSetRun;
 }
 
-/** The default runner: a real child process, no shell, the same node that runs the controller. */
-export const runGateSetProcess: GateSetRun = (script, args) =>
+/** The child's environment: the listed keys that the source sets, nothing else. */
+export function gateSetEnvironment(
+  source: Readonly<Record<string, string | undefined>>
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const key of CHILD_ENV_KEYS) {
+    const value = source[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return env;
+}
+
+/**
+ * The default runner: a real child process, no shell, a minimal environment,
+ * killed at its timeout. The child's output is discarded, never returned, so
+ * nothing it printed can reach a hold detail.
+ */
+export const runGateSetProcess: GateSetRun = (script, args, options) =>
   new Promise((resolve, reject) => {
-    execFile(process.execPath, [script, ...args], (error, _stdout, stderr) => {
-      if (error === null) {
-        resolve({ exitCode: 0, stderr: String(stderr) });
-        return;
+    execFile(
+      process.execPath,
+      [script, ...args],
+      { env: options.env, timeout: options.timeoutMs, killSignal: 'SIGKILL' },
+      (error) => {
+        if (error === null) {
+          resolve({ exitCode: 0 });
+          return;
+        }
+        if (error.killed) {
+          reject(
+            new Error(`gate-set did not finish within ${options.timeoutMs} ms and was killed`)
+          );
+          return;
+        }
+        // A non-zero exit is an answer; anything else (no node, a signal) is not.
+        if (typeof error.code === 'number') {
+          resolve({ exitCode: error.code });
+          return;
+        }
+        reject(new Error('gate-set could not be run'));
       }
-      // A non-zero exit is an answer; anything else (no node, killed) is not.
-      if (typeof error.code === 'number') {
-        resolve({ exitCode: error.code, stderr: String(stderr) });
-        return;
-      }
-      reject(error);
-    });
+    );
   });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Parses the record gate-set wrote. Anything that is not a gate report throws. */
+/**
+ * Parses the record gate-set wrote. Anything that is not a gate report throws,
+ * and so does a record that does not hold each required gate exactly once: a
+ * partial record must never attest, whatever its own results say.
+ */
 function parseRecord(text: string): GateReport {
   let parsed: unknown;
   try {
@@ -74,35 +152,53 @@ function parseRecord(text: string): GateReport {
     // Only a literal true passes; any other value is red.
     results.push({ name: entry.name, ok: entry.ok === true });
   }
+  const missing = REQUIRED_GATES.filter(
+    (name) => results.filter((result) => result.name === name).length !== 1
+  );
+  if (missing.length > 0) {
+    throw new Error(`the gate report is missing or repeats: ${missing.join(', ')}`);
+  }
   return { digest: typeof parsed.digest === 'string' ? parsed.digest : '', results };
 }
 
+function isNotFound(error: unknown): boolean {
+  return (
+    typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT'
+  );
+}
+
 /**
- * Builds `runGates(digest)`. Exit 0 (green) and 1 (red or refused) both leave
- * a record to read; exit 2 (unusable input) and a missing or unreadable record
- * throw, so the controller holds the release rather than judging a guess.
+ * Builds `runGates(digest)`. The record for this digest is removed before the
+ * run, so a record left by an earlier run can never be read as this run's.
+ * Exit 0 (green) and 1 (red or refused) both leave a record to read; exit 2,
+ * a missing record and a record that is not complete throw, so the controller
+ * holds the release rather than judging a guess.
  */
 export function createRunGates(
   config: GateSetRunnerConfig
 ): (digest: string) => Promise<GateReport> {
   const run = config.run ?? runGateSetProcess;
+  const timeoutMs = config.timeoutMs ?? DEFAULT_GATE_SET_TIMEOUT_MS;
   return async (digest: string): Promise<GateReport> => {
     if (!DIGEST_PATTERN.test(digest)) {
       throw new Error('the release digest is not sha256:<64 hex>');
     }
-    const { exitCode, stderr } = await run(config.gateSetScript, [
-      'run',
-      '--image',
-      config.imageOf(digest),
-      '--digest',
-      digest,
-      '--out',
-      config.outDir,
-    ]);
-    if (exitCode !== 0 && exitCode !== 1) {
-      throw new Error(`gate-set exited ${exitCode}: ${stderr.slice(-300)}`);
-    }
     const file = join(config.outDir, `gate-report-${digest.slice('sha256:'.length)}.json`);
+    try {
+      await unlink(file);
+    } catch (error) {
+      if (!isNotFound(error)) {
+        throw new Error('the earlier gate record could not be cleared, so nothing was run');
+      }
+    }
+    const { exitCode } = await run(
+      config.gateSetScript,
+      ['run', '--image', config.imageOf(digest), '--digest', digest, '--out', config.outDir],
+      { timeoutMs, env: gateSetEnvironment(config.environment ?? {}) }
+    );
+    if (exitCode !== 0 && exitCode !== 1) {
+      throw new Error(`gate-set exited ${exitCode}`);
+    }
     let text: string;
     try {
       text = await readFile(file, 'utf8');
