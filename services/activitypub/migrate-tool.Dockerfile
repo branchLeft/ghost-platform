@@ -24,15 +24,16 @@ RUN wget -qO migrate.tar.gz "${MIGRATE_SOURCE_URL}" \
     && tar xzf migrate.tar.gz --strip-components=1 \
     && rm migrate.tar.gz
 
-# Only the modules the scan flags, at their fixed releases. Everything else keeps
-# the version golang-migrate pins.
-RUN go get -u \
-        golang.org/x/net \
-        golang.org/x/text \
-        golang.org/x/crypto \
-        google.golang.org/grpc \
-        github.com/klauspost/compress \
-        github.com/go-jose/go-jose/v4 \
+# Only the six modules the scan flags, each pinned to the exact version CI run
+# 46148853836 resolved. No -u: every other module keeps the version golang-migrate
+# pins, so the only changes to go.mod are these six and the requirements they need.
+RUN go get \
+        golang.org/x/net@v0.63.0 \
+        golang.org/x/text@v0.44.0 \
+        golang.org/x/crypto@v0.59.0 \
+        google.golang.org/grpc@v1.85.0 \
+        github.com/klauspost/compress@v1.20.5 \
+        github.com/go-jose/go-jose/v4@v4.1.9 \
     && go mod tidy
 
 # The MySQL driver and the file source are what the upstream migrate image runs.

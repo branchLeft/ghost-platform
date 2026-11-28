@@ -239,6 +239,29 @@ test('the upstream licence ships in each image through the overlay', () => {
   assert.doesNotMatch(overlay, /^(USER|ENTRYPOINT|CMD|ENV)\b/m, 'the overlay changes nothing else');
 });
 
+test('the migrate source build pins the six flagged modules and never runs go get -u', () => {
+  const tool = fs.readFileSync(
+    path.join(ROOT, 'services', 'activitypub', 'migrate-tool.Dockerfile'),
+    'utf8'
+  );
+  assert.doesNotMatch(tool, /go get\s+(-\S+\s+)*-u\b/, 'go get -u upgrades unflagged modules');
+  assert.doesNotMatch(tool, /go get[^\n]*\s-u(\s|$)/, 'go get -u upgrades unflagged modules');
+  for (const pin of [
+    'golang.org/x/net@v0.63.0',
+    'golang.org/x/text@v0.44.0',
+    'golang.org/x/crypto@v0.59.0',
+    'google.golang.org/grpc@v1.85.0',
+    'github.com/klauspost/compress@v1.20.5',
+    'github.com/go-jose/go-jose/v4@v4.1.9',
+  ]) {
+    assert.match(
+      tool,
+      new RegExp(pin.replace(/[./]/g, (c) => '\\' + c) + '(\\s|$)', 'm'),
+      `${pin} is pinned`
+    );
+  }
+});
+
 test('the publish package names are on the register as public', () => {
   const register = JSON.parse(fs.readFileSync(REGISTER, 'utf8'));
   for (const name of ['activitypub', 'activitypub-migrate']) {
