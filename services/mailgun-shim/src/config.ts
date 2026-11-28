@@ -32,6 +32,8 @@ export interface ShimConfig {
   dbPath: string;
   throttlePath?: string;
   messagesPerHour: number;
+  /** SHIM_EVENT_RETENTION_DAYS: how long event rows are kept. Defaults to 30. */
+  eventRetentionDays: number;
   drainToken: string;
   drainHoldMs: number;
   drainLeaseSeconds: number;
@@ -212,6 +214,7 @@ export function loadConfig(env: ShimEnv = process.env): ShimConfig {
   }
 
   const messagesPerHour = positiveIntEnv(env, 'SHIM_MESSAGES_PER_HOUR', 50);
+  const eventRetentionDays = positiveIntEnv(env, 'SHIM_EVENT_RETENTION_DAYS', 30);
 
   const port = Number(env.PORT) || 8080;
   const drainPort = drainPortFrom(env, port);
@@ -224,6 +227,7 @@ export function loadConfig(env: ShimEnv = process.env): ShimConfig {
     dbPath,
     throttlePath: env.SHIM_THROTTLE_PATH,
     messagesPerHour,
+    eventRetentionDays,
     // No default: an empty or guessable drain token defeats the one
     // authentication check standing between "queued mail" and "anyone who
     // can reach this port" (LLD-6 — "the drain endpoint hands out mail, so
