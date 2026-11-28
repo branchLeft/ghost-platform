@@ -15,12 +15,14 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'portal/data/**'
       - '.github/workflows/portal-data-ci.yml'
   # Same set as the push filter above: the data layer.
   pull_request:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'portal/data/**'
       - '.github/workflows/portal-data-ci.yml'
 
