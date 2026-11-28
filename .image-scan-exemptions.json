@@ -1600,7 +1600,7 @@
       "vulnerability": "CVE-2026-107493",
       "package": "libcrypto3",
       "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1609,7 +1609,7 @@
       "vulnerability": "CVE-2026-107493",
       "package": "libssl3",
       "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1618,7 +1618,7 @@
       "vulnerability": "CVE-2026-107494",
       "package": "libcrypto3",
       "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1627,7 +1627,7 @@
       "vulnerability": "CVE-2026-107494",
       "package": "libssl3",
       "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1636,7 +1636,7 @@
       "vulnerability": "CVE-2026-121482",
       "package": "libcrypto3",
       "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1645,7 +1645,7 @@
       "vulnerability": "CVE-2026-121482",
       "package": "libssl3",
       "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1654,7 +1654,7 @@
       "vulnerability": "CVE-2026-124709",
       "package": "libcrypto3",
       "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1663,7 +1663,7 @@
       "vulnerability": "CVE-2026-124709",
       "package": "libssl3",
       "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1672,7 +1672,7 @@
       "vulnerability": "CVE-2026-84786",
       "package": "libcrypto3",
       "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1681,7 +1681,7 @@
       "vulnerability": "CVE-2026-84786",
       "package": "libssl3",
       "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1690,7 +1690,7 @@
       "vulnerability": "CVE-2026-107493",
       "package": "libcrypto3",
       "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1699,7 +1699,7 @@
       "vulnerability": "CVE-2026-107493",
       "package": "libssl3",
       "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1708,7 +1708,7 @@
       "vulnerability": "CVE-2026-107494",
       "package": "libcrypto3",
       "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1717,7 +1717,7 @@
       "vulnerability": "CVE-2026-107494",
       "package": "libssl3",
       "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1726,7 +1726,7 @@
       "vulnerability": "CVE-2026-121482",
       "package": "libcrypto3",
       "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1735,7 +1735,7 @@
       "vulnerability": "CVE-2026-121482",
       "package": "libssl3",
       "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1744,7 +1744,7 @@
       "vulnerability": "CVE-2026-124709",
       "package": "libcrypto3",
       "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1753,7 +1753,7 @@
       "vulnerability": "CVE-2026-124709",
       "package": "libssl3",
       "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1762,7 +1762,7 @@
       "vulnerability": "CVE-2026-84786",
       "package": "libcrypto3",
       "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
@@ -1771,7 +1771,7 @@
       "vulnerability": "CVE-2026-84786",
       "package": "libssl3",
       "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
+      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
       "granted": "2026-11-28",
       "expires": "2026-12-24",
       "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
