@@ -134,6 +134,20 @@ Which form each route sees:
 Domains that hold `=` or `?` and are not encoded words are refused by the
 hostname rule below; a pinned row keeps that so.
 
+## Whitespace around the at sign
+
+nodemailer 10.1.4 (from 10.1.4's addressparser change "read CFWS beside the
+@ of an addr-spec as nothing") drops whitespace on either side of the `@` of
+an address: `alice@ tenant.example` now reads as `alice@tenant.example`, where
+10.1.0 kept the space in the address and this gate refused it. The gate keeps
+refusing it. `holdsSpaceBesideAt` checks the unquoted address (the angle-addr
+of a name-addr, or the whole value when there are no angle brackets) on the
+text as written, never a display name. `senderBelongsToTenant` refuses a space
+after the `@` (the domain side, as before); `boundSender` refuses a space on
+either side. The SMTP header From is also checked as written
+(`rawFromHeaderValue`, read back from latin1 to UTF-8), since mailparser has
+already dropped the space by the time the handler runs.
+
 ## The local part binding
 
 A credential may be bound to one From local part (`Tenant.senderLocalPart`,
