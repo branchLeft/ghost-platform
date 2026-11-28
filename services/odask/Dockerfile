@@ -5,7 +5,7 @@
 # alone. render-core is not in the context: the service installs the version
 # its package.json pins from GitHub Packages.
 
-FROM node:26.13.1-trixie-slim
+FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5
 
 # Node 26 ships without corepack, so pnpm is installed at the version the
 # package.json files pin.
@@ -29,7 +29,7 @@ RUN pnpm run build
 # no sources, no toolchain.
 RUN pnpm prune --prod && rm -rf src
 
-USER node
+USER 1000
 
 # Reachable only from its own edge (LLD-5 E2) -- the bind address is the
 # one thing this image never sets a default for (see src/config.ts):
