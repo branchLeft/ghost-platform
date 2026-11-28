@@ -59,6 +59,8 @@
 /scripts/assert-*.py                               @branchLeft/branchleft-admin
 /scripts/assert-*.js                             @branchLeft/branchleft-admin
 /scripts/verify-image-attestation.sh             @branchLeft/branchleft-admin
+# Chooses the digest and the releases the promotion signer signs.
+/scripts/derive_promotion_inputs.py             @branchLeft/branchleft-admin
 /scripts/test-odask.sh                           @branchLeft/branchleft-admin
 /scripts/digest-line-scope.js                    @branchLeft/branchleft-admin
 /scripts/demo-edge-pins.mjs                       @branchLeft/branchleft-admin
@@ -85,6 +87,7 @@
 /.github/workflows/provision-tenant.yml          @branchLeft/branchleft-admin
 /.github/workflows/mollie-test-charge.yml        @branchLeft/branchleft-admin
 /.github/workflows/promote-candidate.yml         @branchLeft/branchleft-admin
+/.github/workflows/promote-candidate-trigger.yml @branchLeft/branchleft-admin
 /.github/workflows/registry-push.yml             @branchLeft/branchleft-admin
 /.github/workflows/broker-release.yml            @branchLeft/branchleft-admin
 /.github/workflows/speckify.yml                  @branchLeft/branchleft-admin

@@ -7,8 +7,12 @@ name: Trigger candidate promotion
 # any other commit ends here with nothing dispatched.
 #
 # What it does:
-#   1. Reads the Dockerfile's `FROM ghost:` pin at the pushed commit and at its
-#      parent (scripts/derive_promotion_inputs.py). Same pin, nothing to do.
+#   1. Reads the Dockerfile's `FROM ghost:` pin at the pushed commit and compares
+#      it with the version of the last published candidate release
+#      (scripts/derive_promotion_inputs.py), not with the parent commit: a push
+#      run that was cancelled, or a dispatch that failed, leaves its pin
+#      unpromoted and the next push still sees it. Same pin, nothing to do. With
+#      no candidate ever published, the parent's pin is the baseline.
 #   2. Reads the image digest the registry holds for the commit's tag.
 #   3. Dispatches promote-candidate.yml on main with the digest, the two
 #      release tags and the policy file. That workflow runs the gates, signs the
@@ -19,7 +23,7 @@ name: Trigger candidate promotion
 # which runs on push to main only, and the job runs only for a successful push
 # event on main, from a run of this same repository, of that workflow's own
 # file. It holds `actions: write` to dispatch and nothing else, signs nothing
-# and publishes nothing. The dispatch names `main`, and promote-candidate.yml
+# and publishes nothing, and its token is in the dispatch step alone. The dispatch names `main`, and promote-candidate.yml
 # refuses any other ref itself.
 #
 # Fixed code only: no model, no agent and no person in the path.
@@ -60,7 +64,6 @@ jobs:
       actions: write
     env:
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-      GH_TOKEN: ${{ github.token }}
 
     steps:
       # The commit the image was pushed from, with its parent, to compare the pin.
@@ -73,11 +76,12 @@ jobs:
 
       - name: Derive the promotion inputs
         id: derive
-        run: python3 scripts/derive_promotion_inputs.py --sha "$HEAD_SHA" --image "$IMAGE" --output "$GITHUB_OUTPUT"
+        run: python3 scripts/derive_promotion_inputs.py --sha "$HEAD_SHA" --image "$IMAGE" --repo "$GITHUB_REPOSITORY" --output "$GITHUB_OUTPUT"
 
       - name: Dispatch promote-candidate on main
         if: steps.derive.outputs.promote == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           IMAGE_DIGEST: ${{ steps.derive.outputs.image-digest }}
           VERSION: ${{ steps.derive.outputs.version }}
           FROM_VERSION: ${{ steps.derive.outputs.from-version }}

@@ -2,21 +2,28 @@
 """Derive the inputs of one promote-candidate dispatch from a commit pushed to main.
 
 Usage:
-    derive_promotion_inputs.py --sha <40 hex> --image ghcr.io/<owner>/<name> --output PATH
+    derive_promotion_inputs.py --sha <40 hex> --image ghcr.io/<owner>/<name> \
+        --repo <owner>/<name> --output PATH
 
 Run by promote-candidate-trigger.yml after the tenant image push for that commit
 went green. A release is a change of the pinned Ghost release in the Dockerfile
-and nothing else: when the commit does not change the pin, `promote=false` is
-written and nothing is dispatched. Otherwise it writes `promote=true`, the image
-digest the registry holds for the commit's tag, `version` and `from-version`
-(plain tags such as v6.78.0). Exit 1 and nothing written when the pin cannot be
-read at either commit, the digest cannot be read or is malformed. Fixed code
-only: no model. The one network read is the registry's anonymous manifest head.
+and nothing else, judged against the last release that was promoted, not against
+the commit's parent: a push run that was cancelled or a dispatch that failed
+leaves the pin unpromoted, and the next push still sees it. Only when no
+candidate has ever been published does it fall back to the parent's pin. When the
+pin equals the last promoted one, `promote=false` is written and nothing is
+dispatched. Otherwise it writes `promote=true`, the image digest the registry
+holds for the commit's tag, `version` and `from-version` (plain tags such as
+v6.78.0; the from-version is the last promoted version). Exit 1 and nothing
+written when a pin, a candidate or the digest cannot be read or is malformed.
+Fixed code only: no model. The network reads are the repository's public release
+listing and predicate asset, and the registry's anonymous manifest head.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -28,6 +35,10 @@ from typing import Callable, Mapping, Optional, Sequence, Tuple
 SHA = re.compile(r"\A[0-9a-f]{40}\Z")
 DIGEST = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
 IMAGE = re.compile(r"\Aghcr\.io/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*\Z")
+REPO = re.compile(r"\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\Z")
+RELEASE_TAG = re.compile(r"\Av\d+\.\d+\.\d+\Z")
+CANDIDATE_TAG = re.compile(r"\Apromotion-[0-9a-f]{64}\Z")
+CANDIDATE_ASSET = "promotion-predicate.json"
 FROM_LINE = re.compile(r"^FROM ghost:(\d+\.\d+\.\d+)-alpine@sha256:[0-9a-f]{64}$")
 MANIFEST_TYPES = ", ".join(
     [
@@ -64,6 +75,51 @@ def derive(head_dockerfile: str, parent_dockerfile: str) -> Optional[Tuple[str, 
     version = ghost_pin(head_dockerfile)
     from_version = ghost_pin(parent_dockerfile)
     return None if version == from_version else (from_version, version)
+
+
+def last_promoted_version(repo: str, http: Http) -> Optional[str]:
+    """The version of the newest published candidate release, or None when there is none.
+
+    Read from the candidate's predicate asset, as the ring controller reads it.
+    A listing, a candidate or an asset that cannot be read raises: an unreadable
+    baseline must never look like "nothing promoted".
+    """
+    if REPO.match(repo) is None:
+        raise DeriveError("the repository is not owner/name")
+    status, _, body = http("GET", f"https://api.github.com/repos/{repo}/releases?per_page=100", {})
+    if status != 200:
+        raise DeriveError("the release listing could not be read")
+    try:
+        listing = json.loads(body)
+    except ValueError:
+        raise DeriveError("the release listing is not JSON") from None
+    if not isinstance(listing, list):
+        raise DeriveError("the release listing is not a list")
+    newest: Optional[Tuple[str, str]] = None  # (published_at, tag); ISO times sort as text
+    for entry in listing:
+        if not isinstance(entry, dict) or not isinstance(entry.get("tag_name"), str):
+            raise DeriveError("a release in the listing has no tag")
+        tag = entry["tag_name"]
+        if CANDIDATE_TAG.match(tag) is None or entry.get("draft") is not False or entry.get("prerelease") is not False:
+            continue
+        published = entry.get("published_at")
+        if not isinstance(published, str) or not published:
+            raise DeriveError("a candidate release has no publish time")
+        if newest is None or published > newest[0]:
+            newest = (published, tag)
+    if newest is None:
+        return None
+    status, _, body = http("GET", f"https://github.com/{repo}/releases/download/{newest[1]}/{CANDIDATE_ASSET}", {})
+    if status != 200:
+        raise DeriveError("the newest candidate's predicate could not be read")
+    try:
+        predicate = json.loads(body)
+    except ValueError:
+        raise DeriveError("the newest candidate's predicate is not JSON") from None
+    version = predicate.get("version") if isinstance(predicate, dict) else None
+    if not isinstance(version, str) or RELEASE_TAG.match(version) is None:
+        raise DeriveError("the newest candidate's version is not a plain release tag")
+    return version
 
 
 def urllib_http(method: str, url: str, headers: Mapping[str, str]) -> Tuple[int, Mapping[str, str], bytes]:
@@ -104,11 +160,18 @@ def git_show(revision: str, path: str) -> str:
     return result.stdout
 
 
-def outputs(sha: str, image: str, read_file: ReadFile, http: Http) -> Mapping[str, str]:
+def outputs(sha: str, image: str, repo: str, read_file: ReadFile, http: Http) -> Mapping[str, str]:
     """The lines to write for one commit. Raises DeriveError for anything unreadable."""
     if SHA.match(sha) is None:
         raise DeriveError("the commit is not 40 lowercase hex digits")
-    pins = derive(read_file(sha, "Dockerfile"), read_file(f"{sha}^", "Dockerfile"))
+    head = read_file(sha, "Dockerfile")
+    promoted = last_promoted_version(repo, http)
+    if promoted is None:
+        # Nothing has ever been promoted: the parent's pin is the only baseline there is.
+        pins = derive(head, read_file(f"{sha}^", "Dockerfile"))
+    else:
+        version = ghost_pin(head)
+        pins = None if version == promoted else (promoted, version)
     if pins is None:
         return {"promote": "false"}
     from_version, version = pins
@@ -128,10 +191,11 @@ def main(
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--image", required=True)
+    parser.add_argument("--repo", required=True)
     parser.add_argument("--output", required=True)
     args = parser.parse_args(argv)
     try:
-        result = outputs(args.sha, args.image, read_file, http)
+        result = outputs(args.sha, args.image, args.repo, read_file, http)
     except DeriveError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

@@ -87,6 +87,20 @@ test('it dispatches the signing workflow on main with every input it asks for', 
   assert.deepEqual(passed.sort(), dispatchInputs);
 });
 
+test('the token that can dispatch is in the dispatch step alone', () => {
+  assert.equal(trigger.split('GH_TOKEN').length - 1, 1, 'GH_TOKEN appears once');
+  const step = triggerJob.slice(triggerJob.indexOf('- name: Dispatch promote-candidate on main'));
+  assert.match(step, /env:\n {10}GH_TOKEN: \$\{\{ github\.token \}\}\n/);
+  assert.doesNotMatch(
+    triggerJob.slice(0, triggerJob.indexOf('- name: Dispatch')),
+    /GH_TOKEN|github\.token/
+  );
+});
+
+test('the derivation judges the pin against the published candidates of this repository', () => {
+  assert.match(triggerJob, /--repo "\$GITHUB_REPOSITORY"/);
+});
+
 test('the dispatch runs only when the derivation said this commit is a release', () => {
   assert.match(
     triggerJob,
@@ -94,7 +108,7 @@ test('the dispatch runs only when the derivation said this commit is a release',
   );
   assert.match(
     triggerJob,
-    /derive_promotion_inputs\.py --sha "\$HEAD_SHA" --image "\$IMAGE" --output "\$GITHUB_OUTPUT"/
+    /derive_promotion_inputs\.py --sha "\$HEAD_SHA" --image "\$IMAGE" --repo "\$GITHUB_REPOSITORY" --output "\$GITHUB_OUTPUT"/
   );
 });
 
