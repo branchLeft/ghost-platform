@@ -131,3 +131,9 @@ infra/provisioning/scripts/test_erase_tenant_media.py
 # disposable database server and reads its catalogue back, to prove which privileges
 # the upstream service's migrate image and the service itself need.
 scripts/activitypub-contract/database.py
+
+# The analytics store's ClickHouse schema and its static rule checker: database provisioning
+# (the store's tables, users and row policies, applied by the operator) and an operational check.
+# Owner decision decide-db-tooling-analytics, 28 Nov 2026 .
+analytics-store/schema/*.sql
+analytics-store/store_check.py
