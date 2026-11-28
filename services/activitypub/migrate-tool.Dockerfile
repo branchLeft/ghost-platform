@@ -1,0 +1,44 @@
+# Replaces the published golang-migrate binary in the upstream migrate image with
+# one built here from golang-migrate's own source at v4.20.1, checksum-pinned, with
+# a current Go toolchain (pinned by digest). The published binary was built with
+# go1.26.7 and older modules, and the scan blocks on those; this build takes only
+# the modules the scan flags, at their fixed releases.
+#
+# Built on top of the licence overlay (licence.Dockerfile) for the migrate image,
+# so the licence and apk upgrade still apply. Keeps the upstream entrypoint, command,
+# port and user unchanged.
+ARG UPSTREAM_IMAGE
+ARG GO_IMAGE=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+
+FROM ${GO_IMAGE} AS build
+
+ARG MIGRATE_SOURCE_URL=https://github.com/golang-migrate/migrate/archive/refs/tags/v4.20.1.tar.gz
+ARG MIGRATE_SOURCE_SHA256=365a1c5b517348301a540b04bda5d8778e61bff7e68583bcf2f278da570f4b46
+
+RUN apk add --no-cache ca-certificates wget
+
+WORKDIR /src
+
+RUN wget -qO migrate.tar.gz "${MIGRATE_SOURCE_URL}" \
+    && echo "${MIGRATE_SOURCE_SHA256}  migrate.tar.gz" | sha256sum -c - \
+    && tar xzf migrate.tar.gz --strip-components=1 \
+    && rm migrate.tar.gz
+
+# Only the modules the scan flags, at their fixed releases. Everything else keeps
+# the version golang-migrate pins.
+RUN go get -u \
+        golang.org/x/net \
+        golang.org/x/text \
+        golang.org/x/crypto \
+        google.golang.org/grpc \
+        github.com/klauspost/compress \
+        github.com/go-jose/go-jose/v4 \
+    && go mod tidy
+
+# The MySQL driver and the file source are what the upstream migrate image runs.
+RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -X main.Version=v4.20.1' \
+        -tags 'mysql file' -o /out/migrate ./cmd/migrate
+
+FROM ${UPSTREAM_IMAGE}
+
+COPY --from=build /out/migrate /usr/bin/migrate

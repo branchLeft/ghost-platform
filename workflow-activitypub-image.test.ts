@@ -121,6 +121,13 @@ export function problems(workflow: string): string[] {
   ) {
     found.push('the migrate image does not get the upstream licence');
   }
+  if (
+    !/--file services\/activitypub\/migrate-tool\.Dockerfile --build-arg UPSTREAM_IMAGE=activitypub-migrate-licensed:ci/.test(
+      build
+    )
+  ) {
+    found.push('the migrate binary is not rebuilt from source on the licensed image');
+  }
   if (!/--platform linux\/amd64/.test(build))
     found.push('the images are not built for linux/amd64');
   if (!/--entrypoint node activitypub:ci --version \| grep -qx 'v26\.13\.1'/.test(build)) {
