@@ -1,28 +1,17 @@
 #!/usr/bin/env python3
-"""Decide whether a push to main may reuse the image its pull request already built.
+"""Decide whether a push to main may reuse the pass its merged pull request earned.
 
-The Build image workflow builds and tests the image, and publishes nothing:
-registry-push.yml builds, scans, pushes and attests the image that is published,
-and it is not touched by this decision. On a push to main this script answers
-whether build.yml's own build would only repeat a result already proven, and
-prints ``reuse`` or ``run``.
+Prints ``reuse`` or ``run``. build.yml builds and publishes nothing (registry-push.yml
+builds, scans, pushes and attests the published image and is not touched), so this
+only answers whether build.yml's own build would repeat a proven result.
 
-It prints ``reuse`` only when all of these hold:
-
-* the pushed commit is the merge commit of a merged pull request;
-* the pushed tree is byte-for-byte the tree of that pull request's head commit;
-* the pushed commit's first parent (the main tip before the merge) is an ancestor
-  of that head. Main only moves forward, so every base the pull request run was
-  tested against is then an ancestor of the head too, and the tree it tested
-  (head merged into that base) is the head tree. The run's own
-  ``pull_requests`` list is never read: GitHub leaves it empty once a pull
-  request is merged;
-* a pull_request run of build.yml on that head finished ``success``, and both its
-  ``Build and test the image`` job and its ``docker build`` gate finished
-  ``success``. A skipped image job is not a success.
-
-Anything else, and any error reading the GitHub API, prints ``run``. The script
-never exits nonzero over a read failure: the answer is ``run``.
+``reuse`` needs a merged pull request whose merge commit is the pushed commit; the
+pushed tree equal to its head's tree; the pushed commit's first parent an ancestor of
+that head (so every base its run could have tested is too, and the tested tree is the
+head tree); and a finished pull_request run of build.yml on that head with ``success``
+for the run, the image job and the ``docker build`` gate (a skipped image job is not
+one). The run's ``pull_requests`` list is never read: GitHub empties it on merge.
+Anything else, or any API read error, prints ``run`` and exits 0.
 
 Usage: ci_reuse_decision.py --repo OWNER/NAME --sha COMMIT   (GH_TOKEN in the environment)
 """
