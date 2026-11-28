@@ -36,8 +36,9 @@ beforeAll(async () => {
         return { id: `${args.name}-id`, state: { ...args.inputs, ipAddress: '203.0.113.10' } };
       },
       call() {
-        // hcloud.getServers for the project guard: an estate-shaped project.
-        return { servers: [] };
+        // hcloud.getServers and hcloud.getFirewalls for the project guard:
+        // an estate-shaped project with no foreign markers in view.
+        return { servers: [], firewalls: [] };
       },
     },
     'branchleft-ghost-platform-hosts',
