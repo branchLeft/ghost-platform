@@ -5,6 +5,8 @@ import {
   type ReleaseOutcome,
   type RingControllerDependencies,
 } from './ringController.js';
+import type { ReleaseProgressStore } from './releaseProgress.js';
+import { runReleaseTick, type TickDependencies, type TickOutcome } from './releaseTick.js';
 import type { ModelFreeEnvironment } from './modelFreeEnvironment.js';
 
 /**
@@ -27,4 +29,14 @@ export function runReleaseFromProcess(
   config: RingBakeConfig
 ): Promise<ReleaseOutcome> {
   return runRelease(release, deps, config, env);
+}
+
+/** One tick of a release, from the process's own environment: the entry the unit runs. */
+export function runReleaseTickFromProcess(
+  release: Release,
+  deps: TickDependencies,
+  config: RingBakeConfig,
+  store: ReleaseProgressStore
+): Promise<TickOutcome> {
+  return runReleaseTick(release, deps, config, env, store);
 }
