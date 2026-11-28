@@ -159,10 +159,10 @@ verify_version() {
 
 if [ "$ENGINE" = "mysql" ]; then
     docker network create "$NET" >/dev/null
-    echo "--- starting mysql:8.0.46 ---"
+    echo "--- starting mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b ---"
     docker run -d --name "$MYSQL_NAME" --network "$NET" -p "$MYSQL_PORT:3306" \
         -e MYSQL_ROOT_PASSWORD="$PW" -e MYSQL_DATABASE=ghost \
-        mysql:8.0.46 >/dev/null
+        mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b >/dev/null
 
     deadline=$(($(date +%s) + 90))
     mysql_ready=false
@@ -256,7 +256,7 @@ if [ "$ENGINE" = "mysql" ]; then
     CTRL_PORT=$((MYSQL_PORT + 100))
     CTRL_BLUE_PORT=$((MYSQL_PORT + 101))
     docker run -d --name "$CTRL_MYSQL_NAME" --network "$NET" -p "$CTRL_PORT:3306" \
-        -e MYSQL_ROOT_PASSWORD="$PW" -e MYSQL_DATABASE=ghost mysql:8.0.46 >/dev/null
+        -e MYSQL_ROOT_PASSWORD="$PW" -e MYSQL_DATABASE=ghost mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b >/dev/null
     deadline=$(($(date +%s) + 90))
     while [ "$(date +%s)" -lt "$deadline" ]; do
         mysql -h127.0.0.1 -P"$CTRL_PORT" -uroot -p"$PW" -e 'SELECT 1' >/dev/null 2>&1 && break

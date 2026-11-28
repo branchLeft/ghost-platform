@@ -10,8 +10,8 @@
 set -eu
 
 GATE_IMAGE="${1:?usage: test-demo-gate.sh <gate-image-tag>}"
-CADDY_IMAGE="caddy:2.11.4-alpine"
-CURL_IMAGE="curlimages/curl:8.16.0"
+CADDY_IMAGE="caddy:2.11.4-alpine@sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b"
+CURL_IMAGE="curlimages/curl:8.16.0@sha256:463eaf6072688fe96ac64fa623fe73e1dbe25d8ad6c34404a669ad3ce1f104b6"
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 RUN_ID="$$"
