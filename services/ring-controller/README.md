@@ -326,6 +326,27 @@ log; the permission model, the four path variables and what the head does and
 does not anchor are in `src/README.md`. The role that makes the key and the
 copy kept off the host are not built here.
 
+## Hold sink
+
+`src/holdSink.ts` builds the `hold` dependency: the operational alert and the
+filed work item for a held release. It is never a page. `hold()` writes a
+record under `<state>/holds` first, atomically, before any network call; then
+rewrites a textfile gauge (open holds by reason and ring, and the time of the
+oldest hold whose item is not yet filed); then files one item per digest,
+reason and ring, found again by a hidden marker line before anything is
+created. The controller files it with a GitHub App installation token minted
+per filing from a key whose path is injected, never a default.
+
+"Raised" means durable on the host: the record and the gauge. A record or gauge
+that cannot be written rejects, so a hold nobody received is never reported as
+raised. A filing that fails leaves the record unfiled and the gauge says so;
+the next `hold()` or `settle()` retries it, and the release is stopped either
+way. What leaves the host is the reason, the ring, the digest, the version and
+a one-way tenant reference: never the tenant id, never `detail`, which stays in
+the host's record. Tests: `test/unit/holdSink.test.ts`, and a sabotage pair for
+each fail-closed line in `test/unit/holdSinkSabotage.test.ts`. The gauge's
+directory, the alert rule and the App key are host work, not built here.
+
 ## What this module deliberately does not build
 
 Resolved by a recorded owner ruling: the controller never undoes a
