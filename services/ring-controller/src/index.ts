@@ -117,3 +117,23 @@ export {
   switchColour,
 } from './colourSwitch.js';
 export type { Colour, ColourHost, RunningAfter, SwitchPlan, SwitchResult } from './colourSwitch.js';
+export {
+  CANDIDATE_ASSET,
+  CANDIDATE_TAG_PATTERN,
+  PROMOTION_PREDICATE_TYPE,
+  PROMOTION_SIGNER_WORKFLOW,
+  RELEASE_IMAGE,
+  RELEASE_REPO,
+  createFetchText,
+  createReadRelease,
+  runVerifierProcess,
+  verifierEnvironment,
+  verifyArguments,
+} from './releaseSource.js';
+export type {
+  FetchText,
+  ReleaseReading,
+  ReleaseRefusal,
+  ReleaseSourceConfig,
+  VerifyRun,
+} from './releaseSource.js';
