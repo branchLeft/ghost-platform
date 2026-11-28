@@ -1,0 +1,217 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ApprovalScopeError,
+  DEPARTURE_STEP_IDS,
+  RESIDUAL_WINDOW_RECORD,
+  executeDeparture,
+  executeOnboarding,
+  planDeparture,
+  type RecordedApproval,
+  type RegisterEntry,
+} from '../../src/index.js';
+import { APPROVAL, ENTRY, World } from '../support/doubles.js';
+
+const DEPARTURE_APPROVAL: RecordedApproval = { ...APPROVAL, scopes: ['departure'] };
+const key = (id: string, tenantId: string = ENTRY.tenantId): string => `${tenantId}/${id}`;
+const ALL_KEYS = DEPARTURE_STEP_IDS.map((id) => key(id));
+
+const departing = (): World => {
+  const world = new World();
+  world.approval = DEPARTURE_APPROVAL;
+  return world;
+};
+
+describe('planDeparture: the dry run', () => {
+  it('plans every departure step in a fixed order from the approval and the register alone, touching no host', async () => {
+    const world = departing();
+    const plan = await planDeparture(APPROVAL.approvalId, world.ports());
+
+    expect(plan.tenantId).toBe(ENTRY.tenantId);
+    expect(plan.steps.map((s) => s.id)).toEqual([...DEPARTURE_STEP_IDS]);
+    expect(plan.steps.every((s) => s.scope === 'departure')).toBe(true);
+    expect(world.calls).toEqual([]);
+    expect(world.state.records).toEqual([]);
+  });
+
+  it('puts the final export first and the portal close last, and every step after what it depends on', async () => {
+    const plan = await planDeparture(APPROVAL.approvalId, departing().ports());
+    const index = (id: string): number => plan.steps.findIndex((s) => s.id === id);
+
+    expect(plan.steps[0]?.id).toBe('take-final-export');
+    expect(plan.steps.at(-1)?.id).toBe('close-portal-organisation');
+    for (const step of plan.steps) {
+      for (const dep of step.dependsOn) expect(index(dep)).toBeLessThan(index(step.id));
+    }
+    // Nothing is removed before the export is taken, and the one irreversible step comes after
+    // the data it protects is gone.
+    for (const step of plan.steps.slice(1)) expect(step.dependsOn.length).toBeGreaterThan(0);
+    expect(plan.steps[index('erase-backup-identity')]?.dependsOn).toEqual(
+      expect.arrayContaining(['drop-database', 'erase-media'])
+    );
+    expect(plan.steps[index('drop-database')]?.dependsOn).toEqual(
+      expect.arrayContaining(['take-final-export', 'remove-app-host-slot'])
+    );
+    expect(plan.steps[index('close-portal-organisation')]?.inputs['residualWindow']).toBe(
+      RESIDUAL_WINDOW_RECORD
+    );
+  });
+
+  it('refuses an onboarding approval: only the departure scope starts a departure', async () => {
+    const world = new World(); // the ordinary onboarding approval
+    const err = await planDeparture(APPROVAL.approvalId, world.ports()).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApprovalScopeError);
+    expect((err as ApprovalScopeError).missing).toEqual(['departure']);
+
+    await expect(executeDeparture(APPROVAL.approvalId, world.ports())).rejects.toBeInstanceOf(
+      ApprovalScopeError
+    );
+    expect(world.calls).toEqual([]);
+  });
+
+  it('refuses a departure approval as an onboarding: the scopes do not cross', async () => {
+    const world = departing();
+    await expect(executeOnboarding(APPROVAL.approvalId, world.ports())).rejects.toBeInstanceOf(
+      ApprovalScopeError
+    );
+    expect(world.calls).toEqual([]);
+  });
+});
+
+describe('executeDeparture: a normal run', () => {
+  it('runs each step once, in plan order, on the entry point the plan names', async () => {
+    const world = departing();
+    const plan = await planDeparture(APPROVAL.approvalId, world.ports());
+    const result = await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    expect(result.status).toBe('complete');
+    expect(result.ran).toEqual(ALL_KEYS);
+    expect(world.calls.map((c) => c.request.key)).toEqual(ALL_KEYS);
+    for (const step of plan.steps) {
+      const call = world.calls.find((c) => c.request.key === step.key);
+      expect(call?.entryPoint).toBe(step.entryPoint);
+      expect(call?.request.idempotencyKey).toBe(`${step.key}@${step.inputDigest}`);
+      expect(call?.request.inputs).toEqual(step.inputs);
+    }
+  });
+
+  it('does nothing when run again after it finished', async () => {
+    const world = departing();
+    await executeDeparture(APPROVAL.approvalId, world.ports());
+    const again = await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    expect(again.status).toBe('complete');
+    expect(again.ran).toEqual([]);
+    expect(again.skipped).toEqual(ALL_KEYS);
+    expect(world.calls).toHaveLength(DEPARTURE_STEP_IDS.length);
+  });
+
+  it('records a step the register makes not apply as done, without calling a host', async () => {
+    const world = departing();
+    world.entry = {
+      ...ENTRY,
+      mediaMode: 's3',
+      backups: false,
+      mail: false,
+    };
+    const result = await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    expect(result.status).toBe('complete');
+    expect(result.notApplicable.map((k) => k.split('/')[1])).toEqual([
+      'withdraw-mail-dns',
+      'revoke-media-credential',
+      'revoke-state-credential',
+      'erase-media',
+      'purge-media-cache',
+      'erase-backup-identity',
+    ]);
+    expect(world.calls.map((c) => c.request.key.split('/')[1])).toEqual([
+      'take-final-export',
+      'withdraw-hostnames',
+      'remove-app-host-slot',
+      'drop-database',
+      'close-portal-organisation',
+    ]);
+  });
+});
+
+describe('executeDeparture: a step fails', () => {
+  it('stops at the failing step, names it, runs nothing after it, and resumes without redoing a completed step', async () => {
+    const world = departing();
+    const failing = key('drop-database');
+    world.permanent.add(failing);
+
+    const first = await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    const index = ALL_KEYS.indexOf(failing);
+    expect(first.status).toBe('stopped');
+    expect(first.stoppedAt).toEqual({ key: failing, reason: 'step-failed' });
+    expect(first.ran).toEqual(ALL_KEYS.slice(0, index));
+    expect(world.state.completeKeys()).toEqual(ALL_KEYS.slice(0, index));
+    // Nothing irreversible that comes after the failure was asked of any host.
+    expect(world.callCount(key('erase-backup-identity'))).toBe(0);
+    expect(world.callCount(key('close-portal-organisation'))).toBe(0);
+    expect(world.events.some((e) => e.type === 'step-failed' && e.key === failing)).toBe(true);
+    expect(world.events.some((e) => e.type === 'run-complete')).toBe(false);
+
+    world.permanent.clear();
+    const second = await executeDeparture(APPROVAL.approvalId, world.ports());
+
+    expect(second.status).toBe('complete');
+    expect(second.skipped).toEqual(ALL_KEYS.slice(0, index));
+    expect(second.ran).toEqual(ALL_KEYS.slice(index));
+    for (const done of ALL_KEYS.slice(0, index)) expect(world.callCount(done)).toBe(1);
+    for (const rest of ALL_KEYS.slice(index))
+      expect(world.callCount(rest)).toBeGreaterThanOrEqual(1);
+  });
+
+  it('stops before every host call when the departure approval is withdrawn mid-run', async () => {
+    const world = departing();
+    world.afterCall = (count) => {
+      if (count === 2) world.approval = { ...DEPARTURE_APPROVAL, scopes: [] };
+    };
+    await expect(executeDeparture(APPROVAL.approvalId, world.ports())).rejects.toBeInstanceOf(
+      ApprovalScopeError
+    );
+    expect(world.calls).toHaveLength(2);
+  });
+});
+
+describe('executeDeparture: the control case', () => {
+  const OTHER: RegisterEntry = {
+    tenantId: 'OTHER_TENANT_PLACEHOLDER',
+    mediaFolder: 'OTHER_MEDIA_FOLDER_PLACEHOLDER',
+    stateFolder: 'OTHER_STATE_FOLDER_PLACEHOLDER',
+    mediaBucket: 'OTHER_BUCKET_PLACEHOLDER',
+    appHostSlot: 'OTHER_SLOT_PLACEHOLDER',
+    appHostPort: 20002,
+    appHostUid: 20002,
+    hostnames: ['other.example.invalid'],
+  };
+
+  it('never names a second tenant on the same hosts in any call, and leaves its recorded state alone', async () => {
+    const world = departing();
+    const ports = world.ports();
+    const register = new Map([ENTRY, OTHER].map((e) => [e.tenantId, e]));
+    const result = await executeDeparture(APPROVAL.approvalId, {
+      ...ports,
+      register: { read: async (id) => register.get(id) },
+    });
+
+    expect(result.status).toBe('complete');
+    const everything = JSON.stringify(world.calls) + JSON.stringify(world.state.records);
+    for (const value of [
+      OTHER.tenantId,
+      OTHER.mediaFolder,
+      OTHER.stateFolder,
+      OTHER.mediaBucket,
+      OTHER.appHostSlot,
+      ...OTHER.hostnames,
+    ]) {
+      expect(everything).not.toContain(value);
+    }
+    expect(String(OTHER.appHostPort)).not.toBe(String(ENTRY.appHostPort));
+    for (const call of world.calls) {
+      expect(call.request.inputs['port'] ?? ENTRY.appHostPort).toBe(ENTRY.appHostPort);
+    }
+  });
+});
