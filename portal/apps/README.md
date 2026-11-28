@@ -614,6 +614,36 @@ generated server (`services/provisioning-controller/mock`), with no database:
 `test/ownerRequests*.test.ts`. Build the provisioning controller first, as for
 the other linked packages.
 
+## Tenant departures (owner console)
+
+The console's `/departures` page starts a tenant's departure with one approval
+and shows what the controller reports after it. Nav entry `NAV_DEPARTURES`. It
+lists the registered tenants that have no approved departure, each with one
+Approve button, a form post to `/departures/approve` carrying the tenant id; it
+calls `POST /tenants/{tenant}/departure`, which records one approval with the
+scope `departure` and no other. Under it, each approved departure (from
+`GET /departures`) shows when it was approved and the controller's progress
+events, one line each, by placeholder name.
+
+- **Approving erases nothing, and the page never says it did.** The page says the
+  approval only starts the run. It states the residual window (the one
+  `renderResidualWindow` also gives the tenant's erasure page, from
+  `RESIDUAL_WINDOW` in `portal/data/src/tenantErasure.ts`) only for a departure
+  whose `backup_key_destroyed_at` the controller has reported, counted from that
+  moment. Until then it says no residual window has begun and states no figure and
+  no date. No placeholder on the page is a word for the data being gone.
+- **Idempotent.** A second approve of the same tenant returns the first approval,
+  so a double submit leaves one. An id that is not a UUID never reaches the API;
+  a tenant the API does not know redirects to `/departures/not-found`.
+- **Who.** The same as the request queue: the owner organisation holding the
+  `owner` role, checked again by the action before it calls the API.
+- **Off by default.** With no provisioning configuration there is no page, no
+  action and no nav entry.
+
+Tests: `test/departures*.test.ts`, against the in-memory provisioning mock. The
+sabotage tests prove the owner check and the residual window's start by running
+the real module and a copy with that one line broken.
+
 ## Tickets (owner console)
 
 Every contact request at every tier is a ticket the console lists at `/tickets`,

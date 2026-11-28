@@ -54,13 +54,15 @@ const operations: Operation[] = Object.entries(spec.paths).flatMap(([path, item]
 const sorted = (values: string[]): string[] => [...values].sort();
 
 describe('the spec, the generated routes and the mock name the same operations', () => {
-  it('the spec has the eight operations the journey needs, each behind one credential', () => {
+  it('the spec has the ten operations the journey needs, each behind one credential', () => {
     expect(sorted(operations.map((o) => o.id))).toEqual([
+      'approveDeparture',
       'approvePromotionRequest',
       'createPromotionRequest',
       'createTicket',
       'getDemo',
       'getTenant',
+      'listDepartures',
       'listPromotionRequests',
       'listTickets',
       'moveTicket',
