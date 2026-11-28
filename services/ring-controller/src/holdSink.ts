@@ -5,31 +5,7 @@ import { removeFileIfPresent, writeFileAtomic } from './atomicFile.js';
 import type { Held, HoldReason } from './ringController.js';
 import { RING_ORDER } from './rings.js';
 
-/**
- * The `hold(held)` adapter of the ring controller: the operational alert and
- * the filed work item for a held release. Never a page.
- *
- * It follows the recommended option for the hold sink (Option A of the design
- * note on the ring controller's adapter inputs), pending the owner's decision:
- *
- * 1. The hold is recorded first, atomically, in the state directory. No network
- *    call happens before that file is durable.
- * 2. A textfile gauge for the on-host alert path is rewritten from the records.
- * 3. One work item is filed per (digest, reason, ring), found again by a hidden
- *    marker line before anything is created. The controller files it itself with
- *    a GitHub App installation token minted per filing from a key whose path is
- *    injected.
- *
- * "Raised" means durable on the host: the record and the gauge. A filing that
- * fails leaves the record unfiled, the gauge says so, and the next call retries
- * it, so a network failure never loses a hold and `hold()` still resolves with
- * the release stopped. A record or gauge that cannot be written rejects, so a
- * hold nobody received is never reported as raised.
- *
- * What leaves the host is the reason, the ring, the digest, the version and a
- * one-way reference to the tenant. Never the tenant id itself, never `detail`,
- * and no child output or response body reaches an error message.
- */
+/** The `hold(held)` adapter: the record, the gauge and the filed item. See "Hold sink" in README.md. */
 
 export const HOLD_RECORD_SCHEMA = 'branchleft-ring-hold/1';
 

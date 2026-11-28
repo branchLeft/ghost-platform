@@ -61,6 +61,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;
+
 describe('the record comes first', () => {
   it('is durable on disk before the first request leaves', async () => {
     let seenAtFirstRequest: string[] | undefined;
@@ -300,6 +302,35 @@ describe('idempotence', () => {
   });
 });
 
+describe('what the item search reads', () => {
+  it('finds a closed item carrying the marker, and files no second', async () => {
+    const ctx = setup();
+    ctx.tracker.seed({
+      title: 'closed earlier',
+      body: holdMarker(holdKey(heldFixture())),
+      labels: [...LABELS],
+      state: 'closed',
+    });
+    await ctx.sink.hold(heldFixture());
+    expect(ctx.tracker.issues).toHaveLength(1);
+    expect(ctx.readRecords()[0]).toMatchObject({ filed: { number: 1000 } });
+  });
+
+  it('files nothing when the list answers 200 with something that is not a list', async () => {
+    const ctx = setup({ listBody: { message: 'rate limited' } });
+    await ctx.sink.hold(heldFixture());
+    expect(ctx.tracker.issues).toHaveLength(0);
+    expect(ctx.readRecords()[0]).not.toHaveProperty('filed');
+    expect(ctx.reports.join('\n')).toContain('the item list was not a list');
+  });
+
+  it('keeps no more than 2000 characters of detail on the host', async () => {
+    const ctx = setup();
+    await ctx.sink.hold(heldFixture({ detail: 'x'.repeat(5000) }));
+    expect((ctx.readRecords()[0]?.detail as string).length).toBe(2000);
+  });
+});
+
 describe('a filing that fails', () => {
   it('keeps the record unfiled, reports fixed text only, and the next hold files it once', async () => {
     const ctx = setup({ down: true });
@@ -503,6 +534,8 @@ describe('the default transport', () => {
     );
     expect(response).toEqual({ status: 201, body: { ok: true } });
     expect(fetchStub).toHaveBeenCalledOnce();
+    const init = (fetchStub.mock.calls[0] as unknown as [string, FetchInit])[1];
+    expect(init.redirect).toBe('error');
   });
 
   it('returns an undefined body for an answer that is not JSON', async () => {

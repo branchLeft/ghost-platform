@@ -38,6 +38,7 @@ export interface FakeIssue {
   title: string;
   body: string;
   labels: string[];
+  state?: 'open' | 'closed';
   pull_request?: unknown;
 }
 
@@ -48,6 +49,8 @@ export interface Behaviour {
   status?: Partial<Record<'token' | 'list' | 'create', number>>;
   /** Called with every request, before it is answered. */
   onRequest?: (request: HoldRequest) => void;
+  /** The list step answers 200 with this body instead of the items. */
+  listBody?: unknown;
 }
 
 /**
@@ -85,10 +88,16 @@ export function makeTracker(behaviour: Behaviour = {}, publicKeyPem?: string) {
     if (request.method === 'GET' && url.pathname === `/repos/${TRACKER_REPO}/issues`) {
       const status = behaviour.status?.list ?? 200;
       if (status >= 300) return { status, body: { message: 'x' } };
+      if (behaviour.listBody !== undefined) return { status: 200, body: behaviour.listBody };
       const label = url.searchParams.get('labels');
+      const wanted = url.searchParams.get('state') ?? 'open';
       const page = Number(url.searchParams.get('page') ?? '1');
       const perPage = Number(url.searchParams.get('per_page') ?? '30');
-      const all = issues.filter((issue) => label === null || issue.labels.includes(label));
+      const all = issues.filter(
+        (issue) =>
+          (label === null || issue.labels.includes(label)) &&
+          (wanted === 'all' || (issue.state ?? 'open') === wanted)
+      );
       return { status: 200, body: all.slice((page - 1) * perPage, page * perPage) };
     }
     if (request.method === 'POST' && url.pathname === `/repos/${TRACKER_REPO}/issues`) {

@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import * as real from '../../src/holdSink.js';
 import { HOLD_RECORD_DIR } from '../../src/holdSink.js';
 import {
@@ -60,6 +60,8 @@ const rejected = (promise: Promise<unknown>): Promise<boolean> =>
     () => false,
     () => true
   );
+
+type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;
 
 describe('sabotage: the record is what makes a hold survive', () => {
   it('a hold lost to a failed network is gone when the record write is removed', () =>
@@ -227,6 +229,44 @@ describe('sabotage: a hold nobody received is never reported as raised', () => {
 });
 
 describe('sabotage: nothing identifying leaves the host', () => {
+  it('the host record keeps unbounded detail when the length cap is removed', () =>
+    expectPair(
+      [
+        {
+          file: 'holdSink.ts',
+          find: 'held.detail.slice(0, MAX_DETAIL_CHARS)',
+          replace: 'held.detail',
+        },
+      ],
+      async (mod) => {
+        const { make, recordDir } = rig(mod);
+        await make().hold(heldFixture({ detail: 'x'.repeat(5000) }));
+        const text = readFileSync(join(recordDir, readdirSync(recordDir)[0] as string), 'utf8');
+        return text.length < 3000;
+      }
+    ));
+
+  it('the default transport follows a redirect when redirects are no longer refused', () =>
+    expectPair(
+      [{ file: 'holdSink.ts', find: "redirect: 'error',", replace: "redirect: 'follow'," }],
+      async (mod) => {
+        const seen: (FetchInit | undefined)[] = [];
+        vi.stubGlobal('fetch', async (_url: string, init?: FetchInit) => {
+          seen.push(init);
+          return new Response('{}', { status: 200 });
+        });
+        try {
+          await mod.fetchTransport(
+            { method: 'GET', url: 'https://api.github.com/x', headers: {} },
+            1000
+          );
+        } finally {
+          vi.unstubAllGlobals();
+        }
+        return seen[0]?.redirect === 'error';
+      }
+    ));
+
   it('the detail reaches the filed item when the body is made to carry it', () =>
     expectPair(
       [
@@ -269,6 +309,38 @@ describe('sabotage: nothing identifying leaves the host', () => {
 });
 
 describe('sabotage: no second item, no guess', () => {
+  it('a closed item is missed when the search reads open items only', () =>
+    expectPair(
+      [{ file: 'holdSink.ts', find: '&state=all&', replace: '&state=open&' }],
+      async (mod) => {
+        const { make, tracker } = rig(mod);
+        tracker.seed({
+          title: 'closed',
+          body: real.holdMarker(real.holdKey(heldFixture())),
+          labels: [...LABELS],
+          state: 'closed',
+        });
+        await make().hold(heldFixture());
+        return tracker.issues.length === 1;
+      }
+    ));
+
+  it('an item is created blind when a 200 that is not a list reads as none found', () =>
+    expectPair(
+      [
+        {
+          file: 'holdSink.ts',
+          find: "throw new HoldFilingError('the item list was not a list');",
+          replace: 'return undefined;',
+        },
+      ],
+      async (mod) => {
+        const { make, tracker } = rig(mod, { listBody: { message: 'rate limited' } });
+        await make().hold(heldFixture());
+        return tracker.issues.length === 0;
+      }
+    ));
+
   it('an item filed before its record was marked is filed twice when the marker search is removed', () =>
     expectPair(
       [
