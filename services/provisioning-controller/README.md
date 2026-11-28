@@ -431,3 +431,16 @@ or to the step that stopped it. The approval id is the only per-run input.
 - **Not here**: the host programs themselves, the console and register
   adapters, and how the command is started and kept on a host. One run per
   state file at a time is still assumed.
+
+## The release bundle
+
+A tag `provisioning-controller-vX.Y.Z` runs `.github/workflows/provisioning-controller-bundle.yml`,
+which publishes `provisioning-controller-bundle-X.Y.Z.tgz`, its `.sha256` file and its attestation
+as a release of that name. The host role (`provisioning_controller_host` in shared-infra) pins the
+file's SHA-256 and unpacks it; the bundle holds `bin/provisioning-controller` (a shell launcher
+that runs `lib/src/bin.js` under the `node` on the host's `PATH` and passes its arguments on),
+the compiled controller under `lib/src`, and its production dependencies as real files under
+`lib/node_modules`. `release/pack_bundle.py` writes it with fixed bytes (sorted members, zero
+times and owners, no gzip name or time), the workflow packs twice and compares, and
+`release/test_pack_bundle.py` tests the layout and the refusals
+(`python3 -m unittest discover -s release -p 'test_*.py'`).

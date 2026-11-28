@@ -1,0 +1,14 @@
+#!/bin/sh
+# The bundle's program. Installed as bin/provisioning-controller by release/pack_bundle.py and
+# held by the provisioning_controller_host role to be a root-owned executable no one else can
+# write. It runs the controller's own entry (lib/src/bin.js) under the node on the host's PATH,
+# with the arguments it was given (--config and --approval-id).
+#
+# $0 is reached through the role's `current` link, so the lib directory is found from the
+# directory this file is in, never from the working directory.
+here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)" || exit 69
+if ! command -v node >/dev/null 2>&1; then
+  echo "provisioning-controller: no node on PATH; nothing was run." >&2
+  exit 69
+fi
+exec node "${here}/../lib/src/bin.js" "$@"
