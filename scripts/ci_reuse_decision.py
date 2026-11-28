@@ -11,8 +11,12 @@ It prints ``reuse`` only when all of these hold:
 
 * the pushed commit is the merge commit of a merged pull request;
 * the pushed tree is byte-for-byte the tree of that pull request's head commit;
-* the base the pull request was tested against is an ancestor of that head, so
-  the tree the pull request run tested (head merged into base) is the head tree;
+* the pushed commit's first parent (the main tip before the merge) is an ancestor
+  of that head. Main only moves forward, so every base the pull request run was
+  tested against is then an ancestor of the head too, and the tree it tested
+  (head merged into that base) is the head tree. The run's own
+  ``pull_requests`` list is never read: GitHub leaves it empty once a pull
+  request is merged;
 * a pull_request run of build.yml on that head finished ``success``, and both its
   ``Build and test the image`` job and its ``docker build`` gate finished
   ``success``. A skipped image job is not a success.
@@ -82,7 +86,12 @@ def gh_api(path: str) -> Any:
 
 def collect(repo: str, sha: str, api: Api) -> tuple[str, list[Candidate]]:
     """Read the pushed tree and every candidate run for the pull request that merged it."""
-    push_tree = str(api(f"repos/{repo}/git/commits/{sha}")["tree"]["sha"])
+    pushed = api(f"repos/{repo}/git/commits/{sha}")
+    push_tree = str(pushed["tree"]["sha"])
+    parents = pushed.get("parents") or []
+    if not parents:
+        return push_tree, []
+    first_parent = str(parents[0]["sha"])
     candidates: list[Candidate] = []
     for pull in api(f"repos/{repo}/commits/{sha}/pulls?per_page=100"):
         if not pull.get("merged_at") or pull.get("merge_commit_sha") != sha:
@@ -96,10 +105,7 @@ def collect(repo: str, sha: str, api: Api) -> tuple[str, list[Candidate]]:
         for run in runs:
             if run.get("head_sha") != head_sha:
                 continue
-            base_sha = _tested_base(run, pull["number"])
-            if base_sha is None:
-                continue
-            status = api(f"repos/{repo}/compare/{base_sha}...{head_sha}")["status"]
+            status = api(f"repos/{repo}/compare/{first_parent}...{head_sha}")["status"]
             jobs = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
             candidates.append(
                 Candidate(
@@ -110,14 +116,6 @@ def collect(repo: str, sha: str, api: Api) -> tuple[str, list[Candidate]]:
                 )
             )
     return push_tree, candidates
-
-
-def _tested_base(run: dict[str, Any], number: int) -> str | None:
-    """The base commit this run was tested against, for the run's own pull request."""
-    for pull in run.get("pull_requests") or []:
-        if pull.get("number") == number:
-            return str(pull["base"]["sha"])
-    return None
 
 
 def main(argv: Sequence[str]) -> int:

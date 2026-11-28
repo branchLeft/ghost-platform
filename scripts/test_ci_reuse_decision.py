@@ -64,15 +64,18 @@ def fake_api(
     job_results: tuple[tuple[str, str], ...] = GOOD_JOBS,
     run_head_sha: str = HEAD,
     run_pulls: list[dict[str, Any]] | None = None,
+    parents: list[dict[str, str]] | None = None,
 ) -> Any:
     """A GitHub API double answering the paths ``collect`` reads."""
     merged = {"number": 7, "merged_at": "2026-11-28T10:00:00Z", "merge_commit_sha": SHA, "head": {"sha": HEAD}}
     pulls = [merged if pull is None else pull]
-    pull_requests = [{"number": 7, "base": {"sha": BASE}}] if run_pulls is None else run_pulls
+    # GitHub leaves a run's pull_requests empty once its pull request is merged.
+    pull_requests = [] if run_pulls is None else run_pulls
+    pushed_parents = [{"sha": BASE}] if parents is None else parents
 
     def api(path: str) -> Any:
         if path == f"repos/o/r/git/commits/{SHA}":
-            return {"tree": {"sha": TREE}}
+            return {"tree": {"sha": TREE}, "parents": pushed_parents}
         if path == f"repos/o/r/git/commits/{HEAD}":
             return {"tree": {"sha": head_tree}}
         if path.startswith(f"repos/o/r/commits/{SHA}/pulls"):
@@ -115,11 +118,16 @@ class CollectTable(unittest.TestCase):
     def test_base_diverged_from_head(self) -> None:
         self.assertEqual("run", outcome(fake_api(compare_status="diverged")))
 
-    def test_run_without_its_pull_request(self) -> None:
-        self.assertEqual("run", outcome(fake_api(run_pulls=[])))
+    def test_merged_run_with_empty_pull_requests_is_reused(self) -> None:
+        # The shape GitHub returns for a merged pull request's run.
+        self.assertEqual("reuse", outcome(fake_api(run_pulls=[])))
 
-    def test_run_of_another_pull_request(self) -> None:
-        self.assertEqual("run", outcome(fake_api(run_pulls=[{"number": 8, "base": {"sha": BASE}}])))
+    def test_run_pull_requests_list_is_never_read(self) -> None:
+        wrong = [{"number": 8, "base": {"sha": "f" * 40}}]
+        self.assertEqual("reuse", outcome(fake_api(run_pulls=wrong)))
+
+    def test_pushed_commit_without_a_parent(self) -> None:
+        self.assertEqual("run", outcome(fake_api(parents=[])))
 
     def test_run_on_another_head(self) -> None:
         self.assertEqual("run", outcome(fake_api(run_head_sha="e" * 40)))
