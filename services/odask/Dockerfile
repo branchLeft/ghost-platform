@@ -5,7 +5,7 @@
 # alone. render-core is not in the context: the service installs the version
 # its package.json pins from GitHub Packages.
 
-FROM node:26.5.0-bookworm-slim
+FROM node:26.13.1-trixie-slim
 
 # Node 26 ships without corepack, so pnpm is installed at the version the
 # package.json files pin.
