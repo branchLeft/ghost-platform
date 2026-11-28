@@ -326,6 +326,45 @@ log; the permission model, the four path variables and what the head does and
 does not anchor are in `src/README.md`. The role that makes the key and the
 copy kept off the host are not built here.
 
+## The hold sink
+
+`createHoldSink` is `RingControllerDependencies.hold`. A hold is an
+operational alert and an incident, and never a page: it is not in the page
+register and nothing here reaches the pager.
+
+- **Raised means durable.** `hold()` writes a record under `<state>/holds/`
+  (atomically, one file per digest, reason and ring) and then rewrites the
+  hold gauge. It resolves only after both, and rejects, with nothing counted
+  as raised, if either fails. A second hold with the same key writes nothing
+  new and files nothing. The record carries no `detail`.
+- **The gauge** is a textfile for `node_exporter`, in the directory named by
+  `RING_CONTROLLER_HOLD_GAUGE_DIR` (it must exist; the unit must be able to
+  write it). `ring_controller_hold_open` counts open holds by reason and ring
+  (the warning alert), and `ring_controller_hold_unfiled_age_seconds` is the
+  age of the oldest hold with no filed item (the second alert, at an hour).
+  The rules and the route are in `shared-infra`.
+- **Filing is `fileUnfiled()`**, called at the start and the end of every
+  tick. It retries every record with no filed item, files one incident issue
+  in the tracker through a GitHub App, and sets `filed` only from the
+  tracker's answer. The App key is read from `RING_CONTROLLER_HOLD_APP_KEY_FILE`
+  each time, under the signing key's permission rules. A key that is not
+  placed, or is refused, is a failure: the record stays unfiled and the age
+  gauge climbs. The idempotence key is a marker line in the item's body, searched
+  for (open and closed) before anything is created.
+- **The incident lifecycle is the estate's own.** The item is an issue
+  labelled `incident` in the tracker, and says it closes only with a link to
+  its entry in `INCIDENTS.md` of the operations docs (standards OPS-5), written
+  by an agent the owner starts. Filing starts no agent and the controller never
+  waits on the item.
+- `resolve(digest)` marks a release's open holds resolved, so the gauge stops
+  reporting them; the record and the filed item stay.
+
+The sabotage pairs are `test/unit/holdSinkSabotage.test.ts`: a write error
+swallowed or not awaited, a hold that ignores its own record, a filer that
+skips the search for its key, a filer that carries on without the key, and a
+sink that records a failed filing as filed each go red in a copy of the
+source and green in the real one.
+
 ## What this module deliberately does not build
 
 Resolved by a recorded owner ruling: the controller never undoes a
