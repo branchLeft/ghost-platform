@@ -236,7 +236,8 @@ The reverse of onboarding, from one recorded approval that carries the `departur
 other (an onboarding approval cannot start it, and a departure approval cannot start an
 onboarding). `planDeparture` is the dry run: it reads the approval and the tenant's own register
 entry and returns the keyed, ordered steps, touching no host. `executeDeparture` runs them through
-the same executor as onboarding (`src/executePlan.ts`), so the retry, state, resume and
+the same executor as onboarding (`src/executePlan.ts`), which refuses any approval whose scopes are
+not exactly the run's own (an approval carrying all four scopes runs neither flow), so the retry, state, resume and
 digest-mismatch rules are the same: a failed step stops the run and is named, and a second call skips
 what is recorded complete.
 
