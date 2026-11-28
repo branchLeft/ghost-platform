@@ -13,7 +13,7 @@ set -eu
 
 ODASK_IMAGE="${1:?usage: test-odask.sh <odask-image-tag>}"
 PEBBLE_IMAGE="ghcr.io/letsencrypt/pebble:2.7.0@sha256:c156cabea562e43ed0060bddc03539c07de40e311b52c6b0e5ea710a496e56b8"
-CHALLTESTSRV_IMAGE="ghcr.io/letsencrypt/pebble-challtestsrv:2.7.0"
+CHALLTESTSRV_IMAGE="ghcr.io/letsencrypt/pebble-challtestsrv:2.7.0@sha256:26789c714fc40ab2de771fb34c06d13232b8ca4f96f77995483d5dfe8744f276"
 CADDY_IMAGE="caddy:2.11.4-alpine@sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b"
 CURL_IMAGE="curlimages/curl:8.16.0@sha256:463eaf6072688fe96ac64fa623fe73e1dbe25d8ad6c34404a669ad3ce1f104b6"
 

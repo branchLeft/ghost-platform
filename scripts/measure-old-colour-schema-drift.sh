@@ -7,8 +7,8 @@
 set -e
 
 ENGINE="${1:?usage: measure-old-colour-schema-drift.sh <mysql|sqlite>}"
-BLUE_TAG="ghost:6.55.0-alpine"
-GREEN_TAG="ghost:6-alpine"
+BLUE_TAG="ghost:6.55.0-alpine@sha256:de23ea18e09f1f6e94dd323c831c3821494fa054b7a55984a5bd0b817fcab918"
+GREEN_TAG="ghost:6-alpine@sha256:3a052ac4c0a74566700ec30283f7f702b81e65ae179e46ce18cca159c8b98702"
 RUN_ID="$$"
 WORKDIR="$(mktemp -d)"
 NET="spike-net-$RUN_ID"
