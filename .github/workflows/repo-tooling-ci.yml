@@ -45,7 +45,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      run: ${{ steps.changes.outputs.run }}
+      scan: ${{ steps.changes.outputs.scan }}
     steps:
       # Full history, so the base commit of the diff below exists on the runner.
       - name: Checkout
@@ -85,7 +85,7 @@ jobs:
             run) run=true ;;
             *) echo "The decision printed: '${decision}'"; exit 1 ;;
           esac
-          echo "run=${run}" >> "$GITHUB_OUTPUT"
+          echo "scan=${run}" >> "$GITHUB_OUTPUT"
           echo "Format and lint have input: ${run}"
 
   format-and-lint:
@@ -93,7 +93,7 @@ jobs:
     needs: changes
     # Runs when the decision says so, and also when the decision itself failed or
     # did not run, so a broken decision can never skip the check.
-    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true') }}
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.scan == 'true') }}
     runs-on: ubuntu-latest
     # Observed 0.28-5.37min over the last 20 successful runs (p95 0.38min) --
     # one outlier at 5.37min, so timeout is set well above that, not the p95.
