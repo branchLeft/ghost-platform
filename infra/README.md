@@ -8,11 +8,9 @@ This repo's IaC, split by shape rather than lumped into one program:
   bucket, the Compose stack and its secrets file). Takes the platform stack's outputs as plain
   constructor args rather than resolving a `StackReference` itself, so it
   stays portable and testable independent of any one caller. Published to
-  GitHub Packages as `@branchleft/ghost-platform-tenant` and instantiated
-  from one repo per tenant, named `ghost-tenant-<name>` and generated from
-  `ghost-platform-tenant-template`. That repo is public unless the tenant
-  asked for it to be private, which is a question put to them before their
-  onboarding starts: the repo and its name disclose that they are a customer.
+  GitHub Packages as `@branchleft/ghost-platform-tenant`. It was instantiated
+  from one repo per tenant until the portal database took over tenant records
+  (superseded on 2026-11-28); the component retires once tenant zero has moved.
   This repo is public and holds only the reusable component, so it never
   carries a tenant's name, hostname or config whatever any one tenant chose --
   a hostname and stack name together are a tenant's identity, and
@@ -73,8 +71,8 @@ This repo's IaC, split by shape rather than lumped into one program:
 
 - **`provisioning/scripts/`** -- not a Pulumi program: the bucket-fencing,
   tenant-passphrase-escrow and provisioning-scoping guard scripts
-  `.github/workflows/provision-tenant.yml` calls at tenant-onboarding time,
-  plus their unit tests. Pure-stdlib Python, tested on every PR and push by
+  `.github/workflows/provision-tenant.yml` calls at tenant-onboarding time
+  until that workflow is removed, plus their unit tests. Pure-stdlib Python, tested on every PR and push by
   `.github/workflows/infra-provisioning-scripts-ci.yml`.
 
 Why split at all, rather than one program with a `sites`-style array (the
@@ -83,7 +81,7 @@ because every site there shares one load balancer -- the array *is* the
 resource graph. It doesn't fit here: `hosts/`'s resources exist once, full
 stop, while a tenant's resources are a repeated unit instantiated per tenant
 from a different repo entirely. A shared array in this repo would either
-force tenant identity into a public repo -- the thing the per-tenant repo
-split exists to prevent -- or force the reusable component to import a stack
+force tenant identity into a public repo -- the thing the old per-tenant repo
+split existed to prevent -- or force the reusable component to import a stack
 it has no business depending on. Two directories, two different Pulumi
 artifact shapes (stack vs. component), keeps that boundary honest.

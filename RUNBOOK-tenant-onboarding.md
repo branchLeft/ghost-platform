@@ -1,3 +1,5 @@
+> Superseded on 2026-11-28: tenants are no longer created through a tenant repository or provision-tenant.yml. A tenant is a record in the portal database, applied by the provisioning controller on ops1. This runbook is kept until that workflow is removed.
+
 # Runbook — onboarding and tearing down a tenant
 
 The whole sequence for putting one Ghost tenant on a shared Hetzner app host,

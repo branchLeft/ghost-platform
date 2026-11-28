@@ -9,12 +9,14 @@ share an app host, a MySQL host and an object-storage account; each gets its
 own Compose stack under its own UID, its own logical database and DB user, and
 its own media bucket.
 
-Nothing in this repo names a tenant. A tenant's identity lives in its own
-repo — named `ghost-tenant-<name>`, generated from
-[`ghost-platform-tenant-template`](https://github.com/branchLeft/ghost-platform-tenant-template),
-and public unless that tenant asked for it to be private. That question is put
-to the tenant before their onboarding starts, because a public repo and its
-name disclose that they are a customer.
+Nothing in this repo names a tenant. A tenant is a record in the portal
+database on `ops1`, applied by the provisioning controller; its identity lives
+there, not in any repository.
+
+> Superseded on 2026-11-28: a tenant was its own repository, named
+> `ghost-tenant-<name>` and generated from `ghost-platform-tenant-template`, and
+> public unless the tenant asked for private. The portal database replaces it.
+> Until tenant zero moves to the tenant ring, its existing repository remains.
 
 ## What's here
 
@@ -97,8 +99,7 @@ unset, refuses a registered tenant name. Copies in the packages are generated
 by `scripts/sync-tenant-name-register.py` and checked in CI; see
 `infra/tenant/naming.md`. Customer tenant names are deliberately not in the
 register, which is public: the control plane refuses a taken name when it accepts
-the sign-up (`portal/data/README.md`), `provision-tenant.yml` stops when the
-tenant's own repository already exists, and CI fails if a customer name reaches
+the sign-up (`portal/data/README.md`), and CI fails if a customer name reaches
 the register or a published package
 (`scripts/assert-register-holds-no-customer-names.js`).
 
