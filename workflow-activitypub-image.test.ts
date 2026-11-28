@@ -254,11 +254,7 @@ test('the migrate source build pins the six flagged modules and never runs go ge
     'github.com/klauspost/compress@v1.20.5',
     'github.com/go-jose/go-jose/v4@v4.1.9',
   ]) {
-    assert.match(
-      tool,
-      new RegExp(pin.replace(/[./]/g, (c) => '\\' + c) + '(\\s|$)', 'm'),
-      `${pin} is pinned`
-    );
+    assert.ok(tool.split(/\s+/).includes(pin), `${pin} is pinned`);
   }
 });
 
