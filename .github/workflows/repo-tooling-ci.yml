@@ -245,6 +245,11 @@ jobs:
       - name: Tenant image gauge tests
         run: python3 -m unittest discover -s scripts -p 'test_tenant_image_gauge.py'
 
+      # The promotion trigger's derivation: a Ghost pin change, and nothing else,
+      # is a release, and the digest is the registry's, never a tag's guess.
+      - name: Promotion input derivation tests
+        run: python3 -m unittest discover -s scripts -p 'test_derive_promotion_inputs.py' -v
+
       - name: Apply-gate operands on the ghost-platform calls
         run: python3 -m unittest discover -s scripts -p 'test_apply_gate_operands.py' -v
 

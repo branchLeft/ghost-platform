@@ -11,6 +11,12 @@ on:
       - promote/**
       - gate-set/gate-set.mjs
       - services/release-classifier/**
+      - workflow-promote-candidate.test.js
+      - workflow-promote-candidate-trigger.test.ts
+      - test-support/workflow-text.ts
+      - .github/workflows/promote-candidate.yml
+      - .github/workflows/promote-candidate-trigger.yml
+      - .github/workflows/registry-push.yml
       - .github/workflows/promote-ci.yml
   pull_request:
     branches: [main]
@@ -18,6 +24,12 @@ on:
       - promote/**
       - gate-set/gate-set.mjs
       - services/release-classifier/**
+      - workflow-promote-candidate.test.js
+      - workflow-promote-candidate-trigger.test.ts
+      - test-support/workflow-text.ts
+      - .github/workflows/promote-candidate.yml
+      - .github/workflows/promote-candidate-trigger.yml
+      - .github/workflows/registry-push.yml
       - .github/workflows/promote-ci.yml
 
 permissions:
@@ -55,3 +67,8 @@ jobs:
 
       - name: Test
         run: node --test promote/*.test.mjs
+
+      # The two workflows that sign and publish a candidate, read as text: the
+      # signing workflow's grants and the trigger's fork guard and dispatch.
+      - name: Workflow shape tests
+        run: node --test workflow-promote-candidate.test.js workflow-promote-candidate-trigger.test.ts

@@ -9,15 +9,19 @@ name: Promote candidate
 #
 # Fixed code only: no model, no agent and no person in the path. A refusal is a
 # consent predicate, signed like any other, and whoever applies it refuses it.
-# Nothing here pushes an image or calls a host; nothing calls this workflow yet.
-# promote/README.md has the fields, the three jobs and what is not claimed.
+# Nothing here pushes an image or calls a host. promote-candidate-trigger.yml
+# dispatches it after a Ghost pin change has been pushed, scanned and attested.
+# promote/README.md has the fields, the jobs and what is not claimed.
 #
-# Three jobs, so the one that can sign installs nothing:
+# Four jobs, so the one that can sign installs nothing:
 #   gates   pulls the digest and runs the gate set. Reads packages.
 #   decide  reads Ghost's migrations at both tags and builds the predicate.
 #           Installs the classifier's one dependency. Cannot sign.
 #   attest  checks the predicate file, signs it, verifies it as a host will, and
 #           proves a wrong signer is refused. Installs nothing.
+#   release publishes the predicate as the one asset of a release tagged
+#           promotion-<digest hex>, only after attest verified. It holds the one
+#           contents write grant and signs nothing.
 
 on:
   workflow_dispatch:
@@ -311,3 +315,41 @@ jobs:
             --repo branchLeft/ghost-platform \
             --signer-workflow branchLeft/ghost-platform/.github/workflows/promote-candidate.yml \
             --version "$VERSION" --from-version "$FROM_VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Publishes the candidate for the ring controller to find. The release and its
+  # asset are a pointer and a record for people: the controller takes digest,
+  # version and route from the attestation it verifies, never from this asset.
+  # `contents: write` is held by this job alone, and it runs only after attest.
+  # Creating a release fails when its tag or release exists, so a published
+  # candidate is never replaced; `--target` names the commit this run read.
+  release:
+    name: Publish the candidate release
+    needs: attest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download the predicate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: promotion-predicate
+          path: ${{ runner.temp }}/promotion
+
+      - name: Publish the release with the predicate as its one asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          cp "$RUNNER_TEMP/promotion/predicate.json" "$RUNNER_TEMP/release/promotion-predicate.json"
+          gh release create "promotion-${IMAGE_DIGEST#sha256:}" \
+            "$RUNNER_TEMP/release/promotion-predicate.json" \
+            --repo "$REPO" \
+            --target "$TARGET" \
+            --latest=false \
+            --title "Promotion candidate $VERSION" \
+            --notes "Candidate $VERSION, from $FROM_VERSION, for image digest $IMAGE_DIGEST. The asset is the signed predicate. The ring controller verifies the attestation on the digest and reads nothing from this release but which digest to look at."
