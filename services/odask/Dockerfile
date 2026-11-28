@@ -37,4 +37,10 @@ USER 1000
 # refuses to start without it.
 EXPOSE 9000
 
+# Liveness: GET /healthz on the bind address the operator set (BIND_HOST, a
+# specific address, never a wildcard -- src/config.ts refuses one). Uses node,
+# which the image has; the slim base has no curl.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["node", "-e", "const h=process.env.BIND_HOST;const p=process.env.PORT||'9000';fetch('http://'+(h.includes(':')?'['+h+']':h)+':'+p+'/healthz').then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
+
 CMD ["node", "dist/server.js"]
