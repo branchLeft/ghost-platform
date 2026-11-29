@@ -140,7 +140,11 @@ jobs:
           # the attestation API into its own directory, and must come back as exactly one file.
           mkdir -p "${RUNNER_TEMP}/attestation"
           (cd "${RUNNER_TEMP}/attestation" && gh attestation download "${RUNNER_TEMP}/release/${name}" --repo "${GITHUB_REPOSITORY}")
-          bundles=("${RUNNER_TEMP}/attestation"/sha256-*.jsonl)
+          # gh writes the bundle as sha256:<digest>.jsonl (colon); accept a hyphen too. With nullglob
+          # an unmatched pattern yields an empty array, so the count test fails instead of passing.
+          shopt -s nullglob
+          bundles=("${RUNNER_TEMP}/attestation"/sha256[:-]*.jsonl)
+          shopt -u nullglob
           test "${#bundles[@]}" -eq 1
           cp "${bundles[0]}" "${RUNNER_TEMP}/release/${name}.sigstore.json"
 
