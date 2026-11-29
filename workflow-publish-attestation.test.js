@@ -15,7 +15,7 @@ const ROOT = import.meta.dirname;
 const REPO = 'branchLeft/ghost-platform';
 const ACTION = 'branchLeft/github-workflows/.github/actions/attest-npm-tarball';
 const ACTION_SHA = '97d842affb6ca6a556cc727d1a56dcac15db76af';
-const ACTION_LINE = `${ACTION}@${ACTION_SHA} # main 2026-11-29`;
+const ACTION_LINE = `${ACTION}@${ACTION_SHA} # v1.3.4`;
 const SIGNING = ['id-token: write', 'attestations: write'];
 
 const uncommented = (file) =>
