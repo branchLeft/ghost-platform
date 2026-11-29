@@ -13,10 +13,7 @@ Nothing in this repo names a tenant. A tenant is a record in the portal
 database on `ops1`, applied by the provisioning controller; its identity lives
 there, not in any repository.
 
-> Superseded on 2026-11-28: a tenant was its own repository, named
-> `ghost-tenant-<name>` and generated from `ghost-platform-tenant-template`, and
-> public unless the tenant asked for private. The portal database replaces it.
-> Until tenant zero moves to the tenant ring, its existing repository remains.
+The blog's repository remains until tenant zero moves to the tenant ring.
 
 ## What's here
 

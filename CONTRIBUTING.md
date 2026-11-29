@@ -56,8 +56,6 @@ If a hook fails it usually auto-fixes the issue (Prettier, whitespace) — re-st
 
 **Nothing in this repo may name a tenant** — not in code, comments, commit messages, or CI logs. A hostname and a stack name together are a tenant's identity. A tenant is a record in the portal database, applied by the provisioning controller; no tenant repository exists in the new model.
 
-> Superseded on 2026-11-28: tenant stacks lived in one repo per tenant, generated from `ghost-platform-tenant-template` and public unless the tenant asked for private. The portal database record replaces it.
-
 ## Comment style
 
 Comments state what the code cannot: a constraint, an invariant, a reason a naive approach fails. They do not narrate what the code does, and they do not record the development process — no ticket IDs, no names, no dated verification logs, no decision history. That belongs in the PR description.

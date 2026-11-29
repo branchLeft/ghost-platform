@@ -8,9 +8,9 @@ This repo's IaC, split by shape rather than lumped into one program:
   bucket, the Compose stack and its secrets file). Takes the platform stack's outputs as plain
   constructor args rather than resolving a `StackReference` itself, so it
   stays portable and testable independent of any one caller. Published to
-  GitHub Packages as `@branchleft/ghost-platform-tenant`. It was instantiated
-  from one repo per tenant until the portal database took over tenant records
-  (superseded on 2026-11-28); the component retires once tenant zero has moved.
+  GitHub Packages as `@branchleft/ghost-platform-tenant`. Tenant records live in
+  the portal database, not in a repository per tenant; the component retires
+  once tenant zero has moved.
   This repo is public and holds only the reusable component, so it never
   carries a tenant's name, hostname or config whatever any one tenant chose --
   a hostname and stack name together are a tenant's identity, and
