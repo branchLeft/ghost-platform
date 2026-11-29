@@ -1611,6 +1611,14 @@
       "reason": "No fix: Red Hat rates this RHEL 9 cyrus-sasl Not affected; grype reports no fix only because it has no RHEL state for it (the only fix is in Hummingbird, a different product). The newest UBI 9 build (2.1.27-22.el9) is already installed by the image's microdnf update. Reachability of the SRP plugin in the running server is not yet shown. Pending the owner's decision on the SEC-5 scan exemption. Revisit when UBI ships a fix, then remove this entry.",
       "granted": "2026-11-28",
       "expires": "2026-12-28"
+    },
+    {
+      "vulnerability": "CVE-2026-124851",
+      "package": "libzstd",
+      "image": "ghcr.io/branchleft/percona-server",
+      "reason": "No fix: the image scan reports no fixed version for this advisory in libzstd 1.5.5-1.el9. Reachability in the running server is not established here. Accepted by the owner on 2026-11-28 under SEC-5. Revisit when UBI ships a libzstd fix, then remove this entry.",
+      "granted": "2026-11-28",
+      "expires": "2026-12-28"
     }
   ]
 }
