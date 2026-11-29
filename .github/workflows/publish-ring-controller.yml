@@ -108,7 +108,7 @@ jobs:
           echo "ref=refs/tags/ring-controller-v${version}" >> "${GITHUB_OUTPUT}"
 
       - name: Attest the tarball
-        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@f559ca696956d3d58440f56666d85f36c829c08b # v1.2.7
+        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@97d842affb6ca6a556cc727d1a56dcac15db76af # github-workflows#138
         with:
           tarball: ${{ steps.pack.outputs.tarball }}
           repo: branchLeft/ghost-platform
