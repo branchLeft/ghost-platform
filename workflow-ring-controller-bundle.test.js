@@ -32,7 +32,7 @@ test('holds the signing grants and contents: write, on its one job only', () => 
 test('attests through the shared npm-tarball action, pinned to its release, before the release', () => {
   assert.match(
     text,
-    /uses: branchLeft\/github-workflows\/\.github\/actions\/attest-npm-tarball@97d842affb6ca6a556cc727d1a56dcac15db76af # github-workflows#138/
+    /uses: branchLeft\/github-workflows\/\.github\/actions\/attest-npm-tarball@97d842affb6ca6a556cc727d1a56dcac15db76af # main 2026-11-29/
   );
   assert.doesNotMatch(text, /actions\/attest-build-provenance@/);
   assert.ok(
