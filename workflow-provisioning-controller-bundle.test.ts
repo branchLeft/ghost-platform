@@ -19,7 +19,7 @@ import {
 const text = uncommented('provisioning-controller-bundle.yml');
 
 const ATTEST =
-  /uses: branchLeft\/github-workflows\/\.github\/actions\/attest-npm-tarball@f559ca696956d3d58440f56666d85f36c829c08b # v1\.2\.7/;
+  /uses: branchLeft\/github-workflows\/\.github\/actions\/attest-npm-tarball@97d842affb6ca6a556cc727d1a56dcac15db76af # v1.3.4/;
 const SIGNER =
   /signer-workflow: branchLeft\/ghost-platform\/\.github\/workflows\/provisioning-controller-bundle\.yml/;
 
