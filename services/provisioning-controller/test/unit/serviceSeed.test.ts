@@ -91,6 +91,14 @@ describe('the seed of promotion requests', () => {
     expect(problems).toEqual(['seed-no-demo']);
   });
 
+  it('is no seed, and reports nothing, when the seed file is absent', () => {
+    rig = makeRig();
+    const problems: string[] = [];
+    const service = boot(join((rig as Rig).dir, 'absent.json'), problems);
+    expect(service.store.snapshot().requests).toEqual([]);
+    expect(problems).toEqual([]);
+  });
+
   it('refuses a seed another user can write, and records nothing', () => {
     rig = makeRig();
     const problems: string[] = [];
@@ -129,8 +137,8 @@ describe('the seed file in the configuration', () => {
     PROVISIONING_STATE_DIR: '/state',
   };
 
-  it('is absent when the environment does not name it', () => {
-    expect(readServiceConfig(valid)).not.toHaveProperty('seedFile');
+  it('is seed.json beside the register when the environment does not name it', () => {
+    expect(readServiceConfig(valid).seedFile).toBe('/run/seed.json');
   });
 
   it('is read when it is named, and must be an absolute path', () => {

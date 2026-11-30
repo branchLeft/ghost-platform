@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 export class ServiceConfigError extends Error {
   constructor(message: string) {
@@ -18,7 +18,7 @@ export interface ServiceConfig {
   readonly demosFile: string;
   /** Where the service writes its state and the approval ledger. */
   readonly stateDir: string;
-  /** Promotion requests to record once (see seedFile.ts); absent means no seed. */
+  /** Promotion requests to record once (see seedFile.ts). Unset, it is `seed.json` beside the register. */
   readonly seedFile?: string;
 }
 
@@ -57,6 +57,8 @@ export function readServiceConfig(
     tenantCredentialsFile: pathFrom(env, FILE_VARIABLES.tenantCredentialsFile),
     demosFile: pathFrom(env, FILE_VARIABLES.demosFile),
     stateDir: pathFrom(env, FILE_VARIABLES.stateDir),
-    ...(env[FILE_VARIABLES.seedFile] ? { seedFile: pathFrom(env, FILE_VARIABLES.seedFile) } : {}),
+    seedFile: env[FILE_VARIABLES.seedFile]
+      ? pathFrom(env, FILE_VARIABLES.seedFile)
+      : join(dirname(pathFrom(env, FILE_VARIABLES.demosFile)), 'seed.json'),
   };
 }

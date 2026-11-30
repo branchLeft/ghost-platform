@@ -78,13 +78,15 @@ export function createService(options: ServiceOptions): Service {
     try {
       const info = statSync(config.seedFile);
       stamp = `${String(info.mtimeMs)}:${String(info.size)}:${String(info.ino)}`;
-    } catch {
-      stamp = 'unreadable';
+    } catch (error) {
+      // No seed file is no seed: a deployment that does not use one is not reported.
+      stamp = (error as { code?: string }).code === 'ENOENT' ? 'absent' : 'unreadable';
     }
     const key = `${stamp}|${registerStamp}`;
     if (key === seedKey) return;
     // Set before the requests are recorded: recording reads the store, which calls back here.
     seedKey = key;
+    if (stamp === 'absent') return;
     let requests: ReturnType<typeof readSeed>;
     try {
       requests = readSeed(config.seedFile);
