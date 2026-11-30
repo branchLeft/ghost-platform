@@ -18,7 +18,7 @@ import {
 
 // The pinned digest the demo host's spool runs (scripts/test-demo-mail-spool.sh).
 export const PINNED_SPOOL =
-  'ghcr.io/branchleft/mailgun-shim@sha256:c32a32e93025aeb2b397b5dbf8e8b17e59256f56e3e881ffc49c71f6b8965571';
+  'ghcr.io/branchleft/mailgun-shim@sha256:609cff3e9a14ec003c076365977908025ddba9d0ceb5c6b5cccb75fa3009b436';
 // The gate's own drain network and the spool's address on it. The spool's drain
 // listener binds that one address (SHIM_DRAIN_HOST), as production's does.
 // Separate from production's subnet (render-core's MAIL_SPOOL_DRAIN_SUBNET) on
