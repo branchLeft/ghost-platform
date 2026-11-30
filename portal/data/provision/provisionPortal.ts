@@ -1417,30 +1417,19 @@ async function grantWhatManifestGives(
 
 /**
  * Brings a provisioned portal database up to this image's manifest when
- * principals the manifest names are absent from it (the server was provisioned
- * before the image added them), and applies the pending migrations. It reads
- * the administrator URL and the migrator URL and, for the provisioner and
- * prospect logins alone, an optional password file: a login it creates gets
- * that password when a file is named for it, and otherwise a password made
- * here, held in memory and written nowhere, so no one holds it; a login that
- * exists keeps its password, which is never rotated or probed with, and a file
- * named for it is not used. When no principal is absent and the manifest is
- * whole it reads and writes nothing.
+ * principals it names are absent (see README, "Adding the principals a
+ * provisioned database lacks"), then applies the pending migrations.
  *
- * The principals, their memberships, what the manifest gives them on the
- * objects already there and the connection privilege are written in one
- * administrator transaction in the portal database, so no failure leaves a
- * principal without its grants: it is all there or none of it is. A failure
- * after that (the probes, the migrations) leaves a server whose roles and
- * grants match the manifest, and the migrations the routine path applies. A
- * server that an older build of this command left with the roles and no
- * grants is repaired the same way: when no principal is absent but the
- * manifest is not whole, the principals are given what it grants them and the
- * check is run again.
+ * Reads the administrator URL, the migrator URL and, for the provisioner and
+ * prospect logins alone, an optional password file used only for a login this
+ * run creates. A login that exists keeps its password. The principals, their
+ * memberships, their grants on what exists and CONNECT are one administrator
+ * transaction, so no failure leaves a principal without its grants; with none
+ * absent and the manifest not whole, the grants are repaired. With none absent
+ * and the manifest whole it writes nothing.
  *
- * It refuses a database that is not initialised, a migrator that is absent
- * (its password is the one this run holds) and any difference from the
- * manifest beyond the absent principals, before it writes.
+ * Refuses an uninitialised database, an absent migrator and any difference
+ * from the manifest beyond the absent principals.
  */
 export async function addMissingPrincipals(
   config: ProvisionConfig,
