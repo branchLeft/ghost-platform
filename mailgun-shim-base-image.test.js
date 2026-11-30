@@ -45,3 +45,11 @@ test('mailgun-shim Dockerfile loads the service modules before it ships', () => 
     'the smoke step must run after the dev dependencies are pruned'
   );
 });
+
+// Standards CON-4 reads a numeric non-root user and CON-14 a HEALTHCHECK in the
+// final stage; the gate fails the Standards job on a Dockerfile that has neither.
+test('mailgun-shim Dockerfile runs as a numeric user and declares a health check', () => {
+  const text = fs.readFileSync(DOCKERFILE, 'utf8');
+  assert.match(text, /^USER 1000$/m);
+  assert.match(text, /^HEALTHCHECK .*\\\n\s+CMD \[.*\/healthz.*\]$/m);
+});

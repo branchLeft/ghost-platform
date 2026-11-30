@@ -71,6 +71,12 @@ RUN pnpm prune --prod \
 # Both fail the build here rather than the container at start.
 RUN node --input-type=module -e "await import('/app/dist/mailgunFields.js'); const { default: Database } = await import('better-sqlite3'); new Database(':memory:').close()"
 
-USER node
+# 1000 is the base's `node` user. The numeric form is what standards CON-4 reads.
+USER 1000
 EXPOSE 8080 25
+
+# The same probe the host's Compose file declares, so an image run without it
+# still reports its health (standards CON-14).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 CMD ["node", "dist/server.js"]
