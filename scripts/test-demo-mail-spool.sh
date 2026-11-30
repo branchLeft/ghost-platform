@@ -172,7 +172,12 @@ on_host "install -d -m 0755 /etc/branchleft /opt/branchleft/mail-spool &&
     chmod 0600 /etc/branchleft/mail-spool.env &&
     cp /work/compose.yml /opt/branchleft/mail-spool/compose.yml"
 apply_policy
-on_host "cd /opt/branchleft/mail-spool && docker compose --env-file /etc/branchleft/mail-spool.env up -d --wait" >/dev/null
+if ! on_host "cd /opt/branchleft/mail-spool && docker compose --env-file /etc/branchleft/mail-spool.env up -d --wait" >/dev/null; then
+    echo "FAIL: the spool did not come up healthy; its state, health log and container log follow"
+    on_host "docker inspect -f 'state={{json .State}}' $SPOOL_C" || true
+    on_host "docker logs $SPOOL_C" 2>&1 || true
+    exit 1
+fi
 wait_spool_healthy
 pass "the spool started from the rendered file and is healthy"
 
