@@ -13,8 +13,10 @@ of the spool Compose file (`SPOOL_COMPOSE_PATH`). Point it at the copy in the
 signed commit that is pushed to demo1 (the role's vendored
 `mail-spool-compose.demo1.yml`), and the image sent and the image the host
 holds the spool to are the same digest. A file with no `image:` line, two,
-another repository, or a tag in place of a digest is refused before anything
-is verified or pulled (`pinnedSpoolDigest`).
+another repository, or a tag with no digest is refused before anything is
+verified or pulled (`pinnedSpoolDigest`). The line may be `name@sha256:<digest>` or
+`name:<tag>@sha256:<digest>` (the form the standards' CON-3 reads); the tag must be
+a plain Docker tag and is never sent or trusted, only the digest is.
 
 After the pin it runs `pushOciImage`'s own checks: the attestation must verify
 from `mailgun-shim-image.yml`, and the image the engine pulled must report that
