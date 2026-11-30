@@ -245,7 +245,7 @@ jobs:
       - name: Decide whether the plan changes anything
         id: noop
         if: always()
-        uses: branchLeft/github-workflows/.github/actions/plan-has-changes@67a95dfcfe1267c741170762107f35d8b92002b2 # v1.3.4+67a95dfc (main, no release tag yet)
+        uses: branchLeft/github-workflows/.github/actions/plan-has-changes@520ef9a6aec87dc5b42b2386915c047d2b478946 # v1.3.4+520ef9a6 (main, no release tag yet)
         with:
           preview-json: preview.json
           plan-file: preview-plan.json
