@@ -6,7 +6,7 @@
 # locally, before the isolated no-egress network in the live test even
 # exists; nothing about running a container from this image later needs to
 # reach anywhere.
-FROM node:22-alpine
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
 # GNU coreutils, not busybox: the real wrapper runs
 # `timeout --signal=KILL`, a long option busybox's `timeout` refuses, and
 # production hosts (Debian) ship GNU coreutils.
