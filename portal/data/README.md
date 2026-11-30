@@ -819,6 +819,48 @@ run (with the password files it needs; the prospect's is optional) comes first, 
 `--migrate-only` for later migrations. It skips step 5, which needs the other logins' passwords. Run again
 with nothing pending, it applies nothing and prints `no pending migrations`.
 
+### Adding the principals a provisioned database lacks
+
+```sh
+node dist/provision/provisionMain.js --add-principals
+```
+
+For a database provisioned by an older image that lacks principals this image's
+manifest names (the provisioner or the prospect role and login), with no
+password to hand for the logins that exist. Reads `PORTAL_ADMIN_URL_FILE` and
+`PORTAL_MIGRATOR_URL_FILE` (and the optional name variables). It reads no
+password file but two optional ones, `PORTAL_PROVISIONER_PASSWORD_FILE` and
+`PORTAL_PROSPECT_PASSWORD_FILE`, the passwords to create those two logins with.
+It does three things:
+
+1. As the administrator, in one transaction in the portal database, creates
+   every principal the server lacks, with the login's one role, and gives each
+   what the manifest gives it on the objects already there, and `CONNECT`.
+   Roles, memberships and grants are committed together or not at all, so no
+   failure leaves a role without its grants. A login it creates gets the
+   password in its file when one is named, and otherwise a password made in
+   memory, written and logged nowhere, so no one holds it; naming a password
+   file in a later full run sets one. A login that exists keeps its password:
+   it is never rotated or probed with, and a file named for it is not used.
+2. Observes the loaded pg_hba rules by logging each created login in to every
+   other database; a login that gets in refuses the run (the roles and grants
+   stay, matching the manifest).
+3. Applies the pending migrations and checks the full manifest before commit,
+   as `--migrate-only` does.
+
+It refuses, before any write, a database that is not initialised, a migrator
+that is absent (its password is the one the run is given, so only the full
+provision can make it) and any difference from the manifest beyond the absent
+principals. With no principal absent and the manifest whole it reads and
+writes nothing and prints `no principal is absent`. With no principal absent
+and the manifest not whole (what an earlier build of this command left when it
+stopped between creating the roles and granting them) it gives every principal
+but the migrator what the manifest gives it, checks again, and prints
+`repaired: the server matches the manifest`, or refuses naming each difference
+that is no missing grant. The created logins are not smoke-tested, since no one
+holds their passwords, and the run says so. The last line of a run that exits 0
+is `portal principals complete`.
+
 **What the routine path does not observe.** A superuser reads catalogs the
 migrator cannot, so from the migrator's vantage the check is narrower, and it
 says so: after the transaction's final check it prints one
