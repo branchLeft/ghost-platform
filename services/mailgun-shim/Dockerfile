@@ -11,9 +11,17 @@
 FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 
 # Alpine's zlib fix is not in the base's package index until upgraded here.
-# libcrypto3 and libssl3 ship below their fixed release (3.5.9-r1) in the base,
-# and the image scan fails on those high findings, so they are upgraded here too.
-RUN apk upgrade --no-cache zlib libcrypto3 libssl3
+#
+# Node is the official musl build with OpenSSL linked in, and the shim opens no
+# TLS connection itself, so nothing here loads libcrypto3 or libssl3. Their
+# 3.5.9-r1 release, the newest Alpine has, carries five high findings with no
+# fix, which the image scan blocks. They are only there for apk and ssl_client
+# (busybox's TLS helper); the image installs nothing after this layer, so all
+# five packages go in the same layer as the upgrade, and the scan has none of
+# them to report. The smoke step after `pnpm prune` proves node and the
+# service's modules still load without them.
+RUN apk upgrade --no-cache zlib \
+ && apk del --no-cache apk-tools libapk ssl_client libssl3 libcrypto3
 
 # Node 26 ships without corepack, so pnpm is installed at the version the
 # package.json pins. npm is removed in the same layer: it is only the installer
@@ -57,6 +65,11 @@ COPY drizzle ./drizzle
 # same layer as the last pnpm call.
 RUN pnpm prune --prod \
  && rm -rf /usr/local/lib/node_modules/pnpm /usr/local/bin/pnpm /usr/local/bin/pnpx /root/.local/share/pnpm /root/.cache/pnpm
+
+# What the build cannot otherwise catch: a package the service imports that
+# `pnpm prune --prod` removed, or a native module that cannot load on this base.
+# Both fail the build here rather than the container at start.
+RUN node --input-type=module -e "await import('/app/dist/mailgunFields.js'); const { default: Database } = await import('better-sqlite3'); new Database(':memory:').close()"
 
 USER node
 EXPOSE 8080 25
