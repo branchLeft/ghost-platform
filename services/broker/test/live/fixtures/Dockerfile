@@ -7,7 +7,10 @@
 # exists; nothing about running a container from this image later needs to
 # reach anywhere.
 FROM node:22-alpine
-RUN apk add --no-cache docker-cli python3
+# GNU coreutils, not busybox: the real wrapper runs
+# `timeout --signal=KILL`, a long option busybox's `timeout` refuses, and
+# production hosts (Debian) ship GNU coreutils.
+RUN apk add --no-cache docker-cli python3 coreutils
 
 # This container has no `sudo` and runs everything as its one built-in
 # `root`, so there is no separate unprivileged "broker" account here the
