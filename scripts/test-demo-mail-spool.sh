@@ -12,7 +12,7 @@ NET="$PREFIX-net"
 DIND_IMAGE="docker:27-dind"
 PROBE_IMAGE="python:3.12-alpine"
 # ghcr.io/branchleft/mailgun-shim:latest at the time of writing (df3092c).
-SPOOL_IMAGE="${SPOOL_IMAGE:-ghcr.io/branchleft/mailgun-shim@sha256:609cff3e9a14ec003c076365977908025ddba9d0ceb5c6b5cccb75fa3009b436}"
+SPOOL_IMAGE="${SPOOL_IMAGE:-ghcr.io/branchleft/mailgun-shim@sha256:c32a32e93025aeb2b397b5dbf8e8b17e59256f56e3e881ffc49c71f6b8965571}"
 # The spool image is a private GHCR package. The workflow hands in the run's own
 # read token; it goes to the stand-in host's docker login on stdin and nowhere
 # else (no argument, no file here, no echo).
