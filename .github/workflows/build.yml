@@ -104,6 +104,12 @@ jobs:
     # 45 min: the broker's image push adds a docker save and a load of the
     # built Ghost image (about 1 GB) on top of the 35 min the jobs above take.
     timeout-minutes: 45
+    # packages: read is for the one install step that fetches @branchleft/*
+    # from GitHub Packages. The token is passed to that step alone; the
+    # test step below runs PR-authored code without it.
+    permissions:
+      contents: read
+      packages: read
 
     steps:
       - name: Checkout
@@ -246,7 +252,6 @@ jobs:
           grep 'Done means "the transfer time' "$log" >> "$GITHUB_STEP_SUMMARY"
         env:
           GHOST_IMAGE: ghost-platform:ci
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # The check the ruleset requires. It always runs, so a change that skips the
   # image job still reports. It fails unless the image job succeeded whenever the
