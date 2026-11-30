@@ -264,7 +264,9 @@ describe.skipIf(!canRun)('LIVE — push delivery to an egress-denied host', () =
     const elapsedMs = performance.now() - startedMs;
     transferReport = `Done means "the transfer time for a Ghost image is recorded": ${GHOST_IMAGE} (${tarBytes} bytes) pushed and loaded in ${(elapsedMs / 1000).toFixed(3)} s`;
 
-    expect(result.ok).toBe(true);
+    // The refusal's status and body go into the failure message, so a CI run
+    // says why the push was refused rather than only that it was.
+    expect(result.ok, `push refused: ${result.status} ${JSON.stringify(result.body)}`).toBe(true);
     expect(result.status).toBe(200);
     expect(result.body).toMatchObject({ digest: expectedDigest, imageId: imageIdFull });
 
