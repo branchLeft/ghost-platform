@@ -280,6 +280,8 @@ DRAIN_OUT="$(on_host "docker exec -i $SPOOL_C node - 2 < /work/drainack.js" 2>&1
 # drainack.js prints each subject as it is drained, before it acks that message.
 GOT="$(echo "$DRAIN_OUT" | sed -n 's/^drained: //p' | sort)"
 WANT="$(printf 'magic link %s\nnewsletter %s\n' "$SMTP_MARK" "$HTTP_MARK" | sort)"
+echo "$DRAIN_OUT" | sed 's/^/    drainack: /'
+[ "$DRAIN_RC" -eq 0 ] || on_host "docker logs --tail 40 $SPOOL_C" 2>&1 | sed 's/^/    spool log: /'
 if [ "$GOT" = "$WANT" ]; then
     pass "the two drained messages are the SMTP and bulk messages that were sent"
 else

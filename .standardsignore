@@ -1,2 +1,3 @@
 widgets/dist/*	CMT-3	# vendored third-party bytes pinned by sha384
 adapters/scanning-storage/src/pdq-ts/*	CMT-3	# vendored third-party bytes pinned by sha256 in PIN.json
+render-core/test/golden/mail-spool-compose.demo1.yml	CON-3	# the signed sender and the host role take only name@sha256:digest; the digest alone fixes the image
