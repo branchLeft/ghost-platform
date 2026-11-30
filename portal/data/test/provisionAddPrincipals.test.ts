@@ -183,7 +183,7 @@ describe('--add-principals on a real server', () => {
   }, 60000);
 
   async function provisionedBeforeNewPrincipals(): Promise<void> {
-    const older = await run({ migrations: readMigrations().slice(0, 3) });
+    const older = await run({ migrations: readMigrations().slice(0, 4) });
     expect(older.err).toEqual([]);
     expect(older.code).toBe(0);
     await dropProvisionerAndProspect();
@@ -203,7 +203,7 @@ describe('--add-principals on a real server', () => {
         `${PROVISIONER} created with a password no one holds`,
         `${PROSPECT} created with a password no one holds`,
         'granted what the manifest gives the created principals on what exists',
-        'applied migration 0010_demo_request',
+        'applied migration 0004_moderation_setting',
         'post-check passed: the server matches the manifest',
         'portal principals complete',
       ])
@@ -248,7 +248,7 @@ describe('--add-principals on a real server', () => {
   });
 
   it('is a no-op on a server that lacks nothing, even one with migrations pending', async () => {
-    const older = await run({ migrations: readMigrations().slice(0, 3) });
+    const older = await run({ migrations: readMigrations().slice(0, 4) });
     expect(older.code).toBe(0);
     const verifiers = await logins();
     const state = await stateSnapshot();
@@ -300,8 +300,8 @@ describe('--add-principals on a real server', () => {
     await provisionedBeforeNewPrincipals();
     const all = readMigrations();
     const rogue = {
-      ...all[3]!,
-      statements: [...all[3]!.statements, 'CREATE TABLE portal.rogue (id integer)'],
+      ...all[4]!,
+      statements: [...all[4]!.statements, 'CREATE TABLE portal.rogue (id integer)'],
     };
     await expect(
       addMissingPrincipals(
@@ -314,10 +314,11 @@ describe('--add-principals on a real server', () => {
           prospectPassword: '',
         },
         () => undefined,
-        { migrations: [...all.slice(0, 3), rogue] }
+        { migrations: [...all.slice(0, 4), rogue] }
       )
     ).rejects.toThrow(/refused/);
-    // The migration was rolled back; the principals and what the manifest gives them stayed.
+    // The migration was rolled back; the principals and what the manifest gives them stayed,
+    // committed with them in the one transaction that made them.
     const [tables] = await admin(PROV_DB, "SELECT to_regclass('portal.rogue') AS r");
     expect(tables!.rows[0]).toEqual({ r: null });
     expect(await exists('portal_prospect', PROSPECT, 'portal_provisioner', PROVISIONER)).toBe(4);
@@ -331,5 +332,79 @@ describe('--add-principals on a real server', () => {
       () => migratorUrl()
     );
     expect(migrate).toBe(0);
+  });
+
+  const config = () => ({
+    ...provConfig(),
+    migratorUrl: migratorUrl(),
+    tenantPassword: '',
+    ownerPassword: '',
+    provisionerPassword: '',
+    prospectPassword: '',
+  });
+
+  async function migrateOnly(): Promise<number> {
+    return runProvision(
+      { ...ENV },
+      ['--migrate-only'],
+      { out: () => undefined, err: () => undefined },
+      () => migratorUrl()
+    );
+  }
+
+  it('leaves the manifest whole when it fails after the roles are committed', async () => {
+    await provisionedBeforeNewPrincipals();
+    // The other-database probe is the step after the commit: a login that gets in refuses the run.
+    await expect(
+      addMissingPrincipals(config(), () => undefined, { attempt: async () => 'ok' })
+    ).rejects.toThrow(/already done by this run: created portal_provisioner, portal_prospect/);
+    expect(await exists('portal_prospect', PROSPECT, 'portal_provisioner', PROVISIONER)).toBe(4);
+    // What the run committed is the manifest's: the routine path, which creates nothing, accepts it.
+    expect(await migrateOnly()).toBe(0);
+    const next = await addPrincipals();
+    expect(next.err).toEqual([]);
+    expect(next.out).toEqual(['no principal is absent', 'portal principals complete']);
+  });
+
+  it('repairs roles an earlier run left without their grants, and a further run is a no-op', async () => {
+    await provisionedBeforeNewPrincipals();
+    // Only the roles are made (no migration is applied yet, so no policy names them) ...
+    await expect(
+      addMissingPrincipals(config(), () => undefined, { attempt: async () => 'ok' })
+    ).rejects.toThrow(/already done by this run/);
+    // ... and stripped of what the run gave them: the state an earlier build left, which committed
+    // the roles in one transaction and the grants in another.
+    await admin(PROV_DB, 'DROP OWNED BY portal_prospect, portal_provisioner');
+    await admin(
+      'postgres',
+      `REVOKE CONNECT ON DATABASE ${PROV_DB} FROM ${PROSPECT}`,
+      `REVOKE CONNECT ON DATABASE ${PROV_DB} FROM ${PROVISIONER}`
+    );
+    expect(await migrateOnly()).toBe(1);
+    const verifiers = await logins();
+    const repaired = await addPrincipals();
+    expect(repaired.err).toEqual([]);
+    expect(repaired.code).toBe(0);
+    expect(repaired.out).toEqual([
+      'no principal is absent, but the manifest is not whole: granting what it gives them',
+      'repaired: the server matches the manifest',
+      'portal principals complete',
+    ]);
+    expect(await logins()).toEqual(verifiers);
+    expect(await migrateOnly()).toBe(0);
+    const state = await stateSnapshot();
+    const again = await addPrincipals();
+    expect(again.out).toEqual(['no principal is absent', 'portal principals complete']);
+    expect(await stateSnapshot()).toEqual(state);
+  });
+
+  it('refuses a difference that is no missing grant, even when no principal is absent', async () => {
+    await provisionedBeforeNewPrincipals();
+    expect((await addPrincipals()).code).toBe(0);
+    await admin(PROV_DB, 'CREATE TABLE portal.rogue_table (id integer)');
+    await admin(PROV_DB, 'ALTER TABLE portal.rogue_table OWNER TO ' + MIGRATOR);
+    const result = await addPrincipals();
+    expect(result.code).toBe(1);
+    expect(result.err.join('\n')).toContain('portal.rogue_table');
   });
 });

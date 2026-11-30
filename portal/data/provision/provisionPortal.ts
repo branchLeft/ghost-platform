@@ -1325,22 +1325,106 @@ export class AddPrincipalsRefused extends Error {
 }
 
 /**
+ * The read-only whole check `--add-principals` begins with: the loaded
+ * pg_hba rules and the manifest in the portal database, both as the
+ * administrator, and every difference named.
+ */
+async function readOnlyCheck(
+  lock: pg.ClientBase,
+  config: ProvisionConfig,
+  names: Names,
+  major: number,
+  migrations: readonly Migration[]
+): Promise<string[]> {
+  const refusals = await hbaCheck(lock, config, names);
+  await withPool(urlFor(config, config.database), async (pool) => {
+    const client = await pinned(pool);
+    try {
+      const state = await readState(client, config, names, major, migrations, true);
+      refusals.push(
+        ...(await inTransaction(client, 'ISOLATION LEVEL REPEATABLE READ READ ONLY', () =>
+          check(client, state, true)
+        ))
+      );
+    } finally {
+      client.release();
+    }
+  });
+  return refusals;
+}
+
+/**
+ * One administrator transaction in the portal database. Roles are shared by
+ * the cluster and created in a transaction like any other statement, so what
+ * `work` creates and grants here is committed together or not at all.
+ */
+async function asAdministratorInPortal(
+  config: ProvisionConfig,
+  work: (client: pg.ClientBase) => Promise<void>
+): Promise<void> {
+  await withPool(urlFor(config, config.database), async (pool) => {
+    const client = await pinned(pool);
+    try {
+      await inTransaction(client, '', () => work(client));
+    } finally {
+      client.release();
+    }
+  });
+}
+
+/**
+ * Gives `subjects` what the manifest gives them on the objects the applied
+ * migrations made, and the logins among them the connection privilege. Nothing
+ * is revoked and no other principal's grant is touched. The administrator
+ * issues these as the objects' owner, so the grantor is the migrator, as when
+ * the migrator issues them.
+ */
+async function grantWhatManifestGives(
+  client: pg.ClientBase,
+  config: ProvisionConfig,
+  names: Names,
+  major: number,
+  migrations: readonly Migration[],
+  subjects: ReadonlySet<Principal>
+): Promise<void> {
+  const state = await readState(client, config, names, major, migrations, true);
+  for (const object of manifest(major, config.database)) {
+    for (const statement of catchUpGrantStatements(
+      object,
+      state.checkpoint.applied,
+      subjects,
+      names
+    )) {
+      await client.query(statement);
+    }
+  }
+  for (const login of ROLE_LOGINS.filter((p) => subjects.has(p))) {
+    await client.query(
+      `GRANT CONNECT ON DATABASE ${ident(config.database)} TO ${ident(names[login])}`
+    );
+  }
+}
+
+/**
  * Brings a provisioned portal database up to this image's manifest when
  * principals the manifest names are absent from it (the server was provisioned
  * before the image added them), and applies the pending migrations. It reads
  * the administrator URL and the migrator URL and no password file: a login it
  * creates gets a password made here, held in memory and written nowhere, so no
  * one holds it; a login that exists keeps its password, which is never read,
- * rotated or probed with. When no principal is absent it reads and writes
- * nothing.
+ * rotated or probed with. When no principal is absent and the manifest is whole
+ * it reads and writes nothing.
  *
- * Each step is its own transaction, so a failure leaves the server consistent
- * with what the image's manifest says of what exists: the principals are
- * created with their memberships; then, as the migrator, they are given what
- * the manifest gives them on the objects already there and the connection
- * privilege (committed apart from the migrations, so a migration that fails
- * leaves no principal without its grants); then the pending migrations are
- * replayed and the whole manifest checked, as `--migrate-only` does.
+ * The principals, their memberships, what the manifest gives them on the
+ * objects already there and the connection privilege are written in one
+ * administrator transaction in the portal database, so no failure leaves a
+ * principal without its grants: it is all there or none of it is. A failure
+ * after that (the probes, the migrations) leaves a server whose roles and
+ * grants match the manifest, and the migrations the routine path applies. A
+ * server that an older build of this command left with the roles and no
+ * grants is repaired the same way: when no principal is absent but the
+ * manifest is not whole, the principals are given what it grants them and the
+ * check is run again.
  *
  * It refuses a database that is not initialised, a migrator that is absent
  * (its password is the one this run holds) and any difference from the
@@ -1383,10 +1467,6 @@ export async function addMissingPrincipals(
       );
     }
     created = new Set(PRINCIPALS.filter((p) => !outside.checkpoint.present.has(p)));
-    if (created.size === 0) {
-      log('no principal is absent');
-      return;
-    }
     if (created.has('migratorLogin')) {
       throw new AddPrincipalsRefused(
         `${names.migratorLogin} is absent, and its password is the one this run is given; --add-principals cannot make it, run the full provision first`
@@ -1395,41 +1475,59 @@ export async function addMissingPrincipals(
 
     // 1. The whole check, read-only, before any write: the server may differ
     //    from the manifest by the absent principals and by nothing else.
-    const refusals = await hbaCheck(lock, config, names);
-    await withPool(urlFor(config, config.database), async (pool) => {
-      const client = await pinned(pool);
-      try {
-        const state = await readState(client, config, names, major, migrations, true);
-        refusals.push(
-          ...(await inTransaction(client, 'ISOLATION LEVEL REPEATABLE READ READ ONLY', () =>
-            check(client, state, true)
-          ))
-        );
-      } finally {
-        client.release();
+    const refusals = await readOnlyCheck(lock, config, names, major, migrations);
+    if (created.size === 0) {
+      if (refusals.length === 0) {
+        log('no principal is absent');
+        return;
       }
-    });
+      // Every principal is there and the manifest is not whole: the state a
+      // run that stopped between creating the roles and granting them leaves.
+      // Give the principals what the manifest gives them on what exists (a
+      // grant that is already there is unchanged), then check again; a
+      // difference that is not a missing grant stays a refusal.
+      log('no principal is absent, but the manifest is not whole: granting what it gives them');
+      await asAdministratorInPortal(config, async (client) => {
+        await grantWhatManifestGives(
+          client,
+          config,
+          names,
+          major,
+          migrations,
+          new Set(PRINCIPALS.filter((p) => p !== 'migratorLogin'))
+        );
+      });
+      const remaining = await readOnlyCheck(lock, config, names, major, migrations);
+      if (remaining.length > 0) throw new ProvisionRefused(remaining);
+      log('repaired: the server matches the manifest');
+      return;
+    }
     if (refusals.length > 0) throw new ProvisionRefused(refusals);
     log('pre-check passed: no difference from the manifest but the absent principals');
 
-    // 2. Create the absent principals. A login's password is made here and kept
-    //    in memory for the probes below; nothing writes or logs it.
+    // 2. Create the absent principals, their memberships, what the manifest
+    //    gives them on what is already there and the connection privilege, in
+    //    one transaction: nothing is committed unless all of it is. A login's
+    //    password is made here and kept in memory for the probes below;
+    //    nothing writes or logs it.
     const passwords = new Map<Principal, string>(
       LOGINS.filter((p) => created.has(p)).map((p) => [p, randomBytes(24).toString('base64url')])
     );
-    await inTransaction(lock, '', async () => {
+    await asAdministratorInPortal(config, async (client) => {
       for (const principal of PRINCIPALS) {
         if (created.has(principal)) {
-          await createPrincipal(lock, names, principal, passwords.get(principal));
+          await createPrincipal(client, names, principal, passwords.get(principal));
         }
       }
-      await grantMemberships(lock, names, created);
+      await grantMemberships(client, names, created);
+      await grantWhatManifestGives(client, config, names, major, migrations, created);
     });
     const made = [...created].map((p) => names[p]).join(', ');
     log(`created ${made}`);
     for (const login of passwords.keys()) {
       log(`${names[login]} created with a password no one holds`);
     }
+    log('granted what the manifest gives the created principals on what exists');
 
     // 3. The loaded pg_hba rules, observed: every other database refuses every login.
     const others = await lock.query(
@@ -1453,40 +1551,6 @@ export async function addMissingPrincipals(
     lock.release();
     await maintenance.end();
   }
-
-  // 4. As the migrator, in the portal database: give what was created what the
-  //    manifest gives it on what is already there, committed on its own.
-  await withPool(
-    urlFor(config, config.database, config.migratorLogin),
-    async (pool) => {
-      const client = await pinned(pool);
-      try {
-        await inTransaction(client, '', async () => {
-          await client.query('SELECT pg_advisory_xact_lock($1)', [LOCK_KEY]);
-          const state = await readState(client, config, names, major, migrations, true);
-          for (const object of manifest(major, config.database)) {
-            for (const statement of catchUpGrantStatements(
-              object,
-              state.checkpoint.applied,
-              created,
-              names
-            )) {
-              await client.query(statement);
-            }
-          }
-          for (const login of ROLE_LOGINS.filter((p) => created.has(p))) {
-            await client.query(
-              `GRANT CONNECT ON DATABASE ${ident(config.database)} TO ${ident(names[login])}`
-            );
-          }
-        });
-      } finally {
-        client.release();
-      }
-    },
-    config.migratorPassword
-  );
-  log('granted what the manifest gives the created principals on what exists');
 
   // 5. The pending migrations and the whole check, as `--migrate-only` does.
   await applyInPortal(config, names, major, migrations, new Set(), log);
