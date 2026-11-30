@@ -1,3 +1,6 @@
+// On a push to `main`, `infra-hosts-ci.yml` plans this stack and skips its
+// apply job when the plan changes nothing, so no `production` approval is asked
+// for a no-op push. Pull requests run only the typecheck and unit tests.
 import { APP_HOST_IPS, HOST_IPS, Host } from '@branchleft/hetzner-host';
 import * as pulumi from '@pulumi/pulumi';
 
