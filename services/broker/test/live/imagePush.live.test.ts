@@ -266,7 +266,11 @@ describe.skipIf(!canRun)('LIVE — push delivery to an egress-denied host', () =
 
     // The refusal's status and body go into the failure message, so a CI run
     // says why the push was refused rather than only that it was.
-    expect(result.ok, `push refused: ${result.status} ${JSON.stringify(result.body)}`).toBe(true);
+    const hostLogs = spawnSync('docker', ['logs', hostContainerName], { encoding: 'utf-8' });
+    expect(
+      result.ok,
+      `push refused: ${result.status} ${JSON.stringify(result.body)}\nhost log:\n${hostLogs.stdout}${hostLogs.stderr}`
+    ).toBe(true);
     expect(result.status).toBe(200);
     expect(result.body).toMatchObject({ digest: expectedDigest, imageId: imageIdFull });
 
