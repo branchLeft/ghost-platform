@@ -81,7 +81,7 @@ jobs:
     if: needs.changes.outputs.scan == 'true'
     permissions:
       contents: read
-    uses: branchLeft/github-workflows/.github/workflows/docs-lint.yml@f559ca696956d3d58440f56666d85f36c829c08b # v1.2.7
+    uses: branchLeft/github-workflows/.github/workflows/docs-lint.yml@c6eb228a21574bbb754642a4aff70d1817f3e078 # v1.3.3
 
   # The check the ruleset requires: "docs-lint / docs-lint". The job's name is
   # set to that context, and it always runs, so a change with nothing to scan
