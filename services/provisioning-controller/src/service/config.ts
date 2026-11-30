@@ -18,6 +18,8 @@ export interface ServiceConfig {
   readonly demosFile: string;
   /** Where the service writes its state and the approval ledger. */
   readonly stateDir: string;
+  /** Promotion requests to record once (see seedFile.ts); absent means no seed. */
+  readonly seedFile?: string;
 }
 
 const FILE_VARIABLES = {
@@ -25,6 +27,7 @@ const FILE_VARIABLES = {
   tenantCredentialsFile: 'PROVISIONING_TENANT_CREDENTIALS_FILE',
   demosFile: 'PROVISIONING_DEMOS_FILE',
   stateDir: 'PROVISIONING_STATE_DIR',
+  seedFile: 'PROVISIONING_SEED_FILE',
 } as const;
 
 function pathFrom(env: Readonly<Record<string, string | undefined>>, name: string): string {
@@ -54,5 +57,6 @@ export function readServiceConfig(
     tenantCredentialsFile: pathFrom(env, FILE_VARIABLES.tenantCredentialsFile),
     demosFile: pathFrom(env, FILE_VARIABLES.demosFile),
     stateDir: pathFrom(env, FILE_VARIABLES.stateDir),
+    ...(env[FILE_VARIABLES.seedFile] ? { seedFile: pathFrom(env, FILE_VARIABLES.seedFile) } : {}),
   };
 }

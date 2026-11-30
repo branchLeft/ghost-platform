@@ -84,6 +84,14 @@ export type ApproveOutcome =
   | { readonly kind: 'no-request' }
   | { readonly kind: 'not-approvable' };
 
+export type SeedOutcome =
+  | { readonly kind: 'recorded' }
+  | { readonly kind: 'present' }
+  | {
+      readonly kind: 'refused';
+      readonly reason: 'no-demo' | 'not-promotable' | 'other-request-open';
+    };
+
 export type CreateTicketOutcome =
   { readonly kind: 'recorded'; readonly ticket: Ticket } | { readonly kind: 'limit' };
 
@@ -257,6 +265,22 @@ export class ProvisioningStore {
       throw error;
     }
     return { kind: 'recorded', request };
+  }
+
+  /**
+   * Records a request a seed names, once. A tenant that already holds a request
+   * of that tier, pending or approved, is left as it is: a second delivery of
+   * the seed changes nothing, and an approval is never overwritten.
+   */
+  seedRequest(tenantId: string, tier: PromotionTier): SeedOutcome {
+    this.refresh?.();
+    const held = [...this.requests.values()].some(
+      (request) => request.tenant_id === tenantId && request.tier === tier
+    );
+    if (held) return { kind: 'present' };
+    const outcome = this.createRequest(tenantId, tier);
+    if (outcome.kind === 'recorded') return { kind: 'recorded' };
+    return { kind: 'refused', reason: outcome.kind };
   }
 
   private newTicket(
