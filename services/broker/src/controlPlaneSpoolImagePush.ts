@@ -58,9 +58,8 @@ export function spoolImagePushEnv(
 }
 
 const IMAGE_LINE = /^\s*image:\s*(.*?)\s*$/gm;
-const PINNED_IMAGE = new RegExp(
-  `^(['"]?)${SPOOL_IMAGE_REF.replace(/\./g, '\\.')}@(sha256:[0-9a-f]{64})\\1$`
-);
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const QUOTED = /^(['"])(.*)\1$/;
 
 /**
  * The manifest digest the Compose file pins the spool to. The file must hold
@@ -75,9 +74,11 @@ export function pinnedSpoolDigest(compose: string): string {
       `the Compose file must hold exactly one image line, it holds ${lines.length}`
     );
   }
-  const match = PINNED_IMAGE.exec(lines[0] ?? '');
-  const digest = match?.[2];
-  if (digest === undefined) {
+  const line = lines[0] ?? '';
+  const ref = QUOTED.exec(line)?.[2] ?? line;
+  const prefix = `${SPOOL_IMAGE_REF}@`;
+  const digest = ref.startsWith(prefix) ? ref.slice(prefix.length) : undefined;
+  if (digest === undefined || !DIGEST.test(digest)) {
     throw new ImageRefusedError(
       `the Compose file's image is not ${SPOOL_IMAGE_REF}@sha256:<digest>`
     );
