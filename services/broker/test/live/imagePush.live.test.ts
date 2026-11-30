@@ -34,7 +34,10 @@ const BRANCHLEFT_SLOT = join(
 const HOST_DOCKERFILE = join(FIXTURES_DIR, 'Dockerfile');
 const CONTROL_PLANE_CLI = join(FIXTURES_DIR, 'controlPlanePushCli.mjs');
 
-const GHOST_IMAGE = 'ghost-platform:ci-1241';
+// The Ghost image under test. CI points it at the image `build.yml` builds
+// (`GHOST_IMAGE=ghost-platform:ci`); locally it defaults to the tag a
+// developer may have built by hand.
+const GHOST_IMAGE = process.env.GHOST_IMAGE ?? 'ghost-platform:ci-1241';
 const HOST_TEST_IMAGE = 'ghost-imgpush-host-test:local';
 const CONTROL_PLANE_IMAGE = 'node:22-alpine';
 
@@ -254,7 +257,7 @@ describe.skipIf(!canRun)('LIVE — push delivery to an egress-denied host', () =
     const startedMs = performance.now();
     const result = controlPlanePush(expectedDigest);
     const elapsedMs = performance.now() - startedMs;
-    transferReport = `Done means "the transfer time for a Ghost image is recorded": ${GHOST_IMAGE} (${tarBytes} bytes) pushed and loaded in ${elapsedMs.toFixed(1)}ms`;
+    transferReport = `Done means "the transfer time for a Ghost image is recorded": ${GHOST_IMAGE} (${tarBytes} bytes) pushed and loaded in ${(elapsedMs / 1000).toFixed(3)} s`;
 
     expect(result.ok).toBe(true);
     expect(result.status).toBe(200);
