@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 export class ServiceConfigError extends Error {
   constructor(message: string) {
@@ -18,6 +18,8 @@ export interface ServiceConfig {
   readonly demosFile: string;
   /** Where the service writes its state and the approval ledger. */
   readonly stateDir: string;
+  /** Promotion requests to record once (see seedFile.ts). Unset, it is `seed.json` beside the register. */
+  readonly seedFile?: string;
 }
 
 const FILE_VARIABLES = {
@@ -25,6 +27,7 @@ const FILE_VARIABLES = {
   tenantCredentialsFile: 'PROVISIONING_TENANT_CREDENTIALS_FILE',
   demosFile: 'PROVISIONING_DEMOS_FILE',
   stateDir: 'PROVISIONING_STATE_DIR',
+  seedFile: 'PROVISIONING_SEED_FILE',
 } as const;
 
 function pathFrom(env: Readonly<Record<string, string | undefined>>, name: string): string {
@@ -54,5 +57,8 @@ export function readServiceConfig(
     tenantCredentialsFile: pathFrom(env, FILE_VARIABLES.tenantCredentialsFile),
     demosFile: pathFrom(env, FILE_VARIABLES.demosFile),
     stateDir: pathFrom(env, FILE_VARIABLES.stateDir),
+    seedFile: env[FILE_VARIABLES.seedFile]
+      ? pathFrom(env, FILE_VARIABLES.seedFile)
+      : join(dirname(pathFrom(env, FILE_VARIABLES.demosFile)), 'seed.json'),
   };
 }

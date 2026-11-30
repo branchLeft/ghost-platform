@@ -17,6 +17,7 @@ describe('the service configuration', () => {
       tenantCredentialsFile: '/run/tenants',
       demosFile: '/run/demos.json',
       stateDir: '/state',
+      seedFile: '/run/seed.json',
     });
   });
 
