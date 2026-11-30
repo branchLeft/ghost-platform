@@ -214,7 +214,7 @@ export function loadConfig(
       if ((env[name] ?? '') === '') {
         throw new Error(
           `${name} must name a file; --add-principals reads the administrator URL and the ` +
-            'migrator URL and no password file'
+            'migrator URL and, optionally, a password file for the provisioner and prospect logins'
         );
       }
     }
@@ -231,6 +231,16 @@ export function loadConfig(
     if (migratorPassword === '') {
       throw new Error('PORTAL_MIGRATOR_URL_FILE: the URL carries no password');
     }
+    // The two logins this mode can create may be given the password to create
+    // them with. The file is used only for a login this run creates: a login
+    // that exists keeps its password, and the file's content is never sent to
+    // the server for it.
+    const given = (name: string): string => {
+      if ((env[name] ?? '') === '') return '';
+      const value = secretFile(env, name, read);
+      scramVerifier(value);
+      return value;
+    };
     return {
       ...base,
       adminUrl,
@@ -238,8 +248,8 @@ export function loadConfig(
       migratorPassword,
       tenantPassword: '',
       ownerPassword: '',
-      provisionerPassword: '',
-      prospectPassword: '',
+      provisionerPassword: given('PORTAL_PROVISIONER_PASSWORD_FILE'),
+      prospectPassword: given('PORTAL_PROSPECT_PASSWORD_FILE'),
     };
   }
   const adminUrl = secretFile(env, 'PORTAL_ADMIN_URL_FILE', read);
@@ -1409,11 +1419,13 @@ async function grantWhatManifestGives(
  * Brings a provisioned portal database up to this image's manifest when
  * principals the manifest names are absent from it (the server was provisioned
  * before the image added them), and applies the pending migrations. It reads
- * the administrator URL and the migrator URL and no password file: a login it
- * creates gets a password made here, held in memory and written nowhere, so no
- * one holds it; a login that exists keeps its password, which is never read,
- * rotated or probed with. When no principal is absent and the manifest is whole
- * it reads and writes nothing.
+ * the administrator URL and the migrator URL and, for the provisioner and
+ * prospect logins alone, an optional password file: a login it creates gets
+ * that password when a file is named for it, and otherwise a password made
+ * here, held in memory and written nowhere, so no one holds it; a login that
+ * exists keeps its password, which is never rotated or probed with, and a file
+ * named for it is not used. When no principal is absent and the manifest is
+ * whole it reads and writes nothing.
  *
  * The principals, their memberships, what the manifest gives them on the
  * objects already there and the connection privilege are written in one
@@ -1510,8 +1522,15 @@ export async function addMissingPrincipals(
     //    one transaction: nothing is committed unless all of it is. A login's
     //    password is made here and kept in memory for the probes below;
     //    nothing writes or logs it.
+    const given: Partial<Record<Principal, string>> = {
+      provisionerLogin: config.provisionerPassword,
+      prospectLogin: config.prospectPassword,
+    };
     const passwords = new Map<Principal, string>(
-      LOGINS.filter((p) => created.has(p)).map((p) => [p, randomBytes(24).toString('base64url')])
+      LOGINS.filter((p) => created.has(p)).map((p) => [
+        p,
+        (given[p] ?? '') !== '' ? given[p]! : randomBytes(24).toString('base64url'),
+      ])
     );
     await asAdministratorInPortal(config, async (client) => {
       for (const principal of PRINCIPALS) {
@@ -1525,7 +1544,11 @@ export async function addMissingPrincipals(
     const made = [...created].map((p) => names[p]).join(', ');
     log(`created ${made}`);
     for (const login of passwords.keys()) {
-      log(`${names[login]} created with a password no one holds`);
+      log(
+        (given[login] ?? '') !== ''
+          ? `${names[login]} created with the password it was given`
+          : `${names[login]} created with a password no one holds`
+      );
     }
     log('granted what the manifest gives the created principals on what exists');
 
@@ -1555,7 +1578,7 @@ export async function addMissingPrincipals(
   // 5. The pending migrations and the whole check, as `--migrate-only` does.
   await applyInPortal(config, names, major, migrations, new Set(), log);
   log('post-check passed: the server matches the manifest');
-  log('no password held for the created logins: they were not smoke-tested');
+  log('the created logins were not smoke-tested: only the other databases refused them');
 }
 
 /** The refusal of `--migrate-only` when what it needs is not already there. */

@@ -51,7 +51,8 @@ const opened: string[] = [];
 /** The flag run with the administrator URL and the migrator URL alone. */
 async function addPrincipals(
   env: Record<string, string> = ENV,
-  argv: readonly string[] = [ADD_PRINCIPALS]
+  argv: readonly string[] = [ADD_PRINCIPALS],
+  files: Record<string, string> = {}
 ): Promise<Run> {
   const out: string[] = [];
   const err: string[] = [];
@@ -63,6 +64,7 @@ async function addPrincipals(
       opened.push(path);
       if (path === 'admin') return testUrl('postgres');
       if (path === 'migrator-url') return migratorUrl();
+      if (path in files) return files[path]!;
       throw new Error(`read a file it should not: ${path}`);
     }
   );
@@ -131,6 +133,46 @@ describe('--add-principals without a server', () => {
     expect(config.prospectPassword).toBe('');
   });
 
+  it('reads a password file for the provisioner and prospect logins when one is named, and no other', () => {
+    const files: Record<string, string> = {
+      admin: testUrl('postgres'),
+      'migrator-url': migratorUrl(),
+      'provisioner-pw': 'provisioner-secret-7d3f9a1b5c2e\n',
+      'prospect-pw': 'prospect-secret-4b8e2d6f0a13',
+    };
+    const asked: string[] = [];
+    const config = loadConfig(
+      {
+        ...ENV,
+        PORTAL_PROVISIONER_PASSWORD_FILE: 'provisioner-pw',
+        PORTAL_PROSPECT_PASSWORD_FILE: 'prospect-pw',
+        PORTAL_TENANT_PASSWORD_FILE: 'tenant-pw',
+      },
+      [],
+      (path) => {
+        asked.push(path);
+        return files[path] ?? '';
+      },
+      false,
+      true
+    );
+    expect(config.provisionerPassword).toBe('provisioner-secret-7d3f9a1b5c2e');
+    expect(config.prospectPassword).toBe('prospect-secret-4b8e2d6f0a13');
+    expect(config.tenantPassword).toBe('');
+    expect(asked).not.toContain('tenant-pw');
+    // A named file that is empty is refused, naming the variable and not the content.
+    expect(() =>
+      loadConfig(
+        { ...ENV, PORTAL_PROSPECT_PASSWORD_FILE: 'empty' },
+        [],
+        (path) =>
+          path === 'admin' ? testUrl('postgres') : path === 'empty' ? '\n' : migratorUrl(),
+        false,
+        true
+      )
+    ).toThrow(/PORTAL_PROSPECT_PASSWORD_FILE: the file at empty is empty/);
+  });
+
   it('refuses a missing file name, naming the variable', async () => {
     for (const name of ['PORTAL_ADMIN_URL_FILE', 'PORTAL_MIGRATOR_URL_FILE']) {
       const env: Record<string, string> = { ...ENV };
@@ -190,6 +232,24 @@ describe('--add-principals on a real server', () => {
     expect(await exists('portal_prospect', PROSPECT, 'portal_provisioner', PROVISIONER)).toBe(0);
   }
 
+  const config = () => ({
+    ...provConfig(),
+    migratorUrl: migratorUrl(),
+    tenantPassword: '',
+    ownerPassword: '',
+    provisionerPassword: '',
+    prospectPassword: '',
+  });
+
+  async function migrateOnly(): Promise<number> {
+    return runProvision(
+      { ...ENV },
+      ['--migrate-only'],
+      { out: () => undefined, err: () => undefined },
+      () => migratorUrl()
+    );
+  }
+
   it('creates the absent principals, applies the migrations, and rotates no password it holds', async () => {
     await provisionedBeforeNewPrincipals();
     const before = (await logins()).filter((line) => !/prospect|provisioner/.test(line));
@@ -232,6 +292,77 @@ describe('--add-principals on a real server', () => {
       () => migratorUrl()
     );
     expect(again).toBe(0);
+  });
+
+  it('creates a login with the password it is given, and leaves one that exists as it is', async () => {
+    await provisionedBeforeNewPrincipals();
+    const env = {
+      ...ENV,
+      PORTAL_PROVISIONER_PASSWORD_FILE: 'provisioner-pw',
+      PORTAL_PROSPECT_PASSWORD_FILE: 'prospect-pw',
+    };
+    const files = {
+      'provisioner-pw': 'given-provisioner-9f2c7a41d83b\n',
+      'prospect-pw': 'given-prospect-5a0e6c1b7d94\n',
+    };
+    const result = await addPrincipals(env, [ADD_PRINCIPALS], files);
+    expect(result.err).toEqual([]);
+    expect(result.code).toBe(0);
+    expect(result.out).toEqual(
+      expect.arrayContaining([
+        `${PROVISIONER} created with the password it was given`,
+        `${PROSPECT} created with the password it was given`,
+      ])
+    );
+    // The given passwords are the logins' passwords, and nowhere in the output.
+    await connectAs(PROVISIONER, 'given-provisioner-9f2c7a41d83b');
+    await connectAs(PROSPECT, 'given-prospect-5a0e6c1b7d94');
+    expect([...result.out, ...result.err].join('\n')).not.toContain('9f2c7a41d83b');
+    // Run again with other passwords named: every login exists, and none is touched.
+    const before = await logins();
+    const second = await addPrincipals(env, [ADD_PRINCIPALS], {
+      'provisioner-pw': 'other-provisioner-1c4d8e2a6f05',
+      'prospect-pw': 'other-prospect-3b7a9d5e0c18',
+    });
+    expect(second.out).toEqual(['no principal is absent', 'portal principals complete']);
+    expect(await logins()).toEqual(before);
+    await expect(connectAs(PROVISIONER, 'other-provisioner-1c4d8e2a6f05')).rejects.toThrow();
+  });
+
+  it('gives a password only to the login it creates when another exists', async () => {
+    await provisionedBeforeNewPrincipals();
+    // Both are made, then the provisioner alone is dropped again: the prospect login exists, with a
+    // password no file here knows, and only the provisioner is absent.
+    await expect(
+      addMissingPrincipals(config(), () => undefined, { attempt: async () => 'ok' })
+    ).rejects.toThrow(/already done by this run/);
+    await admin(PROV_DB, 'DROP OWNED BY portal_provisioner');
+    await admin(
+      'postgres',
+      `REVOKE CONNECT ON DATABASE ${PROV_DB} FROM ${PROVISIONER}`,
+      `DROP ROLE ${PROVISIONER}`,
+      'DROP ROLE portal_provisioner'
+    );
+    const before = (await logins()).filter((line) => line.startsWith(PROSPECT));
+    const result = await addPrincipals(
+      {
+        ...ENV,
+        PORTAL_PROVISIONER_PASSWORD_FILE: 'provisioner-pw',
+        PORTAL_PROSPECT_PASSWORD_FILE: 'prospect-pw',
+      },
+      [ADD_PRINCIPALS],
+      {
+        'provisioner-pw': 'given-provisioner-9f2c7a41d83b',
+        'prospect-pw': 'given-prospect-5a0e6c1b7d94',
+      }
+    );
+    expect(result.err).toEqual([]);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(`${PROVISIONER} created with the password it was given`);
+    expect(result.out.join('\n')).not.toContain(`${PROSPECT} created`);
+    expect((await logins()).filter((line) => line.startsWith(PROSPECT))).toEqual(before);
+    await connectAs(PROVISIONER, 'given-provisioner-9f2c7a41d83b');
+    await expect(connectAs(PROSPECT, 'given-prospect-5a0e6c1b7d94')).rejects.toThrow();
   });
 
   it('is a no-op the second time: it reads and writes nothing', async () => {
@@ -333,24 +464,6 @@ describe('--add-principals on a real server', () => {
     );
     expect(migrate).toBe(0);
   });
-
-  const config = () => ({
-    ...provConfig(),
-    migratorUrl: migratorUrl(),
-    tenantPassword: '',
-    ownerPassword: '',
-    provisionerPassword: '',
-    prospectPassword: '',
-  });
-
-  async function migrateOnly(): Promise<number> {
-    return runProvision(
-      { ...ENV },
-      ['--migrate-only'],
-      { out: () => undefined, err: () => undefined },
-      () => migratorUrl()
-    );
-  }
 
   it('leaves the manifest whole when it fails after the roles are committed', async () => {
     await provisionedBeforeNewPrincipals();
