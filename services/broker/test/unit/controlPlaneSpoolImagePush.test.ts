@@ -87,9 +87,31 @@ describe('pinnedSpoolDigest', () => {
     expect(pinnedSpoolDigest(text)).toMatch(/^sha256:[0-9a-f]{64}$/);
   });
 
+  it('reads the digest when a plain tag sits beside it, and trusts only the digest', () => {
+    const sha = 'a2c3a9b391fddd535c63487c38d1df8b4dde1879';
+    expect(pinnedSpoolDigest(compose(`image: '${SPOOL_IMAGE_REF}:${sha}@${PINNED}'`))).toBe(PINNED);
+    expect(pinnedSpoolDigest(compose(`image: "${SPOOL_IMAGE_REF}:v1.2_x-3@${PINNED}"`))).toBe(
+      PINNED
+    );
+    expect(pinnedSpoolDigest(compose(`image: ${SPOOL_IMAGE_REF}:latest@${PINNED}`))).toBe(PINNED);
+  });
+
   it.each([
     ['a tag in place of a digest', `image: '${SPOOL_IMAGE_REF}:latest'`],
-    ['a tag beside the digest', `image: '${SPOOL_IMAGE_REF}:v1@${PINNED}'`],
+    ['a tag with no digest after it', `image: '${SPOOL_IMAGE_REF}:v1@'`],
+    ['an empty tag', `image: '${SPOOL_IMAGE_REF}:@${PINNED}'`],
+    ['a tag that starts with a dot', `image: '${SPOOL_IMAGE_REF}:.v1@${PINNED}'`],
+    ['a tag that starts with a dash', `image: '${SPOOL_IMAGE_REF}:-v1@${PINNED}'`],
+    ['a tag with a slash', `image: '${SPOOL_IMAGE_REF}:a/b@${PINNED}'`],
+    ['a tag with a colon', `image: '${SPOOL_IMAGE_REF}:a:b@${PINNED}'`],
+    ['a tag with an at sign', `image: '${SPOOL_IMAGE_REF}:a@b@${PINNED}'`],
+    ['a tag with a space', `image: '${SPOOL_IMAGE_REF}:a b@${PINNED}'`],
+    [
+      'a tag longer than 128 characters',
+      `image: '${SPOOL_IMAGE_REF}:${'t'.repeat(129)}@${PINNED}'`,
+    ],
+    ['a tag beside a short digest', `image: '${SPOOL_IMAGE_REF}:v1@sha256:${'c'.repeat(63)}'`],
+    ['a tag on another repository', `image: 'ghcr.io/branchleft/ghost-tenant:v1@${PINNED}'`],
     ['another repository', `image: 'ghcr.io/branchleft/ghost-tenant@${PINNED}'`],
     ['another registry', `image: 'docker.io/branchleft/mailgun-shim@${PINNED}'`],
     ['a short digest', `image: '${SPOOL_IMAGE_REF}@sha256:${'c'.repeat(63)}'`],
@@ -245,6 +267,19 @@ describe('pushDemoSpoolImage', () => {
 
       await sabotaged.pushDemoSpoolImage({ composePath, baseUrl: broker!.baseUrl, keyPath }, deps);
       expect(calls.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('the tag beside the digest', () => {
+    it('sabotage: with the tag shape loosened, a tag with a slash is read as a pin', async () => {
+      const sabotaged = await importSabotaged<
+        typeof import('../../src/controlPlaneSpoolImagePush.js')
+      >('controlPlaneSpoolImagePush.ts', (source) =>
+        source.replace(/const TAG = \/[^\n]*\/;/, 'const TAG = /^.+$/;')
+      );
+      const slashed = compose(`image: '${SPOOL_IMAGE_REF}:a/b@${PINNED}'`);
+      expect(() => pinnedSpoolDigest(slashed)).toThrow(/not ghcr\.io/);
+      expect(sabotaged.pinnedSpoolDigest(slashed)).toBe(PINNED);
     });
   });
 });

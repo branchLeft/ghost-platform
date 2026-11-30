@@ -60,12 +60,18 @@ export function spoolImagePushEnv(
 const IMAGE_LINE = /^\s*image:\s*(.*?)\s*$/gm;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const QUOTED = /^(['"])(.*)\1$/;
+// A plain tag, as Docker defines one: at most 128 characters, none of `/`, `:`,
+// `@` or a space, and not starting with `.` or `-`.
+const TAG = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 
 /**
  * The manifest digest the Compose file pins the spool to. The file must hold
- * exactly one `image:` line and it must be this repository by digest: a tag, a
- * second image or another repository is refused, so what is sent is never
- * something the host's pin does not name.
+ * exactly one `image:` line and it must be this repository by digest, as
+ * `name@sha256:<digest>` or `name:<tag>@sha256:<digest>`. The digest is the only
+ * thing read: the tag is a label for people and is never sent or trusted. A tag
+ * with no digest, a tag that is not a plain tag, a second image or another
+ * repository is refused, so what is sent is never something the host's pin does
+ * not name.
  */
 export function pinnedSpoolDigest(compose: string): string {
   const lines = [...compose.matchAll(IMAGE_LINE)].map((m) => m[1] ?? '');
@@ -76,11 +82,15 @@ export function pinnedSpoolDigest(compose: string): string {
   }
   const line = lines[0] ?? '';
   const ref = QUOTED.exec(line)?.[2] ?? line;
-  const prefix = `${SPOOL_IMAGE_REF}@`;
-  const digest = ref.startsWith(prefix) ? ref.slice(prefix.length) : undefined;
+  // After the repository comes the first `@`: what is between is nothing or `:tag`.
+  const rest = ref.startsWith(SPOOL_IMAGE_REF) ? ref.slice(SPOOL_IMAGE_REF.length) : undefined;
+  const at = rest?.indexOf('@') ?? -1;
+  const beside = rest === undefined || at < 0 ? undefined : rest.slice(0, at);
+  const tagOk = beside === '' || (beside?.startsWith(':') === true && TAG.test(beside.slice(1)));
+  const digest = rest !== undefined && tagOk ? rest.slice(at + 1) : undefined;
   if (digest === undefined || !DIGEST.test(digest)) {
     throw new ImageRefusedError(
-      `the Compose file's image is not ${SPOOL_IMAGE_REF}@sha256:<digest>`
+      `the Compose file's image is not ${SPOOL_IMAGE_REF}[:tag]@sha256:<digest>`
     );
   }
   return digest;
