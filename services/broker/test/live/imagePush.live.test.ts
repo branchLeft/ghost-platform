@@ -182,6 +182,10 @@ describe.skipIf(!canRun)('LIVE — push delivery to an egress-denied host', () =
       networkName,
       '-v',
       `${DIST_DIR}:/app/dist:ro`,
+      // The compiled dist imports the broker's runtime packages
+      // (render-core, zod); Node resolves them from /app/node_modules.
+      '-v',
+      `${join(SERVICE_ROOT, 'node_modules')}:/app/node_modules:ro`,
       '-v',
       `${HOST_RECEIVER}:/app/hostReceiver.mjs:ro`,
       '-v',
