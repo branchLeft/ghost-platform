@@ -174,7 +174,8 @@ describe.skipIf(!canRun)('LIVE — push delivery to an egress-denied host', () =
     execFileSync('docker', [
       'run',
       '-d',
-      '--rm',
+      // No `--rm`: a host that dies before it listens must leave its logs
+      // for waitForLog's failure message. afterAll removes it by name.
       '--name',
       hostContainerName,
       '--network',
