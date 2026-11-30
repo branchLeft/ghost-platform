@@ -121,11 +121,13 @@ export function loadConfig(
   env: Env,
   argv: readonly string[],
   read: Read = (path) => readFileSync(path, 'utf8'),
-  migrateOnly = false
+  migrateOnly = false,
+  addPrincipals = false
 ): ProvisionConfig {
   if (argv.length > 0) {
     throw new Error(
-      'takes no arguments but --migrate-only: every input is a file named by an environment variable'
+      'takes no arguments but --migrate-only and --add-principals: ' +
+        'every input is a file named by an environment variable'
     );
   }
   for (const name of [
@@ -196,6 +198,42 @@ export function loadConfig(
     return {
       ...base,
       adminUrl: '',
+      migratorUrl,
+      migratorPassword,
+      tenantPassword: '',
+      ownerPassword: '',
+      provisionerPassword: '',
+      prospectPassword: '',
+    };
+  }
+  if (addPrincipals) {
+    // The administrator creates what is absent and the migrator, whose own
+    // password is already held, is the only login this run connects as. No other
+    // password is read: an existing login keeps the one it has.
+    for (const name of ['PORTAL_ADMIN_URL_FILE', 'PORTAL_MIGRATOR_URL_FILE']) {
+      if ((env[name] ?? '') === '') {
+        throw new Error(
+          `${name} must name a file; --add-principals reads the administrator URL and the ` +
+            'migrator URL and no password file'
+        );
+      }
+    }
+    const adminUrl = secretFile(env, 'PORTAL_ADMIN_URL_FILE', read);
+    connectionUrl(adminUrl, 'PORTAL_ADMIN_URL_FILE');
+    const migratorUrl = secretFile(env, 'PORTAL_MIGRATOR_URL_FILE', read);
+    const parsed = connectionUrl(migratorUrl, 'PORTAL_MIGRATOR_URL_FILE');
+    if (decodeURIComponent(parsed.username) !== base.migratorLogin) {
+      throw new Error(
+        `PORTAL_MIGRATOR_URL_FILE: the URL must name the migrator login ${base.migratorLogin}`
+      );
+    }
+    const migratorPassword = decodeURIComponent(parsed.password);
+    if (migratorPassword === '') {
+      throw new Error('PORTAL_MIGRATOR_URL_FILE: the URL carries no password');
+    }
+    return {
+      ...base,
+      adminUrl,
       migratorUrl,
       migratorPassword,
       tenantPassword: '',
@@ -1275,6 +1313,187 @@ export async function provisionPortal(
   log('boundary verified');
 }
 
+/** The one flag that adds what is absent; `--migrate-only` and it are the only arguments. */
+export const ADD_PRINCIPALS = '--add-principals';
+
+/** The refusal of `--add-principals` when it cannot do its one job from where the server is. */
+export class AddPrincipalsRefused extends Error {
+  constructor(reason: string) {
+    super(`add-principals refused: ${reason}`);
+    this.name = 'AddPrincipalsRefused';
+  }
+}
+
+/**
+ * Brings a provisioned portal database up to this image's manifest when
+ * principals the manifest names are absent from it (the server was provisioned
+ * before the image added them), and applies the pending migrations. It reads
+ * the administrator URL and the migrator URL and no password file: a login it
+ * creates gets a password made here, held in memory and written nowhere, so no
+ * one holds it; a login that exists keeps its password, which is never read,
+ * rotated or probed with. When no principal is absent it reads and writes
+ * nothing.
+ *
+ * Each step is its own transaction, so a failure leaves the server consistent
+ * with what the image's manifest says of what exists: the principals are
+ * created with their memberships; then, as the migrator, they are given what
+ * the manifest gives them on the objects already there and the connection
+ * privilege (committed apart from the migrations, so a migration that fails
+ * leaves no principal without its grants); then the pending migrations are
+ * replayed and the whole manifest checked, as `--migrate-only` does.
+ *
+ * It refuses a database that is not initialised, a migrator that is absent
+ * (its password is the one this run holds) and any difference from the
+ * manifest beyond the absent principals, before it writes.
+ */
+export async function addMissingPrincipals(
+  config: ProvisionConfig,
+  log: (line: string) => void = () => undefined,
+  options: ProvisionOptions = {}
+): Promise<void> {
+  const migrations = options.migrations ?? readMigrations();
+  const names = principalNames(
+    config.tenantLogin,
+    config.ownerLogin,
+    config.provisionerLogin,
+    config.prospectLogin,
+    config.migratorLogin
+  );
+  const maintenance = poolFor(urlFor(config, maintenanceDatabase(config)));
+  const lock = await pinned(maintenance);
+  let major = 0;
+  let created = new Set<Principal>();
+  try {
+    await lock.query('SELECT pg_advisory_lock($1)', [LOCK_KEY]);
+    const server = await lock.query(
+      `SELECT current_setting('server_version_num')::int / 10000 AS major,
+              (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS superuser`
+    );
+    const found = server.rows[0] as { major: number; superuser: boolean };
+    major = found.major;
+    if (!SUPPORTED_MAJORS.includes(major)) {
+      throw new Error(`PostgreSQL ${major} is not supported: no committed catalog snapshot`);
+    }
+    if (!found.superuser) throw new Error('the administrator URL must name a superuser');
+
+    const outside = await readState(lock, config, names, major, migrations, false);
+    if (outside.checkpoint.databaseState !== 'initialised') {
+      throw new AddPrincipalsRefused(
+        `database ${config.database} is ${outside.checkpoint.databaseState}, not provisioned; --add-principals creates no database, run the full provision first`
+      );
+    }
+    created = new Set(PRINCIPALS.filter((p) => !outside.checkpoint.present.has(p)));
+    if (created.size === 0) {
+      log('no principal is absent');
+      return;
+    }
+    if (created.has('migratorLogin')) {
+      throw new AddPrincipalsRefused(
+        `${names.migratorLogin} is absent, and its password is the one this run is given; --add-principals cannot make it, run the full provision first`
+      );
+    }
+
+    // 1. The whole check, read-only, before any write: the server may differ
+    //    from the manifest by the absent principals and by nothing else.
+    const refusals = await hbaCheck(lock, config, names);
+    await withPool(urlFor(config, config.database), async (pool) => {
+      const client = await pinned(pool);
+      try {
+        const state = await readState(client, config, names, major, migrations, true);
+        refusals.push(
+          ...(await inTransaction(client, 'ISOLATION LEVEL REPEATABLE READ READ ONLY', () =>
+            check(client, state, true)
+          ))
+        );
+      } finally {
+        client.release();
+      }
+    });
+    if (refusals.length > 0) throw new ProvisionRefused(refusals);
+    log('pre-check passed: no difference from the manifest but the absent principals');
+
+    // 2. Create the absent principals. A login's password is made here and kept
+    //    in memory for the probes below; nothing writes or logs it.
+    const passwords = new Map<Principal, string>(
+      LOGINS.filter((p) => created.has(p)).map((p) => [p, randomBytes(24).toString('base64url')])
+    );
+    await inTransaction(lock, '', async () => {
+      for (const principal of PRINCIPALS) {
+        if (created.has(principal)) {
+          await createPrincipal(lock, names, principal, passwords.get(principal));
+        }
+      }
+      await grantMemberships(lock, names, created);
+    });
+    const made = [...created].map((p) => names[p]).join(', ');
+    log(`created ${made}`);
+    for (const login of passwords.keys()) {
+      log(`${names[login]} created with a password no one holds`);
+    }
+
+    // 3. The loaded pg_hba rules, observed: every other database refuses every login.
+    const others = await lock.query(
+      'SELECT datname FROM pg_database WHERE datallowconn AND datname <> $1 ORDER BY 1',
+      [config.database]
+    );
+    const probed = (
+      await probeOtherDatabases(
+        (others.rows as { datname: string }[]).map((r) => r.datname),
+        LOGINS.map((p) => ({
+          name: names[p],
+          password:
+            p === 'migratorLogin' ? config.migratorPassword : (passwords.get(p) ?? PROBE_PASSWORD),
+        })),
+        options.attempt ?? attemptWith(config)
+      )
+    ).map((text) => `extra M28: ${text}`);
+    if (probed.length > 0) throw new ProvisionRefused(probed, `created ${made}`);
+  } finally {
+    await lock.query('SELECT pg_advisory_unlock_all()').catch(() => undefined);
+    lock.release();
+    await maintenance.end();
+  }
+
+  // 4. As the migrator, in the portal database: give what was created what the
+  //    manifest gives it on what is already there, committed on its own.
+  await withPool(
+    urlFor(config, config.database, config.migratorLogin),
+    async (pool) => {
+      const client = await pinned(pool);
+      try {
+        await inTransaction(client, '', async () => {
+          await client.query('SELECT pg_advisory_xact_lock($1)', [LOCK_KEY]);
+          const state = await readState(client, config, names, major, migrations, true);
+          for (const object of manifest(major, config.database)) {
+            for (const statement of catchUpGrantStatements(
+              object,
+              state.checkpoint.applied,
+              created,
+              names
+            )) {
+              await client.query(statement);
+            }
+          }
+          for (const login of ROLE_LOGINS.filter((p) => created.has(p))) {
+            await client.query(
+              `GRANT CONNECT ON DATABASE ${ident(config.database)} TO ${ident(names[login])}`
+            );
+          }
+        });
+      } finally {
+        client.release();
+      }
+    },
+    config.migratorPassword
+  );
+  log('granted what the manifest gives the created principals on what exists');
+
+  // 5. The pending migrations and the whole check, as `--migrate-only` does.
+  await applyInPortal(config, names, major, migrations, new Set(), log);
+  log('post-check passed: the server matches the manifest');
+  log('no password held for the created logins: they were not smoke-tested');
+}
+
 /** The refusal of `--migrate-only` when what it needs is not already there. */
 export class MigrateRefused extends Error {
   constructor(reason: string) {
@@ -1406,9 +1625,21 @@ export async function runProvision(
   let config: ProvisionConfig | undefined;
   try {
     const migrateOnly = argv.length === 1 && argv[0] === MIGRATE_ONLY;
-    config = loadConfig(env, migrateOnly ? [] : argv, read, migrateOnly);
+    const addPrincipals = argv.length === 1 && argv[0] === ADD_PRINCIPALS;
+    config = loadConfig(
+      env,
+      migrateOnly || addPrincipals ? [] : argv,
+      read,
+      migrateOnly,
+      addPrincipals
+    );
     const loaded = config;
     const say = (line: string): void => io.out(redact(line, loaded));
+    if (addPrincipals) {
+      await addMissingPrincipals(loaded, say, options);
+      io.out('portal principals complete');
+      return 0;
+    }
     if (migrateOnly) {
       await migratePortal(loaded, say, options);
       io.out('portal database migrated');

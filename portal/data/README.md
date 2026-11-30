@@ -819,6 +819,37 @@ run (with the password files it needs; the prospect's is optional) comes first, 
 `--migrate-only` for later migrations. It skips step 5, which needs the other logins' passwords. Run again
 with nothing pending, it applies nothing and prints `no pending migrations`.
 
+### Adding the principals a provisioned database lacks
+
+```sh
+node dist/provision/provisionMain.js --add-principals
+```
+
+For a database provisioned by an older image that lacks principals this image's
+manifest names (the provisioner or the prospect role and login), with no
+password to hand for the logins that exist. Reads `PORTAL_ADMIN_URL_FILE` and
+`PORTAL_MIGRATOR_URL_FILE` (and the optional name variables) and no password
+file. It does three things, each its own transaction:
+
+1. As the administrator, creates every principal the server lacks, with the
+   login's one role. A login it creates gets a password made in memory, written
+   and logged nowhere, so no one holds it; naming a password file in a later
+   full run sets one. A login that exists keeps its password: it is never read,
+   rotated or probed with.
+2. As the migrator, gives each principal it created what the manifest gives it
+   on the objects already there, and `CONNECT`, committed apart from the
+   migrations so a migration that fails leaves no principal without its grants.
+3. Applies the pending migrations and checks the full manifest before commit,
+   as `--migrate-only` does.
+
+It refuses, before any write, a database that is not initialised, a migrator
+that is absent (its password is the one the run is given, so only the full
+provision can make it) and any difference from the manifest beyond the absent
+principals. With no principal absent it reads and writes nothing and prints
+`no principal is absent`. The created logins are not smoke-tested, since no one
+holds their passwords, and the run says so. The last line of a run that exits 0
+is `portal principals complete`.
+
 **What the routine path does not observe.** A superuser reads catalogs the
 migrator cannot, so from the migrator's vantage the check is narrower, and it
 says so: after the transaction's final check it prints one
