@@ -30,9 +30,20 @@ delivery.
 The tar is written to a file this module creates exclusively (`wx`, owner
 only) in a fresh `mkdtemp` directory, removed afterwards whatever the outcome.
 
-It does not name the loaded image. The host loads the pushed tar by digest, so
-the image lands unnamed; `demo1_egress_spool` tags it (`_image_carry.yml`) and
-holds it to the pinned digest before the spool starts.
+It does not name the loaded image: the host does. The receiver loads the pushed
+tar by digest, and the host's slot wrapper (`demo-host/provision/branchleft_slot.py`,
+`branchleft_slot.md#a-loaded-spool-image-is-named-pinned-and-started`) then tags it
+`ghcr.io/branchleft/mailgun-shim:sha256-<hex>` when its id is the digest the
+host's spool Compose file pins, points `/etc/branchleft/mail-spool.image.env` at
+the Compose file's reference and restarts `branchleft-compose@mail-spool`. So the
+host-side check after a push is by id or by the Compose reference, never by a
+`name@digest` lookup of an image the host has not named:
+
+    docker image inspect --format '{{.Id}} {{.RepoTags}}' sha256:<digest>
+    docker image inspect --format '{{.Id}}' <the Compose file's image reference>
+
+The image id equals the pinned digest because the host's Docker uses the
+containerd image store, where an image's id is its manifest digest.
 
 ## controlPlaneSpoolImagePushCli.ts
 
