@@ -12,8 +12,8 @@ export interface ServiceConfig {
   readonly host: string;
   /** A file holding the owner console's credential. */
   readonly ownerCredentialFile: string;
-  /** A file of lines `<tenant uuid>=<credential>`, one per tenant. */
-  readonly tenantCredentialsFile: string;
+  /** A file holding the estate tenant key (at least 32 bytes, lower-case hex) every tenant credential is worked out from. */
+  readonly tenantKeyFile: string;
   /** The register of demos: which tenants exist and where their demo stands. */
   readonly demosFile: string;
   /** Where the service writes its state and the approval ledger. */
@@ -24,7 +24,7 @@ export interface ServiceConfig {
 
 const FILE_VARIABLES = {
   ownerCredentialFile: 'PROVISIONING_OWNER_CREDENTIAL_FILE',
-  tenantCredentialsFile: 'PROVISIONING_TENANT_CREDENTIALS_FILE',
+  tenantKeyFile: 'PROVISIONING_TENANT_KEY_FILE',
   demosFile: 'PROVISIONING_DEMOS_FILE',
   stateDir: 'PROVISIONING_STATE_DIR',
   seedFile: 'PROVISIONING_SEED_FILE',
@@ -54,7 +54,7 @@ export function readServiceConfig(
     port,
     host: env['LISTEN_HOST'] ?? '127.0.0.1',
     ownerCredentialFile: pathFrom(env, FILE_VARIABLES.ownerCredentialFile),
-    tenantCredentialsFile: pathFrom(env, FILE_VARIABLES.tenantCredentialsFile),
+    tenantKeyFile: pathFrom(env, FILE_VARIABLES.tenantKeyFile),
     demosFile: pathFrom(env, FILE_VARIABLES.demosFile),
     stateDir: pathFrom(env, FILE_VARIABLES.stateDir),
     seedFile: env[FILE_VARIABLES.seedFile]

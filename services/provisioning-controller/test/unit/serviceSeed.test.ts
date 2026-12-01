@@ -36,7 +36,7 @@ function boot(seedFile: string | undefined, problems: string[]): Service {
       port: 0,
       host: '127.0.0.1',
       ownerCredentialFile: files.owner,
-      tenantCredentialsFile: files.tenants,
+      tenantKeyFile: files.tenantKey,
       demosFile: files.demos,
       stateDir: files.state,
       ...(seedFile === undefined ? {} : { seedFile }),
@@ -132,7 +132,7 @@ describe('reading the seed file', () => {
 describe('the seed file in the configuration', () => {
   const valid = {
     PROVISIONING_OWNER_CREDENTIAL_FILE: '/run/owner',
-    PROVISIONING_TENANT_CREDENTIALS_FILE: '/run/tenants',
+    PROVISIONING_TENANT_KEY_FILE: '/run/tenant-key',
     PROVISIONING_DEMOS_FILE: '/run/demos.json',
     PROVISIONING_STATE_DIR: '/state',
   };

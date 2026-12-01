@@ -210,6 +210,12 @@ export class ProvisioningStore {
     });
   }
 
+  /** Every tenant the register names, for the tenant credentials to be checked against. */
+  tenantIds(): string[] {
+    this.refresh?.();
+    return [...this.tenants.keys()];
+  }
+
   hasTenant(tenantId: string): boolean {
     this.refresh?.();
     return this.tenants.has(tenantId);

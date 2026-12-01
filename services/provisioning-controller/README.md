@@ -296,15 +296,17 @@ uses), with these differences. The mock is for tests and is not in the image;
 the service is.
 
 - **Credentials are files, read on every call.** `PROVISIONING_OWNER_CREDENTIAL_FILE`
-  holds the owner console's credential; `PROVISIONING_TENANT_CREDENTIALS_FILE`
-  holds lines of `<tenant uuid>=<credential>`, the file format the portal reads
-  (`PORTAL_PROVISIONING_CREDENTIALS_FILE`), so one file can serve both. A credential under 16
-  characters, a credential shared by two tenants or equal to the owner's, an empty or
-  malformed file or a missing one means no credential is valid: every call answers 401
-  and the problem is logged as a code, never a value. A credential the owner places or
-  changes takes effect on the next call. The checks are `src/service/auth.ts`: a tenant
-  credential on an owner call, the owner's on a tenant call and one tenant's on another's
-  path are each 403, and nothing a tenant presents lets it past its own paths.
+  holds the owner console's credential. `PROVISIONING_TENANT_KEY_FILE` holds the estate
+  tenant key, at least 32 bytes of lower-case hex. A tenant's credential is never stored or
+  placed: it is `HMAC-SHA256(estate tenant key, tenant uuid)`, lower-case hex, worked out
+  per request for the tenant on the path (`src/service/auth.ts`, `tenantCredential`). The
+  portal presents the same value for its session's tenant (`PORTAL_PROVISIONING_TENANT_KEY_FILE`).
+  An owner credential under 16 characters, a key under 32 bytes or not lower-case hex, a
+  key equal to the owner's, or a missing or unreadable file means no credential is valid:
+  every call answers 401 and the problem is logged as a code, never a value. A key the
+  owner places or changes takes effect on the next call. A tenant credential on an owner
+  call, the owner's on a tenant call, and a tenant's credential on another registered
+  tenant's path are each 403; a value nobody issued is 401.
 - **Tenants come from a register of demos** (`PROVISIONING_DEMOS_FILE`): `{"demos":
 [{"tenantId", "demoId", "address", "state", "expiresAt"}]}`, written by the owner's tooling,
   never in the repository, refused if other users can write it, and looked at again
