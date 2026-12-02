@@ -50,8 +50,8 @@ a fine-grained PAT is tied to a person and is long-lived; an existing App
 this watcher must not hold.
 
 Placing it (owner): create the App and install it on the tracker repository;
-set the repository variable `MAJOR_WATCHER_APP_ID`, the repository secret
-`MAJOR_WATCHER_APP_PRIVATE_KEY`, and the repository variable
+set the repository variable `MAJOR_WATCHER_APP_ID`, the secret
+`MAJOR_WATCHER_APP_PRIVATE_KEY` in the `major-watcher` environment, and the repository variable
 `MAJOR_WATCHER_LAUNCH_ITEM` (the workspace issue number of the launch item
 the filed item belongs to). Until the variable is set no token is
 minted and the first new major fails closed as above.
@@ -136,7 +136,7 @@ with one topic, `branchleft-pages`, shared with the Alertmanager page route.
 Anonymous publish is off; this service writes with its own token, which can
 write the topic and cannot read it.
 
-The workflow reads two repo secrets on `branchLeft/ghost-platform`: `NTFY_URL`
+The workflow reads two secrets from the `major-watcher` environment of `branchLeft/ghost-platform`: `NTFY_URL`
 (`https://ntfy.branchleft.co.uk/branchleft-pages`) and `NTFY_TOKEN`. The steps
 are in the private ghost-platform-docs page `ntfy-pager-install-runbook.md`,
 step 9.

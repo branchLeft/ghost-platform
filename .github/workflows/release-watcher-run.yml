@@ -8,7 +8,8 @@ name: Release watcher run
 #
 # Identity: the PRs are opened by a GitHub App. Its installation token is
 # minted here at run time (it lives an hour at most) from the repository
-# variable DIGEST_APP_ID and the repository secret DIGEST_APP_PRIVATE_KEY,
+# variable DIGEST_APP_ID and the secret DIGEST_APP_PRIVATE_KEY (held by the
+# `release-watcher` environment),
 # scoped to this repository with contents and pull-requests write and checks read only. No
 # long-lived token is stored. Until the variable is set the mint step is
 # skipped and the run opens no PR, as before.
@@ -34,6 +35,11 @@ jobs:
     name: Poll the Ghost registry and reconcile the digest PR
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    # Its own environment (branch policy `main`, no reviewer: a scheduled run
+    # cannot wait for an approval). It holds the digest App key, so the key
+    # need not live at the repository level. Until the environment holds it,
+    # the job still reads the repository-level secret of that name.
+    environment: release-watcher
 
     steps:
       # A manual run from a feature branch would build its PR from that

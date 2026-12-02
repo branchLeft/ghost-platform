@@ -19,8 +19,9 @@ the two secret-name lists are the caller's job to fetch (`gh api ... | jq`
 in the workflow), which is what keeps this half testable offline. `--self-test`
 proves the logic against a case the pre-rename secret names could not
 construct: `HETZNER_S3_ACCESS_KEY_ID` / `HETZNER_S3_SECRET_ACCESS_KEY`
-genuinely need to exist at the repository level for `infra-hosts-ci.yml`, so
-a required set that named them would always fail SHADOWED and a required
+are the hosts stack's names and may still exist at the repository level
+until the hosts-plan, production and production-free environments hold them,
+so a required set that named them could fail SHADOWED and a required
 set that didn't would never test the check at all.
 
 A failure message's remediation commands (`gh secret set ... --repo`) carry

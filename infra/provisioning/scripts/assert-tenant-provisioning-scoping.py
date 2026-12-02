@@ -24,9 +24,9 @@ REPO_PLACEHOLDER = "<owner>/<repo>"
 
 # The tenant-provisioning environment's own credentials. Not
 # HETZNER_S3_ACCESS_KEY_ID / HETZNER_S3_SECRET_ACCESS_KEY: those name the
-# estate's hosts-stack credential and must stay readable at the repository
-# level for infra-hosts-ci.yml, which declares no `environment:` on its plan
-# job and so can only ever resolve a repository secret.
+# estate's hosts-stack credential, held by the hosts-plan, production and
+# production-free environments for infra-hosts-ci.yml (the repository-level
+# copy is retired once those environments hold it).
 #
 # This job holds no state credential of its own: the tenant state key is the
 # new tenant's own, minted for that tenant alone (see PER_RUN_SECRETS), so the

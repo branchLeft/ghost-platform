@@ -122,6 +122,12 @@ jobs:
     timeout-minutes: 30
     needs: [typecheck]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # The plan's own environment (branch policy `main`, no reviewer: a plan
+    # runs unattended after every merge). It holds this stack's plan
+    # credentials, so they need not live at the repository level. Until the
+    # environment holds a name, the job still reads the repository-level
+    # secret of that name.
+    environment: hosts-plan
     outputs:
       has_changes: ${{ steps.noop.outputs.has_changes }}
       # Which environment the paired apply runs in. Unset or anything but
