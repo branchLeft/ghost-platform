@@ -2,7 +2,7 @@ name: Provisioning scripts CI
 
 # Runs the unit tests under infra/provisioning/scripts/ -- the bucket-fencing,
 # tenant-passphrase-escrow and provision-tenant.yml guard scripts that
-# `provision-tenant.yml` (retired, #4488) called at tenant-onboarding time.
+# `provision-tenant.yml` (retired) called at tenant-onboarding time.
 #
 # This job used to live inside infra-platform-ci.yml's `provisioning-typecheck`
 # job, alongside a `tsc --noEmit` of infra/provisioning's Pulumi program

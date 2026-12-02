@@ -70,7 +70,7 @@ This repo's IaC, split by shape rather than lumped into one program:
   project's own token. See `demo-host/README.md`.
 
 - **`provisioning/scripts/`** -- not a Pulumi program: the bucket-fencing,
-  backup scripts (the tenant-onboarding guards were retired with `provision-tenant.yml`, #4488),
+  backup scripts (the tenant-onboarding guards were retired with `provision-tenant.yml`),
   plus their unit tests. Pure-stdlib Python, tested on every PR and push by
   `.github/workflows/infra-provisioning-scripts-ci.yml`.
 

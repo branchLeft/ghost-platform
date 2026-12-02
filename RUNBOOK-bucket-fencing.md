@@ -168,7 +168,7 @@ remaining recovery material is db1's local binlogs, which are retained for 7
 days. Do not rebuild, resize or destroy db1.
 
 **While a lockout on `branchleft-tenant-pulumi-state` lasts,** do not run
-the retired `provision-tenant.yml` is gone (#4488), so do not run `pulumi up` on any tenant stack: both
+the retired `provision-tenant.yml` is gone, so do not run `pulumi up` on any tenant stack: both
 write to the checkpoint that is unreachable, and a write that half-succeeds is
 worse than a blocked one.
 
@@ -1155,7 +1155,7 @@ that section 1f passing in full is the gate for reaching this step at all.
 The verifier proves the tenant-state key can put, read back, list and delete
 objects in the bucket, which is the whole of what Pulumi's S3 backend does. The
 end-to-end confirmation is a `pulumi preview` against a tenant stack, and it
-runs at the next tenant provisioning run (the retired `provision-tenant.yml` is gone, #4488) — there is no tenant stack to
+runs at the next tenant provisioning run (the retired `provision-tenant.yml` is gone) — there is no tenant stack to
 preview before then. Until that run has succeeded, treat CI's access as proven
 by the verifier and not by production traffic.
 

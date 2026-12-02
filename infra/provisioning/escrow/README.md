@@ -1,7 +1,7 @@
 # Tenant passphrase escrow key
 
 `tenant-passphrase-escrow.pub.pem` is the **public** half of the platform
-owner's escrow keypair. The retired `provision-tenant.yml` (#4488) encrypted each newly minted tenant
+owner's escrow keypair. The retired `provision-tenant.yml` encrypted each newly minted tenant
 stack passphrase to it and publishes the ciphertext in the run, because
 `branchLeft/ghost-platform` is public and there is no other channel a run can use
 to hand a human a secret.
