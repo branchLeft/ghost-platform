@@ -180,6 +180,12 @@ describe.skipIf(!canRun)('LIVE — push delivery to an egress-denied host', () =
       hostContainerName,
       '--network',
       networkName,
+      // The host runs as the non-root "broker" account (uid 10001, see the
+      // fixture Dockerfile). It reaches the bind-mounted daemon socket
+      // through the socket's own group, the same way a real host's broker
+      // account is granted docker access -- never by running as root.
+      '--group-add',
+      String(statSync('/var/run/docker.sock').gid),
       '-v',
       `${DIST_DIR}:/app/dist:ro`,
       // The compiled dist imports the broker's runtime packages
@@ -357,7 +363,10 @@ describe.skipIf(!canRun)('LIVE — push delivery to an egress-denied host', () =
       hostContainerName,
       'sh',
       '-c',
-      'test -f /root/.docker/config.json && echo present || echo absent',
+      // Both the root and the broker account's own docker config locations:
+      // the host runs as the non-root broker account, so its docker client
+      // would read ~/.docker there.
+      'for f in /root/.docker/config.json /home/broker/.docker/config.json; do test -f "$f" && { echo present; exit 0; }; done; echo absent',
     ])
       .toString()
       .trim();
