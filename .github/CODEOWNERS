@@ -98,6 +98,7 @@
 # what the credentialed mirror reads and runs. The test reads every workflow and
 # fails when a file that matches this rule is not owned.
 /.github/workflows/codeql.yml                    @branchLeft/branchleft-admin
+/.github/workflows/copy-secrets-to-environments.yml @branchLeft/branchleft-admin
 /.github/workflows/generate-lockfile.yml         @branchLeft/branchleft-admin
 /.github/workflows/image-mirror.yml              @branchLeft/branchleft-admin
 /.github/workflows/major-watcher-run.yml         @branchLeft/branchleft-admin
