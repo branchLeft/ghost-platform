@@ -307,19 +307,21 @@ hand and never imports the contract's mock (the tests do).
 The demo is named from the bound `TenantScope` and nothing else: the page
 function is given the scope, not the request, so a path, query, form field,
 header or cookie cannot name another tenant's demo. The credential presented is
-the one issued for that tenant (the API refuses a tenant credential on any other
-tenant's path), looked up by the scope's tenant id.
+the one worked out for that tenant from the estate key (the API derives the same value and
+refuses it on any other tenant's path), computed from the scope's tenant id. No per-tenant
+credential is stored or read from a file.
 
 ```text
 PORTAL_PROVISIONING_URL            the provisioning API's base URL (https; http only for loopback or a bare service name such as `provisioning`)
-PORTAL_PROVISIONING_CREDENTIALS_FILE  a file of lines <tenant uuid>=<credential>, one per tenant
+PORTAL_PROVISIONING_TENANT_KEY_FILE  a file holding the estate tenant key (32 bytes, lower-case hex); the tenant's credential is HMAC-SHA256(key, tenant uuid), worked out per request
 ```
 
 `createTenantPortal` takes them as the optional `provisioning` option
 (`{ baseUrl, credentialFor }`), so tests point it at the mock. **Without
 `PORTAL_PROVISIONING_URL` there is no `/demo` (404) and no navigation entry.**
-When the URL is set, the credentials file must be readable and well formed, or
-the process stops at start with a `ConfigError` that never holds a credential.
+When the URL is set, the key file must be named; it is read on each use, so a key that
+is missing or malformed gives no credential (the screens stay absent or answer as the
+API refuses) and the key is never logged.
 
 Each state in the contract's `DemoState` has its own placeholder
 (`DEMO_STATE_LIVE`, `DEMO_STATE_EXPIRING` and so on, one per state in
@@ -365,8 +367,7 @@ decides where the tenant lands:
 A second submit while the first is pending is the contract's replay (the same
 201, the existing request, nothing new), so it lands on the same pending page and
 creates nothing. The screen holds no state of its own. Without
-`provisioning: { baseUrl, credentialFor }` (the contract's per-tenant credential,
-injected, never in source) the page, the action and the navigation entry
+`provisioning: { baseUrl, credentialFor }` (the tenant credential, injected, never in source) the page, the action and the navigation entry
 `NAV_ESSENTIALS` are absent and answer 404. The call waits 5000 ms at most.
 
 **`/professional`** is a contact address and a message. It posts to
@@ -467,7 +468,7 @@ page reads nothing from `portal.connected_domain`.
   there. The form itself is not part of this page.
 
 The page uses the portal's one `provisioning` option, loaded from
-`PORTAL_PROVISIONING_URL` and `PORTAL_PROVISIONING_CREDENTIALS_FILE` (see
+`PORTAL_PROVISIONING_URL` and `PORTAL_PROVISIONING_TENANT_KEY_FILE` (see
 "See my demo" above). Without them the portal has no `/site` (404) and no
 navigation entry.
 

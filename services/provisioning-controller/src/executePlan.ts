@@ -32,7 +32,7 @@ const describeError = (e: unknown): string => {
   return redactSecrets(flat).slice(0, REASON_LIMIT);
 };
 
-/** What makes one kind of run: every scope its approval must carry, and how its plan is made. */
+/** What makes one kind of run: the exact set of scopes its approval must carry, and how its plan is made. */
 export interface PlanKind {
   readonly scopes: readonly ApprovalScope[];
   plan(approvalId: string, ports: PlanPorts): Promise<TenantPlan>;
@@ -96,9 +96,9 @@ export async function executePlan(
     }
   };
 
-  const guard = async (scopes: readonly ApprovalScope[]): Promise<void> => {
+  const guard = async (scopes: readonly ApprovalScope[], exclusive = false): Promise<void> => {
     try {
-      await assertApproval(approvalId, ports.approvals, scopes, tenantId);
+      await assertApproval(approvalId, ports.approvals, scopes, tenantId, exclusive);
     } catch (e) {
       if (e instanceof ApprovalRequiredError || e instanceof ApprovalScopeError) {
         await record('run-halted', { reason: e.message });
@@ -149,7 +149,8 @@ export async function executePlan(
     await emit('step-not-applicable', { key: step.key, reason });
   };
 
-  await guard(kind.scopes);
+  // The run's own scopes and no other: an approval that carries another run's scope too runs neither.
+  await guard(kind.scopes, true);
 
   let history: readonly StateRecord[];
   try {

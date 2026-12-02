@@ -72,6 +72,9 @@ describe('POST /image (push delivery, no registry access)', () => {
     });
 
     expect(res.status).toBe(409);
+    const body = (await res.json()) as { declared: string; received: string };
+    expect(body.declared).toBe(wrongDigest);
+    expect(body.received).toBe(digestOf(bytes));
     expect(broker.imageLoader.calls).toHaveLength(0);
     expect(readdirSync(broker.imageTmpDir)).toEqual([]);
   });

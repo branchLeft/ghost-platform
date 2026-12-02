@@ -2,6 +2,12 @@
 
 All notable changes to `@branchleft/ghost-platform-render-core` are recorded here.
 
+## Unreleased
+
+- **Hardening (no change to rendered output):** `assertRuntimePosture` now refuses `extends` on any
+  service, resolves a top-level volume's `name:` before judging a mount of the verdict volume, and
+  compares a mount target with its `.`, `..` and repeated or trailing slashes resolved.
+
 ## 0.10.0
 
 - **Additive:** an optional `mail.bulk` (`{ endpoint, domain, credentialRef }`) names a

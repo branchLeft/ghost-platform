@@ -6,6 +6,13 @@ server, its primary IPv4 and IPv6, and its firewall. Nothing here installs the
 broker, the slots, the demo edge or the container egress policy; those reach
 the host over SSH from edge1.
 
+On a push to `main`, `infra-demo-host-ci.yml` plans this stack and skips its
+apply job when the plan changes nothing, so no `production-demo-host` approval
+is asked for a no-op push. A change to this README alone is such a push, since
+it sits under the trigger path and changes no resource. Pull requests run only
+the typecheck and unit tests. The apply job is skipped only when the plan
+changes no resource and no stack output, so a README-only push is the check.
+
 ## Why its own stack, and not `infra/hosts`
 
 A Hetzner token has full power over its project. `infra/hosts` runs with the

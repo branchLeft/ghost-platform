@@ -77,6 +77,61 @@ describe('planDeparture: the dry run', () => {
   });
 });
 
+describe('an approval carries exactly its own scopes', () => {
+  const ALL_FOUR: RecordedApproval = {
+    ...APPROVAL,
+    scopes: ['setup', 'web-address', 'first-deploy', 'departure'],
+  };
+  const withApproval = (approval: RecordedApproval): World => {
+    const world = new World();
+    world.approval = approval;
+    return world;
+  };
+
+  it('refuses a departure for an approval that carries all four scopes, before any step', async () => {
+    const world = withApproval(ALL_FOUR);
+    const err = await executeDeparture(APPROVAL.approvalId, world.ports()).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ApprovalScopeError);
+    expect((err as ApprovalScopeError).missing).toEqual([]);
+    expect((err as ApprovalScopeError).extra).toEqual(['setup', 'web-address', 'first-deploy']);
+    expect(world.calls).toEqual([]);
+    expect(world.state.records.map((r) => r.event)).toEqual(['run-halted']);
+  });
+
+  it('refuses an onboarding for an approval that carries all four scopes, before any step', async () => {
+    const world = withApproval(ALL_FOUR);
+    const err = await executeOnboarding(APPROVAL.approvalId, world.ports()).catch(
+      (e: unknown) => e
+    );
+
+    expect(err).toBeInstanceOf(ApprovalScopeError);
+    expect((err as ApprovalScopeError).missing).toEqual([]);
+    expect((err as ApprovalScopeError).extra).toEqual(['departure']);
+    expect(world.calls).toEqual([]);
+    expect(world.state.records.map((r) => r.event)).toEqual(['run-halted']);
+  });
+
+  it('refuses a departure approval that also carries a single onboarding scope', async () => {
+    const world = withApproval({ ...APPROVAL, scopes: ['departure', 'setup'] });
+    await expect(executeDeparture(APPROVAL.approvalId, world.ports())).rejects.toBeInstanceOf(
+      ApprovalScopeError
+    );
+    expect(world.calls).toEqual([]);
+  });
+
+  it('still runs an approval that carries exactly its own scopes', async () => {
+    const departure = departing();
+    expect((await executeDeparture(APPROVAL.approvalId, departure.ports())).status).toBe(
+      'complete'
+    );
+    const onboarding = new World();
+    expect((await executeOnboarding(APPROVAL.approvalId, onboarding.ports())).status).toBe(
+      'complete'
+    );
+  });
+});
+
 describe('executeDeparture: a normal run', () => {
   it('runs each step once, in plan order, on the entry point the plan names', async () => {
     const world = departing();

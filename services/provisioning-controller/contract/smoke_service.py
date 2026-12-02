@@ -13,6 +13,8 @@ contract says.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import importlib.util
 import json
 import os
@@ -26,7 +28,9 @@ from types import ModuleType
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent
 DEMO = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 # Long enough for the service, which refuses a credential under 16 characters.
-SMOKE_TENANT_CREDENTIAL = "SMOKE-TENANT-CREDENTIAL-0123456789"
+SMOKE_TENANT_KEY = "c0ffee00" * 8
+# A tenant's credential is worked out from the estate key, as the portal does.
+
 SMOKE_OWNER_CREDENTIAL = "SMOKE-OWNER-CREDENTIAL-0123456789"
 
 
@@ -57,13 +61,16 @@ def start(env: dict[str, str]) -> tuple[subprocess.Popen[str], str]:
 
 def main() -> int:
     walker = load_walk()
-    walker.TENANT_CREDENTIAL = SMOKE_TENANT_CREDENTIAL
+    smoke_tenant_credential = hmac.new(
+        SMOKE_TENANT_KEY.encode(), walker.TENANT.encode(), hashlib.sha256
+    ).hexdigest()
+    walker.TENANT_CREDENTIAL = smoke_tenant_credential
     walker.OWNER_CREDENTIAL = SMOKE_OWNER_CREDENTIAL
     problems: list[str] = []
     with tempfile.TemporaryDirectory() as scratch:
         root = pathlib.Path(scratch)
         (root / "owner").write_text(SMOKE_OWNER_CREDENTIAL + "\n")
-        (root / "tenants").write_text(f"{walker.TENANT}={SMOKE_TENANT_CREDENTIAL}\n")
+        (root / "tenant-key").write_text(SMOKE_TENANT_KEY + "\n")
         register = root / "demos.json"
         register.write_text(
             json.dumps(
@@ -85,7 +92,7 @@ def main() -> int:
             **os.environ,
             "PORT": "0",
             "PROVISIONING_OWNER_CREDENTIAL_FILE": str(root / "owner"),
-            "PROVISIONING_TENANT_CREDENTIALS_FILE": str(root / "tenants"),
+            "PROVISIONING_TENANT_KEY_FILE": str(root / "tenant-key"),
             "PROVISIONING_DEMOS_FILE": str(register),
             "PROVISIONING_STATE_DIR": str(root / "state"),
         }
@@ -97,7 +104,7 @@ def main() -> int:
             status, _ = walker.call(base, "GET", "/healthz", None)
             if status != 200:
                 problems.append(f"/healthz: expected 200, got {status}")
-            tenant = ("X-Tenant-Credential", SMOKE_TENANT_CREDENTIAL)
+            tenant = ("X-Tenant-Credential", smoke_tenant_credential)
             _, site = walker.call(base, "GET", f"/tenants/{walker.TENANT}", tenant)
         finally:
             process.terminate()

@@ -442,6 +442,10 @@
     {
       "path": "services/broker/src/controlPlaneSlotImagePush.ts",
       "reason": "A constant naming the repository the broker pushes a tenant image to and verifies; the broker pulls nothing from it by name."
+    },
+    {
+      "path": "services/broker/src/controlPlaneSpoolImagePush.ts",
+      "reason": "A constant naming the repository the broker pushes the mail-spool image to and verifies; the broker pulls nothing from it by name."
     }
   ]
 }

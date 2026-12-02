@@ -28,7 +28,9 @@ Asserted, each from inside a container rather than from the Compose file:
   client's own timeout fires. In neither case does a message appear or vanish
   from the queue
 - the drain and ack run inside the spool's container (`drainack.js`, the same
-  block the delivery runbook runs), and the queue then reads 0
+  block the delivery runbook runs), and the queue then reads 0. The drain
+  listener binds the one address `SHIM_DRAIN_HOST` names, not loopback, so the
+  probe dials that address and port from the container's own environment
 - `GET /drain` on the mail API listener a slot's Ghost reaches answers 404
 - the drain port is published on `127.0.0.1` only (from the drain listener's own
   container port), and refuses a caller with no token
@@ -67,6 +69,11 @@ the ones that failed, so a crash cannot pass for a red.
   token is never an argument, never echoed and never written to a file in the
   repository. A refused login or pull stops the run with a `FAIL:` line.
   The workflow passes the run's own `GITHUB_TOKEN`.
+- The spool's pin may be `name@sha256:<digest>` or `name:<tag>@sha256:<digest>`;
+  the proof pulls and runs it by the digest either way. When the spool does not
+  come up healthy, the script prints the container's state and log before it
+  exits, and it prints the drain probe's output, and the spool's log when that
+  probe fails, so a red run says why.
 - Docker-in-Docker is not demo1: its kernel, its systemd units and its
   Hetzner firewall are not exercised. The runbook's read-backs on the real host
   are the proof that it holds there.

@@ -32,8 +32,9 @@ info:
 
     **Two credentials, never interchangeable.** Tenant calls (read the demo,
     create a request, read the tenant) carry `tenantCredential`, which is
-    issued for exactly one tenant: it is refused (403) on any other tenant's
-    path. Owner calls (list requests, approve) carry `ownerCredential`. A
+    worked out for exactly one tenant as `HMAC-SHA256(estate tenant key, tenant
+    uuid)`, lower-case hex, and is never stored per tenant: it is refused (403)
+    on any other tenant's path. Owner calls (list requests, approve) carry `ownerCredential`. A
     tenant credential on an owner call is refused (403), and an owner
     credential on a tenant call is refused the same way. A request with no
     credential, or one nobody issued, is refused (401).
