@@ -351,6 +351,16 @@ the service is.
   in is refused. Any refused move is 409 `illegal-transition` and changes nothing. A tenant
   may hold 50 tickets that are not closed (409 `ticket-limit`). Approving a request does not
   move its ticket: the owner does.
+- **A departure's approval and progress.** The owner console's one approval for a tenant's
+  departure is `approveDeparture`: it records one approval with the scope `departure` and no
+  other, writes it to `approvals.json` beside the onboarding ones (so `planDeparture` reads it),
+  and is idempotent, a second call keeping the first approval. `listDepartures` returns each
+  approved departure with the controller's progress events and `backup_key_destroyed_at`, null
+  until the controller reports `erase-backup-identity` complete. That one report, and nothing the
+  portal does, starts the residual window the console states; approving erases nothing and no
+  response says it has. The store takes the controller's reports through
+  `recordDepartureProgress`; the executor is not yet wired to send them (a state file written
+  before departures existed starts with none).
 - **Approve starts the move and does not finish it.** The tenant is `essentials` in state
   `provisioning` and the demo is `PROMOTING` until the executor, which is not wired to this
   service, says otherwise. `invoice_ref` stays null until something raises the invoice.

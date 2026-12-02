@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { zDemo, zPromotionRequest, zTenant, zTicket } from '../generated/zod.gen.js';
+import { zDemo, zDeparture, zPromotionRequest, zTenant, zTicket } from '../generated/zod.gen.js';
 import type { StoreState } from './store.js';
 
 /**
@@ -33,6 +33,8 @@ const zState = z.strictObject({
   requests: z.array(zPromotionRequest),
   // A state written before tickets existed has none.
   tickets: z.array(zTicket).default([]),
+  // A state written before departures existed has none.
+  departures: z.array(zDeparture).default([]),
 });
 
 export class StateFileError extends Error {
@@ -101,19 +103,17 @@ export function writeState(dir: string, state: StoreState): void {
   writeWhole(join(dir, STATE_FILE), `${JSON.stringify(state)}\n`);
 }
 
-/** The ledger the controller's executor reads: one entry per approved request. */
+/** The ledger the controller's executor reads: one entry per approved request and per approved departure. */
 export function writeApprovals(dir: string, state: StoreState): void {
-  const approvals = state.requests.flatMap((request) =>
-    request.approval === null
-      ? []
-      : [
-          {
-            approvalId: request.approval.approval_id,
-            tenantId: request.approval.tenant_id,
-            approvedAt: request.approval.approved_at,
-            scopes: request.approval.scopes,
-          },
-        ]
-  );
+  const recorded = [
+    ...state.requests.flatMap((request) => (request.approval === null ? [] : [request.approval])),
+    ...state.departures.map((departure) => departure.approval),
+  ];
+  const approvals = recorded.map((approval) => ({
+    approvalId: approval.approval_id,
+    tenantId: approval.tenant_id,
+    approvedAt: approval.approved_at,
+    scopes: approval.scopes,
+  }));
   writeWhole(join(dir, APPROVALS_FILE), `${JSON.stringify({ approvals })}\n`);
 }

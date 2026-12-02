@@ -3,6 +3,8 @@ import type {
   Approval,
   Demo,
   DemoState,
+  Departure,
+  DepartureProgress,
   PromotionRequest,
   PromotionRequestState,
   PromotionTier,
@@ -31,6 +33,15 @@ const PROMOTABLE: readonly DemoState[] = ['LIVE', 'EXTENDED', 'EXPIRING'];
 /** What one approval covers, in the order the controller's plan takes them. */
 const APPROVAL_SCOPES: Approval['scopes'] = ['setup', 'web-address', 'first-deploy'];
 
+/** What one departure approval covers: all of a departure and nothing of an onboarding. */
+const DEPARTURE_APPROVAL_SCOPES: Approval['scopes'] = ['departure'];
+
+/**
+ * The step whose completion is the controller saying a tenant's backup key is destroyed. Only this
+ * report starts a residual window; nothing else the controller reports does.
+ */
+const KEY_DESTROYED_STEP: NonNullable<DepartureProgress['step']> = 'erase-backup-identity';
+
 const DEMO_TERM_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -47,6 +58,7 @@ export interface StoreState {
   readonly tenants: readonly TenantRecord[];
   readonly requests: readonly PromotionRequest[];
   readonly tickets: readonly Ticket[];
+  readonly departures: readonly Departure[];
 }
 
 export interface StoreOptions {
@@ -84,6 +96,12 @@ export type ApproveOutcome =
   | { readonly kind: 'no-request' }
   | { readonly kind: 'not-approvable' };
 
+export type ApproveDepartureOutcome =
+  { readonly kind: 'approved'; readonly departure: Departure } | { readonly kind: 'no-tenant' };
+
+export type DepartureProgressOutcome =
+  { readonly kind: 'recorded'; readonly departure: Departure } | { readonly kind: 'no-departure' };
+
 export type SeedOutcome =
   | { readonly kind: 'recorded' }
   | { readonly kind: 'present' }
@@ -110,6 +128,7 @@ export class ProvisioningStore {
   private readonly tenants = new Map<string, TenantRecord>();
   private readonly requests = new Map<string, PromotionRequest>();
   private readonly tickets = new Map<string, Ticket>();
+  private readonly departures = new Map<string, Departure>();
   private readonly now: () => Date;
   private readonly newId: () => string;
   private readonly newTicketId: () => string;
@@ -135,6 +154,7 @@ export class ProvisioningStore {
       tenants: [...this.tenants.values()].map((record) => structuredClone(record)),
       requests: [...this.requests.values()].map((request) => structuredClone(request)),
       tickets: [...this.tickets.values()].map((ticket) => structuredClone(ticket)),
+      departures: [...this.departures.values()].map((departure) => structuredClone(departure)),
     };
   }
 
@@ -143,11 +163,14 @@ export class ProvisioningStore {
     this.tenants.clear();
     this.requests.clear();
     this.tickets.clear();
+    this.departures.clear();
     for (const record of state.tenants)
       this.tenants.set(record.tenant.tenant_id, structuredClone(record));
     for (const request of state.requests)
       this.requests.set(request.request_id, structuredClone(request));
     for (const ticket of state.tickets) this.tickets.set(ticket.ticket_id, structuredClone(ticket));
+    for (const departure of state.departures)
+      this.departures.set(departure.tenant_id, structuredClone(departure));
     this.sequence = state.sequence;
   }
 
@@ -415,6 +438,74 @@ export class ProvisioningStore {
       throw error;
     }
     return { kind: 'approved', request: approved };
+  }
+
+  /**
+   * Records the owner's one approval of a tenant's departure, with the scope `departure` and no
+   * other. An already approved departure is returned exactly as it is, so a second approve changes
+   * nothing and keeps the first approval. The approval erases nothing; it is the record the
+   * controller reads to plan the departure.
+   */
+  approveDeparture(tenantId: string): ApproveDepartureOutcome {
+    this.refresh?.();
+    const existing = this.departures.get(tenantId);
+    if (existing !== undefined) return { kind: 'approved', departure: existing };
+    if (!this.tenants.has(tenantId)) return { kind: 'no-tenant' };
+    const departure: Departure = {
+      tenant_id: tenantId,
+      approval: {
+        approval_id: this.newId(),
+        tenant_id: tenantId,
+        approved_at: this.now().toISOString(),
+        scopes: [...DEPARTURE_APPROVAL_SCOPES],
+      },
+      progress: [],
+      backup_key_destroyed_at: null,
+    };
+    this.departures.set(tenantId, departure);
+    try {
+      this.persist();
+    } catch (error) {
+      this.departures.delete(tenantId);
+      throw error;
+    }
+    return { kind: 'approved', departure };
+  }
+
+  /** Every approved departure, oldest approval first. */
+  listDepartures(): Departure[] {
+    this.refresh?.();
+    return [...this.departures.values()].sort((a, b) =>
+      a.approval.approved_at.localeCompare(b.approval.approved_at)
+    );
+  }
+
+  /**
+   * Records one progress event the controller reported for a departure. The backup key counts as
+   * destroyed only when the controller reports the erase-backup-identity step complete, and from
+   * the first such report; no other event, and nothing the portal does, sets it.
+   */
+  recordDepartureProgress(tenantId: string, event: DepartureProgress): DepartureProgressOutcome {
+    this.refresh?.();
+    const existing = this.departures.get(tenantId);
+    if (existing === undefined) return { kind: 'no-departure' };
+    const destroyed =
+      event.type === 'step-complete' && event.step === KEY_DESTROYED_STEP
+        ? (existing.backup_key_destroyed_at ?? event.at)
+        : existing.backup_key_destroyed_at;
+    const next: Departure = {
+      ...existing,
+      progress: [...existing.progress, { ...event }],
+      backup_key_destroyed_at: destroyed,
+    };
+    this.departures.set(tenantId, next);
+    try {
+      this.persist();
+    } catch (error) {
+      this.departures.set(tenantId, existing);
+      throw error;
+    }
+    return { kind: 'recorded', departure: next };
   }
 
   /** Finishes provisioning a tenant that was approved: it gets its site, hostnames and invoice reference. */

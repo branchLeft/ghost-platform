@@ -32,13 +32,17 @@ function reasonLabel(reason: string): string {
 }
 
 /**
- * What the page says once the key is recorded as destroyed, and only then. It
+ * What a page says once the key is recorded as destroyed, and only then. It
  * is the honest figure, not a promise: around `aroundDays` days counted from the
  * moment the key was destroyed, with no upper bound and the reason there is
  * none. It prints no date on which the data is gone, because no such date is
- * known, and it never uses a word for the data being gone or deleted.
+ * known, and it never uses a word for the data being gone or deleted. The
+ * tenant's erasure page and the owner console's departure page both use it, so
+ * the window is stated in one place.
  */
-function residualWindow(view: Extract<ErasureShown, { state: 'key_destroyed' }>): string {
+export function renderResidualWindow(
+  view: Extract<ErasureShown, { state: 'key_destroyed' }>
+): string {
   return (
     '<h2>ERASURE_RESIDUAL_HEADING</h2>' +
     `<dl><dt>ERASURE_KEY_DESTROYED_AT</dt><dd>${time(view.keyDestroyedAt)}</dd>` +
@@ -76,7 +80,7 @@ export function renderErasure(view: ErasureShown): string {
     head +
     `<dl><dt>ERASURE_REQUESTED_AT</dt><dd>${time(view.requestedAt)}</dd></dl>` +
     '<p>ERASURE_STATUS_KEY_DESTROYED</p>' +
-    residualWindow(view)
+    renderResidualWindow(view)
   );
 }
 
