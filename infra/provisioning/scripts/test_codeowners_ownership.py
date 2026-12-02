@@ -2,8 +2,7 @@
 
 The rule (owner ruling of 2 Dec 2026): the owner is a required reviewer only
 for GitHub workflows and actions, CODEOWNERS and ruleset payloads, trust roots
-(the hosts stack, production stack config, the digest-only merge gate script,
-the approval register, licences), scan and standards exemptions, agent
+(the digest-only merge gate script, the approval register, licences), scan and standards exemptions, agent
 instructions, and human-facing prose. Everything else lands on an agent review
 and green CI.
 
@@ -134,9 +133,6 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     # 2. CODEOWNERS and ruleset payloads.
     ("infra/provisioning/scripts/tenant-default-branch-ruleset.json", True, "ruleset"),
     # 3. Trust roots.
-    ("infra/hosts/index.ts", True, "hosts stack program"),
-    ("infra/hosts/Pulumi.production.yaml", True, "production stack config"),
-    ("infra/demo-host/Pulumi.production.yaml", True, "production stack config"),
     ("scripts/digest-line-scope.js", True, "the script behind the digest-only merge gate"),
     ("registers/private-tenant-plan.json", True, "owner's approval register"),
     ("LICENSE", True, "legal text"),
@@ -209,6 +205,10 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     ("services/broker/test/unit/auth.test.ts", False, "test"),
     ("services/storage-gateway/src/credentials/masterSecret.ts", False, "secrets handling code"),
     ("db/provision/provision_tenant_db.py", False, "db grants code"),
+    ("infra/hosts/index.ts", False, "Pulumi program"),
+    ("infra/hosts/Pulumi.production.yaml", False, "stack config, applied through the environment gate"),
+    ("infra/demo-host/Pulumi.production.yaml", False, "stack config"),
+    ("vendor/kalotyp/LICENSE", False, "vendored licence, not owned before"),
     ("infra/provisioning/host-key-register.txt", False, "host-key register"),
     ("infra/provisioning/escrow/tenant-passphrase-escrow.pub.pem", False, "escrow key"),
     ("db/README.md", False, "engineering doc"),

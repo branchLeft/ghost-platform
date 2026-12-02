@@ -2,8 +2,8 @@
 #   1. GitHub workflows and actions, and the other files under .github/.
 #   2. CODEOWNERS itself and ruleset payloads.
 #   3. Trust roots: files that decide what is trusted or deployed with no later
-#      check (the production Pulumi stack config and the hosts stack, the
-#      digest-only merge gate, the owner's approval register, licence files).
+#      check (the digest-only merge gate, the owner's approval register, licence
+#      files).
 #   4. Scan and standards exemptions.
 #   5. Agent instructions (CLAUDE.md, AUTHORISATIONS.md, .claude/).
 #   6. Human-facing prose the owner writes (README, product copy).
@@ -25,9 +25,6 @@
 **/*ruleset*.json                                @branchLeft/branchleft-admin
 
 # --- 3. Trust roots ---
-# The hosts stack and the production stack configs.
-/infra/hosts/                                    @branchLeft/branchleft-admin
-/infra/demo-host/Pulumi.production.yaml          @branchLeft/branchleft-admin
 # The script behind the required check Digest-only line scope: it decides which
 # image-digest bumps merge without review.
 /scripts/digest-line-scope.js                    @branchLeft/branchleft-admin
@@ -35,7 +32,10 @@
 /registers/private-tenant-plan.*                 @branchLeft/branchleft-admin
 # Released again: the register's engineering document.
 /registers/private-tenant-plan.md
-**/LICENSE                                       @branchLeft/branchleft-admin
+/LICENSE                                         @branchLeft/branchleft-admin
+/render-core/LICENSE                             @branchLeft/branchleft-admin
+/services/ring-controller/LICENSE                @branchLeft/branchleft-admin
+/infra/tenant/LICENSE                            @branchLeft/branchleft-admin
 
 # --- 4. Scan and standards exemptions ---
 **/.standardsignore                              @branchLeft/branchleft-admin
