@@ -2,13 +2,17 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { tenantCredential } from '../../src/service/auth.js';
 import { createService, type Service, type ServiceOptions } from '../../src/service/service.js';
 import { TENANT_A, TENANT_B } from './mockHarness.js';
 
 export { TENANT_A, TENANT_B };
 export const OWNER_CREDENTIAL = 'TEST-OWNER-CREDENTIAL-0123456789';
-export const TENANT_A_CREDENTIAL = 'TEST-TENANT-A-CREDENTIAL-0123456789';
-export const TENANT_B_CREDENTIAL = 'TEST-TENANT-B-CREDENTIAL-0123456789';
+/** The estate tenant key for the test rig: 32 bytes of lower-case hex, not a real key. */
+export const TENANT_KEY = 'c0ffee00'.repeat(8);
+/** Each tenant's credential is worked out from the key, as the portal does; nothing per tenant is stored. */
+export const TENANT_A_CREDENTIAL = tenantCredential(TENANT_KEY, TENANT_A);
+export const TENANT_B_CREDENTIAL = tenantCredential(TENANT_KEY, TENANT_B);
 export const DEMO_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 export const DEMO_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
@@ -16,7 +20,7 @@ export interface Rig {
   readonly dir: string;
   readonly files: {
     readonly owner: string;
-    readonly tenants: string;
+    readonly tenantKey: string;
     readonly demos: string;
     readonly state: string;
   };
@@ -52,15 +56,12 @@ export function makeRig(): Rig {
   const dir = mkdtempSync(join(tmpdir(), 'provisioning-service-'));
   const files = {
     owner: join(dir, 'owner-credential'),
-    tenants: join(dir, 'tenant-credentials'),
+    tenantKey: join(dir, 'tenant-key'),
     demos: join(dir, 'demos.json'),
     state: join(dir, 'state'),
   };
   writeFileSync(files.owner, `${OWNER_CREDENTIAL}\n`);
-  writeFileSync(
-    files.tenants,
-    `${TENANT_A}=${TENANT_A_CREDENTIAL}\n${TENANT_B}=${TENANT_B_CREDENTIAL}\n`
-  );
+  writeFileSync(files.tenantKey, `${TENANT_KEY}\n`);
   writeFileSync(
     files.demos,
     demoRegister([
@@ -83,7 +84,7 @@ export function makeRig(): Rig {
           port: 0,
           host: '127.0.0.1',
           ownerCredentialFile: files.owner,
-          tenantCredentialsFile: files.tenants,
+          tenantKeyFile: files.tenantKey,
           demosFile: files.demos,
           stateDir: files.state,
         },

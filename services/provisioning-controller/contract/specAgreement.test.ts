@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { routes } from '../src/generated/server.js';
+import { serviceCredentials } from '../mock/auth.js';
 import { createMockHandlers } from '../mock/handlers.js';
 import { MockStore } from '../mock/store.js';
 import {
@@ -79,16 +80,17 @@ describe('the spec, the generated routes and the mock name the same operations',
   it('the real service implements exactly the spec operations', () => {
     const handlers = createHandlers(new MockStore(), {
       owner: OWNER_CREDENTIAL,
-      tenants: new Map(),
+      tenantOf: () => undefined,
+      belongsTo: () => false,
     });
     expect(sorted(Object.keys(handlers))).toEqual(sorted(operations.map((o) => o.id)));
   });
 
   it('the mock implements exactly the spec operations', () => {
-    const handlers = createMockHandlers(new MockStore(), {
-      owner: OWNER_CREDENTIAL,
-      tenants: new Map(),
-    });
+    const handlers = createMockHandlers(
+      new MockStore(),
+      serviceCredentials({ owner: OWNER_CREDENTIAL, tenants: new Map() })
+    );
     expect(sorted(Object.keys(handlers))).toEqual(sorted(operations.map((o) => o.id)));
   });
 });
