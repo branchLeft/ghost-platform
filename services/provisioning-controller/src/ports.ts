@@ -6,9 +6,23 @@
  * real register to it. Nothing here writes.
  */
 
-/** What one approval covers: setup, the web address and the first deploy. */
+/** What one onboarding approval covers: setup, the web address and the first deploy. */
 export const APPROVAL_SCOPES = ['setup', 'web-address', 'first-deploy'] as const;
-export type ApprovalScope = (typeof APPROVAL_SCOPES)[number];
+
+/**
+ * What one departure approval covers: all of a tenant's departure and nothing else. It is a scope
+ * of its own, so an onboarding approval can never start a departure and a departure approval can
+ * never start an onboarding.
+ */
+export const DEPARTURE_SCOPES = ['departure'] as const;
+
+export type ApprovalScope = (typeof APPROVAL_SCOPES)[number] | (typeof DEPARTURE_SCOPES)[number];
+
+/** Every scope an approval on record may carry. */
+export const ALL_APPROVAL_SCOPES: readonly ApprovalScope[] = [
+  ...APPROVAL_SCOPES,
+  ...DEPARTURE_SCOPES,
+];
 
 /** A decision the owner recorded in the console. The approval id is the only trigger. */
 export interface RecordedApproval {

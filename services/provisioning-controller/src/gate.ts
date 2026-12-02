@@ -12,12 +12,17 @@ import type { ApprovalLedger, ApprovalScope, RecordedApproval } from './ports.js
  * granted. An approval that is revoked, or re-pointed at another tenant, is
  * refused at the next check. Before the run there is no tenant to compare, so
  * the run takes the tenant the ledger names when it starts.
+ *
+ * With `exclusive`, the approval must carry exactly `scopes` and nothing more: the executor's
+ * check before the run, so an approval that carries another run's scope as well runs neither flow.
+ * The per-step checks stay inclusive, since each looks at one step's scope alone.
  */
 export async function assertApproval(
   approvalId: string,
   ledger: ApprovalLedger,
   scopes: readonly ApprovalScope[],
-  tenantId?: string
+  tenantId?: string,
+  exclusive = false
 ): Promise<RecordedApproval> {
   const approval = await ledger.find(approvalId);
   if (approval === undefined || approval.approvalId !== approvalId) {
@@ -27,6 +32,9 @@ export async function assertApproval(
     throw new ApprovalRequiredError(approvalId);
   }
   const missing = scopes.filter((s) => !approval.scopes.includes(s));
-  if (missing.length > 0) throw new ApprovalScopeError(approvalId, missing);
+  const extra = exclusive ? approval.scopes.filter((s) => !scopes.includes(s)) : [];
+  if (missing.length > 0 || extra.length > 0) {
+    throw new ApprovalScopeError(approvalId, missing, extra);
+  }
   return approval;
 }
