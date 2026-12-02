@@ -641,7 +641,8 @@ def http_get(url: str, timeout_s: float) -> tuple[int, str]:
         with urllib.request.urlopen(request, timeout=timeout_s) as response:  # noqa: S310 -- loopback URL built here
             return response.status, response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8", errors="replace")
+        with exc:
+            return exc.code, exc.read().decode("utf-8", errors="replace")
     except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
         return 0, str(exc)
 
