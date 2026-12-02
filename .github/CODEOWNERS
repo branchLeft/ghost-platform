@@ -1,18 +1,19 @@
 # Code owners. The owner is a required reviewer ONLY for:
 #   (a) GUARDRAILS: a file that, if silently weakened, would stop an agent guardrail
 #       or a required check protecting us: CODEOWNERS and its proof test, the gate
-#       scripts and tests that required checks and deploy gates run, the workflows
-#       that enforce a required check or gate a deploy (and the local actions they
-#       call), ruleset files, CLAUDE.md, AUTHORISATIONS.md, .claude/, floors and
+#       scripts and tests that required checks and deploy gates run, every workflow
+#       and local action (interim, see below), ruleset files, CLAUDE.md, AUTHORISATIONS.md, .claude/, floors and
 #       thresholds, approval and apply allowlists, integrity pins and scan
 #       exemptions, and the standards escape-hatch files.
 #   (b) HUMAN-FACING DOCS: text written for other people: README, LICENSE, legal
 #       text, product copy.
 # EVERYTHING ELSE lands on an agent review plus green CI: app code, auth, control-plane
 # and broker code, security policy, edge and Caddy, Dockerfiles, dependencies, tests,
-# engineering docs, runbooks, hosts and Pulumi, and every workflow that neither
-# enforces a required check, gates a deploy, holds a secret nor grants a write
-# permission, with the Dependabot settings. Do not own a path because it is
+# engineering docs, runbooks, hosts and Pulumi, with the Dependabot settings
+# (.github/dependabot.yml has no line, so no owner). Workflows are owned for now:
+# until repo-level secrets move into environments any
+# workflow can read them, so every workflow is guarded; after that, the ones that
+# attach no environment are released again. Do not own a path because it is
 # sensitive; ask whether weakening it would disable a guard. Owner ruling.
 #
 # GitHub applies the LAST matching line. There is deliberately no catch-all line: a
@@ -67,10 +68,17 @@
 /scripts/smoke-test.sh                           @branchLeft/branchleft-admin
 /scripts/test-storage-guard.sh                   @branchLeft/branchleft-admin
 
+# Every workflow (interim): repo-level secrets are readable by any workflow until they
+# move into environments, so none is released yet. The
+# lines that name a workflow stay, so that removing this one line then releases only
+# the workflows that attach no environment. The directory's engineering documents are
+# released with the other documents below.
+/.github/workflows/                              @branchLeft/branchleft-admin
+
 # Workflows that enforce a required check (docker build, Tenant type check, Format
 # and lint, Digest-only line scope) and the local actions they call. standards.yml
 # and docs-lint.yml come from the shared lines at the end.
-/.github/workflows/build.yml                     @branchLeft/branchleft-admin
+/.github/workflows/build.yml                    @branchLeft/branchleft-admin
 /.github/workflows/infra-tenant-ci.yml           @branchLeft/branchleft-admin
 /.github/workflows/repo-tooling-ci.yml           @branchLeft/branchleft-admin
 /.github/workflows/digest-line-scope.yml         @branchLeft/branchleft-admin
@@ -79,7 +87,7 @@
 # Workflows that gate a deploy: the environment-gated applies, provisioning and
 # test charge, the promotion signer, and every workflow that signs the image,
 # package or release a host verifies before it pulls it (a scan or attest step
-# there is the gate). Every other workflow is released.
+# there is the gate). These stay owned when the directory line above is removed.
 /.github/workflows/infra-hosts-ci.yml            @branchLeft/branchleft-admin
 /.github/workflows/infra-demo-host-ci.yml        @branchLeft/branchleft-admin
 /.github/workflows/provision-tenant.yml          @branchLeft/branchleft-admin
@@ -128,6 +136,7 @@
 /csp/gate/*.md
 /csp/proof/*.md
 /csp/proof/pnpm-lock.yaml
+/.github/workflows/*.md
 /infra/scripts/*.md
 /registers/private-tenant-plan.md
 /adapters/scanning-storage/ghost-core-overlay/*.md
