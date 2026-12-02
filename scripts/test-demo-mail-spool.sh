@@ -11,8 +11,8 @@ OUTSIDE="$PREFIX-outside"
 NET="$PREFIX-net"
 DIND_IMAGE="docker:27-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce"
 PROBE_IMAGE="python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
-# ghcr.io/branchleft/mailgun-shim:latest at the time of writing (df3092c).
-SPOOL_IMAGE="${SPOOL_IMAGE:-ghcr.io/branchleft/mailgun-shim@sha256:c32a32e93025aeb2b397b5dbf8e8b17e59256f56e3e881ffc49c71f6b8965571}"
+# The attested build of ghost-platform a2c3a9b3 (main run 46505824419).
+SPOOL_IMAGE="${SPOOL_IMAGE:-ghcr.io/branchleft/mailgun-shim:a2c3a9b391fddd535c63487c38d1df8b4dde1879@sha256:b66568f4d81ddfc902878dbc8512a402d59dce686ec536541b5c555a50e978ec}"
 # The spool image is a private GHCR package. The workflow hands in the run's own
 # read token; it goes to the stand-in host's docker login on stdin and nowhere
 # else (no argument, no file here, no echo).
@@ -172,7 +172,12 @@ on_host "install -d -m 0755 /etc/branchleft /opt/branchleft/mail-spool &&
     chmod 0600 /etc/branchleft/mail-spool.env &&
     cp /work/compose.yml /opt/branchleft/mail-spool/compose.yml"
 apply_policy
-on_host "cd /opt/branchleft/mail-spool && docker compose --env-file /etc/branchleft/mail-spool.env up -d --wait" >/dev/null
+if ! on_host "cd /opt/branchleft/mail-spool && docker compose --env-file /etc/branchleft/mail-spool.env up -d --wait" >/dev/null; then
+    echo "FAIL: the spool did not come up healthy; its state, health log and container log follow"
+    on_host "docker inspect -f 'state={{json .State}}' $SPOOL_C" || true
+    on_host "docker logs $SPOOL_C" 2>&1 || true
+    exit 1
+fi
 wait_spool_healthy
 pass "the spool started from the rendered file and is healthy"
 
@@ -275,6 +280,8 @@ DRAIN_OUT="$(on_host "docker exec -i $SPOOL_C node - 2 < /work/drainack.js" 2>&1
 # drainack.js prints each subject as it is drained, before it acks that message.
 GOT="$(echo "$DRAIN_OUT" | sed -n 's/^drained: //p' | sort)"
 WANT="$(printf 'magic link %s\nnewsletter %s\n' "$SMTP_MARK" "$HTTP_MARK" | sort)"
+echo "$DRAIN_OUT" | sed 's/^/    drainack: /'
+[ "$DRAIN_RC" -eq 0 ] || on_host "docker logs --tail 40 $SPOOL_C" 2>&1 | sed 's/^/    spool log: /'
 if [ "$GOT" = "$WANT" ]; then
     pass "the two drained messages are the SMTP and bulk messages that were sent"
 else

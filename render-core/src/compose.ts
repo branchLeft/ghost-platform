@@ -380,6 +380,7 @@ const FORBIDDEN_SERVICE_KEYS = [
   'cgroup_parent',
   'external_links',
   'volumes_from',
+  'extends',
 ] as const;
 
 const FORBIDDEN_SECURITY_OPTS = [
@@ -627,6 +628,21 @@ function mountOf(
 }
 
 /**
+ * A mount target with its `.`, `..`, repeated and trailing slashes resolved, so
+ * `/var/lib/ghost/verdict/` and `/var/lib/ghost//verdict` compare as the path
+ * they name.
+ */
+function normalisedMountPath(target: string): string {
+  const parts: string[] = [];
+  for (const segment of target.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') parts.pop();
+    else parts.push(segment);
+  }
+  return `/${parts.join('/')}`;
+}
+
+/**
  * The verdict volume holds the socket the host end makes. A service that
  * mounts it with no `verdict-host` service to make the socket dials one nobody
  * owns, and a service other than the sidecar may only dial it, never replace
@@ -641,15 +657,24 @@ function checkVerdictVolume(
   problems: string[]
 ): void {
   const hasSidecar = services[VERDICT_HOST_SERVICE] !== undefined;
+  const topLevel = asRecord(document.volumes) ?? {};
+  // A top-level volume key may name a different volume (`name:`), so a mount
+  // by key is judged by the name it really resolves to as well as the key.
+  const resolvedName = (source: string | undefined): string | undefined => {
+    if (source === undefined) return undefined;
+    const declared = asRecord(topLevel[source]);
+    return typeof declared?.name === 'string' ? declared.name : undefined;
+  };
   for (const [name, service] of Object.entries(services)) {
     if (name === VERDICT_HOST_SERVICE) continue;
     const volumes = Array.isArray(service.volumes) ? service.volumes : [];
     for (const volume of volumes) {
       const mount = mountOf(volume);
       if (mount === null) continue;
+      const sources = [mount.source, resolvedName(mount.source)];
       const isVerdict =
-        mount.target === VERDICT_MOUNT_PATH ||
-        (mount.source !== undefined && VERDICT_VOLUME_SOURCE.test(mount.source));
+        normalisedMountPath(mount.target) === VERDICT_MOUNT_PATH ||
+        sources.some((source) => source !== undefined && VERDICT_VOLUME_SOURCE.test(source));
       if (!isVerdict) continue;
       if (!hasSidecar) {
         problems.push(

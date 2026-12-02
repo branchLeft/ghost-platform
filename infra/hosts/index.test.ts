@@ -36,8 +36,9 @@ beforeAll(async () => {
         return { id: `${args.name}-id`, state: { ...args.inputs, ipAddress: '203.0.113.10' } };
       },
       call() {
-        // hcloud.getServers for the project guard: an estate-shaped project.
-        return { servers: [] };
+        // hcloud.getServers and hcloud.getFirewalls for the project guard:
+        // an estate-shaped project with no foreign markers in view.
+        return { servers: [], firewalls: [] };
       },
     },
     'branchleft-ghost-platform-hosts',
@@ -109,6 +110,23 @@ describe('the hosts program', () => {
       .map((r) => r.name)
       .sort();
     expect(primaryIps).toEqual(['app1-ipv4', 'app1-ipv6']);
+  });
+
+  it('exports only scalar outputs, never a whole resource object', async () => {
+    // A resource exported whole shows in the preview as an updated output on
+    // every run (provider-computed fields added as unknown), so the no-op
+    // plan check cannot skip the apply.
+    const exported = (await import('./index.js')) as Record<string, unknown>;
+    expect(Object.keys(exported).sort()).toEqual([
+      'app1PrivateIp',
+      'app1PublicIpv4',
+      'db1PrivateIp',
+      'estateProjectVerified',
+      'hostsLocation',
+    ]);
+    for (const value of Object.values(exported)) {
+      expect(value).not.toBeInstanceOf(pulumi.Resource);
+    }
   });
 
   it('declares the firewall on each server at creation', () => {

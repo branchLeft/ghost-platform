@@ -1,13 +1,16 @@
+import { createHmac } from 'node:crypto';
 import { ConfigError, allowsPlainHttp, type FileReader } from '../shell/config.js';
 
 /**
  * How the tenant portal reaches the provisioning API: where it is, and the
- * credential issued for one tenant. The credential is looked up by the tenant
- * id the session bound, so a request can never choose which one is presented.
+ * credential for the tenant its session is bound to. That credential is worked
+ * out from the estate tenant key, the value the API derives for the same tenant,
+ * so the portal holds no per-tenant secret and a request can never choose which
+ * tenant's credential is presented.
  */
 export interface ProvisioningSettings {
   readonly baseUrl: string;
-  /** The credential issued for exactly this tenant, or undefined when none was. */
+  /** The credential for exactly this tenant, or undefined when the estate key cannot be read. */
   readonly credentialFor: (tenantId: string) => string | undefined;
   /** Test seam only; absent, the generated client uses the platform's `fetch`. */
   readonly fetch?: typeof fetch;
@@ -15,10 +18,12 @@ export interface ProvisioningSettings {
 
 export const PROVISIONING_VARIABLES = {
   url: 'PORTAL_PROVISIONING_URL',
-  credentialsFile: 'PORTAL_PROVISIONING_CREDENTIALS_FILE',
+  tenantKeyFile: 'PORTAL_PROVISIONING_TENANT_KEY_FILE',
 } as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The estate tenant key: at least 32 bytes, lower-case hex. */
+const TENANT_KEY = /^[0-9a-f]{64,}$/;
 
 /** Plain HTTP is accepted only for loopback or a bare service name on the private network (see `allowsPlainHttp`). */
 function parseBaseUrl(value: string): string {
@@ -37,41 +42,20 @@ function parseBaseUrl(value: string): string {
   return url.href.replace(/\/$/, '');
 }
 
-/** Lines of `<tenant uuid>=<credential>`; each tenant and each credential appears once. */
-function parseCredentials(raw: string): ReadonlyMap<string, string> {
-  const byTenant = new Map<string, string>();
-  const seen = new Set<string>();
-  for (const line of raw.split('\n')) {
-    const entry = line.trim();
-    if (entry === '') continue;
-    const at = entry.indexOf('=');
-    const tenant = entry.slice(0, at);
-    const credential = entry.slice(at + 1);
-    if (at < 0 || !UUID.test(tenant) || credential === '') {
-      throw new ConfigError(
-        `${PROVISIONING_VARIABLES.credentialsFile} must hold lines of <tenant uuid>=<credential>`
-      );
-    }
-    if (byTenant.has(tenant) || seen.has(credential)) {
-      throw new ConfigError(
-        `${PROVISIONING_VARIABLES.credentialsFile} must name each tenant and each credential once`
-      );
-    }
-    byTenant.set(tenant, credential);
-    seen.add(credential);
-  }
-  if (byTenant.size === 0) {
-    throw new ConfigError(`${PROVISIONING_VARIABLES.credentialsFile} holds no credential`);
-  }
-  return byTenant;
+/**
+ * The tenant credential: `HMAC-SHA256(estate tenant key, tenant uuid)`, lower-case
+ * hex. The provisioning API computes the same value for the same tenant.
+ */
+export function tenantCredential(tenantKey: string, tenantId: string): string {
+  return createHmac('sha256', tenantKey).update(tenantId).digest('hex');
 }
 
 /**
  * The provisioning API settings, or undefined when the URL variable is unset
  * or blank (the portal then has no demo screen). A URL that is set must be
- * usable, with a readable credentials file beside it: a half-configured
- * screen stops the process at start rather than answer every request with a
- * failure. The credentials come from a file, never the environment.
+ * usable, and the key file must be named. The key is read on each use, never
+ * at start, so a key placed later needs no restart; a key that cannot be read or
+ * is malformed gives no credential, and the key never appears in an error.
  */
 export function loadProvisioningSettings(
   env: Readonly<Record<string, string | undefined>>,
@@ -80,16 +64,27 @@ export function loadProvisioningSettings(
   const url = env[PROVISIONING_VARIABLES.url];
   if (url === undefined || url.trim() === '') return undefined;
   const baseUrl = parseBaseUrl(url.trim());
-  const file = env[PROVISIONING_VARIABLES.credentialsFile];
+  const file = env[PROVISIONING_VARIABLES.tenantKeyFile];
   if (file === undefined || file.trim() === '') {
-    throw new ConfigError(`${PROVISIONING_VARIABLES.credentialsFile} is not set`);
+    throw new ConfigError(`${PROVISIONING_VARIABLES.tenantKeyFile} is not set`);
   }
-  let raw: string;
-  try {
-    raw = read(file.trim());
-  } catch {
-    throw new ConfigError(`${PROVISIONING_VARIABLES.credentialsFile} cannot be read`);
-  }
-  const credentials = parseCredentials(raw);
-  return { baseUrl, credentialFor: (tenantId) => credentials.get(tenantId) };
+  const keyPath = file.trim();
+  const currentKey = (): string | undefined => {
+    let raw: string;
+    try {
+      raw = read(keyPath);
+    } catch {
+      return undefined;
+    }
+    const key = raw.trim();
+    return TENANT_KEY.test(key) ? key : undefined;
+  };
+  return {
+    baseUrl,
+    credentialFor: (tenantId) => {
+      if (!UUID.test(tenantId)) return undefined;
+      const key = currentKey();
+      return key === undefined ? undefined : tenantCredential(key, tenantId);
+    },
+  };
 }

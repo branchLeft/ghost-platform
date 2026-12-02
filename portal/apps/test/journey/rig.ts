@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -152,7 +152,8 @@ export async function startRig(
     idp.allowRedirect(CLIENT_PORTAL, `${portalOrigin}${CALLBACK_PATH}`);
     idp.allowRedirect(CLIENT_CONSOLE, `${consoleOrigin}${CALLBACK_PATH}`);
 
-    const tenantCredential = randomBytes(16).toString('hex');
+    const TENANT_KEY = randomBytes(32).toString('hex');
+    const tenantCredential = createHmac('sha256', TENANT_KEY).update(TENANT_B).digest('hex');
     const ownerCredential = randomBytes(16).toString('hex');
     const mock = startMock({
       MOCK_OWNER_CREDENTIAL: ownerCredential,
@@ -181,7 +182,8 @@ export async function startRig(
       'owner-database-url',
       databaseUrl(fixture.owner.options.user, adminUrl)
     );
-    const tenantCredentials = file('tenant-credentials', `${TENANT_B}=${tenantCredential}\n`);
+    // The mock holds TENANT_B's credential as the estate key derives it, so the portal's derived value matches.
+    const tenantKeyFile = file('tenant-key', `${TENANT_KEY}\n`);
     const ownerCredentialFile = file('owner-credential', `${ownerCredential}\n`);
     const smtpPasswordFile = file('smtp-password', `${smtpPassword}\n`);
     const smtpCa = file('smtp-ca.pem', certificate.cert);
@@ -197,7 +199,7 @@ export async function startRig(
         PORTAL_ISSUER_URL: idp.issuer,
         PORTAL_DATABASE_URL_FILE: tenantDatabase,
         PORTAL_PROVISIONING_URL: provisioningUrl,
-        PORTAL_PROVISIONING_CREDENTIALS_FILE: tenantCredentials,
+        PORTAL_PROVISIONING_TENANT_KEY_FILE: tenantKeyFile,
         // The rig is a ring under inspection: every placeholder the screens hold may be read.
         ...(options.allowPlaceholderCopy === false ? {} : { PORTAL_ALLOW_PLACEHOLDER_COPY: '1' }),
         PORTAL_SUPPORT_SMTP_HOST: LOOPBACK,

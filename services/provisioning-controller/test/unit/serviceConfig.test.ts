@@ -3,7 +3,7 @@ import { ServiceConfigError, readServiceConfig } from '../../src/service/config.
 
 const valid = {
   PROVISIONING_OWNER_CREDENTIAL_FILE: '/run/owner',
-  PROVISIONING_TENANT_CREDENTIALS_FILE: '/run/tenants',
+  PROVISIONING_TENANT_KEY_FILE: '/run/tenant-key',
   PROVISIONING_DEMOS_FILE: '/run/demos.json',
   PROVISIONING_STATE_DIR: '/state',
 };
@@ -14,9 +14,10 @@ describe('the service configuration', () => {
       port: 8095,
       host: '127.0.0.1',
       ownerCredentialFile: '/run/owner',
-      tenantCredentialsFile: '/run/tenants',
+      tenantKeyFile: '/run/tenant-key',
       demosFile: '/run/demos.json',
       stateDir: '/state',
+      seedFile: '/run/seed.json',
     });
   });
 

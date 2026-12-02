@@ -1,0 +1,208 @@
+name: Provisioning-controller release bundle
+
+# Builds the provisioning-controller release bundle the provisioning_controller_host role
+# (shared-infra) pins by digest, attests it, and publishes it as an asset of a release of its
+# own. The role downloads the asset's URL with get_url, holds it to the SHA-256 in
+# owner_vars/ops1.yml, unpacks it, and requires a root-owned executable regular file at
+# bin/provisioning-controller. This workflow makes exactly that file and nothing else.
+#
+# It runs on a tag `provisioning-controller-vX.Y.Z` and nowhere else. The package is private
+# and its package.json version is not the release's, so the tag alone names the version.
+#
+# The bundle is what release/pack_bundle.py writes: bin/provisioning-controller, the compiled
+# controller under lib/src, and its production dependencies under lib/node_modules, in a gzip
+# tarball whose bytes depend on nothing but the inputs. The job packs twice and compares the
+# two files, so a build that stops being reproducible fails here, before anything is signed.
+#
+# Two jobs, so the job that runs the package's install scripts and tests never holds the
+# release grant. `bundle` builds, signs and attests with `contents: read`, and hands three
+# files to `release` as a workflow artifact. `release` alone holds `contents: write`, checks
+# the files against their digest and their attestation again, and creates the release with
+# --verify-tag. A release is never replaced: a published digest is pinned elsewhere.
+#
+# `packages: read` is on `bundle` because installing the package's dev dependency
+# @branchleft/tsconfig from GitHub Packages answers 403 without it (the failure of
+# ring-controller-bundle.yml on its first tag).
+
+on:
+  push:
+    tags:
+      - 'provisioning-controller-v[0-9]+.[0-9]+.[0-9]+'
+
+permissions: {}
+
+jobs:
+  bundle:
+    name: Pack and attest the bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+      attestations: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        working-directory: services/provisioning-controller
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No package cache: a release is built from the lockfile alone, not from what an
+      # earlier run left on the runner.
+      - name: Set up pnpm and Node
+        uses: ./.github/actions/setup-pnpm-node
+        with:
+          node-version-file: services/provisioning-controller/.nvmrc
+          cache: ''
+
+      - name: Read the version from the tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#provisioning-controller-v}"
+          if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag ${TAG} does not name a MAJOR.MINOR.PATCH version. Nothing released."
+            exit 1
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Type check, test and test the packer
+        run: |
+          set -euo pipefail
+          pnpm run typecheck
+          pnpm run test:unit
+          python3 -m unittest discover -s release -p 'test_*.py'
+
+      - name: Build the controller
+        run: pnpm run build
+
+      # A second, production-only install into a directory of its own, as real files: the
+      # default layout is links into a store, which the packer refuses and the host cannot
+      # use. It reads the same lockfile, frozen, so the dependencies are the ones tested.
+      - name: Install the production dependencies as a flat tree
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          prod="${RUNNER_TEMP}/prod"
+          mkdir -p "${prod}"
+          cp package.json pnpm-lock.yaml .npmrc "${prod}/"
+          (cd "${prod}" && pnpm install --prod --frozen-lockfile --config.node-linker=hoisted)
+
+      - name: Pack the bundle twice
+        id: pack
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          for run in a b; do
+            python3 release/pack_bundle.py \
+              --dist dist \
+              --node-modules "${RUNNER_TEMP}/prod/node_modules" \
+              --launcher release/bin/provisioning-controller \
+              --version "${VERSION}" \
+              --out "${RUNNER_TEMP}/bundle-${run}"
+          done
+          name="provisioning-controller-bundle-${VERSION}.tgz"
+          cmp "${RUNNER_TEMP}/bundle-a/${name}" "${RUNNER_TEMP}/bundle-b/${name}"
+          mkdir -p "${RUNNER_TEMP}/release"
+          cp "${RUNNER_TEMP}/bundle-a/${name}" "${RUNNER_TEMP}/bundle-a/${name}.sha256" "${RUNNER_TEMP}/release/"
+
+      - name: Attest the bundle
+        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@97d842affb6ca6a556cc727d1a56dcac15db76af # v1.3.4
+        with:
+          tarball: ${{ runner.temp }}/release/provisioning-controller-bundle-${{ steps.version.outputs.version }}.tgz
+          repo: branchLeft/ghost-platform
+          signer-workflow: branchLeft/ghost-platform/.github/workflows/provisioning-controller-bundle.yml
+          ref: refs/tags/provisioning-controller-v${{ steps.version.outputs.version }}
+
+      - name: Read the attestation back beside the bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="provisioning-controller-bundle-${VERSION}.tgz"
+          # The shared attest action exposes no bundle path, so the bundle is read back from
+          # the attestation API into its own directory, and must come back as exactly one file.
+          mkdir -p "${RUNNER_TEMP}/attestation"
+          (cd "${RUNNER_TEMP}/attestation" && gh attestation download "${RUNNER_TEMP}/release/${name}" --repo "${GITHUB_REPOSITORY}")
+          # gh writes the bundle as sha256:<digest>.jsonl (colon); accept a hyphen too. With nullglob
+          # an unmatched pattern yields an empty array, so the count test fails instead of passing.
+          shopt -s nullglob
+          bundles=("${RUNNER_TEMP}/attestation"/sha256[:-]*.jsonl)
+          shopt -u nullglob
+          test "${#bundles[@]}" -eq 1
+          cp "${bundles[0]}" "${RUNNER_TEMP}/release/${name}.sigstore.json"
+
+      - name: Hand the three files to the release job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: provisioning-controller-bundle
+          path: |
+            ${{ runner.temp }}/release/provisioning-controller-bundle-${{ steps.version.outputs.version }}.tgz
+            ${{ runner.temp }}/release/provisioning-controller-bundle-${{ steps.version.outputs.version }}.tgz.sha256
+            ${{ runner.temp }}/release/provisioning-controller-bundle-${{ steps.version.outputs.version }}.tgz.sigstore.json
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Publish the release
+    needs: bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      attestations: read
+
+    steps:
+      - name: Fetch the three files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: provisioning-controller-bundle
+          path: ${{ runner.temp }}/release
+
+      # The files crossed a job boundary, so they are held to their own digest and to the
+      # attestation again before they are published. A release is created with --verify-tag,
+      # which fails if the tag is not on the remote, and `--latest=false` keeps this off the
+      # repository's latest release. `gh release create` fails if the release exists, so a
+      # published bundle is never replaced.
+      - name: Check the files and create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.bundle.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="provisioning-controller-bundle-${VERSION}.tgz"
+          cd "${RUNNER_TEMP}/release"
+          test "$(ls | wc -l)" -eq 3
+          sha256sum --check --strict "${name}.sha256"
+          gh attestation verify "${name}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/provisioning-controller-bundle.yml" \
+            --source-ref "refs/tags/provisioning-controller-v${VERSION}" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \
+            --predicate-type https://slsa.dev/provenance/v1 \
+            --deny-self-hosted-runners
+          gh release create "provisioning-controller-v${VERSION}" \
+            "${name}" \
+            "${name}.sha256" \
+            "${name}.sigstore.json" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --verify-tag \
+            --latest=false \
+            --title "Provisioning controller ${VERSION}" \
+            --notes "Provisioning controller bundle ${VERSION}, the file the provisioning_controller_host role pins by its SHA-256. Verify the attestation with: gh attestation verify ${name} --repo ${GITHUB_REPOSITORY}"

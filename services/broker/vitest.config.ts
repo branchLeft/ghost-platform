@@ -21,6 +21,7 @@ export default defineConfig({
         'src/server.ts',
         'src/controlPlaneSidecarPushCli.ts',
         'src/controlPlaneSlotImagePushCli.ts',
+        'src/controlPlaneSpoolImagePushCli.ts',
         'src/generated/**',
       ],
       thresholds: { lines: 90, statements: 90, functions: 90, branches: 90 },

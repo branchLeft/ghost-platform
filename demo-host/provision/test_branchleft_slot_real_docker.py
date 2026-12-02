@@ -8,7 +8,9 @@ remove it, load the archive, and require that `SLOT_IMAGE_NAME@<digest>`
 resolves, while another digest does not and an archive of a *named* image is
 refused and leaves that name unresolved. Given a pin file that pins the loaded
 digest as the drain sidecar, the sidecar's `name@<digest>` resolves instead of
-the slot image's.
+the slot image's. Given a Compose file that pins the loaded digest as the
+spool's image, the Compose file's own reference (`name:tag@digest`) resolves, the
+pin file names it and the spool's unit is restarted.
 
 It needs a Docker whose image store is containerd's (on the classic store the
 id of an image is not its manifest digest, so `name@digest` cannot resolve and
@@ -94,6 +96,28 @@ class LoadTagsTheImageForRealTests(unittest.TestCase):
         pin.start()
         self.addCleanup(pin.stop)
         self.archive = os.path.join(self._tmp.name, "image.tar")
+        # The spool's Compose file and pin file, and a `systemctl` that only
+        # records what it was asked (the host's unit is not this test's to touch).
+        self.compose_path = os.path.join(self._tmp.name, "compose.yml")
+        self.spool_pin_path = os.path.join(self._tmp.name, "mail-spool.image.env")
+        spool = mock.patch.multiple(
+            "branchleft_slot",
+            SPOOL_COMPOSE_PATH=self.compose_path,
+            SPOOL_IMAGE_ENV_PATH=self.spool_pin_path,
+        )
+        spool.start()
+        self.addCleanup(spool.stop)
+        self.systemctl_calls = os.path.join(self._tmp.name, "systemctl-calls.txt")
+        fakebin = os.path.join(self._tmp.name, "fakebin")
+        os.makedirs(fakebin)
+        with open(os.path.join(fakebin, "systemctl"), "w", encoding="ascii") as handle:
+            handle.write(f'#!/bin/sh\necho "$@" >> {self.systemctl_calls}\n')
+        os.chmod(os.path.join(fakebin, "systemctl"), 0o755)
+        path = mock.patch.dict(os.environ, {"PATH": fakebin + os.pathsep + os.environ["PATH"]})
+        path.start()
+        self.addCleanup(path.stop)
+        self.spool_tag = f"{bs.SPOOL_IMAGE_NAME}:{self.digest.replace(':', '-')}"
+        self._removals.append(self.spool_tag)
 
     def _remove_what_the_test_made(self) -> None:
         for reference in self._removals:
@@ -102,7 +126,7 @@ class LoadTagsTheImageForRealTests(unittest.TestCase):
     def _save_then_remove(self, reference: str) -> None:
         saved = _docker("save", "-o", self.archive, reference)
         self.assertEqual(saved.returncode, 0, saved.stderr)
-        for removed in (self.probe_name, self.slot_tag, self.sidecar_tag):
+        for removed in (self.probe_name, self.slot_tag, self.sidecar_tag, self.spool_tag):
             _docker("rmi", "--force", removed)
         self.assertNotEqual(_docker("image", "inspect", self.digest).returncode, 0)
 
@@ -135,6 +159,26 @@ class LoadTagsTheImageForRealTests(unittest.TestCase):
 
         self.assertTrue(self._resolves(f"{bs.SIDECAR_IMAGE_NAME}@{self.digest}"))
         self.assertFalse(self._resolves(f"{bs.SLOT_IMAGE_NAME}@{self.digest}"))
+
+    def test_the_image_the_compose_file_pins_as_the_spool_resolves_by_the_compose_reference(
+        self,
+    ) -> None:
+        # The reference a spool Compose file carries: name, a commit tag, the digest.
+        reference = f"{bs.SPOOL_IMAGE_NAME}:{'a' * 40}@{self.digest}"
+        with open(self.compose_path, "w", encoding="ascii") as handle:
+            handle.write(f"services:\n  mail-spool:\n    image: '{reference}'\n")
+        os.chmod(self.compose_path, 0o644)
+        self._save_then_remove(self.digest)
+        self.assertFalse(self._resolves(reference))
+
+        bs.RealSlotOps().load_image(self.archive)
+
+        self.assertTrue(self._resolves(reference))
+        self.assertFalse(self._resolves(f"{bs.SLOT_IMAGE_NAME}@{self.digest}"))
+        with open(self.spool_pin_path, "r", encoding="ascii") as handle:
+            self.assertEqual(handle.read(), f"IMAGE={reference}\n")
+        with open(self.systemctl_calls, "r", encoding="ascii") as handle:
+            self.assertEqual(handle.read().split(), ["restart", bs.SPOOL_UNIT])
 
     def test_an_archive_of_a_named_image_is_refused_and_leaves_the_slot_name_unresolved(self) -> None:
         self._save_then_remove(self.probe_name)
