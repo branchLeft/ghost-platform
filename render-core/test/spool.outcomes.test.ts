@@ -61,7 +61,7 @@ const SWEEGO = { primary: 'sweego', sweegoAllowance: 100 };
 
 describe('the golden this file diffs against', () => {
   it('is the real demo1 spool, so a diff against it means something', () => {
-    expect(IMAGE).toMatch(/^ghcr\.io\/branchleft\/mailgun-shim@sha256:[0-9a-f]{64}$/);
+    expect(IMAGE).toMatch(/^ghcr\.io\/branchleft\/mailgun-shim:[\w.-]+@sha256:[0-9a-f]{64}$/);
     expect(GOLDEN).not.toContain('SHIM_DRAIN_OUTCOMES');
     expect(renderMailSpoolStack(args())).toBe(GOLDEN);
   });

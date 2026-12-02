@@ -223,6 +223,34 @@ class SidecarImagePinDriftGuardTests(unittest.TestCase):
         self.assertEqual(bs.SIDECAR_IMAGE_ENV_OWNER_UID, 0)
 
 
+class SpoolImagePinDriftGuardTests(unittest.TestCase):
+    """The spool's name and Compose file are copies in this installed-alone
+    wrapper; each is held to the file in this repository that owns it."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def test_the_spool_image_name_is_the_one_the_broker_pushes_it_under(self):
+        source = (self.ROOT / "services/broker/src/controlPlaneSpoolImagePush.ts").read_text(
+            encoding="utf-8"
+        )
+        found = re.search(r"export const SPOOL_IMAGE_REF = '([^']+)';", source)
+        self.assertIsNotNone(found)
+        self.assertEqual(bs.SPOOL_IMAGE_NAME, found.group(1))
+
+    def test_the_wrapper_reads_the_pin_out_of_the_committed_spool_compose_file(self):
+        golden = self.ROOT / "render-core/test/golden/mail-spool-compose.demo1.yml"
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = os.path.join(tmp, "compose.yml")
+            shutil.copyfile(golden, copy)
+            os.chmod(copy, 0o644)
+            with mock.patch.object(bs, "SIDECAR_IMAGE_ENV_OWNER_UID", os.getuid()):
+                pinned = bs._pinned_spool_image(copy)
+        self.assertIsNotNone(pinned)
+        self.assertTrue(pinned.reference.startswith(f"{bs.SPOOL_IMAGE_NAME}:"))
+        self.assertRegex(pinned.digest, r"^sha256:[0-9a-f]{64}$")
+        self.assertTrue(pinned.reference.endswith(f"@{pinned.digest}"))
+
+
 class FakeSlotOps:
     def __init__(self, content_volume: str | None = None) -> None:
         self.calls: list[tuple[str, ...]] = []
@@ -2254,6 +2282,14 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
             SIDECAR_IMAGE_ENV_OWNER_UID=self._own_uid,
         )
         self._pin_patch.start()
+        # The spool's Compose file and image pin file: paths of this test's
+        # own, empty until a test writes them.
+        self._spool_patch = mock.patch.multiple(
+            "branchleft_slot",
+            SPOOL_COMPOSE_PATH=self._path("spool-compose.yml"),
+            SPOOL_IMAGE_ENV_PATH=self._path("mail-spool.image.env"),
+        )
+        self._spool_patch.start()
         # `load_image` passes docker's own output through to stdout.
         self._stdout_patch = mock.patch("sys.stdout", io.StringIO())
         self._stdout_patch.start()
@@ -2269,6 +2305,7 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
         for pid_file in self._pid_files:
             self._kill_recorded_group(pid_file)
         self._path_patch.stop()
+        self._spool_patch.stop()
         self._pin_patch.stop()
         self._patch.stop()
         self._stdout_patch.stop()
@@ -2290,6 +2327,7 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
         *,
         reports: str | None = None,
         inspect_prints: str | None = None,
+        reference_unresolvable: bool = False,
     ) -> None:
         """A `docker` that answers `image inspect` and `tag` itself and runs
         `body` for `load`, then prints `reports` (default: one unnamed image
@@ -2297,13 +2335,18 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
         """
         reported = f"Loaded image ID: {self.LOADED_ID}" if reports is None else reports
         inspected = self.LOADED_ID if inspect_prints is None else inspect_prints
+        # A `name@digest` reference an unnamed or classic-store image does not
+        # resolve: `docker image inspect` exits 1 for it and prints nothing.
+        refuse_reference = (
+            '  image) case "$*" in *@*) exit 1;; esac; ' if reference_unresolvable else "  image) "
+        )
         script = self._path("fakebin/docker")
         with open(script, "w", encoding="ascii") as handle:
             handle.write(
                 "#!/bin/sh\n"
                 f'echo "$@" >> {self._calls_file()}\n'
                 'case "$1" in\n'
-                f"  image) echo '{inspected}'; exit 0;;\n"
+                f"{refuse_reference}echo '{inspected}'; exit 0;;\n"
                 "  tag) exit 0;;\n"
                 "esac\n" + body + (f"printf '%s\\n' '{reported}'\n" if reported else "")
             )
@@ -2667,6 +2710,198 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
             self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
         finally:
             signal.alarm(0)
+
+    # The spool image. The host's Compose file (root-owned, delivered with the
+    # signed commit) pins it by digest; a loaded image with that id is named
+    # after the spool, the pin file is pointed at the pinned reference and the
+    # spool's unit is restarted on it. Reasons:
+    # branchleft_slot.md#a-loaded-spool-image-is-named-pinned-and-started.
+    SPOOL_REFERENCE = f"{bs.SPOOL_IMAGE_NAME}:" + "a" * 40 + f"@{LOADED_ID}"
+
+    def _write_spool_compose(
+        self, text: str | None = None, mode: int = 0o644, id_: str | None = None
+    ) -> None:
+        reference = self.SPOOL_REFERENCE if id_ is None else self.SPOOL_REFERENCE.replace(
+            self.LOADED_ID, id_
+        )
+        body = text if text is not None else (
+            "name: 'mail-spool'\nservices:\n  mail-spool:\n"
+            f"    image: '{reference}'\n    restart: 'unless-stopped'\n"
+        )
+        path = self._path("spool-compose.yml")
+        with open(path, "w", encoding="ascii") as handle:
+            handle.write(body)
+        os.chmod(path, mode)
+
+    def _write_spool_pin_file(self, text: str) -> None:
+        with open(self._path("mail-spool.image.env"), "w", encoding="ascii") as handle:
+            handle.write(text)
+        os.chmod(self._path("mail-spool.image.env"), 0o600)
+
+    def _read_spool_pin_file(self) -> str | None:
+        try:
+            with open(self._path("mail-spool.image.env"), "r", encoding="ascii") as handle:
+                return handle.read()
+        except FileNotFoundError:
+            return None
+
+    def _write_fake_systemctl(self, exit_status: int = 0) -> None:
+        script = self._path("fakebin/systemctl")
+        with open(script, "w", encoding="ascii") as handle:
+            handle.write(
+                "#!/bin/sh\n"
+                f'echo "$@" >> {self._path("systemctl-calls.txt")}\n'
+                f"exit {exit_status}\n"
+            )
+        os.chmod(script, 0o755)
+
+    def _systemctl_calls(self) -> list[str]:
+        try:
+            with open(self._path("systemctl-calls.txt"), "r", encoding="ascii") as handle:
+                return handle.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def _load_spool(self, **fake: object) -> None:
+        path = self._stage(b"x")
+        self._write_fake_docker("cat > /dev/null\n", **fake)
+        with contextlib.redirect_stdout(io.StringIO()):
+            bs.RealSlotOps().load_image(path)
+
+    @_NEEDS_TIMEOUT
+    def test_the_image_the_compose_file_pins_is_named_after_the_spool_pinned_and_restarted(self):
+        self._write_spool_compose()
+        self._write_spool_pin_file("IMAGE=" + bs.SPOOL_IMAGE_NAME + "@sha256:" + "11" * 32 + "\n")
+        self._write_fake_systemctl()
+
+        self._load_spool()
+
+        self.assertEqual(
+            self._docker_calls(),
+            [
+                "load",
+                f"image inspect --format {{{{.Id}}}} {self.LOADED_ID}",
+                self._tag_call(bs.SPOOL_IMAGE_NAME)[:],
+                f"image inspect --format {{{{.Id}}}} {self.SPOOL_REFERENCE}",
+            ],
+        )
+        self.assertEqual(self._read_spool_pin_file(), f"IMAGE={self.SPOOL_REFERENCE}\n")
+        self.assertEqual(self._systemctl_calls(), [f"restart {bs.SPOOL_UNIT}"])
+        self.assertEqual(os.stat(self._path("mail-spool.image.env")).st_mode & 0o777, 0o600)
+        self.assertFalse(os.path.exists(self._path("mail-spool.image.env.new")))
+
+    @_NEEDS_TIMEOUT
+    def test_a_host_with_no_pin_file_yet_gets_one(self):
+        self._write_spool_compose()
+        self._write_fake_systemctl()
+
+        self._load_spool()
+
+        self.assertEqual(self._read_spool_pin_file(), f"IMAGE={self.SPOOL_REFERENCE}\n")
+        self.assertEqual(self._systemctl_calls(), [f"restart {bs.SPOOL_UNIT}"])
+
+    @_NEEDS_TIMEOUT
+    def test_an_image_the_compose_file_does_not_pin_is_not_named_pinned_or_restarted(self):
+        self._write_spool_compose(id_="sha256:" + "cd" * 32)
+        self._write_spool_pin_file("IMAGE=old\n")
+        self._write_fake_systemctl()
+
+        self._load_spool()
+
+        self.assertEqual(
+            [c for c in self._docker_calls() if c.startswith("tag ")],
+            [self._tag_call(bs.SLOT_IMAGE_NAME)],
+        )
+        self.assertEqual(self._read_spool_pin_file(), "IMAGE=old\n")
+        self.assertEqual(self._systemctl_calls(), [])
+
+    @_NEEDS_TIMEOUT
+    def test_a_compose_file_that_cannot_be_believed_names_nothing_and_restarts_nothing(self):
+        image_line = f"    image: '{self.SPOOL_REFERENCE}'\n"
+        other = image_line.replace("mailgun-shim", "other-thing")
+        cases = {
+            "two image lines": "services:\n  a:\n" + image_line + "  b:\n" + image_line,
+            "another repository": "services:\n  a:\n" + other,
+            "no image line": "services:\n  a:\n    restart: no\n",
+            "a tag and no digest": f"services:\n  a:\n    image: {bs.SPOOL_IMAGE_NAME}:latest\n",
+            "text after the digest": "services:\n  a:\n" + image_line.rstrip() + " # pinned\n",
+            "unquoted, text after the digest": "services:\n  a:\n    image: "
+            + self.SPOOL_REFERENCE
+            + " # pinned\n",
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                self._write_spool_compose(text)
+                self._write_fake_systemctl()
+                self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+                self.assertEqual(self._systemctl_calls(), [])
+                os.remove(self._calls_file())
+
+    @_NEEDS_TIMEOUT
+    def test_a_compose_file_not_owned_by_root_or_open_to_others_is_not_believed(self):
+        self._write_spool_compose()
+        with mock.patch.object(bs, "SIDECAR_IMAGE_ENV_OWNER_UID", self._own_uid + 1):
+            self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+        os.remove(self._calls_file())
+        for mode in (0o664, 0o646, 0o666):
+            with self.subTest(mode=oct(mode)):
+                self._write_spool_compose(mode=mode)
+                self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+                os.remove(self._calls_file())
+        self.assertEqual(self._systemctl_calls(), [])
+
+    @_NEEDS_TIMEOUT
+    def test_a_symlinked_compose_file_is_not_followed(self):
+        self._write_spool_compose()
+        os.rename(self._path("spool-compose.yml"), self._path("real-compose.yml"))
+        os.symlink(self._path("real-compose.yml"), self._path("spool-compose.yml"))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+        self.assertEqual(self._systemctl_calls(), [])
+
+    @_NEEDS_TIMEOUT
+    def test_the_sidecar_pin_wins_when_the_same_digest_is_pinned_twice(self):
+        self._write_pin(self._pin_line())
+        self._write_spool_compose()
+        self._write_fake_systemctl()
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SIDECAR_IMAGE_NAME)])
+        self.assertEqual(self._systemctl_calls(), [])
+        self.assertIsNone(self._read_spool_pin_file())
+
+    @_NEEDS_TIMEOUT
+    def test_a_failed_restart_puts_the_pin_file_back_and_fails_the_load(self):
+        self._write_spool_compose()
+        self._write_spool_pin_file("IMAGE=old\n")
+        self._write_fake_systemctl(exit_status=1)
+
+        with self.assertRaises(bs.SpoolRestartFailed):
+            self._load_spool()
+
+        self.assertEqual(self._read_spool_pin_file(), "IMAGE=old\n")
+        self.assertEqual(self._systemctl_calls(), [f"restart {bs.SPOOL_UNIT}"])
+
+    @_NEEDS_TIMEOUT
+    def test_a_failed_restart_with_no_earlier_pin_file_leaves_none(self):
+        self._write_spool_compose()
+        self._write_fake_systemctl(exit_status=1)
+
+        with self.assertRaises(bs.SpoolRestartFailed):
+            self._load_spool()
+
+        self.assertIsNone(self._read_spool_pin_file())
+
+    @_NEEDS_TIMEOUT
+    def test_a_pinned_reference_that_does_not_resolve_is_refused_before_the_pin_file_moves(self):
+        self._write_spool_compose()
+        self._write_spool_pin_file("IMAGE=old\n")
+        self._write_fake_systemctl()
+
+        with self.assertRaises(bs.RefusedImage):
+            self._load_spool(reference_unresolvable=True)
+
+        self.assertEqual(self._read_spool_pin_file(), "IMAGE=old\n")
+        self.assertEqual(self._systemctl_calls(), [])
 
     @_NEEDS_TIMEOUT
     def test_what_docker_load_printed_still_reaches_the_caller(self):

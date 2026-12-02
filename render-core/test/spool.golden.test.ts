@@ -27,7 +27,9 @@ function proofImage(): DigestPinnedRef {
 
 describe('the demo1 mail-spool Compose file', () => {
   it('names the digest-pinned image the spool CI proof runs', () => {
-    expect(proofImage()).toMatch(/^ghcr\.io\/branchleft\/mailgun-shim@sha256:[0-9a-f]{64}$/);
+    expect(proofImage()).toMatch(
+      /^ghcr\.io\/branchleft\/mailgun-shim:[\w.-]+@sha256:[0-9a-f]{64}$/
+    );
   });
 
   it('is rendered byte for byte as the committed golden file', () => {
