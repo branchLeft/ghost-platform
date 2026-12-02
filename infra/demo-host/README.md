@@ -8,7 +8,9 @@ the host over SSH from edge1.
 
 On a push to `main`, `infra-demo-host-ci.yml` plans this stack and skips its
 apply job when the plan changes nothing, so no `production-demo-host` approval
-is asked for a no-op push. Pull requests run only the typecheck and unit tests.
+is asked for a no-op push. A change to this README alone is such a push, since
+it sits under the trigger path and changes no resource. Pull requests run only
+the typecheck and unit tests.
 
 ## Why its own stack, and not `infra/hosts`
 
