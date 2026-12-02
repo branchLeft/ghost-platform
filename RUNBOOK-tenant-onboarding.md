@@ -1,4 +1,4 @@
-> Tenants are no longer created this way. A tenant is a record in the portal database, applied by the provisioning controller on ops1. This page stays until the workflow it describes is removed.
+> Tenants are no longer created this way (2 December 2026). A tenant is a record in the portal database, applied by the provisioning controller on ops1. This page stays until the workflow it describes is removed.
 
 # Runbook — onboarding and tearing down a tenant
 

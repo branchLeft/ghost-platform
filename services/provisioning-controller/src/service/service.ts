@@ -130,7 +130,8 @@ export function createService(options: ServiceOptions): Service {
 
   const credentials = fileCredentials(
     config.ownerCredentialFile,
-    config.tenantCredentialsFile,
+    config.tenantKeyFile,
+    () => store.tenantIds(),
     (problem: CredentialProblem | undefined) => {
       if (problem !== undefined) report(problem);
     }

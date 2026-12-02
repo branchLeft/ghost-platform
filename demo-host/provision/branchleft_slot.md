@@ -202,6 +202,57 @@ Proof: `test_branchleft_slot.py` (`RealSlotOpsLoadImageTests`,
 `SidecarImagePinDriftGuardTests`), nine rows of `sabotage_branchleft_slot.py`,
 and `test_branchleft_slot_real_docker.py` against a real engine.
 
+## A loaded spool image is named, pinned and started
+
+The mail spool's image (`ghcr.io/branchleft/mailgun-shim`) is pushed the same
+way and loads unnamed too, but the spool runs it from
+`/etc/branchleft/mail-spool.image.env` (`SPOOL_IMAGE_ENV_PATH`) as
+`name[:tag]@sha256:<digest>` with `pull_policy: never`, so that reference must
+resolve locally, the pin file must name it, and the container must be on it.
+Before this step none of the three happened: the image was tagged under the
+slot image's name (`ghost-tenant:sha256-<hex>`, which a `mailgun-shim@<digest>`
+lookup does not find), the pin file the spool role creates once was never
+rewritten, and nothing restarted the unit. The digest in the spool's Compose
+file is the manifest digest, which on the containerd image store is also the
+loaded image's id; that is why one value is both "the pin" and "the image id".
+
+After the load, the id check and the sidecar rule above, `_name_for_loaded_image`
+reads `/opt/branchleft/mail-spool/compose.yml` (`SPOOL_COMPOSE_PATH`, the golden
+the host's signed commit delivers) through `_pinned_spool_image`. The file is
+believed only as `_read_root_owned_text` believes any host file: a regular file,
+opened `O_NOFOLLOW | O_NONBLOCK`, owned by root, writable by neither group nor
+others, at most 64 KiB. It must hold exactly one `image:` line, and that line must
+be `ghcr.io/branchleft/mailgun-shim`, then nothing or a plain tag, then
+`@sha256:<64 lowercase hex>`. If that digest is the loaded image's id (and the
+sidecar's pin did not claim it first) the image is tagged
+`ghcr.io/branchleft/mailgun-shim:sha256-<hex>`, and `_adopt_pinned_spool_image`
+then:
+
+1. Asks docker for the Compose file's own reference, tag and all, and requires
+   its id to be the loaded id. On a classic image store, or any other mismatch, it
+   stops here (`RefusedImage`) with the pin file untouched.
+2. Writes `IMAGE=<reference>` to the pin file, atomically (a new `0600` file made
+   exclusively beside it, flushed, renamed over it).
+3. Runs `systemctl restart branchleft-compose@mail-spool.service` under a
+   120-second limit. Compose recreates the container because its image changed.
+4. If the restart fails, puts the pin file back as it was (or removes it, if
+   there was none) and raises `SpoolRestartFailed`, as `branchleft-deploy` does for
+   the stacks it owns. The broker then answers 502 "image failed to load": the
+   image is on the host and named, the spool is not moved.
+
+The wrapper is still given no digest. The digest comes from a root-owned file the
+signed commit delivered, never from the broker, so a broker that writes any other
+archive gets the slot name and moves nothing. The pin file is only ever pointed at
+the line the Compose file already carries. Order on a host: the commit's Compose
+file is delivered first, then the signed push; a push made while the host's
+Compose file still pins another digest names the image under the slot name, moves
+nothing, and must be repeated after the delivery.
+
+Proof: `test_branchleft_slot.py` (`RealSlotOpsLoadImageTests`,
+`SpoolImagePinDriftGuardTests`), eleven rows of `sabotage_branchleft_slot.py`, and
+`test_branchleft_slot_real_docker.py`, which loads a real archive and resolves the
+Compose file's own reference.
+
 ## _data_directory
 
 The one, slot-derived path to the colour pair's shared SQLite data volume

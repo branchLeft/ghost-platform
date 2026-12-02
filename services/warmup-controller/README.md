@@ -2,7 +2,7 @@
 
 The decision code that moves the newsletter lane's second sending address (IP2) up its seven warm-up stages. It reads one day's evidence and says advance, hold, wait, step down, stop or resume. It sends nothing: no module imports an SMTP client, a socket or a subprocess, and `test_stages.py` fails if one does.
 
-Python because the controller is a timer-run script on the mail host, not a service, and the workspace prefers typed Python (mypy strict, ruff) over shell for such work. The thin shell that fetches evidence, and the timer that runs it, are separate pieces.
+Python because the controller is a timer-run script on the mail host, not a service, and the workspace prefers typed Python (mypy strict, ruff) over shell for such work. The thin shell (`shell.py`) reads one evidence file the readers write, and the timer that runs it is the ops1 role in shared-infra.
 
 ## Shape
 
@@ -14,6 +14,7 @@ Python because the controller is a timer-run script on the mail host, not a serv
 | `warmup_controller/decide.py` | `decide(evidence, state, clock, cards)`. Pure. |
 | `warmup_controller/store.py` | The two state files and the ledger. |
 | `warmup_controller/runner.py` | `run_once`: decide, append the ledger row, then write both state files. |
+| `warmup_controller/shell.py` | The thin shell: reads the day's evidence file and the owner's cards file strictly, calls `run_once`, exits 0 (decided), 2 (refused, nothing written) or 3 (ledger not written, nothing changed). `python3 -m warmup_controller --help`. |
 
 ## The files
 
