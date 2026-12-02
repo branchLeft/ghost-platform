@@ -63,6 +63,7 @@ const bulkCap = createBulkCap({
   rampPath: config.bulkRampPath,
   ...(config.bulkDeferralStatePath ? { deferralStatePath: config.bulkDeferralStatePath } : {}),
   onStateError: (error) => log.warn('bulk_deferral_state_error', { error: error.message }),
+  ...(config.ip2 ? { ip2StatePath: config.ip2.statePath } : {}),
   log,
 });
 
