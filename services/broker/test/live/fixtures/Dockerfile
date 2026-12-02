@@ -27,3 +27,8 @@ RUN echo "broker:x:0:0:broker (root alias for this test image only):/root:/bin/s
 # `branchleft_slot.IMAGE_LOAD_PATH` both name -- baked into the image so it
 # exists before `hostReceiver.mjs` ever stages a push there.
 RUN mkdir -p /var/lib/branchleft-broker/image-tmp
+
+# CON-14: the image declares a health check. It probes the receiver's own
+# listening socket (the port the test sets, default 8099), so a host that
+# died before listening reads as unhealthy rather than as a silent hang.
+HEALTHCHECK --interval=5s --timeout=3s CMD node -e "require('node:net').connect(Number(process.env.PORT || 8099), '127.0.0.1').on('connect', () => process.exit(0)).on('error', () => process.exit(1))"
