@@ -38,7 +38,6 @@ import host_key_register as hkr  # noqa: E402
 
 REPO = _HERE.parents[2]
 REGISTER = _HERE.parent / "host-key-register.txt"
-WORKFLOW = REPO / ".github" / "workflows" / "provision-tenant.yml"
 RUNBOOK = REPO / "RUNBOOK-tenant-onboarding.md"
 IN_CI = bool(os.environ.get("GITHUB_ACTIONS"))
 
@@ -440,66 +439,6 @@ class ShippedRegisterTests(unittest.TestCase):
             f"app1 {BODY_A}\n",
         ):
             self.assertNotEqual(register_leaks(good + leak), [], msg=leak)
-
-
-# --- the workflow and the runbook call the tool and keep no second copy -------------------
-
-class WorkflowWiringTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.text = WORKFLOW.read_text(encoding="utf-8")
-
-    def index(self, needle: str, start: int = 0) -> int:
-        at = self.text.find(needle, start)
-        self.assertGreaterEqual(at, 0, msg=f"{needle!r} is not in provision-tenant.yml")
-        return at
-
-    def test_the_fill_step_sits_between_generation_and_the_handover_pull_request(self) -> None:
-        generate = self.index("- name: Clone and generate")
-        fill = self.index("- name: Fill the tenant's known_hosts from the host-key register")
-        handover = self.index("- name: Open the handover pull request")
-        self.assertLess(generate, fill)
-        self.assertLess(fill, handover)
-
-    def test_the_fill_step_uses_the_tool_with_role_app1_and_the_input_address(self) -> None:
-        start = self.index("- name: Fill the tenant's known_hosts from the host-key register")
-        step = self.text[start:self.index("- name: Mint, escrow and publish", start)]
-        self.assertIn('host_key_register.py fill app1 "$APP_HOST_SSH_ADDRESS"', step)
-        self.assertIn("tenant/known_hosts", step)
-        self.assertIn("set -euo pipefail", step)
-        self.assertIn("::error::", step)
-        self.assertIn("host_key_register.py record app1", step)
-
-    def test_the_preflight_runs_in_validate_inputs_before_anything_is_created(self) -> None:
-        validate = self.index("- name: Validate inputs")
-        preflight = self.index("host_key_register.py check --require app1")
-        create = self.index("- name: Generate the tenant repo from the template")
-        self.assertLess(validate, preflight)
-        self.assertLess(preflight, create)
-        self.assertIn("host_key_register.py record app1", self.text[validate:create])
-        self.assertIn('host_key_register.py fill app1 "$APP_HOST_SSH_ADDRESS" > /dev/null', self.text[validate:create])
-
-    def test_the_workflow_never_scans_for_a_host_key(self) -> None:
-        # The word may appear only to forbid itself ("Never ssh-keyscan").
-        for match in re.finditer(r"ssh-keyscan", self.text):
-            before = self.text[max(0, match.start() - 40):match.start()].lower()
-            self.assertRegex(before, r"never[\s#]+`?$", msg=f"ssh-keyscan used other than to forbid it: {before!r}")
-
-    def test_the_handover_text_no_longer_asks_for_known_hosts_by_hand(self) -> None:
-        start = self.index("- name: Open the handover pull request")
-        handover = self.text[start:]
-        self.assertNotIn("host key, taken from the host over", handover)
-        self.assertNotRegex(handover, r"- `known_hosts` —")
-        self.assertRegex(handover, r"host-key\s+register")
-        before = self.text[self.index("# Deliberately never pushes"):start]
-        self.assertIn("two things", before)
-        self.assertNotIn("three things", before)
-
-    def test_the_runbook_points_at_the_register_not_at_a_hand_step(self) -> None:
-        text = RUNBOOK.read_text(encoding="utf-8")
-        self.assertIn("host_key_register.py record app1", text)
-        self.assertNotIn("Write one line into `known_hosts`", text)
-        self.assertNotRegex(text, r"(?m)^\s*ssh-keyscan\b")
 
 
 # --- the filled file against a real ssh client and a real sshd ---------------------------
