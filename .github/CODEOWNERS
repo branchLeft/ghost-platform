@@ -1,5 +1,6 @@
 # Code owners. The owner is a required reviewer ONLY for what is truly the owner's:
-#   1. GitHub workflows and actions, and the other files under .github/.
+#   1. GitHub workflows and actions, as listed below (unchanged by this trim;
+#      other .github files such as dependabot.yml have no owner).
 #   2. CODEOWNERS itself and ruleset payloads.
 #   3. Trust roots: files that decide what is trusted or deployed with no later
 #      check (the digest-only merge gate, the owner's approval register, licence
@@ -17,8 +18,53 @@
 # branchLeft/standards (SYNC-1) are the final lines of the file.
 # infra/provisioning/scripts/test_codeowners_ownership.py checks this file.
 
-# --- 1. Workflows, actions and the rest of .github/ ---
-/.github/                                        @branchLeft/branchleft-admin
+# --- 1. Workflows and actions: every line below is unchanged from before this trim ---
+# Every workflow (interim): repo-level secrets are readable by any workflow until they
+# move into environments, so none is released yet. The
+# lines that name a workflow stay, so that removing this one line then releases only
+# the workflows that attach no environment. The directory's engineering documents are
+# released with the other documents below.
+/.github/workflows/                              @branchLeft/branchleft-admin
+
+# Workflows that enforce a required check (docker build, Tenant type check, Format
+# and lint, Digest-only line scope) and the local actions they call. standards.yml
+# and docs-lint.yml come from the shared lines at the end.
+/.github/workflows/build.yml                    @branchLeft/branchleft-admin
+/.github/workflows/infra-tenant-ci.yml           @branchLeft/branchleft-admin
+/.github/workflows/repo-tooling-ci.yml           @branchLeft/branchleft-admin
+/.github/workflows/digest-line-scope.yml         @branchLeft/branchleft-admin
+/.github/actions/                                @branchLeft/branchleft-admin
+
+# Workflows that gate a deploy: the environment-gated applies, provisioning and
+# test charge, the promotion signer, and every workflow that signs the image,
+# package or release a host verifies before it pulls it (a scan or attest step
+# there is the gate). These stay owned when the directory line above is removed.
+/.github/workflows/infra-hosts-ci.yml            @branchLeft/branchleft-admin
+/.github/workflows/infra-demo-host-ci.yml        @branchLeft/branchleft-admin
+/.github/workflows/provision-tenant.yml          @branchLeft/branchleft-admin
+/.github/workflows/mollie-test-charge.yml        @branchLeft/branchleft-admin
+/.github/workflows/promote-candidate.yml         @branchLeft/branchleft-admin
+/.github/workflows/registry-push.yml             @branchLeft/branchleft-admin
+/.github/workflows/broker-release.yml            @branchLeft/branchleft-admin
+/.github/workflows/speckify.yml                  @branchLeft/branchleft-admin
+/.github/workflows/publish-*.yml                 @branchLeft/branchleft-admin
+/.github/workflows/*-image.yml                   @branchLeft/branchleft-admin
+/.github/workflows/ring-controller-bundle.yml    @branchLeft/branchleft-admin
+/.github/workflows/provisioning-controller-bundle.yml @branchLeft/branchleft-admin
+
+# Workflows that hold a secret other than GITHUB_TOKEN or grant a write permission
+# (code scanning, the lockfile commit, the image mirror, the two watchers), and the
+# list the credentialed mirror reads. The test reads every workflow and
+# fails when a file that matches this rule is not owned.
+/.github/workflows/codeql.yml                    @branchLeft/branchleft-admin
+/.github/workflows/generate-lockfile.yml         @branchLeft/branchleft-admin
+/.github/workflows/image-mirror.yml              @branchLeft/branchleft-admin
+/.github/workflows/major-watcher-run.yml         @branchLeft/branchleft-admin
+/.github/workflows/release-watcher-run.yml       @branchLeft/branchleft-admin
+/.github/image-mirror/                           @branchLeft/branchleft-admin
+
+# Released again inside the owned directory: engineering documents. No owner.
+/.github/workflows/*.md
 
 # --- 2. CODEOWNERS and ruleset payloads ---
 **/CODEOWNERS                                    @branchLeft/branchleft-admin

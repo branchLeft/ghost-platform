@@ -1,7 +1,7 @@
 """Proof that .github/CODEOWNERS owns only what is truly the owner's.
 
 The rule (owner ruling of 2 Dec 2026): the owner is a required reviewer only
-for GitHub workflows and actions, CODEOWNERS and ruleset payloads, trust roots
+for GitHub workflows and actions (their lines are unchanged by the trim), CODEOWNERS and ruleset payloads, trust roots
 (the digest-only merge gate script, the approval register, licences), scan and standards exemptions, agent
 instructions, and human-facing prose. Everything else lands on an agent review
 and green CI.
@@ -108,7 +108,7 @@ def load_rules(path: pathlib.Path = CODEOWNERS_FILE) -> list[Rule]:
 # ---------------------------------------------------------------------------
 
 SAMPLES: tuple[tuple[str, bool, str], ...] = (
-    # 1. Workflows, actions and the rest of .github/: owned.
+    # 1. Workflows and actions: owned as before this trim. The rest of .github/ has no owner.
     (".github/CODEOWNERS", True, "this file"),
     (".github/workflows/build.yml", True, "required check: docker build"),
     (".github/workflows/infra-tenant-ci.yml", True, "required check: Tenant type check"),
@@ -125,11 +125,15 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     (".github/workflows/publish-ring-controller.yml", True, "package publish"),
     (".github/workflows/codeql.yml", True, "grants a write permission"),
     (".github/workflows/image-mirror.yml", True, "writes packages"),
-    (".github/workflows/broker-ci.yml", True, "component CI"),
+    (".github/workflows/broker-ci.yml", True, "component CI; interim, until secrets move"),
+    (".github/workflows/gate-set-ci.yml", True, "CI of a gate; interim, until secrets move"),
+    (".github/workflows/provisioning-gate-watch.yml", True, "scheduled monitor; interim, until secrets move"),
     (".github/workflows/a-new-workflow.yml", True, "a new workflow is owned"),
     (".github/actions/a-new-action/action.yml", True, "a new action is owned"),
-    (".github/image-mirror/images.json", True, "under .github/"),
-    (".github/dependabot.yml", True, "dependabot config, under .github/"),
+    (".github/image-mirror/images.json", True, "list the credentialed mirror reads"),
+    (".github/workflows/README-generate-lockfile.md", False, "engineering doc"),
+    (".github/dependabot.yml", False, "update settings: no owner"),
+    (".github/ISSUE_TEMPLATE/bug.md", False, "template: no owner"),
     # 2. CODEOWNERS and ruleset payloads.
     ("infra/provisioning/scripts/tenant-default-branch-ruleset.json", True, "ruleset"),
     # 3. Trust roots.
