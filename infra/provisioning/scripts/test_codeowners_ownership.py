@@ -134,7 +134,6 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     (".standards.mode", True, "escape hatch"),
     (".docs-lint.mode", True, "escape hatch"),
     (".standards-db-tooling", True, "escape hatch"),
-    ("infra/provisioning/scripts/tenant-default-branch-ruleset.json", True, "ruleset"),
     ("tools/floors.tsv", True, "gate floors"),
     ("services/broker/vitest.config.ts", True, "coverage floor"),
     ("eslint.config.js", True, "lint gate"),

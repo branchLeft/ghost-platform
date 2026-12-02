@@ -5,7 +5,7 @@ name: Push tenant image
 # digest-pinned image to reference wherever it runs.
 #
 # GHCR (`ghcr.io/branchleft/ghost-tenant`) is the one a Hetzner app host pulls
-# from, and is what `provision-tenant.yml` accepts.
+# from, and is what the retired `provision-tenant.yml` accepted (#4488).
 #
 # It used to also push a second copy to the retired hyperscaler's registry.
 # That estate was destroyed and nothing reads that registry any more, so the

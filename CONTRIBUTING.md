@@ -52,7 +52,7 @@ If a hook fails it usually auto-fixes the issue (Prettier, whitespace) — re-st
 
 ## What belongs here, and what doesn't
 
-`infra/tenant` is a reusable component published as `@branchleft/ghost-platform-tenant`; it is not a deployable stack, so no deploy job belongs in its workflow. `infra/hosts` is the shared Hetzner stack; `infra/provisioning/scripts` is the live bucket-fencing and tenant-onboarding guard tooling `provision-tenant.yml` calls, not a deployable stack of its own.
+`infra/tenant` is a reusable component published as `@branchleft/ghost-platform-tenant`; it is not a deployable stack, so no deploy job belongs in its workflow. `infra/hosts` is the shared Hetzner stack; `infra/provisioning/scripts` is the bucket-fencing and backup tooling, not a deployable stack of its own; the tenant-onboarding guards `provision-tenant.yml` called were retired with it (#4488).
 
 **Nothing in this repo may name a tenant** — not in code, comments, commit messages, or CI logs. A hostname and a stack name together are a tenant's identity. A tenant is a record in the portal database, applied by the provisioning controller; no tenant repository exists in the new model.
 

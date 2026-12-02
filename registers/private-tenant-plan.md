@@ -3,7 +3,7 @@
 `private-tenant-plan.json` is the single home of the owner's attestation that a
 private tenant repository may be provisioned. The provisioning gate,
 `infra/provisioning/scripts/check_private_tenant_plan.py`, is the only code that
-reads it. The workflow `.github/workflows/provision-tenant.yml` calls the gate and
+reads it. The workflow `.github/workflows/provision-tenant.yml` (retired, #4488) called the gate and
 parses nothing itself.
 
 It ships with both booleans `false`. A private tenant is refused until the owner
