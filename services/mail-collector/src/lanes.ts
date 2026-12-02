@@ -2,6 +2,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { writeFileAtomic } from './atomicWrite.js';
 import type { WireMessage } from './drainClient.js';
 import type { Logger } from './log.js';
+import { parseIp2State } from './ip2Lane.js';
 import { mailClassOf } from './sendingTarget.js';
 
 /**
@@ -154,6 +155,21 @@ export const DEFAULT_DEFERRAL_HOLD_MS = 10 * 60 * 1000;
 /** The rate a configured ramp file gives while the file is missing or has never parsed: slow, never fast. Late, not lost. */
 const UNREADABLE_RAMP_PER_HOUR = 1;
 
+/**
+ * The rate the IP2 state file's effectiveCap gives while that file is missing
+ * or invalid: the same slow rate as an unreadable ramp. The newsletter lane
+ * itself is held by ip2Lane.ts in that case; this keeps bulk slow too.
+ */
+const UNREADABLE_IP2_CAP_PER_HOUR = 1;
+
+/** The hours the daily effectiveCap is spread across, so the day's cap is sent over the whole day. */
+export const HOURS_PER_DAY = 24;
+
+/** The hourly ceiling a daily effectiveCap allows: ceil(cap / 24), never below 1 per hour. */
+export function hourlyCeilingFor(effectiveCap: number): number {
+  return Math.max(1, Math.ceil(effectiveCap / HOURS_PER_DAY));
+}
+
 export interface BulkCapOptions {
   /** Optional live-reloadable ramp file. Unset, bulk runs at the estate ceiling alone. */
   rampPath?: string;
@@ -168,6 +184,13 @@ export interface BulkCapOptions {
   deferralStatePath?: string;
   /** Called with a state-file read or write failure; the cap never throws for one. */
   onStateError?: (error: Error) => void;
+  /**
+   * The IP2 operator state file (ip2Lane.ts). Set, its effectiveCap sets an
+   * hourly ceiling of ceil(effectiveCap / 24), a third term in the bulk rate's
+   * minimum. Missing or invalid, bulk runs at the unreadable rate. Unset, no
+   * term applies.
+   */
+  ip2StatePath?: string;
 }
 
 export interface BulkCap {
@@ -187,6 +210,8 @@ export function createBulkCap(opts: BulkCapOptions = {}): BulkCap {
   let lastMtimeMs: number | undefined;
   let halvings = 0;
   let reducedUntilMs = 0;
+  let ip2MtimeMs: number | undefined;
+  let ip2Ceiling: number | undefined;
 
   function reportStateError(error: unknown): void {
     opts.onStateError?.(error instanceof Error ? error : new Error(String(error)));
@@ -276,15 +301,47 @@ export function createBulkCap(opts: BulkCapOptions = {}): BulkCap {
     }
   }
 
+  // Re-read on mtime change, as the ramp is. Missing or invalid is not a last
+  // good value: the hourly ceiling is dropped to the unreadable rate until the
+  // file reads again, because a daily cap that cannot be read is not trusted.
+  function reloadIp2Cap(path: string): void {
+    let mtimeMs: number;
+    try {
+      mtimeMs = statSync(path).mtimeMs;
+    } catch {
+      ip2MtimeMs = undefined;
+      ip2Ceiling = undefined;
+      return;
+    }
+    if (mtimeMs === ip2MtimeMs) {
+      return;
+    }
+    ip2MtimeMs = mtimeMs;
+    try {
+      ip2Ceiling = hourlyCeilingFor(
+        parseIp2State(JSON.parse(readFileSync(path, 'utf8'))).effectiveCap
+      );
+    } catch (error) {
+      ip2Ceiling = undefined;
+      opts.log?.warn('bulk_ip2_cap_invalid', { error: (error as Error).message });
+    }
+  }
+
   return {
     rateFor(configuredPerHour: number, nowMs: number): number {
       reloadRamp();
+      if (opts.ip2StatePath !== undefined) {
+        reloadIp2Cap(opts.ip2StatePath);
+      }
       if (nowMs >= reducedUntilMs) {
         halvings = 0;
       }
       let base = configuredPerHour;
       if (opts.rampPath !== undefined) {
         base = Math.min(base, schedule ? rampRateAt(schedule, nowMs) : UNREADABLE_RAMP_PER_HOUR);
+      }
+      if (opts.ip2StatePath !== undefined) {
+        base = Math.min(base, ip2Ceiling ?? UNREADABLE_IP2_CAP_PER_HOUR);
       }
       return Math.max(1, Math.floor(base / 2 ** halvings));
     },
