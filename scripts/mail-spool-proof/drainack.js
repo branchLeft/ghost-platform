@@ -6,7 +6,10 @@
 // have been acked. The spool's throttle hands over one message at a time at
 // first, so this loops.
 const want = Number(process.argv[2]);
-const base = 'http://127.0.0.1:8081';
+// The drain listener binds the one address SHIM_DRAIN_HOST names (the spool's
+// address on its drain network), never loopback, so the probe reads it from the
+// container's own environment.
+const base = `http://${process.env.SHIM_DRAIN_HOST}:${process.env.SHIM_DRAIN_PORT ?? 8081}`;
 const auth = { Authorization: `Bearer ${process.env.SHIM_DRAIN_TOKEN}` };
 
 async function main() {

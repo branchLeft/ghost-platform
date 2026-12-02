@@ -112,6 +112,23 @@ describe('the hosts program', () => {
     expect(primaryIps).toEqual(['app1-ipv4', 'app1-ipv6']);
   });
 
+  it('exports only scalar outputs, never a whole resource object', async () => {
+    // A resource exported whole shows in the preview as an updated output on
+    // every run (provider-computed fields added as unknown), so the no-op
+    // plan check cannot skip the apply.
+    const exported = (await import('./index.js')) as Record<string, unknown>;
+    expect(Object.keys(exported).sort()).toEqual([
+      'app1PrivateIp',
+      'app1PublicIpv4',
+      'db1PrivateIp',
+      'estateProjectVerified',
+      'hostsLocation',
+    ]);
+    for (const value of Object.values(exported)) {
+      expect(value).not.toBeInstanceOf(pulumi.Resource);
+    }
+  });
+
   it('declares the firewall on each server at creation', () => {
     expect(byName('app1').inputs['firewallIds']).toHaveLength(1);
     expect(byName('db1').inputs['firewallIds']).toHaveLength(1);

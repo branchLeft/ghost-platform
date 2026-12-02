@@ -47,13 +47,20 @@ const image = config.require('image');
 const ownerSshKeyNames = config.requireObject<string[]>('ownerSshKeyNames');
 
 /**
+ * The hosts are not exported, only the scalar fields below that consumers
+ * read. A stack output holding a whole `Host` holds its firewall, network
+ * attachment and primary IPs as objects; a preview adds every
+ * provider-computed field of those as unknown (state never holds them), so
+ * the output diffed on every run and every push to main waited at the apply
+ * gate with nothing to apply.
+ *
  * The Ghost compute host. Public networking is deliberate, not the component
  * default left standing: the deploy path is SSH from GitHub-hosted runners,
  * which cannot reach a host with no public address, and first provisioning
  * needs the same door before the deploy account exists. The edge reaches
  * Ghost over the private network either way.
  */
-export const app1 = new Host({
+const app1 = new Host({
   name: 'app1',
   role: 'app',
   location,
@@ -73,7 +80,7 @@ export const app1 = new Host({
  * network, the latter through `edge1` as the jump host. Recovery when the
  * private path is down is the Hetzner console.
  */
-export const db1 = new Host({
+new Host({
   name: 'db1',
   role: 'db',
   location,

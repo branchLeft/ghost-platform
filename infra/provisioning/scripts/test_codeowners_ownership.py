@@ -130,6 +130,7 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     (".github/workflows/odask-image.yml", True, "image workflow (*-image.yml)"),
     (".github/workflows/publish-ring-controller.yml", True, "package publish (publish-*.yml)"),
     (".github/workflows/broker-release.yml", True, "attested release"),
+    (".github/workflows/provisioning-controller-bundle.yml", True, "attested release bundle"),
     (".standardsignore", True, "escape hatch"),
     (".standards.mode", True, "escape hatch"),
     (".docs-lint.mode", True, "escape hatch"),

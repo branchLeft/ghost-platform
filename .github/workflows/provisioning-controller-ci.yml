@@ -14,6 +14,9 @@ on:
     paths:
       - 'services/provisioning-controller/**'
       - '.github/workflows/provisioning-controller-ci.yml'
+      - '.github/workflows/provisioning-controller-bundle.yml'
+      - 'workflow-provisioning-controller-bundle.test.ts'
+      - 'test-support/workflow-text.ts'
   # A pull request starts this only when its diff touches something the job
   # reads: the package or this workflow. A push to main starts it on the same
   # paths.
@@ -22,6 +25,9 @@ on:
     paths:
       - 'services/provisioning-controller/**'
       - '.github/workflows/provisioning-controller-ci.yml'
+      - '.github/workflows/provisioning-controller-bundle.yml'
+      - 'workflow-provisioning-controller-bundle.test.ts'
+      - 'test-support/workflow-text.ts'
 
 # One run per pull request: a newer push cancels the superseded run. A push
 # to main is its own group and is never cancelled.
@@ -70,6 +76,15 @@ jobs:
 
       - name: Build
         run: pnpm run build
+
+      # The release bundle's packer: its layout, its fixed bytes and its refusals.
+      - name: Test the bundle packer
+        run: python3 -m unittest discover -s release -p 'test_*.py'
+
+      # The bundle workflow's grants, pins and refusals, read as text from the repository root.
+      - name: Test the bundle workflow
+        working-directory: .
+        run: node --test workflow-provisioning-controller-bundle.test.ts
 
       # The mock is started the way the package README says, on the built
       # output, and answers each of the contract's five operations over HTTP.

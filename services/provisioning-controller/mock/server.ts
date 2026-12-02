@@ -1,6 +1,7 @@
 import { createServer as createHttpServer, type Server } from 'node:http';
 import { createServer as createContractListener } from '../src/generated/server.js';
 import { createMockHandlers } from './handlers.js';
+import { serviceCredentials } from './auth.js';
 import type { Credentials } from './auth.js';
 import { MockStore, type StoreOptions } from './store.js';
 
@@ -21,8 +22,11 @@ export interface Mock {
 export function createMock(options: MockOptions): Mock {
   const store = new MockStore(options);
   for (const tenant of options.tenants) store.seedDemoTenant(tenant);
-  const listener = createContractListener(createMockHandlers(store, options.credentials), {
-    ...(options.onError === undefined ? {} : { onError: options.onError }),
-  });
+  const listener = createContractListener(
+    createMockHandlers(store, serviceCredentials(options.credentials)),
+    {
+      ...(options.onError === undefined ? {} : { onError: options.onError }),
+    }
+  );
   return { server: createHttpServer(listener), store };
 }

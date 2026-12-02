@@ -91,6 +91,7 @@
 /.github/workflows/publish-*.yml                 @branchLeft/branchleft-admin
 /.github/workflows/*-image.yml                   @branchLeft/branchleft-admin
 /.github/workflows/ring-controller-bundle.yml    @branchLeft/branchleft-admin
+/.github/workflows/provisioning-controller-bundle.yml @branchLeft/branchleft-admin
 
 # Workflows that hold a secret other than GITHUB_TOKEN or grant a write permission
 # (code scanning, the lockfile commit, the image mirror, the two watchers), with

@@ -1,6 +1,6 @@
 import { TrustedFileError, readTrustedJson } from './trustedFile.js';
 import {
-  APPROVAL_SCOPES,
+  ALL_APPROVAL_SCOPES,
   type ApprovalLedger,
   type MediaMode,
   type RecordedApproval,
@@ -35,7 +35,7 @@ function asApproval(path: string, raw: unknown): RecordedApproval {
     !isText(raw['tenantId']) ||
     !isText(raw['approvedAt']) ||
     !Array.isArray(raw['scopes']) ||
-    !raw['scopes'].every((s) => (APPROVAL_SCOPES as readonly unknown[]).includes(s))
+    !raw['scopes'].every((s) => (ALL_APPROVAL_SCOPES as readonly unknown[]).includes(s))
   ) {
     throw new TrustedFileError(path, 'an approval in it is malformed');
   }
