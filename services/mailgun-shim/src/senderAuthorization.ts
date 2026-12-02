@@ -252,6 +252,78 @@ function extractAddresses(headerValue: string | null | undefined): string[] | nu
   return mailboxes ? mailboxes.map((mailbox) => mailbox.address) : null;
 }
 
+/** Per character: true when the character is outside a quoted string (a quote mark itself is not). */
+function unquotedMask(text: string): boolean[] {
+  const plain: boolean[] = new Array<boolean>(text.length).fill(false);
+  let inQuote = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charAt(i);
+    if (inQuote) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === '"') {
+        inQuote = false;
+      }
+    } else if (ch === '"') {
+      inQuote = true;
+    } else {
+      plain[i] = true;
+    }
+  }
+  return plain;
+}
+
+/**
+ * True when whitespace sits beside an unquoted '@' of an address: in the
+ * angle-addr of a name-addr, or in the whole value when it has no angle
+ * brackets. `after` checks only the whitespace after the '@' (the domain
+ * side); `either` checks both sides. A display name is not checked.
+ *
+ * nodemailer 10.1.4 reads that whitespace as CFWS and drops it ('alice@ x.com'
+ * becomes 'alice@x.com'), where 10.1.0 kept it in the address and the gate
+ * refused it. Refusing it here keeps the gate's decision where it was.
+ * See senderAuthorization.md#whitespace-around-the-at-sign.
+ */
+export function holdsSpaceBesideAt(text: string, sides: 'after' | 'either'): boolean {
+  const plain = unquotedMask(text);
+  let hasAngle = false;
+  for (let i = 0; i < text.length; i++) {
+    if (plain[i] && text.charAt(i) === '<') {
+      hasAngle = true;
+      break;
+    }
+  }
+  let inAddress = !hasAngle;
+  for (let i = 0; i < text.length; i++) {
+    if (!plain[i]) {
+      continue;
+    }
+    const ch = text.charAt(i);
+    if (hasAngle && ch === '<') {
+      inAddress = true;
+    } else if (hasAngle && ch === '>') {
+      inAddress = false;
+    } else if (inAddress && ch === '@') {
+      const spaceAfter = i + 1 < text.length && /\s/.test(text.charAt(i + 1));
+      const spaceBefore = i > 0 && /\s/.test(text.charAt(i - 1));
+      if (spaceAfter || (sides === 'either' && spaceBefore)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** True when the text holds a character past U+00FF, so it cannot be a latin1-decoded byte string. */
+function holdsCharPastLatin1(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 0xff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Exact, case-insensitive equality with the tenant's sender domain, never a
  * suffix match; every mailbox must belong; unparseable never belongs.
@@ -263,6 +335,9 @@ export function senderBelongsToTenant(
   boundLocalPart: string | null = null
 ): boolean {
   if (typeof headerValue === 'string' && refusesEncodedWord(headerValue)) {
+    return false;
+  }
+  if (typeof headerValue === 'string' && holdsSpaceBesideAt(headerValue, 'after')) {
     return false;
   }
   const addresses = extractAddresses(headerValue);
@@ -337,6 +412,25 @@ export function boundSender(
     return null;
   }
   if (rawHeaderValue !== undefined && refusesEncodedWord(rawHeaderValue)) {
+    return null;
+  }
+  // The SMTP header From arrives decoded by mailparser, which parses it with the same
+  // addressparser, so the whitespace is gone from headerValue: the header as written
+  // is checked too.
+  if (typeof headerValue === 'string' && holdsSpaceBesideAt(headerValue, 'either')) {
+    return null;
+  }
+  // The header as written arrives latin1-decoded (a non-ASCII space is 'Â' then U+00A0),
+  // so it is read back as UTF-8 before the check; a string already past U+00FF is kept.
+  if (
+    rawHeaderValue !== undefined &&
+    holdsSpaceBesideAt(
+      holdsCharPastLatin1(rawHeaderValue)
+        ? rawHeaderValue
+        : Buffer.from(rawHeaderValue, 'latin1').toString('utf8'),
+      'either'
+    )
+  ) {
     return null;
   }
   const parsed = extractMailboxes(headerValue);

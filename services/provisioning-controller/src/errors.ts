@@ -8,9 +8,15 @@ export class ApprovalRequiredError extends Error {
 export class ApprovalScopeError extends Error {
   constructor(
     readonly approvalId: string,
-    readonly missing: readonly string[]
+    readonly missing: readonly string[],
+    /** Scopes the approval carries beyond the run's own set; only an exclusive check names any. */
+    readonly extra: readonly string[] = []
   ) {
-    super(`Approval ${approvalId} does not cover: ${missing.join(', ')}.`);
+    const parts = [
+      ...(missing.length > 0 ? [`does not cover: ${missing.join(', ')}`] : []),
+      ...(extra.length > 0 ? [`carries scopes outside this run: ${extra.join(', ')}`] : []),
+    ];
+    super(`Approval ${approvalId} ${parts.join('; ')}.`);
     this.name = 'ApprovalScopeError';
   }
 }

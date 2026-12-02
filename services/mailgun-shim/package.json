@@ -21,7 +21,7 @@
     "express": "^5.2.1",
     "express-rate-limit": "^8.6.2",
     "mailparser": "^3.9.38",
-    "nodemailer": "^10.1.0",
+    "nodemailer": "^10.1.4",
     "smtp-server": "^3.19.21"
   },
   "devDependencies": {

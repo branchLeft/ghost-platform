@@ -188,10 +188,16 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     ("LICENSE", True, "legal text"),
     ("render-core/LICENSE", True, "legal text"),
     ("portal/apps/src/tenant/explainerPages.ts", True, "product copy"),
+    # Every workflow is owned (interim): until repo-level secrets move into environments
+    # any workflow can read them, so none is released. Its
+    # engineering documents stay released.
+    (".github/workflows/broker-ci.yml", True, "component CI; interim, until secrets move"),
+    (".github/workflows/mail-gate-ci.yml", True, "component CI; interim, until secrets move"),
+    (".github/workflows/gate-set-ci.yml", True, "CI of a gate; interim, until secrets move"),
+    (".github/workflows/a-new-workflow.yml", True, "a new workflow fails closed, until secrets move"),
+    (".github/actions/a-new-action/action.yml", True, "a new action fails closed, until secrets move"),
+    (".github/workflows/README-generate-lockfile.md", False, "engineering doc"),
     # Released: trust extended to agents on sensitive code.
-    (".github/workflows/broker-ci.yml", False, "component CI, not required"),
-    (".github/workflows/mail-gate-ci.yml", False, "component CI, not required"),
-    (".github/workflows/gate-set-ci.yml", False, "CI of a gate, not required"),
     (".github/dependabot.yml", False, "update settings"),
     ("Dockerfile", False, "image build"),
     ("portal/Dockerfile", False, "image build"),
