@@ -17,8 +17,8 @@ import { TrustedFileError } from './trustedFile.js';
  *   larger than `MAX_INPUT_BYTES`. It is read in full at each use.
  * - **Which tenant.** The plan's step key is `TENANT/STEP`, made from the register and never typed,
  *   so the tenant is the key without its step; the plan's inputs and their digests are not changed.
- * - **No value in a message.** An error names the file, the slot and the field; never an address
- *   and never the parser's own message.
+ * - **No value in a message.** An error names the file and the problem; never an address and never
+ *   the parser's own message.
  */
 
 export interface OwnerAddresses {
