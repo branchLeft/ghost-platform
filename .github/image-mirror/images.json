@@ -256,6 +256,15 @@
       "licence": "Apache-2.0",
       "redistribution": "permitted",
       "licenceSource": "https://github.com/moby/buildkit/blob/master/LICENSE"
+    },
+    {
+      "name": "ghost",
+      "source": "docker.io/library/ghost",
+      "digest": "sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e",
+      "upstreamTags": ["6.78.0-alpine"],
+      "licence": "MIT",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/TryGhost/Ghost/blob/main/LICENSE"
     }
   ],
   "allow": [
