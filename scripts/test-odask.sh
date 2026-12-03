@@ -66,6 +66,25 @@ ask_status() {
         "http://odask:9000/?domain=$1"
 }
 
+echo "== image contents: no package manager ships =="
+# Checked from outside the image, not only by the Dockerfile's own RUN: this is
+# the image CI builds and proves, so the claim is read from that same image.
+pm_survivors="$(docker run --rm --entrypoint sh "$ODASK_IMAGE" -c '
+  for b in npm npx pnpm pnpx corepack yarn yarnpkg; do
+    if command -v "$b" >/dev/null 2>&1; then echo "$b"; fi
+  done
+  for p in /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/pnpm /usr/local/lib/node_modules/corepack /opt/yarn*; do
+    if [ -e "$p" ]; then echo "$p"; fi
+  done
+')"
+if [ -z "$pm_survivors" ]; then pass "no npm, npx, pnpm, pnpx, corepack, yarn or yarnpkg on PATH, and no package-manager path in the image"; else fail "package manager survived in the image: $(echo "$pm_survivors" | tr '\n' ' ')"; fi
+
+# The HEALTHCHECK's own probe script is read from the image config (index 3 of
+# ["CMD", "node", "-e", script]) and run inside the container below, so the
+# declared liveness check is the thing that is proven, not a copy of it.
+healthcheck_probe="$(docker inspect --format '{{index .Config.Healthcheck.Test 3}}' "$ODASK_IMAGE" 2>/dev/null || true)"
+if [ -n "$healthcheck_probe" ]; then pass "image declares a HEALTHCHECK"; else fail "image declares no HEALTHCHECK"; fi
+
 echo "== boot: DNS stub, Pebble, odask, Caddy =="
 docker network create --subnet "$SUBNET" "$NET" >/dev/null
 
@@ -98,6 +117,15 @@ docker run -d --name "$CADDY" --network "$NET" --ip "$CADDY_IP" --network-alias 
 
 # Give every process a moment to finish booting before the first request.
 sleep 2
+
+echo "== the declared HEALTHCHECK probe, run in the live odask container =="
+if [ -z "$healthcheck_probe" ]; then
+    fail "no HEALTHCHECK probe to run"
+elif docker exec "$ODASK" node -e "$healthcheck_probe" >/dev/null 2>&1; then
+    pass "HEALTHCHECK probe exits 0 against /healthz on the bind address"
+else
+    fail "HEALTHCHECK probe did not exit 0 inside the running container"
+fi
 
 echo "== ask endpoint contract, queried directly =="
 expect "served hostname" 200 "$(ask_status "$ALLOWED_HOST")"
