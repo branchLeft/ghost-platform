@@ -397,11 +397,48 @@ order.
   (`closeBakeWindow()`, serially) and the next ring begin. A close that
   throws or ends anywhere but `closed` holds the release as `bump-not-done`.
 
-Not built here: persisting release and ring progress across a crash (each
-tenant already recovers on its own, but a tenant rehydrated in `done` has no
-controller left to close its bake window), and the real adapters (broker
-reconcile, health and gate runners, the source of the ring assignments
-and of each tenant's engine).
+Not built here: the real adapters (broker reconcile, health and gate
+runners, the source of the ring assignments and of each tenant's engine).
+Release and ring progress is kept by `releaseTick.ts`, below.
+
+## releaseProgress.ts and releaseTick.ts
+
+The unit runs a tick, not a release. `runReleaseTick` takes exactly one
+bounded step of one release, saves where it got to, and returns; the timer
+starts the next tick. `runRelease` runs a whole release in one call and is for
+tests and drills: the unit must not run it, because one slow bump plus four
+bakes is longer than any unit timeout.
+
+- **Steps.** One per tick: start; the gates; enter a ring (list its members);
+  bump one member; one probe pass of the bake; promote one member (record,
+  then close its bake window). A bake pass inside the window changes nothing
+  and returns `waiting`; the timer's next tick is the next pass, so the poll
+  interval of a ring is the timer's period.
+- **The file.** One JSON line and its SHA-256, written atomically (temp file,
+  fsync, rename, fsync the directory), never going back in `seq`. A file that
+  is there but is empty, torn, edited, of an unknown format or phase, or whose
+  fields contradict its phase is refused with `ReleaseProgressCorruptError`,
+  and the tick runs nothing. It is never replaced by a fresh start: starting
+  over could bump a ring twice. Time in it is the clock's wall time, because
+  it outlives the process.
+- **Write-ahead.** A side effect that must not run twice is preceded by a save
+  of the step about to run (`bumping`, `recording`). On resume: `bumping`
+  reads the tenant's own saved record, and if the bump had reached `done` the
+  release carries on, otherwise it holds as `bump-not-done` and the bump is
+  not started again; `recording` holds as `promotion-record-failed`, because
+  nothing here can tell whether the record was appended; `recorded` goes on to
+  close the window (picking up a close the tenant's record shows begun).
+  A hold is saved before it is raised and marked raised after, so a stop
+  between the two raises it again.
+- **One release at a time.** A different digest while another is part-way
+  through throws `ReleaseInFlightError`; only a completed or held release is
+  replaced. A held release stays held for its digest.
+- **Bound.** `longestTickStepMs` is the slowest step with every outside call
+  at its deadline. A ring over `MAX_RING_MEMBERS` holds before any bump, so
+  the bound is true by construction. `TICK_UNIT_TIMEOUT_SECONDS` is the unit's
+  `TimeoutStartSec`; a test holds it above the bound with
+  `TICK_TIMEOUT_MARGIN`, and the infrastructure repo's unit test pins the same
+  number.
 
 ## promotionChainLog.ts
 
