@@ -25,8 +25,6 @@ const IMAGE_SCAN =
 const ATTEST =
   'branchLeft/github-workflows/.github/actions/attest-and-verify-image@f559ca696956d3d58440f56666d85f36c829c08b';
 const SIGNER = 'branchLeft/ghost-platform/.github/workflows/activitypub-image.yml';
-const GUARD =
-  "github.ref == 'refs/heads/main' &&\n      (github.event_name == 'workflow_dispatch' || github.event_name == 'push')";
 
 // Whole-line comments go, so text inside a comment can never satisfy a check.
 export const withoutComments = (text: string): string => text.replace(/^[ \t]*#.*$/gm, '');
