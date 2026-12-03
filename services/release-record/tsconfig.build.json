@@ -4,6 +4,7 @@
   // specifiers in the source are rewritten to `./x.js` in the output.
   "compilerOptions": {
     "noEmit": false,
+    "noImplicitReturns": true,
     "declaration": true,
     "allowImportingTsExtensions": false,
     "rewriteRelativeImportExtensions": true,
