@@ -28,9 +28,11 @@ _spec.loader.exec_module(fence)
 
 
 def _fence_main(argv):
-    # --endpoint has no default: every call names the endpoint it renders for.
+    # --endpoint and --region have no default: every call names both.
     if "--endpoint" not in argv:
         argv = ["--endpoint", "https://objectstorage.example.test", *argv]
+    if "--region" not in argv:
+        argv = ["--region", "hel1", *argv]
     return fence.main(argv)
 
 # The apply-time guard lives with the db1 scripts and imports its siblings

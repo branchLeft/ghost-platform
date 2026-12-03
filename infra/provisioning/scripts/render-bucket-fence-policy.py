@@ -640,7 +640,7 @@ def main(argv: list[str] | None = None) -> int:
         "--endpoint",
         help="the Object Storage endpoint of the live region; required, no default",
     )
-    parser.add_argument("--region", default="fsn1", help="platform-wide Object Storage location")
+    parser.add_argument("--region", help="the Object Storage location of the live region; required, no default")
     parser.add_argument(
         "--commands",
         choices=("new-bucket", "existing-bucket"),
@@ -655,6 +655,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.endpoint:
         parser.error("--endpoint is required: name the Object Storage endpoint of the live region")
+    if not args.region:
+        parser.error("--region is required: name the Object Storage location of the live region")
 
     missing = [name for name in ("bucket", "admin_access_key") if not getattr(args, name)]
     if not (args.workload_access_key or args.writer_access_key or args.reader_access_key):

@@ -121,12 +121,15 @@ GRANT_ENVIRONMENT = dict(
 
 ENDPOINT_HOST = "hel1.your-objectstorage.com"
 ENDPOINT = f"https://{ENDPOINT_HOST}"
+ENDPOINT_REGION = "hel1"
 
 
 def _verify_main(argv, **kwargs):
-    # --endpoint has no default: every call names the endpoint it probes.
+    # --endpoint and --region have no default: every call names both.
     if "--endpoint" not in argv:
         argv = ["--endpoint", ENDPOINT, *argv]
+    if "--region" not in argv:
+        argv = ["--region", ENDPOINT_REGION, *argv]
     return verify.main(argv, **kwargs)
 
 # Every `observed:` fixture below was captured against the live endpoint with
