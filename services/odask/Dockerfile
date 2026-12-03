@@ -22,7 +22,9 @@ RUN npm install --global pnpm@11.17.0
 # written to a userconfig that lives and dies inside one RUN, so it never
 # enters a layer. `pnpm install` fails closed if the secret is absent.
 WORKDIR /app/services/odask
-COPY services/odask/.npmrc services/odask/package.json services/odask/pnpm-lock.yaml ./
+# pnpm-workspace.yaml carries the overrides the lockfile was resolved with;
+# without it the frozen install refuses the lockfile.
+COPY services/odask/.npmrc services/odask/package.json services/odask/pnpm-lock.yaml services/odask/pnpm-workspace.yaml ./
 RUN --mount=type=secret,id=node_auth_token \
     sh -eu -c 'printf "//npm.pkg.github.com/:_authToken=%s\n" "$(cat /run/secrets/node_auth_token)" > /tmp/npmrc; \
       NPM_CONFIG_USERCONFIG=/tmp/npmrc pnpm install --frozen-lockfile; \
