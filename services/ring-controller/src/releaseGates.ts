@@ -134,6 +134,48 @@ export const runGateSetProcess: GateSetRun = (script, args, options) =>
     );
   });
 
+/** The most output a no-shell child may print before it is killed; larger output is refused. */
+export const NO_SHELL_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+
+/**
+ * A no-shell child process with its own minimal environment, killed at its timeout. The release
+ * source's verifier runs through this, so the only file that starts a child stays this one. Standard
+ * output is returned only for a clean exit; anything printed on a failure is discarded.
+ */
+export const runNoShellProcess = (
+  binary: string,
+  args: readonly string[],
+  options: { timeoutMs: number; env: Record<string, string> }
+): Promise<{ exitCode: number; stdout: string }> =>
+  new Promise((resolve, reject) => {
+    execFile(
+      binary,
+      [...args],
+      {
+        env: options.env,
+        timeout: options.timeoutMs,
+        killSignal: 'SIGKILL',
+        maxBuffer: NO_SHELL_MAX_OUTPUT_BYTES,
+      },
+      (error, stdout) => {
+        if (error === null) {
+          resolve({ exitCode: 0, stdout });
+          return;
+        }
+        if (error.killed) {
+          reject(new Error(`the verifier did not finish within ${options.timeoutMs} ms`));
+          return;
+        }
+        // A non-zero exit is an answer; anything else (not found, a signal, output too large) is not.
+        if (typeof error.code === 'number') {
+          resolve({ exitCode: error.code, stdout: '' });
+          return;
+        }
+        reject(new Error('the verifier could not be run'));
+      }
+    );
+  });
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

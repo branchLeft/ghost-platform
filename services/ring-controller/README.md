@@ -337,6 +337,29 @@ log; the permission model, the four path variables and what the head does and
 does not anchor are in `src/README.md`. The role that makes the key and the
 copy kept off the host are not built here.
 
+## The release it is given
+
+`createReadRelease()` (`src/releaseSource.ts`) reads the one release a tick
+takes through the rings: digest, version and route. There is no input ledger.
+A candidate is a published GitHub Release tagged `promotion-<digest hex>` with
+one `promotion-predicate.json` asset. The tag only says which digest to look at.
+The authority is the `promotion/v1` attestation on that digest, verified with
+`gh attestation verify` against the `promote-candidate.yml` signer on
+`refs/heads/main`, read from the registry's own bundle (no GitHub account is
+needed). Digest, version and route come from the verified statement alone, and
+the asset must agree with it.
+
+The reading is `release`, `none` (nothing published) or `refused` (published, but
+unreadable, unverifiable or malformed). Neither of the last two carries a
+release, and there is no default. Only the newest candidate is examined: a
+refused newest candidate is never replaced by an older one. The verifier child
+gets a minimal environment, no shell, and is killed at its deadline. The
+`consent` route is returned as it is signed; `runRelease` refuses it.
+
+Not built here: the workflow that publishes a candidate, the host entry's use
+of this adapter (a refused or absent reading must become a hold or a refused
+tick), and a hold reason for an unverifiable release.
+
 ## What this module deliberately does not build
 
 Resolved by a recorded owner ruling: the controller never undoes a
