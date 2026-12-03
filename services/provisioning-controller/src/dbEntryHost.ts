@@ -12,8 +12,12 @@ import type { EntryReply } from './tenantEntryHost.js';
  *
  * The password has one place to go: the hand-over port, from which `render-host-secrets` takes it to
  * the app host. It is never returned, never put in an error, and never recorded. A step that is run
- * again after the database was made finds the held copy and sends nothing, because db-t1 would
- * refuse a second create (`exists`) and never print the password again.
+ * again after the database was made finds the held copy and sends nothing.
+ *
+ * With no copy held, a second create is not a dead end: while the database holds nothing, db-t1
+ * gives the account it made a new password (ending its open sessions) and prints that. So a reply
+ * that was lost, unreadable or not stored is tried again; only a name db-t1 will not re-key
+ * (`exists`: the database has data, or the account is not one the program made) needs a person.
  */
 
 /** The db-t1 program's exit codes: created, a refused request, the name exists, busy, the database failed. */
@@ -39,7 +43,7 @@ const REASON = /reason=([a-z][a-z-]{0,40})(?![a-z-])/;
 const reasonOf = (stderr: string): string => REASON.exec(stderr)?.[1] ?? 'unreadable';
 
 const UNREADABLE =
-  "the db host's reply is not the three lines the controller reads; the database may exist with no copy of its credential held";
+  "the db host's reply is not the three lines the controller reads; the next try asks db-t1 for a new password";
 
 /** Reads the three lines. Throws without quoting a line: one of them is the password. */
 function passwordOf(stdout: string, name: string): string {
@@ -47,9 +51,9 @@ function passwordOf(stdout: string, name: string): string {
   const lines = stdout.split('\n').filter((l) => l !== '');
   for (const line of lines) {
     const at = line.indexOf('=');
-    if (at <= 0) throw new PermanentStepError(UNREADABLE);
+    if (at <= 0) throw new Error(UNREADABLE);
     const key = line.slice(0, at);
-    if (fields.has(key)) throw new PermanentStepError(UNREADABLE);
+    if (fields.has(key)) throw new Error(UNREADABLE);
     fields.set(key, line.slice(at + 1));
   }
   const database = databaseNameOf(name);
@@ -61,7 +65,7 @@ function passwordOf(stdout: string, name: string): string {
     password === undefined ||
     !DB_PASSWORD_SHAPE.test(password)
   ) {
-    throw new PermanentStepError(UNREADABLE);
+    throw new Error(UNREADABLE);
   }
   return password;
 }
@@ -90,9 +94,10 @@ export class DbEntryHost implements HostEntryPoint {
       try {
         await this.options.handOver.store(name, password);
       } catch {
-        throw new PermanentStepError(
+        // Not permanent: while the database is empty the next try gets a new password.
+        throw new Error(
           `the database for slot ${name} was made on the db host but its credential could not be held; ` +
-            'the database and account must be removed there before the step is run again'
+            'the next try asks db-t1 for a new password'
         );
       }
       return;
@@ -101,14 +106,14 @@ export class DbEntryHost implements HostEntryPoint {
     if (reply.code === DB_EXIT.exists) {
       throw new PermanentStepError(
         `the db host refused create-tenant-db with ${reason}, and no copy of the credential is held here; ` +
-          'the database and account for this slot must be removed there before the step is run again'
+          'its database holds data or its account is not one the db host made, so only a person can clear it'
       );
     }
     if (reply.code === DB_EXIT.refused) {
       throw new PermanentStepError(`the db host refused create-tenant-db with ${reason}`);
     }
     // Busy, the database could not be reached or a statement failed, or a code not known: try again.
-    // A retry after a half-made tenant meets `exists`, which is permanent and says so.
+    // A retry after a half-made tenant is finished by db-t1 under a new password.
     const what = reply.code === DB_EXIT.busy ? 'is busy' : `failed (${reason})`;
     throw new Error(`db host create-tenant-db ${what}`);
   }
