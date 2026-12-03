@@ -80,6 +80,8 @@ export async function promote(
   });
   await approvePromotionRequest({
     path: { id: asked.data.request_id },
+    // The service refuses an Essentials approval with no address; a synthetic one.
+    body: { signup_address: 'signup-address@example.test' },
     baseUrl: running.baseUrl,
     auth: () => OWNER_CREDENTIAL,
     throwOnError: true,
