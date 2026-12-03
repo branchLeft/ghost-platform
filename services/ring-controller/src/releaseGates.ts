@@ -30,6 +30,13 @@ export const REQUIRED_GATES: readonly string[] = Object.freeze([
 /** The child's own limit. Matches the controller's runGatesMs, so a late child is killed, not left writing. */
 export const DEFAULT_GATE_SET_TIMEOUT_MS = 30 * 60 * 1000;
 
+/**
+ * The most output a gate run may print before execFile kills it. gate-set streams container
+ * output, so a noisy run can pass Node's 1 MiB default; the output is discarded and the gates
+ * judged from the record, so this cap is generous and bounded, not a verdict on the gates.
+ */
+export const GATE_SET_MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
+
 /** The only variables the gate-set child receives: its container runtime and a working directory. */
 const CHILD_ENV_KEYS: readonly string[] = [
   'PATH',
@@ -100,7 +107,12 @@ export const runGateSetProcess: GateSetRun = (script, args, options) =>
     execFile(
       process.execPath,
       [script, ...args],
-      { env: options.env, timeout: options.timeoutMs, killSignal: 'SIGKILL' },
+      {
+        env: options.env,
+        timeout: options.timeoutMs,
+        killSignal: 'SIGKILL',
+        maxBuffer: GATE_SET_MAX_OUTPUT_BYTES,
+      },
       (error) => {
         if (error === null) {
           resolve({ exitCode: 0 });
