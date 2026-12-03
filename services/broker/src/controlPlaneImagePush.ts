@@ -119,21 +119,43 @@ export async function pushOciImage(args: PushOciImageArgs): Promise<PushOciImage
 /** Repo the attestation must name; the verify script fixes its own identity flags. */
 const ATTESTED_REPO = 'branchLeft/ghost-platform';
 
-/** The verify script's own line for a digest with no valid attestation (`::error::` or plain). */
-const NO_ATTESTATION_LINE = /no valid attestation for /;
+/**
+ * The verify script's own refusal for a digest with no valid attestation, exactly as it
+ * prints it for this `ref` and `signerWorkflow` (`::error::` annotation, or `error: ` under
+ * VERIFY_PLAIN_ERRORS=1). The script prints it last and exits, so a match must be the whole
+ * of the last stderr line: text inside another message, or about another ref or signer, is
+ * not it. Either way a non-match rejects and an unattested image never reaches the pull.
+ */
+function noAttestationLines(ref: string, signerWorkflow: string): readonly string[] {
+  const tail = `no valid attestation for ${ref} from ${signerWorkflow} on refs/heads/main`;
+  return [`::error::${tail}`, `error: ${tail}`];
+}
 
-/** Stdout and stderr of a failed execFile, trimmed; empty when the process never ran. */
-function scriptOutput(err: unknown): string {
+interface ScriptOutput {
+  /** Stderr alone, trimmed. */
+  readonly stderr: string;
+  /** Stderr then stdout, trimmed; the spawn message when the process never ran. */
+  readonly text: string;
+}
+
+/** Stdout and stderr of a failed execFile; empty when the process never ran. */
+function scriptOutput(err: unknown): ScriptOutput {
   const { stdout, stderr, message } = err as {
     stdout?: unknown;
     stderr?: unknown;
     message?: unknown;
   };
+  const errText = typeof stderr === 'string' ? stderr.trim() : '';
   const text = [stderr, stdout]
     .map((s) => (typeof s === 'string' ? s : ''))
     .join('')
     .trim();
-  return text || (typeof message === 'string' ? message : '');
+  return { stderr: errText, text: text || (typeof message === 'string' ? message : '') };
+}
+
+function lastLine(text: string): string {
+  const lines = text.split('\n');
+  return (lines[lines.length - 1] ?? '').replace(/\r$/, '');
 }
 
 export interface RealProvenanceOptions {
@@ -153,10 +175,10 @@ export function realProvenanceDeps(options: RealProvenanceOptions): ImageProvena
         return true;
       } catch (err) {
         const output = scriptOutput(err);
-        if (NO_ATTESTATION_LINE.test(output)) {
+        if (noAttestationLines(ref, signerWorkflow).includes(lastLine(output.stderr))) {
           return false;
         }
-        throw new ImageRefusedError(`verify script refused ${ref}: ${output || 'no output'}`);
+        throw new ImageRefusedError(`verify script refused ${ref}: ${output.text || 'no output'}`);
       }
     },
     async pull(ref) {
