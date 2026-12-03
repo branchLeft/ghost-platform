@@ -310,7 +310,10 @@ const PROCESS_MODULES = new Set([
  * holds the file to exactly that; any other child_process use in it is still a finding.
  */
 const CHILD_PROCESS_ALLOWED: ReadonlyMap<string, string> = new Map([
-  ['releaseGates.ts', 'runs gate-set with an explicit allow-listed env and no shell'],
+  [
+    'releaseGates.ts',
+    'runs gate-set (node) and the verifier (an allow-listed gh, resolved to an absolute path) with an explicit env and no shell',
+  ],
 ]);
 const CHILD_PROCESS_MODULES = new Set(['child_process', 'node:child_process']);
 /** Properties of `process` that reach the whole environment or load any module or native code by name. */
@@ -529,6 +532,13 @@ describe('sabotage: each route to the environment off process is caught', () => 
     ['worker_threads SHARE_ENV import', "import { Worker, SHARE_ENV } from 'node:worker_threads';"],
   ])('flags %s outside processEntry.ts', (_form, source) => {
     expect(flagsEnvironmentRead('someOtherFile.ts', source)).toBe(true);
+  });
+
+  it('names the no-shell runner in exactly two files: its module, and the one module that calls it', () => {
+    const named = listSourceFiles(srcDir)
+      .filter((name) => /\brunNoShellProcess\b/.test(readFileSync(join(srcDir, name), 'utf-8')))
+      .sort();
+    expect(named).toEqual(['releaseGates.ts', 'releaseSource.ts']);
   });
 
   it('allows a child process in exactly one named file, which exists', () => {

@@ -1,5 +1,5 @@
 import { chmod, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeTempDir } from '../../src/atomicFile.js';
@@ -16,15 +16,18 @@ import {
   verifyArguments,
   type ReleaseReading,
 } from '../../src/releaseSource.js';
+import { resolveAllowedBinary, type ResolvedBinary } from '../../src/releaseGates.js';
 import { removeAll } from './helpers/chainFixtures.js';
 import {
   assetUrl,
   candidateEntry,
   consentPredicate,
   digestOf,
+  fakeGhDir,
   fastPredicate,
   goodRig,
   hex,
+  LISTING_BASE,
   LISTING_URL,
   rig,
   tagOf,
@@ -440,9 +443,10 @@ describe('the verifier gets a minimal environment', () => {
   });
 
   it('hands the child that environment and its deadline', async () => {
-    const r = goodRig({ environment: HOST_ENV });
+    const environment = { ...HOST_ENV, PATH: fakeGhDir() };
+    const r = goodRig({ environment });
     await createReadRelease({ ...r.config, verifyTimeoutMs: 1234, fetchTimeoutMs: 99 })();
-    expect(r.verified[0]?.options.env).toEqual(verifierEnvironment(HOST_ENV));
+    expect(r.verified[0]?.options.env).toEqual(verifierEnvironment(environment));
     expect(r.verified[0]?.options.env).not.toHaveProperty('ANTHROPIC_API_KEY');
     expect(r.verified[0]?.options.timeoutMs).toBe(1234);
     expect(r.fetchOptions.every((o) => o.timeoutMs === 99)).toBe(true);
@@ -450,21 +454,28 @@ describe('the verifier gets a minimal environment', () => {
 });
 
 describe('the default verifier is a real child, killed on its deadline', () => {
+  /** A directory holding one executable `gh` that runs `body`. */
   async function fakeGh(body: string): Promise<string> {
     const dir = await temp();
     const file = join(dir, 'gh');
     await writeFile(file, `#!/bin/sh\n${body}\n`);
     await chmod(file, 0o755);
-    return file;
+    return dir;
   }
+
+  const binaryOf = (dir: string): ResolvedBinary => {
+    const binary = resolveAllowedBinary('gh', dir);
+    if (binary === undefined) throw new Error('the fake gh did not resolve');
+    return binary;
+  };
 
   const verdict = (): string => JSON.stringify([verifiedRow('a', fastPredicate('a'))]);
 
-  async function readWith(binary: string, timeoutMs = 5000): Promise<ReleaseReading> {
+  async function readWith(dir: string, timeoutMs = 5000): Promise<ReleaseReading> {
     const r = goodRig();
     return createReadRelease({
       fetchText: r.config.fetchText!,
-      ghBinary: binary,
+      environment: { PATH: `${dir}:/usr/bin:/bin` },
       verifyTimeoutMs: timeoutMs,
     })();
   }
@@ -481,8 +492,8 @@ describe('the default verifier is a real child, killed on its deadline', () => {
     expect(refusal(await readWith(gh))).toBe('verify-failed');
   });
 
-  it('refuses a child that is not there', async () => {
-    expect(refusal(await readWith('/nonexistent/gh'))).toBe('verify-failed');
+  it('refuses when no gh is on the verifier PATH', async () => {
+    expect(refusal(await readWith('/nonexistent'))).toBe('verify-failed');
   });
 
   it('kills a child that outlives its deadline, and refuses', async () => {
@@ -500,7 +511,7 @@ describe('the default verifier is a real child, killed on its deadline', () => {
     const dir = await temp();
     const out = join(dir, 'env.txt');
     const gh = await fakeGh(`env > ${out}`);
-    await runVerifierProcess(gh, [], { timeoutMs: 5000, env: { ONLY: 'this' } });
+    await runVerifierProcess(binaryOf(gh), [], { timeoutMs: 5000, env: { ONLY: 'this' } });
     const lines = (await readFile(out, 'utf8')).split('\n').filter((l) => l !== '');
     expect(lines.some((l) => l === 'ONLY=this')).toBe(true);
     expect(lines.some((l) => l.startsWith('HOME='))).toBe(false);
@@ -508,7 +519,80 @@ describe('the default verifier is a real child, killed on its deadline', () => {
 
   it('rejects a child whose output is over the buffer, rather than judging half of it', async () => {
     const gh = await fakeGh('yes x | head -c 20000000');
-    await expect(runVerifierProcess(gh, [], { timeoutMs: 20000, env: {} })).rejects.toThrow();
+    await expect(
+      runVerifierProcess(binaryOf(gh), [], { timeoutMs: 20000, env: {} })
+    ).rejects.toThrow();
+  });
+});
+
+describe('the verifier runs only an allow-listed binary, by absolute path', () => {
+  it('resolves gh to the absolute path it has on PATH', async () => {
+    const dir = await temp();
+    await writeFile(join(dir, 'gh'), '#!/bin/sh\n');
+    await chmod(join(dir, 'gh'), 0o755);
+    expect(resolveAllowedBinary('gh', dir)).toBe(join(dir, 'gh'));
+  });
+
+  it('refuses any binary that is not on the allow-list, even one that is on PATH', async () => {
+    const dir = await temp();
+    await writeFile(join(dir, 'sh'), '#!/bin/sh\n');
+    await chmod(join(dir, 'sh'), 0o755);
+    expect(resolveAllowedBinary('sh', dir)).toBeUndefined();
+  });
+
+  it('ignores a relative PATH entry, so a binary in the working directory is never run', async () => {
+    const dir = await temp();
+    await writeFile(join(dir, 'gh'), '#!/bin/sh\n');
+    await chmod(join(dir, 'gh'), 0o755);
+    const relative = dir.slice(1);
+    expect(resolveAllowedBinary('gh', relative)).toBeUndefined();
+    expect(resolveAllowedBinary('gh', undefined)).toBeUndefined();
+  });
+
+  it('refuses the read when gh resolves to nothing, without running anything', async () => {
+    const r = goodRig({ environment: { PATH: '/nonexistent' } });
+    const reading = await createReadRelease(r.config)();
+    expect(refusal(reading)).toBe('verify-failed');
+    expect(r.verified).toHaveLength(0);
+  });
+
+  it('is not exported from the package index, only from its own module', async () => {
+    const index = await readFile(
+      join(dirname(fileURLToPath(import.meta.url)), '../../src/index.ts'),
+      'utf8'
+    );
+    expect(index).not.toMatch(/runVerifierProcess|runNoShellProcess/);
+  });
+});
+
+describe('a long release listing is read to its end', () => {
+  const plainPage = (): string =>
+    JSON.stringify(
+      Array.from({ length: 100 }, (_, i) => ({
+        tag_name: `v1.0.${i}`,
+        draft: false,
+        prerelease: false,
+        published_at: '2026-11-01T00:00:00Z',
+        assets: [],
+      }))
+    );
+
+  it('finds the newest candidate on a later page, not "none"', async () => {
+    const r = rig({
+      listing: plainPage(),
+      pageOf: (page) =>
+        page === 2 ? JSON.stringify([candidateEntry('a', '2026-11-20T10:00:00Z')]) : plainPage(),
+      assets: { a: JSON.stringify(fastPredicate('a')) },
+      stdout: JSON.stringify([verifiedRow('a', fastPredicate('a'))]),
+    });
+    expect((await createReadRelease(r.config)()).status).toBe('release');
+    expect(r.fetched).toContain(`${LISTING_BASE}&page=2`);
+  });
+
+  it('refuses rather than says none when the listing is longer than the pages it will read', async () => {
+    const r = rig({ listing: plainPage(), pageOf: () => plainPage() });
+    expect(refusal(await createReadRelease(r.config)())).toBe('listing-truncated');
+    expect(r.verified).toHaveLength(0);
   });
 });
 
