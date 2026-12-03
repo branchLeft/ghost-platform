@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { readFile, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import type { GateReport, GateResult } from './gates.js';
@@ -138,22 +138,53 @@ export const runGateSetProcess: GateSetRun = (script, args, options) =>
 /** The most output a no-shell child may print before it is killed; larger output is refused. */
 export const NO_SHELL_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
-declare const RESOLVED_BINARY: unique symbol;
+/** Held only by this module: the one token a ResolvedBinary constructor accepts. */
+const RESOLVER_TOKEN: unique symbol = Symbol('resolver');
+
 /**
- * An absolute path to a binary on the allow-list, resolved once from PATH. Only
- * `resolveAllowedBinary` makes one, so a value of this type cannot name anything
- * outside the list, and the no-shell runner takes nothing else.
+ * An absolute path to an allow-listed binary, resolved once by `resolveAllowedBinary`. The
+ * constructor takes a token only this module holds, so no other file can make one, and a
+ * `'/bin/sh' as ResolvedBinary` does not compile (the class has a `path`; a string is not
+ * comparable to it). The runner takes nothing but this type.
  */
-export type ResolvedBinary = string & { readonly [RESOLVED_BINARY]: true };
+export class ResolvedBinary {
+  readonly path: string;
+
+  constructor(token: typeof RESOLVER_TOKEN, path: string) {
+    if (token !== RESOLVER_TOKEN) throw new Error('only the resolver makes a ResolvedBinary');
+    if (!isAbsolute(path)) throw new Error('a ResolvedBinary is an absolute path');
+    this.path = path;
+  }
+}
 
 /** The only binaries a no-shell child may run, by name. Anything else is refused. */
 export const VERIFIER_BINARIES: readonly string[] = Object.freeze(['gh']);
 
 /**
+ * The real file a candidate resolves to, if it may be run: the symlinks are followed here, once,
+ * and the target (not the name) is what runs, so nothing is looked up again later. A target
+ * writable by group or others, or owned by someone other than root or this user, is refused,
+ * since a link into such a file would let someone else choose what runs.
+ */
+function trustedTarget(candidate: string): string | undefined {
+  try {
+    const real = realpathSync(candidate);
+    const st = statSync(real);
+    if (!st.isFile() || (st.mode & 0o022) !== 0) return undefined;
+    const uid = process.getuid?.();
+    if (st.uid !== 0 && st.uid !== uid) return undefined;
+    accessSync(real, constants.X_OK);
+    return real;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Resolves an allow-listed name to the absolute path of an executable of that
  * name in the PATH given. Relative PATH entries are skipped, so a binary in the
  * working directory can never be chosen. Undefined when the name is not on the
- * list or nothing executable is found: the caller then runs nothing.
+ * list or nothing trustworthy is found: the caller then runs nothing.
  */
 export function resolveAllowedBinary(
   name: string,
@@ -162,13 +193,8 @@ export function resolveAllowedBinary(
   if (!VERIFIER_BINARIES.includes(name) || pathValue === undefined) return undefined;
   for (const dir of pathValue.split(':')) {
     if (dir === '' || !isAbsolute(dir)) continue;
-    const candidate = join(dir, name);
-    try {
-      accessSync(candidate, constants.X_OK);
-      if (statSync(candidate).isFile()) return candidate as ResolvedBinary;
-    } catch {
-      // Not here; the next PATH entry may have it.
-    }
+    const target = trustedTarget(join(dir, name));
+    if (target !== undefined) return new ResolvedBinary(RESOLVER_TOKEN, target);
   }
   return undefined;
 }
@@ -186,7 +212,7 @@ export const runNoShellProcess = (
 ): Promise<{ exitCode: number; stdout: string }> =>
   new Promise((resolve, reject) => {
     execFile(
-      binary,
+      binary.path,
       [...args],
       {
         env: options.env,

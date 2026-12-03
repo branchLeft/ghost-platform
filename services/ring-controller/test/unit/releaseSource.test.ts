@@ -1,5 +1,6 @@
-import { chmod, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { chmod, readFile, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeTempDir } from '../../src/atomicFile.js';
@@ -11,12 +12,11 @@ import {
   PROMOTION_SIGNER_WORKFLOW,
   RELEASE_IMAGE,
   RELEASE_REPO,
-  runVerifierProcess,
   verifierEnvironment,
   verifyArguments,
   type ReleaseReading,
 } from '../../src/releaseSource.js';
-import { resolveAllowedBinary, type ResolvedBinary } from '../../src/releaseGates.js';
+import { resolveAllowedBinary } from '../../src/releaseGates.js';
 import { removeAll } from './helpers/chainFixtures.js';
 import {
   assetUrl,
@@ -463,19 +463,17 @@ describe('the default verifier is a real child, killed on its deadline', () => {
     return dir;
   }
 
-  const binaryOf = (dir: string): ResolvedBinary => {
-    const binary = resolveAllowedBinary('gh', dir);
-    if (binary === undefined) throw new Error('the fake gh did not resolve');
-    return binary;
-  };
-
   const verdict = (): string => JSON.stringify([verifiedRow('a', fastPredicate('a'))]);
 
-  async function readWith(dir: string, timeoutMs = 5000): Promise<ReleaseReading> {
+  async function readWith(
+    dir: string,
+    timeoutMs = 5000,
+    environment: Record<string, string> = { PATH: `${dir}:/usr/bin:/bin` }
+  ): Promise<ReleaseReading> {
     const r = goodRig();
     return createReadRelease({
       fetchText: r.config.fetchText!,
-      environment: { PATH: `${dir}:/usr/bin:/bin` },
+      environment,
       verifyTimeoutMs: timeoutMs,
     })();
   }
@@ -511,17 +509,16 @@ describe('the default verifier is a real child, killed on its deadline', () => {
     const dir = await temp();
     const out = join(dir, 'env.txt');
     const gh = await fakeGh(`env > ${out}`);
-    await runVerifierProcess(binaryOf(gh), [], { timeoutMs: 5000, env: { ONLY: 'this' } });
+    const environment = { PATH: `${gh}:/usr/bin:/bin`, HOME: '/h', ANTHROPIC_API_KEY: 'secret' };
+    await readWith(gh, 5000, environment);
     const lines = (await readFile(out, 'utf8')).split('\n').filter((l) => l !== '');
-    expect(lines.some((l) => l === 'ONLY=this')).toBe(true);
-    expect(lines.some((l) => l.startsWith('HOME='))).toBe(false);
+    expect(lines.some((l) => l === 'HOME=/h')).toBe(true);
+    expect(lines.some((l) => l.startsWith('ANTHROPIC_API_KEY='))).toBe(false);
   });
 
-  it('rejects a child whose output is over the buffer, rather than judging half of it', async () => {
+  it('refuses a child whose output is over the buffer, rather than judging half of it', async () => {
     const gh = await fakeGh('yes x | head -c 20000000');
-    await expect(
-      runVerifierProcess(binaryOf(gh), [], { timeoutMs: 20000, env: {} })
-    ).rejects.toThrow();
+    expect(refusal(await readWith(gh, 20000))).toBe('verify-failed');
   });
 });
 
@@ -530,7 +527,7 @@ describe('the verifier runs only an allow-listed binary, by absolute path', () =
     const dir = await temp();
     await writeFile(join(dir, 'gh'), '#!/bin/sh\n');
     await chmod(join(dir, 'gh'), 0o755);
-    expect(resolveAllowedBinary('gh', dir)).toBe(join(dir, 'gh'));
+    expect(resolveAllowedBinary('gh', dir)?.path).toBe(realpathSync(join(dir, 'gh')));
   });
 
   it('refuses any binary that is not on the allow-list, even one that is on PATH', async () => {
@@ -544,8 +541,10 @@ describe('the verifier runs only an allow-listed binary, by absolute path', () =
     const dir = await temp();
     await writeFile(join(dir, 'gh'), '#!/bin/sh\n');
     await chmod(join(dir, 'gh'), 0o755);
-    const relative = dir.slice(1);
-    expect(resolveAllowedBinary('gh', relative)).toBeUndefined();
+    // A path that resolves from the working directory: only the isAbsolute check stops it.
+    const relativeDir = relative(process.cwd(), dir);
+    expect(relativeDir.startsWith('/')).toBe(false);
+    expect(resolveAllowedBinary('gh', relativeDir)).toBeUndefined();
     expect(resolveAllowedBinary('gh', undefined)).toBeUndefined();
   });
 
@@ -554,6 +553,36 @@ describe('the verifier runs only an allow-listed binary, by absolute path', () =
     const reading = await createReadRelease(r.config)();
     expect(refusal(reading)).toBe('verify-failed');
     expect(r.verified).toHaveLength(0);
+  });
+
+  it('follows a symlink once and runs the file it names', async () => {
+    const target = await temp();
+    await writeFile(join(target, 'gh'), '#!/bin/sh\n');
+    await chmod(join(target, 'gh'), 0o755);
+    const link = await temp();
+    await symlink(join(target, 'gh'), join(link, 'gh'));
+    expect(resolveAllowedBinary('gh', link)?.path).toBe(realpathSync(join(target, 'gh')));
+  });
+
+  it('refuses a symlink whose target others can write', async () => {
+    const target = await temp();
+    await writeFile(join(target, 'gh'), '#!/bin/sh\n');
+    await chmod(join(target, 'gh'), 0o777);
+    const link = await temp();
+    await symlink(join(target, 'gh'), join(link, 'gh'));
+    expect(resolveAllowedBinary('gh', link)).toBeUndefined();
+  });
+
+  it('resolves gh when the reader is built, so a later PATH change cannot move the choice', async () => {
+    const dir = await temp();
+    await writeFile(join(dir, 'gh'), '#!/bin/sh\n');
+    await chmod(join(dir, 'gh'), 0o755);
+    const r = goodRig();
+    const environment: Record<string, string> = { PATH: dir };
+    const read = createReadRelease({ ...r.config, environment });
+    environment.PATH = '/nonexistent';
+    await read();
+    expect(r.verified[0]?.binary).toBe(realpathSync(join(dir, 'gh')));
   });
 
   it('is not exported from the package index, only from its own module', async () => {

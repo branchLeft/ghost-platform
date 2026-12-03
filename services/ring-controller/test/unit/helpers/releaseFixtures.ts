@@ -142,7 +142,7 @@ export function rig(input: RigInput): Rig {
     throw new Error('no such read');
   };
   const run: VerifyRun = async (binary, args, options) => {
-    verified.push({ binary, args, options });
+    verified.push({ binary: binary.path, args, options });
     if (input.runThrows === true) throw new Error('could not run');
     const stdout = typeof input.stdout === 'function' ? input.stdout() : (input.stdout ?? '[]');
     return { exitCode: input.exitCode ?? 0, stdout };
