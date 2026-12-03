@@ -29,7 +29,11 @@ function labels(reason: string, ring: string): string {
 }
 
 /** The whole file for `records` at `nowMs`. Always both families' header lines, so a cleared hold leaves no series. */
-export function renderHoldGauge(records: readonly HoldRecord[], nowMs: number): string {
+export function renderHoldGauge(
+  records: readonly HoldRecord[],
+  nowMs: number,
+  unreadable = 0
+): string {
   const open = new Map<string, Counted>();
   const unfiled = new Map<string, Counted>();
   const bump = (map: Map<string, Counted>, record: HoldRecord): Counted => {
@@ -57,6 +61,9 @@ export function renderHoldGauge(records: readonly HoldRecord[], nowMs: number): 
         ([id, e]) =>
           `ring_controller_hold_unfiled_age_seconds${id} ${Math.max(0, Math.floor((nowMs - (e.oldestUnfiledMs ?? nowMs)) / 1000))}`
       ),
+    '# HELP ring_controller_hold_records_unreadable Hold record files on this host that cannot be read; each is an alert of its own.',
+    '# TYPE ring_controller_hold_records_unreadable gauge',
+    `ring_controller_hold_records_unreadable ${unreadable}`,
   ];
   return `${lines.join('\n')}\n`;
 }
@@ -65,7 +72,12 @@ export function renderHoldGauge(records: readonly HoldRecord[], nowMs: number): 
 export async function writeHoldGauge(
   dir: string,
   records: readonly HoldRecord[],
-  nowMs: number
+  nowMs: number,
+  unreadable = 0
 ): Promise<void> {
-  await writeFileAtomic(join(dir, GAUGE_FILE_NAME), renderHoldGauge(records, nowMs), 0o644);
+  await writeFileAtomic(
+    join(dir, GAUGE_FILE_NAME),
+    renderHoldGauge(records, nowMs, unreadable),
+    0o644
+  );
 }
