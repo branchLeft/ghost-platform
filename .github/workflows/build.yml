@@ -101,7 +101,15 @@ jobs:
     # Observed 1.18-1.63min over the last 20 successful runs (p95 1.57min)
     # before the break-glass image test, which adds about 31 s. The Ghost zip
     # import probe adds its own boots and a size ladder up to 256 MiB.
-    timeout-minutes: 35
+    # 45 min: the broker's image push adds a docker save and a load of the
+    # built Ghost image (about 1 GB) on top of the 35 min the jobs above take.
+    timeout-minutes: 45
+    # packages: read is for the one install step that fetches @branchleft/*
+    # from GitHub Packages. The token is passed to that step alone; the
+    # test step below runs PR-authored code without it.
+    permissions:
+      contents: read
+      packages: read
 
     steps:
       - name: Checkout
@@ -217,6 +225,33 @@ jobs:
         run: node --test themes/image/themes.image.test.mjs
         env:
           IMAGE: ghost-platform:ci
+
+      # The broker's live image-push proof (services/broker/test/live), against
+      # the image built above: a real Ghost image pushed over the signed path,
+      # loaded on an egress-denied host, and the transfer time printed. The
+      # step fails if the test skipped rather than ran, so no figure is
+      # silently missing. The figure goes to the job summary.
+      - name: Set up pnpm and Node for the broker
+        uses: ./.github/actions/setup-pnpm-node
+        with:
+          node-version-file: services/broker/.nvmrc
+          cache-dependency-path: services/broker/pnpm-lock.yaml
+
+      - name: Install broker dependencies
+        working-directory: services/broker
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Broker image push against the built image (transfer time)
+        working-directory: services/broker
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/imagepush-live.log"
+          pnpm exec vitest run test/live/imagePush.live.test.ts 2>&1 | tee "$log"
+          grep 'Done means "the transfer time' "$log" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GHOST_IMAGE: ghost-platform:ci
 
   # The check the ruleset requires. It always runs, so a change that skips the
   # image job still reports. It fails unless the image job succeeded whenever the

@@ -1,5 +1,7 @@
 # Tenant passphrase escrow key
 
+The route this file serves is no longer how a tenant is created (2 December 2026). A tenant is a record in the portal database, applied by the provisioning controller. This key stays for the existing workflow until that workflow is removed.
+
 `tenant-passphrase-escrow.pub.pem` is the **public** half of the platform
 owner's escrow keypair. The retired `provision-tenant.yml` encrypted each newly minted tenant
 stack passphrase to it and publishes the ciphertext in the run, because

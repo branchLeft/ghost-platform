@@ -30,7 +30,30 @@ export const STEP_IDS = [
   'publish-hostnames',
   'enrol-backups',
 ] as const;
-export type StepId = (typeof STEP_IDS)[number];
+export type OnboardingStepId = (typeof STEP_IDS)[number];
+
+/**
+ * A tenant's departure, in the order it runs. The order is the reverse of onboarding with the
+ * irreversible steps last: nothing is withdrawn before the owner's final export is taken, no
+ * database is dropped while a slot may still use it, and the backup identity (whose destruction
+ * cannot be undone) goes only after the media and the database are gone.
+ */
+export const DEPARTURE_STEP_IDS = [
+  'take-final-export',
+  'withdraw-hostnames',
+  'remove-app-host-slot',
+  'withdraw-mail-dns',
+  'revoke-media-credential',
+  'revoke-state-credential',
+  'erase-media',
+  'purge-media-cache',
+  'drop-database',
+  'erase-backup-identity',
+  'close-portal-organisation',
+] as const;
+export type DepartureStepId = (typeof DEPARTURE_STEP_IDS)[number];
+
+export type StepId = OnboardingStepId | DepartureStepId;
 
 /**
  * Why a step has nothing to do for this tenant. Each is a fact the register states: an empty
@@ -77,13 +100,16 @@ export interface PlannedStep {
   readonly inputDigest: string;
 }
 
-export interface OnboardingPlan {
+/** What a plan is, onboarding or departure: the approval, the tenant it names, the ordered steps. */
+export interface TenantPlan {
   readonly approvalId: string;
   readonly tenantId: string;
   readonly steps: readonly PlannedStep[];
 }
+export type OnboardingPlan = TenantPlan;
+export type DeparturePlan = TenantPlan;
 
-interface StepSpec {
+export interface StepSpec {
   readonly id: StepId;
   readonly entryPoint: EntryPoint;
   readonly scope: ApprovalScope;
@@ -95,12 +121,12 @@ interface StepSpec {
   readonly placeholders?: readonly string[];
 }
 
-const noHostnames = (e: RegisterEntry): NotApplicableReason | undefined =>
+export const noHostnames = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.hostnames.length === 0 ? 'no-hostnames' : undefined;
-const s3Media = (e: RegisterEntry): NotApplicableReason | undefined =>
+export const s3Media = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.mediaMode === 's3' ? 's3-media' : undefined;
 
-const slotOf = (e: RegisterEntry): StepInputs => ({
+export const slotOf = (e: RegisterEntry): StepInputs => ({
   slot: e.appHostSlot,
   port: e.appHostPort,
   uid: e.appHostUid,
@@ -245,7 +271,12 @@ export const digestOf = (inputs: StepInputs): string => {
 };
 
 export function buildSteps(entry: RegisterEntry): PlannedStep[] {
-  return SPECS.map((spec, index) => {
+  return buildFromSpecs(entry, SPECS);
+}
+
+/** The one place a step's key, order, reason and digest are made, for any list of specs. */
+export function buildFromSpecs(entry: RegisterEntry, specs: readonly StepSpec[]): PlannedStep[] {
+  return specs.map((spec, index) => {
     const reason = spec.notApplicable?.(entry);
     const inputs: StepInputs = {
       ...spec.inputs(entry),

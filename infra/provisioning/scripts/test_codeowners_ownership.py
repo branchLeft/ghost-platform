@@ -1,9 +1,10 @@
-"""Proof that .github/CODEOWNERS owns only guardrails and human-facing documents.
+"""Proof that .github/CODEOWNERS owns only what is truly the owner's.
 
-The rule (an owner ruling): the owner is a required
-reviewer only for (a) a file whose silent weakening would stop an agent
-guardrail or a required check protecting us, and (b) documents written for other
-people. Everything else lands on an agent review and green CI.
+The rule (owner ruling of 2 Dec 2026): the owner is a required reviewer only
+for GitHub workflows and actions (their lines are unchanged by the trim), CODEOWNERS and ruleset payloads, trust roots
+(the digest-only merge gate script, the approval register, licences), scan and standards exemptions, agent
+instructions, and human-facing prose. Everything else lands on an agent review
+and green CI.
 
 Run from infra/provisioning. CODEOWNERS_FILE names another file to check.
 """
@@ -12,7 +13,6 @@ from __future__ import annotations
 
 import os
 import pathlib
-import posixpath
 import re
 import sys
 import unittest
@@ -108,163 +108,116 @@ def load_rules(path: pathlib.Path = CODEOWNERS_FILE) -> list[Rule]:
 # ---------------------------------------------------------------------------
 
 SAMPLES: tuple[tuple[str, bool, str], ...] = (
-    # (a) Guardrails: owned.
+    # 1. Workflows and actions: owned as before this trim. The rest of .github/ has no owner.
     (".github/CODEOWNERS", True, "this file"),
-    ("infra/provisioning/scripts/test_codeowners_ownership.py", True, "proof of this file"),
-    ("infra/provisioning/scripts/test_check_private_tenant_plan.py", True, "asserts the SYNC-1 tail"),
-    ("CLAUDE.md", True, "agent rules"),
-    ("AUTHORISATIONS.md", True, "never-list"),
-    (".claude/settings.json", True, "hooks and settings"),
-    (".claude/hooks/guard.py", True, "hooks"),
     (".github/workflows/build.yml", True, "required check: docker build"),
     (".github/workflows/infra-tenant-ci.yml", True, "required check: Tenant type check"),
     (".github/workflows/repo-tooling-ci.yml", True, "required check: Format and lint"),
     (".github/workflows/digest-line-scope.yml", True, "required check: Digest-only line scope"),
     (".github/workflows/standards.yml", True, "required check (SYNC-1 tail)"),
     (".github/workflows/docs-lint.yml", True, "required check (SYNC-1 tail)"),
-    (".github/actions/setup-pnpm-node/action.yml", True, "action the required checks call"),
+    (".github/actions/setup-pnpm-node/action.yml", True, "local action"),
     (".github/workflows/infra-hosts-ci.yml", True, "environment-gated apply"),
+    (".github/workflows/infra-demo-host-ci.yml", True, "environment-gated apply"),
+    (".github/workflows/mollie-test-charge.yml", True, "test charge"),
     (".github/workflows/promote-candidate.yml", True, "signs the promotion attestation"),
     (".github/workflows/registry-push.yml", True, "scans and attests the tenant image"),
-    (".github/workflows/odask-image.yml", True, "image workflow (*-image.yml)"),
-    (".github/workflows/publish-ring-controller.yml", True, "package publish (publish-*.yml)"),
-    (".github/workflows/broker-release.yml", True, "attested release"),
-    (".github/workflows/provisioning-controller-bundle.yml", True, "attested release bundle"),
+    (".github/workflows/odask-image.yml", True, "image workflow"),
+    (".github/workflows/publish-ring-controller.yml", True, "package publish"),
+    (".github/workflows/codeql.yml", True, "grants a write permission"),
+    (".github/workflows/image-mirror.yml", True, "writes packages"),
+    (".github/workflows/broker-ci.yml", True, "component CI; interim, until secrets move"),
+    (".github/workflows/gate-set-ci.yml", True, "CI of a gate; interim, until secrets move"),
+    (".github/workflows/a-new-workflow.yml", True, "a new workflow is owned"),
+    (".github/actions/a-new-action/action.yml", True, "a new action is owned"),
+    (".github/image-mirror/images.json", True, "list the credentialed mirror reads"),
+    (".github/workflows/README-generate-lockfile.md", False, "engineering doc"),
+    (".github/dependabot.yml", False, "update settings: no owner"),
+    (".github/ISSUE_TEMPLATE/bug.md", False, "template: no owner"),
+    # 2. CODEOWNERS and ruleset payloads.
+    # 3. Trust roots.
+    ("scripts/digest-line-scope.js", True, "the script behind the digest-only merge gate"),
+    ("registers/private-tenant-plan.json", True, "owner's approval register"),
+    ("LICENSE", True, "legal text"),
+    ("render-core/LICENSE", True, "legal text"),
+    ("services/ring-controller/LICENSE", True, "legal text"),
+    ("infra/tenant/LICENSE", True, "legal text"),
+    # 4. Scan and standards exemptions.
     (".standardsignore", True, "escape hatch"),
     (".standards.mode", True, "escape hatch"),
     (".docs-lint.mode", True, "escape hatch"),
     (".standards-db-tooling", True, "escape hatch"),
-    ("tools/floors.tsv", True, "gate floors"),
-    ("services/broker/vitest.config.ts", True, "coverage floor"),
-    ("eslint.config.js", True, "lint gate"),
-    (".pre-commit-config.yaml", True, "hook gate"),
     (".image-scan-exemptions.json", True, "scan exemption"),
-    ("gate-set/gates.mjs", True, "gate set"),
-    ("gate-set/test_node_env_gate.py", True, "gate test"),
-    ("promote/verify-promotion.mjs", True, "promotion attestation"),
-    ("csp/gate/csp-regression-gate.mjs", True, "content-policy gate"),
-    ("csp/proof/inject-attack.mjs", True, "attack harness the gate runs"),
-    ("widgets/pins.json", True, "integrity pin"),
-    ("vendor/kalotyp/kalotyp.sha256", True, "integrity pin"),
-    ("adapters/scanning-storage/ghost-core-overlay/theme-storage.js", True, "gate-set pinned file"),
-    ("adapters/scanning-storage/test/fixtures/bad.png", True, "fixture of a gate"),
-    ("themes/manifest.json", True, "theme list the scan gate iterates"),
-    ("digest-line-scope.test.js", False, "test of a gate"),
-    ("scripts/digest-line-scope.js", True, "merge gate"),
-    ("scripts/assert-image-refs-on-mirror.py", True, "image gate"),
-    ("scripts/verify-image-attestation.sh", True, "attestation verifier"),
-    ("scripts/demo-edge-pins.mjs", True, "gate that decides a push"),
-    ("scripts/test_workflow_permissions.py", False, "test of a gate"),
-    ("scripts/test_apply_gate_operands.py", False, "test of a gate"),
-    ("scripts/test_image_mirror.py", False, "test of a gate"),
-    ("scripts/test-verify-image-attestation.sh", False, "test of a gate"),
-    ("scripts/test-node-env-gate.sh", False, "test of a gate"),
-    ("widgets/verify-pins.test.mjs", False, "test of a gate"),
-    ("vendor/kalotyp/verify-kalotyp.test.mjs", False, "test of a gate"),
-    ("infra/scripts/choose-apply-environment.py", True, "deploy gate"),
-    ("infra/scripts/assert-no-hetzner-deletes.py", True, "deploy gate"),
-    ("infra/scripts/fixtures/choose-apply-environment/spend-server-create.output", True, "fixture of a gate"),
-    ("infra/tenant/scripts/assert-no-tenant-deletes.py", True, "deletes guard"),
-    ("infra/provisioning/scripts/assert-image-ref.py", True, "provisioning gate"),
-    ("infra/provisioning/scripts/test_assert_image_ref.py", False, "test of a gate"),
-    ("infra/provisioning/scripts/check_private_tenant_plan.py", True, "approval gate"),
-    ("registers/private-tenant-plan.json", True, "owner's approval register"),
-    ("registers/tenant-names.json", True, "gate input of provision-tenant.yml"),
-    # Credentialed or write-permission workflows, and what they run by path.
-    (".github/workflows/codeql.yml", True, "grants a write permission"),
-    (".github/workflows/generate-lockfile.yml", True, "writes contents, refuses main"),
-    (".github/workflows/image-mirror.yml", True, "writes packages"),
-    (".github/workflows/major-watcher-run.yml", True, "holds a secret and writes"),
-    (".github/workflows/release-watcher-run.yml", True, "holds a secret and writes"),
-    (".github/image-mirror/images.json", True, "list the credentialed mirror reads"),
-    (".github/image-mirror/private-packages.json", True, "list the credentialed probe reads"),
-    ("scripts/mirror-images.py", True, "run by the credentialed mirror"),
-    ("scripts/probe_private_packages.py", True, "run by the mirror workflow"),
-    ("scripts/test_probe_private_packages.py", True, "test of a kept gate"),
-    # (b) Human-facing documents: owned.
+    # 5. Agent instructions.
+    ("CLAUDE.md", True, "agent rules"),
+    ("services/broker/CLAUDE.md", True, "agent rules"),
+    ("AUTHORISATIONS.md", True, "never-list"),
+    (".claude/settings.json", True, "hooks and settings"),
+    (".claude/hooks/guard.py", True, "hooks"),
+    # 6. Human-facing prose.
     ("README.md", True, "top-level document"),
-    ("CONTRIBUTING.md", True, "top-level document"),
-    ("LICENSE", True, "legal text"),
-    ("render-core/LICENSE", True, "legal text"),
     ("portal/apps/src/tenant/explainerPages.ts", True, "product copy"),
-    # Released: trust extended to agents on sensitive code.
-    (".github/workflows/broker-ci.yml", False, "component CI, not required"),
-    (".github/workflows/mail-gate-ci.yml", False, "component CI, not required"),
-    (".github/workflows/gate-set-ci.yml", False, "CI of a gate, not required"),
-    (".github/dependabot.yml", False, "update settings"),
+    # Released: everything else lands on an agent review and green CI.
+    ("infra/provisioning/scripts/test_codeowners_ownership.py", False, "test of this file"),
+    ("infra/provisioning/scripts/test_check_private_tenant_plan.py", False, "test of a register"),
+    ("registers/private-tenant-plan.md", False, "engineering doc"),
+    ("registers/tenant-names.json", False, "gate input"),
+    ("CONTRIBUTING.md", False, "contributor guide"),
+    ("tools/floors.tsv", False, "coverage floors"),
+    ("services/broker/vitest.config.ts", False, "coverage config"),
+    ("eslint.config.js", False, "lint config"),
+    (".pre-commit-config.yaml", False, "hook config"),
+    (".prettierignore", False, "format config"),
+    (".gitignore", False, "ignore list"),
+    ("gate-set/gates.mjs", False, "gate script"),
+    ("gate-set/test_node_env_gate.py", False, "gate test"),
+    ("promote/verify-promotion.mjs", False, "promotion verifier"),
+    ("csp/gate/csp-regression-gate.mjs", False, "content-policy gate"),
+    ("csp/proof/inject-attack.mjs", False, "attack harness"),
+    ("widgets/pins.json", False, "integrity pin"),
+    ("vendor/kalotyp/kalotyp.sha256", False, "integrity pin"),
+    ("themes/manifest.json", False, "theme list"),
+    ("themes/verify.mjs", False, "theme scan"),
+    ("adapters/scanning-storage/ghost-core-overlay/theme-storage.js", False, "overlay"),
+    ("adapters/scanning-storage/test/fixtures/bad.png", False, "fixture"),
+    ("digest-line-scope.test.js", False, "test of a gate"),
+    ("scripts/assert-image-refs-on-mirror.py", False, "image gate"),
+    ("scripts/verify-image-attestation.sh", False, "attestation verifier"),
+    ("scripts/demo-edge-pins.mjs", False, "gate script"),
+    ("scripts/mirror-images.py", False, "mirror script"),
+    ("scripts/probe_private_packages.py", False, "probe script"),
+    ("scripts/mail-gate/mail-gate.mjs", False, "gate script"),
+    ("scripts/smoke-test.sh", False, "smoke test"),
+    ("scripts/json.py", False, "tooling"),
+    ("scripts/test_workflow_permissions.py", False, "test"),
+    ("infra/scripts/choose-apply-environment.py", False, "deploy gate script"),
+    ("infra/scripts/assert-no-hetzner-deletes.py", False, "deploy gate script"),
+    ("infra/tenant/scripts/assert-no-tenant-deletes.py", False, "deletes guard"),
+    ("infra/provisioning/scripts/assert-image-ref.py", False, "provisioning gate script"),
+    ("infra/provisioning/scripts/check_private_tenant_plan.py", False, "gate script"),
+    ("services/release-classifier/src/gate.mjs", False, "gate code"),
+    ("services/ring-controller/src/gates.ts", False, "upgrade gate code"),
+    ("services/ring-controller/src/README.md", False, "engineering doc"),
+    ("services/ring-controller/README.md", False, "engineering doc"),
     ("Dockerfile", False, "image build"),
     ("portal/Dockerfile", False, "image build"),
-    ("services/mail-collector/Dockerfile", False, "image build"),
-    (".dockerignore", False, "image build"),
-    ("docker-entrypoint.branchleft.sh", False, "image entrypoint"),
     ("package.json", False, "dependencies"),
-    ("services/broker/package.json", False, "dependencies"),
-    ("infra/tenant/pnpm-workspace.yaml", False, "dependencies"),
     ("services/broker/pnpm-lock.yaml", False, "lockfile"),
     (".npmrc", False, "package manager config"),
-    (".nvmrc", False, "version pin"),
-    (".gitignore", False, "ignore list"),
     ("services/broker/src/auth.ts", False, "auth code"),
     ("services/broker/test/unit/auth.test.ts", False, "test"),
-    ("services/broker/src/signedRequestScheme.ts", False, "broker code"),
-    ("services/broker/release/check_release_tag.py", False, "release code"),
     ("services/storage-gateway/src/credentials/masterSecret.ts", False, "secrets handling code"),
-    ("services/release-classifier/src/gate.mjs", True, "feeds the signed promotion attestation"),
-    ("services/release-classifier/test/gate.test.mjs", False, "test of a gate"),
-    ("services/ring-controller/src/gates.ts", True, "upgrade gate"),
-    ("services/ring-controller/src/ringController.ts", True, "upgrade gate"),
-    ("services/ring-controller/test/unit/ringControllerSabotage.test.ts", False, "test of a gate"),
-    ("services/ring-controller/test/unit/helpers/sourceSabotage.ts", False, "helper of a test of a gate"),
-    ("themes/verify.mjs", True, "theme scan run by the image build"),
-    ("services/ring-controller/src/README.md", False, "engineering doc"),
-    ("services/release-watcher/release_watcher/merge.py", False, "app code"),
-    ("adapters/sso/src/break-glass.js", False, "app code"),
-    ("services/demo-edge/Dockerfile", False, "edge image"),
-    ("csp/derive/derive-script-hashes.mjs", False, "generator"),
-    ("scripts/mail-gate/mail-gate.mjs", True, "run by the gate set"),
-    ("scripts/test-storage-guard.sh", True, "run by the gate set, so a gate input"),
-    ("scripts/smoke-test.sh", True, "run by the gate set"),
-    ("scripts/json.py", False, "tooling"),
-    ("scripts/mollie-test-charge.py", False, "tooling"),
     ("db/provision/provision_tenant_db.py", False, "db grants code"),
-    ("db/provision/prune_backups.py", False, "backup code"),
-    ("db/stack/conf.d/branchleft.cnf", False, "database config"),
-    ("db/percona/smoke_check.py", False, "image code"),
-    ("demo-host/provision/render_slot_sudoers.py", False, "host code"),
     ("infra/hosts/index.ts", False, "Pulumi program"),
-    ("infra/hosts/Pulumi.production.yaml", False, "stack config"),
-    ("infra/demo-host/index.ts", False, "Pulumi program"),
+    ("infra/hosts/Pulumi.production.yaml", False, "stack config, applied through the environment gate"),
+    ("infra/demo-host/Pulumi.production.yaml", False, "stack config"),
+    ("vendor/kalotyp/LICENSE", False, "vendored licence, not owned before"),
     ("infra/provisioning/host-key-register.txt", False, "host-key register"),
     ("infra/provisioning/escrow/tenant-passphrase-escrow.pub.pem", False, "escrow key"),
-    ("infra/provisioning/scripts/scratch_preflight.py", False, "tooling"),
-    ("control/provision/branchleft-backup-worker.timer", False, "host unit"),
-    ("app/provision/render_tenant_secrets.py", False, "host code"),
-    ("test-support/ghost-container.mjs", False, "test support"),
-    ("themes/image/themes.image.test.mjs", False, "test"),
-    ("adapters/sso/test/helpers/token.mjs", False, "test helper"),
-    ("services/broker/README.md", False, "engineering doc"),
     ("db/README.md", False, "engineering doc"),
     ("db/RUNBOOK-db.md", False, "runbook"),
     ("RUNBOOK-tenant-onboarding.md", False, "runbook"),
-    ("services/ring-controller/README.md", False, "engineering doc"),
-    ("infra/provisioning/scripts/restore_drill.md", False, "engineering doc"),
 )
-
-
-
-
-_GATE_PIN = re.compile(r"""\b(?:repoFile|pin):\s*['"]([^'"]+)['"]""")
-_GATE_AT = re.compile(r"\bat\(((?:\s*['\"][^'\"]+['\"]\s*,?)+)\)")
-
-
-def gate_set_reads(gates_source: str) -> list[str]:
-    """Repository files that gate-set/gates.mjs names: the pins and the files its gates run."""
-    found: list[str] = _GATE_PIN.findall(gates_source)
-    for call in _GATE_AT.findall(gates_source):
-        path = "/".join(re.findall(r"""['"]([^'"]+)['"]""", call))
-        if "." in posixpath.basename(path):  # a file, not a working directory
-            found.append(path)
-    return sorted(set(found))
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +246,7 @@ class OwnsTheSamples(CodeownersCase):
         self.assertEqual(wrong, [], "\n" + "\n".join(wrong))
 
     def test_the_table_has_a_sample_for_each_kept_and_each_released_class(self) -> None:
-        self.assertGreaterEqual(sum(1 for _, o, _ in SAMPLES if o), 45)
+        self.assertGreaterEqual(sum(1 for _, o, _ in SAMPLES if o), 40)
         self.assertGreaterEqual(sum(1 for _, o, _ in SAMPLES if not o), 35)
         self.assertEqual(len({p for p, _, _ in SAMPLES}), len(SAMPLES), "a path is listed twice")
 
@@ -446,28 +399,6 @@ class WorkflowsHeldByTheRule(CodeownersCase):
             if path.stem in sys.stdlib_module_names
         )
         self.assertEqual(shadows, [])
-
-
-class GateSetFilesKeepTheirOwner(CodeownersCase):
-    def test_the_reader_finds_a_pinned_file_and_a_file_the_gate_runs(self) -> None:
-        source = (
-            "{ repoFile: 'a/b.js' }, { pin: 'c/d.sha256' }, "
-            "exec(['sh', at('scripts', 'e.sh'), image], { cwd: at('adapters', 'x') })"
-        )
-        self.assertEqual(gate_set_reads(source), ["a/b.js", "c/d.sha256", "scripts/e.sh"])
-
-    def test_every_file_the_gate_set_pins_or_runs_is_owned(self) -> None:
-        source = (REPO / "gate-set" / "gates.mjs").read_text(encoding="utf-8")
-        named = gate_set_reads(source)
-        self.assertIn("adapters/scanning-storage/ghost-core-overlay/theme-storage.js", named)
-        unowned = [p for p in named if owning_rule(self.rules, p) is None]
-        self.assertEqual(
-            unowned,
-            [],
-            "\nThe gate set pins or runs these files, so an edit to one changes what the "
-            "gate calls green (criterion 1). Keep them owned:\n" + "\n".join(unowned),
-        )
-
 
 
 if __name__ == "__main__":

@@ -1,76 +1,35 @@
-# Code owners. The owner is a required reviewer ONLY for:
-#   (a) GUARDRAILS: a file that, if silently weakened, would stop an agent guardrail
-#       or a required check protecting us: CODEOWNERS and its proof test, the gate
-#       scripts and tests that required checks and deploy gates run, the workflows
-#       that enforce a required check or gate a deploy (and the local actions they
-#       call), ruleset files, CLAUDE.md, AUTHORISATIONS.md, .claude/, floors and
-#       thresholds, approval and apply allowlists, integrity pins and scan
-#       exemptions, and the standards escape-hatch files.
-#   (b) HUMAN-FACING DOCS: text written for other people: README, LICENSE, legal
-#       text, product copy.
-# EVERYTHING ELSE lands on an agent review plus green CI: app code, auth, control-plane
-# and broker code, security policy, edge and Caddy, Dockerfiles, dependencies, tests,
-# engineering docs, runbooks, hosts and Pulumi, and every workflow that neither
-# enforces a required check, gates a deploy, holds a secret nor grants a write
-# permission, with the Dependabot settings. Do not own a path because it is
-# sensitive; ask whether weakening it would disable a guard. Owner ruling.
+# Code owners. The owner is a required reviewer ONLY for what is truly the owner's:
+#   1. GitHub workflows and actions, as listed below (unchanged by this trim;
+#      other .github files such as dependabot.yml have no owner).
+#   2. CODEOWNERS itself and ruleset payloads.
+#   3. Trust roots: files that decide what is trusted or deployed with no later
+#      check (the digest-only merge gate, the owner's approval register, licence
+#      files).
+#   4. Scan and standards exemptions.
+#   5. Agent instructions (CLAUDE.md, AUTHORISATIONS.md, .claude/).
+#   6. Human-facing prose the owner writes (README, product copy).
+# EVERYTHING ELSE lands on an agent review plus green CI: lint, format and test
+# configuration, coverage floors, gate and build scripts, app code, dependencies,
+# engineering docs and runbooks. Owner ruling of 2 Dec 2026: a gate stays only
+# when the harm is real, cannot be undone and nothing else prevents it.
 #
 # GitHub applies the LAST matching line. There is deliberately no catch-all line: a
-# path that no line names has no owner. The five template lines of
+# path that no line names has no owner. The seven template lines of
 # branchLeft/standards (SYNC-1) are the final lines of the file.
 # infra/provisioning/scripts/test_codeowners_ownership.py checks this file.
 
-# --- (a) Guardrails ---
-/.claude/                                        @branchLeft/branchleft-admin
-**/CLAUDE.md                                     @branchLeft/branchleft-admin
-**/AUTHORISATIONS.md                             @branchLeft/branchleft-admin
-**/CODEOWNERS                                    @branchLeft/branchleft-admin
-/infra/provisioning/scripts/test_codeowners_ownership.py @branchLeft/branchleft-admin
-# Also asserts the SYNC-1 tail of this file.
-/infra/provisioning/scripts/test_check_private_tenant_plan.py @branchLeft/branchleft-admin
-**/*ruleset*.json                                @branchLeft/branchleft-admin
-**/.standardsignore                              @branchLeft/branchleft-admin
-**/.standards.mode                               @branchLeft/branchleft-admin
-**/.standards-db-tooling                         @branchLeft/branchleft-admin
-
-# Floors and thresholds that set a gate level, lint and hook configuration, scan exemptions.
-/tools/floors.tsv                                @branchLeft/branchleft-admin
-**/vitest.config.*                               @branchLeft/branchleft-admin
-**/vitest.local.config.*                         @branchLeft/branchleft-admin
-/eslint.config.js                                @branchLeft/branchleft-admin
-/.pre-commit-config.yaml                         @branchLeft/branchleft-admin
-/.prettierignore                                 @branchLeft/branchleft-admin
-/.image-scan-exemptions.json                     @branchLeft/branchleft-admin
-
-# Gate set, promotion attestation and the content-policy gate, with what they pin or read.
-/gate-set/                                       @branchLeft/branchleft-admin
-/promote/                                        @branchLeft/branchleft-admin
-/csp/gate/                                       @branchLeft/branchleft-admin
-/csp/proof/                                      @branchLeft/branchleft-admin
-/adapters/scanning-storage/test/image/           @branchLeft/branchleft-admin
-/adapters/scanning-storage/ghost-core-overlay/   @branchLeft/branchleft-admin
-/adapters/scanning-storage/test/fixtures/        @branchLeft/branchleft-admin
-/themes/manifest.json                            @branchLeft/branchleft-admin
-**/*.sha256                                      @branchLeft/branchleft-admin
-/widgets/pins.json                               @branchLeft/branchleft-admin
-/widgets/scripts/verify-pins.mjs                 @branchLeft/branchleft-admin
-
-# Gate scripts at the root and in scripts/. The tests of the gates are released.
-/scripts/assert-*.py                               @branchLeft/branchleft-admin
-/scripts/assert-*.js                             @branchLeft/branchleft-admin
-/scripts/verify-image-attestation.sh             @branchLeft/branchleft-admin
-/scripts/test-odask.sh                           @branchLeft/branchleft-admin
-/scripts/digest-line-scope.js                    @branchLeft/branchleft-admin
-/scripts/demo-edge-pins.mjs                       @branchLeft/branchleft-admin
-# Run by the gate set itself.
-/scripts/mail-gate/mail-gate.mjs                 @branchLeft/branchleft-admin
-/scripts/smoke-test.sh                           @branchLeft/branchleft-admin
-/scripts/test-storage-guard.sh                   @branchLeft/branchleft-admin
+# --- 1. Workflows and actions: every line below is unchanged from before this trim ---
+# Every workflow (interim): repo-level secrets are readable by any workflow until they
+# move into environments, so none is released yet. The
+# lines that name a workflow stay, so that removing this one line then releases only
+# the workflows that attach no environment. The directory's engineering documents are
+# released with the other documents below.
+/.github/workflows/                              @branchLeft/branchleft-admin
 
 # Workflows that enforce a required check (docker build, Tenant type check, Format
 # and lint, Digest-only line scope) and the local actions they call. standards.yml
 # and docs-lint.yml come from the shared lines at the end.
-/.github/workflows/build.yml                     @branchLeft/branchleft-admin
+/.github/workflows/build.yml                    @branchLeft/branchleft-admin
 /.github/workflows/infra-tenant-ci.yml           @branchLeft/branchleft-admin
 /.github/workflows/repo-tooling-ci.yml           @branchLeft/branchleft-admin
 /.github/workflows/digest-line-scope.yml         @branchLeft/branchleft-admin
@@ -79,7 +38,7 @@
 # Workflows that gate a deploy: the environment-gated applies, provisioning and
 # test charge, the promotion signer, and every workflow that signs the image,
 # package or release a host verifies before it pulls it (a scan or attest step
-# there is the gate). Every other workflow is released.
+# there is the gate). These stay owned when the directory line above is removed.
 /.github/workflows/infra-hosts-ci.yml            @branchLeft/branchleft-admin
 /.github/workflows/infra-demo-host-ci.yml        @branchLeft/branchleft-admin
 /.github/workflows/mollie-test-charge.yml        @branchLeft/branchleft-admin
@@ -93,8 +52,8 @@
 /.github/workflows/provisioning-controller-bundle.yml @branchLeft/branchleft-admin
 
 # Workflows that hold a secret other than GITHUB_TOKEN or grant a write permission
-# (code scanning, the lockfile commit, the image mirror, the two watchers), with
-# what the credentialed mirror reads and runs. The test reads every workflow and
+# (code scanning, the lockfile commit, the image mirror, the two watchers), and the
+# list the credentialed mirror reads. The test reads every workflow and
 # fails when a file that matches this rule is not owned.
 /.github/workflows/codeql.yml                    @branchLeft/branchleft-admin
 /.github/workflows/generate-lockfile.yml         @branchLeft/branchleft-admin
@@ -102,42 +61,40 @@
 /.github/workflows/major-watcher-run.yml         @branchLeft/branchleft-admin
 /.github/workflows/release-watcher-run.yml       @branchLeft/branchleft-admin
 /.github/image-mirror/                           @branchLeft/branchleft-admin
-/scripts/mirror-images.py                        @branchLeft/branchleft-admin
-/scripts/probe_private_packages.py               @branchLeft/branchleft-admin
-/scripts/test_probe_private_packages.py          @branchLeft/branchleft-admin
 
-# Promotion and upgrade gates: their output feeds the signed promotion attestation.
-/services/release-classifier/src/                @branchLeft/branchleft-admin
-/services/ring-controller/src/                   @branchLeft/branchleft-admin
-/services/ring-controller/release/                @branchLeft/branchleft-admin
-/themes/verify.mjs                               @branchLeft/branchleft-admin
-/services/ring-controller/src/README.md
+# Released again inside the owned directory: engineering documents. No owner.
+/.github/workflows/*.md
 
-# Deploy and apply gates, and the tenant-provisioning gate with its approval register.
-/infra/scripts/                                  @branchLeft/branchleft-admin
-/infra/tenant/scripts/assert-*.py                  @branchLeft/branchleft-admin
-/infra/provisioning/scripts/assert-*.py            @branchLeft/branchleft-admin
-/infra/provisioning/scripts/check_private_tenant_plan.py @branchLeft/branchleft-admin
+# --- 2. CODEOWNERS and ruleset payloads ---
+**/CODEOWNERS                                    @branchLeft/branchleft-admin
+**/*ruleset*.json                                @branchLeft/branchleft-admin
+
+# --- 3. Trust roots ---
+# The script behind the required check Digest-only line scope: it decides which
+# image-digest bumps merge without review.
+/scripts/digest-line-scope.js                    @branchLeft/branchleft-admin
+# The owner's approval register for paid CI runners: its gate trusts what it says.
 /registers/private-tenant-plan.*                 @branchLeft/branchleft-admin
-/registers/tenant-names.json                     @branchLeft/branchleft-admin
-
-# Released again inside the owned directories: engineering docs and lockfiles. No owner.
-/gate-set/*.md
-/promote/*.md
-/csp/gate/*.md
-/csp/proof/*.md
-/csp/proof/pnpm-lock.yaml
-/infra/scripts/*.md
+# Released again: the register's engineering document.
 /registers/private-tenant-plan.md
-/adapters/scanning-storage/ghost-core-overlay/*.md
-
-# --- (b) Human-facing docs: written for other people ---
-/README.md                                       @branchLeft/branchleft-admin
-/CONTRIBUTING.md                                 @branchLeft/branchleft-admin
 /LICENSE                                         @branchLeft/branchleft-admin
 /render-core/LICENSE                             @branchLeft/branchleft-admin
 /services/ring-controller/LICENSE                @branchLeft/branchleft-admin
 /infra/tenant/LICENSE                            @branchLeft/branchleft-admin
+
+# --- 4. Scan and standards exemptions ---
+**/.standardsignore                              @branchLeft/branchleft-admin
+**/.standards.mode                               @branchLeft/branchleft-admin
+**/.standards-db-tooling                         @branchLeft/branchleft-admin
+/.image-scan-exemptions.json                     @branchLeft/branchleft-admin
+
+# --- 5. Agent instructions ---
+/.claude/                                        @branchLeft/branchleft-admin
+**/CLAUDE.md                                     @branchLeft/branchleft-admin
+**/AUTHORISATIONS.md                             @branchLeft/branchleft-admin
+
+# --- 6. Human-facing prose ---
+/README.md                                       @branchLeft/branchleft-admin
 /portal/apps/src/tenant/explainerPages.ts        @branchLeft/branchleft-admin
 
 # branchLeft/standards templates/codeowners, synced whole (SYNC-1: these seven

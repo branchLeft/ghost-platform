@@ -405,8 +405,11 @@ describe('normalizeMailHeaderKey', () => {
     expect(normalizeMailHeaderKey('SeNdEr')).toBe('Sender');
   });
 
-  it('does not fold a key carrying a trailing colon to Sender — the colon survives normalisation', () => {
-    expect(normalizeMailHeaderKey('Sender:')).toBe('Sender:');
+  it('nodemailer 10.1.4 strips a trailing colon, so the key folds to Sender; the shim refuses the colon itself first', () => {
+    // nodemailer 10.1.0 left 'Sender:' unchanged; 10.1.4 drops the colon. The shim
+    // does not rely on the fold: a key with a colon is refused by isValidHeaderFieldName.
+    expect(normalizeMailHeaderKey('Sender:')).toBe('Sender');
+    expect(isValidHeaderFieldName('Sender:')).toBe(false);
   });
 });
 

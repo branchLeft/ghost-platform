@@ -71,7 +71,7 @@ describe('the IP2 newsletter lane in the collector loop', () => {
     statePath = join(dir, 'state.json');
     counterPath = join(dir, 'counter.json');
     clock = DAY1;
-    writeState({ stage: 1, held: false, destinationHolds: [] });
+    writeState({ stage: 1, held: false, effectiveCap: 3200, destinationHolds: [] });
   });
 
   afterEach(async () => {
@@ -206,7 +206,7 @@ describe('the IP2 newsletter lane in the collector loop', () => {
   });
 
   it('stops the newsletter lane when held, and not the sign-in lane', async () => {
-    writeState({ stage: 1, held: true, destinationHolds: [] });
+    writeState({ stage: 1, held: true, effectiveCap: 3200, destinationHolds: [] });
     shim.enqueue(to('n-1', 'a@example.com'));
     shim.enqueue(to('l-1', 'b@example.com', 'login'));
     const { sent } = start({ ip2: newLane() });
@@ -230,7 +230,7 @@ describe('the IP2 newsletter lane in the collector loop', () => {
   });
 
   it('holds one destination group and sends the rest', async () => {
-    writeState({ stage: 1, held: false, destinationHolds: ['yahoo'] });
+    writeState({ stage: 1, held: false, effectiveCap: 3200, destinationHolds: ['yahoo'] });
     shim.enqueue(to('y-1', 'a@yahoo.com'));
     shim.enqueue(to('g-1', 'a@gmail.com'));
     const { sent } = start({ ip2: newLane() });
@@ -249,7 +249,7 @@ describe('the IP2 newsletter lane in the collector loop', () => {
   });
 
   it('never counts Sweego mail, and never holds it', async () => {
-    writeState({ stage: 1, held: true, destinationHolds: [] });
+    writeState({ stage: 1, held: true, effectiveCap: 3200, destinationHolds: [] });
     const lane = newLane();
     shim.enqueue(to('n-1', 'a@gmail.com'));
     const { sent, sweego } = start({ route: 'sweego-free', ip2: lane });
@@ -290,10 +290,14 @@ describe('the IP2 newsletter lane in the collector loop', () => {
 
   describe('no held message ever leaves on the sign-in address or at Sweego', () => {
     const holds: Array<[string, () => void]> = [
-      ['the lane held', () => writeState({ stage: 1, held: true, destinationHolds: [] })],
+      [
+        'the lane held',
+        () => writeState({ stage: 1, held: true, effectiveCap: 3200, destinationHolds: [] }),
+      ],
       [
         'the destination held',
-        () => writeState({ stage: 1, held: false, destinationHolds: ['gmail'] }),
+        () =>
+          writeState({ stage: 1, held: false, effectiveCap: 3200, destinationHolds: ['gmail'] }),
       ],
       ['an unreadable state file', () => writeState('{ not json')],
       [
@@ -346,7 +350,7 @@ describe('the IP2 newsletter lane in the collector loop', () => {
         shim = new FakeShimServer(DRAIN_TOKEN);
         baseUrl = await shim.listen();
         rmSync(counterPath, { force: true });
-        writeState({ stage: 1, held: false, destinationHolds: [] });
+        writeState({ stage: 1, held: false, effectiveCap: 3200, destinationHolds: [] });
         apply();
         shim.enqueue(message);
         const held = start({ route, demo, ip2: newLane() });

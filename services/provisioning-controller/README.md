@@ -230,6 +230,25 @@ works; until a role does, the step is recorded failed as `program-missing`.
   for an `s3` media tenant, and the media step carries those names, never a value; `isPlaceholder`
   tells a stand-in from a real key by its `placeholder-not-a-credential-` mark.
 
+### A tenant's departure (`src/planDeparture.ts`, `src/executeDeparture.ts`)
+
+The reverse of onboarding, from one recorded approval that carries the `departure` scope and no
+other (an onboarding approval cannot start it, and a departure approval cannot start an
+onboarding). `planDeparture` is the dry run: it reads the approval and the tenant's own register
+entry and returns the keyed, ordered steps, touching no host. `executeDeparture` runs them through
+the same executor as onboarding (`src/executePlan.ts`), which refuses any approval whose scopes are
+not exactly the run's own (an approval carrying all four scopes runs neither flow), so the retry, state, resume and
+digest-mismatch rules are the same: a failed step stops the run and is named, and a second call skips
+what is recorded complete.
+
+The order is `DEPARTURE_STEP_IDS`: the final export first; then the hostnames, the app-host slot, the
+mail records, the two storage credentials, the media and its cache; then the database; then the
+backup identity, whose destruction cannot be undone, only after the media and the database are gone;
+and the portal organisation last, with the residual-window record. The portal states the window; this
+service only asks it to be recorded and never reports data as deleted. Only the plan and the
+executor are here: the host adapters for these steps are not yet written, so no host runs a departure
+step.
+
 ## Part 3: the provisioning API contract and its mock
 
 `openapi.yaml` is the contract the customer portal and the owner console are
@@ -332,6 +351,16 @@ the service is.
   in is refused. Any refused move is 409 `illegal-transition` and changes nothing. A tenant
   may hold 50 tickets that are not closed (409 `ticket-limit`). Approving a request does not
   move its ticket: the owner does.
+- **A departure's approval and progress.** The owner console's one approval for a tenant's
+  departure is `approveDeparture`: it records one approval with the scope `departure` and no
+  other, writes it to `approvals.json` beside the onboarding ones (so `planDeparture` reads it),
+  and is idempotent, a second call keeping the first approval. `listDepartures` returns each
+  approved departure with the controller's progress events and `backup_key_destroyed_at`, null
+  until the controller reports `erase-backup-identity` complete. That one report, and nothing the
+  portal does, starts the residual window the console states; approving erases nothing and no
+  response says it has. The store takes the controller's reports through
+  `recordDepartureProgress`; the executor is not yet wired to send them (a state file written
+  before departures existed starts with none).
 - **Approve starts the move and does not finish it.** The tenant is `essentials` in state
   `provisioning` and the demo is `PROMOTING` until the executor, which is not wired to this
   service, says otherwise. `invoice_ref` stays null until something raises the invoice.

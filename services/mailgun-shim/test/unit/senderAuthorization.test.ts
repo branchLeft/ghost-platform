@@ -200,6 +200,17 @@ describe('senderBelongsToTenant — the sender domain is compared as a hostname'
     expect(letThrough).toEqual([]);
   });
 
+  it('CONTROL: boundSender refuses whitespace beside the @ of a bare or angle address, as nodemailer 10.1.0 did', () => {
+    expect(boundSender(`alice @${TENANT}`, TENANT)).toBeNull();
+    expect(boundSender(`alice@ ${TENANT}`, TENANT)).toBeNull();
+    expect(boundSender(`<alice @${TENANT}>`, TENANT)).toBeNull();
+    expect(boundSender(`Alice <alice@\t${TENANT}>`, TENANT)).toBeNull();
+  });
+
+  it('CONTROL: boundSender still reads a display name holding " @ " as a name, not an address', () => {
+    expect(boundSender(`Bob @ home <alice@${TENANT}>`, TENANT)).not.toBeNull();
+  });
+
   it('refuses a stored domain that only becomes a hostname once whitespace is trimmed', () => {
     for (const space of DOMAIN_EDGE_WHITESPACE) {
       expect(senderBelongsToTenant(`alice@${TENANT}`, `${space}${TENANT}`)).toBe(false);
