@@ -26,7 +26,9 @@ _ROW_POLICY = re.compile(
     r"CREATE ROW POLICY IF NOT EXISTS \S+ ON (\S+) USING (.+?) TO (\w+)\s*;"
 )
 _PASSWORD = re.compile(r"IDENTIFIED BY '([^']*)'")
-_MV_TARGET = re.compile(r"CREATE MATERIALIZED VIEW IF NOT EXISTS \S+ TO (\S+) AS")
+_MV = re.compile(
+    r"CREATE MATERIALIZED VIEW IF NOT EXISTS \S+ TO (\S+)\s+DEFINER = (\S+) SQL SECURITY DEFINER AS"
+)
 _MV_SOURCE = re.compile(r"FROM (\S+)\s*;")
 
 
@@ -112,7 +114,9 @@ def check(sql: str, period: str) -> Report:
         if password not in PASSWORD_TOKENS:
             report.violations.append("a literal password is written into the schema")
 
-    for target in _MV_TARGET.findall(sql):
+    if "CREATE MATERIALIZED VIEW" in sql and not _MV.search(sql):
+        report.violations.append("the materialised view does not run as a definer (SQL SECURITY DEFINER)")
+    for target, _definer in _MV.findall(sql):
         if target not in tables:
             report.violations.append(f"materialised view writes to {target}, which holds no site")
     if "FROM analytics.analytics_events" not in sql:

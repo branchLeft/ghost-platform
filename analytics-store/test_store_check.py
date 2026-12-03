@@ -76,9 +76,14 @@ class StoreRulesTests(unittest.TestCase):
         self.assertIn("no expiry rule", report.violations[0])
 
     def test_view_writing_to_a_siteless_table_is_red(self) -> None:
-        sql = _sql().replace("TO analytics._mv_hits AS", "TO analytics.other AS")
+        sql = _sql().replace("TO analytics._mv_hits\n", "TO analytics.other\n")
         report = check(sql, PLACEHOLDER_PERIOD)
         self.assertTrue(any("materialised view writes to" in v for v in report.violations))
+
+    def test_view_without_definer_is_red(self) -> None:
+        sql = _sql().replace("SQL SECURITY DEFINER AS", "AS")
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("SQL SECURITY DEFINER" in v for v in report.violations))
 
 
 if __name__ == "__main__":
