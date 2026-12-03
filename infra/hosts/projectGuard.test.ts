@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { assertEstateProject, checkServersResult, mailProjectServersIn } from './projectGuard';
+import {
+  assertEstateProject,
+  checkEstateResults,
+  foreignSightings,
+  mailProjectServersIn,
+} from './projectGuard';
 
 describe('mailProjectServersIn', () => {
   it('finds the sentinel among other servers', () => {
@@ -25,6 +30,10 @@ describe('assertEstateProject', () => {
     expect(() => assertEstateProject(['mx1'])).toThrowError(/mail project/);
   });
 
+  it('throws when a tenants-project server is visible', () => {
+    expect(() => assertEstateProject(['edge-t'])).toThrowError(/tenants project/);
+  });
+
   it('names only the sentinel it matched, never the rest of the inventory', () => {
     try {
       assertEstateProject(['mx1', 'some-secret-host']);
@@ -36,12 +45,41 @@ describe('assertEstateProject', () => {
   });
 });
 
-describe('checkServersResult', () => {
+describe('foreignSightings', () => {
+  it('refuses another project marker even when no server is visible', () => {
+    expect(foreignSightings('org', { servers: [], firewalls: ['project-marker-tenants'] })).toEqual(
+      [{ project: 'tenants', name: 'project-marker-tenants' }]
+    );
+  });
+
+  it('does not match a server name by substring', () => {
+    expect(foreignSightings('org', { servers: ['mx10'] })).toEqual([]);
+  });
+
+  it('ignores the estate project own marker', () => {
+    expect(foreignSightings('org', { servers: [], firewalls: ['project-marker-org'] })).toEqual([]);
+  });
+});
+
+describe('checkEstateResults', () => {
   // The shape-reading is the part only exercised against a live account
   // otherwise; a wrong field name here reads as a guard that passes
   // everything.
-  it('reads names from the data-source shape and applies the assertion', () => {
-    expect(checkServersResult({ servers: [{ name: 'edge1' }] })).toBe(true);
-    expect(() => checkServersResult({ servers: [{ name: 'mx1' }] })).toThrowError(/mail project/);
+  it('reads names from the data-source shapes and applies the assertion', () => {
+    expect(
+      checkEstateResults({ servers: [{ name: 'edge1' }] }, { firewalls: [{ name: 'x' }] })
+    ).toBe(true);
+    expect(() =>
+      checkEstateResults({ servers: [{ name: 'mx1' }] }, { firewalls: [] })
+    ).toThrowError(/mail project/);
+  });
+
+  it('refuses a token whose firewalls show the tenants marker', () => {
+    expect(() =>
+      checkEstateResults(
+        { servers: [{ name: 'app1' }] },
+        { firewalls: [{ name: 'project-marker-tenants' }] }
+      )
+    ).toThrowError(/tenants project/);
   });
 });

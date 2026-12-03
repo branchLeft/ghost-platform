@@ -396,6 +396,54 @@ describe('assertRuntimePosture() on the verdict host end', () => {
     }, /service "ghost-a": must not set `volumes_from`/);
   });
 
+  it('SABOTAGE — a Ghost that inherits the sidecar mounts through extends is refused', () => {
+    // RED on main: extends is not a forbidden key, and it inherits the
+    // sidecar's read-write verdict and journal mounts with no volumes entry.
+    refuses((document) => {
+      servicesOf(document)['ghost-a'].extends = { service: VERDICT_HOST_SERVICE };
+    }, /service "ghost-a": must not set `extends`/);
+    // GREEN
+    expect(() => assertRuntimePosture(real, '10.20.1.50')).not.toThrow();
+  });
+
+  it('SABOTAGE — a verdict volume reached through a top-level alias name is refused', () => {
+    // RED on main: the check reads the mount source as a key, so an alias key
+    // whose `name` is the verdict volume passes.
+    for (const colour of ['ghost-a', 'ghost-b']) {
+      refuses(
+        (document) => {
+          const volumes = document.volumes as Record<string, YamlValue>;
+          volumes.alias = { name: verdictVolumeName(SLUG), external: true };
+          servicesOf(document)[colour].volumes = [
+            ...(servicesOf(document)[colour].volumes as YamlValue[]),
+            'alias:/elsewhere',
+          ];
+        },
+        new RegExp(`service "${colour}": must mount the verdict volume read-only`)
+      );
+    }
+    // GREEN
+    expect(() => assertRuntimePosture(real, '10.20.1.50')).not.toThrow();
+  });
+
+  it('SABOTAGE — a Ghost that mounts the verdict path with a non-normalised target is refused', () => {
+    // RED on main: the target is compared as written, so a trailing slash or a
+    // `/./` segment mounts another volume over the socket directory unseen.
+    // A different, non-verdict-named volume at the socket directory.
+    for (const target of [
+      `${VERDICT_MOUNT_PATH}/`,
+      `${VERDICT_MOUNT_PATH}/.`,
+      `/var/lib/ghost//verdict`,
+    ]) {
+      refuses((document) => {
+        const volumes = servicesOf(document)['ghost-a'].volumes as YamlValue[];
+        servicesOf(document)['ghost-a'].volumes = [...volumes, `ghost-acme-scratch:${target}`];
+      }, /service "ghost-a": must mount the verdict volume read-only/);
+    }
+    // GREEN
+    expect(() => assertRuntimePosture(real, '10.20.1.50')).not.toThrow();
+  });
+
   it('SABOTAGE — a verdict volume with no sidecar is refused, mounted or only declared', () => {
     // RED: Ghost dials a socket that nothing makes.
     refuses((document) => {

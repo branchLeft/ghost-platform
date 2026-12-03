@@ -91,6 +91,13 @@ describe('createApp', () => {
     expect(res.status).toBe(400);
   });
 
+  it('200s GET /healthz with no domain lookup, whatever the store holds', async () => {
+    await start(new TokenBucket(50, 10));
+    const res = await ask('healthz');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true });
+  });
+
   it('400s an empty domain parameter', async () => {
     await start(new TokenBucket(50, 10));
     const res = await ask('?domain=');

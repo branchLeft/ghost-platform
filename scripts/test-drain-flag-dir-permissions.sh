@@ -13,7 +13,7 @@ set -e
 
 FAILURES=0
 
-RESULT="$(docker run --rm -v "$PWD/demo-host/provision":/repo:ro -w /tmp debian:bookworm-slim sh -c '
+RESULT="$(docker run --rm -v "$PWD/demo-host/provision":/repo:ro -w /tmp debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e sh -c '
     set -e
     apt-get update -qq >/dev/null
     apt-get install -y -qq python3 >/dev/null

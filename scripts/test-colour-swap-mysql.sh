@@ -9,6 +9,10 @@ set -e
 SIDECAR_IMAGE="${1:?usage: test-colour-swap-mysql.sh <sidecar-image-tag> <platform-image-tag>}"
 GHOST_IMAGE="${2:?usage: test-colour-swap-mysql.sh <sidecar-image-tag> <platform-image-tag>}"
 
+# Pinned by digest, read from the registry (docker buildx imagetools inspect mysql:8.0).
+# The same digest test-export-bundler.sh pins for db1.
+MYSQL_IMAGE="mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b"
+
 RUN_ID="$$"
 NETWORK="colour-swap-mysql-net-$RUN_ID"
 MYSQL_NAME="colour-swap-mysql-$RUN_ID"
@@ -56,7 +60,7 @@ docker run -d \
     --network "$NETWORK" \
     -e MYSQL_ROOT_PASSWORD="$MYSQL_PW" \
     -e MYSQL_DATABASE="ghost_colour_swap_test" \
-    mysql:8.0 >/dev/null
+    "$MYSQL_IMAGE" >/dev/null
 deadline=$(($(date +%s) + 60))
 mysql_ready=false
 while [ "$(date +%s)" -lt "$deadline" ]; do

@@ -3,6 +3,7 @@ import {
   type BumpDependencies,
   type BumpState,
   type PersistSnapshot,
+  type RecoveredBumpState,
 } from '../../../src/bumpStateMachine.js';
 import { createApplyLock } from '../../../src/applyLock.js';
 import type { CallDeadlines } from '../../../src/deadlines.js';
@@ -10,13 +11,8 @@ import type { GateReport } from '../../../src/gates.js';
 import type { PromotionRecord } from '../../../src/promotionChainLog.js';
 import type { RingBakeConfig, RingName } from '../../../src/rings.js';
 import type { PersistedTenantState, TenantStateStore } from '../../../src/tenantStateStore.js';
-import type {
-  Health,
-  Held,
-  Release,
-  RingControllerDependencies,
-  RingMember,
-} from '../../../src/ringController.js';
+import type { TickDependencies } from '../../../src/releaseTick.js';
+import type { Health, Held, Release, RingMember } from '../../../src/ringController.js';
 
 export const DIGEST = 'sha256:release-under-test';
 export const OLD_DIGEST = 'sha256:the-previous-release';
@@ -91,6 +87,10 @@ export interface FleetOptions {
    * Milliseconds (on a real, fakeable timer) one write takes before it lands
    * in `store`, or 'forever'. Absent or undefined means at once.
    */
+  /** Where the fake clock starts; a restarted process starts where the last one stopped. */
+  startMs?: number;
+  /** One event log shared by several fleets, so a test reads a release across process restarts. */
+  events?: string[];
   writeDelay?: (tenantId: string, snapshot: PersistSnapshot) => number | 'forever' | undefined;
 }
 
@@ -119,9 +119,10 @@ class CountingMachine extends BumpStateMachine {
     deps: BumpDependencies,
     lock: ReturnType<typeof createApplyLock>,
     bumpId: string,
-    private readonly counter: { inFlight: number; highWater: number }
+    private readonly counter: { inFlight: number; highWater: number },
+    recovered?: RecoveredBumpState
   ) {
-    super(deps, lock, { bumpId });
+    super(deps, lock, { bumpId, ...(recovered === undefined ? {} : { recovered }) });
   }
 
   override async run(): Promise<BumpState> {
@@ -147,7 +148,7 @@ export const stallFor = (ms: number | undefined): Promise<void> =>
  * fake hosts, all sharing ONE `ApplyLock`, exactly as a caller must wire them.
  */
 export function makeFleet(options: FleetOptions = {}) {
-  let nowMs = 1_000_000;
+  let nowMs = options.startMs ?? 1_000_000;
   const members: Record<RingName, RingMember[]> = { ...DEFAULT_MEMBERS, ...options.members };
   const ringOf = new Map<string, RingName>();
   for (const [ring, list] of Object.entries(members) as [RingName, RingMember[]][]) {
@@ -155,7 +156,7 @@ export function makeFleet(options: FleetOptions = {}) {
   }
 
   const sleeps: number[] = [];
-  const events: string[] = [];
+  const events: string[] = options.events ?? [];
   const holds: Held[] = [];
   const records: PromotionRecord[] = [];
   const pages: string[] = [];
@@ -224,7 +225,25 @@ export function makeFleet(options: FleetOptions = {}) {
     };
   }
 
-  const deps: RingControllerDependencies = {
+  const deps: TickDependencies = {
+    reopenBump: async (member) => {
+      const record = await options.store?.load(member.tenantId);
+      const machine = new CountingMachine(
+        depsFor(member.tenantId),
+        lock,
+        record?.bumpId ?? `bump-${member.tenantId}`,
+        counter,
+        record === undefined
+          ? undefined
+          : {
+              state: record.state,
+              pageSent: record.pageSent,
+              abortRequested: record.abortRequested === true,
+            }
+      );
+      machines.set(member.tenantId, machine);
+      return machine;
+    },
     listMembers: async (ring) => {
       if (options.listMembers) return options.listMembers(ring);
       return members[ring];

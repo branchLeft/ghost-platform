@@ -230,6 +230,25 @@ works; until a role does, the step is recorded failed as `program-missing`.
   for an `s3` media tenant, and the media step carries those names, never a value; `isPlaceholder`
   tells a stand-in from a real key by its `placeholder-not-a-credential-` mark.
 
+### A tenant's departure (`src/planDeparture.ts`, `src/executeDeparture.ts`)
+
+The reverse of onboarding, from one recorded approval that carries the `departure` scope and no
+other (an onboarding approval cannot start it, and a departure approval cannot start an
+onboarding). `planDeparture` is the dry run: it reads the approval and the tenant's own register
+entry and returns the keyed, ordered steps, touching no host. `executeDeparture` runs them through
+the same executor as onboarding (`src/executePlan.ts`), which refuses any approval whose scopes are
+not exactly the run's own (an approval carrying all four scopes runs neither flow), so the retry, state, resume and
+digest-mismatch rules are the same: a failed step stops the run and is named, and a second call skips
+what is recorded complete.
+
+The order is `DEPARTURE_STEP_IDS`: the final export first; then the hostnames, the app-host slot, the
+mail records, the two storage credentials, the media and its cache; then the database; then the
+backup identity, whose destruction cannot be undone, only after the media and the database are gone;
+and the portal organisation last, with the residual-window record. The portal states the window; this
+service only asks it to be recorded and never reports data as deleted. Only the plan and the
+executor are here: the host adapters for these steps are not yet written, so no host runs a departure
+step.
+
 ## Part 3: the provisioning API contract and its mock
 
 `openapi.yaml` is the contract the customer portal and the owner console are
@@ -296,15 +315,17 @@ uses), with these differences. The mock is for tests and is not in the image;
 the service is.
 
 - **Credentials are files, read on every call.** `PROVISIONING_OWNER_CREDENTIAL_FILE`
-  holds the owner console's credential; `PROVISIONING_TENANT_CREDENTIALS_FILE`
-  holds lines of `<tenant uuid>=<credential>`, the file format the portal reads
-  (`PORTAL_PROVISIONING_CREDENTIALS_FILE`), so one file can serve both. A credential under 16
-  characters, a credential shared by two tenants or equal to the owner's, an empty or
-  malformed file or a missing one means no credential is valid: every call answers 401
-  and the problem is logged as a code, never a value. A credential the owner places or
-  changes takes effect on the next call. The checks are `src/service/auth.ts`: a tenant
-  credential on an owner call, the owner's on a tenant call and one tenant's on another's
-  path are each 403, and nothing a tenant presents lets it past its own paths.
+  holds the owner console's credential. `PROVISIONING_TENANT_KEY_FILE` holds the estate
+  tenant key, at least 32 bytes of lower-case hex. A tenant's credential is never stored or
+  placed: it is `HMAC-SHA256(estate tenant key, tenant uuid)`, lower-case hex, worked out
+  per request for the tenant on the path (`src/service/auth.ts`, `tenantCredential`). The
+  portal presents the same value for its session's tenant (`PORTAL_PROVISIONING_TENANT_KEY_FILE`).
+  An owner credential under 16 characters, a key under 32 bytes or not lower-case hex, a
+  key equal to the owner's, or a missing or unreadable file means no credential is valid:
+  every call answers 401 and the problem is logged as a code, never a value. A key the
+  owner places or changes takes effect on the next call. A tenant credential on an owner
+  call, the owner's on a tenant call, and a tenant's credential on another registered
+  tenant's path are each 403; a value nobody issued is 401.
 - **Tenants come from a register of demos** (`PROVISIONING_DEMOS_FILE`): `{"demos":
 [{"tenantId", "demoId", "address", "state", "expiresAt"}]}`, written by the owner's tooling,
   never in the repository, refused if other users can write it, and looked at again
@@ -330,6 +351,16 @@ the service is.
   in is refused. Any refused move is 409 `illegal-transition` and changes nothing. A tenant
   may hold 50 tickets that are not closed (409 `ticket-limit`). Approving a request does not
   move its ticket: the owner does.
+- **A departure's approval and progress.** The owner console's one approval for a tenant's
+  departure is `approveDeparture`: it records one approval with the scope `departure` and no
+  other, writes it to `approvals.json` beside the onboarding ones (so `planDeparture` reads it),
+  and is idempotent, a second call keeping the first approval. `listDepartures` returns each
+  approved departure with the controller's progress events and `backup_key_destroyed_at`, null
+  until the controller reports `erase-backup-identity` complete. That one report, and nothing the
+  portal does, starts the residual window the console states; approving erases nothing and no
+  response says it has. The store takes the controller's reports through
+  `recordDepartureProgress`; the executor is not yet wired to send them (a state file written
+  before departures existed starts with none).
 - **Approve starts the move and does not finish it.** The tenant is `essentials` in state
   `provisioning` and the demo is `PROMOTING` until the executor, which is not wired to this
   service, says otherwise. `invoice_ref` stays null until something raises the invoice.
@@ -431,3 +462,16 @@ or to the step that stopped it. The approval id is the only per-run input.
 - **Not here**: the host programs themselves, the console and register
   adapters, and how the command is started and kept on a host. One run per
   state file at a time is still assumed.
+
+## The release bundle
+
+A tag `provisioning-controller-vX.Y.Z` runs `.github/workflows/provisioning-controller-bundle.yml`,
+which publishes `provisioning-controller-bundle-X.Y.Z.tgz`, its `.sha256` file and its attestation
+as a release of that name. The host role (`provisioning_controller_host` in shared-infra) pins the
+file's SHA-256 and unpacks it; the bundle holds `bin/provisioning-controller` (a shell launcher
+that runs `lib/src/bin.js` under the `node` on the host's `PATH` and passes its arguments on),
+the compiled controller under `lib/src`, and its production dependencies as real files under
+`lib/node_modules`. `release/pack_bundle.py` writes it with fixed bytes (sorted members, zero
+times and owners, no gzip name or time), the workflow packs twice and compares, and
+`release/test_pack_bundle.py` tests the layout and the refusals
+(`python3 -m unittest discover -s release -p 'test_*.py'`).

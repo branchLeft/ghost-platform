@@ -28,6 +28,8 @@ export interface Rig {
   readonly issuer: FakeIssuer;
   /** Every `approve` the mock was asked to make, whether or not it changed anything. */
   readonly approveCalls: string[];
+  /** Every departure approval the mock was asked to record, whether or not it changed anything. */
+  readonly departureCalls: string[];
   /** The lines the console wrote through `onError`. */
   readonly errors: string[];
   /** A browser signed in to the console as the owner. */
@@ -50,6 +52,8 @@ export interface RigOptions {
   readonly build?: typeof createOwnerConsole;
   /** The API origin the console is given, when it should point somewhere else. */
   readonly baseUrl?: string;
+  /** The tenants the console's register lists; none when left out. */
+  readonly registered?: readonly string[];
 }
 
 /** The request ids the mock hands out, in order, so a test can name them. */
@@ -64,6 +68,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
   let counter = 0;
   let minute = 0;
   const approveCalls: string[] = [];
+  const departureCalls: string[] = [];
   const mock = createMock({
     credentials: {
       owner: OWNER_CREDENTIAL,
@@ -83,6 +88,11 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
   mock.store.approve = (id) => {
     approveCalls.push(id);
     return realApprove(id);
+  };
+  const realApproveDeparture = mock.store.approveDeparture.bind(mock.store);
+  mock.store.approveDeparture = (tenantId) => {
+    departureCalls.push(tenantId);
+    return realApproveDeparture(tenantId);
   };
   await new Promise<void>((resolve) => mock.server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${String((mock.server.address() as AddressInfo).port)}`;
@@ -106,7 +116,10 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
       publicOrigin: origin,
       ownerOrgId: OWNER_ORG,
       db: {
-        listHealth: () => Promise.resolve([]),
+        listHealth: () =>
+          Promise.resolve(
+            (options.registered ?? []).map((tenantId) => ({ tenantId, health: null }))
+          ),
         listSupportRequests: () => Promise.resolve([]),
         countProfessionalEnquiries: () => Promise.resolve(0),
         listErasureRequests: () => Promise.resolve([]),
@@ -134,6 +147,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     console_,
     issuer,
     approveCalls,
+    departureCalls,
     errors,
     async ownerBrowser() {
       const browser = new Browser(console_.origin);

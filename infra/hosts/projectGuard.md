@@ -16,7 +16,13 @@ every create succeeds. The reverse mistake is loud and needs no guard —
 the mail stack's state names its host by id, so an estate token plans a
 replacement, which no operator confirms by accident.
 
-Duplicated from shared-infra's `hetzner/projectGuard.ts` because the
-package this stack consumes does not export it; consolidation is tracked
-separately. The sentinel list must match the mail project's inventory
-in both copies.
+## Refuses every other estate project, not only mail
+
+The estate stack refuses a token that can see a server or a `project-marker-<name>`
+firewall belonging to any of the other six Hetzner projects, using `projects.ts`. That
+table is a copy of shared-infra's `hetzner/projects.ts`; `projects.test.ts` pins it, so
+a change to either copy must change the pinned table in the same review. The copy is
+held equal across repos by review, not by a test that can read the other repo.
+
+The estate project's own marker is not required, since this stack's state names its
+hosts. The marker is read so that a tenants or demos marker in view refuses the preview.

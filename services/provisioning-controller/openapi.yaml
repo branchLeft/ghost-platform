@@ -32,8 +32,9 @@ info:
 
     **Two credentials, never interchangeable.** Tenant calls (read the demo,
     create a request, read the tenant) carry `tenantCredential`, which is
-    issued for exactly one tenant: it is refused (403) on any other tenant's
-    path. Owner calls (list requests, approve) carry `ownerCredential`. A
+    worked out for exactly one tenant as `HMAC-SHA256(estate tenant key, tenant
+    uuid)`, lower-case hex, and is never stored per tenant: it is refused (403)
+    on any other tenant's path. Owner calls (list requests, approve) carry `ownerCredential`. A
     tenant credential on an owner call is refused (403), and an owner
     credential on a tenant call is refused the same way. A request with no
     credential, or one nobody issued, is refused (401).
@@ -43,6 +44,15 @@ info:
     `setup`, `web-address` and `first-deploy` that the controller's
     onboarding plan requires). Approving the same request again changes
     nothing and returns the identical body, status included.
+
+    **A departure.** The owner's one approval for a tenant's departure
+    records one approval carrying the single scope `departure` and nothing
+    else: an onboarding approval never starts a departure and a departure
+    approval never starts an onboarding. The service records the approval
+    and the controller's progress events for it, and reports one thing the
+    controller alone may say: the moment the tenant's backup key was
+    destroyed (`backup_key_destroyed_at`), null until it has. Approving
+    deletes nothing at that moment, and nothing here says it has.
 
     All errors the service itself chooses carry only a `code`; nothing
     here is prose for a person to read.
@@ -273,6 +283,69 @@ paths:
         '409':
           description: >-
             `not-approvable`: the request is a `professional-enquiry`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+  /departures:
+    get:
+      operationId: listDepartures
+      summary: List the departures the owner has approved, oldest first
+      description: >-
+        Every tenant whose departure the owner has approved, with the
+        controller's progress for each, oldest approval first.
+      security:
+        - ownerCredential: []
+      responses:
+        '200':
+          description: The departures.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartureList'
+        '400':
+          $ref: '#/components/responses/Rejected'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /tenants/{tenant}/departure:
+    post:
+      operationId: approveDeparture
+      summary: Approve a tenant's departure
+      description: >-
+        The owner's one hand step for a departure. Records one approval with
+        the scope `departure` for the tenant, which is all the controller
+        needs to plan and run the departure. Idempotent: approving a tenant
+        whose departure is already approved changes nothing and returns the
+        identical body and status, with the original approval. Nothing is
+        erased by this call; it records the approval only.
+      security:
+        - ownerCredential: []
+      parameters:
+        - name: tenant
+          in: path
+          required: true
+          description: The platform tenant id of the departing tenant.
+          schema:
+            $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: >-
+            The departure, with its approval. The same approval on every call
+            for the same tenant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Departure'
+        '400':
+          $ref: '#/components/responses/Rejected'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No such tenant (`tenant-not-found`).
           content:
             application/json:
               schema:
@@ -548,10 +621,11 @@ components:
       enum: [pending, approved]
     ApprovalScope:
       type: string
-      enum: [setup, web-address, first-deploy]
+      enum: [setup, web-address, first-deploy, departure]
       description: >-
         What one approval covers, as `ApprovalScope` in the controller's
-        ports: setup, the web address and the first deploy.
+        ports: setup, the web address and the first deploy for an onboarding,
+        and `departure`, alone, for a tenant's departure.
     Approval:
       type: object
       description: One recorded owner approval (the controller's `RecordedApproval`).
@@ -566,10 +640,92 @@ components:
           format: date-time
         scopes:
           type: array
-          minItems: 3
+          minItems: 1
           maxItems: 3
+          description: >-
+            The three onboarding scopes, or the one `departure` scope.
           items:
             $ref: '#/components/schemas/ApprovalScope'
+      additionalProperties: false
+    DepartureStep:
+      type: string
+      description: >-
+        One step of a departure, as `DepartureStepId` in the controller's plan.
+      enum:
+        - take-final-export
+        - withdraw-hostnames
+        - remove-app-host-slot
+        - withdraw-mail-dns
+        - revoke-media-credential
+        - revoke-state-credential
+        - erase-media
+        - purge-media-cache
+        - drop-database
+        - erase-backup-identity
+        - close-portal-organisation
+    DepartureProgressType:
+      type: string
+      description: >-
+        What the controller reported, as `ProgressType` in its executor.
+      enum:
+        - run-started
+        - step-started
+        - step-complete
+        - step-skipped
+        - step-not-applicable
+        - step-retrying
+        - step-failed
+        - step-refused
+        - run-halted
+        - run-complete
+    DepartureProgress:
+      type: object
+      description: One progress event the controller reported for a departure.
+      required: [type, at]
+      properties:
+        type:
+          $ref: '#/components/schemas/DepartureProgressType'
+        at:
+          type: string
+          format: date-time
+        step:
+          $ref: '#/components/schemas/DepartureStep'
+        reason:
+          type: string
+          description: A reason code the controller gave; never prose, never an input.
+      additionalProperties: false
+    Departure:
+      type: object
+      description: >-
+        A tenant's approved departure: the approval, what the controller has
+        reported so far, and the one fact the residual window starts from.
+      required: [tenant_id, approval, progress, backup_key_destroyed_at]
+      properties:
+        tenant_id:
+          $ref: '#/components/schemas/Uuid'
+        approval:
+          $ref: '#/components/schemas/Approval'
+        progress:
+          type: array
+          description: The controller's events, in the order they were reported.
+          items:
+            $ref: '#/components/schemas/DepartureProgress'
+        backup_key_destroyed_at:
+          type: [string, 'null']
+          format: date-time
+          description: >-
+            When the controller reported the tenant's backup key destroyed,
+            or null until it has. Only then does a residual window begin; the
+            data is not gone at that moment.
+      additionalProperties: false
+    DepartureList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Departure'
       additionalProperties: false
     CreatePromotionRequest:
       type: object
