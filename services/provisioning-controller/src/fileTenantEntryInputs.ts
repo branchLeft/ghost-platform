@@ -35,11 +35,15 @@ import { TrustedFileError } from './trustedFile.js';
  * - `stackFile`: `{ SLOT: { "size", "mail", "environment", "owner"? } }`. `owner` is `{ "name",
  *   "siteTitle", "colour"? }`, read by the owner step alone; its site address is `environment.url`.
  *   No email address is held there (README, "The owner").
+ *
+ * `ownersFile`, when named, is not read here: `FileOwnerAddresses` reads it (`ownerAddresses.ts`).
  */
 
 export interface TenantEntryFiles {
   readonly secretsFile: string;
   readonly stackFile: string;
+  /** The owners file: one address per approved tenant, written from the approval record. */
+  readonly ownersFile?: string;
 }
 
 export const MAX_INPUT_BYTES = 1_048_576;
@@ -54,14 +58,19 @@ export function defaultOwners(): readonly number[] {
   return self === undefined || self === 0 ? [0] : [0, self];
 }
 
-interface Rules {
+export interface Rules {
   /** Mode bits that must all be clear. */
   readonly forbidden: number;
   readonly owners: readonly number[];
 }
 
+/** The rules for a file only its owner and the owner's group may read, and only the owner may write. */
+export function privateFileRules(owners: readonly number[]): Rules {
+  return { forbidden: GROUP_OR_OTHER_WRITE | OTHER_ACCESS, owners };
+}
+
 /** Reads one input file as JSON under the rules above; the content is never put in an error. */
-async function readInputJson(path: string, rules: Rules): Promise<unknown> {
+export async function readInputJson(path: string, rules: Rules): Promise<unknown> {
   let file: Awaited<ReturnType<typeof open>>;
   try {
     // O_NONBLOCK: a FIFO planted at the path would otherwise hold this open until a writer came, before the regular-file check could refuse it. It changes nothing for a regular file.
@@ -127,10 +136,7 @@ export class FileTenantEntryInputs implements TenantEntryInputs {
   ): Promise<{ readonly template: string; readonly values: Readonly<Record<string, string>> }> {
     const slot = slotOf(request);
     const path = this.files.secretsFile;
-    const doc = await readInputJson(path, {
-      forbidden: GROUP_OR_OTHER_WRITE | OTHER_ACCESS,
-      owners: this.owners,
-    });
+    const doc = await readInputJson(path, privateFileRules(this.owners));
     if (!isRecord(doc) || typeof doc['template'] !== 'string' || doc['template'] === '') {
       throw new TrustedFileError(path, 'it has no "template" text');
     }

@@ -32,6 +32,8 @@ export type { CommandSpec, Env } from './commandHost.js';
 export { composeHostPorts, SshEntryStartupError } from './composeHostPorts.js';
 export { FileTenantEntryInputs, MAX_INPUT_BYTES } from './fileTenantEntryInputs.js';
 export type { TenantEntryFiles } from './fileTenantEntryInputs.js';
+export { FileOwnerAddresses } from './ownerAddresses.js';
+export type { OwnerAddresses } from './ownerAddresses.js';
 export type { HostComposition } from './composeHostPorts.js';
 export { DB_ENTRY_VERBS, SshEntryTransport, hopConfigProblems } from './sshEntryTransport.js';
 export { DB_EXIT, DbEntryHost } from './dbEntryHost.js';

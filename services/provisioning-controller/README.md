@@ -203,9 +203,20 @@ the app host's secrets file by the controller alone.
   `secrets` step: `GHOST_DB_PASSWORD` from the hand-over; the object-store keys as generated
   placeholders marked `placeholder-not-a-credential-` (the slot boots and uploads are refused until
   the storage gateway issues real keys); `GHOST_OWNER_EMAIL`, which is not a secret, from the
-  secrets file's `literals`; every other key from the operating system's random source. Values go
+  secrets file's `literals` for the slot, or from the owners file when it pins none (below); every other key from the operating system's random source. Values go
   to the host on the verb's standard input and are kept nowhere. A typed value for any key the
   controller fills itself is refused, and so is a `values` section in the secrets file.
+- **The owner's address comes from the approval record.** A tenant the secrets file does not pin
+  needs no entry on the host. `FileOwnerAddresses` (`src/ownerAddresses.ts`) reads the optional
+  `sshEntry.inputs.ownersFile`, `{ "owners": [ { "tenantId", "address" } ] }`, written from the
+  recorded approval and not by a person, and `GeneratedTenantEntryInputs` takes the address of the
+  step's tenant from it (the plan's step key is `TENANT/STEP`, so no plan input or digest changes).
+  A literal in the secrets file wins. The file is read with the secrets file's rules (not a link,
+  owned by root or the controller's user, no group or other write, no other read), in full each
+  time and kept nowhere; an entry has exactly those two fields, a tenant appears once, and the
+  address is one plain address (no name, list, comment or line break). An approved tenant with no
+  entry stops its secrets step permanently, naming the slot and never an address. The file's
+  writer, from the portal's verified sign-up address to this file, is not here: see "Known limits".
 - **No value in a log.** Nothing here writes a log line. The adapter's errors are fixed text and a
   fixed reason code; `redactSecrets` stays as the backstop. `test/unit/dbHandOver.test.ts` runs the
   whole plan with a scan of the output, the state file, the console events and every file under the
@@ -215,7 +226,10 @@ the app host's secrets file by the controller alone.
   address) and `handOverDir`. The key, pinned known-hosts file, hops and limits are `sshEntry`'s.
 
 Known limits: the SSH transport and its file-based inputs are wired (see "Running it"), but
-something must still write those files on the controller host; `publish-hostnames` still takes
+something must still write those files on the controller host, and, for a paying tenant, the
+owners file (the portal's verified sign-up address, carried by the owner console's approval into
+the API's private state and relayed to the controller's inputs directory; none of those three hops
+is built); `publish-hostnames` still takes
 its port from the register, not from the claim (`claimOf` is the way a
 deployment's edge step reads the host's number); `confirm-register-assignment` and `escrow-stack-passphrase` go through the fallback, having
 no program of their own. The host needs the owner script and node installed before the `owner` verb
