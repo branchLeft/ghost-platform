@@ -217,7 +217,18 @@ describe('release source sabotage pairs', () => {
       })();
       return reading.status !== 'release';
     };
-    await expectPair([mutate('timeout: options.timeoutMs,', 'timeout: 0,')], scenario);
+    // The verifier's child is started by the no-shell helper in releaseGates.ts (the one file allowed to spawn).
+    await expectPair(
+      [
+        {
+          file: 'releaseGates.ts',
+          find: "timeout: options.timeoutMs,\n        killSignal: 'SIGKILL',\n        maxBuffer: NO_SHELL_MAX_OUTPUT_BYTES,",
+          replace:
+            "timeout: 0,\n        killSignal: 'SIGKILL',\n        maxBuffer: NO_SHELL_MAX_OUTPUT_BYTES,",
+        },
+      ],
+      scenario
+    );
     // Nothing was left to read afterwards.
     expect((await readFile(join(dir, 'out.json'), 'utf8')).length).toBeGreaterThan(0);
   });

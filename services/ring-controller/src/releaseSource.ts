@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process';
 import type { Release } from './ringController.js';
+import { runNoShellProcess } from './releaseGates.js';
 
 /**
  * The release adapter of the ring controller: reads the one release the
@@ -41,7 +41,6 @@ export const DEFAULT_VERIFY_TIMEOUT_MS = 2 * 60 * 1000;
 
 /** Larger than any real listing or predicate; a longer body is refused. */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
-const MAX_VERIFY_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 /**
  * The only variables the verifier child receives. No GH_HOST and no enterprise
@@ -186,34 +185,7 @@ export function createFetchText(fetchImpl: typeof fetch = fetch): FetchText {
  * failure can reach a hold detail.
  */
 export const runVerifierProcess: VerifyRun = (binary, args, options) =>
-  new Promise((resolve, reject) => {
-    execFile(
-      binary,
-      [...args],
-      {
-        env: options.env,
-        timeout: options.timeoutMs,
-        killSignal: 'SIGKILL',
-        maxBuffer: MAX_VERIFY_OUTPUT_BYTES,
-      },
-      (error, stdout) => {
-        if (error === null) {
-          resolve({ exitCode: 0, stdout });
-          return;
-        }
-        if (error.killed) {
-          reject(new Error(`the verifier did not finish within ${options.timeoutMs} ms`));
-          return;
-        }
-        // A non-zero exit is an answer; anything else (not found, a signal, output too large) is not.
-        if (typeof error.code === 'number') {
-          resolve({ exitCode: error.code, stdout: '' });
-          return;
-        }
-        reject(new Error('the verifier could not be run'));
-      }
-    );
-  });
+  runNoShellProcess(binary, args, options);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
