@@ -10,6 +10,7 @@ import {
   type GateSetRunnerConfig,
   gateSetEnvironment,
   REQUIRED_GATES,
+  type ResolvedBinary,
   runGateSetProcess,
 } from '../../src/releaseGates.js';
 import { removeAll } from './helpers/chainFixtures.js';
@@ -327,5 +328,13 @@ writeFileSync(join(arg('--out'), 'gate-report-' + digest.slice('sha256:'.length)
     expect(report.digest).toBe(DIGEST);
     expect(report.results).toHaveLength(REQUIRED_GATES.length);
     expect(report.results.every((result) => result.ok)).toBe(true);
+  });
+});
+
+describe('ResolvedBinary is nominal: a literal with a path is not one', () => {
+  it('refuses an object literal typed as ResolvedBinary (checked by tsc, not at run time)', () => {
+    // @ts-expect-error a ResolvedBinary carries a private brand; only the resolver can make one
+    const forged: ResolvedBinary = { path: '/bin/sh' };
+    expect(forged.path).toBe('/bin/sh');
   });
 });

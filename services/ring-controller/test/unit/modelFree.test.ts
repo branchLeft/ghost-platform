@@ -79,6 +79,19 @@ afterAll(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
+/**
+ * True when the text makes a ResolvedBinary without the resolver: a cast, a `new`, a literal assigned
+ * to a ResolvedBinary-typed name, or a literal passed straight to the no-shell runner.
+ */
+function forgesResolvedBinary(text: string): boolean {
+  return [
+    /\b(?:as|new|satisfies)\s+ResolvedBinary\b/,
+    /\bas\s+unknown\s+as\s+ResolvedBinary\b/,
+    /\bResolvedBinary\b[^;=]*=\s*\{/,
+    /\brunNoShellProcess\s*\(\s*\{/,
+  ].some((pattern) => pattern.test(text));
+}
+
 describe('assertModelFreeEnvironment', () => {
   it('passes an environment with no model key and no agent binary', () => {
     expect(() => assertModelFreeEnvironment({})).not.toThrow();
@@ -547,8 +560,7 @@ describe('sabotage: each route to the environment off process is caught', () => 
       .flatMap((name) => {
         const text = readFileSync(join(srcDir, name), 'utf-8');
         const found: string[] = [];
-        if (/\b(?:as|new)\s+ResolvedBinary\b|\bas\s+unknown\s+as\s+ResolvedBinary\b/.test(text))
-          found.push('constructs a ResolvedBinary');
+        if (forgesResolvedBinary(text)) found.push('constructs a ResolvedBinary');
         // A runner is any `run…Process` export other than the process entries (`run…FromProcess`).
         const runner = String.raw`\brun(?!\w*FromProcess\b)\w*Process\b`;
         if (
@@ -562,6 +574,24 @@ describe('sabotage: each route to the environment off process is caught', () => 
         return found.map((what) => `${name}: ${what}`);
       });
     expect(offenders).toEqual([]);
+  });
+
+  it.each([
+    ['a cast', "const b = { path: '/bin/sh' } as ResolvedBinary;"],
+    ['a new', 'const b = new ResolvedBinary(token, p);'],
+    ['a literal typed as ResolvedBinary', "const b: ResolvedBinary = { path: '/bin/sh' };"],
+    [
+      'a literal typed as an optional ResolvedBinary',
+      "let b: ResolvedBinary | undefined = { path: '/bin/sh' };",
+    ],
+    ['a literal passed to the runner', "runNoShellProcess({ path: '/bin/sh' }, [], opts);"],
+  ])('flags %s outside releaseGates.ts', (_form, source) => {
+    expect(forgesResolvedBinary(source)).toBe(true);
+  });
+
+  it('does not flag the resolver call or an ordinary object', () => {
+    expect(forgesResolvedBinary("const b = resolveAllowedBinary('gh', p);")).toBe(false);
+    expect(forgesResolvedBinary('const opts: Options = { timeoutMs: 5, env: {} };')).toBe(false);
   });
 
   it('allows a child process in exactly one named file, which exists', () => {
