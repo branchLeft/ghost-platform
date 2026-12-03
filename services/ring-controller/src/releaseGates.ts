@@ -218,6 +218,12 @@ export const runNoShellProcess = (
   options: { timeoutMs: number; env: Record<string, string> }
 ): Promise<{ exitCode: number; stdout: string }> =>
   new Promise((resolve, reject) => {
+    // The type is compile-time only: a cast, `any`, or an object built on the prototype would pass it.
+    // The brand is the runtime test, so a binary the resolver did not make is never spawned.
+    if (!ResolvedBinary.isResolved(binary)) {
+      reject(new Error('the verifier binary is not resolved'));
+      return;
+    }
     execFile(
       binary.path,
       [...args],
