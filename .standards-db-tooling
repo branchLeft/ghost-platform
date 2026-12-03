@@ -133,3 +133,6 @@ infra/provisioning/scripts/test_erase_tenant_media.py
 scripts/activitypub-contract/database.py
 analytics-store/schema/*.sql
 analytics-store/store_check.py
+
+# The live check of the same store: applies the schema to a throwaway ClickHouse over HTTP and reads rows back.
+analytics-store/test_store_live.py
