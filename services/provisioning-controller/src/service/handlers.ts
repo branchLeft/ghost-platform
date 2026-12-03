@@ -129,6 +129,12 @@ export function createHandlers(store: ProvisioningStore, credentials: Credential
           return Promise.resolve({ status: 404, body: { code: 'request-not-found' } });
         case 'not-approvable':
           return Promise.resolve({ status: 409, body: { code: 'not-approvable' } });
+        case 'signup-address-required':
+          // A problem body, the contract's 400 shape. Names the reason, never an address.
+          return Promise.resolve({
+            status: 400,
+            body: { status: 400, title: 'signup-address-required' },
+          });
       }
     },
   };
