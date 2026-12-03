@@ -103,6 +103,13 @@ describe('the job steps', () => {
     assert.match(code, /NEW_IMAGE: \$\{\{ inputs\.new-image \}\}/);
   });
 
+  it('reads its cases from the data file, and names no Ghost image of its own', () => {
+    assert.match(code, /jq -c '\{include: \.cases\}' rollback-proof\/matrix\.json/);
+    assert.match(code, /matrix: \$\{\{ fromJSON\(needs\.plan\.outputs\.matrix\) \}\}/);
+    assert.doesNotMatch(code, /ghost:\S*@sha256/);
+    assert.doesNotMatch(code, /\b[0-9a-f]{64}\b/);
+  });
+
   it('reads exactly one mysql pin from the db runbook, and it exists', () => {
     const pins = new Set(read('db', 'RUNBOOK-db.md').match(/mysql:8\.0@sha256:[0-9a-f]{64}/g));
     assert.equal(pins.size, 1);
@@ -125,10 +132,10 @@ describe('what the workflow may do', () => {
   });
 
   it('runs the live jobs only after the unit tests, and never on a call', () => {
-    assert.match(code, /live:[\s\S]*?needs: proof/);
+    assert.match(code, /live:[\s\S]*?needs: \[plan, proof\]/);
     assert.equal(
       (code.match(/if: \$\{\{ github\.event_name != 'workflow_call' \}\}/g) ?? []).length,
-      2
+      3
     );
   });
 });
