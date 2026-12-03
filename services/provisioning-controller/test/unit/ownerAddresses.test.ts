@@ -71,8 +71,31 @@ describe('FileOwnerAddresses', () => {
       'no-at-sign.example.invalid',
       '',
     ]) {
-      await refused(record([TENANT, bad]), /for slot acme-blog is not one plain address/);
+      await refused(record([TENANT, bad]), /is not one plain address/);
     }
+  });
+
+  it('checks every entry, so a duplicate or bad address on another tenant’s entry is refused too', async () => {
+    const refusedFor = async (value: unknown, pattern: RegExp): Promise<void> => {
+      const error = await (await ownersAt(value)).find(step()).then(
+        () => new Error('accepted'),
+        (e: unknown) => e as Error
+      );
+      expect(error.message).toMatch(pattern);
+      expect(error.message).not.toContain('@');
+    };
+    await refusedFor(
+      record([OTHER, RECORDED], [OTHER, RECORDED], [TENANT, RECORDED]),
+      /a tenant appears twice/
+    );
+    await refusedFor(
+      record([OTHER, 'two@example.invalid,three@example.invalid'], [TENANT, RECORDED]),
+      /is not one plain address/
+    );
+    await refusedFor(
+      record([OTHER, 'Name <owner@example.invalid>'], [TENANT, RECORDED]),
+      /is not one plain address/
+    );
   });
 
   it('refuses a step whose key does not name its tenant', async () => {
