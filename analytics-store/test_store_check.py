@@ -130,5 +130,28 @@ class StoreRulesTests(unittest.TestCase):
         self.assertTrue(any("analytics_query holds INSERT" in v for v in report.violations))
 
 
+    def test_definer_granted_select_on_hits_is_red(self) -> None:
+        sql = _sql() + "\nGRANT SELECT ON analytics._mv_hits TO analytics_definer;"
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("analytics_definer holds SELECT on analytics._mv_hits" in v for v in report.violations))
+
+    def test_definer_granted_insert_on_events_is_red(self) -> None:
+        sql = _sql() + "\nGRANT INSERT ON analytics.analytics_events TO analytics_definer;"
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("analytics_definer holds INSERT on analytics.analytics_events" in v for v in report.violations))
+
+    def test_definer_granted_beyond_the_store_is_red(self) -> None:
+        for target in ("*.*", "analytics.*", "system.users"):
+            with self.subTest(target=target):
+                sql = _sql() + f"\nGRANT SELECT ON {target} TO analytics_definer;"
+                report = check(sql, PLACEHOLDER_PERIOD)
+                self.assertTrue(any(target in v and "not a store table" in v for v in report.violations))
+
+    def test_grant_to_an_unknown_user_is_red(self) -> None:
+        sql = _sql() + "\nGRANT SELECT ON analytics._mv_hits TO analytics_definer2;"
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("analytics_definer2, which is not a store user" in v for v in report.violations))
+
+
 if __name__ == "__main__":
     unittest.main()
