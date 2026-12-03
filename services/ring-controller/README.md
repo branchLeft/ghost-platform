@@ -68,14 +68,25 @@ decide, and it has no model in its path (D37).
 5. **No ring 2 without MySQL.** The entry ring is not entered unless ring 0
    held a MySQL tenant that reached `done` and stayed healthy (U6).
 
-Who is in which ring is data the caller supplies, never code in this
-module: `parseRingAssignments` (`src/ringMembership.ts`) refuses anything but
-all four rings named once with each tenant in exactly one, and
-`createListMembers` turns it into `listMembers`. A tenant's engine is read
-through an injected `engineOf`, never from the assignment data, so nothing
-can satisfy rule 5 by being labelled MySQL. The tenant-zero MySQL canary
-joins ring 0 by being listed there; the assignment data is held with the
-controller's own host configuration, not in this public repository.
+Who is in which ring is computed each tick, never listed by hand, and never
+code in the controller itself. `createRegisterMembership`
+(`src/registerRingMembership.ts`) reads the tenant register's export once per
+tick and places each tenant by a rule over its `kind`: ring 0 is the committed
+list of two canaries (demo slot 0 and tenant zero, as opaque ids,
+`RING_ZERO_CANARY_IDS`), ring 1 is every other demo slot, ring 2 is every other
+paying tenant (entry and professional together, until the register has a tier
+field), and ring 3 is empty. Every tenant in the register must land in exactly
+one ring or the tick holds, so a tenant can be neither stranded on an old Ghost
+nor bumped twice. `parseRingAssignments` (`src/ringMembership.ts`) refuses
+anything but all four rings named once with each tenant in exactly one, and
+`createListMembers` turns the result into `listMembers`.
+
+A tenant's engine is read from the running site (the database client Ghost
+reports), then checked against the engine its kind implies, so nothing can
+satisfy rule 5 by being labelled MySQL: a site that is labelled for MySQL and
+is not running it holds the tick. The register export and the site reader are
+interfaces (`ReadRegister`, `RunningEngineReader`); until each is delivered the
+`unavailable*` stand-ins throw, and every tick holds.
 
 A red gate, a major release or a regression is a hold, not a page: tenants
 stay on the current version, and the hold is raised as an operational alert
