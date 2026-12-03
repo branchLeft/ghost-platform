@@ -1,0 +1,29 @@
+{
+  // Standalone strict config, not `@branchleft/tsconfig`: that package is on GitHub
+  // Packages and answers 401 to an anonymous install, and the signing and
+  // publishing jobs must be able to run this source with nothing installed.
+  // `erasableSyntaxOnly` keeps every source file runnable by Node's own type
+  // stripping (`node src/cli.ts`); `allowImportingTsExtensions` is what makes
+  // the `./x.ts` specifiers Node needs legal.
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "outDir": "dist"
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
+}

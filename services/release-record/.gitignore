@@ -1,0 +1,4 @@
+test/.sabotage-tmp/
+dist/
+coverage/
+node_modules/
