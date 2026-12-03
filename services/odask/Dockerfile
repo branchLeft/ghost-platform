@@ -22,7 +22,9 @@ RUN npm install --global pnpm@11.17.0
 # written to a userconfig that lives and dies inside one RUN, so it never
 # enters a layer. `pnpm install` fails closed if the secret is absent.
 WORKDIR /app/services/odask
-COPY services/odask/.npmrc services/odask/package.json services/odask/pnpm-lock.yaml ./
+# pnpm-workspace.yaml carries the overrides the lockfile was resolved with;
+# without it the frozen install refuses the lockfile.
+COPY services/odask/.npmrc services/odask/package.json services/odask/pnpm-lock.yaml services/odask/pnpm-workspace.yaml ./
 RUN --mount=type=secret,id=node_auth_token \
     sh -eu -c 'printf "//npm.pkg.github.com/:_authToken=%s\n" "$(cat /run/secrets/node_auth_token)" > /tmp/npmrc; \
       NPM_CONFIG_USERCONFIG=/tmp/npmrc pnpm install --frozen-lockfile; \
@@ -34,6 +36,15 @@ RUN pnpm run build
 # The runtime needs the compiled output and the production dependencies:
 # no sources, no toolchain.
 RUN pnpm prune --prod && rm -rf src
+
+# Runtime hardening: the container runs `node dist/server.js` and nothing
+# else. The package managers this build installed or the Node image carries
+# (npm, pnpm, yarn, corepack) ship their own bundled dependency trees, which
+# the image scan reads as runtime findings (tar, undici). Nothing in the
+# running container calls them, so they go after the last pnpm call.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/pnpm /usr/local/lib/node_modules/corepack /opt/yarn* \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/pnpm /usr/local/bin/pnpx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+    && if command -v pnpm >/dev/null 2>&1 || [ -e /usr/local/lib/node_modules/npm ]; then echo "ERROR: a package manager survived the runtime hardening step" >&2; exit 1; fi
 
 USER 1000
 
