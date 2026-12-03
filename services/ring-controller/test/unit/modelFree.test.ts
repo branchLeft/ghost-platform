@@ -541,6 +541,29 @@ describe('sabotage: each route to the environment off process is caught', () => 
     expect(named).toEqual(['releaseGates.ts', 'releaseSource.ts']);
   });
 
+  it('lets no module but the resolver construct a ResolvedBinary or export a runner', () => {
+    const offenders = listSourceFiles(srcDir)
+      .filter((name) => name !== 'releaseGates.ts')
+      .flatMap((name) => {
+        const text = readFileSync(join(srcDir, name), 'utf-8');
+        const found: string[] = [];
+        if (/\b(?:as|new)\s+ResolvedBinary\b|\bas\s+unknown\s+as\s+ResolvedBinary\b/.test(text))
+          found.push('constructs a ResolvedBinary');
+        // A runner is any `run…Process` export other than the process entries (`run…FromProcess`).
+        const runner = String.raw`\brun(?!\w*FromProcess\b)\w*Process\b`;
+        if (
+          new RegExp(
+            String.raw`\bexport\s+(?:const|let|function|async\s+function)\s+` + runner
+          ).test(text)
+        )
+          found.push('exports a runner');
+        if (new RegExp(String.raw`\bexport\s*\{[^}]*` + runner).test(text))
+          found.push('exports a runner');
+        return found.map((what) => `${name}: ${what}`);
+      });
+    expect(offenders).toEqual([]);
+  });
+
   it('allows a child process in exactly one named file, which exists', () => {
     expect([...CHILD_PROCESS_ALLOWED.keys()]).toEqual(['releaseGates.ts']);
     expect(listSourceFiles(srcDir)).toContain('releaseGates.ts');

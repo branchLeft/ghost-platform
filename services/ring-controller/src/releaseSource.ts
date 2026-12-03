@@ -188,7 +188,8 @@ export function createFetchText(fetchImpl: typeof fetch = fetch): FetchText {
  * output is returned only for a clean exit, so nothing the child printed on a
  * failure can reach a hold detail.
  */
-export const runVerifierProcess: VerifyRun = (binary, args, options) =>
+// Not exported: the only caller is createReadRelease's default, so no other module can name a runner.
+const runVerifierProcess: VerifyRun = (binary, args, options) =>
   runNoShellProcess(binary, args, options);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -395,16 +396,20 @@ function readVerified(stdout: string, digest: string): Predicate | ReleaseReadin
 export function createReadRelease(config: ReleaseSourceConfig = {}): () => Promise<ReleaseReading> {
   const fetchText = config.fetchText ?? createFetchText();
   const run = config.run ?? runVerifierProcess;
-  // gh is resolved once, at the first read, from the PATH the caller gives. A name is never run.
-  let resolved: { binary: ResolvedBinary | undefined } | undefined;
-  const verifierBinary = (): ResolvedBinary | undefined => {
-    resolved ??= { binary: resolveAllowedBinary('gh', config.environment?.PATH) };
-    return resolved.binary;
-  };
+  // gh is resolved here, once, at startup, from the PATH the caller gives. A name is never run.
+  // A PATH that throws on read is held for the reads, which then refuse rather than reject.
+  let verifierBinary: ResolvedBinary | undefined;
+  let resolveFailed = false;
+  try {
+    verifierBinary = resolveAllowedBinary('gh', config.environment?.PATH);
+  } catch {
+    resolveFailed = true;
+  }
   const fetchTimeoutMs = config.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
   const verifyTimeoutMs = config.verifyTimeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS;
 
   async function read(): Promise<ReleaseReading> {
+    if (resolveFailed) throw new Error('gh could not be resolved');
     // Pages are read until two candidates are found (the newest and the one it must not tie) or the
     // listing ends. A listing that runs past the page limit is refused, never read as "none".
     const candidates: Candidate[] = [];
@@ -454,7 +459,7 @@ export function createReadRelease(config: ReleaseSourceConfig = {}): () => Promi
     if (!isRecord(asset))
       return refused('asset-malformed', 'the candidate predicate is not an object');
 
-    const binary = verifierBinary();
+    const binary = verifierBinary;
     if (binary === undefined) {
       return refused('verify-failed', 'gh is not on the verifier PATH');
     }
