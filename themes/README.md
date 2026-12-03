@@ -2,6 +2,13 @@
 
 The tenant Ghost image ships a set of open-source Ghost themes and a set of open-licence fonts. Every file is served from the tenant's own origin. This directory holds the pins, the tools that fetch and check them, and the tests. The rule behind all of it: the platform serves everything from the tenant's own origin and its content policy has no font rule, so a theme or font that loads anything from another origin either breaks or leaks a reader's request. Fonts are therefore self-hosted.
 
+## Which themes a site gets
+
+- Every site gets Ghost's official themes from the image.
+- Essentials picks from those only. Ghost's per-site theme allowlist enforces this, rendered from the tenant's record.
+- Professional may upload its own theme.
+- A bespoke theme is never put in the image. It is delivered only to the one site that owns it, from private storage, through Ghost's Admin API.
+
 ## What is bundled
 
 `manifest.json` is the one record. For each theme it holds the upstream repository, the full commit SHA, the package version, the SPDX licence, the licence file name, its sha256, the copyright line, and a sha256 over the whole theme tree. For each font it holds the same, plus the Reserved Font Name the licence declares (or null) and whether the files are modified (`none`).

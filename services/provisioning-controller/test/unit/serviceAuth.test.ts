@@ -1,12 +1,15 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { tenantCredential } from '../../src/service/auth.js';
 import { raw } from '../support/mockHarness.js';
 import {
+  DEMO_A,
   OWNER_CREDENTIAL,
   TENANT_A,
   TENANT_A_CREDENTIAL,
   TENANT_B,
   TENANT_B_CREDENTIAL,
+  TENANT_KEY,
   makeRig,
   type Rig,
   type RunningService,
@@ -172,16 +175,63 @@ describe('the real service refuses what the contract says it refuses', () => {
   });
 });
 
-describe('credentials are files, read on every call', () => {
-  it('a credential placed or changed takes effect with no restart', async () => {
-    writeFileSync(rig.files.owner, 'A-NEW-OWNER-CREDENTIAL-0123456\n');
-    const old = await raw(running.baseUrl, 'GET', '/promotion-requests', {
-      headers: owner(OWNER_CREDENTIAL),
+describe('the tenant credential is worked out from the estate key, read on every call', () => {
+  it('a tenant the register adds gets its credential with no key line and no restart', async () => {
+    const TENANT_C = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const before = await raw(running.baseUrl, 'GET', `/tenants/${TENANT_C}/demo`, {
+      headers: tenant(tenantCredential(TENANT_KEY, TENANT_C)),
     });
-    const now = await raw(running.baseUrl, 'GET', '/promotion-requests', {
-      headers: owner('A-NEW-OWNER-CREDENTIAL-0123456'),
+    // The credential is the key's for this tenant, so it is accepted; the register has no demo for it yet.
+    expect(before.status).toBe(404);
+    writeFileSync(
+      rig.files.demos,
+      JSON.stringify({
+        demos: [
+          {
+            tenantId: TENANT_A,
+            demoId: DEMO_A,
+            address: 'a.example.test',
+            state: 'LIVE',
+            expiresAt: '2026-02-01T00:00:00.000Z',
+          },
+          {
+            tenantId: TENANT_C,
+            demoId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+            address: 'c.example.test',
+            state: 'LIVE',
+            expiresAt: '2026-02-01T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+    const after = await raw(running.baseUrl, 'GET', `/tenants/${TENANT_C}/demo`, {
+      headers: tenant(tenantCredential(TENANT_KEY, TENANT_C)),
+    });
+    expect(after.status).toBe(200);
+    // The credential is refused on another tenant's path, and on the owner calls.
+    const onA = await raw(running.baseUrl, 'GET', `/tenants/${TENANT_A}/demo`, {
+      headers: tenant(tenantCredential(TENANT_KEY, TENANT_C)),
+    });
+    expect(onA.status).toBe(403);
+  });
+
+  it('a key placed or changed takes effect with no restart', async () => {
+    const NEW_KEY = 'ab'.repeat(32);
+    writeFileSync(rig.files.tenantKey, `${NEW_KEY}\n`);
+    const old = await raw(running.baseUrl, 'GET', `/tenants/${TENANT_A}/demo`, {
+      headers: tenant(TENANT_A_CREDENTIAL),
+    });
+    const now = await raw(running.baseUrl, 'GET', `/tenants/${TENANT_A}/demo`, {
+      headers: tenant(tenantCredential(NEW_KEY, TENANT_A)),
     });
     expect([old.status, now.status]).toEqual([401, 200]);
+  });
+
+  it("a credential derived from a different key is nobody's", async () => {
+    const answer = await raw(running.baseUrl, 'GET', `/tenants/${TENANT_A}/demo`, {
+      headers: tenant(tenantCredential('ab'.repeat(32), TENANT_A)),
+    });
+    expect(answer.status).toBe(401);
   });
 
   it.each([
@@ -196,32 +246,26 @@ describe('credentials are files, read on every call', () => {
       'owner-credential-too-short',
     ],
     [
-      'a tenant file with no line',
-      (r: Rig) => writeFileSync(r.files.tenants, '\n'),
-      'tenant-credentials-empty',
+      'an empty key file',
+      (r: Rig) => writeFileSync(r.files.tenantKey, '\n'),
+      'tenant-key-malformed',
     ],
     [
-      'a tenant line that is not tenant=credential',
-      (r: Rig) => writeFileSync(r.files.tenants, 'oops\n'),
-      'tenant-credentials-malformed',
+      'a key under 32 bytes',
+      (r: Rig) => writeFileSync(r.files.tenantKey, 'c0ffee00c0ffee00\n'),
+      'tenant-key-malformed',
     ],
     [
-      'a tenant credential under 16 characters',
-      (r: Rig) => writeFileSync(r.files.tenants, `${TENANT_A}=short\n`),
-      'tenant-credentials-malformed',
+      'a key that is not lower-case hex',
+      (r: Rig) => writeFileSync(r.files.tenantKey, `${'Z'.repeat(64)}\n`),
+      'tenant-key-malformed',
     ],
     [
-      'a credential given to two tenants',
-      (r: Rig) =>
-        writeFileSync(
-          r.files.tenants,
-          `${TENANT_A}=${TENANT_A_CREDENTIAL}\n${TENANT_B}=${TENANT_A_CREDENTIAL}\n`
-        ),
-      'credentials-not-distinct',
-    ],
-    [
-      'a tenant credential equal to the owner credential',
-      (r: Rig) => writeFileSync(r.files.tenants, `${TENANT_A}=${OWNER_CREDENTIAL}\n`),
+      'a key equal to the owner credential',
+      (r: Rig) => {
+        writeFileSync(r.files.owner, `${'ab'.repeat(32)}\n`);
+        writeFileSync(r.files.tenantKey, `${'ab'.repeat(32)}\n`);
+      },
       'credentials-not-distinct',
     ],
   ])('%s leaves nobody able to call anything', async (_name, damage, code) => {
@@ -241,16 +285,16 @@ describe('credentials are files, read on every call', () => {
     }
     expect(rig.problems).toContain(code);
     expect(rig.problems.join(' ')).not.toContain(OWNER_CREDENTIAL);
-    expect(rig.problems.join(' ')).not.toContain(TENANT_A_CREDENTIAL);
+    expect(rig.problems.join(' ')).not.toContain(TENANT_KEY);
   });
 
   it('a missing file refuses everything and names the problem by code', async () => {
-    rmSync(rig.files.tenants);
+    rmSync(rig.files.tenantKey);
     const answer = await raw(running.baseUrl, 'GET', `/tenants/${TENANT_A}/demo`, {
       headers: tenant(TENANT_A_CREDENTIAL),
     });
     expect(answer.status).toBe(401);
-    expect(rig.problems).toContain('tenant-credentials-unreadable');
+    expect(rig.problems).toContain('tenant-key-unreadable');
     rmSync(rig.files.owner);
     const listed = await raw(running.baseUrl, 'GET', '/promotion-requests', {
       headers: owner(OWNER_CREDENTIAL),

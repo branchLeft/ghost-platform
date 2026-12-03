@@ -22,10 +22,34 @@ test('mailgun-shim base image is the node alpine base pinned by a sha256 digest'
   assert.match(froms[0], /^node:[0-9.]+-alpine@sha256:[0-9a-f]{64}$/);
 });
 
-// The image scan fails on any high finding with a fix in the base's index. The
-// alpine base ships libcrypto3 and libssl3 below their fixed release, so the
-// Dockerfile must upgrade them alongside zlib before the scan runs.
-test('mailgun-shim Dockerfile upgrades the OpenSSL packages the image scan flags', () => {
+// Alpine's newest OpenSSL (3.5.9-r1) has five high findings with no fix, so the
+// image scan blocks libcrypto3 and libssl3 for as long as they are installed.
+// Node's musl build carries its own OpenSSL, so the Dockerfile removes them with
+// the only packages that need them (apk-tools, libapk, ssl_client), in the layer
+// that upgrades zlib. It must not go back to upgrading them: that cannot fix them.
+test('mailgun-shim Dockerfile removes the OpenSSL packages the image scan flags', () => {
   const text = fs.readFileSync(DOCKERFILE, 'utf8');
-  assert.match(text, /^RUN apk upgrade --no-cache zlib libcrypto3 libssl3$/m);
+  assert.match(text, /^RUN apk upgrade --no-cache zlib busybox busybox-binsh \\$/m);
+  assert.match(text, /^ && apk del --no-cache apk-tools libapk ssl_client libssl3 libcrypto3$/m);
+  assert.doesNotMatch(text, /apk upgrade[^\n]*(libcrypto3|libssl3)/);
+});
+
+// The removal and `pnpm prune --prod` are only safe if the built image still
+// loads the service's modules and its native database driver, so the build
+// proves it.
+test('mailgun-shim Dockerfile loads the service modules before it ships', () => {
+  const text = fs.readFileSync(DOCKERFILE, 'utf8');
+  assert.match(text, /^RUN node --input-type=module -e ".*mailgunFields\.js.*better-sqlite3.*"$/m);
+  assert.ok(
+    text.indexOf('pnpm prune --prod') < text.indexOf('--input-type=module'),
+    'the smoke step must run after the dev dependencies are pruned'
+  );
+});
+
+// Standards CON-4 reads a numeric non-root user and CON-14 a HEALTHCHECK in the
+// final stage; the gate fails the Standards job on a Dockerfile that has neither.
+test('mailgun-shim Dockerfile runs as a numeric user and declares a health check', () => {
+  const text = fs.readFileSync(DOCKERFILE, 'utf8');
+  assert.match(text, /^USER 1000$/m);
+  assert.match(text, /^HEALTHCHECK .*\\\n\s+CMD \[.*\/healthz.*\]$/m);
 });

@@ -127,7 +127,7 @@ export type {
   RingControllerDependencies,
   RingMember,
 } from './ringController.js';
-export { runReleaseFromProcess } from './processEntry.js';
+export { runReleaseFromProcess, runReleaseTickFromProcess } from './processEntry.js';
 export {
   DEFAULT_CALL_DEADLINES,
   DEFAULT_RECOVERY_DEADLINES,
@@ -143,3 +143,28 @@ export {
   switchColour,
 } from './colourSwitch.js';
 export type { Colour, ColourHost, RunningAfter, SwitchPlan, SwitchResult } from './colourSwitch.js';
+export {
+  PROGRESS_FORMAT,
+  ReleaseProgressCorruptError,
+  createFileReleaseProgressStore,
+  createMemoryReleaseProgressStore,
+  parseProgress,
+  serialiseProgress,
+} from './releaseProgress.js';
+export type {
+  BumpProgress,
+  ProgressMember,
+  ProgressPhase,
+  PromotionProgress,
+  ReleaseProgress,
+  ReleaseProgressStore,
+} from './releaseProgress.js';
+export {
+  MAX_RING_MEMBERS,
+  ReleaseInFlightError,
+  TICK_TIMEOUT_MARGIN,
+  TICK_UNIT_TIMEOUT_SECONDS,
+  longestTickStepMs,
+  runReleaseTick,
+} from './releaseTick.js';
+export type { TickDependencies, TickOutcome } from './releaseTick.js';

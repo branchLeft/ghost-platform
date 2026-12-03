@@ -5,8 +5,10 @@
 # ciphertext is only as safe as that passphrase, so both are written into the
 # working copy only, never committed. An operator running a hand-gated stack
 # operation supplies both themselves (`pulumi config set --secret
-# hcloud:token` prompts for the token); a CI apply path, when one lands,
-# appends the salt from a repository secret at deploy. Either way it must be
+# hcloud:token` prompts for the token); the CI plan and apply jobs in
+# `.github/workflows/infra-hosts-ci.yml` append the salt from the
+# `PULUMI_SALT_PLATFORM_HOSTS` repository secret into the runner's copy only.
+# Either way it must be
 # the **estate** project's token, which `projectGuard.ts` checks rather than
 # assumes. The salt needs no vault; it is recoverable from the state bucket
 # with read access alone — `pulumi stack export` returns it uninterpreted as

@@ -61,8 +61,11 @@ describe('destinationGroupOf', () => {
 
 describe('parseIp2State', () => {
   it('reads a valid file', () => {
-    expect(parseIp2State({ stage: 3, held: false, destinationHolds: ['yahoo'] })).toEqual({
+    expect(
+      parseIp2State({ stage: 3, effectiveCap: 150, held: false, destinationHolds: ['yahoo'] })
+    ).toEqual({
       stage: 3,
+      effectiveCap: 150,
       held: false,
       destinationHolds: ['yahoo'],
     });
@@ -71,15 +74,22 @@ describe('parseIp2State', () => {
   it.each([
     ['not an object', 'x'],
     ['an array', []],
-    ['no stage', { held: false, destinationHolds: [] }],
-    ['stage 0', { stage: 0, held: false, destinationHolds: [] }],
-    ['stage 8', { stage: 8, held: false, destinationHolds: [] }],
-    ['a fractional stage', { stage: 1.5, held: false, destinationHolds: [] }],
-    ['a string stage', { stage: '1', held: false, destinationHolds: [] }],
-    ['held as a string', { stage: 1, held: 'no', destinationHolds: [] }],
-    ['no held', { stage: 1, destinationHolds: [] }],
+    ['no stage', { held: false, effectiveCap: 3200, destinationHolds: [] }],
+    ['stage 0', { stage: 0, held: false, effectiveCap: 3200, destinationHolds: [] }],
+    ['stage 8', { stage: 8, held: false, effectiveCap: 3200, destinationHolds: [] }],
+    ['a fractional stage', { stage: 1.5, held: false, effectiveCap: 3200, destinationHolds: [] }],
+    ['a string stage', { stage: '1', held: false, effectiveCap: 3200, destinationHolds: [] }],
+    ['held as a string', { stage: 1, held: 'no', effectiveCap: 3200, destinationHolds: [] }],
+    ['no held', { stage: 1, effectiveCap: 50, destinationHolds: [] }],
+    ['no effectiveCap', { stage: 1, held: false, destinationHolds: [] }],
+    ['a negative effectiveCap', { stage: 1, effectiveCap: -1, held: false, destinationHolds: [] }],
+    [
+      'a fractional effectiveCap',
+      { stage: 1, effectiveCap: 50.5, held: false, destinationHolds: [] },
+    ],
+    ['a string effectiveCap', { stage: 1, effectiveCap: '50', held: false, destinationHolds: [] }],
     ['no destinationHolds', { stage: 1, held: false }],
-    ['an unknown group', { stage: 1, held: false, destinationHolds: ['aol'] }],
+    ['an unknown group', { stage: 1, held: false, effectiveCap: 3200, destinationHolds: ['aol'] }],
   ])('refuses %s', (_name, raw) => {
     expect(() => parseIp2State(raw)).toThrow();
   });
@@ -132,7 +142,7 @@ describe('the lane', () => {
     statePath = join(dir, 'state.json');
     counterPath = join(dir, 'counter.json');
     clock = DAY1;
-    writeState({ stage: 1, held: false, destinationHolds: [] });
+    writeState({ stage: 1, held: false, effectiveCap: 3200, destinationHolds: [] });
   });
 
   afterEach(() => {
@@ -205,7 +215,7 @@ describe('the lane', () => {
       microsoft: number;
       yahoo: number;
     }): Ip2Lane {
-      writeState({ stage: caps.stage, held: false, destinationHolds: [] });
+      writeState({ stage: caps.stage, held: false, effectiveCap: 3200, destinationHolds: [] });
       writeFileSync(
         counterPath,
         JSON.stringify({
@@ -297,21 +307,41 @@ describe('the lane', () => {
     expect(ip2State(l).sentToday).toBe(2);
   });
 
+  describe('the proven-volume ceiling', () => {
+    it('caps the day total at effectiveCap when it is below the stage total', () => {
+      writeState({ stage: 2, held: false, effectiveCap: 60, destinationHolds: [] });
+      const l = lane();
+      let sent = 0;
+      for (let i = 0; i < 80; i++) {
+        if (send(l, `r${i}@example.com`)) {
+          sent += 1;
+        }
+      }
+      expect(sent).toBe(60);
+      expect(ip2State(l)).toMatchObject({ stage: 2, sentToday: 60, cap: 60, held: false });
+    });
+
+    it('never lifts the stage total when effectiveCap is above it', () => {
+      writeState({ stage: 1, held: false, effectiveCap: 3200, destinationHolds: [] });
+      expect(ip2State(lane())).toMatchObject({ cap: 50 });
+    });
+  });
+
   describe('the operator hold', () => {
     it('stops every message while held, and releases it when the file says so', () => {
       const l = lane();
-      writeState({ stage: 1, held: true, destinationHolds: [] });
+      writeState({ stage: 1, held: true, effectiveCap: 3200, destinationHolds: [] });
       expect(reasonOf(l, 'a@example.com')).toBe('held');
       expect(reasonOf(l, 'a@gmail.com')).toBe('held');
       expect(ip2State(l).held).toBe(true);
-      writeState({ stage: 1, held: false, destinationHolds: [] });
+      writeState({ stage: 1, held: false, effectiveCap: 3200, destinationHolds: [] });
       expect(send(l, 'a@example.com')).toBe(true);
       expect(ip2State(l).held).toBe(false);
     });
 
     it('stops one destination group and no other', () => {
       const l = lane();
-      writeState({ stage: 1, held: false, destinationHolds: ['microsoft'] });
+      writeState({ stage: 1, held: false, effectiveCap: 3200, destinationHolds: ['microsoft'] });
       expect(reasonOf(l, 'a@outlook.com')).toBe('destination_held');
       expect(reasonOf(l, 'a@hotmail.com')).toBe('destination_held');
       expect(send(l, 'a@gmail.com')).toBe(true);
@@ -325,7 +355,7 @@ describe('the lane', () => {
         send(l, `r${i}@example.com`);
       }
       expect(reasonOf(l, 'a@example.com')).toBe('total_cap');
-      writeState({ stage: 2, held: false, destinationHolds: [] });
+      writeState({ stage: 2, held: false, effectiveCap: 3200, destinationHolds: [] });
       expect(send(l, 'a@example.com')).toBe(true);
       expect(ip2State(l)).toEqual({ stage: 2, sentToday: 51, cap: 100, held: false });
     });
@@ -336,8 +366,15 @@ describe('the lane', () => {
       ['missing', undefined],
       ['not JSON', '{ nope'],
       ['empty', ''],
-      ['an unknown stage', JSON.stringify({ stage: 9, held: false, destinationHolds: [] })],
-      ['an unknown group', JSON.stringify({ stage: 1, held: false, destinationHolds: ['aol'] })],
+      [
+        'an unknown stage',
+        JSON.stringify({ stage: 9, held: false, effectiveCap: 3200, destinationHolds: [] }),
+      ],
+      [
+        'an unknown group',
+        JSON.stringify({ stage: 1, held: false, effectiveCap: 3200, destinationHolds: ['aol'] }),
+      ],
+      ['no effectiveCap', JSON.stringify({ stage: 1, held: false, destinationHolds: [] })],
     ])('%s', (_name, content) => {
       const l = lane();
       if (content === undefined) {
@@ -347,7 +384,7 @@ describe('the lane', () => {
       }
       expect(reasonOf(l, 'a@example.com')).toBe('state_unreadable');
       expect(ip2State(l)).toMatchObject({ stage: undefined, cap: undefined, held: true });
-      writeState({ stage: 1, held: false, destinationHolds: [] });
+      writeState({ stage: 1, held: false, effectiveCap: 3200, destinationHolds: [] });
       expect(send(l, 'a@example.com')).toBe(true);
     });
   });
@@ -402,7 +439,7 @@ describe('the lane', () => {
     });
 
     it('lets demo mail use at most 20 percent of a stage-2 day', () => {
-      writeState({ stage: 2, held: false, destinationHolds: [] });
+      writeState({ stage: 2, held: false, effectiveCap: 3200, destinationHolds: [] });
       const l = lane();
       for (let i = 0; i < 20; i += 1) {
         expect(send(l, `d${i}@example.com`, true)).toBe(true);
@@ -411,7 +448,7 @@ describe('the lane', () => {
     });
 
     it('lets demo mail use the whole day from stage 3', () => {
-      writeState({ stage: 3, held: false, destinationHolds: [] });
+      writeState({ stage: 3, held: false, effectiveCap: 3200, destinationHolds: [] });
       const l = lane();
       for (let i = 0; i < 200; i += 1) {
         expect(send(l, `d${i}@example.com`, true)).toBe(true);
@@ -420,7 +457,7 @@ describe('the lane', () => {
     });
 
     it('counts demo mail to Gmail against the Gmail cap too', () => {
-      writeState({ stage: 3, held: false, destinationHolds: [] });
+      writeState({ stage: 3, held: false, effectiveCap: 3200, destinationHolds: [] });
       const l = lane();
       for (let i = 0; i < 100; i += 1) {
         expect(send(l, `d${i}@gmail.com`, true)).toBe(true);
@@ -442,7 +479,7 @@ describe('the lane', () => {
       const l = lane();
       const message = { id: 'same', to: 'a@example.com', demo: false };
       l.reserve(message);
-      writeState({ stage: 1, held: true, destinationHolds: [] });
+      writeState({ stage: 1, held: true, effectiveCap: 3200, destinationHolds: [] });
       expect(l.reserve(message)).toEqual({ ok: false, reason: 'held' });
     });
 

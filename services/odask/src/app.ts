@@ -13,6 +13,12 @@ export function createApp(store: DescriptorStore, rateLimiter: TokenBucket): Exp
   const app = express();
   app.disable('x-powered-by');
 
+  // Liveness for the container's HEALTHCHECK. Answers from the process alone:
+  // no domain lookup, no store read, no rate-limiter ticket.
+  app.get('/healthz', (_req, res) => {
+    res.status(200).json({ ok: true });
+  });
+
   app.get('/', (req, res) => {
     const domain = req.query.domain;
 
