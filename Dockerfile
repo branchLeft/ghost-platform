@@ -182,11 +182,43 @@ RUN set -e \
 # - npm: the Node image's own package manager, with its own bundled
 #   dependency tree. Nothing in this image runs it: Ghost starts with
 #   `node current/index.js`, and the entrypoint never calls npm or npx.
+# - ghost-cli: the base image's install-and-manage tool at /usr/local/lib/
+#   ghost-cli, with its own pnpm tree (critical cross-spawn, tar, minimatch
+#   findings). The entrypoint ends in `exec "$@"` and the CMD is `node
+#   current/index.js`, so nothing here calls `ghost`.
 RUN apk add --no-cache 'zlib>=1.4' su-exec \
     && ln -sf /sbin/su-exec /usr/local/bin/gosu \
     && rm -rf /var/lib/ghost/.pnpm-store \
     && find /var/lib/ghost/versions -type d -path '*/node_modules/.pnpm/@typescript+typescript-*' -prune -exec rm -rf '{}' + \
-    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+    && rm -rf /usr/local/lib/ghost-cli /usr/local/bin/ghost
+
+# Ghost's own dependency tree in the pinned base carries two packages with a
+# fixed release that the base's Ghost does not pick up: ws 8.21.0 and 8.22.0
+# (high, fixed in 8.23.0, reached through viem/isows and a test-tooling tree)
+# and minimatch 11.0.5 (high, fixed in 11.0.7, reached through glob and
+# readdir-glob). Each directory is replaced in place with the fixed npm
+# release, so pnpm's links from its dependents still resolve. Every tarball is
+# checked against its pinned sha512 before it is unpacked, and the build fails
+# if the base moved and the directories are no longer there. The versions and
+# dependency ranges are unchanged within the same major (ws 8.x, minimatch 11.x).
+RUN set -eux; \
+    pnpm_dir=/var/lib/ghost/versions/6.78.0/node_modules/.pnpm; \
+    mkdir -p /tmp/dep-fix; cd /tmp/dep-fix; \
+    wget -q -O ws.tgz https://registry.npmjs.org/ws/-/ws-8.23.0.tgz; \
+    wget -q -O minimatch.tgz https://registry.npmjs.org/minimatch/-/minimatch-11.0.7.tgz; \
+    echo "c029265fc40c3ab2a380ef075b65b20db4d219eaa4a1cc600f34bd891efdac401ec6dcbaff6ab38a5c77020f13a9ff72928a778ab2ca95ed0cb559f9aa3567a1  ws.tgz" | sha512sum -c -; \
+    echo "4e793e33d98f8ea28366551defb78c4a33e386794121ad660013b07ad32bc88b215308b562638174615f4271e09f867c03ae9e2d3f0437326bc7062629faab66  minimatch.tgz" | sha512sum -c -; \
+    for dir in "$pnpm_dir/ws@8.21.0/node_modules/ws" "$pnpm_dir/ws@8.22.0/node_modules/ws"; do \
+      test -d "$dir"; rm -rf "$dir"; mkdir -p "$dir"; \
+      tar -xzf ws.tgz -C "$dir" --strip-components=1; \
+      grep -q '"version": *"8.23.0"' "$dir/package.json"; \
+    done; \
+    dir="$pnpm_dir/minimatch@11.0.5/node_modules/minimatch"; \
+    test -d "$dir"; rm -rf "$dir"; mkdir -p "$dir"; \
+    tar -xzf minimatch.tgz -C "$dir" --strip-components=1; \
+    grep -q '"version": *"11.0.7"' "$dir/package.json"; \
+    cd /; rm -rf /tmp/dep-fix
 
 COPY docker-entrypoint.branchleft.sh /usr/local/bin/docker-entrypoint.branchleft.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.branchleft.sh
