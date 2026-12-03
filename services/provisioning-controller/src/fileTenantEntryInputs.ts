@@ -35,14 +35,12 @@ import { TrustedFileError } from './trustedFile.js';
  * - `stackFile`: `{ SLOT: { "size", "mail", "environment", "owner"? } }`. `owner` is `{ "name",
  *   "siteTitle", "colour"? }`, read by the owner step alone; its site address is `environment.url`.
  *   No email address is held there (README, "The owner").
- *
- * `ownersFile`, when named, is not read here: `FileOwnerAddresses` reads it (`ownerAddresses.ts`).
  */
 
 export interface TenantEntryFiles {
   readonly secretsFile: string;
   readonly stackFile: string;
-  /** The owners file: one address per approved tenant, written from the approval record. */
+  /** The owners file, read by `FileOwnerAddresses` (`ownerAddresses.ts`), not here. */
   readonly ownersFile?: string;
 }
 
