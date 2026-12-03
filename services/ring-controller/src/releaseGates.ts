@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
+import { accessSync, constants, statSync } from 'node:fs';
 import { readFile, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { GateReport, GateResult } from './gates.js';
 
 /**
@@ -137,13 +138,49 @@ export const runGateSetProcess: GateSetRun = (script, args, options) =>
 /** The most output a no-shell child may print before it is killed; larger output is refused. */
 export const NO_SHELL_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
+declare const RESOLVED_BINARY: unique symbol;
+/**
+ * An absolute path to a binary on the allow-list, resolved once from PATH. Only
+ * `resolveAllowedBinary` makes one, so a value of this type cannot name anything
+ * outside the list, and the no-shell runner takes nothing else.
+ */
+export type ResolvedBinary = string & { readonly [RESOLVED_BINARY]: true };
+
+/** The only binaries a no-shell child may run, by name. Anything else is refused. */
+export const VERIFIER_BINARIES: readonly string[] = Object.freeze(['gh']);
+
+/**
+ * Resolves an allow-listed name to the absolute path of an executable of that
+ * name in the PATH given. Relative PATH entries are skipped, so a binary in the
+ * working directory can never be chosen. Undefined when the name is not on the
+ * list or nothing executable is found: the caller then runs nothing.
+ */
+export function resolveAllowedBinary(
+  name: string,
+  pathValue: string | undefined
+): ResolvedBinary | undefined {
+  if (!VERIFIER_BINARIES.includes(name) || pathValue === undefined) return undefined;
+  for (const dir of pathValue.split(':')) {
+    if (dir === '' || !isAbsolute(dir)) continue;
+    const candidate = join(dir, name);
+    try {
+      accessSync(candidate, constants.X_OK);
+      if (statSync(candidate).isFile()) return candidate as ResolvedBinary;
+    } catch {
+      // Not here; the next PATH entry may have it.
+    }
+  }
+  return undefined;
+}
+
 /**
  * A no-shell child process with its own minimal environment, killed at its timeout. The release
- * source's verifier runs through this, so the only file that starts a child stays this one. Standard
- * output is returned only for a clean exit; anything printed on a failure is discarded.
+ * source's verifier runs through this, so the only file that starts a child stays this one. It takes
+ * only a resolved allow-listed binary, never a name. Standard output is returned only for a clean
+ * exit; anything printed on a failure is discarded.
  */
 export const runNoShellProcess = (
-  binary: string,
+  binary: ResolvedBinary,
   args: readonly string[],
   options: { timeoutMs: number; env: Record<string, string> }
 ): Promise<{ exitCode: number; stdout: string }> =>

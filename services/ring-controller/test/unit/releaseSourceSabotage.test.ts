@@ -5,7 +5,7 @@
  * both would prove nothing about the line.
  */
 import { chmod, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { makeTempDir } from '../../src/atomicFile.js';
 import * as real from '../../src/releaseSource.js';
@@ -14,6 +14,7 @@ import {
   candidateEntry,
   consentPredicate,
   fastPredicate,
+  fakeGhDir,
   GATES,
   goodRig,
   verifiedRow,
@@ -190,7 +191,7 @@ describe('release source sabotage pairs', () => {
 
   it('the verifier child receives no variable outside the list', async () => {
     const scenario = async (mod: Module): Promise<boolean> => {
-      const r = goodRig({ environment: { PATH: '/usr/bin', ANTHROPIC_API_KEY: 'sk-model' } });
+      const r = goodRig({ environment: { PATH: fakeGhDir(), ANTHROPIC_API_KEY: 'sk-model' } });
       await mod.createReadRelease(r.config)();
       return r.verified[0]?.options.env.ANTHROPIC_API_KEY === undefined;
     };
@@ -212,7 +213,7 @@ describe('release source sabotage pairs', () => {
       const r = goodRig();
       const reading = await mod.createReadRelease({
         fetchText: r.config.fetchText!,
-        ghBinary: gh,
+        environment: { PATH: `${dirname(gh)}:/usr/bin:/bin` },
         verifyTimeoutMs: 300,
       })();
       return reading.status !== 'release';

@@ -1,5 +1,5 @@
 import type { Release } from './ringController.js';
-import { runNoShellProcess } from './releaseGates.js';
+import { resolveAllowedBinary, runNoShellProcess, type ResolvedBinary } from './releaseGates.js';
 
 /**
  * The release adapter of the ring controller: reads the one release the
@@ -41,6 +41,10 @@ export const DEFAULT_VERIFY_TIMEOUT_MS = 2 * 60 * 1000;
 
 /** Larger than any real listing or predicate; a longer body is refused. */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
+/** The listing's page size, and the most pages read before the listing is refused as truncated. */
+const LISTING_PAGE_SIZE = 100;
+const MAX_LISTING_PAGES = 10;
+const LISTING_BASE = `https://api.github.com/repos/${RELEASE_REPO}/releases?per_page=${LISTING_PAGE_SIZE}`;
 
 /**
  * The only variables the verifier child receives. No GH_HOST and no enterprise
@@ -73,6 +77,7 @@ const REQUIRED_GATES: readonly string[] = Object.freeze([
 export type ReleaseRefusal =
   | 'listing-unreadable'
   | 'listing-malformed'
+  | 'listing-truncated'
   | 'newest-ambiguous'
   | 'asset-missing'
   | 'asset-unreadable'
@@ -115,18 +120,17 @@ export interface VerifyRunOptions {
  * its limit, or one that cannot be started, rejects.
  */
 export type VerifyRun = (
-  binary: string,
+  binary: ResolvedBinary,
   args: readonly string[],
   options: VerifyRunOptions
 ) => Promise<{ exitCode: number; stdout: string }>;
 
 export interface ReleaseSourceConfig {
-  /** The `gh` binary: a name found on PATH or an absolute path. Defaults to `gh`. */
-  ghBinary?: string;
   /**
-   * The environment the verifier is given a minimal subset of. Passed in by the
-   * caller (the process entry is the only reader of the process environment);
-   * empty when left out, so the child then gets no variables at all.
+   * The environment the verifier is given a minimal subset of, and the PATH its
+   * `gh` is resolved from once, to an absolute path. Passed in by the caller (the
+   * process entry is the only reader of the process environment); empty when left
+   * out, so no `gh` resolves and no verifier runs.
    */
   environment?: Readonly<Record<string, string | undefined>>;
   fetchTimeoutMs?: number;
@@ -209,7 +213,13 @@ interface Candidate {
  * (other tags, drafts, pre-releases) are not candidates and are skipped; a
  * candidate that cannot be read makes the whole listing refused.
  */
-function readCandidates(text: string): Candidate[] | ReleaseReading {
+interface ListingPage {
+  candidates: Candidate[];
+  /** Every release on the page, candidate or not: a short page is the end of the listing. */
+  entries: number;
+}
+
+function readCandidates(text: string): ListingPage | ReleaseReading {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -245,7 +255,10 @@ function readCandidates(text: string): Candidate[] | ReleaseReading {
       assetNames,
     });
   }
-  return candidates.sort((a, b) => b.publishedAt - a.publishedAt);
+  return {
+    candidates: candidates.sort((a, b) => b.publishedAt - a.publishedAt),
+    entries: parsed.length,
+  };
 }
 
 interface Predicate {
@@ -382,25 +395,38 @@ function readVerified(stdout: string, digest: string): Predicate | ReleaseReadin
 export function createReadRelease(config: ReleaseSourceConfig = {}): () => Promise<ReleaseReading> {
   const fetchText = config.fetchText ?? createFetchText();
   const run = config.run ?? runVerifierProcess;
-  const binary = config.ghBinary ?? 'gh';
+  // gh is resolved once, at the first read, from the PATH the caller gives. A name is never run.
+  let resolved: { binary: ResolvedBinary | undefined } | undefined;
+  const verifierBinary = (): ResolvedBinary | undefined => {
+    resolved ??= { binary: resolveAllowedBinary('gh', config.environment?.PATH) };
+    return resolved.binary;
+  };
   const fetchTimeoutMs = config.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
   const verifyTimeoutMs = config.verifyTimeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS;
 
   async function read(): Promise<ReleaseReading> {
-    let listing: string;
-    try {
-      listing = await fetchText(
-        `https://api.github.com/repos/${RELEASE_REPO}/releases?per_page=100`,
-        {
+    // Pages are read until two candidates are found (the newest and the one it must not tie) or the
+    // listing ends. A listing that runs past the page limit is refused, never read as "none".
+    const candidates: Candidate[] = [];
+    let ended = false;
+    for (let page = 1; page <= MAX_LISTING_PAGES && !ended && candidates.length < 2; page += 1) {
+      let listing: string;
+      try {
+        listing = await fetchText(`${LISTING_BASE}&page=${page}`, {
           timeoutMs: fetchTimeoutMs,
           maxBytes: MAX_BODY_BYTES,
-        }
-      );
-    } catch {
-      return refused('listing-unreadable', 'the release listing could not be read');
+        });
+      } catch {
+        return refused('listing-unreadable', 'the release listing could not be read');
+      }
+      const listingPage = readCandidates(listing);
+      if (!('candidates' in listingPage)) return listingPage;
+      candidates.push(...listingPage.candidates);
+      ended = listingPage.entries < LISTING_PAGE_SIZE;
     }
-    const candidates = readCandidates(listing);
-    if (!Array.isArray(candidates)) return candidates;
+    if (!ended && candidates.length < 2) {
+      return refused('listing-truncated', 'the release listing is longer than it will read');
+    }
     const newest = candidates[0];
     if (newest === undefined) return { status: 'none' };
     if (candidates[1]?.publishedAt === newest.publishedAt) {
@@ -428,6 +454,10 @@ export function createReadRelease(config: ReleaseSourceConfig = {}): () => Promi
     if (!isRecord(asset))
       return refused('asset-malformed', 'the candidate predicate is not an object');
 
+    const binary = verifierBinary();
+    if (binary === undefined) {
+      return refused('verify-failed', 'gh is not on the verifier PATH');
+    }
     const env = verifierEnvironment(config.environment ?? {});
     let verified: { exitCode: number; stdout: string };
     try {

@@ -1,3 +1,6 @@
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   CANDIDATE_ASSET,
   PROMOTION_PREDICATE_TYPE,
@@ -25,7 +28,20 @@ export const hex = (char: string): string => char.repeat(64);
 export const digestOf = (char: string): string => `sha256:${hex(char)}`;
 export const tagOf = (char: string): string => `promotion-${hex(char)}`;
 
-export const LISTING_URL = `https://api.github.com/repos/${RELEASE_REPO}/releases?per_page=100`;
+export const LISTING_BASE = `https://api.github.com/repos/${RELEASE_REPO}/releases?per_page=100`;
+export const LISTING_URL = `${LISTING_BASE}&page=1`;
+
+let fakeBin: string | undefined;
+/** A directory holding one executable `gh`, the PATH the rig gives the verifier by default. The rig's runner never starts it. */
+export function fakeGhDir(): string {
+  if (fakeBin === undefined) {
+    fakeBin = mkdtempSync(join(tmpdir(), 'ring-release-gh-'));
+    const file = join(fakeBin, 'gh');
+    writeFileSync(file, '#!/bin/sh\nexit 0\n');
+    chmodSync(file, 0o755);
+  }
+  return fakeBin;
+}
 export const assetUrl = (char: string): string =>
   `https://github.com/${RELEASE_REPO}/releases/download/${tagOf(char)}/${CANDIDATE_ASSET}`;
 
@@ -94,8 +110,10 @@ export interface Rig {
 }
 
 export interface RigInput {
-  /** The listing body, or a function that throws to fail the read. */
+  /** The listing body (page 1), or a function that throws to fail the read. */
   listing: string | (() => string);
+  /** The body of each listing page, by page number from 1; a page with no body is an empty list. */
+  pageOf?: (page: number) => string;
   /** Asset bodies by candidate char; a missing char fails the read. */
   assets?: Record<string, string>;
   exitCode?: number;
@@ -112,7 +130,10 @@ export function rig(input: RigInput): Rig {
   const fetchText: FetchText = async (url, options) => {
     fetched.push(url);
     fetchOptions.push(options);
-    if (url === LISTING_URL) {
+    if (url.startsWith(LISTING_BASE)) {
+      const page = Number(new URL(url).searchParams.get('page'));
+      if (input.pageOf !== undefined) return input.pageOf(page);
+      if (page !== 1) return '[]';
       return typeof input.listing === 'function' ? input.listing() : input.listing;
     }
     for (const [char, body] of Object.entries(input.assets ?? {})) {
@@ -130,7 +151,7 @@ export function rig(input: RigInput): Rig {
     config: {
       fetchText,
       run,
-      ...(input.environment === undefined ? {} : { environment: input.environment }),
+      environment: input.environment ?? { PATH: fakeGhDir() },
     },
     fetched,
     verified,

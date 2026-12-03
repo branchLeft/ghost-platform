@@ -185,7 +185,6 @@ export {
   RELEASE_REPO,
   createFetchText,
   createReadRelease,
-  runVerifierProcess,
   verifierEnvironment,
   verifyArguments,
 } from './releaseSource.js';
