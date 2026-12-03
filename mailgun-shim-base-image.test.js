@@ -29,7 +29,7 @@ test('mailgun-shim base image is the node alpine base pinned by a sha256 digest'
 // that upgrades zlib. It must not go back to upgrading them: that cannot fix them.
 test('mailgun-shim Dockerfile removes the OpenSSL packages the image scan flags', () => {
   const text = fs.readFileSync(DOCKERFILE, 'utf8');
-  assert.match(text, /^RUN apk upgrade --no-cache zlib \\$/m);
+  assert.match(text, /^RUN apk upgrade --no-cache zlib busybox busybox-binsh \\$/m);
   assert.match(text, /^ && apk del --no-cache apk-tools libapk ssl_client libssl3 libcrypto3$/m);
   assert.doesNotMatch(text, /apk upgrade[^\n]*(libcrypto3|libssl3)/);
 });

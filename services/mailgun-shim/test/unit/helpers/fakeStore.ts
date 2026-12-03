@@ -330,6 +330,17 @@ export function createFakeStore(): FakeShimStore {
       return count;
     },
 
+    pruneEvents(olderThan) {
+      let deleted = 0;
+      for (let i = events.length - 1; i >= 0; i--) {
+        if (events[i]!.timestamp < olderThan) {
+          events.splice(i, 1);
+          deleted++;
+        }
+      }
+      return deleted;
+    },
+
     cleanupCompletedBatches(olderThan) {
       let deleted = 0;
       for (const [batchId, batch] of batches) {

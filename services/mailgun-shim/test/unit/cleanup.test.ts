@@ -3,9 +3,13 @@ import { startCleanupScheduler } from '../../src/cleanup.js';
 import { createTestLogger, type TestLogger } from '../helpers/testLogger.js';
 import type { ShimStore } from '../../src/store.js';
 
-function fakeStoreWithCleanup(cleanupCompletedBatches: (olderThan: number) => number): ShimStore {
+function fakeStoreWithCleanup(
+  cleanupCompletedBatches: (olderThan: number) => number,
+  pruneEvents: (olderThan: number) => number = () => 0
+): ShimStore {
   return {
     cleanupCompletedBatches,
+    pruneEvents,
   } as unknown as ShimStore;
 }
 
@@ -113,6 +117,44 @@ describe('startCleanupScheduler', () => {
     vi.advanceTimersByTime(1);
     expect(cleanupCompletedBatches).toHaveBeenCalledTimes(1);
 
+    scheduler.stop();
+  });
+
+  it('prunes events older than the event retention, on the same tick as batch cleanup', () => {
+    const pruneEvents = vi.fn().mockReturnValue(0);
+    const store = fakeStoreWithCleanup(() => 0, pruneEvents);
+    const scheduler = startCleanupScheduler(store, createTestLogger().logger, {
+      now: () => 1_000_000,
+      eventRetentionSeconds: 500,
+    });
+    expect(pruneEvents).toHaveBeenCalledWith(999_500);
+    scheduler.stop();
+  });
+
+  it('defaults event retention to 30 days', () => {
+    const pruneEvents = vi.fn().mockReturnValue(0);
+    const store = fakeStoreWithCleanup(() => 0, pruneEvents);
+    const scheduler = startCleanupScheduler(store, createTestLogger().logger, {
+      now: () => 10_000_000,
+    });
+    expect(pruneEvents).toHaveBeenCalledWith(10_000_000 - 30 * 24 * 3600);
+    scheduler.stop();
+  });
+
+  it('logs events_pruned only when event rows were actually deleted', () => {
+    const pruneEvents = vi.fn().mockReturnValueOnce(0).mockReturnValueOnce(7);
+    const store = fakeStoreWithCleanup(() => 0, pruneEvents);
+    const testLogger: TestLogger = createTestLogger();
+    const scheduler = startCleanupScheduler(store, testLogger.logger, {
+      now: () => 0,
+      intervalMs: 1000,
+    });
+    expect(testLogger.lines.some((l) => l.event === 'events_pruned')).toBe(false);
+
+    vi.advanceTimersByTime(1000);
+    expect(testLogger.lines.find((l) => l.event === 'events_pruned')?.fields).toEqual({
+      deletedEvents: 7,
+    });
     scheduler.stop();
   });
 });

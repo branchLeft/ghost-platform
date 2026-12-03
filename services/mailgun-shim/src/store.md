@@ -389,6 +389,19 @@ and domain.
 batch with any recipient outstanding is never deleted however old it is, and
 the events table is never touched.
 
+### Pruning events
+
+`pruneEvents(olderThan)` deletes event rows whose timestamp is strictly before
+`olderThan` and returns how many it deleted. The scheduler in `cleanup.ts`
+calls it on the same tick as `cleanupCompletedBatches`, with a 30-day window
+(`SHIM_EVENT_RETENTION_DAYS` overrides it). The window matches the upstream
+mail provider's events retention, so nothing Ghost polls for changes is lost.
+
+Suppressions are not pruned, on purpose. A suppressed address that aged out
+would be mailed again and could damage sender reputation, which the estate
+cannot replace. Suppressions are instead removed when the tenant is offboarded
+or the member is erased, as the record of processing describes.
+
 ## Database-specific code
 
 Three things in this module are specific to SQLite, each because Drizzle has no

@@ -75,9 +75,9 @@ const timerOnly: Mutation = {
 
 const firstMemberOnly: Mutation = {
   file: 'ringController.ts',
-  find: 'const problem = await probeMember(member.tenantId, machine, release, deps, ringStartedAt);',
+  find: 'const found = await probeMember(member.tenantId, release, deps, ringStartedAt);',
   replace:
-    'const problem = member.tenantId === bumped[0]?.member.tenantId ? await probeMember(member.tenantId, machine, release, deps, ringStartedAt) : undefined;',
+    'const found = member.tenantId === bumped[0]?.member.tenantId ? await probeMember(member.tenantId, release, deps, ringStartedAt) : undefined;',
 };
 
 const noMysqlPredicate: Mutation = {
