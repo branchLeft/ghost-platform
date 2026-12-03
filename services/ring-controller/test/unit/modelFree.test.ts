@@ -87,6 +87,7 @@ function forgesResolvedBinary(text: string): boolean {
   return [
     /\b(?:as|new|satisfies)\s+ResolvedBinary\b/,
     /\bas\s+unknown\s+as\s+ResolvedBinary\b/,
+    /<\s*ResolvedBinary\s*>\s*[{(]/,
     /\bResolvedBinary\b[^;=]*=\s*\{/,
     /\brunNoShellProcess\s*\(\s*\{/,
   ].some((pattern) => pattern.test(text));
@@ -579,6 +580,7 @@ describe('sabotage: each route to the environment off process is caught', () => 
   it.each([
     ['a cast', "const b = { path: '/bin/sh' } as ResolvedBinary;"],
     ['a new', 'const b = new ResolvedBinary(token, p);'],
+    ['an angle-bracket cast', "const b = <ResolvedBinary>{ path: '/bin/sh' };"],
     ['a literal typed as ResolvedBinary', "const b: ResolvedBinary = { path: '/bin/sh' };"],
     [
       'a literal typed as an optional ResolvedBinary',
