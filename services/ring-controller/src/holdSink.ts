@@ -1,4 +1,5 @@
 import { isAbsolute, join } from 'node:path';
+import { removeStaleTemps } from './atomicFile.js';
 import { writeHoldGauge } from './holdGauge.js';
 import {
   createFileHoldRecordStore,
@@ -43,69 +44,88 @@ export interface HoldSink {
 export function createHoldSink(options: HoldSinkOptions): HoldSink {
   const { store, gaugeDir, filer, clock } = options;
 
+  // Each call reads and rewrites whole records, so calls on one sink run one at a time. A filing in
+  // flight cannot then drop a resolve that lands during it, or the reverse. Calls from another
+  // process are not covered: the tick wiring must keep them sequential.
+  let queue: Promise<unknown> = Promise.resolve();
+  const serial = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = queue.then(work);
+    queue = run.catch(() => undefined);
+    return run;
+  };
+
+  // The gauge counts what the store can read and how many files it cannot: one corrupt record is
+  // an alert of its own and never stops the open-hold series from updating.
   async function publish(): Promise<void> {
-    await writeHoldGauge(gaugeDir, await store.list(), clock.now());
+    const { records, unreadable } = await store.scan();
+    await removeStaleTemps(gaugeDir);
+    await writeHoldGauge(gaugeDir, records, clock.now(), unreadable);
+  }
+
+  async function hold(held: Held): Promise<void> {
+    const key = holdKey(held);
+    const existing = await store.read(key);
+    if (existing === undefined) {
+      const record: HoldRecord = {
+        schema: 1,
+        key,
+        digest: held.digest,
+        releaseVersion: held.version,
+        reason: held.reason,
+        ring: held.at,
+        ...(held.tenantId === undefined ? {} : { tenantId: held.tenantId }),
+        raisedAt: clock.now(),
+        attempts: 0,
+      };
+      await store.write(record);
+    } else if (existing.resolvedAt !== undefined) {
+      const { resolvedAt: _resolvedAt, ...reopened } = existing;
+      await store.write(reopened);
+    }
+    await publish();
+  }
+
+  async function fileUnfiled(): Promise<FileUnfiledResult> {
+    let filed = 0;
+    let failed = 0;
+    // A corrupt record cannot be filed; it is counted by the gauge, and the rest are still filed.
+    for (const record of (await store.scan()).records) {
+      if (record.filed !== undefined) continue;
+      try {
+        const item = await filer.file(record);
+        const { lastFailure: _lastFailure, ...rest } = record;
+        await store.write({
+          ...rest,
+          attempts: record.attempts + 1,
+          filed: { number: item.number, url: item.url, at: clock.now() },
+        });
+        filed += 1;
+      } catch (error) {
+        failed += 1;
+        const code = error instanceof HoldFilingError ? error.code : 'unexpected';
+        await store.write({ ...record, attempts: record.attempts + 1, lastFailure: code });
+      }
+    }
+    await publish();
+    return { filed, failed };
+  }
+
+  async function resolve(digest: string): Promise<number> {
+    let count = 0;
+    for (const record of (await store.scan()).records) {
+      if (record.digest === digest && record.resolvedAt === undefined) {
+        await store.write({ ...record, resolvedAt: clock.now() });
+        count += 1;
+      }
+    }
+    await publish();
+    return count;
   }
 
   return {
-    async hold(held) {
-      const key = holdKey(held);
-      const existing = await store.read(key);
-      if (existing === undefined) {
-        const record: HoldRecord = {
-          schema: 1,
-          key,
-          digest: held.digest,
-          releaseVersion: held.version,
-          reason: held.reason,
-          ring: held.at,
-          ...(held.tenantId === undefined ? {} : { tenantId: held.tenantId }),
-          raisedAt: clock.now(),
-          attempts: 0,
-        };
-        await store.write(record);
-      } else if (existing.resolvedAt !== undefined) {
-        const { resolvedAt: _resolvedAt, ...reopened } = existing;
-        await store.write(reopened);
-      }
-      await publish();
-    },
-
-    async fileUnfiled() {
-      let filed = 0;
-      let failed = 0;
-      for (const record of await store.list()) {
-        if (record.filed !== undefined) continue;
-        try {
-          const item = await filer.file(record);
-          const { lastFailure: _lastFailure, ...rest } = record;
-          await store.write({
-            ...rest,
-            attempts: record.attempts + 1,
-            filed: { number: item.number, url: item.url, at: clock.now() },
-          });
-          filed += 1;
-        } catch (error) {
-          failed += 1;
-          const code = error instanceof HoldFilingError ? error.code : 'unexpected';
-          await store.write({ ...record, attempts: record.attempts + 1, lastFailure: code });
-        }
-      }
-      await publish();
-      return { filed, failed };
-    },
-
-    async resolve(digest) {
-      let count = 0;
-      for (const record of await store.list()) {
-        if (record.digest === digest && record.resolvedAt === undefined) {
-          await store.write({ ...record, resolvedAt: clock.now() });
-          count += 1;
-        }
-      }
-      await publish();
-      return count;
-    },
+    hold: (held) => serial(() => hold(held)),
+    fileUnfiled: () => serial(fileUnfiled),
+    resolve: (digest) => serial(() => resolve(digest)),
   };
 }
 

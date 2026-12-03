@@ -98,8 +98,8 @@ describe('hold() reports raised only after the durable write', () => {
     await pair(
       sabotagedSink({
         file: 'holdSink.ts',
-        find: '        await store.write(record);\n      } else if',
-        replace: '        await store.write(record).catch(() => undefined);\n      } else if',
+        find: '      await store.write(record);\n    } else if',
+        replace: '      await store.write(record).catch(() => undefined);\n    } else if',
       }),
       realSink,
       failingWrite
@@ -110,8 +110,8 @@ describe('hold() reports raised only after the durable write', () => {
     await pair(
       sabotagedSink({
         file: 'holdSink.ts',
-        find: '        await store.write(record);\n      } else if',
-        replace: '        void store.write(record);\n      } else if',
+        find: '      await store.write(record);\n    } else if',
+        replace: '      void store.write(record);\n    } else if',
       }),
       realSink,
       slowWrite

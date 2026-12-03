@@ -108,6 +108,25 @@ describe('the filer files an incident issue', () => {
     expect(tracker.issues).toHaveLength(101);
   });
 
+  it('refuses with search-truncated, and files nothing, when the search runs past its pages', async () => {
+    const { tracker, filer } = await setup();
+    for (let i = 0; i < 1000; i += 1) {
+      tracker.issues.push({
+        number: i + 1,
+        html_url: 'u',
+        title: 't',
+        body: 'other',
+        labels: ['incident'],
+        state: 'open',
+      });
+    }
+    const error = await failure(filer.file(recordFor()));
+    expect(error.code).toBe('search-truncated');
+    expect(
+      tracker.requests.filter((r) => r.startsWith('POST') && r.endsWith('/issues'))
+    ).toHaveLength(0);
+  });
+
   it('finds an item that has been closed, so a closed incident is never filed twice', async () => {
     const { tracker, filer } = await setup();
     const first = await filer.file(recordFor());

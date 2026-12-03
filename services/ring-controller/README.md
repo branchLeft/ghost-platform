@@ -353,7 +353,10 @@ register and nothing here reaches the pager.
   write it). `ring_controller_hold_open` counts open holds by reason and ring
   (the warning alert), and `ring_controller_hold_unfiled_age_seconds` is the
   age of the oldest hold with no filed item (the second alert, at an hour).
-  The rules and the route are in `shared-infra`.
+  `ring_controller_hold_records_unreadable` counts record files on this host
+  that cannot be read; the gauge skips each one and still counts the rest, so
+  one corrupt file never stops the open-hold series from updating (its own
+  alert, at any count above zero). The rules and the route are in `shared-infra`.
 - **Filing is `fileUnfiled()`**, called at the start and the end of every
   tick. It retries every record with no filed item, files one incident issue
   in the tracker through a GitHub App, and sets `filed` only from the

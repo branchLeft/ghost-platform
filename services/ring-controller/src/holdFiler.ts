@@ -19,7 +19,13 @@ export const ITEM_LABELS: readonly string[] = [INCIDENT_LABEL, 'repo:ghost-platf
 export type FetchLike = typeof fetch;
 
 export type HoldFilingFailure =
-  'key-absent' | 'key-refused' | 'token-refused' | 'tracker-refused' | 'unreachable' | 'timeout';
+  | 'key-absent'
+  | 'key-refused'
+  | 'token-refused'
+  | 'tracker-refused'
+  | 'search-truncated'
+  | 'unreachable'
+  | 'timeout';
 
 /** Names a failure by a code. The message carries no response body, header, token or path. */
 export class HoldFilingError extends Error {
@@ -249,7 +255,8 @@ export function createGitHubAppHoldFiler(
       if (hit) return hit;
       if (issues.length < PER_PAGE) return undefined;
     }
-    return undefined;
+    // The search ran out of pages without an end: it cannot say the item is absent, so nothing is filed.
+    throw new HoldFilingError('search-truncated');
   }
 
   /**

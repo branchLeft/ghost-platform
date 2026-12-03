@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeTempDir } from '../../src/atomicFile.js';
@@ -101,13 +101,81 @@ describe('hold() raises a hold only once it is durable and alerted', () => {
     await expect(sink.hold(held())).rejects.toThrow();
   });
 
-  it('rejects on a record it cannot read, and never treats it as absent', async () => {
+  it('rejects on a record it cannot read for the same hold, and never treats it as absent', async () => {
     const { recordDir, sink } = await setup();
     await sink.hold(held());
     const [name] = await readdir(recordDir);
     await writeFile(join(recordDir, name as string), '{"not":"a record"}');
     await expect(sink.hold(held())).rejects.toBeInstanceOf(HoldRecordError);
-    await expect(sink.hold(held({ reason: 'gate-red' }))).rejects.toBeInstanceOf(HoldRecordError);
+  });
+
+  it('a corrupt record does not stop a new hold from raising its alert: the gauge skips it and counts it', async () => {
+    const { recordDir, sink, gauge } = await setup();
+    await sink.hold(held());
+    const [name] = await readdir(recordDir);
+    await writeFile(join(recordDir, name as string), '{"not":"a record"}');
+    await sink.hold(held({ reason: 'gate-red' }));
+    const text = await gauge();
+    expect(text).toContain('ring_controller_hold_open{reason="gate-red",ring="preflight"} 1');
+    expect(text).toContain('ring_controller_hold_records_unreadable 1');
+  });
+
+  it('reports zero unreadable records when every record reads', async () => {
+    const { sink, gauge } = await setup();
+    await sink.hold(held());
+    expect(await gauge()).toContain('ring_controller_hold_records_unreadable 0');
+  });
+
+  it('a holds directory that cannot be read is counted as unreadable, and filing and resolving still complete', async () => {
+    const { root, gaugeDir, filer, clock } = await setup();
+    await writeFile(join(root, 'not-a-dir'), '');
+    const sink = createHoldSink({
+      store: createFileHoldRecordStore(join(root, 'not-a-dir', 'holds')),
+      gaugeDir,
+      filer,
+      clock,
+    });
+    await expect(sink.fileUnfiled()).resolves.toEqual({ filed: 0, failed: 0 });
+    await expect(sink.resolve(DIGEST_B)).resolves.toBe(0);
+    expect(await readFile(join(gaugeDir, GAUGE_FILE_NAME), 'utf8')).toContain(
+      'ring_controller_hold_records_unreadable 1'
+    );
+  });
+
+  it('removes a temp file a crash left behind, and keeps one that is fresh', async () => {
+    const { sink, gaugeDir, recordDir } = await setup();
+    await sink.hold(held());
+    const old = join(gaugeDir, '.abc123xyz.tmp');
+    const fresh = join(gaugeDir, '.fresh456.tmp');
+    const oldRecord = join(recordDir, '.def789.tmp');
+    await writeFile(old, 'partial');
+    await writeFile(fresh, 'partial');
+    await writeFile(oldRecord, 'partial');
+    const twoHoursAgo = (Date.now() - 2 * 60 * 60 * 1000) / 1000;
+    await utimes(old, twoHoursAgo, twoHoursAgo);
+    await utimes(oldRecord, twoHoursAgo, twoHoursAgo);
+    await sink.hold(held({ reason: 'gate-red' }));
+    expect(await readdir(gaugeDir)).not.toContain('.abc123xyz.tmp');
+    expect(await readdir(gaugeDir)).toContain('.fresh456.tmp');
+    expect(await readdir(recordDir)).not.toContain('.def789.tmp');
+  });
+});
+
+describe("concurrent calls on one sink keep each other's writes", () => {
+  it('a resolve that lands while a filing is in flight is not lost, and the filed item is kept', async () => {
+    const { sink, store, gaugeDir, clock } = await setup();
+    await sink.hold(held());
+    const slow = {
+      async file() {
+        await new Promise((r) => setTimeout(r, 30));
+        return { number: 7, url: 'https://tracker.invalid/7', created: true };
+      },
+    };
+    const busy = createHoldSink({ store, gaugeDir, filer: slow, clock });
+    await Promise.all([busy.fileUnfiled(), busy.resolve(held().digest)]);
+    const [record] = await store.list();
+    expect(record?.filed).toMatchObject({ number: 7 });
+    expect(record?.resolvedAt).toBeDefined();
   });
 });
 

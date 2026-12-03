@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { writeFileAtomic } from './atomicFile.js';
+import { removeStaleTemps, writeFileAtomic } from './atomicFile.js';
 import type { Held, HoldReason } from './ringController.js';
 
 /**
@@ -39,10 +39,22 @@ export interface HoldRecord {
   readonly lastFailure?: string;
 }
 
+/** Every readable record, and how many record files could not be read. */
+export interface HoldScan {
+  readonly records: readonly HoldRecord[];
+  readonly unreadable: number;
+}
+
 export interface HoldRecordStore {
   read(key: string): Promise<HoldRecord | undefined>;
   /** Every record. A record that cannot be read or does not parse throws: it is never skipped. */
   list(): Promise<readonly HoldRecord[]>;
+  /**
+   * Every readable record, and a count of the ones that are not. A corrupt file is counted, never
+   * thrown: the gauge and the sink use this, so one bad file cannot silence the alert for the rest.
+   * A directory that cannot be read counts as one unreadable record.
+   */
+  scan(): Promise<HoldScan>;
   /** Resolves only once the record is on disk and its directory entry is synced. */
   write(record: HoldRecord): Promise<void>;
 }
@@ -129,6 +141,27 @@ export function createFileHoldRecordStore(dir: string): HoldRecordStore {
         if (record) records.push(record);
       }
       return records;
+    },
+    async scan() {
+      await removeStaleTemps(dir);
+      let names: string[];
+      try {
+        names = await readdir(dir);
+      } catch (error) {
+        if ((error as { code?: unknown }).code === 'ENOENT') return { records: [], unreadable: 0 };
+        return { records: [], unreadable: 1 };
+      }
+      const records: HoldRecord[] = [];
+      let unreadable = 0;
+      for (const name of names.filter((n) => KEY_FILE.test(n)).sort()) {
+        try {
+          const record = await readRecord(dir, name);
+          if (record) records.push(record);
+        } catch {
+          unreadable += 1;
+        }
+      }
+      return { records, unreadable };
     },
     async write(record) {
       await mkdir(dir, { recursive: true, mode: 0o700 });
