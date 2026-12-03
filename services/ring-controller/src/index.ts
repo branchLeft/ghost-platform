@@ -76,6 +76,32 @@ export type { ModelFreeEnvironment } from './modelFreeEnvironment.js';
 export { createListMembers, parseRingAssignments, RingAssignmentError } from './ringMembership.js';
 export type { EngineOf, RingAssignments } from './ringMembership.js';
 export {
+  EngineMismatchError,
+  RING_ZERO_CANARY_IDS,
+  RingCompletenessError,
+  SourceUnavailableError,
+  assertComplete,
+  checkCanaries,
+  createRegisterMembership,
+  engineForKind,
+  engineFromClient,
+  parseRegister,
+  placeRings,
+  ringByKind,
+  ringSizes,
+  unavailableEngineReader,
+  unavailableRegister,
+} from './registerRingMembership.js';
+export type {
+  ReadRegister,
+  RegisterMembership,
+  RegisterMembershipOptions,
+  RegisterTenant,
+  RingRule,
+  RunningEngineReader,
+  TenantKind,
+} from './registerRingMembership.js';
+export {
   RESTORE_DRILL_MAX_AGE_MS,
   UNATTENDED_MINOR_FLAG,
   UNATTENDED_MINOR_ON,
