@@ -101,6 +101,23 @@ export function createHandlers(store: ProvisioningStore, credentials: Credential
       });
     },
 
+    listDepartures(_request, context) {
+      const why = authorizeOwner(credentials, context.rawRequest);
+      if (why !== undefined) return Promise.resolve(refused(why));
+      return Promise.resolve({ status: 200, body: { items: store.listDepartures() } });
+    },
+
+    approveDeparture(request, context) {
+      const why = authorizeOwner(credentials, context.rawRequest);
+      if (why !== undefined) return Promise.resolve(refused(why));
+      const outcome = store.approveDeparture(request.path.tenant);
+      return Promise.resolve(
+        outcome.kind === 'approved'
+          ? { status: 200, body: outcome.departure }
+          : { status: 404, body: { code: 'tenant-not-found' } }
+      );
+    },
+
     approvePromotionRequest(request, context) {
       const why = authorizeOwner(credentials, context.rawRequest);
       if (why !== undefined) return Promise.resolve(refused(why));

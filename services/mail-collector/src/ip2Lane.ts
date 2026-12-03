@@ -97,6 +97,12 @@ export function parseIp2Paths(
 /** The operator-written file: which stage the lane is at, whether it is held, and which destination groups are held. */
 export interface Ip2OperatorState {
   readonly stage: number;
+  /**
+   * The day's total the controller allows at this stage, held down to proven
+   * volume (`min(stage cap, 1.5 x the highest clean real day in the last 14,
+   * floor 50)`). The lane never sends above it, whatever the stage table says.
+   */
+  readonly effectiveCap: number;
   readonly held: boolean;
   readonly destinationHolds: readonly DestinationGroup[];
 }
@@ -106,13 +112,16 @@ export function parseIp2State(raw: unknown): Ip2OperatorState {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new Error('state file must be a JSON object');
   }
-  const { stage, held, destinationHolds } = raw as Record<string, unknown>;
+  const { stage, effectiveCap, held, destinationHolds } = raw as Record<string, unknown>;
   if (
     typeof stage !== 'number' ||
     !Number.isInteger(stage) ||
     !IP2_STAGES.some((s) => s.stage === stage)
   ) {
     throw new Error(`stage must be an integer from 1 to ${IP2_STAGES.length}`);
+  }
+  if (typeof effectiveCap !== 'number' || !Number.isInteger(effectiveCap) || effectiveCap < 0) {
+    throw new Error('effectiveCap must be a whole number, 0 or more');
   }
   if (typeof held !== 'boolean') {
     throw new Error('held must be true or false');
@@ -128,7 +137,7 @@ export function parseIp2State(raw: unknown): Ip2OperatorState {
     }
     holds.push(group);
   }
-  return { stage, held, destinationHolds: holds };
+  return { stage, effectiveCap, held, destinationHolds: holds };
 }
 
 /** The group a recipient address belongs to, or undefined. Case-insensitive, exact domain. */
@@ -406,12 +415,13 @@ export function createIp2Lane(opts: Ip2LaneOptions): Ip2Lane {
         return refuse('destination_held');
       }
       const caps = IP2_STAGES.find((s) => s.stage === state.stage)!;
+      const totalCap = Math.min(caps.total, state.effectiveCap);
       const day = c.day;
       if (c.ids.has(message.id)) {
         // A retry of a message that already holds a place: no second place.
         return { ok: true, slot: slotFor(day, message, group) };
       }
-      if (c.total >= caps.total) {
+      if (c.total >= totalCap) {
         return refuse('total_cap');
       }
       if (group !== undefined && c.destinations[group] >= caps[group]) {
@@ -458,7 +468,7 @@ export function createIp2Lane(opts: Ip2LaneOptions): Ip2Lane {
       return {
         stage: state.stage,
         sentToday: c?.total ?? 0,
-        cap: IP2_STAGES.find((s) => s.stage === state.stage)!.total,
+        cap: Math.min(IP2_STAGES.find((s) => s.stage === state.stage)!.total, state.effectiveCap),
         held: state.held || c === undefined,
       };
     },

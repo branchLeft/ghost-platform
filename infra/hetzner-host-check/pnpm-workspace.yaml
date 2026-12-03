@@ -3,3 +3,6 @@
 allowBuilds:
   protobufjs: false
 minimumReleaseAgeExclude: ['@branchleft/*']
+# js-yaml is transitive (via @pulumi/pulumi). Pin it to the patched 4.3.2 line.
+overrides:
+  js-yaml: '^4.3.2'

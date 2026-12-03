@@ -9,8 +9,8 @@
 set -eu
 
 GATE_IMAGE="${1:?usage: test-demo-edge.sh <gate-image-tag>}"
-CADDY_IMAGE="caddy:2.11.4-alpine"
-NODE_IMAGE="node:22-alpine"
+CADDY_IMAGE="caddy:2.11.4-alpine@sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b"
+NODE_IMAGE="node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a"
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 RUN_ID="$$"

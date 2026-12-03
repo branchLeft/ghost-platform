@@ -131,4 +131,20 @@ describe('the demo host program', () => {
     expect(calls).toContain('hcloud:index/getServers:getServers');
     expect(calls).toContain('hcloud:index/getFirewalls:getFirewalls');
   });
+
+  it('exports only scalar outputs, never a whole resource object', async () => {
+    // A resource exported whole shows in the preview as an updated output on
+    // every run (provider-computed fields added as unknown), so the no-op
+    // plan check cannot skip the apply.
+    const exported = (await import('./index.js')) as Record<string, unknown>;
+    expect(Object.keys(exported).sort()).toEqual([
+      'demo1Location',
+      'demo1PublicIpv4',
+      'demo1PublicIpv6',
+      'demosProjectVerified',
+    ]);
+    for (const value of Object.values(exported)) {
+      expect(value).not.toBeInstanceOf(pulumi.Resource);
+    }
+  });
 });

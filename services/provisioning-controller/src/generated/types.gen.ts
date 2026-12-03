@@ -12,18 +12,17 @@ export type ClientOptions = {
 export type Approval = {
     approval_id: Uuid;
     approved_at: string;
-    scopes: [
-        ApprovalScope,
-        ApprovalScope,
-        ApprovalScope
-    ];
+    /**
+     * The three onboarding scopes, or the one `departure` scope.
+     */
+    scopes: Array<ApprovalScope>;
     tenant_id: Uuid;
 };
 
 /**
- * What one approval covers, as `ApprovalScope` in the controller's ports: setup, the web address and the first deploy.
+ * What one approval covers, as `ApprovalScope` in the controller's ports: setup, the web address and the first deploy for an onboarding, and `departure`, alone, for a tenant's departure.
  */
-export type ApprovalScope = 'setup' | 'web-address' | 'first-deploy';
+export type ApprovalScope = 'setup' | 'web-address' | 'first-deploy' | 'departure';
 
 export type CreatePromotionRequest = {
     tier: PromotionTier;
@@ -55,6 +54,49 @@ export type Demo = {
  * The demo lifecycle state (portal/data demoStates.ts), by name.
  */
 export type DemoState = 'VERIFIED' | 'WAITING' | 'CLAIMED' | 'PROVISIONING' | 'LIVE' | 'EXTENDED' | 'EXPIRING' | 'REBUILDING' | 'PROMOTING' | 'PROMOTED' | 'FAILED' | 'KILLED' | 'FROZEN' | 'PURGED';
+
+/**
+ * A tenant's approved departure: the approval, what the controller has reported so far, and the one fact the residual window starts from.
+ */
+export type Departure = {
+    approval: Approval;
+    /**
+     * When the controller reported the tenant's backup key destroyed, or null until it has. Only then does a residual window begin; the data is not gone at that moment.
+     */
+    backup_key_destroyed_at: string | null;
+    /**
+     * The controller's events, in the order they were reported.
+     */
+    progress: Array<DepartureProgress>;
+    tenant_id: Uuid;
+};
+
+export type DepartureList = {
+    items: Array<Departure>;
+};
+
+/**
+ * One progress event the controller reported for a departure.
+ */
+export type DepartureProgress = {
+    at: string;
+    /**
+     * A reason code the controller gave; never prose, never an input.
+     */
+    reason?: string;
+    step?: DepartureStep;
+    type: DepartureProgressType;
+};
+
+/**
+ * What the controller reported, as `ProgressType` in its executor.
+ */
+export type DepartureProgressType = 'run-started' | 'step-started' | 'step-complete' | 'step-skipped' | 'step-not-applicable' | 'step-retrying' | 'step-failed' | 'step-refused' | 'run-halted' | 'run-complete';
+
+/**
+ * One step of a departure, as `DepartureStepId` in the controller's plan.
+ */
+export type DepartureStep = 'take-final-export' | 'withdraw-hostnames' | 'remove-app-host-slot' | 'withdraw-mail-dns' | 'revoke-media-credential' | 'revoke-state-credential' | 'erase-media' | 'purge-media-cache' | 'drop-database' | 'erase-backup-identity' | 'close-portal-organisation';
 
 export type ErrorBody = {
     code: ErrorCode;
@@ -168,6 +210,39 @@ export type TicketStateChange = {
  * A canonical lower-case UUID.
  */
 export type Uuid = string;
+
+export type ListDeparturesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/departures';
+};
+
+export type ListDeparturesErrors = {
+    /**
+     * The request does not match this spec (a path, query or body the spec forbids). Answered by the generated server before any handler runs.
+     */
+    400: ProblemBody;
+    /**
+     * No credential, or one nobody issued (`unauthenticated`).
+     */
+    401: ErrorBody;
+    /**
+     * A real credential of the wrong kind for this call, or a tenant credential on another tenant's path (`forbidden`).
+     */
+    403: ErrorBody;
+};
+
+export type ListDeparturesError = ListDeparturesErrors[keyof ListDeparturesErrors];
+
+export type ListDeparturesResponses = {
+    /**
+     * The departures.
+     */
+    200: DepartureList;
+};
+
+export type ListDeparturesResponse = ListDeparturesResponses[keyof ListDeparturesResponses];
 
 export type ListPromotionRequestsData = {
     body?: never;
@@ -336,6 +411,48 @@ export type GetDemoResponses = {
 };
 
 export type GetDemoResponse = GetDemoResponses[keyof GetDemoResponses];
+
+export type ApproveDepartureData = {
+    body?: never;
+    path: {
+        /**
+         * The platform tenant id of the departing tenant.
+         */
+        tenant: Uuid;
+    };
+    query?: never;
+    url: '/tenants/{tenant}/departure';
+};
+
+export type ApproveDepartureErrors = {
+    /**
+     * The request does not match this spec (a path, query or body the spec forbids). Answered by the generated server before any handler runs.
+     */
+    400: ProblemBody;
+    /**
+     * No credential, or one nobody issued (`unauthenticated`).
+     */
+    401: ErrorBody;
+    /**
+     * A real credential of the wrong kind for this call, or a tenant credential on another tenant's path (`forbidden`).
+     */
+    403: ErrorBody;
+    /**
+     * No such tenant (`tenant-not-found`).
+     */
+    404: ErrorBody;
+};
+
+export type ApproveDepartureError = ApproveDepartureErrors[keyof ApproveDepartureErrors];
+
+export type ApproveDepartureResponses = {
+    /**
+     * The departure, with its approval. The same approval on every call for the same tenant.
+     */
+    200: Departure;
+};
+
+export type ApproveDepartureResponse = ApproveDepartureResponses[keyof ApproveDepartureResponses];
 
 export type CreatePromotionRequestData = {
     body: CreatePromotionRequest;

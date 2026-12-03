@@ -4,6 +4,7 @@ import { createServer as createContractListener } from '../generated/server.js';
 import { createHandlers } from './handlers.js';
 import { fileCredentials, type CredentialProblem } from './credentials.js';
 import { DemoRegisterError, readDemoRegister } from './demoRegister.js';
+import { readSeed } from './seedFile.js';
 import { ProvisioningStore } from './store.js';
 import { readState, writeApprovals, writeState } from './stateFile.js';
 import type { ServiceConfig } from './config.js';
@@ -68,6 +69,41 @@ export function createService(options: ServiceOptions): Service {
     }
   };
 
+  // The seed is applied whenever the seed file or the register changes: a tenant the
+  // register does not name yet gets its request once the register names it.
+  let seedKey = '';
+  const refreshSeed = (store: ProvisioningStore): void => {
+    if (config.seedFile === undefined) return;
+    let stamp: string;
+    try {
+      const info = statSync(config.seedFile);
+      stamp = `${String(info.mtimeMs)}:${String(info.size)}:${String(info.ino)}`;
+    } catch (error) {
+      // No seed file is no seed: a deployment that does not use one is not reported.
+      stamp = (error as { code?: string }).code === 'ENOENT' ? 'absent' : 'unreadable';
+    }
+    const key = `${stamp}|${registerStamp}`;
+    if (key === seedKey) return;
+    // Set before the requests are recorded: recording reads the store, which calls back here.
+    seedKey = key;
+    if (stamp === 'absent') return;
+    let requests: ReturnType<typeof readSeed>;
+    try {
+      requests = readSeed(config.seedFile);
+    } catch {
+      report('seed-unusable');
+      return;
+    }
+    for (const request of requests) {
+      const outcome = store.seedRequest(request.tenantId, request.tier);
+      if (outcome.kind === 'refused') report(`seed-${outcome.reason}`);
+    }
+  };
+  const refreshAll = (store: ProvisioningStore): void => {
+    refreshRegister(store);
+    refreshSeed(store);
+  };
+
   // The store's own `refresh` needs the store, so it is set up after it exists.
   let self: ProvisioningStore | undefined;
   const store = new ProvisioningStore({
@@ -75,7 +111,7 @@ export function createService(options: ServiceOptions): Service {
     ...(options.newId === undefined ? {} : { newId: options.newId }),
     settleOnApprove: false,
     refresh: () => {
-      if (self !== undefined) refreshRegister(self);
+      if (self !== undefined) refreshAll(self);
     },
     onChange: (state) => {
       writeState(config.stateDir, state);
@@ -90,11 +126,12 @@ export function createService(options: ServiceOptions): Service {
 
   const saved = readState(config.stateDir);
   if (saved !== undefined) store.restore(saved);
-  refreshRegister(store);
+  refreshAll(store);
 
   const credentials = fileCredentials(
     config.ownerCredentialFile,
-    config.tenantCredentialsFile,
+    config.tenantKeyFile,
+    () => store.tenantIds(),
     (problem: CredentialProblem | undefined) => {
       if (problem !== undefined) report(problem);
     }

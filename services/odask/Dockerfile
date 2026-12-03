@@ -5,7 +5,7 @@
 # alone. render-core is not in the context: the service installs the version
 # its package.json pins from GitHub Packages.
 
-FROM node:26.5.0-bookworm-slim
+FROM node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 
 # Node 26 ships without corepack, so pnpm is installed at the version the
 # package.json files pin.
@@ -29,12 +29,18 @@ RUN pnpm run build
 # no sources, no toolchain.
 RUN pnpm prune --prod && rm -rf src
 
-USER node
+USER 1000
 
 # Reachable only from its own edge (LLD-5 E2) -- the bind address is the
 # one thing this image never sets a default for (see src/config.ts):
 # whoever runs the container must set BIND_HOST explicitly, and the process
 # refuses to start without it.
 EXPOSE 9000
+
+# Liveness: GET /healthz on the bind address the operator set (BIND_HOST, a
+# specific address, never a wildcard -- src/config.ts refuses one). Uses node,
+# which the image has; the slim base has no curl.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["node", "-e", "const h=process.env.BIND_HOST;const p=process.env.PORT||'9000';fetch('http://'+(h.includes(':')?'['+h+']':h)+':'+p+'/healthz').then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
 
 CMD ["node", "dist/server.js"]

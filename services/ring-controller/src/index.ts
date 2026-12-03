@@ -81,6 +81,32 @@ export type { ModelFreeEnvironment } from './modelFreeEnvironment.js';
 export { createListMembers, parseRingAssignments, RingAssignmentError } from './ringMembership.js';
 export type { EngineOf, RingAssignments } from './ringMembership.js';
 export {
+  EngineMismatchError,
+  RING_ZERO_CANARY_IDS,
+  RingCompletenessError,
+  SourceUnavailableError,
+  assertComplete,
+  checkCanaries,
+  createRegisterMembership,
+  engineForKind,
+  engineFromClient,
+  parseRegister,
+  placeRings,
+  ringByKind,
+  ringSizes,
+  unavailableEngineReader,
+  unavailableRegister,
+} from './registerRingMembership.js';
+export type {
+  ReadRegister,
+  RegisterMembership,
+  RegisterMembershipOptions,
+  RegisterTenant,
+  RingRule,
+  RunningEngineReader,
+  TenantKind,
+} from './registerRingMembership.js';
+export {
   RESTORE_DRILL_MAX_AGE_MS,
   UNATTENDED_MINOR_FLAG,
   UNATTENDED_MINOR_ON,
@@ -106,7 +132,7 @@ export type {
   RingControllerDependencies,
   RingMember,
 } from './ringController.js';
-export { runReleaseFromProcess } from './processEntry.js';
+export { runReleaseFromProcess, runReleaseTickFromProcess } from './processEntry.js';
 export {
   DEFAULT_CALL_DEADLINES,
   DEFAULT_RECOVERY_DEADLINES,
@@ -150,3 +176,28 @@ export type {
   HoldFilingFailure,
   HoldItem,
 } from './holdFiler.js';
+export {
+  PROGRESS_FORMAT,
+  ReleaseProgressCorruptError,
+  createFileReleaseProgressStore,
+  createMemoryReleaseProgressStore,
+  parseProgress,
+  serialiseProgress,
+} from './releaseProgress.js';
+export type {
+  BumpProgress,
+  ProgressMember,
+  ProgressPhase,
+  PromotionProgress,
+  ReleaseProgress,
+  ReleaseProgressStore,
+} from './releaseProgress.js';
+export {
+  MAX_RING_MEMBERS,
+  ReleaseInFlightError,
+  TICK_TIMEOUT_MARGIN,
+  TICK_UNIT_TIMEOUT_SECONDS,
+  longestTickStepMs,
+  runReleaseTick,
+} from './releaseTick.js';
+export type { TickDependencies, TickOutcome } from './releaseTick.js';

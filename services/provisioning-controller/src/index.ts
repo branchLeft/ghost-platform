@@ -1,7 +1,11 @@
 export { planOnboarding } from './planOnboarding.js';
 export { executeOnboarding } from './executeOnboarding.js';
+export { planDeparture } from './planDeparture.js';
+export { executeDeparture } from './executeDeparture.js';
+export { RESIDUAL_WINDOW_RECORD } from './departurePlan.js';
 export { FileStateStore } from './fileStateStore.js';
 export {
+  DEPARTURE_STEP_IDS,
   ENTRY_POINTS,
   MEDIA_PLACEHOLDER_NAMES,
   NOT_APPLICABLE_REASONS,
@@ -57,12 +61,16 @@ export { readTrustedJson, TrustedFileError } from './trustedFile.js';
 export type {
   EntryPoint,
   NotApplicableReason,
+  DeparturePlan,
+  DepartureStepId,
   OnboardingPlan,
+  OnboardingStepId,
+  TenantPlan,
   PlannedStep,
   StepId,
   StepInputs,
 } from './plan.js';
-export { APPROVAL_SCOPES, MEDIA_MODES } from './ports.js';
+export { APPROVAL_SCOPES, DEPARTURE_SCOPES, MEDIA_MODES } from './ports.js';
 export type {
   ApprovalLedger,
   ApprovalScope,
