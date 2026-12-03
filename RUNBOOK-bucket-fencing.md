@@ -272,8 +272,9 @@ fence would leave that workload able to rewrite the policy that constrains it,
 which is most of what the fence withholds. Both generators refuse this. Mint a
 distinct operator credential in the Console first.
 
-Everything here goes to `https://hel1.your-objectstorage.com`, region `hel1`,
-and nothing you type changes. **`python3` is the only tool the fencing and
+The bucket scripts here take their endpoint and region from `S3_ENDPOINT` and
+`S3_REGION`, which you read into the shell before each command that uses them.
+**`python3` is the only tool the fencing and
 verification steps need.** `verify-bucket-fence.py` and
 `configure_backup_bucket.py` sign and send every request themselves, from the
 standard library — no `aws` CLI, no `curl`, and no credential written to a
@@ -300,10 +301,17 @@ proven fence.
 in a rendered policy is built from it, and it is the one value whose being
 wrong is unrecoverable. Run this first, and use what it prints:
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
+```bash
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
 ```bash
 FENCE_OPERATOR_ACCESS_KEY_ID='<operator key id>' \
 FENCE_OPERATOR_SECRET_ACCESS_KEY='<operator secret>' \
-  python3 infra/provisioning/scripts/verify-bucket-fence.py --show-account
+  python3 infra/provisioning/scripts/verify-bucket-fence.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" --show-account
 ```
 
 It writes nothing, and it must print `PASS` with `p15766609` beside it. The
@@ -385,6 +393,13 @@ for corroboration. When it is skipped the report says so.
 
 It writes no fence, needs no rendered policy, and takes two credentials:
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
+```bash
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
 ```bash
 # FENCE_OPERATOR_* -- Console credential "fence-operator", project 15766609
 # FENCE_FOREIGN_*  -- Console credential "tenant-state", project 15766609
@@ -393,7 +408,7 @@ export FENCE_OPERATOR_SECRET_ACCESS_KEY='<operator secret>'
 export FENCE_FOREIGN_ACCESS_KEY_ID='<tenant-state key id>'
 export FENCE_FOREIGN_SECRET_ACCESS_KEY='<tenant-state secret>'
 
-python3 infra/provisioning/scripts/verify-bucket-fence.py --diagnose-policy-engine \
+python3 infra/provisioning/scripts/verify-bucket-fence.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" --diagnose-policy-engine \
   --bucket branchleft-db-backups
 ```
 
@@ -518,12 +533,19 @@ third-party exposure by construction: the key that gains access is ours.
 Confirm it resolves to a different project before anything else. This writes
 nothing:
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
+```bash
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
 ```bash
 FENCE_OPERATOR_ACCESS_KEY_ID='<operator key id>' \
 FENCE_OPERATOR_SECRET_ACCESS_KEY='<operator secret>' \
 FENCE_GRANTEE_ACCESS_KEY_ID='<pulumi-state key id>' \
 FENCE_GRANTEE_SECRET_ACCESS_KEY='<pulumi-state secret>' \
-  python3 infra/provisioning/scripts/verify-bucket-fence.py --show-account
+  python3 infra/provisioning/scripts/verify-bucket-fence.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" --show-account
 ```
 
 The operator row must print `p15766609`. **The grantee row must print something
@@ -547,6 +569,13 @@ from inside the tool — the Console is the control.
 
 ### 0b-ii. The run
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
+```bash
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
 ```bash
 # FENCE_OPERATOR_* -- Console credential "fence-operator", project 15766609
 # FENCE_GRANTEE_*  -- Console credential "pulumi-state", project 15636438
@@ -556,7 +585,7 @@ export FENCE_OPERATOR_SECRET_ACCESS_KEY='<operator secret>'
 export FENCE_GRANTEE_ACCESS_KEY_ID='<pulumi-state key id>'
 export FENCE_GRANTEE_SECRET_ACCESS_KEY='<pulumi-state secret>'
 
-python3 infra/provisioning/scripts/verify-bucket-fence.py --probe-foreign-grant \
+python3 infra/provisioning/scripts/verify-bucket-fence.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" --probe-foreign-grant \
   --bucket branchleft-db-backups --grantee-is-ours
 ```
 
@@ -696,8 +725,15 @@ From a checkout of `branchLeft/ghost-platform` on `main`.
 
 ### 1a. Render the policy
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
 ```bash
-python3 infra/provisioning/scripts/render-bucket-fence-policy.py \
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
+```bash
+python3 infra/provisioning/scripts/render-bucket-fence-policy.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" \
   --bucket branchleft-db-backups \
   --project-id 15766609 \
   --workload-access-key '<db-backups key id>' \
@@ -754,8 +790,15 @@ reading is `allowed` from the first attempt, which is exactly the one that has
 to wait out the whole window. `--dwell-seconds` shortens this for a fast-path
 re-run once the engine's behaviour is already known.
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
 ```bash
-python3 infra/provisioning/scripts/verify-bucket-fence.py --probe-notprincipal \
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
+```bash
+python3 infra/provisioning/scripts/verify-bucket-fence.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" --probe-notprincipal \
   --bucket branchleft-db-backups \
   --foreign-control-bucket branchleft-tenant-pulumi-state \
   --policy-file /tmp/branchleft-db-backups-policy.json
@@ -819,8 +862,15 @@ getting here," above.
     it costs nothing. Re-run the command above with `--replace-existing-policy`
     added, and it is removed at the end of the run:
 
+    Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
     ```bash
-    python3 infra/provisioning/scripts/verify-bucket-fence.py --probe-notprincipal \
+    read -r S3_ENDPOINT; export S3_ENDPOINT
+    read -r S3_REGION; export S3_REGION
+    ```
+
+    ```bash
+    python3 infra/provisioning/scripts/verify-bucket-fence.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" --probe-notprincipal \
       --bucket branchleft-db-backups \
       --foreign-control-bucket branchleft-tenant-pulumi-state \
       --policy-file /tmp/branchleft-db-backups-policy.json \
@@ -883,8 +933,15 @@ because a correct fence contains Deny statements that name only the operator:
 from the workload deliberately. "This Deny does not name the workload" is the
 fence doing its job, not a lockout.
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
 ```bash
-python3 infra/provisioning/scripts/verify-bucket-fence.py --preflight \
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
+```bash
+python3 infra/provisioning/scripts/verify-bucket-fence.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" --preflight \
   --bucket branchleft-db-backups \
   --foreign-control-bucket branchleft-tenant-pulumi-state \
   --policy-file /tmp/branchleft-db-backups-policy.json
@@ -957,10 +1014,17 @@ already exported from step 1b.
 versioning on this bucket, so the probe that tries to set it is a genuine
 no-op. It is left off in section 2, where nothing has asserted that state.
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
+```bash
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
 ```bash
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 
-python3 infra/provisioning/scripts/verify-bucket-fence.py \
+python3 infra/provisioning/scripts/verify-bucket-fence.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" \
   --bucket branchleft-db-backups \
   --foreign-control-bucket branchleft-tenant-pulumi-state \
   --policy-file /tmp/branchleft-db-backups-policy.json \
@@ -1051,15 +1115,22 @@ policy of its own, so the commands are rendered directly.
 
 ### 2a. Render the policy and the sequence
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
 ```bash
-python3 infra/provisioning/scripts/render-bucket-fence-policy.py \
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
+```bash
+python3 infra/provisioning/scripts/render-bucket-fence-policy.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" \
   --bucket branchleft-tenant-pulumi-state \
   --project-id 15766609 \
   --workload-access-key '<tenant-state key id>' \
   --admin-access-key '<operator key id>' \
   > /tmp/branchleft-tenant-pulumi-state-policy.json
 
-python3 infra/provisioning/scripts/render-bucket-fence-policy.py \
+python3 infra/provisioning/scripts/render-bucket-fence-policy.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" \
   --commands existing-bucket \
   --bucket branchleft-tenant-pulumi-state \
   --project-id 15766609 \
@@ -1115,8 +1186,15 @@ credential blocks. It sets its own region and selects the operator credential
 itself, so there is no exported `AWS_ACCESS_KEY_ID` to be stale and no
 `NoRegionError` to be misread as a lockout.
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
 ```bash
-python3 infra/provisioning/scripts/verify-bucket-fence.py --apply \
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
+```bash
+python3 infra/provisioning/scripts/verify-bucket-fence.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" --apply \
   --bucket branchleft-tenant-pulumi-state \
   --foreign-control-bucket branchleft-db-backups \
   --policy-file /tmp/branchleft-tenant-pulumi-state-policy.json
@@ -1137,10 +1215,17 @@ bucket has no lifecycle rule, so that would retain every overwritten checkpoint
 indefinitely — storage growth caused by the verification rather than found by
 it.
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
+```bash
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
 ```bash
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 
-python3 infra/provisioning/scripts/verify-bucket-fence.py \
+python3 infra/provisioning/scripts/verify-bucket-fence.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" \
   --bucket branchleft-tenant-pulumi-state \
   --foreign-control-bucket branchleft-db-backups \
   --policy-file /tmp/branchleft-tenant-pulumi-state-policy.json
@@ -1243,8 +1328,15 @@ be created without a fence is how the next unfenced bucket appears.
 **Creating a bucket is recurring spend and is the platform owner's decision
 alone.** The sequence below is rendered, never run by an agent.
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
 ```bash
-python3 infra/provisioning/scripts/render-bucket-fence-policy.py \
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
+```bash
+python3 infra/provisioning/scripts/render-bucket-fence-policy.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" \
   --commands new-bucket \
   --bucket <new bucket name> \
   --project-id 15766609 \
@@ -1261,6 +1353,13 @@ which credential plays `FENCE_WORKLOAD`/`FENCE_FOREIGN`, and running this step
 under that swap verifies the wrong workload and reports `PASS` on a bucket that
 is not actually proven.**
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
+```bash
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
 ```bash
 export FENCE_OPERATOR_ACCESS_KEY_ID='<operator key id>'
 export FENCE_OPERATOR_SECRET_ACCESS_KEY='<operator secret>'
@@ -1269,7 +1368,7 @@ export FENCE_WORKLOAD_SECRET_ACCESS_KEY='<its secret>'
 export FENCE_FOREIGN_ACCESS_KEY_ID='<db-backups key id>'
 export FENCE_FOREIGN_SECRET_ACCESS_KEY='<db-backups secret>'
 
-python3 infra/provisioning/scripts/verify-bucket-fence.py \
+python3 infra/provisioning/scripts/verify-bucket-fence.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" \
   --bucket <new bucket name> \
   --foreign-control-bucket branchleft-db-backups \
   --policy-file <the rendered policy file> \
