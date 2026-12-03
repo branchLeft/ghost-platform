@@ -175,16 +175,27 @@ NAME` (the only request that program accepts) and reads the three lines it print
 the app host's secrets file by the controller alone.
 
 - **Exit codes.** 0 created; 2 a refused request, permanent; 3 `exists`, permanent (and it says
-  that no copy is held here, which is the one case a person has to clear on db-t1); 4 busy and 5
-  failed, retried; any other code retried.
-- **The hand-over.** db-t1 prints the password once and refuses a second create, so a crash between
-  the create and the `secrets` verb would lose it. `FileDatabaseHandOver` holds it for that window
+  that no copy is held here: the database holds data, or the account is not one db-t1 made, which
+  is the one case a person has to clear on db-t1); 4 busy and 5 failed, retried; any other code
+  retried. A reply that cannot be read, and a password that cannot be stored, are retried too.
+- **A password nobody holds is replaced, not hunted.** db-t1 prints a password once. When the
+  controller never got it (the process died, the ssh call dropped or timed out after the account
+  was made, the reply was unreadable or could not be stored), the next `create-tenant-db` for the
+  slot finds db-t1's marked account with an empty database, which db-t1 re-keys: a new password,
+  the account's open sessions ended, then printed. No person is on db-t1. This holds until the
+  tenant's first migration puts a table in the database.
+- **The hand-over.** db-t1 prints the password once, so a crash between the create and the
+  `secrets` verb would lose it. `FileDatabaseHandOver` holds it for that window
   in one file per slot, `db-handover-SLOT.json`, in `dbEntry.handOverDir` (the controller's own
   state directory): mode 0600, owned by the controller's user, one link, opened without following a
   link; the directory may not be written by group or other, nor reached by other. It is written the
   moment the reply is read (a temporary file, synced, then linked in, so it never exists half
   written and is never replaced), and discarded once the app host has the secrets file in place
-  (just written, or found already there). Startup refuses a directory that is not usable.
+  (just written, or found already there). Startup refuses a directory that is not usable. A
+  death between the link and the removal of the temporary file leaves the copy with a second name;
+  reading removes that name when it is this slot's own temporary file (any other second link is
+  still refused). A death before the link leaves a temporary file and no copy; reading links in a
+  temporary file that holds one whole credential and removes every other.
 - **Resume.** A `create-database` step run again finds the copy and sends nothing, so a crash
   between the create and the secrets, or before the step was recorded, completes without a second
   create.
