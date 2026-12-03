@@ -223,5 +223,15 @@ RUN set -eux; \
 COPY docker-entrypoint.branchleft.sh /usr/local/bin/docker-entrypoint.branchleft.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.branchleft.sh
 
+# Numeric non-root user (CON-4). The uid is the base image's `node` user. The
+# platform's compose already runs tenants as their own uid, which overrides
+# this, so the root-only chown path in the entrypoint is not the deployed one.
+USER 1000
+
+# Ghost's public site API answers 200 once the server is listening and its
+# config loaded (CON-14). It needs no database credentials to answer.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-2368}/ghost/api/admin/site/" || exit 1
+
 ENTRYPOINT ["docker-entrypoint.branchleft.sh"]
 CMD ["node", "current/index.js"]
