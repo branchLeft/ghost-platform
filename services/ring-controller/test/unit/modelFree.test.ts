@@ -302,6 +302,17 @@ const PROCESS_MODULES = new Set([
   'worker_threads',
   'node:worker_threads',
 ]);
+/**
+ * The one place a child process may be started, and why. Spawning is flagged everywhere else because
+ * a child inherits the whole environment unless it is told otherwise, which would carry a model key
+ * past the single audited entry. The release gates adapter runs the gate-set CLI, and only through
+ * `execFile` given an `env` of its own (an allow-list the entry hands it), never a shell. The scan
+ * holds the file to exactly that; any other child_process use in it is still a finding.
+ */
+const CHILD_PROCESS_ALLOWED: ReadonlyMap<string, string> = new Map([
+  ['releaseGates.ts', 'runs gate-set with an explicit allow-listed env and no shell'],
+]);
+const CHILD_PROCESS_MODULES = new Set(['child_process', 'node:child_process']);
 /** Properties of `process` that reach the whole environment or load any module or native code by name. */
 const PROCESS_ROUTES = new Set([
   'report',
@@ -329,6 +340,36 @@ function literalText(node: ts.Node): string | undefined {
     : undefined;
 }
 
+/** Whether the literal is the module of an `import { <name> } from '...'` and nothing else is imported. */
+function isPlainNamedImport(literal: ts.Node, name: string): boolean {
+  const declaration = literal.parent;
+  if (!ts.isImportDeclaration(declaration) || declaration.moduleSpecifier !== literal) return false;
+  const clause = declaration.importClause;
+  const bindings = clause?.namedBindings;
+  return (
+    clause !== undefined &&
+    clause.name === undefined &&
+    bindings !== undefined &&
+    ts.isNamedImports(bindings) &&
+    bindings.elements.length === 1 &&
+    (bindings.elements[0]?.propertyName ?? bindings.elements[0]?.name)?.text === name
+  );
+}
+
+/** Whether a spawn options argument is an object literal that names `env` and no `shell`, with no spread. */
+function hasOwnEnvAndNoShell(options: ts.Expression | undefined): boolean {
+  if (options === undefined || !ts.isObjectLiteralExpression(options)) return false;
+  const names = new Set<string>();
+  for (const property of options.properties) {
+    if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) {
+      return false;
+    }
+    if (ts.isComputedPropertyName(property.name)) return false;
+    names.add(property.name.getText());
+  }
+  return names.has('env') && !names.has('shell');
+}
+
 interface SourceScan {
   /** Accesses to `process.env` (or `process['env']`) in this file. */
   envReads: number;
@@ -345,6 +386,7 @@ interface SourceScan {
 function scanSource(file: string, text: string): SourceScan {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const scan: SourceScan = { envReads: 0, findings: [] };
+  const allowsSpawn = CHILD_PROCESS_ALLOWED.has(file);
   const flag = (node: ts.Node, form: string) => {
     const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
     scan.findings.push(`${file}:${line} ${form}`);
@@ -397,9 +439,19 @@ function scanSource(file: string, text: string): SourceScan {
     }
     if (
       (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
-      PROCESS_MODULES.has(node.text)
+      PROCESS_MODULES.has(node.text) &&
+      !(allowsSpawn && CHILD_PROCESS_MODULES.has(node.text) && isPlainNamedImport(node, 'execFile'))
     ) {
       flag(node, `module specifier ${node.text}`);
+    }
+    if (allowsSpawn && ts.isIdentifier(node) && node.text === 'execFile') {
+      const parent = node.parent;
+      const isImportName = ts.isImportSpecifier(parent);
+      const isCallee = ts.isCallExpression(parent) && parent.expression === node;
+      if (!isImportName && !isCallee) flag(node, 'execFile used other than as a direct call');
+      if (isCallee && !hasOwnEnvAndNoShell(parent.arguments[2])) {
+        flag(node, 'execFile without its own env, or with a shell');
+      }
     }
     if (
       ts.isElementAccessExpression(node) &&
@@ -431,6 +483,9 @@ function flagsEnvironmentRead(file: string, text: string): boolean {
   const scan = scanSource(file, text);
   return scan.findings.length > 0 || (scan.envReads > 0 && file !== 'processEntry.ts');
 }
+
+const IMPORT_EXEC_FILE = "import { execFile } from 'node:child_process';\n";
+const SPAWN_OK = "execFile('x', [], { env: e }, f);";
 
 describe('sabotage: each route to the environment off process is caught', () => {
   it.each([
@@ -474,6 +529,72 @@ describe('sabotage: each route to the environment off process is caught', () => 
     ['worker_threads SHARE_ENV import', "import { Worker, SHARE_ENV } from 'node:worker_threads';"],
   ])('flags %s outside processEntry.ts', (_form, source) => {
     expect(flagsEnvironmentRead('someOtherFile.ts', source)).toBe(true);
+  });
+
+  it('allows a child process in exactly one named file, which exists', () => {
+    expect([...CHILD_PROCESS_ALLOWED.keys()]).toEqual(['releaseGates.ts']);
+    expect(listSourceFiles(srcDir)).toContain('releaseGates.ts');
+  });
+
+  it.each([
+    ['the same import in any other file', 'otherFile.ts', IMPORT_EXEC_FILE + SPAWN_OK],
+    [
+      'another function from child_process',
+      'releaseGates.ts',
+      "import { execFile, exec } from 'node:child_process';\n" + SPAWN_OK,
+    ],
+    [
+      'a different function from child_process',
+      'releaseGates.ts',
+      "import { spawn } from 'node:child_process';\nspawn('x', [], { env: e });",
+    ],
+    [
+      'a namespace import of child_process',
+      'releaseGates.ts',
+      "import * as cp from 'node:child_process';\ncp.execFile('x', [], { env: e }, f);",
+    ],
+    [
+      'a dynamic import of child_process',
+      'releaseGates.ts',
+      "const cp = await import('node:child_process');",
+    ],
+    [
+      'an execFile with no env of its own (it would inherit the environment)',
+      'releaseGates.ts',
+      IMPORT_EXEC_FILE + "execFile('x', [], { timeout: 1 }, f);",
+    ],
+    [
+      'an execFile with options spread in',
+      'releaseGates.ts',
+      IMPORT_EXEC_FILE + "execFile('x', [], { ...opts }, f);",
+    ],
+    [
+      'an execFile with options held in a variable',
+      'releaseGates.ts',
+      IMPORT_EXEC_FILE + "execFile('x', [], opts, f);",
+    ],
+    [
+      'an execFile with a shell',
+      'releaseGates.ts',
+      IMPORT_EXEC_FILE + "execFile('x', [], { env: e, shell: true }, f);",
+    ],
+    [
+      'an execFile aliased',
+      'releaseGates.ts',
+      IMPORT_EXEC_FILE + "const run = execFile;\nrun('x', [], { env: e }, f);",
+    ],
+  ])('still flags %s', (_form, file, source) => {
+    expect(flagsEnvironmentRead(file, source)).toBe(true);
+  });
+
+  it('lets the named file run execFile with an env of its own, and no more (control)', () => {
+    expect(flagsEnvironmentRead('releaseGates.ts', IMPORT_EXEC_FILE + SPAWN_OK)).toBe(false);
+    expect(
+      flagsEnvironmentRead(
+        'releaseGates.ts',
+        IMPORT_EXEC_FILE + "execFile('x', [], { env: options.env, timeout: 1 }, f);"
+      )
+    ).toBe(false);
   });
 
   it('does not flag ordinary process use (control)', () => {
