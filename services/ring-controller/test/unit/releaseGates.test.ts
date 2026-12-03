@@ -303,4 +303,29 @@ describe('createRunGates: the child is bounded and kept small', () => {
     const result = await runGateSetProcess(script, [], { timeoutMs: 10000, env: {} });
     expect(result).toEqual({ exitCode: 1 });
   });
+
+  it('returns the complete record when gate-set prints more than 1 MiB', async () => {
+    const out = await temp();
+    // A noisy gate run: 2 MiB of container output, then a complete green record.
+    const script = await childScript(`
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const arg = (name) => process.argv[process.argv.indexOf(name) + 1];
+process.stdout.write('x'.repeat(2 * 1024 * 1024) + '\\n');
+const digest = arg('--digest');
+const body = { schema: 'branchleft-gate-report/1', digest, results: ${JSON.stringify(
+      REQUIRED_GATES
+    )}.map((name) => ({ name, ok: true })) };
+writeFileSync(join(arg('--out'), 'gate-report-' + digest.slice('sha256:'.length) + '.json'), JSON.stringify(body));
+`);
+    const config: GateSetRunnerConfig = {
+      gateSetScript: script,
+      imageOf: () => 'registry.example/ghost-platform:ci',
+      outDir: out,
+    };
+    const report = await createRunGates(config)(DIGEST);
+    expect(report.digest).toBe(DIGEST);
+    expect(report.results).toHaveLength(REQUIRED_GATES.length);
+    expect(report.results.every((result) => result.ok)).toBe(true);
+  });
 });
