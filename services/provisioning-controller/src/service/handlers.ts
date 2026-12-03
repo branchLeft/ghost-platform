@@ -121,7 +121,7 @@ export function createHandlers(store: ProvisioningStore, credentials: Credential
     approvePromotionRequest(request, context) {
       const why = authorizeOwner(credentials, context.rawRequest);
       if (why !== undefined) return Promise.resolve(refused(why));
-      const outcome = store.approve(request.path.id);
+      const outcome = store.approve(request.path.id, request.body?.signup_address);
       switch (outcome.kind) {
         case 'approved':
           return Promise.resolve({ status: 200, body: outcome.request });

@@ -372,6 +372,11 @@ the service is.
   response says it has. The store takes the controller's reports through
   `recordDepartureProgress`; the executor is not yet wired to send them (a state file written
   before departures existed starts with none).
+- **Approve may carry the verified sign-up address.** The approve call takes an optional JSON
+  body, `{ "signup_address": ... }`, and is valid with no body or `{}`. The generated server
+  rejects an absent body for a body schema without a default, so `ApprovePromotionRequest` has
+  `default: {}`; that is what keeps an older console working. The service accepts the field and
+  does not yet keep it; it is in no response, state file or log line.
 - **Approve starts the move and does not finish it.** The tenant is `essentials` in state
   `provisioning` and the demo is `PROMOTING` until the executor, which is not wired to this
   service, says otherwise. `invoice_ref` stays null until something raises the invoice.

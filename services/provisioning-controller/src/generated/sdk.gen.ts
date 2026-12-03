@@ -46,11 +46,16 @@ export const listPromotionRequests = <ThrowOnError extends boolean = false>(opti
  * Approve a promotion request
  *
  * The owner's one hand step. Records one approval for the request, moves the request to `approved` and starts the tenant's move to the Essentials tier. Idempotent: approving an already approved request changes nothing and returns the identical body and status, with the original approval. Only an `essentials` request can be approved; a `professional-enquiry` is refused (409 `not-approvable`).
+ * The body is optional and the call is valid without one, so a console that sends no body still approves. The owner console sends the request's verified sign-up address as `signup_address` (the address the demo request was verified under), so the service can hold it for the approved tenant. The service accepts the field and does not yet keep it. It never appears in a response, a log line or an error.
  */
 export const approvePromotionRequest = <ThrowOnError extends boolean = false>(options: Options<ApprovePromotionRequestData, ThrowOnError>): RequestResult<ApprovePromotionRequestResponses, ApprovePromotionRequestErrors, ThrowOnError> => (options.client ?? client).post<ApprovePromotionRequestResponses, ApprovePromotionRequestErrors, ThrowOnError>({
     security: [{ name: 'X-Owner-Credential', type: 'apiKey' }],
     url: '/promotion-requests/{id}/approve',
-    ...options
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 /**
