@@ -13,6 +13,7 @@ const workflow = read('.github', 'workflows', 'rollback-proof-ci.yml');
 const code = workflow.replace(/^[ \t]*#.*$/gm, '');
 const dockerfile = read('Dockerfile');
 const mirror = JSON.parse(read('.github', 'image-mirror', 'images.json'));
+const GHOST_REF = /ghost:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}/g;
 
 const matrix = JSON.parse(read('rollback-proof', 'matrix.json')).cases;
 
@@ -57,6 +58,11 @@ describe('the live matrix', () => {
     for (const ref of matrix.flatMap((m) => [m.old, m.new])) {
       assert.ok(digests.has(ref.split('@')[1]), `${ref} is on the mirror list`);
     }
+  });
+
+  it('names no Ghost image outside the matrix', () => {
+    const inMatrix = new Set(matrix.flatMap((m) => [m.old, m.new]));
+    for (const ref of code.match(GHOST_REF) ?? []) assert.ok(inMatrix.has(ref), ref);
   });
 });
 
