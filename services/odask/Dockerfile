@@ -35,6 +35,15 @@ RUN pnpm run build
 # no sources, no toolchain.
 RUN pnpm prune --prod && rm -rf src
 
+# Runtime hardening: the container runs `node dist/server.js` and nothing
+# else. The package managers this build installed or the Node image carries
+# (npm, pnpm, yarn, corepack) ship their own bundled dependency trees, which
+# the image scan reads as runtime findings (tar, undici). Nothing in the
+# running container calls them, so they go after the last pnpm call.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/pnpm /usr/local/lib/node_modules/corepack /opt/yarn* \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/pnpm /usr/local/bin/pnpx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+    && if command -v pnpm >/dev/null 2>&1 || [ -e /usr/local/lib/node_modules/npm ]; then echo "ERROR: a package manager survived the runtime hardening step" >&2; exit 1; fi
+
 USER 1000
 
 # Reachable only from its own edge (LLD-5 E2) -- the bind address is the
