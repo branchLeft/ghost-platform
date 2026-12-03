@@ -638,10 +638,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--admin-access-key", help="the operator's Object Storage access key id")
     parser.add_argument(
         "--endpoint",
-        default="https://hel1.your-objectstorage.com",
-        help="platform-wide Object Storage endpoint",
+        help="the Object Storage endpoint of the live region; required, no default",
     )
-    parser.add_argument("--region", default="hel1", help="platform-wide Object Storage location")
+    parser.add_argument("--region", default="fsn1", help="platform-wide Object Storage location")
     parser.add_argument(
         "--commands",
         choices=("new-bucket", "existing-bucket"),
@@ -653,6 +652,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         _self_test()
         return 0
+
+    if not args.endpoint:
+        parser.error("--endpoint is required: name the Object Storage endpoint of the live region")
 
     missing = [name for name in ("bucket", "admin_access_key") if not getattr(args, name)]
     if not (args.workload_access_key or args.writer_access_key or args.reader_access_key):
