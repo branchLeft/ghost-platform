@@ -4,7 +4,7 @@ import { validateConfig } from './config.js';
 import { desiredState } from './desired.js';
 import { managementClient } from './management.js';
 import { reconcile } from './reconcile.js';
-import { tenantsFromRegisterJson } from './register.js';
+import { withRegisterTenants } from './register.js';
 import { readSmtpPassword } from './smtp.js';
 
 /** Usage: `node dist/cli.js <config.json> [outputs.json]`.
@@ -48,23 +48,16 @@ async function main(argv: readonly string[]): Promise<number> {
     return 2;
   }
   const configured: unknown = JSON.parse(readFileSync(configPath, 'utf8'));
-  let config;
-  if (registerPath === undefined) {
-    config = validateConfig(configured);
-  } else {
-    // One source for the tenant list: a list in both places could disagree.
-    const named = (configured as { tenants?: unknown } | null)?.tenants;
-    if (named !== undefined && !(Array.isArray(named) && named.length === 0)) {
-      process.stderr.write(
-        'the configuration names tenants and --register= is set: give the tenant list once, in the register\n'
-      );
+  let raw: unknown = configured;
+  if (registerPath !== undefined) {
+    const merged = withRegisterTenants(configured, () => readFileSync(registerPath, 'utf8'));
+    if ('refusal' in merged) {
+      process.stderr.write(`${merged.refusal}\n`);
       return 2;
     }
-    config = validateConfig({
-      ...(configured as object),
-      tenants: tenantsFromRegisterJson(readFileSync(registerPath, 'utf8')),
-    });
+    raw = merged.raw;
   }
+  const config = validateConfig(raw);
   const smtpPasswordFile = process.env['ZITADEL_SMTP_PASSWORD_FILE'];
   if ((config.smtp !== undefined) !== (smtpPasswordFile !== undefined && smtpPasswordFile !== '')) {
     process.stderr.write(

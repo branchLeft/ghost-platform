@@ -40,3 +40,30 @@ export function tenantsFromRegisterJson(json: string): TenantEntry[] {
   if (problems.length > 0) throw new ConfigError(problems);
   return tenants.sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
 }
+
+/** The refusal printed when the configuration and the register both name
+ * tenants. */
+export const TENANTS_IN_TWO_PLACES =
+  'the configuration names tenants and --register= is set: give the tenant list once, in the register';
+
+/**
+ * The raw configuration to validate when `--register=` is used: the
+ * configuration's own fields with its tenant list replaced by the register's.
+ * The configuration must name no tenants (absent or an empty list), so a list
+ * in two places cannot disagree; naming any other `tenants` value is a refusal,
+ * decided before the register is read. A configuration that is not an object is
+ * returned unchanged for `validateConfig` to refuse.
+ */
+export function withRegisterTenants(
+  configured: unknown,
+  readRegister: () => string
+): { readonly raw: unknown } | { readonly refusal: string } {
+  if (typeof configured !== 'object' || configured === null || Array.isArray(configured)) {
+    return { raw: configured };
+  }
+  const named = (configured as { tenants?: unknown }).tenants;
+  if (named !== undefined && !(Array.isArray(named) && named.length === 0)) {
+    return { refusal: TENANTS_IN_TWO_PLACES };
+  }
+  return { raw: { ...configured, tenants: tenantsFromRegisterJson(readRegister()) } };
+}
