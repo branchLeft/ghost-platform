@@ -7,11 +7,10 @@
 
 # Alpine (musl), not Debian: the Debian trixie base carried about 74 high findings
 # with no fix in its packages, and Alpine's carry none once upgraded (issue #4267).
-FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
-
-# Take the release's security fixes for the base packages (openssl, zlib). The
-# fixes land in every build.
-RUN apk upgrade --no-cache
+# Two stages: `build` holds the toolchain and the dev dependencies; `runtime` is
+# the image that ships and receives only the compiled output and the production
+# dependencies copied out of `build`, so pnpm's install layers never reach it.
+FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS build
 
 # Node 26 ships without corepack, so pnpm is installed at the version the
 # package.json files pin.
@@ -37,14 +36,29 @@ RUN pnpm run build
 # no sources, no toolchain.
 RUN pnpm prune --prod && rm -rf src
 
-# Runtime hardening: the container runs `node dist/server.js` and nothing
-# else. The package managers this build installed or the Node image carries
-# (npm, pnpm, yarn, corepack) ship their own bundled dependency trees, which
-# the image scan reads as runtime findings (tar, undici). Nothing in the
-# running container calls them, so they go after the last pnpm call.
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/pnpm /usr/local/lib/node_modules/corepack /opt/yarn* \
-    && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/pnpm /usr/local/bin/pnpx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
-    && if command -v pnpm >/dev/null 2>&1 || [ -e /usr/local/lib/node_modules/npm ]; then echo "ERROR: a package manager survived the runtime hardening step" >&2; exit 1; fi
+FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS runtime
+
+# Take the release's security fixes for the base packages (openssl, zlib). The
+# fixes land in every build.
+RUN apk upgrade --no-cache
+
+# The base image itself carries npm, npx, corepack and yarn. Nothing in the
+# running container calls them, and the image scan reads their bundled
+# dependency trees (tar, undici) as runtime findings, so they go here. The
+# final check fails the build if any of them, or any of their paths, survives.
+RUN for bin in npm npx pnpm pnpx corepack yarn yarnpkg; do rm -f "/usr/local/bin/$bin"; done \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/pnpm /usr/local/lib/node_modules/corepack /opt/yarn* \
+    && for bin in npm npx pnpm pnpx corepack yarn yarnpkg; do \
+         if command -v "$bin" >/dev/null 2>&1; then echo "ERROR: $bin survived the runtime hardening step" >&2; exit 1; fi; \
+       done \
+    && if ls -d /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/pnpm /usr/local/lib/node_modules/corepack /opt/yarn* >/dev/null 2>&1; then \
+         echo "ERROR: a package manager path survived the runtime hardening step" >&2; exit 1; \
+       fi
+
+WORKDIR /app/services/odask
+COPY --from=build /app/services/odask/package.json ./
+COPY --from=build /app/services/odask/node_modules ./node_modules
+COPY --from=build /app/services/odask/dist ./dist
 
 USER 1000
 
