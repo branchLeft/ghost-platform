@@ -20,6 +20,12 @@ export interface ProvisioningOptions {
   readonly ownerCredential: string;
 }
 
+/**
+ * The verified sign-up address of the demo request a promotion request was
+ * raised from, read with the owner role; undefined when there is none.
+ */
+export type SignupAddressOf = (demoId: string) => Promise<string | undefined>;
+
 type Page = (bound: true, identity: Signed) => Promise<string>;
 type Action = (bound: true, identity: Signed, form: URLSearchParams) => Promise<string>;
 
@@ -63,10 +69,17 @@ const NONE: RequestsScreen = { nav: [], pages: {}, actions: {} };
  * admits only that organisation holding the owner role, and this checks again
  * before any approval is sent, so a session that reached the action by any
  * other road still approves nothing.
+ *
+ * Approve sends the request's verified sign-up address with the call, read
+ * from the demo request the owner already has access to. A pending Essentials
+ * request whose address cannot be read is not approved: the owner would
+ * otherwise approve a tenant that could never be given its owner address. The
+ * address is never logged, shown or put in an error.
  */
 export function createRequestsScreen(
   provisioning: ProvisioningOptions | undefined,
-  ownerOrgId: string
+  ownerOrgId: string,
+  signupAddressOf: SignupAddressOf
 ): RequestsScreen {
   if (provisioning === undefined) return NONE;
 
@@ -87,7 +100,21 @@ export function createRequestsScreen(
   /** The path to send the owner to once an approval has been tried. */
   async function approve(requestId: string): Promise<string> {
     if (!UUID.test(requestId)) return NOT_FOUND_PATH;
-    const result = await approvePromotionRequest({ ...call(), path: { id: requestId } });
+    // Only a request still waiting needs the address: one already approved is
+    // answered with its original approval, and a professional enquiry is
+    // refused by the API whatever it carries.
+    const waiting = (await list('pending')).find((request) => request.request_id === requestId);
+    let body: { signup_address: string } | undefined;
+    if (waiting?.tier === 'essentials') {
+      const address = await signupAddressOf(waiting.demo_id);
+      if (address === undefined) throw new ProvisioningError('signup-address');
+      body = { signup_address: address };
+    }
+    const result = await approvePromotionRequest({
+      ...call(),
+      path: { id: requestId },
+      ...(body === undefined ? {} : { body }),
+    });
     if (result.data !== undefined) return QUEUE_PATH;
     // A network failure leaves no response at all.
     const status = (result.response as Response | undefined)?.status;

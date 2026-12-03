@@ -585,6 +585,12 @@ Approve button, a form post to `/requests/approve` carrying the request id; it
 calls `POST /promotion-requests/{id}/approve`. A professional enquiry is listed
 with no button, because the contract refuses to approve one.
 
+- **The sign-up address.** Approve of a pending Essentials request sends the
+  request's verified sign-up address in the body as `signup_address`, read from
+  the demo request the owner role already reads. A request whose address cannot
+  be read is not approved (the shell's fixed `FAILED`, with only the error name
+  logged). The address is never logged, shown or put in an error. The contract's
+  body is optional, so an older console that sends none still approves.
 - **Idempotent.** The contract answers a second approve of the same request with
   the same body, so a double submit or a replayed post leaves one approval, and
   every post redirects to `/requests`, where the request is no longer pending.

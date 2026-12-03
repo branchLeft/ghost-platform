@@ -397,8 +397,12 @@ export class ProvisioningStore {
   /**
    * Records one approval. An already approved request is returned exactly as
    * it was, so a second approve changes nothing and answers the same body.
+   *
+   * `_signupAddress` is the verified sign-up address the owner console sends
+   * with the call. It is accepted here and not kept yet, so it reaches no
+   * state, response or log line.
    */
-  approve(requestId: string): ApproveOutcome {
+  approve(requestId: string, _signupAddress?: string): ApproveOutcome {
     this.refresh?.();
     const existing = this.requests.get(requestId);
     if (existing === undefined) return { kind: 'no-request' };

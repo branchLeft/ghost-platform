@@ -24,6 +24,16 @@ export type Approval = {
  */
 export type ApprovalScope = 'setup' | 'web-address' | 'first-deploy' | 'departure';
 
+/**
+ * What the owner console may send with an approval. Every property is optional, so an empty object and no body at all are both valid. The empty-object default is what makes the generated server accept a call with no body: it does not otherwise honour `required: false` on a request body.
+ */
+export type ApprovePromotionRequest = {
+    /**
+     * The verified address the request's demo was signed up under. Never echoed in a response, a log line or an error.
+     */
+    signup_address?: string;
+};
+
 export type CreatePromotionRequest = {
     tier: PromotionTier;
 };
@@ -283,7 +293,7 @@ export type ListPromotionRequestsResponses = {
 export type ListPromotionRequestsResponse = ListPromotionRequestsResponses[keyof ListPromotionRequestsResponses];
 
 export type ApprovePromotionRequestData = {
-    body?: never;
+    body?: ApprovePromotionRequest;
     path: {
         /**
          * The request's `request_id`.
