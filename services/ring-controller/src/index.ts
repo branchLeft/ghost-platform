@@ -35,7 +35,12 @@ export type {
   PromotionChainLogOptions,
   PromotionRecord,
 } from './promotionChainLog.js';
-export { KeyFileError, loadPublicKeyFile, loadSigningKeyFile } from './signingKeyFile.js';
+export {
+  KeyFileError,
+  loadPublicKeyFile,
+  loadRsaPrivateKeyFile,
+  loadSigningKeyFile,
+} from './signingKeyFile.js';
 export type { KeyFileFailure, SigningKeyFileOptions } from './signingKeyFile.js';
 export {
   ENV_HEAD_FILE,
@@ -143,6 +148,34 @@ export {
   switchColour,
 } from './colourSwitch.js';
 export type { Colour, ColourHost, RunningAfter, SwitchPlan, SwitchResult } from './colourSwitch.js';
+export {
+  HOLD_ENV,
+  HOLD_RECORD_DIR,
+  HoldSinkConfigError,
+  createHoldSink,
+  createHoldSinkFromEnv,
+} from './holdSink.js';
+export type { FileUnfiledResult, HoldSink, HoldSinkOptions } from './holdSink.js';
+export { HoldRecordError, createFileHoldRecordStore, holdKey } from './holdRecordStore.js';
+export type { FiledHoldItem, HoldRecord, HoldRecordStore } from './holdRecordStore.js';
+export { GAUGE_FILE_NAME, renderHoldGauge, writeHoldGauge } from './holdGauge.js';
+export {
+  HoldFilingError,
+  INCIDENT_LABEL,
+  ITEM_LABELS,
+  TRACKER_REPO,
+  buildHoldItem,
+  createGitHubAppHoldFiler,
+  holdMarker,
+} from './holdFiler.js';
+export type {
+  FiledHold,
+  HoldFiler,
+  HoldFilerConfig,
+  HoldFilerDependencies,
+  HoldFilingFailure,
+  HoldItem,
+} from './holdFiler.js';
 export {
   CANDIDATE_ASSET,
   CANDIDATE_TAG_PATTERN,
