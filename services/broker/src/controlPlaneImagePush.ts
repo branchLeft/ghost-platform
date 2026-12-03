@@ -28,7 +28,12 @@ const IMAGE_REF_PATTERN = /^ghcr\.io\/branchleft\/[a-z0-9][a-z0-9._-]*$/;
 const MANIFEST_DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 
 export interface ImageProvenanceDeps {
-  /** True only when `gh attestation verify` accepts `ref` from `signerWorkflow` on main. */
+  /**
+   * True only when `gh attestation verify` accepts `ref` from `signerWorkflow` on main.
+   * False only when the verify script itself says there is no such attestation. Any
+   * other refusal (a missing token, a bad argument, a missing script) rejects with an
+   * ImageRefusedError that carries the script's own output.
+   */
   verifyAttestation(ref: string, signerWorkflow: string): Promise<boolean>;
   /** Pulls `name@sha256:...`; the engine verifies the content against that digest. */
   pull(ref: string): Promise<void>;
@@ -114,6 +119,23 @@ export async function pushOciImage(args: PushOciImageArgs): Promise<PushOciImage
 /** Repo the attestation must name; the verify script fixes its own identity flags. */
 const ATTESTED_REPO = 'branchLeft/ghost-platform';
 
+/** The verify script's own line for a digest with no valid attestation (`::error::` or plain). */
+const NO_ATTESTATION_LINE = /no valid attestation for /;
+
+/** Stdout and stderr of a failed execFile, trimmed; empty when the process never ran. */
+function scriptOutput(err: unknown): string {
+  const { stdout, stderr, message } = err as {
+    stdout?: unknown;
+    stderr?: unknown;
+    message?: unknown;
+  };
+  const text = [stderr, stdout]
+    .map((s) => (typeof s === 'string' ? s : ''))
+    .join('')
+    .trim();
+  return text || (typeof message === 'string' ? message : '');
+}
+
 export interface RealProvenanceOptions {
   /** Path to `scripts/verify-image-attestation.sh` in a checkout of ATTESTED_REPO. */
   readonly verifyScript: string;
@@ -129,8 +151,12 @@ export function realProvenanceDeps(options: RealProvenanceOptions): ImageProvena
       try {
         await run(options.verifyScript, [ref, ATTESTED_REPO, signerWorkflow]);
         return true;
-      } catch {
-        return false;
+      } catch (err) {
+        const output = scriptOutput(err);
+        if (NO_ATTESTATION_LINE.test(output)) {
+          return false;
+        }
+        throw new ImageRefusedError(`verify script refused ${ref}: ${output || 'no output'}`);
       }
     },
     async pull(ref) {
