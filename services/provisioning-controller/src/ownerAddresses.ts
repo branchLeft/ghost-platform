@@ -49,10 +49,11 @@ export class FileOwnerAddresses implements OwnerAddresses {
 
   async find(request: StepRequest): Promise<string | undefined> {
     const tenant = tenantOf(request);
-    const slot = request.inputs['slot'];
     const doc = await readInputJson(this.path, privateFileRules(this.owners));
     const entries = isRecord(doc) ? doc['owners'] : undefined;
     if (!Array.isArray(entries)) throw new TrustedFileError(this.path, 'it has no "owners" list');
+    // Every entry is checked, whichever tenant it names: a fault anywhere refuses the whole file.
+    const seen = new Set<string>();
     let found: string | undefined;
     for (const entry of entries as readonly unknown[]) {
       if (
@@ -64,15 +65,16 @@ export class FileOwnerAddresses implements OwnerAddresses {
       ) {
         throw new TrustedFileError(this.path, 'an entry in it is malformed');
       }
-      if (entry['tenantId'] !== tenant) continue;
-      if (found !== undefined) throw new TrustedFileError(this.path, 'a tenant appears twice');
+      if (seen.has(entry['tenantId']))
+        throw new TrustedFileError(this.path, 'a tenant appears twice');
+      seen.add(entry['tenantId']);
       if (!PLAIN_ADDRESS.test(entry['address'])) {
         throw new TrustedFileError(
           this.path,
-          `the owner address for slot ${typeof slot === 'string' ? slot : '(none)'} is not one plain address`
+          'an entry in it has an address that is not one plain address'
         );
       }
-      found = entry['address'];
+      if (entry['tenantId'] === tenant) found = entry['address'];
     }
     return found;
   }
