@@ -10,6 +10,9 @@ name: Portal journey
 #     confirmation;
 #   - portal-journey-moderation-settings: a real tenant's settings page (the
 #     floor with no switch, the comment checks saved) and a demo slot's;
+#   - portal-journey-moderation: the moderation queue and its items (live, gone,
+#     unreachable, another tenant's), run in the test's own process with a
+#     content double, never from the image;
 #   - portal-journey-support-ticket: a ticket from the home screen, and the
 #     email it sends with the tenant, Ghost version and screen filled in;
 #   - portal-journey-document-set: the terms and the sub-processor lists, marked
@@ -385,6 +388,15 @@ jobs:
         with:
           name: portal-journey-moderation-settings
           path: journey-screenshots/moderation-settings/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the screenshots, the moderation queue
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-journey-moderation
+          path: journey-screenshots/moderation/*.png
           if-no-files-found: error
           retention-days: 30
 
