@@ -101,6 +101,15 @@ export function problems(workflow: string): string[] {
   ) {
     found.push('accept must verify the promotion attestation against the promote workflow');
   }
+  // The tenant image is one registry-push.yml built on main, checked before the promotion read:
+  // its tag can be moved by any run holding packages: write.
+  const built = accept.search(
+    /^ {10}sh scripts\/verify-image-attestation\.sh "\$IMAGE@\$tenant" branchLeft\/ghost-platform branchLeft\/ghost-platform\/\.github\/workflows\/registry-push\.yml$/m
+  );
+  const promoted = accept.indexOf('node promote/verify-promotion.mjs');
+  if (built === -1 || promoted === -1 || built > promoted) {
+    found.push('accept must verify the tenant image was built on main by registry-push.yml first');
+  }
   if (!/route=fast-path/.test(accept) || !/grep -Fxq/.test(accept)) {
     found.push('accept must require the fast path');
   }
@@ -153,6 +162,24 @@ test('has the three jobs, each needing the one before', () => {
 
 // [what breaks, text to find, its replacement, the problem that must be named]
 const sabotage: ReadonlyArray<readonly [string, string, string, RegExp]> = [
+  [
+    'the accept job takes a tenant image it did not see built on main',
+    '          sh scripts/verify-image-attestation.sh "$IMAGE@$tenant" branchLeft/ghost-platform branchLeft/ghost-platform/.github/workflows/registry-push.yml\n',
+    '',
+    /built on main by registry-push\.yml/,
+  ],
+  [
+    'the accept job takes a build attestation from another workflow',
+    'branchLeft/ghost-platform/.github/workflows/registry-push.yml\n',
+    'branchLeft/ghost-platform/.github/workflows/build.yml\n',
+    /built on main by registry-push\.yml/,
+  ],
+  [
+    'the accept job softens the build check',
+    'workflows/registry-push.yml\n',
+    'workflows/registry-push.yml || true\n',
+    /built on main by registry-push\.yml/,
+  ],
   [
     'a push starts it',
     'on:\n  workflow_dispatch:',

@@ -103,6 +103,20 @@ jobs:
         with:
           node-version-file: services/release-record/.nvmrc
 
+      # The tenant image must be one registry-push.yml built and attested on main.
+      # A tag can be moved by any workflow run that holds packages: write, and the
+      # promotion attestation says only that the gates ran on these bytes, so the
+      # build attestation is checked here, at the boundary, before anything is signed.
+      - name: Verify the tenant image was built on main by registry-push.yml
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for entry in $IMAGES; do
+            case "$entry" in ghost-tenant=*) tenant="${entry#ghost-tenant=}" ;; esac
+          done
+          sh scripts/verify-image-attestation.sh "$IMAGE@$tenant" branchLeft/ghost-platform branchLeft/ghost-platform/.github/workflows/registry-push.yml
+
       # The same verification a host will make: both reads, every identity flag
       # fixed, the wrong signer refused. It prints the route; only the fast path
       # is accepted. `shell: bash` so the pipe cannot hide a failed verification.
