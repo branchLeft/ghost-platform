@@ -233,6 +233,8 @@ const CONTROLLER_REGISTER_COLUMNS = [
   'ring',
   'host',
   'slot',
+  // The tenant's slug: the name it signed up under, which the controller renders from.
+  'tenant_name',
   ...REGISTER_FACT_COLUMNS,
 ] as const;
 
@@ -358,8 +360,9 @@ export function manifest(major: number, database: string): readonly ManifestObje
         },
         // OwnerDb sets the facts the controller plans from, and only those
         // columns. The tenant role holds none of them. The controller reads
-        // the columns of its plan and nothing else: not the Zitadel
-        // organisation, the account, the customer's name or the federation switch.
+        // the columns of its plan, the tenant's slug (`tenant_name`) among them,
+        // and nothing else: not the Zitadel organisation, the account or the
+        // federation switch.
         {
           since: FACTS,
           grants: [

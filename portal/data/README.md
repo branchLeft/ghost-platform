@@ -297,8 +297,8 @@ refuses them for any role, the table's owner included (`restrict_violation`).
 
 **The controller role.** `portal_controller` is a fifth role with one login. It
 holds `SELECT` and nothing else: every row of the register but only the columns
-the controller's plan takes (not the customer's name, the account or the
-identity-provider organisation), the approvals, and the connected domains' names
+the controller's plan takes, the tenant's slug (`tenant_name`) among them, and
+not the account or the identity-provider organisation; the approvals, and the connected domains' names
 and tenant ids. A `controller_read` policy lets it past row security on those
 three tables, where every other role stays confined to its own tenant. No other
 login can assume the role, and the controller login can assume no other. The

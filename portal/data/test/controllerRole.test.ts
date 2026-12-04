@@ -30,6 +30,10 @@ beforeAll(async () => {
     scopes: ['setup', 'web-address', 'first-deploy'],
   });
   await fx.admin.query(
+    `UPDATE portal.tenant_register SET tenant_name = 'tenant-a' WHERE tenant_id = $1`,
+    [TENANT_A]
+  );
+  await fx.admin.query(
     `INSERT INTO portal.connected_domain (fqdn, tenant_id, connected_at) VALUES ('blog.example.org', $1, now())`,
     [TENANT_A]
   );
@@ -70,6 +74,8 @@ const PLAN_COLUMNS = [
   'ring',
   'host',
   'slot',
+  // The tenant's slug, which the controller renders from.
+  'tenant_name',
   'app_host_port',
   'app_host_uid',
   'state_folder',
@@ -133,6 +139,10 @@ describe('what the controller role holds, read from the server', () => {
       'GRANT SELECT (zitadel_org_id) ON portal.tenant_register TO portal_controller',
     ],
     ['SELECT on the accounts', 'GRANT SELECT ON portal.account TO portal_controller'],
+    [
+      'SELECT on every column of the register',
+      'GRANT SELECT ON portal.tenant_register TO portal_controller',
+    ],
   ])('SABOTAGE: with %s given it is red; as shipped it is green', async (_label, grant) => {
     const client = await fx.admin.connect();
     try {
@@ -158,7 +168,12 @@ describe('the controller role reads, and only what its plan takes', () => {
         `SELECT ${PLAN_COLUMNS.join(', ')} FROM portal.tenant_register ORDER BY tenant_id`
       );
       expect(rows.map((r: { tenant_id: string }) => r.tenant_id)).toEqual([TENANT_A, TENANT_B]);
-      expect(rows[0]).toMatchObject({ app_host_port: 3101, media_mode: 's3', mail_enabled: true });
+      expect(rows[0]).toMatchObject({
+        app_host_port: 3101,
+        media_mode: 's3',
+        mail_enabled: true,
+        tenant_name: 'tenant-a',
+      });
       await client.query('ROLLBACK');
     } finally {
       client.release();
@@ -190,7 +205,6 @@ describe('the controller role reads, and only what its plan takes', () => {
   it.each([
     ['every column of the register (SELECT *)', 'SELECT * FROM portal.tenant_register'],
     ['the identity-provider organisation', 'SELECT zitadel_org_id FROM portal.tenant_register'],
-    ['the customer’s name', 'SELECT tenant_name FROM portal.tenant_register'],
     ['the account', 'SELECT account_id FROM portal.tenant_register'],
     ['the federation switch', 'SELECT federation_enabled FROM portal.tenant_register'],
     ['when a domain was connected', 'SELECT connected_at FROM portal.connected_domain'],
