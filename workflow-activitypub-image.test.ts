@@ -21,9 +21,9 @@ const LICENCE = path.join(ROOT, 'services', 'activitypub', 'LICENSE');
 const REGISTER = path.join(ROOT, 'registers', 'packages.json');
 
 const IMAGE_SCAN =
-  'branchLeft/github-workflows/.github/workflows/image-scan.yml@c6eb228a21574bbb754642a4aff70d1817f3e078';
+  'branchLeft/github-workflows/.github/workflows/image-scan.yml@97d842affb6ca6a556cc727d1a56dcac15db76af';
 const ATTEST =
-  'branchLeft/github-workflows/.github/actions/attest-and-verify-image@c6eb228a21574bbb754642a4aff70d1817f3e078';
+  'branchLeft/github-workflows/.github/actions/attest-and-verify-image@97d842affb6ca6a556cc727d1a56dcac15db76af';
 const SIGNER = 'branchLeft/ghost-platform/.github/workflows/activitypub-image.yml';
 
 // Whole-line comments go, so text inside a comment can never satisfy a check.
@@ -289,7 +289,7 @@ test('the checker reports each way the workflow can drift', () => {
     ],
     [
       real.replace(
-        /uses: branchLeft\/github-workflows\/\.github\/workflows\/image-scan\.yml@\S+ # v1\.3\.3\n    with:\n      image: \$\{\{ needs\.push\.outputs\.migrate-image \}\}/,
+        /uses: branchLeft\/github-workflows\/\.github\/workflows\/image-scan\.yml@\S+ # v1\.3\.4\n    with:\n      image: \$\{\{ needs\.push\.outputs\.migrate-image \}\}/,
         'run: echo none'
       ),
       'does not scan the pushed migrate image',

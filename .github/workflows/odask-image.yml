@@ -210,7 +210,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@c6eb228a21574bbb754642a4aff70d1817f3e078 # v1.3.3
+    uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@97d842affb6ca6a556cc727d1a56dcac15db76af # v1.3.4
     with:
       image: ${{ needs.push.outputs.image }}
 
@@ -242,7 +242,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Attest and verify the pushed image
-        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@c6eb228a21574bbb754642a4aff70d1817f3e078 # v1.3.3
+        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@97d842affb6ca6a556cc727d1a56dcac15db76af # v1.3.4
         with:
           image: ${{ env.IMAGE }}
           digest: ${{ needs.push.outputs.digest }}

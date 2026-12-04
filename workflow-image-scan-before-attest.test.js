@@ -17,10 +17,10 @@ const ROOT = import.meta.dirname;
 const WORKFLOWS = path.join(ROOT, '.github', 'workflows');
 const REPO = 'branchLeft/ghost-platform';
 
-// The commit the signed tag v1.3.3 of branchLeft/github-workflows points at.
-const PIN = 'c6eb228a21574bbb754642a4aff70d1817f3e078';
-const SCAN_USES = `branchLeft/github-workflows/.github/workflows/image-scan.yml@${PIN} # v1.3.3`;
-const ATTEST_USES = `branchLeft/github-workflows/.github/actions/attest-and-verify-image@${PIN} # v1.3.3`;
+// The commit the signed tag v1.3.4 of branchLeft/github-workflows points at.
+const PIN = '97d842affb6ca6a556cc727d1a56dcac15db76af';
+const SCAN_USES = `branchLeft/github-workflows/.github/workflows/image-scan.yml@${PIN} # v1.3.4`;
+const ATTEST_USES = `branchLeft/github-workflows/.github/actions/attest-and-verify-image@${PIN} # v1.3.4`;
 
 // workflow file -> the image it pushes.
 const PUBLISHERS = {
@@ -61,7 +61,7 @@ const PUSHES =
 
 const read = (file) => fs.readFileSync(path.join(WORKFLOWS, file), 'utf8');
 // Whole-line comments go, so text inside a comment can never satisfy a check.
-// Trailing comments stay: the `# v1.3.3` beside a pin is part of what is checked.
+// Trailing comments stay: the `# v1.3.4` beside a pin is part of what is checked.
 const uncommented = (text) => text.replace(/^[ \t]*#.*$/gm, '');
 
 function permissionsOf(jobText) {
@@ -165,7 +165,7 @@ export function problems(source, { file, image }) {
   if (!/^ {4}needs: push\s*$/m.test(scan.text)) found.push('scan job does not wait on push');
   const scanUses = /^ {4}uses: (.+)$/m.exec(scan.text);
   if (!scanUses || scanUses[1].trim() !== SCAN_USES) {
-    found.push('scan job does not call image-scan.yml at the pinned v1.3.3');
+    found.push('scan job does not call image-scan.yml at the pinned v1.3.4');
   }
   const scanWith = withKeys(scan.text);
   if (scanWith.image !== '${{ needs.push.outputs.image }}') {
@@ -195,7 +195,7 @@ export function problems(source, { file, image }) {
   }
   const attestUses = [...attest.text.matchAll(/^\s*uses: (\S.*)$/gm)].map((m) => m[1].trim());
   if (!attestUses.includes(ATTEST_USES)) {
-    found.push('attest job does not call attest-and-verify-image at the pinned v1.3.3');
+    found.push('attest job does not call attest-and-verify-image at the pinned v1.3.4');
   }
   if (!/^ {10}digest: \$\{\{ needs\.push\.outputs\.digest \}\}$/m.test(attest.text)) {
     found.push('attest job does not attest the pushed digest');
@@ -242,8 +242,8 @@ export function problems(source, { file, image }) {
 function sharedPinProblems(text) {
   const found = [];
   for (const m of text.matchAll(/uses: (branchLeft\/github-workflows\/\S+)(.*)$/gm)) {
-    if (`${m[1]}${m[2]}` !== `${m[1]} # v1.3.3` || !m[1].endsWith(`@${PIN}`)) {
-      found.push(`github-workflows reference is not pinned to v1.3.3: ${m[0]}`);
+    if (`${m[1]}${m[2]}` !== `${m[1]} # v1.3.4` || !m[1].endsWith(`@${PIN}`)) {
+      found.push(`github-workflows reference is not pinned to v1.3.4: ${m[0]}`);
     }
   }
   return found;
@@ -320,7 +320,7 @@ export function pairProblems(source, { file, images }) {
     }
     const scanUses = /^ {4}uses: (.+)$/m.exec(scan.text);
     if (!scanUses || scanUses[1].trim() !== SCAN_USES) {
-      found.push(`scan-${s} does not call image-scan.yml at the pinned v1.3.3`);
+      found.push(`scan-${s} does not call image-scan.yml at the pinned v1.3.4`);
     }
     const scanWith = withKeys(scan.text);
     if (scanWith.image !== `\${{ needs.push.outputs.${s}-image }}`) {
@@ -351,7 +351,7 @@ export function pairProblems(source, { file, images }) {
     }
     const attestUses = [...attest.text.matchAll(/^\s*uses: (\S.*)$/gm)].map((m) => m[1].trim());
     if (!attestUses.includes(ATTEST_USES)) {
-      found.push(`attest-${s} does not call attest-and-verify-image at the pinned v1.3.3`);
+      found.push(`attest-${s} does not call attest-and-verify-image at the pinned v1.3.4`);
     }
     if (
       !new RegExp(`^ {10}digest: \\$\\{\\{ needs\\.push\\.outputs\\.${s}-digest \\}\\}$`, 'm').test(
@@ -457,7 +457,7 @@ function pairedTests(file, images) {
         // The shared attest is floated to a branch rather than the pin.
         [
           swap(real, `attest-and-verify-image@${PIN}`, 'attest-and-verify-image@main'),
-          'github-workflows reference is not pinned to v1.3.3',
+          'github-workflows reference is not pinned to v1.3.4',
         ]
       );
     });
@@ -539,11 +539,11 @@ for (const [file, value] of Object.entries(PUBLISHERS)) {
         ),
         'input other than the image',
       ],
-      [swap(real, `image-scan.yml@${PIN} # v1.3.3`, `image-scan.yml@${PIN}`), 'pinned to v1.3.3'],
-      [swap(real, `image-scan.yml@${PIN} # v1.3.3`, 'image-scan.yml@v1.0.6'), 'pinned to v1.3.3'],
+      [swap(real, `image-scan.yml@${PIN} # v1.3.4`, `image-scan.yml@${PIN}`), 'pinned to v1.3.4'],
+      [swap(real, `image-scan.yml@${PIN} # v1.3.4`, 'image-scan.yml@v1.0.6'), 'pinned to v1.3.4'],
       [
-        swap(real, `attest-and-verify-image@${PIN} # v1.3.3`, 'attest-and-verify-image@main'),
-        'pinned to v1.3.3',
+        swap(real, `attest-and-verify-image@${PIN} # v1.3.4`, 'attest-and-verify-image@main'),
+        'pinned to v1.3.4',
       ],
       // A copy of the attest comes back, or the signing grant moves.
       [
