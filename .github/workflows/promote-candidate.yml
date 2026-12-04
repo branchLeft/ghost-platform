@@ -9,15 +9,23 @@ name: Promote candidate
 #
 # Fixed code only: no model, no agent and no person in the path. A refusal is a
 # consent predicate, signed like any other, and whoever applies it refuses it.
-# Nothing here pushes an image or calls a host; nothing calls this workflow yet.
-# promote/README.md has the fields, the three jobs and what is not claimed.
+# Nothing here pushes an image or calls a host. Promote candidate runs after
+# promote-candidate-trigger.yml dispatches it for a Ghost pin change, and hands
+# a fast-path release to release-record.yml, which writes the signed record to
+# our object storage. This workflow decides nothing about tenants: which of them
+# move, and when, is the ring controller's, on our own servers.
+# promote/README.md has the fields, the four jobs and what is not claimed.
 #
-# Three jobs, so the one that can sign installs nothing:
+# Four jobs, so the one that can sign installs nothing:
 #   gates   pulls the digest and runs the gate set. Reads packages.
 #   decide  reads Ghost's migrations at both tags and builds the predicate.
 #           Installs the classifier's one dependency. Cannot sign.
 #   attest  checks the predicate file, signs it, verifies it as a host will, and
 #           proves a wrong signer is refused. Installs nothing.
+#   handoff dispatches the record writer for a fast-path predicate and for no
+#           other. Holds `actions: write` and nothing else; it signs nothing and
+#           decides nothing, because the record writer verifies the attestation
+#           again before it signs a record.
 
 on:
   workflow_dispatch:
@@ -311,3 +319,51 @@ jobs:
             --repo branchLeft/ghost-platform \
             --signer-workflow branchLeft/ghost-platform/.github/workflows/promote-candidate.yml \
             --version "$VERSION" --from-version "$FROM_VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The one step that calls the record writer. A fast-path verdict is dispatched
+  # to release-record.yml with the digest the attestation names; the consent route
+  # ends here with a line in the summary and no record, so a release the gates or
+  # the classifier refused never reaches the bucket. It reads the predicate the
+  # attest job signed and holds a single grant, `actions: write`: it cannot sign,
+  # cannot write a package and cannot reach the bucket. release-record.yml verifies
+  # the attestation itself before anything is signed, so this job is a courier and
+  # a wrong input here yields a refused record, not a forged one.
+  handoff:
+    name: Hand a fast-path release to the record writer
+    needs: attest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+
+    steps:
+      - name: Download the predicate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: promotion-predicate
+          path: ${{ runner.temp }}/promotion
+
+      # `shell: bash` so a failed read stops the step. The route and the digest
+      # are read from the predicate that was signed and must agree with this
+      # run's own inputs before anything is dispatched. The dispatch names main;
+      # release-record.yml refuses any other ref itself.
+      - name: Dispatch the record writer on the fast path only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          predicate="$RUNNER_TEMP/promotion/predicate.json"
+          route="$(jq -r '.route' "$predicate")"
+          if [ "$route" != "fast-path" ]; then
+            printf 'No release record written for %s: the route is %s.\n' "$VERSION" "$route" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$(jq -r '.digest' "$predicate")" = "$IMAGE_DIGEST" || { echo "::error::the predicate is not for this digest"; exit 1; }
+          test "$(jq -r '.version' "$predicate")" = "$VERSION" || { echo "::error::the predicate is not for this release"; exit 1; }
+          test "$(jq -r '.fromVersion' "$predicate")" = "$FROM_VERSION" || { echo "::error::the predicate is not from this release"; exit 1; }
+          gh workflow run release-record.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f ghost-version="$VERSION" \
+            -f from-version="$FROM_VERSION" \
+            -f images="ghost-tenant=$IMAGE_DIGEST"
+          printf 'Dispatched the release record writer for %s (%s).\n' "$VERSION" "$IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
