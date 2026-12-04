@@ -153,7 +153,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install Pulumi CLI
-        uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
+        uses: pulumi/actions@0ce33695f880624d4f27bd6db25e680c7df4d551 # v7.2.0
 
       - name: Verify the deploy secrets are present
         run: |
@@ -205,7 +205,7 @@ jobs:
       - name: Decide whether the plan could cost money
         id: spend
         continue-on-error: true
-        uses: branchLeft/github-workflows/.github/actions/spend-gate@f559ca696956d3d58440f56666d85f36c829c08b # v1.2.7
+        uses: branchLeft/github-workflows/.github/actions/spend-gate@97d842affb6ca6a556cc727d1a56dcac15db76af # v1.3.4
         with:
           preview-json: preview.json
           working-directory: infra/demo-host
@@ -369,7 +369,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install Pulumi CLI
-        uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
+        uses: pulumi/actions@0ce33695f880624d4f27bd6db25e680c7df4d551 # v7.2.0
 
       - name: Verify the deploy secrets are present
         run: |
@@ -409,7 +409,7 @@ jobs:
       - name: Decide whether the plan could cost money
         id: spend
         continue-on-error: true
-        uses: branchLeft/github-workflows/.github/actions/spend-gate@f559ca696956d3d58440f56666d85f36c829c08b # v1.2.7
+        uses: branchLeft/github-workflows/.github/actions/spend-gate@97d842affb6ca6a556cc727d1a56dcac15db76af # v1.3.4
         with:
           preview-json: preview.json
           working-directory: infra/demo-host
