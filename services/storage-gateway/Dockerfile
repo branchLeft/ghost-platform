@@ -58,7 +58,8 @@ RUN pnpm prune --prod
 
 FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS runtime
 
-RUN apk upgrade --no-cache zlib
+# libcrypto3 and libssl3 3.5.9-r0 carry high CVEs fixed in 3.5.10-r0.
+RUN apk upgrade --no-cache zlib libcrypto3 libssl3
 
 # npm is not needed to run the service, and its bundled packages are findings
 # of their own, so the shipped image carries none.

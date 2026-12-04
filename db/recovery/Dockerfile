@@ -48,12 +48,15 @@ FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f0
 # to run at all (it shells out to gpg, apt-get and dpkg, and fetches over
 # https via the standard library) -- nothing here is part of the toolchain
 # the image exists to carry. zlib1g is pinned to the fixed version the base
-# digest's zlib finding needs.
+# digest's zlib finding needs. libc6 and libc-bin are pinned to deb13u5, the
+# trixie release that fixes the base's deb13u4 finding.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     gnupg \
     ca-certificates \
     zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
+    libc6=2.41-12+deb13u5 \
+    libc-bin=2.41-12+deb13u5 \
     && rm -rf /var/lib/apt/lists/*
 
 # The exact script db1 itself runs (db/RUNBOOK-db.md §1) to converge onto
