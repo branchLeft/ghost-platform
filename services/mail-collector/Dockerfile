@@ -65,11 +65,15 @@ RUN pnpm run build
 RUN pnpm prune --prod && rm -rf src \
     && cd /app/deadmans-switch && pnpm prune --prod && rm -rf src
 
-USER node
+USER 1000
 
 # The collector's own healthz/metrics surface -- never the drain port of any
 # host it reaches into, and never published to a wider network than ops1's
 # own monitoring reach.
 EXPOSE 8080
+
+# /healthz is unauthenticated and answers once the server is listening (CON-14).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 CMD ["node", "dist/server.js"]
