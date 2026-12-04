@@ -12,6 +12,7 @@ import type { Clock, ConsoleReporter, ExecutePorts, RunOptions } from './execute
 import { FileApprovalLedger, FileRegisterReader } from './fileReaders.js';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { FileStateStore } from './fileStateStore.js';
+import { FileOwnerAddresses } from './ownerAddresses.js';
 import { FileSlotKeys, type SlotKeys } from './slotKeys.js';
 import { redactSecrets } from './redact.js';
 import { parseRunConfig, RunConfigError } from './runConfig.js';
@@ -49,7 +50,12 @@ function composition(config: RunConfig, io: CliIo): HostComposition {
   if (config.tenantEntryFiles === undefined || build === undefined) return {};
   // The controller's own state directory holds the slot keys it makes.
   const slotKeys = new FileSlotKeys(join(dirname(config.stateFile), 'slot-keys'));
-  return { tenantEntryInputs: build(config.tenantEntryFiles, slotKeys), slotKeys };
+  const { ownersFile } = config.tenantEntryFiles;
+  return {
+    tenantEntryInputs: build(config.tenantEntryFiles, slotKeys),
+    slotKeys,
+    ...(ownersFile !== undefined && { ownerAddresses: new FileOwnerAddresses(ownersFile) }),
+  };
 }
 
 const lineConsole = (write: (line: string) => void): ConsoleReporter => ({

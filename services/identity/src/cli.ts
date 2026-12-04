@@ -4,6 +4,7 @@ import { validateConfig } from './config.js';
 import { desiredState } from './desired.js';
 import { managementClient } from './management.js';
 import { reconcile } from './reconcile.js';
+import { withRegisterTenants } from './register.js';
 import { readSmtpPassword } from './smtp.js';
 
 /** Usage: `node dist/cli.js <config.json> [outputs.json]`.
@@ -13,7 +14,11 @@ import { readSmtpPassword } from './smtp.js';
  * it appears in neither `ps` nor a process dump. When the configuration holds
  * an `smtp` block, `ZITADEL_SMTP_PASSWORD_FILE` names the file holding the
  * mail password, read the same way; with no `smtp` block that variable must be
- * unset, so a password is never silently ignored. */
+ * unset, so a password is never silently ignored.
+ *
+ * `--register=<file>` takes the tenant list from an export of the tenant
+ * register (see `register.ts`) instead of the configuration, which must then
+ * name no tenants. */
 async function main(argv: readonly string[]): Promise<number> {
   const flags = argv.filter((a) => a.startsWith('--'));
   const [configPath, outputsPath] = argv.filter((a) => !a.startsWith('--'));
@@ -21,9 +26,12 @@ async function main(argv: readonly string[]): Promise<number> {
     flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3);
   const devConsole = flag('local-dev-console-origin');
   const devPortal = flag('local-dev-portal-origin');
+  const registerPath = flag('register');
   const unknown = flags.filter(
     (f) =>
-      !f.startsWith('--local-dev-console-origin=') && !f.startsWith('--local-dev-portal-origin=')
+      !f.startsWith('--local-dev-console-origin=') &&
+      !f.startsWith('--local-dev-portal-origin=') &&
+      !f.startsWith('--register=')
   );
   if (unknown.length > 0 || (devConsole === undefined) !== (devPortal === undefined)) {
     process.stderr.write(
@@ -39,7 +47,17 @@ async function main(argv: readonly string[]): Promise<number> {
     );
     return 2;
   }
-  const config = validateConfig(JSON.parse(readFileSync(configPath, 'utf8')));
+  const configured: unknown = JSON.parse(readFileSync(configPath, 'utf8'));
+  let raw: unknown = configured;
+  if (registerPath !== undefined) {
+    const merged = withRegisterTenants(configured, () => readFileSync(registerPath, 'utf8'));
+    if ('refusal' in merged) {
+      process.stderr.write(`${merged.refusal}\n`);
+      return 2;
+    }
+    raw = merged.raw;
+  }
+  const config = validateConfig(raw);
   const smtpPasswordFile = process.env['ZITADEL_SMTP_PASSWORD_FILE'];
   if ((config.smtp !== undefined) !== (smtpPasswordFile !== undefined && smtpPasswordFile !== '')) {
     process.stderr.write(

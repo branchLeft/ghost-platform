@@ -25,10 +25,13 @@ jobs:
     name: Pack, attest and release the bundle
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # `packages: read` because the install step pulls `@branchleft/tsconfig` from GitHub
+    # Packages. Without it the GITHUB_TOKEN is refused with a 403 (run 46145787295).
     permissions:
       contents: write
       id-token: write
       attestations: write
+      packages: read
     defaults:
       run:
         working-directory: services/ring-controller

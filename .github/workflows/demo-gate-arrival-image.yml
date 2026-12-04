@@ -15,6 +15,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'services/demo-gate/**'
       - 'services/request-guard/**'
       - 'adapters/sso/**'
@@ -25,6 +26,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'services/demo-gate/**'
       - 'services/request-guard/**'
       - 'adapters/sso/**'

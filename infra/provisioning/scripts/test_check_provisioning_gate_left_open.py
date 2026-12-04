@@ -23,8 +23,6 @@ from typing import Any, Optional
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.normpath(os.path.join(_HERE, "..", "..", ".."))
 _SCRIPT = os.path.join(_HERE, "check_provisioning_gate_left_open.py")
-_WORKFLOW = os.path.join(
-    _REPO_ROOT, ".github", "workflows", "provisioning-gate-watch.yml")
 
 sys.path.insert(0, _HERE)
 import check_provisioning_gate_left_open as watch  # noqa: E402
@@ -134,42 +132,6 @@ class CommandLineTests(unittest.TestCase):
         runs = [_run("in_progress", 300), _run("completed", 9999)]
         done = self._check("true", self._runs_file(runs))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-
-
-class WorkflowWiringTests(unittest.TestCase):
-    def setUp(self) -> None:
-        with open(_WORKFLOW, encoding="utf-8") as fh:
-            self.text = fh.read()
-
-    def test_it_runs_on_a_schedule(self) -> None:
-        self.assertRegex(self.text, r"(?m)^on:\n  schedule:\n    - cron: '")
-
-    def test_the_variable_is_bound_to_the_real_repository_variable(self) -> None:
-        self.assertIn(
-            "FLOW_READY: ${{ vars.TENANT_PROVISIONING_FLOW_HETZNERISED }}",
-            self.text)
-
-    def test_the_gate_variable_name_matches_the_provisioning_workflow(self) -> None:
-        with open(os.path.join(
-                _REPO_ROOT, ".github", "workflows", "provision-tenant.yml"),
-                encoding="utf-8") as fh:
-            gate = fh.read()
-        self.assertIn(
-            "FLOW_READY: ${{ vars.TENANT_PROVISIONING_FLOW_HETZNERISED }}",
-            gate)
-
-    def test_nothing_lets_the_check_pass_without_running(self) -> None:
-        self.assertIsNone(re.search(r"(?m)^\s*continue-on-error:", self.text))
-        self.assertIsNone(re.search(r"(?m)^\s*if:", self.text))
-        self.assertIsNone(re.search(r"\|\|\s*(true|echo|:)", self.text))
-
-    def test_it_runs_the_script_with_the_runs_file(self) -> None:
-        self.assertIn("check_provisioning_gate_left_open.py", self.text)
-        self.assertIn("--runs-file", self.text)
-
-    def test_the_token_can_only_read(self) -> None:
-        self.assertIn("permissions:\n  contents: read\n  actions: read\n",
-                      self.text)
 
 
 if __name__ == "__main__":

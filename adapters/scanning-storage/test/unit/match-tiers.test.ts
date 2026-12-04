@@ -86,7 +86,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await fs.rm(tmpDir, { recursive: true, force: true });
+  // A held verdict can still be writing its quarantine copy when the test ends; retry the removal.
+  await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 interface Built {
@@ -389,6 +390,8 @@ describe('a tier-two match on a tenant', () => {
     verdicts.deliverVerdict(heldDigest, EXACT_CSAM);
 
     await vitestWaitFor(async () => !(await present(adapter, PROCESSED.key)));
+    // The record is written before the quarantined bytes; wait for both before the test ends.
+    await vitestWaitFor(async () => (await quarantined()).includes(heldDigest));
     expect(adapter.wrapped.files.has(ORIGINAL.key)).toBe(false);
     expect(readRefusal(quarantinePath, heldDigest)).toMatchObject({ tier: 'two' });
   });

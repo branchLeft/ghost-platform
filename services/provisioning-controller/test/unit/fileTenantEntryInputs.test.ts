@@ -299,6 +299,16 @@ describe('the sshEntry.inputs configuration has no default', () => {
     expect(config.tenantEntryFiles).toEqual(good);
   });
 
+  it('takes an optional owners file, absolute like the others', () => {
+    const owners = { ...good, ownersFile: '/a/o.json' };
+    expect(parseRunConfig({ ...base, sshEntry: ssh(owners) }).tenantEntryFiles).toEqual(owners);
+    for (const bad of ['o.json', 7, '']) {
+      expect(() =>
+        parseRunConfig({ ...base, sshEntry: ssh({ ...good, ownersFile: bad }) })
+      ).toThrow(/sshEntry\.inputs\.ownersFile is not an absolute path/);
+    }
+  });
+
   it('is required, absolute, and closed to other keys', () => {
     expect(() => parseRunConfig({ ...base, sshEntry: ssh(undefined) })).toThrow(
       /sshEntry\.inputs is required/
@@ -364,8 +374,16 @@ describe('runCli with the file adapter: the shipped wiring end to end', () => {
     readonly stderr: string[];
   }
 
-  async function deploy(modes?: { secrets?: number }): Promise<string> {
-    const f = await files(modes);
+  /**
+   * `owners`: the secrets file holds no owner literal, and the owners file holds these entries,
+   * as the approval record's writer would leave it.
+   */
+  async function deploy(modes?: { secrets?: number; owners?: unknown }): Promise<string> {
+    let f: TenantEntryFiles = await files(modes);
+    if (modes?.owners !== undefined) {
+      await work.json('secrets.json', { template: TEMPLATE });
+      f = { ...f, ownersFile: await work.json('owners.json', { owners: modes.owners }) };
+    }
     const entry = { ...ENTRY, appHostSlot: SLOT, imageDigest: DIGEST };
     const handOver = work.path('hand-over');
     await mkdir(handOver, { mode: 0o700 });
@@ -458,6 +476,33 @@ describe('runCli with the file adapter: the shipped wiring end to end', () => {
     expect(await filesHolding(work.dir, generated, ['payload-secrets.json'])).toEqual([]);
     expect(await work.calledIds()).not.toContain('render-host-secrets');
     expect(await work.calledIds()).not.toContain('create-database');
+  });
+
+  it('takes the owner address from the approval record when the host pins none, and logs it nowhere', async () => {
+    const recorded = 'recorded.owner@example.invalid';
+    const outcome = await run(
+      await deploy({ owners: [{ tenantId: ENTRY.tenantId, address: recorded }] })
+    );
+    expect(outcome.code).toBe(EXIT.complete);
+    const sent = JSON.parse(await readFile(work.path('payload-secrets.json'), 'utf8')) as {
+      values: Record<string, string>;
+    };
+    expect(sent.values['GHOST_OWNER_EMAIL']).toBe(recorded);
+    expect(await everythingLogged(outcome)).not.toContain(recorded);
+    // The address is in the two files the deployment wrote and the host's payload, and nowhere else.
+    expect(
+      await filesHolding(work.dir, recorded, ['ssh', 'payload-secrets.json', 'owners.json'])
+    ).toEqual([]);
+  });
+
+  it('stops the secrets step, sending nothing, for an approved tenant the record holds no address for', async () => {
+    const outcome = await run(
+      await deploy({ owners: [{ tenantId: 'another-tenant', address: 'x@example.invalid' }] })
+    );
+    expect(outcome.code).toBe(EXIT.stopped);
+    expect(outcome.stderr.join('\n')).toContain('no value for GHOST_OWNER_EMAIL');
+    expect(await everythingLogged(outcome)).not.toContain('x@example.invalid');
+    await expect(readFile(work.path('payload-secrets.json'), 'utf8')).rejects.toThrow();
   });
 
   it('starts in the binary’s shape only when the deployment supplies the adapter', async () => {

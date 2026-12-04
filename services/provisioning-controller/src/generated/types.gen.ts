@@ -24,6 +24,16 @@ export type Approval = {
  */
 export type ApprovalScope = 'setup' | 'web-address' | 'first-deploy' | 'departure';
 
+/**
+ * What the owner console sends with an approval. Every property is optional in the schema, so an empty object and no body at all are both valid to the generated server; the empty-object default is what makes it accept a call with no body, as it does not otherwise honour `required: false` on a request body. The service then refuses an `essentials` approval that has no `signup_address` (400 `signup-address-required`).
+ */
+export type ApprovePromotionRequest = {
+    /**
+     * The verified address the request's demo was signed up under. Required in practice for an `essentials` approval. Kept only in the service's private owners file; never in a response, the state file, the approval ledger, a log line or an error.
+     */
+    signup_address?: string;
+};
+
 export type CreatePromotionRequest = {
     tier: PromotionTier;
 };
@@ -283,7 +293,7 @@ export type ListPromotionRequestsResponses = {
 export type ListPromotionRequestsResponse = ListPromotionRequestsResponses[keyof ListPromotionRequestsResponses];
 
 export type ApprovePromotionRequestData = {
-    body?: never;
+    body?: ApprovePromotionRequest;
     path: {
         /**
          * The request's `request_id`.
@@ -296,7 +306,7 @@ export type ApprovePromotionRequestData = {
 
 export type ApprovePromotionRequestErrors = {
     /**
-     * The request does not match this spec (a path, query or body the spec forbids). Answered by the generated server before any handler runs.
+     * Either the call does not match this spec (answered by the generated server before any handler runs), or an `essentials` request was approved with no `signup_address` (`signup-address-required` as the `title`; nothing is recorded). The body never carries an address.
      */
     400: ProblemBody;
     /**

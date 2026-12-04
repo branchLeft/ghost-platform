@@ -9,6 +9,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'services/mailgun-shim/**'
       - '.github/workflows/mailgun-shim-ci.yml'
   # A pull request starts this only when its diff touches something the job
@@ -16,6 +17,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'services/mailgun-shim/**'
       - '.github/workflows/mailgun-shim-ci.yml'
   # A weekly run of the whole tree is the backstop for a read the path lists

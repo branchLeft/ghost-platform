@@ -441,9 +441,13 @@ export function assertNothingLeft(component) {
  * teardown's `rmSync` fails with EPERM.
  */
 export function reclaimHostOwnership(image, hostDir) {
+  // The image defaults to a non-root user (CON-4), so the throwaway container
+  // must ask for root explicitly: chown needs it.
   docker(
     'run',
     '--rm',
+    '--user',
+    '0',
     '-v',
     `${hostDir}:/reclaim`,
     image,

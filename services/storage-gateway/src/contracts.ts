@@ -41,43 +41,25 @@ export interface GatewayRequest {
   readonly bodySha256?: string;
 }
 
-/** Why a request was refused. Stable strings: they are logged and tested. */
+/** Why a request was refused. Stable strings: they are logged and tested. Meanings: contracts.md#refusal-codes. */
 export type RefusalCode =
-  /** A dependency (verifier or credential store) failed; the gateway fails closed. */
   | 'internal-error'
-  /** The signature check refused the request (unsigned, presigned, bad signature, unknown key). */
   | 'signature-refused'
-  /** The credential exists but is not currently usable (see {@link CredentialState}). */
   | 'credential-not-active'
-  /** The credential record is malformed, for example an empty or multi-segment folder. */
   | 'credential-invalid'
-  /** The credential is valid, but not on this listener: a media credential on the state endpoint, or the reverse. */
   | 'profile-not-allowed'
-  /** The request is not one of the seven shapes Ghost sends. */
   | 'operation-not-allowed'
-  /** The request target is malformed or uses an encoding trick. */
   | 'target-malformed'
-  /** The request names a bucket other than the tenant's assigned bucket. */
   | 'bucket-not-allowed'
-  /** The object key is outside the tenant's folder. */
   | 'key-outside-folder'
-  /** The upload id was not issued to this tenant for this object, or is unknown to the gateway. */
   | 'upload-not-bound'
-  /** The tenant is over its request rate. Retryable: the SDK retries a SlowDown. */
   | 'rate-limited'
-  /** Writes are switched off for this tenant or for every tenant. Reads still work. */
   | 'writes-disabled'
-  /** The storage service did not answer inside the gateway's deadline. Retryable. */
   | 'upstream-timeout'
-  /** The storage service could not be reached or sent an answer the gateway cannot relay. Retryable. */
   | 'upstream-unavailable'
-  /** The storage service kept asking the gateway to slow down until the deadline. Retryable. */
   | 'upstream-throttled'
-  /** The tenant already has its share of uploads in flight. Retryable: the SDK retries a SlowDown. */
   | 'tenant-upload-limit'
-  /** The body is larger than the tenant's upload ceiling. Not retryable as sent. */
   | 'body-too-large'
-  /** The body ended short of, ran past, or was cut off before its declared length. */
   | 'body-incomplete';
 
 /** A refusal: always carries a code, a client-safe message and an HTTP status. */

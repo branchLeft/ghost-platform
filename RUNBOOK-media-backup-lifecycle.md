@@ -128,8 +128,15 @@ Expected: four rules; `dumps/` and `binlogs/` show `NoncurrentVersionExpiration`
 `configure_backup_bucket.py` always re-applies the fence, so render the same
 role-aware one that is live:
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
 ```bash
-POLICY_FILE=$(mktemp -t branchleft-tenant-backups-policy); python3 infra/provisioning/scripts/render-bucket-fence-policy.py --bucket branchleft-tenant-backups --project-id 16139785 --writer-access-key "$PROBE_WRITER_ACCESS_KEY_ID" --reader-access-key "$PROBE_READER_ACCESS_KEY_ID" --admin-access-key "$PROBE_OPERATOR_ACCESS_KEY_ID" --endpoint fsn1.your-objectstorage.com --region fsn1 > "$POLICY_FILE"; echo "exit $?"
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
+```bash
+POLICY_FILE=$(mktemp -t branchleft-tenant-backups-policy); python3 infra/provisioning/scripts/render-bucket-fence-policy.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" --bucket branchleft-tenant-backups --project-id 16139785 --writer-access-key "$PROBE_WRITER_ACCESS_KEY_ID" --reader-access-key "$PROBE_READER_ACCESS_KEY_ID" --admin-access-key "$PROBE_OPERATOR_ACCESS_KEY_ID" > "$POLICY_FILE"; echo "exit $?"
 ```
 
 Expected: `exit 0`. Compare it with the live policy; the expected result is no

@@ -1,0 +1,18 @@
+{
+  // The root-level TypeScript: the workflow tests that sit beside the other
+  // root tests, and the text helpers they share. Every other project has its
+  // own tsconfig; these files belong to none of them, so without this one
+  // nothing type-checks them. Node runs them directly (`node --test`), hence
+  // the `.ts` import specifiers and no emit.
+  "extends": "@branchleft/tsconfig/strict-1.json",
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noUncheckedIndexedAccess": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"]
+  },
+  "include": ["workflow-*.test.ts", "test-support/**/*.ts"]
+}

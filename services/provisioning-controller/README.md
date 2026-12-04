@@ -203,9 +203,20 @@ the app host's secrets file by the controller alone.
   `secrets` step: `GHOST_DB_PASSWORD` from the hand-over; the object-store keys as generated
   placeholders marked `placeholder-not-a-credential-` (the slot boots and uploads are refused until
   the storage gateway issues real keys); `GHOST_OWNER_EMAIL`, which is not a secret, from the
-  secrets file's `literals`; every other key from the operating system's random source. Values go
+  secrets file's `literals` for the slot, or from the owners file when it pins none (below); every other key from the operating system's random source. Values go
   to the host on the verb's standard input and are kept nowhere. A typed value for any key the
   controller fills itself is refused, and so is a `values` section in the secrets file.
+- **The owner's address comes from the approval record.** A tenant the secrets file does not pin
+  needs no entry on the host. `FileOwnerAddresses` (`src/ownerAddresses.ts`) reads the optional
+  `sshEntry.inputs.ownersFile`, `{ "owners": [ { "tenantId", "address" } ] }`, written from the
+  recorded approval and not by a person, and `GeneratedTenantEntryInputs` takes the address of the
+  step's tenant from it (the plan's step key is `TENANT/STEP`, so no plan input or digest changes).
+  A literal in the secrets file wins. The file is read with the secrets file's rules (not a link,
+  owned by root or the controller's user, no group or other write, no other read), in full each
+  time and kept nowhere; an entry has exactly those two fields, a tenant appears once, and the
+  address is one plain address (no name, list, comment or line break). An approved tenant with no
+  entry stops its secrets step permanently, naming the slot and never an address. The file's
+  writer is the approve call, which writes `owners.json` (see "State survives a restart"); the relay of that file into the controller's inputs directory is not here: see "Known limits".
 - **No value in a log.** Nothing here writes a log line. The adapter's errors are fixed text and a
   fixed reason code; `redactSecrets` stays as the backstop. `test/unit/dbHandOver.test.ts` runs the
   whole plan with a scan of the output, the state file, the console events and every file under the
@@ -215,7 +226,9 @@ the app host's secrets file by the controller alone.
   address) and `handOverDir`. The key, pinned known-hosts file, hops and limits are `sshEntry`'s.
 
 Known limits: the SSH transport and its file-based inputs are wired (see "Running it"), but
-something must still write those files on the controller host; `publish-hostnames` still takes
+something must still write those files on the controller host, and, for a paying tenant, the
+owners file's relay (the provisioning API writes `owners.json` on approval; copying it into the
+controller's inputs directory is not built); `publish-hostnames` still takes
 its port from the register, not from the claim (`claimOf` is the way a
 deployment's edge step reads the host's number); `confirm-register-assignment` and `escrow-stack-passphrase` go through the fallback, having
 no program of their own. The host needs the owner script and node installed before the `owner` verb
@@ -345,8 +358,12 @@ the service is.
 - **State survives a restart.** `PROVISIONING_STATE_DIR` holds `state.json` (replaced whole by
   a rename after the new content is on disk, mode 0600, refused at start if damaged,
   linked or readable by others) and `approvals.json`, the approval ledger in the shape
-  `FileApprovalLedger` reads, so the executor can be given an approval the console recorded.
-  A change that cannot be written down is undone and answered 500.
+  `FileApprovalLedger` reads, so the executor can be given an approval the console recorded, and
+  `owners.json` (mode 0600), each approved Essentials tenant's owner address in the shape
+  `FileOwnerAddresses` reads. The address is written to that file only: not to the state, the
+  ledger, a response or a log line. An Essentials approval with no `signup_address` is refused
+  with 400 `signup-address-required` and records nothing. A change that cannot be written down is
+  undone and answered 500.
 - **Tickets: every contact request, at every tier.** The state holds a `tickets` list beside
   the requests (a state file written before it existed starts with none). A ticket has a kind
   (`essentials`, `professional-enquiry` or `support`), the contact address and message the
@@ -372,6 +389,11 @@ the service is.
   response says it has. The store takes the controller's reports through
   `recordDepartureProgress`; the executor is not yet wired to send them (a state file written
   before departures existed starts with none).
+- **Approve may carry the verified sign-up address.** The approve call takes an optional JSON
+  body, `{ "signup_address": ... }`, and is valid with no body or `{}`. The generated server
+  rejects an absent body for a body schema without a default, so `ApprovePromotionRequest` has
+  `default: {}`; that is what keeps an older console working. The service accepts the field and
+  does not yet keep it; it is in no response, state file or log line.
 - **Approve starts the move and does not finish it.** The tenant is `essentials` in state
   `provisioning` and the demo is `PROMOTING` until the executor, which is not wired to this
   service, says otherwise. `invoice_ref` stays null until something raises the invoice.
