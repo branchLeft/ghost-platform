@@ -145,7 +145,7 @@ RUN rm -rf /tmp/kalotyp
 # the content directory by the base image's entrypoint, theme by theme.
 # The platform's footer credit goes in after the pins are checked
 # (themes/footer-credit/README.md): one patch per theme, applied with no fuzz,
-# prints it beside Ghost's own "Powered by Ghost", which stays. `patch` is a
+# prints it in place of Ghost's own credit, which it carries as a link. `patch` is a
 # build-time tool only: installed, used and removed in this one layer.
 COPY themes/fetch.mjs themes/verify.mjs themes/manifest.json themes/shipped-trees.txt /tmp/themes/
 COPY themes/lib/ /tmp/themes/lib/

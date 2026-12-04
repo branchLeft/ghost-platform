@@ -22,7 +22,8 @@ import { classifyFile, hostOf } from '../lib/origins.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'manifest.json'), 'utf8'));
 // The platform's default footer credit as render-core names it for every tenant: the one
-// record the footer patches' partial must carry (themes/footer-credit/README.md).
+// record the footer patches' partial must carry (themes/footer-credit/README.md). A list of
+// segments, each a text and an optional link.
 const FOOTER_CREDIT = JSON.parse(
   fs.readFileSync(
     path.join(HERE, '..', '..', 'render-core', 'test', 'golden', 'demo.ghost-settings.json'),
@@ -66,53 +67,63 @@ export function linkedAssets(html) {
 
 // Ghost's own credit links ghost.org ("Powered by Ghost", or "Published with Ghost" in Starter).
 const GHOST_CREDIT = /<a\b[^>]*\bhref=["']https:\/\/ghost\.org\/?["'][^>]*>[^<]*<\/a>/gi;
-const PLATFORM_CREDIT =
-  /<span class="platform-footer-credit"><a href="([^"]*)"[^>]*>([^<]*)<\/a><\/span>/g;
+const PLATFORM_CREDIT = /<span class="platform-footer-credit">.*?<\/span>/gs;
 
-// The footer credits on a rendered page, in page order: Ghost's own and the platform's.
+const escapeHtml = (text) =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+// One segment as the partial prints it: escaped, and a link with rel="noopener" when it has a url.
+const segmentMarkup = (segment) =>
+  segment.url === undefined
+    ? escapeHtml(segment.text)
+    : `<a href="${escapeHtml(segment.url).replaceAll('"', '&quot;')}" rel="noopener">${escapeHtml(segment.text)}</a>`;
+
+// The credit as a rendered page carries it.
+export const CREDIT_MARKUP = `<span class="platform-footer-credit">${FOOTER_CREDIT.segments.map(segmentMarkup).join('')}</span>`;
+
+// The footer credits on a rendered page: the platform's, in page order, and Ghost's own credit
+// links left once the platform's are taken out.
 export function footerCredits(html) {
-  const ghost = [...html.matchAll(GHOST_CREDIT)].map((m) => m.index);
-  const platform = [...html.matchAll(PLATFORM_CREDIT)].map((m) => ({
-    index: m.index,
-    url: m[1],
-    text: m[2],
-  }));
-  return { ghost, platform };
+  const platform = [...html.matchAll(PLATFORM_CREDIT)].map((m) => m[0]);
+  const ghostOutsideCredit = [...html.replace(PLATFORM_CREDIT, '').matchAll(GHOST_CREDIT)].length;
+  const ghostInCredit = platform.flatMap((credit) => [...credit.matchAll(GHOST_CREDIT)]).length;
+  return { platform, ghostOutsideCredit, ghostInCredit };
 }
 
-// A page that carries Ghost's credit carries the platform's beside it, after it, as often.
-export function assertCreditsBesideEachOther(label, html, { required }) {
-  const { ghost, platform } = footerCredits(html);
-  if (required) assert.ok(ghost.length > 0, `${label}: Ghost's own credit is not on the page`);
-  assert.equal(platform.length, ghost.length, `${label}: a platform credit for each Ghost credit`);
-  platform.forEach((credit, i) => {
-    assert.equal(credit.text, FOOTER_CREDIT.text, `${label}: credit text`);
-    assert.equal(credit.url, FOOTER_CREDIT.url, `${label}: credit link`);
-    assert.ok(credit.index > ghost[i], `${label}: the platform's credit follows Ghost's`);
-    const between = html.slice(ghost[i], credit.index);
-    assert.ok(between.length < 400, `${label}: the credits are not side by side`);
-  });
+// The platform's credit is the page's only Ghost credit: "Powered by PublicPress. Published with
+// Ghost." once, in the owner's words with both links, and no second Ghost link beside it.
+// A page that must carry it has it exactly once; one that need not has it once or not at all.
+export function assertOneCredit(label, html, { required }) {
+  const { platform, ghostOutsideCredit, ghostInCredit } = footerCredits(html);
+  if (required) assert.equal(platform.length, 1, `${label}: the platform credit appears once`);
+  else assert.ok(platform.length <= 1, `${label}: the platform credit appears at most once`);
+  platform.forEach((credit) => assert.equal(credit, CREDIT_MARKUP, `${label}: credit markup`));
+  assert.equal(ghostOutsideCredit, 0, `${label}: Ghost's own credit duplicates the platform's`);
+  assert.equal(ghostInCredit, platform.length, `${label}: one Ghost link in the credit`);
 }
 
-describe('the control: the footer credit check fails when either credit is missing', () => {
+describe('the control: the footer credit check fails on a duplicate or a missing credit', () => {
   const ghostOnly = `<footer><a href="https://ghost.org/" target="_blank" rel="noopener">Ghost</a></footer>`;
-  const both = `<footer><a href="https://ghost.org/">Ghost</a>
-    <span class="platform-footer-credit"><a href="${FOOTER_CREDIT.url}" rel="noopener">${FOOTER_CREDIT.text}</a></span></footer>`;
-  it("fails a page with Ghost's credit alone", () => {
-    assert.throws(() => assertCreditsBesideEachOther('ghost only', ghostOnly, { required: true }));
+  const credited = `<footer>${CREDIT_MARKUP}</footer>`;
+  it("fails a page with Ghost's own credit alone", () => {
+    assert.throws(() => assertOneCredit('ghost only', ghostOnly, { required: true }));
   });
-  it('fails a page with the platform credit alone', () => {
-    const platformOnly = both.replace(/<a href="https:\/\/ghost\.org\/">Ghost<\/a>/, '');
-    assert.throws(() =>
-      assertCreditsBesideEachOther('platform only', platformOnly, { required: true })
-    );
+  it("fails a page with the platform credit and Ghost's own credit as well", () => {
+    const both = `<footer><a href="https://ghost.org/">Ghost</a> ${CREDIT_MARKUP}</footer>`;
+    assert.throws(() => assertOneCredit('duplicate', both, { required: true }));
   });
-  it("fails a page that puts the platform credit before Ghost's", () => {
-    const swapped = `<footer>${both.match(/<span.*<\/span>/s)[0]}<a href="https://ghost.org/">Ghost</a></footer>`;
-    assert.throws(() => assertCreditsBesideEachOther('swapped', swapped, { required: true }));
+  it('fails a page with no credit when one is required', () => {
+    assert.throws(() => assertOneCredit('none', '<footer></footer>', { required: true }));
   });
-  it('passes a page with both, in order', () => {
-    assertCreditsBesideEachOther('both', both, { required: true });
+  it('fails a credit that is not the owner wording and links', () => {
+    const edited = credited.replace('publicpress.co.uk', 'example.test');
+    assert.throws(() => assertOneCredit('edited', edited, { required: true }));
+  });
+  it('passes a page with the platform credit alone', () => {
+    assertOneCredit('credit', credited, { required: true });
+  });
+  it('passes an error page with no credit when none is required', () => {
+    assertOneCredit('error', '<footer></footer>', { required: false });
   });
 });
 
@@ -266,12 +277,13 @@ describe('the built image', { skip: IMAGE ? false : 'IMAGE is not set' }, () => 
           `${theme.name}: on Theme default the page must not link the fonts stylesheet`
         );
 
-        // Ghost's own credit stays and the platform's default credit sits beside it, on the
-        // home page and on the theme's error page (Starter keeps its credit in both templates).
-        assertCreditsBesideEachOther(`${theme.name} home page`, html, { required: true });
+        // The platform's default credit stands in place of Ghost's own, so "Published with Ghost"
+        // shows once, on the home page and on the theme's error page (Starter has its credit in
+        // both templates).
+        assertOneCredit(`${theme.name} home page`, html, { required: true });
         const missing = await fetch(`${base}/no-such-page-for-the-footer-credit/`);
         assert.equal(missing.status, 404);
-        assertCreditsBesideEachOther(`${theme.name} error page`, await missing.text(), {
+        assertOneCredit(`${theme.name} error page`, await missing.text(), {
           required: false,
         });
 

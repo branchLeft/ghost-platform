@@ -1,8 +1,8 @@
 #!/bin/sh
-# Puts the platform's footer credit beside Ghost's own in every bundled theme
+# Puts the platform's footer credit in place of Ghost's own in every bundled theme
 # (themes/footer-credit/README.md). Usage: apply.sh THEMES_DIR, the directory
-# holding one directory per bundled theme. Each theme's patch adds one
-# `{{> platform-footer-credit}}` call next to its Ghost credit, applied with no
+# holding one directory per bundled theme. Each theme's patch puts one
+# `{{> platform-footer-credit}}` call where its Ghost credit was, applied with no
 # fuzz; the partial it calls is copied into the theme's partials/. Fails (non-zero,
 # message on stderr) when a patch no longer applies, when a theme in
 # THEMES_DIR has no patch, or when a patch names a theme that is not there, so a

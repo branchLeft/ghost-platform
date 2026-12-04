@@ -25,21 +25,39 @@ export interface CodeInjectionSettings {
 export const CODE_INJECTION_EXPLAINER = 'ALL_CAPS_PLACEHOLDER: code injection explainer copy';
 
 /**
- * The default footer credit every tenant and demo carries, extending Ghost's
- * own "Powered by Ghost" line rather than replacing it. The owner writes the
- * real text and link; both are ALL_CAPS placeholders until then (see
- * settings.md, "Default footer credit").
+ * One run of the default footer credit: its words, and where they link when
+ * `url` is present. A segment without a `url` is plain text. A theme prints
+ * the segments in order with nothing added between them, so the spaces and
+ * the full stops are part of the `text` values.
  */
-export const FOOTER_CREDIT_TEXT = 'FOOTER_CREDIT_TEXT';
-export const FOOTER_CREDIT_URL = 'PUBLICPRESS_MAIN_SITE_URL';
+export interface FooterCreditSegment {
+  readonly text: string;
+  readonly url?: string;
+}
+
+/**
+ * The default footer credit every tenant and demo carries: the owner's wording
+ * "Powered by PublicPress. Published with Ghost." with PublicPress and Ghost
+ * as links (owner, 4 Dec 2026; see settings.md, "Default footer credit"). The
+ * sentence pair holds Ghost's own credit, as a link to ghost.org, so a theme
+ * prints it in place of Ghost's own credit rather than beside it.
+ */
+export const FOOTER_CREDIT_SEGMENTS: readonly FooterCreditSegment[] = [
+  { text: 'Powered by ' },
+  { text: 'PublicPress', url: 'https://publicpress.co.uk/' },
+  { text: '. Published with ' },
+  { text: 'Ghost', url: 'https://ghost.org' },
+  { text: '.' },
+];
 
 export interface FooterCreditSettings {
-  /** The credit's wording: a placeholder until the owner supplies it. */
-  readonly text: string;
-  /** Where the credit links: the main site, a placeholder until supplied. */
-  readonly url: string;
-  /** Always `true`: Ghost's own credit stays and the platform's follows it. */
-  readonly keepGhostCredit: true;
+  /** The credit, in the order it is read: text runs and linked runs. */
+  readonly segments: readonly FooterCreditSegment[];
+  /**
+   * Always `false`: the credit above carries "Published with Ghost" as a link
+   * to ghost.org, so a theme drops its own Ghost credit and the one remains.
+   */
+  readonly keepGhostCredit: false;
 }
 
 export interface GhostSettings extends CodeInjectionSettings {
@@ -73,7 +91,7 @@ export function renderSettings(
   return {
     ...codeInjectionSettings(descriptor.codeInjection),
     codeInjectionExplainer: CODE_INJECTION_EXPLAINER,
-    footerCredit: { text: FOOTER_CREDIT_TEXT, url: FOOTER_CREDIT_URL, keepGhostCredit: true },
+    footerCredit: { segments: FOOTER_CREDIT_SEGMENTS, keepGhostCredit: false },
     members_support_address: renderSendingAddress(descriptor.mail.identity, zones),
     heading_font: '',
     body_font: '',

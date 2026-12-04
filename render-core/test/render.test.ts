@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { TenantDescriptor } from '../src/descriptor.js';
 import { render, renderEdgeSiteBlock, renderIdentity, renderSettings } from '../src/render.js';
-import { FOOTER_CREDIT_TEXT, FOOTER_CREDIT_URL } from '../src/settings.js';
+import { FOOTER_CREDIT_SEGMENTS } from '../src/settings.js';
 import { validate } from '../src/validate.js';
 import {
   TEST_ZONES,
@@ -239,8 +239,8 @@ describe('renderSettings() — codeInjection continuously reconciled', () => {
     expect(settings.codeinjection_head).toContain('analytics-consent');
     expect(settings.codeinjection_foot).toContain('analytics.js');
     // The credit is its own key, never folded into the injection boxes.
-    expect(settings.codeinjection_foot).not.toContain(FOOTER_CREDIT_TEXT);
-    expect(settings.footerCredit.keepGhostCredit).toBe(true);
+    expect(settings.codeinjection_foot).not.toContain('PublicPress');
+    expect(settings.footerCredit.keepGhostCredit).toBe(false);
   });
 
   it.each([
@@ -265,21 +265,48 @@ describe('renderSettings() — codeInjection continuously reconciled', () => {
     }
   );
 
+  // The owner's wording, recorded verbatim on workspace issue 1762: "Powered by PublicPress.
+  // Published with Ghost." with hyperlinks on PublicPress and Ghost. Written out here, not read
+  // back from the constant, so a change to the constant is a change to this test.
+  const OWNER_CREDIT_SEGMENTS = [
+    { text: 'Powered by ' },
+    { text: 'PublicPress', url: 'https://publicpress.co.uk/' },
+    { text: '. Published with ' },
+    { text: 'Ghost', url: 'https://ghost.org' },
+    { text: '.' },
+  ];
+
   it.each([
     ['demo', demoDescriptor],
     ['entry tenant', entryTenantDescriptor],
     ['professional tenant', professionalTenantDescriptor],
   ] as const)(
-    'carries the default footer credit as the owner placeholders for a %s, keeping Ghost credit',
+    "carries the owner's footer credit as segments for a %s, with Ghost's own credit dropped",
     (_label, fixture) => {
       const settings = renderSettings(validate(fixture(), TEST_ZONES), TEST_ZONES);
       expect(settings.footerCredit).toEqual({
-        text: 'FOOTER_CREDIT_TEXT',
-        url: 'PUBLICPRESS_MAIN_SITE_URL',
-        keepGhostCredit: true,
+        segments: OWNER_CREDIT_SEGMENTS,
+        keepGhostCredit: false,
       });
     }
   );
+
+  it('reads exactly the owner sentence pair, with two links and Ghost named once', () => {
+    const { segments } = renderSettings(
+      validate(demoDescriptor(), TEST_ZONES),
+      TEST_ZONES
+    ).footerCredit;
+    expect(segments.map((segment) => segment.text).join('')).toBe(
+      'Powered by PublicPress. Published with Ghost.'
+    );
+    expect(segments.filter((segment) => segment.url !== undefined)).toEqual([
+      { text: 'PublicPress', url: 'https://publicpress.co.uk/' },
+      { text: 'Ghost', url: 'https://ghost.org' },
+    ]);
+    // The credit carries the one Ghost link, so keeping a theme's own Ghost line as well would
+    // print "Published with Ghost" twice.
+    expect(segments.filter((segment) => segment.url === 'https://ghost.org')).toHaveLength(1);
+  });
 
   it('renders the footer credit into ghost-settings.json for every kind, and it never touches code injection', () => {
     for (const fixture of [demoDescriptor, entryTenantDescriptor, professionalTenantDescriptor]) {
@@ -288,9 +315,12 @@ describe('renderSettings() — codeInjection continuously reconciled', () => {
         artefacts.find((a) => a.path === 'ghost-settings.json')!.content
       ) as Record<string, unknown>;
       expect(settings.footerCredit).toEqual({
-        text: FOOTER_CREDIT_TEXT,
-        url: FOOTER_CREDIT_URL,
-        keepGhostCredit: true,
+        segments: FOOTER_CREDIT_SEGMENTS,
+        keepGhostCredit: false,
+      });
+      expect(settings.footerCredit).toEqual({
+        segments: OWNER_CREDIT_SEGMENTS,
+        keepGhostCredit: false,
       });
       expect(settings.codeinjection_head).toBe('');
       expect(settings.codeinjection_foot).toBe('');
