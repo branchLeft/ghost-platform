@@ -17,7 +17,9 @@ FROM node:26.13.1-alpine@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a03404
 # zlib, libcrypto3 and libssl3 carry findings whose fixed releases are newer
 # than the base's packages, so they are upgraded explicitly. Node 26.13.0 has
 # high findings fixed in 26.13.1, which the tag bump above takes.
-RUN apk upgrade --no-cache zlib libcrypto3 libssl3
+# busybox, busybox-binsh and ssl_client 1.37.0-r31 carry high CVE-2026-140044,
+# fixed in 1.37.0-r32 (the image scan blocks the push on it).
+RUN apk upgrade --no-cache zlib libcrypto3 libssl3 busybox busybox-binsh ssl_client
 
 # Node 26 ships without corepack, so pnpm is installed at the version the
 # package.json pins.
@@ -57,7 +59,17 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
     /usr/local/lib/node_modules/pnpm /usr/local/bin/pnpm /usr/local/bin/pnpx /usr/local/bin/pn /usr/local/bin/pnx \
     /root/.local/share/pnpm /root/.cache
 
-USER node
+# A numeric uid, as CON-4 requires; uid 1000 is the `node` user of the base.
+# The demo host's `docker run` overrides this with its own --user, so the
+# image's default never reaches a host.
+USER 1000:1000
+
+# CON-14. The sidecar's own /healthz (200 only when the drain flag is clear and
+# Ghost answers). On a demo host SOCKET_PATH is set and the service listens
+# only on that unix socket, so the probe reads the socket; otherwise it reads
+# PORT on loopback.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["node", "-e", "const h=require('node:http');const s=process.env.SOCKET_PATH;const o=s?{socketPath:s,path:'/healthz'}:{host:'127.0.0.1',port:Number(process.env.PORT)||8080,path:'/healthz'};const r=h.get(o,(res)=>{process.exit(res.statusCode===200?0:1)});r.setTimeout(3000,()=>{r.destroy();process.exit(1)});r.on('error',()=>process.exit(1))"]
 
 # This is the slot's health port, reached over the loopback address the
 # sidecar shares with Ghost via the Ghost container's network namespace --

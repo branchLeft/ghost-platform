@@ -13,9 +13,14 @@ file, the test, the requirements file, the CI workflow that tests them and the C
    the repository is the expected one. The workflow's job has the same `if`.
 2. For each environment in the map, reads it. If it is missing, it is created with a custom
    deployment branch policy and the one policy `main` (branch), then read back.
-3. An environment that already exists is never changed: the script makes no PUT on it, so its
-   required reviewers and other rules stay. It is refused, and no secret is written to it,
-   unless it already allows `main` alone.
+3. An environment that already allows `main` alone is left as it is: no PUT on it. One whose
+   `deployment_branch_policy` is null (any branch may deploy) is tightened to custom policies
+   allowing `main` alone. The PUT replaces the protection rules, so the script reads the
+   reviewers, wait timer, prevent-self-review and admin-bypass flags first and sends them again
+   unchanged, adds the `main` policy, then reads the environment back and fails, writing no
+   secret to it, if a reviewer or the wait timer was lost. If a reviewer cannot be read back
+   into the PUT it is left alone and refused. An environment whose policy is set but is not
+   `main` alone (a human chose it) is refused, never rewritten, and gets no secret.
 4. For each mapped secret, reads the value from the run's environment, fetches the
    environment's public key, seals the value as a libsodium sealed box and PUTs it under its
    target name. A secret empty in the run is skipped, named, and the run ends red.
@@ -23,7 +28,8 @@ file, the test, the requirements file, the CI workflow that tests them and the C
    mapped name is missing.
 
 With `DRY_RUN` anything but `false` (the workflow's `dry_run` input, default true) it only
-reads, and prints what it would create and set.
+reads, and prints what it would create, restrict (`would restrict <environment> to main`, which
+does not fail the run) and set.
 
 The map is `PLACEMENTS` at the top of the script: source name, target name, environments.
 `GEMINI_API_KEY` and any organisation secret are not in it.
@@ -36,7 +42,7 @@ permission table for the endpoints used:
 
 | Permission                                  | Level | Endpoint                                             |
 | ------------------------------------------- | ----- | ---------------------------------------------------- |
-| Administration                              | write | create an environment, add a deployment branch policy |
+| Administration                              | write | create or update an environment, add a deployment branch policy |
 | Environments                                | write | read the public key, write and list environment secrets |
 | Actions                                     | read  | read an environment and its deployment branch policies |
 | Metadata                                    | read  | added by GitHub to every token                       |
@@ -61,8 +67,12 @@ missing name), 2 refused to run, 3 a value was about to be printed.
 - every mapped name is written sealed; the sealed text is not the value; the real sealed box
   round trips when PyNaCl is installed;
 - a dry run makes only GET calls, and only the word `false` turns writing on;
-- a missing environment is created with `main` alone; an existing one is never PUT; an
-  environment without a main-only policy, or with a tag policy named main, is refused and gets no secret;
+- a missing environment is created with `main` alone; an existing main-only one is never PUT;
+  one with a policy that is set but not `main` alone, or with a tag policy named main, is
+  refused, never PUT, and gets no secret;
+- an environment with a null policy is restricted to `main`; the PUT carries its reviewers, wait
+  timer and flags; a fake API that drops them anyway, leaves a stale policy or fails the PUT
+  leaves the run red with no secret written; a dry run says `would restrict` and writes nothing;
 - the run is refused off main, off dispatch, in another repository, without the token;
 - sentinel values never reach the captured output of a live run, a dry run, a verify or a
   failing run, and the reporter refuses a line holding one;
@@ -71,4 +81,5 @@ missing name), 2 refused to run, 3 a value was about to be printed.
 
 Sabotage: with the reporter's check disabled the three reporter cases and the leak case go
 red; with a value also logged on set, the live-run case goes red too; with an existing
-environment rewritten, the refusal cases go red. Restored, all pass.
+environment rewritten, the refusal cases go red; with the reviewers left out of the restricting
+PUT, four restricting cases go red. Restored, all pass.

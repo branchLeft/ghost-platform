@@ -93,6 +93,10 @@ class FakeEnvironment:
     policies: list[dict[str, str]] | None = None  # None: no custom branch policy at all
     rules: list[str] = field(default_factory=list)
     secrets: dict[str, str] = field(default_factory=dict)
+    reviewers: list[tuple[str, int]] = field(default_factory=list)
+    wait_timer: int = 0
+    prevent_self_review: bool = False
+    can_admins_bypass: bool = True
 
 
 def main_only() -> FakeEnvironment:
@@ -106,6 +110,15 @@ class FakeApi:
         self.environments = dict(environments or {})
         self.calls: list[tuple[str, str, object]] = []
 
+    @staticmethod
+    def sent_reviewers(body: Mapping[str, object]) -> list[tuple[str, int]]:
+        listed = body.get("reviewers")
+        found: list[tuple[str, int]] = []
+        if isinstance(listed, list):
+            for entry in listed:
+                found.append((str(entry["type"]), int(entry["id"])))
+        return found
+
     def request(self, method: str, path: str, body: Mapping[str, object] | None = None) -> Response:
         self.calls.append((method, path, body))
         pattern = r"/repos/[^/]+/[^/]+/environments/([^/?]+)(/[^?]*)?(\?.*)?$"
@@ -114,17 +127,41 @@ class FakeApi:
         name, rest = found.group(1), found.group(2) or ""
         env = self.environments.get(name)
         if method == "PUT" and rest == "":
-            self.environments[name] = FakeEnvironment(policies=[])
-            return Response(201, {})
+            if env is None or body is None or "deployment_branch_policy" not in body:
+                self.environments[name] = FakeEnvironment(policies=[])
+                return Response(201, {})
+            # Like GitHub: a PUT replaces the protection rules, so what it omits is cleared.
+            env.reviewers = self.sent_reviewers(body)
+            env.wait_timer = int(str(body.get("wait_timer", 0)))
+            env.prevent_self_review = bool(body.get("prevent_self_review", False))
+            env.can_admins_bypass = bool(body.get("can_admins_bypass", True))
+            if env.policies is None:
+                env.policies = []
+            return Response(200, {})
         if env is None:
             return Response(404, {"message": "Not Found"})
         if method == "GET" and rest == "":
             policy = None if env.policies is None else {"custom_branch_policies": True}
+            rules: list[dict[str, object]] = [{"type": rule} for rule in env.rules]
+            if env.reviewers:
+                rules.append(
+                    {
+                        "type": "required_reviewers",
+                        "prevent_self_review": env.prevent_self_review,
+                        "reviewers": [
+                            {"type": kind, "reviewer": {"id": ident, "login": f"u{ident}"}}
+                            for kind, ident in env.reviewers
+                        ],
+                    }
+                )
+            if env.wait_timer:
+                rules.append({"type": "wait_timer", "wait_timer": env.wait_timer})
             return Response(
                 200,
                 {
                     "deployment_branch_policy": policy,
-                    "protection_rules": [{"type": rule} for rule in env.rules],
+                    "protection_rules": rules,
+                    "can_admins_bypass": env.can_admins_bypass,
                 },
             )
         if rest == "/deployment-branch-policies":
@@ -288,7 +325,7 @@ class CreatesAndNeverWeakens(unittest.TestCase):
             self.assertEqual(env.policies, [{"name": "main", "type": "branch"}])
         self.assertIn("created, main only", out)
 
-    def test_an_existing_environment_is_never_put(self) -> None:
+    def test_an_existing_main_only_environment_is_never_put(self) -> None:
         api = all_environments(production=FakeEnvironment(policies=[{"name": "main", "type": "branch"}], rules=["required_reviewers"]))
         run_main([], run_environ(), api)
         for method, path, _body in api.calls:
@@ -296,15 +333,6 @@ class CreatesAndNeverWeakens(unittest.TestCase):
                 self.assertIn("/secrets/", path)
             self.assertNotIn(method, ("POST", "DELETE", "PATCH"), path)
         self.assertEqual(api.environments["production"].rules, ["required_reviewers"])
-
-    def test_an_environment_with_no_branch_policy_is_refused_and_gets_no_secret(self) -> None:
-        api = all_environments(production=FakeEnvironment(policies=None, rules=["required_reviewers"]))
-        code, out = run_main([], run_environ(), api)
-        self.assertEqual(code, 1)
-        self.assertIn("environment production: REFUSED", out)
-        self.assertEqual(api.environments["production"].secrets, {})
-        self.assertEqual(api.environments["production"].rules, ["required_reviewers"])
-        self.assertTrue(api.environments["production-free"].secrets)
 
     def test_a_policy_that_allows_more_than_main_is_refused(self) -> None:
         for policies in (
@@ -328,11 +356,161 @@ class CreatesAndNeverWeakens(unittest.TestCase):
         self.assertEqual(api.environments["production"].secrets, {})
 
     def test_no_call_other_than_a_get_touches_a_refused_environment(self) -> None:
-        api = all_environments(production=FakeEnvironment(policies=None))
+        api = all_environments(production=FakeEnvironment(policies=[{"name": "*", "type": "branch"}]))
         run_main([], run_environ(), api)
         touched = [c for c in api.calls if "/environments/production/" in c[1] or c[1].endswith("/environments/production")]
         self.assertTrue(touched)
         self.assertEqual({c[0] for c in touched}, {"GET"})
+
+
+REVIEWERS = [("Team", 77), ("User", 12)]
+
+
+def unrestricted(**kept: object) -> FakeEnvironment:
+    """An environment with reviewers and a wait timer but no deployment branch policy at all."""
+    env = FakeEnvironment(policies=None, reviewers=list(REVIEWERS), wait_timer=15, prevent_self_review=True)
+    for key, value in kept.items():
+        setattr(env, key, value)
+    return env
+
+
+def environment_puts(api: FakeApi, environment: str) -> list[tuple[str, str, object]]:
+    return [c for c in api.calls if c[0] == "PUT" and c[1].endswith(f"/environments/{environment}")]
+
+
+def one_unrestricted(api_class: type[FakeApi] = FakeApi) -> FakeApi:
+    """Every planned environment main-only, except hosts-plan, which has no branch policy."""
+    api = api_class({name: main_only() for name in PLAN_ENVIRONMENTS})
+    api.environments["hosts-plan"] = unrestricted()
+    return api
+
+
+class RestrictsAnEnvironmentWithNoBranchPolicy(unittest.TestCase):
+    def test_it_is_restricted_to_main_and_keeps_its_reviewers_and_wait_timer(self) -> None:
+        api = all_environments(**{"hosts-plan": unrestricted(), "release-watcher": unrestricted()})
+        code, out = run_main([], run_environ(), api)
+        self.assertEqual(code, 0)
+        for name in ("hosts-plan", "release-watcher"):
+            env = api.environments[name]
+            self.assertEqual(env.policies, [{"name": "main", "type": "branch"}])
+            self.assertEqual(sorted(env.reviewers), sorted(REVIEWERS))
+            self.assertEqual(env.wait_timer, 15)
+            self.assertTrue(env.prevent_self_review)
+            self.assertTrue(env.can_admins_bypass)
+            self.assertIn(f"environment {name}: restricted to main", out)
+        self.assertTrue(api.environments["hosts-plan"].secrets)
+
+    def test_the_put_resends_reviewers_and_wait_timer_unchanged(self) -> None:
+        api = all_environments(**{"hosts-plan": unrestricted()})
+        run_main([], run_environ(), api)
+        (put,) = environment_puts(api, "hosts-plan")
+        self.assertEqual(
+            put[2],
+            {
+                "wait_timer": 15,
+                "reviewers": [{"type": "Team", "id": 77}, {"type": "User", "id": 12}],
+                "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
+                "prevent_self_review": True,
+                "can_admins_bypass": True,
+            },
+        )
+
+    def test_an_environment_with_no_rules_is_restricted_too(self) -> None:
+        api = all_environments(**{"major-watcher": FakeEnvironment(policies=None)})
+        code, _out = run_main([], run_environ(), api)
+        self.assertEqual(code, 0)
+        self.assertEqual(api.environments["major-watcher"].policies, [{"name": "main", "type": "branch"}])
+        self.assertEqual(api.environments["major-watcher"].reviewers, [])
+
+    def test_a_dry_run_says_it_would_restrict_writes_nothing_and_does_not_fail(self) -> None:
+        names = ("hosts-plan", "demo-host-plan", "release-watcher", "major-watcher")
+        api = all_environments(**{name: unrestricted() for name in names})
+        code, out = run_main([], run_environ(DRY_RUN="true"), api)
+        self.assertEqual(code, 0)
+        self.assertEqual({c[0] for c in api.calls}, {"GET"})
+        for name in names:
+            self.assertIn(f"would restrict {name} to main", out)
+            self.assertIsNone(api.environments[name].policies)
+        self.assertNotIn("REFUSED", out)
+
+    def test_a_policy_set_by_a_human_is_still_refused_in_a_dry_run(self) -> None:
+        api = all_environments(**{"hosts-plan": FakeEnvironment(policies=[{"name": "release/*", "type": "branch"}])})
+        code, out = run_main([], run_environ(DRY_RUN="true"), api)
+        self.assertEqual(code, 1)
+        self.assertIn("environment hosts-plan: REFUSED (branch policy allows more than main)", out)
+
+    def test_a_policy_set_by_a_human_is_never_put(self) -> None:
+        human = FakeEnvironment(policies=[{"name": "v*", "type": "tag"}], reviewers=list(REVIEWERS))
+        api = all_environments(**{"hosts-plan": human})
+        code, _out = run_main([], run_environ(), api)
+        self.assertEqual(code, 1)
+        self.assertEqual(environment_puts(api, "hosts-plan"), [])
+        self.assertEqual(api.environments["hosts-plan"].secrets, {})
+
+    def test_a_stale_branch_policy_left_behind_leaves_it_red_and_without_secrets(self) -> None:
+        class Stale(FakeApi):
+            def request(self, method: str, path: str, body: Mapping[str, object] | None = None) -> Response:
+                reply = super().request(method, path, body)
+                env = self.environments.get("hosts-plan")
+                if method == "PUT" and path.endswith("/environments/hosts-plan") and env is not None:
+                    env.policies = [{"name": "release/*", "type": "branch"}]
+                return reply
+
+        api = one_unrestricted(Stale)
+        code, out = run_main([], run_environ(), api)
+        self.assertEqual(code, 1)
+        self.assertIn("environment hosts-plan: REFUSED (restricted, but not main only", out)
+        self.assertEqual(api.environments["hosts-plan"].secrets, {})
+
+    def test_reviewers_lost_by_the_api_are_caught_and_no_secret_is_written(self) -> None:
+        class Forgetful(FakeApi):
+            def request(self, method: str, path: str, body: Mapping[str, object] | None = None) -> Response:
+                reply = super().request(method, path, body)
+                env = self.environments.get("hosts-plan")
+                if method == "PUT" and path.endswith("/environments/hosts-plan") and env is not None:
+                    env.reviewers = []
+                return reply
+
+        api = one_unrestricted(Forgetful)
+        code, out = run_main([], run_environ(), api)
+        self.assertEqual(code, 1)
+        self.assertIn("environment hosts-plan: REFUSED (restricted, but protection was lost: 2 of 2 reviewers", out)
+        self.assertEqual(api.environments["hosts-plan"].secrets, {})
+
+    def test_reviewers_that_cannot_be_read_back_are_not_rewritten(self) -> None:
+        class Opaque(FakeApi):
+            def request(self, method: str, path: str, body: Mapping[str, object] | None = None) -> Response:
+                reply = super().request(method, path, body)
+                if method == "GET" and path.endswith("/environments/hosts-plan") and isinstance(reply.data, dict):
+                    reply.data["protection_rules"][0]["reviewers"] = [{"type": "User", "reviewer": {}}]
+                return reply
+
+        api = one_unrestricted(Opaque)
+        code, out = run_main([], run_environ(), api)
+        self.assertEqual(code, 1)
+        self.assertIn("environment hosts-plan: REFUSED", out)
+        self.assertEqual(environment_puts(api, "hosts-plan"), [])
+        self.assertIsNone(api.environments["hosts-plan"].policies)
+
+    def test_a_failed_put_stops_the_run_naming_the_call(self) -> None:
+        class Refusing(FakeApi):
+            def request(self, method: str, path: str, body: Mapping[str, object] | None = None) -> Response:
+                if method == "PUT" and path.endswith("/environments/hosts-plan"):
+                    self.calls.append((method, path, body))
+                    return Response(403, {"message": "no"})
+                return super().request(method, path, body)
+
+        api = one_unrestricted(Refusing)
+        code, out = run_main([], run_environ(), api)
+        self.assertEqual(code, 1)
+        self.assertIn("stopped: PUT /repos/branchLeft/ghost-platform/environments/hosts-plan: status 403", out)
+        self.assertEqual(api.environments["hosts-plan"].reviewers, list(REVIEWERS))
+
+    def test_the_verify_step_after_a_restricting_run_passes(self) -> None:
+        api = one_unrestricted()
+        run_main([], run_environ(), api)
+        code, _out = run_main(["--verify"], run_environ(), api)
+        self.assertEqual(code, 0)
 
 
 class RefusesToRunOffMain(unittest.TestCase):

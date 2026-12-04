@@ -17,9 +17,9 @@ const workflow = readFileSync(
   'utf8'
 );
 
-/** The multi-architecture index of node:26.13.0-alpine that the base-image scan was run against. */
+/** The multi-architecture index of node:26.13.1-alpine that the base-image scan was run against. */
 const BASE =
-  'node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216';
+  'node:26.13.1-alpine@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c';
 const RELEASE_SHA = '97d842affb6ca6a556cc727d1a56dcac15db76af';
 
 const withoutComments = (text: string): string =>
@@ -76,8 +76,8 @@ describe('the Dockerfile', () => {
   });
 
   it('runs as the unprivileged node user, with the migrations the store reads at start', () => {
-    expect(runtime).toMatch(/^USER node$/m);
-    expect(runtime?.indexOf('USER node')).toBeGreaterThan(runtime?.indexOf('rm -rf') ?? 0);
+    expect(runtime).toMatch(/^USER 1000:1000$/m);
+    expect(runtime?.indexOf('USER 1000:1000')).toBeGreaterThan(runtime?.indexOf('rm -rf') ?? 0);
     expect(runtime).toMatch(/COPY --from=build \/app\/drizzle \.\/drizzle/);
     expect(runtime).toMatch(/^CMD \["node", "dist\/main\.js"\]$/m);
   });

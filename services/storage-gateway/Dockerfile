@@ -14,9 +14,10 @@
 # binary inside its npm package, so no compiler is needed; the build smoke
 # check in the publish workflow loads it from the built image.
 # Pinned by digest as well as tag: the digest is the multi-architecture index
-# of node:26.13.0-alpine, so a re-pointed tag cannot change what ships.
-# Re-read it when the tag is bumped.
-FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS build
+# of node:26.13.1-alpine, so a re-pointed tag cannot change what ships.
+# Re-read it when the tag is bumped. node 26.13.0 carried high CVEs fixed in
+# 26.13.1, so the base moved there.
+FROM node:26.13.1-alpine@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c AS build
 
 # zlib carries a critical finding whose fixed release is newer than the base.
 RUN apk upgrade --no-cache zlib
@@ -56,9 +57,12 @@ COPY drizzle ./drizzle
 RUN pnpm prune --prod
 
 
-FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS runtime
+FROM node:26.13.1-alpine@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c AS runtime
 
-RUN apk upgrade --no-cache zlib
+# libcrypto3 and libssl3 3.5.9-r0 carry high CVEs fixed in 3.5.10-r0.
+# busybox, busybox-binsh and ssl_client 1.37.0-r31 carry high CVE-2026-140044,
+# fixed in 1.37.0-r32 (the image scan blocks the push on it).
+RUN apk upgrade --no-cache zlib libcrypto3 libssl3 busybox busybox-binsh ssl_client
 
 # npm is not needed to run the service, and its bundled packages are findings
 # of their own, so the shipped image carries none.
@@ -79,7 +83,9 @@ COPY --from=build /app/drizzle ./drizzle
 # volume, which the host mounts and names in STORAGE_GATEWAY_STORE_ANCHOR_PATH.
 RUN mkdir -p /var/lib/storage-gateway && chown node:node /var/lib/storage-gateway
 
-USER node
+# Numeric uid:gid of the node user in this base (1000:1000), so the image gate
+# (CON-4) can read it. Same user as before: the chown above is by name.
+USER 1000:1000
 
 # The tenant-facing listener and the admin listener. The host decides the
 # address each binds to (STORAGE_GATEWAY_LISTEN_HOST and
