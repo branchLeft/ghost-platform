@@ -121,6 +121,7 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     (".github/workflows/infra-demo-host-ci.yml", True, "environment-gated apply"),
     (".github/workflows/mollie-test-charge.yml", True, "test charge"),
     (".github/workflows/promote-candidate.yml", True, "signs the promotion attestation"),
+    (".github/workflows/promote-candidate-trigger.yml", True, "dispatches the promotion signer, holds actions: write"),
     (".github/workflows/registry-push.yml", True, "scans and attests the tenant image"),
     (".github/workflows/odask-image.yml", True, "image workflow"),
     (".github/workflows/publish-ring-controller.yml", True, "package publish"),
@@ -137,6 +138,8 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     # 2. CODEOWNERS and ruleset payloads.
     # 3. Trust roots.
     ("scripts/digest-line-scope.js", True, "the script behind the digest-only merge gate"),
+    ("scripts/derive_promotion_inputs.py", True, "chooses what the promotion signer is dispatched for"),
+    ("scripts/test_derive_promotion_inputs.py", False, "test"),
     ("registers/private-tenant-plan.json", True, "owner's approval register"),
     ("LICENSE", True, "legal text"),
     ("render-core/LICENSE", True, "legal text"),

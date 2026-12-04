@@ -2,7 +2,9 @@ name: Release record workflow CI
 
 # Runs the text checks that pin the release record workflow
 # (workflow-release-record.test.ts): who may run it, which job holds which key,
-# that a record is verified before it is written. Node built-ins only, no
+# that a record is verified before it is written; and the two workflows that
+# call it (workflow-release-handoff.test.ts): the fork-guarded trigger and the
+# handoff job that dispatches it on the fast path only. Node built-ins only, no
 # install, no secret and no network.
 
 on:
@@ -11,14 +13,24 @@ on:
     paths:
       - .github/workflows/release-record.yml
       - .github/workflows/release-record-workflow-ci.yml
+      - .github/workflows/promote-candidate.yml
+      - .github/workflows/promote-candidate-trigger.yml
+      - .github/workflows/registry-push.yml
+      - promote/policy.json
       - workflow-release-record.test.ts
+      - workflow-release-handoff.test.ts
       - test-support/workflow-text.ts
   pull_request:
     branches: [main]
     paths:
       - .github/workflows/release-record.yml
       - .github/workflows/release-record-workflow-ci.yml
+      - .github/workflows/promote-candidate.yml
+      - .github/workflows/promote-candidate-trigger.yml
+      - .github/workflows/registry-push.yml
+      - promote/policy.json
       - workflow-release-record.test.ts
+      - workflow-release-handoff.test.ts
       - test-support/workflow-text.ts
 
 permissions:
@@ -48,4 +60,4 @@ jobs:
           node-version-file: .nvmrc
 
       - name: Test
-        run: node --test workflow-release-record.test.ts
+        run: node --test workflow-release-record.test.ts workflow-release-handoff.test.ts
