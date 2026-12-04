@@ -145,7 +145,7 @@ RUN rm -rf /tmp/kalotyp
 # the content directory by the base image's entrypoint, theme by theme.
 # The platform's footer credit goes in after the pins are checked
 # (themes/footer-credit/README.md): one patch per theme, applied with no fuzz,
-# prints it beside Ghost's own "Powered by Ghost", which stays. `patch` is a
+# prints it in place of Ghost's own credit, which it carries as a link. `patch` is a
 # build-time tool only: installed, used and removed in this one layer.
 COPY themes/fetch.mjs themes/verify.mjs themes/manifest.json themes/shipped-trees.txt /tmp/themes/
 COPY themes/lib/ /tmp/themes/lib/
@@ -220,6 +220,22 @@ RUN set -eux; \
     grep -q '"version": *"11.0.7"' "$dir/package.json"; \
     cd /; rm -rf /tmp/dep-fix
 
+# Ghost's own dompurify 3.4.17 (high, ghsa-hrxw-jjj6-2g2j, fixed in 3.5.0) is
+# reached through the base's Ghost core. The directory is replaced in place with
+# the fixed npm release, checked against its pinned sha512 before it is unpacked.
+# dompurify 3.5.0 has no runtime dependencies. The build fails if the base moved
+# and the directory is no longer there.
+RUN set -eux; \
+    pnpm_dir=/var/lib/ghost/versions/6.78.0/node_modules/.pnpm; \
+    mkdir -p /tmp/dep-fix; cd /tmp/dep-fix; \
+    wget -q -O dompurify.tgz https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz; \
+    echo "2d80b466413c3f5578d89b11613c0c7667bfd844fc4a939ce4003678e1633ff21a76f45dd9fc224f84d5cf9be47f2d17531d76692d946919139df54f34ebfdbf  dompurify.tgz" | sha512sum -c -; \
+    dir="$pnpm_dir/dompurify@3.4.17/node_modules/dompurify"; \
+    test -d "$dir"; rm -rf "$dir"; mkdir -p "$dir"; \
+    tar -xzf dompurify.tgz -C "$dir" --strip-components=1; \
+    grep -q '"version": *"3.5.0"' "$dir/package.json"; \
+    cd /; rm -rf /tmp/dep-fix
+
 COPY docker-entrypoint.branchleft.sh /usr/local/bin/docker-entrypoint.branchleft.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.branchleft.sh
 
@@ -228,10 +244,12 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.branchleft.sh
 # this, so the root-only chown path in the entrypoint is not the deployed one.
 USER 1000
 
-# Ghost's public site API answers 200 once the server is listening and its
-# config loaded (CON-14). It needs no database credentials to answer.
+# The admin API's unauthenticated site endpoint answers 200 once the server is
+# listening and its config loaded (CON-14). It needs no database credentials to
+# answer. With an https `url` Ghost redirects any request that lacks
+# X-Forwarded-Proto: https, so the probe sends it, as render-core's compose does.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-2368}/ghost/api/admin/site/" || exit 1
+  CMD wget -q -O /dev/null --header 'X-Forwarded-Proto: https' "http://127.0.0.1:${PORT:-2368}/ghost/api/admin/site/" || exit 1
 
 ENTRYPOINT ["docker-entrypoint.branchleft.sh"]
 CMD ["node", "current/index.js"]

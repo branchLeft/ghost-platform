@@ -1,4 +1,13 @@
-import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ProvisioningStore, type OwnerEntry, type StoreState } from '../../src/service/store.js';
@@ -170,6 +179,54 @@ describe('the owners file', () => {
       requests: { state: string }[];
     };
     expect(state.requests.map((request) => request.state)).toEqual(['pending']);
+  });
+
+  // Each failure is real, not mocked: a directory where a file goes makes its rename fail after the
+  // temporary file is written, so the write fails at the same point a full disk would.
+  const temporaries = (): string[] =>
+    readdirSync(rig.files.state).filter((name) => name.endsWith('.tmp'));
+
+  it('puts the owners file back exactly as it was when the state cannot be written after it', async () => {
+    const running = await rig.start();
+    const id = await askEssentials(running.baseUrl, TENANT_B, TENANT_B_CREDENTIAL);
+    const before = readFileSync(ownersPath(), 'utf8');
+    // The owners file is written first; the state is the write that fails.
+    rmSync(join(rig.files.state, 'state.json'));
+    mkdirSync(join(rig.files.state, 'state.json'));
+    const answer = await approve(running.baseUrl, id, { signup_address: ADDRESS });
+    expect(answer.status).toBe(500);
+    expect(readFileSync(ownersPath(), 'utf8')).toBe(before);
+    expect(mode(ownersPath())).toBe(0o600);
+    expect(JSON.stringify(running.errors)).not.toContain(ADDRESS);
+  });
+
+  it('removes the owners file a failed approval created, when there was none before it', async () => {
+    const running = await rig.start();
+    const id = await askEssentials(running.baseUrl, TENANT_B, TENANT_B_CREDENTIAL);
+    rmSync(ownersPath());
+    rmSync(join(rig.files.state, 'state.json'));
+    mkdirSync(join(rig.files.state, 'state.json'));
+    const answer = await approve(running.baseUrl, id, { signup_address: ADDRESS });
+    expect(answer.status).toBe(500);
+    expect(existsSync(ownersPath())).toBe(false);
+  });
+
+  it('leaves no temporary file behind when the state write fails', async () => {
+    const running = await rig.start();
+    const id = await askEssentials(running.baseUrl, TENANT_B, TENANT_B_CREDENTIAL);
+    rmSync(join(rig.files.state, 'state.json'));
+    mkdirSync(join(rig.files.state, 'state.json'));
+    await approve(running.baseUrl, id, { signup_address: ADDRESS });
+    expect(temporaries()).toEqual([]);
+  });
+
+  it('leaves no temporary file behind when the owners write fails', async () => {
+    const running = await rig.start();
+    const id = await askEssentials(running.baseUrl, TENANT_B, TENANT_B_CREDENTIAL);
+    rmSync(ownersPath());
+    mkdirSync(ownersPath());
+    await approve(running.baseUrl, id, { signup_address: ADDRESS });
+    expect(temporaries()).toEqual([]);
   });
 
   it('is read back at start, so an approval survives a restart with its address', async () => {

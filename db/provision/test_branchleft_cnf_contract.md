@@ -21,3 +21,11 @@ have failed instead.
 Line-based rather than an INI parse, matching this directory's other
 compose/cnf contract tests: the property asserted here is a single-line
 fact.
+
+## Binlog expiry is the restore window
+
+Point-in-time recovery replays binlogs, so `binlog_expire_logs_seconds`
+is the restore window a paid tenant is promised. The 7-day window is
+asserted twice: the value must be 7 days in seconds, and it must equal
+`prune_backups.PITR_WINDOW_DAYS`. Changing either one alone fails here,
+so the window cannot drift from the backup pruner without a red test.

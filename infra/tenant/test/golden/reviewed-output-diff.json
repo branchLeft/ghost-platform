@@ -101,6 +101,12 @@
     "decision": "mail-spool"
   },
   {
+    "change": "added",
+    "path": "compose.services.ghost.environment.privacy__useGravatar",
+    "after": false,
+    "decision": "render-core-update"
+  },
+  {
     "change": "removed",
     "path": "compose.services.ghost.environment.storage__active",
     "before": "S3Storage",
@@ -475,7 +481,7 @@
   {
     "change": "added",
     "path": "output.ghostSettings",
-    "after": "{\n  \"codeinjection_head\": \"\",\n  \"codeinjection_foot\": \"\",\n  \"codeInjectionExplainer\": \"ALL_CAPS_PLACEHOLDER: code injection explainer copy\",\n  \"members_support_address\": \"hello@zero-mail.example.test\",\n  \"social_web\": false\n}\n",
+    "after": "{\n  \"codeinjection_head\": \"\",\n  \"codeinjection_foot\": \"\",\n  \"codeInjectionExplainer\": \"ALL_CAPS_PLACEHOLDER: code injection explainer copy\",\n  \"footerCredit\": {\n    \"text\": \"FOOTER_CREDIT_TEXT\",\n    \"url\": \"PUBLICPRESS_MAIN_SITE_URL\",\n    \"keepGhostCredit\": true\n  },\n  \"members_support_address\": \"hello@zero-mail.example.test\",\n  \"heading_font\": \"\",\n  \"body_font\": \"\",\n  \"social_web\": false\n}\n",
     "decision": "render-core-artefact"
   },
   {

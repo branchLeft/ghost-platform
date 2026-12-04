@@ -88,7 +88,7 @@ To offer another family, add it to `manifest.json` (below) with a `fallback` of 
 
 ## The platform's footer credit
 
-Every theme prints the platform's default footer credit beside Ghost's own, which stays. The build patches each theme's footer after the pins are checked: `themes/footer-credit/README.md`. A new theme needs its patch there.
+Every theme prints the platform's default footer credit, "Powered by PublicPress. Published with Ghost." with both links, in place of Ghost's own credit, so Ghost is credited once. The build patches each theme's footer after the pins are checked: `themes/footer-credit/README.md`. A new theme needs its patch there.
 
 ## Adding or updating a theme or font
 

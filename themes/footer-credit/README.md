@@ -1,16 +1,16 @@
 # The platform's footer credit in the bundled themes
 
-Every bundled theme prints the platform's default footer credit beside Ghost's own "Powered by Ghost", which stays. `render-core` names the credit for every tenant in `ghost-settings.json` as `footerCredit` (`text`, `url`, `keepGhostCredit: true`; `render-core/src/settings.md`). Ghost has no setting that holds it and a theme cannot read that file, so the image build puts it in the themes.
+Every bundled theme prints the platform's default footer credit, the owner's wording "Powered by PublicPress. Published with Ghost." with PublicPress and Ghost as links, in place of Ghost's own credit line. The credit already carries a "Published with Ghost" link to ghost.org, so Ghost's own line is removed and the credit shows once. `render-core` names the credit for every tenant in `ghost-settings.json` as `footerCredit` (`segments`, each a `text` and an optional `url`, and `keepGhostCredit: false`; `render-core/src/settings.md`). Ghost has no setting that holds it and a theme cannot read that file, so the image build puts it in the themes.
 
 ## What is here
 
-- `platform-footer-credit.hbs`: the partial, one line of markup, `<span class="platform-footer-credit"><a href=URL rel="noopener">TEXT</a></span>`. `TEXT` and `URL` are the placeholders `FOOTER_CREDIT_TEXT` and `PUBLICPRESS_MAIN_SITE_URL`, the same two `render-core` names. The wording and the address are the owner's; when they are supplied they change here and in `render-core` together, and `test_footer_credit.py` fails if they differ.
-- `<theme>.patch`: one patch per bundled theme that adds a `{{> platform-footer-credit}}` call inside the element that holds Ghost's credit, right after it. The footers differ, so each theme has its own:
-  - `gh-powered-by` themes (London, Ruby, Edition, Digest, Bulletin, Journal): after the "Powered by Ghost" line.
+- `platform-footer-credit.hbs`: the partial, one line of markup: a `<span class="platform-footer-credit">` holding each `render-core` segment in order, escaped, a segment with a `url` as `<a href=URL rel="noopener">TEXT</a>`. The wording and the addresses are the owner's; when they change they change here and in `render-core` together, and `test_footer_credit.py` fails if they differ.
+- `<theme>.patch`: one patch per bundled theme that puts a `{{> platform-footer-credit}}` call where Ghost's own credit was, and removes that credit. The footers differ, so each theme has its own:
+  - `gh-powered-by` themes (London, Ruby, Edition, Digest, Bulletin, Journal): the call replaces the "Powered by Ghost" line.
   - Casper: its one-line credit becomes three lines so the call sits inside the same `gh-powered-by` element.
-  - Source: inside `gh-footer-copyright`, after the credit.
-  - Headline, Solo, Episode: these show Ghost's credit only while no custom footer text is set. The call goes after that condition, so the platform's credit shows either way. A tenant that sets custom footer text still hides Ghost's credit in those three themes, as the theme has always allowed; the platform does not change that.
-  - Starter: "Published with Ghost" in `default.hbs` and in `error.hbs`.
+  - Source: the call replaces the credit inside `gh-footer-copyright`.
+  - Headline, Solo, Episode: these showed Ghost's credit only while no custom footer text was set. The copyright line keeps its title and year without Ghost's credit, and the call goes after that condition, so the platform's credit, and so Ghost's link, shows either way. A tenant's custom footer text still replaces the copyright line, as the theme has always allowed, and no longer hides the credit.
+  - Starter: the call replaces "Published with Ghost" in `default.hbs` and in `error.hbs`.
 - `apply.sh THEMES_DIR`: applies each patch with no fuzz and copies the partial into the theme's `partials/`. It fails when a patch no longer applies, when a patch names a theme that is not there, and when a theme has no patch.
 
 ## How it runs
@@ -21,4 +21,4 @@ The base image's entrypoint copies a theme into a site's content directory only 
 
 ## Adding or bumping a theme
 
-A new bundled theme needs a patch (`<theme>.patch`, made against the pinned theme tree, paths `a/` and `b/`). A bump that moves the footer lines makes the build fail at `apply.sh`; re-derive that theme's patch. Both are checked by `test_footer_credit.py`, and the built image by `themes/image/themes.image.test.mjs`, which renders every theme's home page and error page and requires a platform credit after each Ghost credit.
+A new bundled theme needs a patch (`<theme>.patch`, made against the pinned theme tree, paths `a/` and `b/`). A bump that moves the footer lines makes the build fail at `apply.sh`; re-derive that theme's patch. Both are checked by `test_footer_credit.py`, which requires each patch to remove one Ghost credit link for each call it adds, and the built image by `themes/image/themes.image.test.mjs`, which renders every theme's home page and error page and requires the platform's credit exactly as `render-core` names it, once, and no other Ghost credit link.

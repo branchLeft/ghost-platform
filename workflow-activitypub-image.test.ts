@@ -21,9 +21,9 @@ const LICENCE = path.join(ROOT, 'services', 'activitypub', 'LICENSE');
 const REGISTER = path.join(ROOT, 'registers', 'packages.json');
 
 const IMAGE_SCAN =
-  'branchLeft/github-workflows/.github/workflows/image-scan.yml@f559ca696956d3d58440f56666d85f36c829c08b';
+  'branchLeft/github-workflows/.github/workflows/image-scan.yml@c6eb228a21574bbb754642a4aff70d1817f3e078';
 const ATTEST =
-  'branchLeft/github-workflows/.github/actions/attest-and-verify-image@f559ca696956d3d58440f56666d85f36c829c08b';
+  'branchLeft/github-workflows/.github/actions/attest-and-verify-image@c6eb228a21574bbb754642a4aff70d1817f3e078';
 const SIGNER = 'branchLeft/ghost-platform/.github/workflows/activitypub-image.yml';
 
 // Whole-line comments go, so text inside a comment can never satisfy a check.
@@ -235,6 +235,10 @@ test('the upstream licence ships in each image through the overlay', () => {
   assert.match(overlay, /^FROM \$\{UPSTREAM_IMAGE\}$/m);
   assert.match(overlay, /^COPY LICENSE \/licenses\/LICENSE$/m);
   assert.doesNotMatch(overlay, /^(USER|ENTRYPOINT|CMD|ENV)\b/m, 'the overlay changes nothing else');
+  // npm bundles tar 7.5.22, which the scan blocks on and npm 12.2.3 cannot move off.
+  // The service never calls npm, so the overlay removes it rather than installing it.
+  assert.doesNotMatch(overlay, /npm install/, 'the overlay installs no npm');
+  assert.match(overlay, /rm -rf \/usr\/local\/lib\/node_modules\/npm \/usr\/local\/bin\/npm/);
 });
 
 test('the migrate source build pins the six flagged modules and never runs go get -u', () => {
@@ -285,7 +289,7 @@ test('the checker reports each way the workflow can drift', () => {
     ],
     [
       real.replace(
-        /uses: branchLeft\/github-workflows\/\.github\/workflows\/image-scan\.yml@\S+ # v1\.2\.7\n    with:\n      image: \$\{\{ needs\.push\.outputs\.migrate-image \}\}/,
+        /uses: branchLeft\/github-workflows\/\.github\/workflows\/image-scan\.yml@\S+ # v1\.3\.3\n    with:\n      image: \$\{\{ needs\.push\.outputs\.migrate-image \}\}/,
         'run: echo none'
       ),
       'does not scan the pushed migrate image',

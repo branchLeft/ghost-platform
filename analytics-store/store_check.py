@@ -20,16 +20,42 @@ QUERY_USER = "analytics_query"
 SITE_SETTING = "analytics_site"
 PASSWORD_TOKENS = ("{INGEST_PASSWORD}", "{QUERY_PASSWORD}")
 
-_CREATE_TABLE = re.compile(r"CREATE TABLE IF NOT EXISTS (\S+)\s*\(")
-_GRANT = re.compile(r"GRANT\s+(\w+)\s+ON\s+(\S+)\s+TO\s+(\w+)\s*;")
+EVENTS_TABLE = "analytics.analytics_events"
+MV_TABLE = "analytics._mv_hits"
+STORE_TABLES = frozenset({EVENTS_TABLE, MV_TABLE})
+DEFINER_USER = "analytics_definer"
+# The privilege each store user may hold on each store table; anything else is a violation.
+ALLOWED_GRANTS = {
+    INGEST_USER: {EVENTS_TABLE: "INSERT", MV_TABLE: "INSERT"},
+    QUERY_USER: {EVENTS_TABLE: "SELECT", MV_TABLE: "SELECT"},
+    DEFINER_USER: {EVENTS_TABLE: "SELECT", MV_TABLE: "INSERT"},
+}
+
+# String literals are matched so that a comment marker inside one is kept; comments are blanked.
+_COMMENT_OR_STRING = re.compile(
+    r"'(?:[^'\\]|\\.|'')*'|--[^\n]*|/\*.*?\*/",
+    re.DOTALL,
+)
+_CREATE_TABLE = re.compile(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\S+)\s*\(", re.IGNORECASE)
+_GRANT_WORD = re.compile(r"\bGRANT\b", re.IGNORECASE)
+_GRANT_ALL = re.compile(r"\bGRANT\s+ALL\b", re.IGNORECASE)
+_GRANT = re.compile(r"GRANT\s+(\w+)\s+ON\s+(.+?)\s+TO\s+(\w+)", re.IGNORECASE | re.DOTALL)
+_ROW_POLICY_WORDS = re.compile(r"\bROW\s+POLICY\b", re.IGNORECASE)
 _ROW_POLICY = re.compile(
-    r"CREATE ROW POLICY IF NOT EXISTS \S+ ON (\S+) USING (.+?) TO (\w+)\s*;"
+    r"CREATE\s+ROW\s+POLICY\s+(?:IF\s+NOT\s+EXISTS\s+)?\S+\s+ON\s+(\S+)\s+USING\s+(.+?)\s+TO\s+(\w+)",
+    re.IGNORECASE | re.DOTALL,
 )
-_PASSWORD = re.compile(r"IDENTIFIED BY '([^']*)'")
-_MV = re.compile(
-    r"CREATE MATERIALIZED VIEW IF NOT EXISTS \S+ TO (\S+)\s+DEFINER = (\S+) SQL SECURITY DEFINER AS"
+_PASSWORD = re.compile(r"IDENTIFIED\s+BY\s+'([^']*)'", re.IGNORECASE)
+_MV_TARGET = re.compile(
+    r"CREATE\s+MATERIALIZED\s+VIEW\s+IF\s+NOT\s+EXISTS\s+\S+\s+TO\s+(\S+)\s+"
+    r"(?:DEFINER\s*=\s*\S+\s+SQL\s+SECURITY\s+DEFINER\s+)?AS",
+    re.IGNORECASE,
 )
-_MV_SOURCE = re.compile(r"FROM (\S+)\s*;")
+_MV_WORDS = re.compile(r"\bCREATE\s+MATERIALIZED\s+VIEW\b", re.IGNORECASE)
+_MV_DEFINER = re.compile(r"DEFINER\s*=\s*\S+\s+SQL\s+SECURITY\s+DEFINER\s+AS", re.IGNORECASE)
+_TTL = re.compile(r"TTL\s+timestamp\s*\+\s*INTERVAL", re.IGNORECASE)
+_PROFILE = re.compile(r"CREATE SETTINGS PROFILE IF NOT EXISTS (\S+)\s+SETTINGS (.+?)\s+TO (\w+)\s*;", re.S)
+_PROFILE_ASSIGN = re.compile(r"ALTER USER (\w+) SETTINGS PROFILE '([^']+)'")
 
 
 @dataclass
@@ -65,8 +91,18 @@ def render(schema_dir: Path, period: str, ingest_password: str, query_password: 
     return text
 
 
+def strip_comments(sql: str) -> str:
+    """The SQL with every line and block comment blanked. String literals are left whole."""
+
+    def _blank(match: re.Match[str]) -> str:
+        text = match.group(0)
+        return " " if text.startswith(("--", "/*")) else text
+
+    return _COMMENT_OR_STRING.sub(_blank, sql)
+
+
 def _statements(sql: str) -> list[str]:
-    return [chunk for chunk in sql.split(";") if chunk.strip()]
+    return [chunk.strip() for chunk in sql.split(";") if chunk.strip()]
 
 
 def _tables(sql: str) -> dict[str, str]:
@@ -79,8 +115,11 @@ def _tables(sql: str) -> dict[str, str]:
     return tables
 
 
-def check(sql: str, period: str) -> Report:
+def check(raw_sql: str, period: str) -> Report:
+    """Checks the schema fail-closed: comments are blanked first, and anything the regexes do not read is a violation."""
     report = Report()
+    sql = strip_comments(raw_sql)
+    statements = _statements(sql)
     tables = {
         name: statement
         for name, statement in _tables(sql).items()
@@ -89,37 +128,86 @@ def check(sql: str, period: str) -> Report:
     if not tables:
         report.violations.append("no table holds site_uuid; the store has nothing to isolate")
 
-    policies = {
-        (m.group(1), m.group(2).strip(), m.group(3)) for m in _ROW_POLICY.finditer(sql)
-    }
     expected_filter = f"site_uuid = getSetting('{SITE_SETTING}')"
+    filtered: set[str] = set()
+    for statement in statements:
+        if not _ROW_POLICY_WORDS.search(statement):
+            continue
+        match = _ROW_POLICY.fullmatch(statement)
+        if match is None:
+            report.violations.append("a row policy is not in the form the check reads")
+            continue
+        table, using, user = match.groups()
+        if table not in tables:
+            report.violations.append(f"row policy on {table}, which holds no site")
+        elif " ".join(using.split()) != expected_filter:
+            report.violations.append(f"{table}: row policy USING is not the site filter")
+        elif user != QUERY_USER:
+            report.violations.append(f"{table}: row policy applies to {user}; only {QUERY_USER} may have one")
+        else:
+            filtered.add(table)
+
     for table in tables:
-        if (table, expected_filter, QUERY_USER) not in policies:
+        if table not in filtered:
             report.violations.append(f"{table}: no row policy filtering {QUERY_USER} to the per-query site")
 
         if period == PLACEHOLDER_PERIOD:
             report.pending_expiry.append(table)
-        elif "TTL timestamp + INTERVAL" not in tables[table]:
+        elif not _TTL.search(tables[table]):
             report.violations.append(f"{table}: no expiry rule for period {period} days")
 
-    for privilege, _target, user in _GRANT.findall(sql):
-        if user == INGEST_USER and privilege != "INSERT":
-            report.violations.append(f"{INGEST_USER} holds {privilege}; it may only INSERT")
-        if user == QUERY_USER and privilege != "SELECT":
-            report.violations.append(f"{QUERY_USER} holds {privilege}; it may only SELECT")
-    if re.search(r"GRANT\s+ALL\b", sql):
+    profiles = [m for m in _PROFILE.finditer(sql) if m.group(3) == QUERY_USER]
+    if not profiles:
+        report.violations.append(f"{QUERY_USER} has no settings profile")
+    else:
+        profile = profiles[0]
+        name, body = profile.group(1), profile.group(2)
+        if not re.search(r"\breadonly = 1\b", body):
+            report.violations.append(f"{QUERY_USER}'s settings profile does not set readonly = 1")
+        if not re.search(r"\buse_query_cache = 0 READONLY\b", body):
+            report.violations.append(f"{QUERY_USER}'s settings profile does not pin the query cache off")
+        if not re.search(rf"\b{SITE_SETTING} CHANGEABLE_IN_READONLY\b", body):
+            report.violations.append(f"{QUERY_USER}'s settings profile does not leave {SITE_SETTING} changeable")
+        assigned = [
+            m for m in _PROFILE_ASSIGN.finditer(sql) if m.group(1) == QUERY_USER and m.group(2) == name
+        ]
+        if not assigned:
+            report.violations.append(f"{QUERY_USER} is not assigned its settings profile {name}")
+        elif assigned[0].start() < profile.start():
+            report.violations.append(f"{QUERY_USER} is assigned {name} before the profile is created")
+
+    for statement in statements:
+        if not _GRANT_WORD.search(statement):
+            continue
+        match = _GRANT.fullmatch(statement)
+        if match is None:
+            report.violations.append("a grant is not in the form the check reads")
+            continue
+        privilege, target_list, user = match.groups()
+        privilege = privilege.upper()
+        if user not in ALLOWED_GRANTS:
+            report.violations.append(f"a grant is made to {user}, which is not a store user")
+            continue
+        for target in (part.strip() for part in target_list.split(",")):
+            if target not in STORE_TABLES:
+                report.violations.append(f"{user} is granted {privilege} on {target}, which is not a store table")
+            elif privilege != ALLOWED_GRANTS[user].get(target):
+                report.violations.append(
+                    f"{user} holds {privilege} on {target}; it may only {ALLOWED_GRANTS[user].get(target)}"
+                )
+    if _GRANT_ALL.search(sql):
         report.violations.append("a GRANT ALL is present")
 
     for password in _PASSWORD.findall(sql):
         if password not in PASSWORD_TOKENS:
             report.violations.append("a literal password is written into the schema")
 
-    if "CREATE MATERIALIZED VIEW" in sql and not _MV.search(sql):
+    if _MV_WORDS.search(sql) and not _MV_DEFINER.search(sql):
         report.violations.append("the materialised view does not run as a definer (SQL SECURITY DEFINER)")
-    for target, _definer in _MV.findall(sql):
+    for target in _MV_TARGET.findall(sql):
         if target not in tables:
             report.violations.append(f"materialised view writes to {target}, which holds no site")
-    if "FROM analytics.analytics_events" not in sql:
+    if f"FROM {EVENTS_TABLE}" not in sql:
         report.violations.append("the materialised view does not read the raw events table")
     return report
 
