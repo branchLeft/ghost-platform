@@ -38,6 +38,13 @@ export interface Rig {
   readonly departureCalls: string[];
   /** The lines the console wrote through `onError`. */
   readonly errors: string[];
+  /** Every approval the console wrote to the portal database, in order (repeats included). */
+  readonly recorded: {
+    approvalId: string;
+    tenantId: string;
+    approvedAt: string;
+    scopes: readonly string[];
+  }[];
   /** A browser signed in to the console as the owner. */
   ownerBrowser(): Promise<Browser>;
   /** A POST with this console's origin, as a form submit from its own page. */
@@ -64,6 +71,8 @@ export interface RigOptions {
   readonly demosWithoutRequest?: readonly string[];
   /** What the controller's approval waits on; left out, no tenant has a document pending. */
   readonly documents?: DocumentsGate;
+  /** The database refuses every approval write, as it does for a tenant that is not registered. */
+  readonly recordFails?: boolean;
 }
 
 /** The request ids the mock hands out, in order, so a test can name them. */
@@ -119,6 +128,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
   };
 
   const errors: string[] = [];
+  const recorded: Rig['recorded'] = [];
   const issuer = new FakeIssuer();
   const build = options.build ?? createOwnerConsole;
   const console_ = await serve((origin) =>
@@ -137,6 +147,12 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
         countProfessionalEnquiries: () => Promise.resolve(0),
         listErasureRequests: () => Promise.resolve([]),
         waitingCount: () => Promise.resolve(0),
+        recordApproval: (approval: Rig['recorded'][number]) => {
+          if (options.recordFails === true)
+            return Promise.reject(new Error('refused by the table'));
+          recorded.push(approval);
+          return Promise.resolve(approval);
+        },
         demoRequest: (demoId: string) =>
           Promise.resolve(
             (options.demosWithoutRequest ?? []).includes(demoId)
@@ -169,6 +185,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     approveAddresses,
     departureCalls,
     errors,
+    recorded,
     async ownerBrowser() {
       const browser = new Browser(console_.origin);
       const token = mint({ org: OWNER_ORG, client: CLIENT_CONSOLE, role: 'owner' });

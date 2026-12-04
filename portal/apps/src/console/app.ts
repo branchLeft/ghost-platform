@@ -63,11 +63,15 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   const requests = createRequestsScreen(
     options.provisioning,
     options.ownerOrgId,
-    async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress
+    async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress,
+    (approval) => options.db.recordApproval(approval)
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
-  const departures = createDeparturesScreen(options.provisioning, options.ownerOrgId, async () =>
-    (await options.db.listHealth()).map((tenant) => tenant.tenantId)
+  const departures = createDeparturesScreen(
+    options.provisioning,
+    options.ownerOrgId,
+    async () => (await options.db.listHealth()).map((tenant) => tenant.tenantId),
+    (approval) => options.db.recordApproval(approval)
   );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
   return createShell<true>({

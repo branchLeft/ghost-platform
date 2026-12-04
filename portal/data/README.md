@@ -269,6 +269,47 @@ holds the tests, including the sabotage that drops the trigger inside a rolled-b
 transaction and shows no history is left, and the closed-world tampers pin the
 trigger, the function and the grants.
 
+## The owner's approvals and the controller's read of the register
+
+**The facts the controller plans from.** `portal.tenant_register` also holds
+nine provisioning facts, set by the owner role alone and each recorded in the
+history like any other setting: `app_host_port`, `app_host_uid`, `state_folder`,
+`media_folder`, `media_bucket`, `image_digest`, `mail_enabled` and
+`backups_enabled` (both default true, as the controller's own plan treats an
+absent value) and `media_mode` (`gateway` or `s3`, default `gateway`). The rules
+are the controller's own (`provisioningFacts.ts`, which cannot import the
+controller and mirrors its validator; a test reads the controller's source and
+fails when either side drifts), and each is a CHECK on the table as well as in
+the code. A state or media folder is unique across tenants and never a tenant's
+id; a port or uid is unique on its host. `OwnerDb` has `setProvisioningFacts`
+and `provisioningFactsOf`.
+
+**The approvals.** `portal.approval` is the ledger of the owner's decisions: an
+`approval_id` the provisioning API issued, the `tenant_id`, `approved_at`, and
+`scopes` (the three onboarding scopes together, or `departure` alone). The
+console writes the approval the API answered with, once, through
+`OwnerDb.recordApproval`, which is idempotent on the id and refuses
+(`ApprovalConflictError`) a second write of the same id that differs. The owner
+role is the table's only writer. Nothing can change or remove a row: no role
+holds `UPDATE`, `DELETE` or `TRUNCATE` on it, and a trigger on each of the three
+refuses them for any role, the table's owner included (`restrict_violation`).
+`OwnerDb.approvalsOf` reads one tenant's approvals, oldest first.
+
+**The controller role.** `portal_controller` is a fifth role with one login. It
+holds `SELECT` and nothing else: every row of the register but only the columns
+the controller's plan takes, the tenant's slug (`tenant_name`) among them, and
+not the account or the identity-provider organisation; the approvals, and the connected domains' names
+and tenant ids. A `controller_read` policy lets it past row security on those
+three tables, where every other role stays confined to its own tenant. No other
+login can assume the role, and the controller login can assume no other. The
+grant is pinned by the provisioning manifest, and `test/controllerRole.test.ts`
+reads what the server says the role holds, apart from the manifest: it is red
+with any extra grant (the sabotage cases there) and green as shipped.
+
+The controller's database adapter (reading the register and the approvals
+through its existing ports) is built separately; the file adapters stay usable
+until it lands.
+
 ## Versioned documents and acceptance
 
 `document_version` has no row-level policy: it holds no tenant's data, and a
@@ -747,6 +788,7 @@ the variable itself is refused.
 | `PORTAL_OWNER_PASSWORD_FILE`       | password for the owner login (printable ASCII)                                |
 | `PORTAL_PROVISIONER_PASSWORD_FILE` | password for the provisioner login (printable ASCII)                          |
 | `PORTAL_PROSPECT_PASSWORD_FILE`    | optional: password for the prospect login (printable ASCII); see below        |
+| `PORTAL_CONTROLLER_PASSWORD_FILE`  | password for the controller login (printable ASCII)                           |
 | `PORTAL_MIGRATOR_PASSWORD_FILE`    | password for the migrator login (printable ASCII)                             |
 | `PORTAL_MIGRATOR_URL_FILE`         | `--migrate-only` only: the migrator login's connection URL, password included |
 | `PORTAL_DATABASE_NAME`             | optional, default `portal`                                                    |
@@ -754,10 +796,11 @@ the variable itself is refused.
 | `PORTAL_OWNER_LOGIN`               | optional, default `portal_owner_login`                                        |
 | `PORTAL_PROVISIONER_LOGIN`         | optional, default `portal_provisioner_login`                                  |
 | `PORTAL_PROSPECT_LOGIN`            | optional, default `portal_prospect_login`                                     |
+| `PORTAL_CONTROLLER_LOGIN`          | optional, default `portal_controller_login`                                   |
 | `PORTAL_MIGRATOR_LOGIN`            | optional, default `portal_migrator_login`                                     |
 
-The five logins must differ. A full run needs the tenant, owner, provisioner
-and migrator password files: a run without one is refused rather than
+The six logins must differ. A full run needs the tenant, owner, provisioner,
+controller and migrator password files: a run without one is refused rather than
 provisioning the others alone. The prospect password file is the one optional
 file, because the front door that will use the prospect login is not built yet
 and nothing holds its password. Without the file, a run that creates the login
@@ -771,7 +814,7 @@ it: the full run creates the role and login, gives them what the manifest grants
 on what is already there, and applies the pending migrations.
 
 The command creates what is absent, checks everything, and repairs nothing.
-`provision/manifest.ts` is the closed manifest: the four roles and five logins
+`provision/manifest.ts` is the closed manifest: the five roles and six logins
 with their exact attributes (all `NOINHERIT`; the apps always `SET LOCAL
 ROLE`), one membership per login but the migrator's, and every grant, each
 justified by a call site. No role may `DELETE`, the owner role may not
@@ -869,11 +912,14 @@ node dist/provision/provisionMain.js --add-principals
 ```
 
 For a database provisioned by an older image that lacks principals this image's
-manifest names (the provisioner or the prospect role and login), with no
+manifest names (the provisioner, prospect or controller role and login), with no
 password to hand for the logins that exist. Reads `PORTAL_ADMIN_URL_FILE` and
 `PORTAL_MIGRATOR_URL_FILE` (and the optional name variables). It reads no
-password file but two optional ones, `PORTAL_PROVISIONER_PASSWORD_FILE` and
-`PORTAL_PROSPECT_PASSWORD_FILE`, the passwords to create those two logins with.
+password file but three optional ones, `PORTAL_PROVISIONER_PASSWORD_FILE`,
+`PORTAL_PROSPECT_PASSWORD_FILE` and `PORTAL_CONTROLLER_PASSWORD_FILE`, the
+passwords to create those logins with. A database provisioned before the
+controller role existed needs this run before `--migrate-only`: the migrations
+name the role in their policies, and `--migrate-only` refuses while it is absent.
 It does three things:
 
 1. As the administrator, in one transaction in the portal database, creates

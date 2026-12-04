@@ -1,4 +1,5 @@
 import {
+  CONTROLLER,
   MIGRATOR,
   OTHER_DB,
   OWNER,
@@ -959,6 +960,95 @@ $$`,
     undo: [[P, 'REVOKE UPDATE (tier) ON portal.tenant_register FROM portal_tenant']],
     expect: /extra M07: .*tier.*portal_tenant/,
   },
+  // The owner's approvals are append-only and the controller's role reads and writes nothing:
+  // each extra privilege below is what the grant test must refuse.
+  {
+    id: 'M06',
+    title: 'UPDATE on the approvals given to the controller role',
+    apply: [[P, 'GRANT UPDATE ON portal.approval TO portal_controller']],
+    undo: [[P, 'REVOKE UPDATE ON portal.approval FROM portal_controller']],
+    expect: /extra M06: UPDATE on table portal.approval to portal_controller/,
+  },
+  {
+    id: 'M06',
+    title: 'DELETE on the approvals given to the owner role',
+    apply: [[P, 'GRANT DELETE ON portal.approval TO portal_owner']],
+    undo: [[P, 'REVOKE DELETE ON portal.approval FROM portal_owner']],
+    expect: /extra M06: DELETE on table portal.approval to portal_owner/,
+  },
+  {
+    id: 'M06',
+    title: 'UPDATE on the approvals given to the owner role',
+    apply: [[P, 'GRANT UPDATE ON portal.approval TO portal_owner']],
+    undo: [[P, 'REVOKE UPDATE ON portal.approval FROM portal_owner']],
+    expect: /extra M06: UPDATE on table portal.approval to portal_owner/,
+  },
+  {
+    id: 'M06',
+    title: 'INSERT on the approvals given to the controller role',
+    apply: [[P, 'GRANT INSERT ON portal.approval TO portal_controller']],
+    undo: [[P, 'REVOKE INSERT ON portal.approval FROM portal_controller']],
+    expect: /extra M06: INSERT on table portal.approval to portal_controller/,
+  },
+  {
+    id: 'M06',
+    title: 'SELECT on the accounts given to the controller role',
+    apply: [[P, 'GRANT SELECT ON portal.account TO portal_controller']],
+    undo: [[P, 'REVOKE SELECT ON portal.account FROM portal_controller']],
+    expect: /extra M06: SELECT on table portal.account to portal_controller/,
+  },
+  {
+    id: 'M07',
+    title: 'INSERT on an approval audit column given to the owner role',
+    apply: [[P, 'GRANT INSERT (recorded_by_login) ON portal.approval TO portal_owner']],
+    undo: [[P, 'REVOKE INSERT (recorded_by_login) ON portal.approval FROM portal_owner']],
+    expect: /extra M07: .*recorded_by_login.*portal_owner/,
+  },
+  {
+    id: 'M07',
+    title: 'SELECT on the identity-provider organisation column given to the controller role',
+    apply: [[P, 'GRANT SELECT (zitadel_org_id) ON portal.tenant_register TO portal_controller']],
+    undo: [[P, 'REVOKE SELECT (zitadel_org_id) ON portal.tenant_register FROM portal_controller']],
+    expect: /extra M07: .*zitadel_org_id.*portal_controller/,
+  },
+  {
+    id: 'M07',
+    title: 'UPDATE on a register fact given to the controller role',
+    apply: [[P, 'GRANT UPDATE (image_digest) ON portal.tenant_register TO portal_controller']],
+    undo: [[P, 'REVOKE UPDATE (image_digest) ON portal.tenant_register FROM portal_controller']],
+    expect: /extra M07: .*image_digest.*portal_controller/,
+  },
+  {
+    id: 'M07',
+    title: 'UPDATE on a register fact given to the tenant role',
+    apply: [[P, 'GRANT UPDATE (app_host_port) ON portal.tenant_register TO portal_tenant']],
+    undo: [[P, 'REVOKE UPDATE (app_host_port) ON portal.tenant_register FROM portal_tenant']],
+    expect: /extra M07: .*app_host_port.*portal_tenant/,
+  },
+  {
+    id: 'M21',
+    title: 'the approvals’ append-only trigger dropped',
+    apply: [[P, 'DROP TRIGGER approval_append_only ON portal.approval']],
+    undo: [
+      [
+        P,
+        'CREATE TRIGGER approval_append_only BEFORE UPDATE OR DELETE ON portal.approval FOR EACH ROW EXECUTE FUNCTION portal.refuse_approval_change()',
+      ],
+    ],
+    expect: /missing M21: portal\.approval trigger approval_append_only/,
+  },
+  {
+    id: 'M21',
+    title: 'the approvals’ truncate trigger dropped',
+    apply: [[P, 'DROP TRIGGER approval_no_truncate ON portal.approval']],
+    undo: [
+      [
+        P,
+        'CREATE TRIGGER approval_no_truncate BEFORE TRUNCATE ON portal.approval FOR EACH STATEMENT EXECUTE FUNCTION portal.refuse_approval_change()',
+      ],
+    ],
+    expect: /missing M21: portal\.approval trigger approval_no_truncate/,
+  },
 ];
 
 /** One per ACL family: a manifest grant taken away. */
@@ -1119,5 +1209,53 @@ export const MISSING: readonly Tamper[] = [
     apply: [[PG, `REVOKE portal_prospect FROM ${PROSPECT}`]],
     undo: [[PG, `GRANT portal_prospect TO ${PROSPECT}`]],
     expect: new RegExp(`missing M02: ${PROSPECT} is a member of portal_prospect`),
+  },
+  {
+    id: 'M06',
+    title: "the controller role's SELECT on the approvals",
+    apply: [[P, 'REVOKE SELECT ON portal.approval FROM portal_controller']],
+    undo: [[P, 'GRANT SELECT ON portal.approval TO portal_controller']],
+    expect: /missing M06: SELECT on table portal.approval to portal_controller/,
+  },
+  {
+    id: 'M07',
+    title: "the controller role's SELECT on a register column of its plan",
+    apply: [[P, 'REVOKE SELECT (state_folder) ON portal.tenant_register FROM portal_controller']],
+    undo: [[P, 'GRANT SELECT (state_folder) ON portal.tenant_register TO portal_controller']],
+    expect:
+      /missing M07: SELECT on column portal.tenant_register.state_folder to portal_controller/,
+  },
+  {
+    id: 'M05',
+    title: "the controller role's USAGE on schema portal",
+    apply: [[P, 'REVOKE USAGE ON SCHEMA portal FROM portal_controller']],
+    undo: [[P, 'GRANT USAGE ON SCHEMA portal TO portal_controller']],
+    expect: /missing M05: USAGE on schema portal to portal_controller/,
+  },
+  {
+    id: 'M04',
+    title: "the controller login's CONNECT",
+    apply: [[PG, `REVOKE CONNECT ON DATABASE ${P} FROM ${CONTROLLER}`]],
+    undo: [[PG, `GRANT CONNECT ON DATABASE ${P} TO ${CONTROLLER}`]],
+    expect: new RegExp(`missing M04: CONNECT on database ${P} to ${CONTROLLER}`),
+  },
+  {
+    id: 'M02',
+    title: "the controller login's membership",
+    apply: [[PG, `REVOKE portal_controller FROM ${CONTROLLER}`]],
+    undo: [[PG, `GRANT portal_controller TO ${CONTROLLER}`]],
+    expect: new RegExp(`missing M02: ${CONTROLLER} is a member of portal_controller`),
+  },
+  {
+    id: 'M20',
+    title: "the controller's read policy dropped from the register",
+    apply: [[P, 'DROP POLICY controller_read ON portal.tenant_register']],
+    undo: [
+      [
+        P,
+        'CREATE POLICY controller_read ON portal.tenant_register AS PERMISSIVE FOR SELECT TO portal_controller USING (true)',
+      ],
+    ],
+    expect: /missing M20: policy controller_read on portal.tenant_register: cmd=r/,
   },
 ];
