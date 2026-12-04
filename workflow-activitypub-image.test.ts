@@ -235,6 +235,10 @@ test('the upstream licence ships in each image through the overlay', () => {
   assert.match(overlay, /^FROM \$\{UPSTREAM_IMAGE\}$/m);
   assert.match(overlay, /^COPY LICENSE \/licenses\/LICENSE$/m);
   assert.doesNotMatch(overlay, /^(USER|ENTRYPOINT|CMD|ENV)\b/m, 'the overlay changes nothing else');
+  // npm bundles tar 7.5.22, which the scan blocks on and npm 12.2.3 cannot move off.
+  // The service never calls npm, so the overlay removes it rather than installing it.
+  assert.doesNotMatch(overlay, /npm install/, 'the overlay installs no npm');
+  assert.match(overlay, /rm -rf \/usr\/local\/lib\/node_modules\/npm \/usr\/local\/bin\/npm/);
 });
 
 test('the migrate source build pins the six flagged modules and never runs go get -u', () => {
