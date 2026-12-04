@@ -1,44 +1,64 @@
 name: Portal journey
 
-# Walks the promotion journey in a real browser (Chromium through Playwright,
-# a pinned version) and uploads one screenshot per screen as a workflow
-# artifact: sign in, See my demo, Ask for Essentials, the owner's console
-# sign-in, the queue and its Approve button, then the Essentials site; and a
-# second run, the Professional enquiry, to its confirmation. The walk is the
-# list in portal/apps/test/journey/steps/index.ts.
+# Walks the portal in a real browser (Chromium through Playwright, a pinned
+# version) and uploads the screenshots as workflow artifacts, one artifact for
+# each delivered feature it shows:
+#   - portal-journey-six-screens: sign in, See my demo, Ask for Essentials, the
+#     owner's console sign-in, the queue and its Approve button, then the
+#     Essentials site (the list in portal/apps/test/journey/steps/index.ts);
+#   - portal-journey-professional-enquiry: the Professional enquiry to its
+#     confirmation;
+#   - portal-journey-moderation-settings: a real tenant's settings page (the
+#     floor with no switch, the comment checks saved) and a demo slot's;
+#   - portal-journey-support-ticket: a ticket from the home screen, and the
+#     email it sends with the tenant, Ghost version and screen filled in;
+#   - portal-journey-document-set: the terms and the sub-processor lists, marked
+#     and dated, the tenant's acceptance;
+#   - portal-journey-owner-publishes-document: the owner publishes a version in
+#     the console and the tenant's documents page shows it;
+#   - portal-journey-controls: the screenshots of the deliberate failures.
+# A feature with no screen in the portal has no walk, and the summary of every
+# run lists the walks it made.
 #
-# What it runs against, from the `image` input:
-#   - empty (a pull request, a push, a manual run with no image): the tenant
-#     portal and the owner console built from this checkout, as their own
-#     processes with the variables and files they read in production;
-#   - a digest reference: the pushed image itself. It runs on main when
+# What it runs against:
+#   - a pull request: the tenant portal and the owner console built from this
+#     checkout, as their own processes with the variables and files they read in
+#     production (a pull request pushes no image);
+#   - every other run: an image named by digest, never a checkout build. The
+#     digest is the `image` input of a manual run (a full reference or just
+#     `sha256:<64 hex>` of ghcr.io/branchleft/portal-apps; the image an
+#     environment runs is its pin); with no input, and on a push, the newest
+#     image a successful run of portal-apps-image.yml on main pushed; and, when
 #     portal-apps-image.yml completes successfully (push, scan and attest all
-#     passed), for the digest the registry holds at that commit's tag, and by
-#     hand with a digest named. Nothing starts until the digest's attestation
-#     is verified for that exact digest, signer workflow and ref, and an image
-#     with no attestation is shown to be refused first. It is a separate
-#     workflow, not a job of the image workflow, so a red walk never turns the
-#     image run red: consumers resolve the newest *successful* image run
-#     (scripts/resolve-published-image.sh), and a browser fault must not hide
-#     a digest that was built, scanned and attested.
-# Either way the rig is the same: the data layer's PostgreSQL with its
-# migrations applied and a DEMO tenant in the register, the provisioning API
-# mock as its own process, an HTTP test identity provider and a mail double.
-# The last three exist only under portal/apps/test and are never in the image;
-# the image job below proves that.
+#     passed), the digest the registry holds at that commit's tag. A run that
+#     cannot name a digest fails; it never falls back to the checkout. Nothing
+#     starts until the digest's attestation is verified for that exact digest,
+#     signer workflow and ref, and an image with no attestation is shown to be
+#     refused first. This is a separate workflow, not a job of the image
+#     workflow, so a red walk never turns the image run red: consumers resolve
+#     the newest *successful* image run (scripts/resolve-published-image.sh),
+#     and a browser fault must not hide a digest that was built, scanned and
+#     attested.
+# Either way the rig is the same: the data layer's PostgreSQL, a throwaway
+# database made for the run with its migrations applied, a demo tenant and a
+# real tenant in the register (test tenants, with test data seeded by the walks),
+# the provisioning API mock as its own process, an HTTP test identity provider
+# and a mail double. They exist only under portal/apps/test and are never in the
+# image; the image job below proves that. No production data and no secret
+# beyond the job's own token is read.
 #
 # The registry token is on the install steps alone; a build or test step runs
 # code from the repository and from what was just installed.
 
 on:
+  # A push that changes what the image holds is walked by the workflow_run
+  # below, for the image that push built; these paths are the ones the image
+  # does not hold, walked against the newest published image.
   push:
     branches: [main]
     paths:
-      - 'portal/**'
-      - 'services/identity/**'
-      - 'services/request-guard/**'
-      - 'services/provisioning-controller/**'
       - 'scripts/verify-image-attestation.sh'
+      - 'scripts/resolve-published-image.sh'
       - '.github/workflows/portal-apps-journey.yml'
   pull_request:
     branches: [main]
@@ -52,7 +72,7 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: 'Optional: ghcr.io/branchleft/portal-apps@sha256:<64 hex>. Empty walks the build of this checkout.'
+        description: 'The portal image digest: sha256:<64 hex>, or ghcr.io/branchleft/portal-apps@sha256:<64 hex>. Empty is the newest image a successful build on main pushed.'
         required: false
         type: string
         default: ''
@@ -62,8 +82,9 @@ on:
     branches: [main]
 
 # `packages: read` for `@branchleft/tsconfig`, hosted on GitHub Packages, and
-# to pull the image.
+# to pull the image; `actions: read` to list the image workflow's runs.
 permissions:
+  actions: read
   contents: read
   packages: read
 
@@ -101,27 +122,47 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
-      # IMAGE is empty for the checkout target. For a finished image run it is
-      # the digest the registry holds at that commit's tag; the attestation
-      # check below is what makes that digest trustworthy, so a wrong answer
-      # here fails closed rather than walking something else.
+      # IMAGE is empty only for a pull request, which has no image. Any other
+      # run names its digest: the input, else the digest at the finished image
+      # run's commit tag, else the newest image a successful push run
+      # published. Whatever the source, the reference must be this repository's
+      # portal image by digest; the attestation check below is what makes the
+      # digest trustworthy, so a wrong answer fails closed rather than walking
+      # something else.
       - name: Name the image to walk
         env:
           INPUT_IMAGE: ${{ inputs.image }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          path=branchleft/portal-apps
+          repository="ghcr.io/$path"
           reference=''
           if [ -n "$INPUT_IMAGE" ]; then
-            reference="$INPUT_IMAGE"
+            case "$INPUT_IMAGE" in
+              sha256:*) reference="$repository@$INPUT_IMAGE" ;;
+              *) reference="$INPUT_IMAGE" ;;
+            esac
           elif [ -n "$RUN_SHA" ]; then
-            path=branchleft/portal-apps
             token="$(curl -fsS "https://ghcr.io/token?scope=repository:$path:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
             digest="$(curl -fsS -o /dev/null -D - \
               -H "Authorization: Bearer $token" \
               -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
               "https://ghcr.io/v2/$path/manifests/$RUN_SHA" | tr -d '\r' | awk -F': ' 'tolower($1) == "docker-content-digest" { print $2 }')"
-            reference="ghcr.io/$path@$digest"
+            reference="$repository@$digest"
+          elif [ "$EVENT" != pull_request ]; then
+            reference="$(sh scripts/resolve-published-image.sh portal-apps-image.yml "$repository")"
+          fi
+          if [ -n "$reference" ]; then
+            if ! printf '%s\n' "$reference" | grep -Eq "^$repository@sha256:[0-9a-f]{64}\$"; then
+              echo "::error::the image must be $repository@sha256:<64 lower-case hex>, or just sha256:<64 hex>; got: $reference"
+              exit 1
+            fi
+          elif [ "$EVENT" != pull_request ]; then
+            echo "::error::no image digest could be named for this run; a run other than a pull request never walks a checkout build"
+            exit 1
           fi
           echo "image: ${reference:-none, walking the build of this checkout}"
           echo "IMAGE=$reference" >> "$GITHUB_ENV"
@@ -271,10 +312,8 @@ jobs:
         run: |
           if [ -n "$IMAGE" ]; then
             target="\`$IMAGE\` (its attestation verified before it was pulled)"
-            artifact=portal-journey-screenshots-image
           else
             target='the build of this checkout'
-            artifact=portal-journey-screenshots
           fi
           {
             echo '## Portal journey'
@@ -283,17 +322,72 @@ jobs:
             echo "Commit: \`${GITHUB_SHA}\`"
             echo "Target: $target"
             echo
-            echo "Screenshots, in the artifact \`$artifact\`:"
+            echo 'Screenshots, one artifact for each walk, named portal-journey-<directory>:'
             echo
             find journey-screenshots -name '*.png' 2>/dev/null | sort | sed 's/^/- `/; s/$/`/'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Also on failure: a failed step's screenshot is the first thing to read.
-      - name: Upload the screenshots
+      # Each upload is also on failure: a failed step's screenshot is the first
+      # thing to read. A walk that did not run has no directory, and says so.
+      - name: Upload the screenshots, the six screens
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: portal-journey-screenshots${{ env.IMAGE != '' && '-image' || '' }}
-          path: journey-screenshots/**/*.png
+          name: portal-journey-six-screens
+          path: journey-screenshots/six-screens/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the screenshots, the Professional enquiry
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-journey-professional-enquiry
+          path: journey-screenshots/professional-enquiry/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the screenshots, the moderation settings
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-journey-moderation-settings
+          path: journey-screenshots/moderation-settings/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the screenshots, the support ticket
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-journey-support-ticket
+          path: journey-screenshots/support-ticket/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the screenshots, the document set
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-journey-document-set
+          path: journey-screenshots/document-set/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the screenshots, the owner publishing a document
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-journey-owner-publishes-document
+          path: journey-screenshots/owner-publishes-document/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the screenshots, the controls
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-journey-controls
+          path: journey-screenshots/control-*/*.png
           if-no-files-found: error
           retention-days: 30

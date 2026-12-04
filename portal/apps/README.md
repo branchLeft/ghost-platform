@@ -719,6 +719,16 @@ provider and the mail double are never in the image.
   second run, the Professional enquiry to its confirmation, with the mail
   double holding one message. To add a screen, add one `JourneyStep`: whose page
   it is, how to reach the screen, and the placeholder text it must show.
+- Each delivered feature with a screen has its own walk in the same file, with
+  its own screenshot directory (one CI artifact each): `MODERATION_SETTINGS_WALK`
+  (a real tenant's settings page, with a save, and a demo slot's),
+  `SUPPORT_TICKET_WALK` (a ticket from the home screen and the email it sends),
+  `DOCUMENT_SET_WALK` (the seeded terms and sub-processor lists, then the tenant's
+  acceptance; call `seedDocumentSet` first) and `OWNER_PUBLISHES_DOCUMENT_WALK`
+  (the owner publishes in the console, the tenant's page shows it). A step may
+  carry a `verify`, a check on what its action left outside the page. The rig
+  seeds a health reading for both tenants and signs in a real tenant (`realTenant`
+  actor) as well as the demo's administrator. A feature with no screen has no walk.
 - A step whose screen lacks that text fails the walk and is saved as
   `<position>-<id>-FAILED.png`. The control case drops the owner's Approve: the
   Essentials site screen then shows the demo placeholder and the walk fails
@@ -727,7 +737,14 @@ provider and the mail double are never in the image.
   `NODE_ENV=production`, and is kept out of `dist`, the image and every import
   in `src/` by `test/testOnlyGuard.test.ts`.
 - CI: `.github/workflows/portal-apps-journey.yml` walks the build of the
-  checkout on every pull request, and walks the pushed image after
-  `portal-apps-image.yml` has passed on main, or by hand with a digest. It
-  verifies the digest's attestation first, shows that an unattested image is
-  refused, and checks the image holds no test identity provider or credential.
+  checkout on every pull request. Every other run walks a pushed image, never a
+  checkout build: the digest given to a manual run (`sha256:<64 hex>` or the full
+  `ghcr.io/branchleft/portal-apps@sha256:<64 hex>`, for example the one an
+  environment pins), else the newest image a successful build on main pushed (a
+  manual run with no input, and a push of the scripts the image does not hold),
+  and the image for a commit after `portal-apps-image.yml` has passed on main. A
+  run that cannot name a digest fails. It verifies the digest's attestation first
+  (signer: that image workflow on `refs/heads/main`) and refuses on a mismatch,
+  shows that an unattested image is refused, pulls that exact digest, and checks
+  the image holds no test identity provider or credential. Each walk's screenshots
+  are the artifact `portal-journey-<directory>`.

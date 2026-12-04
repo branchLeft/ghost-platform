@@ -1,9 +1,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
+import type { Rig } from './rig.js';
 
-/** Who is looking at the screen: the demo tenant's administrator or the owner. */
-export type Actor = 'tenant' | 'owner';
+/**
+ * Who is looking at the screen: the demo tenant's administrator, a real
+ * tenant's administrator, or the owner.
+ */
+export type Actor = 'tenant' | 'realTenant' | 'owner';
 
 /** What a step may use. Grows as screens are added; nothing here is global state. */
 export interface JourneyContext {
@@ -17,6 +21,10 @@ export interface JourneyContext {
   readonly idpOrigin: string;
   /** The demo tenant's id, as the portal's home shows it. */
   readonly demoTenantId: string;
+  /** The real tenant's id, as the portal's home shows it. */
+  readonly realTenantId: string;
+  /** The rig the screens run against, for a check on what a screen's action left behind. */
+  readonly rig: Rig;
 }
 
 /**
@@ -35,6 +43,12 @@ export interface JourneyStep {
   readonly expect: readonly string[];
   /** Text the screen must not show. */
   readonly forbid?: readonly string[];
+  /**
+   * A check on what the screen's action left behind outside the page (the mail
+   * double, the register). Returns what is wrong, or nothing when all is well;
+   * each problem fails the step like missing text does.
+   */
+  readonly verify?: (context: JourneyContext) => Promise<readonly string[]>;
 }
 
 export interface StepResult {
@@ -74,6 +88,7 @@ export async function walk(
     const problems = [
       ...step.expect.filter((want) => !text.includes(want)).map((want) => `missing ${want}`),
       ...(step.forbid ?? []).filter((no) => text.includes(no)).map((no) => `shows ${no}`),
+      ...(step.verify === undefined ? [] : await step.verify(context)),
     ];
     const name = `${position(index)}-${step.id}${problems.length === 0 ? '' : '-FAILED'}.png`;
     const file = join(outDir, name);

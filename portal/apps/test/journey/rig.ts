@@ -7,13 +7,17 @@ import {
   ROLE_OWNER,
   ROLE_TENANT_ADMIN,
 } from 'ghost-platform-identity/dist/index.js';
+import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import {
   createFixture,
   FIXTURE_DATABASE,
+  ORG_A,
   ORG_B,
+  TENANT_A,
   TENANT_B,
   type Fixture,
 } from '../../../data/test/helpers.js';
+import type { PortalDb } from '../../../data/src/db.js';
 import { CLIENT_CONSOLE, CLIENT_PORTAL, PROJECT_ID } from '../idp.js';
 import { startTestIdp, type TestIdp } from '../idpServer.js';
 import { generateTestCertificate } from '../selfSignedCert.js';
@@ -30,6 +34,9 @@ import { demoRequest } from '../../../data/src/schema.js';
 import type { Target } from './target.js';
 
 export const OWNER_ORG_ID = 'org-owner-journey';
+
+/** The Ghost version the seeded health readings report; a screen that shows it proves it read the reading. */
+export const JOURNEY_GHOST_VERSION = '6.55.0';
 
 /** Where an image sees the rig's files. */
 const IMAGE_MOUNT = '/rig';
@@ -48,6 +55,12 @@ export interface Rig {
   readonly idp: TestIdp;
   /** The demo tenant the journey signs in as: a DEMO row in the fixture register. */
   readonly demoTenantId: string;
+  /** The real tenant the journey signs in as: a REAL row in the fixture register. */
+  readonly realTenantId: string;
+  /** The data layer's owner entry point on the fixture database, for seeding what a walk needs to find. */
+  readonly ownerDb: OwnerDb;
+  /** The fixture database's own connection, for seeding what the owner entry point cannot write. */
+  readonly adminDb: PortalDb;
   /** The mail the tenant portal sent: a real SMTP server standing in for the mail host. */
   readonly mail: SmtpHarness;
   /** What each process said so far, for a failure message. */
@@ -116,6 +129,13 @@ export async function startRig(
           role: ROLE_TENANT_ADMIN,
         },
         {
+          id: 'real-admin',
+          label: 'REAL_ADMIN',
+          subject: 'journey-real-admin',
+          org: ORG_A,
+          role: ROLE_TENANT_ADMIN,
+        },
+        {
           id: 'owner',
           label: 'OWNER',
           subject: 'journey-owner',
@@ -172,7 +192,7 @@ export async function startRig(
         ownerOrgId: OWNER_ORG_ID,
         projectId: PROJECT_ID,
         clientIds: { console: CLIENT_CONSOLE, portal: CLIENT_PORTAL },
-        tenantOrgIds: { demo: ORG_B },
+        tenantOrgIds: { demo: ORG_B, real: ORG_A },
       })
     );
     const tenantDatabase = file(
@@ -259,11 +279,26 @@ export async function startRig(
       explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
     });
 
+    // A health reading for each tenant, so a screen that carries the tenant's
+    // Ghost version has one to carry: written through the data layer's own
+    // entry point, as the collector writes it.
+    const ownerDb = new OwnerDb(fixture.owner);
+    const scrape = [
+      'drain_sidecar_drained 0',
+      `drain_sidecar_ghost_version_info{version="${JOURNEY_GHOST_VERSION}"} 1`,
+      'drain_sidecar_version_match 1',
+    ].join('\n');
+    await ownerDb.recordReading(TENANT_A, [scrape], new Date());
+    await ownerDb.recordReading(TENANT_B, [scrape], new Date());
+
     return {
       portalOrigin,
       consoleOrigin,
       idp,
       demoTenantId: TENANT_B,
+      realTenantId: TENANT_A,
+      ownerDb,
+      adminDb: fixture.adminDb,
       mail,
       logs: () => describeLogs(processes),
       close,

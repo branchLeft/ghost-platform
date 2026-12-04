@@ -3,7 +3,16 @@ import { resolve } from 'node:path';
 import { chromium, type Browser, type BrowserContext } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startRig, type Rig } from './rig.js';
-import { JOURNEY, PROFESSIONAL_JOURNEY, WITHOUT_APPROVE } from './steps/index.js';
+import { seedDocumentSet } from './steps/documents.js';
+import {
+  DOCUMENT_SET_WALK,
+  JOURNEY,
+  MODERATION_SETTINGS_WALK,
+  OWNER_PUBLISHES_DOCUMENT_WALK,
+  PROFESSIONAL_JOURNEY,
+  SUPPORT_TICKET_WALK,
+  WITHOUT_APPROVE,
+} from './steps/index.js';
 import { targetFromEnv } from './target.js';
 import { StepFailure, walk, type JourneyContext, type JourneyStep } from './walk.js';
 
@@ -11,7 +20,8 @@ import { StepFailure, walk, type JourneyContext, type JourneyStep } from './walk
 // console as their own processes (from `dist/`, or from the image named by
 // JOURNEY_IMAGE), the HTTP test identity provider, the provisioning mock and a
 // mail double, and one screenshot per screen in JOURNEY_SCREENSHOT_DIR
-// (default `journey-screenshots`, which CI uploads). Each test gets its own rig,
+// (default `journey-screenshots`, which CI uploads, one artifact per directory
+// of a walk that shows a delivered feature). Each test gets its own rig,
 // so none depends on what another left in the database or the mock.
 
 const OUT = resolve(process.env['JOURNEY_SCREENSHOT_DIR'] ?? 'journey-screenshots');
@@ -33,18 +43,21 @@ function rigOf(): Rig {
   return started;
 }
 
-/** Two browsers' worth of state: the tenant's administrator and the owner never share cookies. */
+/** Three browsers' worth of state: a demo's administrator, a real tenant's and the owner never share cookies. */
 async function journeyContext(): Promise<JourneyContext> {
   const rig = rigOf();
   return {
     pages: {
       tenant: await (await newContext()).newPage(),
+      realTenant: await (await newContext()).newPage(),
       owner: await (await newContext()).newPage(),
     },
     portalOrigin: rig.portalOrigin,
     consoleOrigin: rig.consoleOrigin,
     idpOrigin: rig.idp.issuer,
     demoTenantId: rig.demoTenantId,
+    realTenantId: rig.realTenantId,
+    rig,
   };
 }
 
@@ -74,7 +87,7 @@ afterEach(async (test) => {
 describe(`the portal journey in a browser (${target.kind === 'image' ? target.reference : 'built checkout'})`, () => {
   it('walks every screen in order, with the owner approving in the console, and saves one screenshot of each', async () => {
     const context = await journeyContext();
-    const results = await walk(JOURNEY, context, `${OUT}/journey`);
+    const results = await walk(JOURNEY, context, `${OUT}/six-screens`);
     expect(results.map((r) => r.id)).toEqual(JOURNEY.map((s) => s.id));
     for (const { screenshot } of results) {
       expect(readFileSync(screenshot).subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
@@ -117,13 +130,63 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
 
   it('the Professional enquiry ends at its confirmation with the mail double holding one message', async () => {
     const context = await journeyContext();
-    const results = await walk(PROFESSIONAL_JOURNEY, context, `${OUT}/professional`);
+    const results = await walk(PROFESSIONAL_JOURNEY, context, `${OUT}/professional-enquiry`);
     expect(results.map((r) => r.id)).toEqual(PROFESSIONAL_JOURNEY.map((s) => s.id));
     const { mail, demoTenantId } = rigOf();
     await expect.poll(() => mail.delivered.length).toBe(1);
     const [message] = mail.delivered;
     expect(message?.raw).toContain(`PROFESSIONAL_ENQUIRY ${demoTenantId}`);
     expect(message?.raw).toContain('JOURNEY_ENQUIRY_MESSAGE');
+  });
+
+  it('the moderation settings page: a real tenant sees the floor with no switch and saves its comment checks, a demo slot sees none of the layers', async () => {
+    const context = await journeyContext();
+    const results = await walk(MODERATION_SETTINGS_WALK, context, `${OUT}/moderation-settings`);
+    expect(results.map((r) => r.id)).toEqual(MODERATION_SETTINGS_WALK.map((s) => s.id));
+  });
+
+  it('a support ticket from the home screen reaches the inbox with the tenant, its Ghost version and the screen filled in', async () => {
+    const context = await journeyContext();
+    const results = await walk(SUPPORT_TICKET_WALK, context, `${OUT}/support-ticket`);
+    expect(results.map((r) => r.id)).toEqual(SUPPORT_TICKET_WALK.map((s) => s.id));
+  });
+
+  it('the document set: terms and the sub-processor list marked and dated, the later list set apart as not yet live, and the tenant accepts', async () => {
+    await seedDocumentSet(rigOf());
+    const context = await journeyContext();
+    const results = await walk(DOCUMENT_SET_WALK, context, `${OUT}/document-set`);
+    expect(results.map((r) => r.id)).toEqual(DOCUMENT_SET_WALK.map((s) => s.id));
+  });
+
+  it('the owner publishes a document version in the console and the tenant portal shows it', async () => {
+    const context = await journeyContext();
+    const results = await walk(
+      OWNER_PUBLISHES_DOCUMENT_WALK,
+      context,
+      `${OUT}/owner-publishes-document`
+    );
+    expect(results.map((r) => r.id)).toEqual(OWNER_PUBLISHES_DOCUMENT_WALK.map((s) => s.id));
+  });
+
+  it('control: with nothing published the home carries no notice that a document awaits acceptance, so the document walk fails on it', async () => {
+    const context = await journeyContext();
+    const failure = await walk(DOCUMENT_SET_WALK, context, `${OUT}/control-no-documents`).catch(
+      (e: unknown) => e
+    );
+    expect(failure).toBeInstanceOf(StepFailure);
+    expect((failure as StepFailure).stepId).toBe('tenant-home-notice');
+  });
+
+  it('control: a moderation page cannot pass for a real tenant with a demo slot signed in', async () => {
+    const context = await journeyContext();
+    const asDemo: JourneyStep[] = MODERATION_SETTINGS_WALK.map((step) =>
+      step.id === 'moderation-demo' ? { ...step, forbid: ['DEMO_NO_MODERATION_SETTINGS'] } : step
+    );
+    const failure = await walk(asDemo, context, `${OUT}/control-moderation-demo`).catch(
+      (e: unknown) => e
+    );
+    expect((failure as StepFailure).stepId).toBe('moderation-demo');
+    expect((failure as StepFailure).problems).toEqual(['shows DEMO_NO_MODERATION_SETTINGS']);
   });
 
   it('fails a step whose screen lacks its expected placeholder, naming it', async () => {
