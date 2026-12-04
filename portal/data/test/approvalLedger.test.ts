@@ -163,6 +163,101 @@ describe('recording an approval', () => {
   });
 });
 
+/**
+ * Every privilege the owner role holds on `portal.approval`, read from the
+ * server: `approval:PRIV` for a table-level privilege, `approval.column:PRIV`
+ * for a column-level one the table level does not already give.
+ */
+async function ownerHeldOnApprovals(client: pg.Pool | pg.PoolClient): Promise<string[]> {
+  const tables = await client.query(
+    `SELECT p AS priv
+       FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
+      WHERE has_table_privilege('portal_owner', 'portal.approval', p)`
+  );
+  const columns = await client.query(
+    `SELECT a.attname AS col, p AS priv
+       FROM pg_attribute a,
+            unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) p
+      WHERE a.attrelid = 'portal.approval'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+        AND NOT has_table_privilege('portal_owner', 'portal.approval', p)
+        AND has_column_privilege('portal_owner', 'portal.approval', a.attnum, p)`
+  );
+  return [
+    ...tables.rows.map((r: { priv: string }) => `approval:${r.priv}`),
+    ...columns.rows.map((r: { col: string; priv: string }) => `approval.${r.col}:${r.priv}`),
+  ].sort();
+}
+
+/** Written out here, apart from the manifest: SELECT, and INSERT on the four data columns only. */
+const OWNER_EXPECTED = [
+  'approval:SELECT',
+  'approval.approval_id:INSERT',
+  'approval.tenant_id:INSERT',
+  'approval.approved_at:INSERT',
+  'approval.scopes:INSERT',
+].sort();
+
+describe('the owner role cannot set who recorded an approval, or when', () => {
+  it('holds SELECT and INSERT on the four data columns, and nothing else', async () => {
+    expect(await ownerHeldOnApprovals(fx.admin)).toEqual(OWNER_EXPECTED);
+  });
+
+  // The sabotage proof: red with INSERT given table-wide or on an audit
+  // column, green as shipped.
+  it.each([
+    ['INSERT on the whole table', 'GRANT INSERT ON portal.approval TO portal_owner'],
+    [
+      'INSERT on recorded_by_login',
+      'GRANT INSERT (recorded_by_login) ON portal.approval TO portal_owner',
+    ],
+    ['INSERT on recorded_at', 'GRANT INSERT (recorded_at) ON portal.approval TO portal_owner'],
+  ])('SABOTAGE: with %s given it is red; as shipped it is green', async (_label, grant) => {
+    const client = await fx.admin.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(grant);
+      const sabotaged = await ownerHeldOnApprovals(client);
+      await client.query('ROLLBACK');
+      expect(sabotaged).not.toEqual(OWNER_EXPECTED);
+    } finally {
+      client.release();
+    }
+    expect(await ownerHeldOnApprovals(fx.admin)).toEqual(OWNER_EXPECTED);
+  });
+
+  it.each([
+    ['recorded_by_login', `'someone_else'`],
+    ['recorded_at', `'2000-01-01T00:00:00Z'`],
+  ])('an insert that sets %s is refused', async (column, value) => {
+    expect(
+      await attempt(
+        fx.owner,
+        'portal_owner',
+        `INSERT INTO portal.approval (approval_id, tenant_id, approved_at, scopes, ${column}) VALUES (gen_random_uuid(), '${TENANT_A}', now(), '{setup}', ${value})`
+      )
+    ).toBe(PERMISSION_DENIED);
+  });
+
+  it('an insert of the data columns alone takes the login and time from the defaults', async () => {
+    const client = await fx.owner.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL ROLE portal_owner');
+      const { rows } = await client.query(
+        `INSERT INTO portal.approval (approval_id, tenant_id, approved_at, scopes)
+         VALUES (gen_random_uuid(), $1, now(), '{setup}')
+         RETURNING recorded_by_login, recorded_at`,
+        [TENANT_A]
+      );
+      expect(rows[0]).toMatchObject({ recorded_by_login: OWNER_LOGIN });
+      expect(rows[0].recorded_at).toBeInstanceOf(Date);
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release();
+    }
+  });
+});
+
 describe('nobody but the owner role writes, and the tenant reads nothing', () => {
   it('the tenant role is refused every statement on the approvals', async () => {
     const tenant = new TenantDb(fx.tenant);
@@ -216,10 +311,15 @@ const CHANGES = [
   'DELETE FROM portal.approval',
 ] as const;
 
+/** The two refusals that mean a change was stopped: the grants, or the append-only trigger. */
+const REFUSALS: readonly string[] = [PERMISSION_DENIED, RESTRICT_VIOLATION];
+
 /**
  * Whether every way of changing or removing a recorded approval is refused, as
  * the owner role (on a connection made as the database's administrator, which
- * can assume it). Run inside a transaction a test rolls back.
+ * can assume it). Run inside a transaction a test rolls back. Only a refusal by
+ * the grants or the trigger counts: any other error is rethrown, so a statement
+ * that fails for an unrelated reason cannot read as append-only.
  */
 async function appendOnlyHolds(client: pg.PoolClient): Promise<boolean> {
   for (const statement of [...CHANGES, 'TRUNCATE portal.approval']) {
@@ -228,7 +328,9 @@ async function appendOnlyHolds(client: pg.PoolClient): Promise<boolean> {
     let refused = false;
     try {
       await client.query(statement);
-    } catch {
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === undefined || !REFUSALS.includes(code)) throw error;
       refused = true;
     }
     await client.query('ROLLBACK TO SAVEPOINT s');

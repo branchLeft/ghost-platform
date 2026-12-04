@@ -999,6 +999,13 @@ $$`,
   },
   {
     id: 'M07',
+    title: 'INSERT on an approval audit column given to the owner role',
+    apply: [[P, 'GRANT INSERT (recorded_by_login) ON portal.approval TO portal_owner']],
+    undo: [[P, 'REVOKE INSERT (recorded_by_login) ON portal.approval FROM portal_owner']],
+    expect: /extra M07: .*recorded_by_login.*portal_owner/,
+  },
+  {
+    id: 'M07',
     title: 'SELECT on the identity-provider organisation column given to the controller role',
     apply: [[P, 'GRANT SELECT (zitadel_org_id) ON portal.tenant_register TO portal_controller']],
     undo: [[P, 'REVOKE SELECT (zitadel_org_id) ON portal.tenant_register FROM portal_controller']],

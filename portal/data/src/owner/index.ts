@@ -59,6 +59,7 @@ import {
   type ProvisioningFacts,
   type ProvisioningFactsChange,
 } from '../provisioningFacts.js';
+import { approvalInsert } from './insertShapes.js';
 import {
   assertSupportReading,
   type SupportAccessReading,
@@ -405,14 +406,14 @@ export class OwnerDb {
     const wanted = parseApproval(input);
     return this.run(async (tx) => {
       await tx
-        .insert(approval)
+        .insert(approvalInsert)
         .values({
           approvalId: wanted.approvalId,
           tenantId: wanted.tenantId,
           approvedAt: wanted.approvedAt,
           scopes: [...wanted.scopes],
         })
-        .onConflictDoNothing({ target: approval.approvalId });
+        .onConflictDoNothing({ target: approvalInsert.approvalId });
       const [row] = await tx
         .select()
         .from(approval)
