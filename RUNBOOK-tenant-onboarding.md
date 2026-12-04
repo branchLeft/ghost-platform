@@ -1,4 +1,4 @@
-> Tenants are no longer created this way. A tenant is a record in the portal database, applied by the provisioning controller on ops1. This page stays until the workflow it describes is removed.
+> Tenants are no longer created this way (2 December 2026). A tenant is a record in the portal database, applied by the provisioning controller on ops1. This page stays until the workflow it describes is removed.
 
 # Runbook — onboarding and tearing down a tenant
 
@@ -405,8 +405,15 @@ a tenant whose uploads fail after a deploy that reported success.
 Render the exact sequence, with every value in place, from a checkout of
 `branchLeft/ghost-platform`:
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
 ```bash
-python3 infra/provisioning/scripts/render-media-bucket-policy.py --commands \
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
+```bash
+python3 infra/provisioning/scripts/render-media-bucket-policy.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" --commands \
   --slug <slug> \
   --project-id <the Hetzner project id holding the Object Storage credentials> \
   --tenant-access-key <the access key id the Console showed for this tenant> \

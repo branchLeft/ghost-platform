@@ -17,9 +17,9 @@ on:
 # unreviewed PR code a grant it does not need.
 #
 # This workflow exists to catch a broken Dockerfile / broken image on every
-# PR (and on every push to `main`, redundantly with registry-push.yml's own
-# build — see that file's header for why the rebuild there is accepted
-# rather than shared), nothing more.
+# PR (and on a push to `main` unless that tree already passed here on its merged
+# pull request: scripts/ci_reuse_decision.py), nothing more. The image that is
+# published is registry-push.yml's own build, which always runs.
 
 # Read-only, stated rather than inherited: with no `permissions` key a
 # same-repo pull request's token gets the repository default, which is write
@@ -45,10 +45,14 @@ jobs:
     name: Decide whether the image inputs changed
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # actions and pull-requests are read-only, for the reuse step only: it reads
+    # the merged pull request's finished runs. No write grant, no credential.
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
     outputs:
-      image: ${{ steps.changes.outputs.image }}
+      image: ${{ steps.final.outputs.image }}
     steps:
       # Full history, so the base commit of the diff below exists on the runner.
       - name: Checkout
@@ -60,7 +64,9 @@ jobs:
       # The table checks every case the decision must get right. It runs here, on
       # the head, so a change to the decision that breaks a case fails this job.
       - name: Test the decision table
-        run: python3 -m unittest discover -s scripts -p 'test_ci_skip_decision.py'
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_ci_skip_decision.py'
+          python3 -m unittest discover -s scripts -p 'test_ci_reuse_decision.py'
 
       # The decision is the script's, and it is read from the base commit, so a
       # pull request cannot judge its own change: the copy in its head decides
@@ -93,6 +99,35 @@ jobs:
           echo "image=${image}" >> "$GITHUB_OUTPUT"
           echo "The image inputs changed: ${image}"
 
+      # On a push to main only. When the pushed tree is the tree its merged pull
+      # request's head already built and tested, with the image job itself
+      # success (a skipped image job does not count), the same result is not
+      # earned twice. The script prints run on anything it cannot prove, and the
+      # pull request run it reads is build.yml's own, so a tree that never passed
+      # here is always built. The image that is published is registry-push.yml's
+      # own build, scan and attestation, which this does not touch.
+      - name: Reuse the image the merged pull request already built
+        id: reuse
+        if: github.event_name == 'push' && steps.changes.outputs.image == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          decision=$(python3 -I scripts/ci_reuse_decision.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA")
+          case "$decision" in
+            reuse) echo "image=false" >> "$GITHUB_OUTPUT"; echo "This tree already passed the image job on its pull request." ;;
+            run) echo "No earlier pass of this tree was proven, so the image runs." ;;
+            *) echo "The reuse decision printed: '${decision}'"; exit 1 ;;
+          esac
+
+      # A reuse (image=false) overrides the first decision; otherwise it stands.
+      - name: Publish the decision
+        id: final
+        env:
+          FIRST: ${{ steps.changes.outputs.image }}
+          REUSED: ${{ steps.reuse.outputs.image }}
+        run: echo "image=${REUSED:-$FIRST}" >> "$GITHUB_OUTPUT"
+
   image:
     name: Build and test the image
     needs: changes
@@ -101,7 +136,15 @@ jobs:
     # Observed 1.18-1.63min over the last 20 successful runs (p95 1.57min)
     # before the break-glass image test, which adds about 31 s. The Ghost zip
     # import probe adds its own boots and a size ladder up to 256 MiB.
-    timeout-minutes: 35
+    # 45 min: the broker's image push adds a docker save and a load of the
+    # built Ghost image (about 1 GB) on top of the 35 min the jobs above take.
+    timeout-minutes: 45
+    # packages: read is for the one install step that fetches @branchleft/*
+    # from GitHub Packages. The token is passed to that step alone; the
+    # test step below runs PR-authored code without it.
+    permissions:
+      contents: read
+      packages: read
 
     steps:
       - name: Checkout
@@ -218,6 +261,33 @@ jobs:
         env:
           IMAGE: ghost-platform:ci
 
+      # The broker's live image-push proof (services/broker/test/live), against
+      # the image built above: a real Ghost image pushed over the signed path,
+      # loaded on an egress-denied host, and the transfer time printed. The
+      # step fails if the test skipped rather than ran, so no figure is
+      # silently missing. The figure goes to the job summary.
+      - name: Set up pnpm and Node for the broker
+        uses: ./.github/actions/setup-pnpm-node
+        with:
+          node-version-file: services/broker/.nvmrc
+          cache-dependency-path: services/broker/pnpm-lock.yaml
+
+      - name: Install broker dependencies
+        working-directory: services/broker
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Broker image push against the built image (transfer time)
+        working-directory: services/broker
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/imagepush-live.log"
+          pnpm exec vitest run test/live/imagePush.live.test.ts 2>&1 | tee "$log"
+          grep 'Done means "the transfer time' "$log" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GHOST_IMAGE: ghost-platform:ci
+
   # The check the ruleset requires. It always runs, so a change that skips the
   # image job still reports. It fails unless the image job succeeded whenever the
   # decision above found an image input changed.
@@ -242,7 +312,7 @@ jobs:
             exit 1
           fi
           if [ "$IMAGE_INPUTS" = "false" ]; then
-            echo "No image input changed, so the image was not built. This is a pass."
+            echo "The image was not built here: no image input changed, or this tree already passed the image job on its pull request. This is a pass."
             exit 0
           fi
           if [ "$IMAGE_INPUTS" != "true" ]; then

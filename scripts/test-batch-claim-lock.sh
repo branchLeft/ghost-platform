@@ -114,7 +114,7 @@ docker run -d \
     --name "$MYSQL_NAME" \
     -e MYSQL_ROOT_PASSWORD="$MYSQL_PW" \
     -e MYSQL_DATABASE="scratch_email_batches" \
-    mysql:8.0 >/dev/null
+    mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b >/dev/null
 deadline=$(($(date +%s) + 60))
 mysql_ready=false
 while [ "$(date +%s)" -lt "$deadline" ]; do

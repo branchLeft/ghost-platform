@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   createBulkCap,
   DEFAULT_DEFERRAL_HOLD_MS,
+  hourlyCeilingFor,
   isBulkDeferral,
   laneOf,
   parseRampSchedule,
@@ -197,11 +198,16 @@ describe('rampRateAt', () => {
 describe('createBulkCap', () => {
   let dir: string;
   let rampPath: string;
+  let ip2StatePath: string;
   let clock: number;
+
+  const ip2State = (effectiveCap: number): string =>
+    JSON.stringify({ stage: 3, effectiveCap, held: false, destinationHolds: [] });
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'collector-lanes-'));
     rampPath = join(dir, 'ramp.json');
+    ip2StatePath = join(dir, 'ip2-state.json');
     clock = START;
   });
 
@@ -242,6 +248,77 @@ describe('createBulkCap', () => {
     expect(cap.rateFor(1000, clock)).toBe(500);
     expect(cap.rateFor(1000, clock + DEFAULT_DEFERRAL_HOLD_MS - 1)).toBe(500);
     expect(cap.rateFor(1000, clock + DEFAULT_DEFERRAL_HOLD_MS)).toBe(1000);
+  });
+
+  describe('the hourly ceiling from the IP2 effectiveCap', () => {
+    it('spreads the daily effectiveCap across 24 hours, rounding up', () => {
+      expect(hourlyCeilingFor(240)).toBe(10);
+      expect(hourlyCeilingFor(25)).toBe(2);
+      expect(hourlyCeilingFor(24)).toBe(1);
+    });
+
+    it('never goes below 1 per hour, even at an effectiveCap of 0', () => {
+      expect(hourlyCeilingFor(0)).toBe(1);
+      expect(hourlyCeilingFor(1)).toBe(1);
+    });
+
+    it('caps the bulk rate at the hourly ceiling, below the configured ceiling', () => {
+      writeFileSync(ip2StatePath, ip2State(240));
+      const cap = createBulkCap({ ip2StatePath, now: () => clock });
+      expect(cap.rateFor(1000, clock)).toBe(10);
+    });
+
+    it('is the third term: the lowest of the configured ceiling, the ramp and the hourly ceiling wins', () => {
+      writeFileSync(rampPath, JSON.stringify(goodRamp));
+      writeFileSync(ip2StatePath, ip2State(2400));
+      const cap = createBulkCap({ rampPath, ip2StatePath, now: () => clock });
+      // ramp 20, hourly 100, configured 1000: the ramp is lowest.
+      expect(cap.rateFor(1000, clock)).toBe(20);
+      // configured 15: configured is lowest.
+      expect(cap.rateFor(15, clock)).toBe(15);
+    });
+
+    it('holds bulk at the unreadable rate when the state file is missing', () => {
+      const cap = createBulkCap({ ip2StatePath, now: () => clock });
+      expect(cap.rateFor(1000, clock)).toBe(1);
+    });
+
+    it.each([
+      ['no effectiveCap', { stage: 3, held: false, destinationHolds: [] }],
+      [
+        'a negative effectiveCap',
+        { stage: 3, effectiveCap: -1, held: false, destinationHolds: [] },
+      ],
+      [
+        'a fractional effectiveCap',
+        { stage: 3, effectiveCap: 50.5, held: false, destinationHolds: [] },
+      ],
+    ])('holds bulk at the unreadable rate when the file has %s', (_name, body) => {
+      writeFileSync(ip2StatePath, JSON.stringify(body));
+      const cap = createBulkCap({ ip2StatePath, now: () => clock });
+      expect(cap.rateFor(1000, clock)).toBe(1);
+    });
+
+    it('drops back to the unreadable rate when a good file is rewritten invalid', () => {
+      writeFileSync(ip2StatePath, ip2State(240));
+      const cap = createBulkCap({ ip2StatePath, now: () => clock });
+      expect(cap.rateFor(1000, clock)).toBe(10);
+      writeFileSync(ip2StatePath, '{not json');
+      expect(cap.rateFor(1000, clock)).toBe(1);
+    });
+
+    it('adopts a rewritten effectiveCap', () => {
+      writeFileSync(ip2StatePath, ip2State(240));
+      const cap = createBulkCap({ ip2StatePath, now: () => clock });
+      expect(cap.rateFor(1000, clock)).toBe(10);
+      writeFileSync(ip2StatePath, ip2State(2400));
+      expect(cap.rateFor(1000, clock)).toBe(100);
+    });
+
+    it('applies no term when no IP2 state path is configured', () => {
+      const cap = createBulkCap({ now: () => clock });
+      expect(cap.rateFor(1000, clock)).toBe(1000);
+    });
   });
 
   it.each(['11', '2020'])(

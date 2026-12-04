@@ -1,0 +1,253 @@
+name: Release record
+
+# Writes one signed release record per accepted release to a folder in our
+# object storage, and stops there: GitHub's part of a release ends at this
+# write, and the ring controller on our own servers reads the record and nothing
+# else (the owner's ruling of 28 November 2026, release records in our storage). The
+# record, its signature and the reader are services/release-record/; the bucket
+# and its write-only key are provisioned outside this repository.
+#
+# A release is accepted when the promotion attestation that promote-candidate.yml
+# signed onto the tenant image digest verifies, for this Ghost version, on the
+# fast path. A consent route (a hold) writes no record. Fixed code only: no
+# model, no agent and no person in the path. Nothing calls this workflow yet;
+# the promotion trigger will dispatch it once a candidate is attested.
+#
+# Three jobs, so no job holds both keys and the two that hold one install nothing:
+#   accept   reads packages and the attestation. Holds no secret.
+#   sign     holds the signing key. Cannot reach the bucket.
+#   publish  holds the bucket key, which can only write under release-records/v1/.
+#            Cannot sign. It verifies the record with the public key before it
+#            writes, so a record the reader would refuse never reaches the bucket.
+#
+# The secrets and variables live on two environments, each limited to main:
+#   release-record-signing   secret RELEASE_RECORD_SIGNING_KEY
+#   release-record-publish   secrets RELEASE_RECORD_S3_ACCESS_KEY_ID and
+#                            RELEASE_RECORD_S3_SECRET_ACCESS_KEY; variables
+#                            RELEASE_RECORD_S3_ENDPOINT, RELEASE_RECORD_S3_REGION,
+#                            RELEASE_RECORD_S3_BUCKET and RELEASE_RECORD_PUBLIC_KEYS
+# A job that names an environment that does not exist makes GitHub create it with
+# no protection, so both must exist, limited to main, before the first dispatch.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ghost-version:
+        description: 'The Ghost release the images carry, as a tag such as v6.66.0.'
+        required: true
+        type: string
+      from-version:
+        description: 'The pinned Ghost release the tenants run, as a tag such as v6.65.0.'
+        required: true
+        type: string
+      images:
+        description: 'Space-separated name=sha256:<64 hex> pairs, one per pushed image. Must include ghost-tenant.'
+        required: true
+        type: string
+
+permissions: {}
+
+# One run per Ghost version. A second dispatch for the same version waits; it
+# never cancels a run that may be midway through writing.
+concurrency:
+  group: ghost-platform-release-record-${{ inputs.ghost-version }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/branchleft/ghost-tenant
+  GHOST_VERSION: ${{ inputs.ghost-version }}
+  FROM_VERSION: ${{ inputs.from-version }}
+  IMAGES: ${{ inputs.images }}
+  NOTES_BASE: https://github.com/TryGhost/Ghost/releases/tag
+
+jobs:
+  accept:
+    name: Accept only a release whose promotion attestation verifies on the fast path
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+
+    steps:
+      # A dispatch from a feature branch would run that branch's signing code,
+      # so only main may run this workflow.
+      - name: Refuse any ref other than main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::the release record workflow runs from main only (ref was $GITHUB_REF)"
+            exit 1
+          fi
+
+      - name: Refuse an input that is not the expected shape
+        run: |
+          printf '%s' "$GHOST_VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::ghost-version is not a plain release tag"; exit 1; }
+          printf '%s' "$FROM_VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::from-version is not a plain release tag"; exit 1; }
+          tenant=""
+          for entry in $IMAGES; do
+            printf '%s' "$entry" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}=sha256:[0-9a-f]{64}$' || { echo "::error::an image is not name=sha256:<64 hex>"; exit 1; }
+            case "$entry" in ghost-tenant=*) tenant="${entry#ghost-tenant=}" ;; esac
+          done
+          test -n "$tenant" || { echo "::error::images has no ghost-tenant"; exit 1; }
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: services/release-record/.nvmrc
+
+      # The same verification a host will make: both reads, every identity flag
+      # fixed, the wrong signer refused. It prints the route; only the fast path
+      # is accepted. `shell: bash` so the pipe cannot hide a failed verification.
+      - name: Verify the promotion attestation and require the fast path
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for entry in $IMAGES; do
+            case "$entry" in ghost-tenant=*) tenant="${entry#ghost-tenant=}" ;; esac
+          done
+          node promote/verify-promotion.mjs \
+            --image "$IMAGE@$tenant" \
+            --repo branchLeft/ghost-platform \
+            --signer-workflow branchLeft/ghost-platform/.github/workflows/promote-candidate.yml \
+            --version "$GHOST_VERSION" --from-version "$FROM_VERSION" | tee "$RUNNER_TEMP/verified.txt"
+          grep -Fxq "VERIFIED $IMAGE@$tenant route=fast-path" "$RUNNER_TEMP/verified.txt"
+
+  sign:
+    name: Build the record and sign it
+    needs: accept
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-record-signing
+    permissions:
+      contents: read
+    outputs:
+      object-key: ${{ steps.sign.outputs.object-key }}
+
+    steps:
+      - name: Refuse any ref other than main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::the release record workflow runs from main only (ref was $GITHUB_REF)"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: services/release-record/.nvmrc
+
+      # Node's own type stripping runs the source: nothing is installed in the
+      # job that holds the key. The command line prints the object key and the
+      # file it wrote, one `name=value` per line, which are this step's outputs.
+      - name: Sign the record
+        id: sign
+        shell: bash
+        env:
+          RELEASE_RECORD_SIGNING_KEY: ${{ secrets.RELEASE_RECORD_SIGNING_KEY }}
+        run: |
+          args=()
+          for entry in $IMAGES; do args+=(--image "$entry"); done
+          node services/release-record/src/cli.ts sign \
+            --ghost-version "$GHOST_VERSION" \
+            "${args[@]}" \
+            --release-notes-url "$NOTES_BASE/$GHOST_VERSION" \
+            --out-dir "$RUNNER_TEMP/record" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Keep the signed record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-record
+          path: ${{ runner.temp }}/record/*.json
+          if-no-files-found: error
+
+  publish:
+    name: Verify the record and write it to the bucket
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-record-publish
+    permissions:
+      contents: read
+
+    steps:
+      - name: Refuse any ref other than main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::the release record workflow runs from main only (ref was $GITHUB_REF)"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: services/release-record/.nvmrc
+
+      - name: Download the signed record
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-record
+          path: ${{ runner.temp }}/record
+
+      # The reader's own check, with the public key and the object name the record
+      # must be found under. A record it would refuse is never written.
+      - name: Verify the record as the ring controller will read it
+        env:
+          RELEASE_RECORD_PUBLIC_KEYS: ${{ vars.RELEASE_RECORD_PUBLIC_KEYS }}
+          OBJECT_KEY: ${{ needs.sign.outputs.object-key }}
+        run: |
+          file="$RUNNER_TEMP/record/${OBJECT_KEY##*/}"
+          node services/release-record/src/cli.ts verify --file "$file" --object-key "$OBJECT_KEY"
+
+      # The bucket key can put under release-records/v1/ and nothing else, so a
+      # read-back is not possible from here; the ETag in the response is the
+      # bucket's receipt. `when_required` keeps the CLI from adding checksum
+      # trailers an S3-compatible store may refuse. Path-style addressing,
+      # because the endpoint's wildcard certificate covers one label only.
+      - name: Write the record to the bucket
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASE_RECORD_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASE_RECORD_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.RELEASE_RECORD_S3_REGION }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          S3_ENDPOINT: ${{ vars.RELEASE_RECORD_S3_ENDPOINT }}
+          S3_BUCKET: ${{ vars.RELEASE_RECORD_S3_BUCKET }}
+          OBJECT_KEY: ${{ needs.sign.outputs.object-key }}
+        run: |
+          case "$OBJECT_KEY" in
+            release-records/v1/*.json) ;;
+            *) echo "::error::the object key is not under release-records/v1/"; exit 1 ;;
+          esac
+          aws configure set default.s3.addressing_style path
+          file="$RUNNER_TEMP/record/${OBJECT_KEY##*/}"
+          receipt="$(aws s3api put-object \
+            --endpoint-url "$S3_ENDPOINT" \
+            --bucket "$S3_BUCKET" \
+            --key "$OBJECT_KEY" \
+            --body "$file" \
+            --content-type application/json \
+            --query ETag --output text)"
+          test -n "$receipt" && test "$receipt" != "None"
+          {
+            echo "Wrote \`$OBJECT_KEY\`"
+            echo
+            echo "sha256 of the record: \`$(sha256sum "$file" | cut -d' ' -f1)\`"
+          } >> "$GITHUB_STEP_SUMMARY"

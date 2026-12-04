@@ -16,4 +16,4 @@ concurrency:
 
 jobs:
   standards:
-    uses: branchLeft/standards/.github/workflows/standards.yml@2edb6b1324115066d731b04d00ca59320b4b28d9 # v0.9.0
+    uses: branchLeft/standards/.github/workflows/standards.yml@5a866bc1b98adaf86f8abdab43b7ffa80cf0e3fd # v0.9.1

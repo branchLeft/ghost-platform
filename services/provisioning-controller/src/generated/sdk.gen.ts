@@ -4,7 +4,7 @@
 
 import { client } from './client.gen.js';
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client/index.js';
-import type { ApprovePromotionRequestData, ApprovePromotionRequestErrors, ApprovePromotionRequestResponses, CreatePromotionRequestData, CreatePromotionRequestErrors, CreatePromotionRequestResponses, CreateTicketData, CreateTicketErrors, CreateTicketResponses, GetDemoData, GetDemoErrors, GetDemoResponses, GetTenantData, GetTenantErrors, GetTenantResponses, ListPromotionRequestsData, ListPromotionRequestsErrors, ListPromotionRequestsResponses, ListTicketsData, ListTicketsErrors, ListTicketsResponses, MoveTicketData, MoveTicketErrors, MoveTicketResponses } from './types.gen.js';
+import type { ApproveDepartureData, ApproveDepartureErrors, ApproveDepartureResponses, ApprovePromotionRequestData, ApprovePromotionRequestErrors, ApprovePromotionRequestResponses, CreatePromotionRequestData, CreatePromotionRequestErrors, CreatePromotionRequestResponses, CreateTicketData, CreateTicketErrors, CreateTicketResponses, GetDemoData, GetDemoErrors, GetDemoResponses, GetTenantData, GetTenantErrors, GetTenantResponses, ListDeparturesData, ListDeparturesErrors, ListDeparturesResponses, ListPromotionRequestsData, ListPromotionRequestsErrors, ListPromotionRequestsResponses, ListTicketsData, ListTicketsErrors, ListTicketsResponses, MoveTicketData, MoveTicketErrors, MoveTicketResponses } from './types.gen.js';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -21,6 +21,17 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
 };
 
 /**
+ * List the departures the owner has approved, oldest first
+ *
+ * Every tenant whose departure the owner has approved, with the controller's progress for each, oldest approval first.
+ */
+export const listDepartures = <ThrowOnError extends boolean = false>(options?: Options<ListDeparturesData, ThrowOnError>): RequestResult<ListDeparturesResponses, ListDeparturesErrors, ThrowOnError> => (options?.client ?? client).get<ListDeparturesResponses, ListDeparturesErrors, ThrowOnError>({
+    security: [{ name: 'X-Owner-Credential', type: 'apiKey' }],
+    url: '/departures',
+    ...options
+});
+
+/**
  * List promotion requests, oldest first
  *
  * The owner console's queue. With `state=pending`, the requests waiting on the owner; with no `state`, every request. Oldest `requested_at` first.
@@ -35,11 +46,16 @@ export const listPromotionRequests = <ThrowOnError extends boolean = false>(opti
  * Approve a promotion request
  *
  * The owner's one hand step. Records one approval for the request, moves the request to `approved` and starts the tenant's move to the Essentials tier. Idempotent: approving an already approved request changes nothing and returns the identical body and status, with the original approval. Only an `essentials` request can be approved; a `professional-enquiry` is refused (409 `not-approvable`).
+ * The contract accepts a call with no body, but an `essentials` approval must carry the request's verified sign-up address as `signup_address` (the address the demo request was verified under). Without one the call is refused (400 `signup-address-required`), nothing is recorded and the request stays `pending`. The service keeps the address for the approved tenant in its private owners file (mode 0600) and nowhere else: it never appears in a response, the state file, the approval ledger, a log line or an error. A request that is already approved is returned as it was, whatever the call carries.
  */
 export const approvePromotionRequest = <ThrowOnError extends boolean = false>(options: Options<ApprovePromotionRequestData, ThrowOnError>): RequestResult<ApprovePromotionRequestResponses, ApprovePromotionRequestErrors, ThrowOnError> => (options.client ?? client).post<ApprovePromotionRequestResponses, ApprovePromotionRequestErrors, ThrowOnError>({
     security: [{ name: 'X-Owner-Credential', type: 'apiKey' }],
     url: '/promotion-requests/{id}/approve',
-    ...options
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 /**
@@ -61,6 +77,17 @@ export const getTenant = <ThrowOnError extends boolean = false>(options: Options
 export const getDemo = <ThrowOnError extends boolean = false>(options: Options<GetDemoData, ThrowOnError>): RequestResult<GetDemoResponses, GetDemoErrors, ThrowOnError> => (options.client ?? client).get<GetDemoResponses, GetDemoErrors, ThrowOnError>({
     security: [{ name: 'X-Tenant-Credential', type: 'apiKey' }],
     url: '/tenants/{tenant}/demo',
+    ...options
+});
+
+/**
+ * Approve a tenant's departure
+ *
+ * The owner's one hand step for a departure. Records one approval with the scope `departure` for the tenant, which is all the controller needs to plan and run the departure. Idempotent: approving a tenant whose departure is already approved changes nothing and returns the identical body and status, with the original approval. Nothing is erased by this call; it records the approval only.
+ */
+export const approveDeparture = <ThrowOnError extends boolean = false>(options: Options<ApproveDepartureData, ThrowOnError>): RequestResult<ApproveDepartureResponses, ApproveDepartureErrors, ThrowOnError> => (options.client ?? client).post<ApproveDepartureResponses, ApproveDepartureErrors, ThrowOnError>({
+    security: [{ name: 'X-Owner-Credential', type: 'apiKey' }],
+    url: '/tenants/{tenant}/departure',
     ...options
 });
 

@@ -46,7 +46,6 @@ export const UNWIRED_ADAPTERS: readonly string[] = Object.freeze([
   'the release gates',
   'the per-tenant bump (backup, colour switch, migration)',
   'the health and reported-error probes',
-  'the hold sink',
 ]);
 
 export type Environment = Readonly<Record<string, string | undefined>>;

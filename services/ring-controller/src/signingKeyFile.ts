@@ -20,7 +20,8 @@ export type KeyFileFailure =
   | 'too-large'
   | 'not-a-private-key'
   | 'not-a-public-key'
-  | 'not-an-ed25519-key';
+  | 'not-an-ed25519-key'
+  | 'not-an-rsa-key';
 
 /**
  * Names the failure and the path, never the file's content: this error reaches
@@ -65,15 +66,17 @@ function failureFor(error: unknown): KeyFileFailure {
 }
 
 /**
- * Loads the record-signing private key (PKCS8 PEM, Ed25519). Refused, with the
- * file never parsed, unless it is a regular file reached without following a
- * symlink, owned by the expected uid, with no group or other permission bit
- * set. The checks run on the opened file, so nothing can be swapped in between
- * the check and the read.
+ * Reads a private key file under the permission model above, parses it with
+ * `parse`, and wipes the bytes read. Refused, with the file never parsed,
+ * unless it is a regular file reached without following a symlink, owned by
+ * the expected uid, with no group or other permission bit set. The checks run
+ * on the opened file, so nothing can be swapped in between the check and the
+ * read.
  */
-export async function loadSigningKeyFile(
+async function loadPrivateKeyFile(
   path: string,
-  options: SigningKeyFileOptions = {}
+  options: SigningKeyFileOptions,
+  parse: (content: Buffer) => KeyObject
 ): Promise<KeyObject> {
   const ownerUid = options.ownerUid ?? process.geteuid?.();
   if (ownerUid === undefined) throw new KeyFileError('owner-unknown', path);
@@ -97,6 +100,19 @@ export async function loadSigningKeyFile(
     } catch (error) {
       throw new KeyFileError(failureFor(error), path);
     }
+    return parse(content);
+  } finally {
+    content?.fill(0);
+    await handle.close();
+  }
+}
+
+/** Loads the record-signing private key (PKCS8 PEM, Ed25519). */
+export async function loadSigningKeyFile(
+  path: string,
+  options: SigningKeyFileOptions = {}
+): Promise<KeyObject> {
+  return loadPrivateKeyFile(path, options, (content) => {
     let key: KeyObject;
     try {
       key = createPrivateKey(content);
@@ -105,10 +121,28 @@ export async function loadSigningKeyFile(
     }
     if (key.asymmetricKeyType !== 'ed25519') throw new KeyFileError('not-an-ed25519-key', path);
     return key;
-  } finally {
-    content?.fill(0);
-    await handle.close();
-  }
+  });
+}
+
+/**
+ * Loads an RSA private key (PEM), the shape of a GitHub App's key, under the
+ * same permission model. Used by the hold sink's filer, which reads it only at
+ * the moment it files.
+ */
+export async function loadRsaPrivateKeyFile(
+  path: string,
+  options: SigningKeyFileOptions = {}
+): Promise<KeyObject> {
+  return loadPrivateKeyFile(path, options, (content) => {
+    let key: KeyObject;
+    try {
+      key = createPrivateKey(content);
+    } catch {
+      throw new KeyFileError('not-a-private-key', path);
+    }
+    if (key.asymmetricKeyType !== 'rsa') throw new KeyFileError('not-an-rsa-key', path);
+    return key;
+  });
 }
 
 /**

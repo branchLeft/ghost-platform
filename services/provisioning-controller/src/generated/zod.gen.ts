@@ -5,13 +5,21 @@
 import * as z from 'zod';
 
 /**
- * What one approval covers, as `ApprovalScope` in the controller's ports: setup, the web address and the first deploy.
+ * What one approval covers, as `ApprovalScope` in the controller's ports: setup, the web address and the first deploy for an onboarding, and `departure`, alone, for a tenant's departure.
  */
 export const zApprovalScope = z.enum([
     'setup',
     'web-address',
-    'first-deploy'
+    'first-deploy',
+    'departure'
 ]);
+
+/**
+ * What the owner console sends with an approval. Every property is optional in the schema, so an empty object and no body at all are both valid to the generated server; the empty-object default is what makes it accept a call with no body, as it does not otherwise honour `required: false` on a request body. The service then refuses an `essentials` approval that has no `signup_address` (400 `signup-address-required`).
+ */
+export const zApprovePromotionRequest = z.object({
+    signup_address: z.email().min(3).max(254).optional()
+}).default({});
 
 export const zCreateTicket = z.object({
     contact: z.string().min(3).max(254),
@@ -38,6 +46,49 @@ export const zDemoState = z.enum([
     'FROZEN',
     'PURGED'
 ]);
+
+/**
+ * What the controller reported, as `ProgressType` in its executor.
+ */
+export const zDepartureProgressType = z.enum([
+    'run-started',
+    'step-started',
+    'step-complete',
+    'step-skipped',
+    'step-not-applicable',
+    'step-retrying',
+    'step-failed',
+    'step-refused',
+    'run-halted',
+    'run-complete'
+]);
+
+/**
+ * One step of a departure, as `DepartureStepId` in the controller's plan.
+ */
+export const zDepartureStep = z.enum([
+    'take-final-export',
+    'withdraw-hostnames',
+    'remove-app-host-slot',
+    'withdraw-mail-dns',
+    'revoke-media-credential',
+    'revoke-state-credential',
+    'erase-media',
+    'purge-media-cache',
+    'drop-database',
+    'erase-backup-identity',
+    'close-portal-organisation'
+]);
+
+/**
+ * One progress event the controller reported for a departure.
+ */
+export const zDepartureProgress = z.object({
+    at: z.iso.datetime(),
+    reason: z.string().optional(),
+    step: zDepartureStep.optional(),
+    type: zDepartureProgressType
+});
 
 /**
  * A machine-readable reason. A caller branches on this and never on wording; the service sends no prose.
@@ -123,11 +174,7 @@ export const zUuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 export const zApproval = z.object({
     approval_id: zUuid,
     approved_at: z.iso.datetime(),
-    scopes: z.tuple([
-        zApprovalScope,
-        zApprovalScope,
-        zApprovalScope
-    ]),
+    scopes: z.array(zApprovalScope).min(1).max(3),
     tenant_id: zUuid
 });
 
@@ -136,6 +183,20 @@ export const zDemo = z.object({
     demo_id: zUuid,
     expires_at: z.iso.datetime().nullable(),
     state: zDemoState
+});
+
+/**
+ * A tenant's approved departure: the approval, what the controller has reported so far, and the one fact the residual window starts from.
+ */
+export const zDeparture = z.object({
+    approval: zApproval,
+    backup_key_destroyed_at: z.iso.datetime().nullable(),
+    progress: z.array(zDepartureProgress),
+    tenant_id: zUuid
+});
+
+export const zDepartureList = z.object({
+    items: z.array(zDeparture)
 });
 
 export const zPromotionRequest = z.object({
@@ -177,6 +238,11 @@ export const zTicketList = z.object({
     items: z.array(zTicket)
 });
 
+/**
+ * The departures.
+ */
+export const zListDeparturesResponse = zDepartureList;
+
 export const zListPromotionRequestsQuery = z.object({
     state: zPromotionRequestState.optional()
 });
@@ -185,6 +251,8 @@ export const zListPromotionRequestsQuery = z.object({
  * The matching requests.
  */
 export const zListPromotionRequestsResponse = zPromotionRequestList;
+
+export const zApprovePromotionRequestBody = zApprovePromotionRequest;
 
 export const zApprovePromotionRequestPath = z.object({
     id: zUuid
@@ -212,6 +280,15 @@ export const zGetDemoPath = z.object({
  * The tenant's demo.
  */
 export const zGetDemoResponse = zDemo;
+
+export const zApproveDeparturePath = z.object({
+    tenant: zUuid
+});
+
+/**
+ * The departure, with its approval. The same approval on every call for the same tenant.
+ */
+export const zApproveDepartureResponse = zDeparture;
 
 export const zCreatePromotionRequestBody = zCreatePromotionRequest;
 

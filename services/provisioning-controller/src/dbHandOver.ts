@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, lstat, open, unlink } from 'node:fs/promises';
+import { link, lstat, open, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PermanentStepError } from './errors.js';
 import { TrustedFileError } from './trustedFile.js';
@@ -37,6 +37,10 @@ const DIRECTORY_FORBIDDEN = 0o027;
 /** The file is private to its owner. */
 const FILE_FORBIDDEN = 0o077;
 
+/** A temporary name `store` makes for a slot: a dot, the slot, twelve hex digits and `.tmp`. */
+const temporaryNameOf = (slot: string): RegExp =>
+  new RegExp(`^\\.${slot.replace(/[.\\-]/g, '\\$&')}\\.[0-9a-f]{12}\\.tmp$`);
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -70,6 +74,14 @@ export class FileDatabaseHandOver implements DatabaseHandOver {
   async read(slot: string): Promise<string | undefined> {
     const path = this.pathFor(slot);
     await this.checkDirectory();
+    const held = await this.readCopy(slot, path);
+    if (held !== undefined) return held;
+    // No copy, but a death between writing the temporary file and linking it in leaves the
+    // password there. Bring a sound one in as the copy; delete any other.
+    return (await this.recoverOrphan(slot, path)) ? await this.readCopy(slot, path) : undefined;
+  }
+
+  private async readCopy(slot: string, path: string): Promise<string | undefined> {
     let file: Awaited<ReturnType<typeof open>>;
     try {
       // O_NONBLOCK: a FIFO planted at the path must not hold this open for a writer.
@@ -83,13 +95,19 @@ export class FileDatabaseHandOver implements DatabaseHandOver {
       );
     }
     try {
-      const info = await file.stat();
+      let info = await file.stat();
       if (!info.isFile()) throw new TrustedFileError(path, 'it is not a regular file');
       if (this.owner !== undefined && info.uid !== this.owner) {
         throw new TrustedFileError(path, 'it belongs to another user');
       }
       if ((info.mode & FILE_FORBIDDEN) !== 0) {
         throw new TrustedFileError(path, 'its mode lets other users reach it');
+      }
+      // A death between linking the temporary file in and removing it leaves the copy with a
+      // second name, which is this slot's own temporary file. That name is removed; any other
+      // second name is not ours to remove, and the copy is refused.
+      if (info.nlink === 2 && (await this.removeTemporaryLinkTo(slot, info))) {
+        info = await file.stat();
       }
       if (info.nlink !== 1) throw new TrustedFileError(path, 'it has more than one link');
       if (info.size > MAX_COPY_BYTES) throw new TrustedFileError(path, 'it is too large');
@@ -105,6 +123,80 @@ export class FileDatabaseHandOver implements DatabaseHandOver {
         throw new TrustedFileError(path, 'it does not hold one database credential');
       }
       return password;
+    } finally {
+      await file.close();
+    }
+  }
+
+  /** This slot's temporary names in the directory: plain files of the controller's own, no links. */
+  private async temporaries(
+    slot: string
+  ): Promise<Array<{ path: string; ino: number; dev: number }>> {
+    const pattern = temporaryNameOf(slot);
+    const found: Array<{ path: string; ino: number; dev: number }> = [];
+    for (const name of (await readdir(this.directory)).filter((n) => pattern.test(n))) {
+      const path = join(this.directory, name);
+      const info = await lstat(path).catch(() => undefined);
+      if (info === undefined || !info.isFile()) continue;
+      if (this.owner !== undefined && info.uid !== this.owner) continue;
+      found.push({ path, ino: info.ino, dev: info.dev });
+    }
+    return found;
+  }
+
+  /** Removes this slot's temporary name that is the same file as the copy; true when one went. */
+  private async removeTemporaryLinkTo(
+    slot: string,
+    copy: { ino: number; dev: number }
+  ): Promise<boolean> {
+    let removed = false;
+    for (const t of await this.temporaries(slot)) {
+      if (t.ino !== copy.ino || t.dev !== copy.dev) continue;
+      await unlink(t.path).catch(() => undefined);
+      removed = true;
+    }
+    if (removed) await this.syncDirectory();
+    return removed;
+  }
+
+  /**
+   * With no copy held, links in the one temporary file that holds a whole credential and removes
+   * every temporary name of the slot. True when a copy was put in place.
+   */
+  private async recoverOrphan(slot: string, final: string): Promise<boolean> {
+    const orphans = await this.temporaries(slot);
+    if (orphans.length === 0) return false;
+    let recovered = false;
+    for (const orphan of orphans) {
+      if (!recovered && (await this.holdsCredential(orphan.path))) {
+        await link(orphan.path, final).catch((e: unknown) => {
+          if (codeOf(e) !== 'EEXIST') throw e;
+        });
+        recovered = true;
+      }
+      await unlink(orphan.path).catch(() => undefined);
+    }
+    await this.syncDirectory();
+    return recovered;
+  }
+
+  /** True when the file is private, small, one name, and holds exactly one credential. */
+  private async holdsCredential(path: string): Promise<boolean> {
+    let file: Awaited<ReturnType<typeof open>>;
+    try {
+      file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    } catch {
+      return false;
+    }
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || (info.mode & FILE_FORBIDDEN) !== 0) return false;
+      if (info.nlink !== 1 || info.size > MAX_COPY_BYTES) return false;
+      const doc: unknown = JSON.parse(await file.readFile('utf8'));
+      const password = isRecord(doc) && Object.keys(doc).length === 1 ? doc['password'] : undefined;
+      return typeof password === 'string' && DB_PASSWORD_SHAPE.test(password);
+    } catch {
+      return false;
     } finally {
       await file.close();
     }

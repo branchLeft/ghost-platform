@@ -885,8 +885,13 @@ batch's login messages before its bulk ones, and each lane spends its own
 bucket: login the `COLLECTOR_LOGIN_MESSAGES_PER_HOUR` bucket, bulk the
 estate throttle below.
 
-The bulk rate is the lower of the configured ceiling and a ramp file
-(`COLLECTOR_BULK_RAMP_PATH`), shaped as data:
+The bulk rate is the lowest of the configured ceiling, a ramp file
+(`COLLECTOR_BULK_RAMP_PATH`) and, while the IP2 newsletter lane is on, an
+hourly ceiling of `ceil(effectiveCap / 24)` (never below 1), where
+`effectiveCap` is the daily cap the IP2 state file carries. The hourly term
+spreads that day's cap across the day through this same throttle. A missing or
+invalid state file gives the slow unreadable rate of 1 per hour, the same as an
+unreadable ramp, and the IP2 lane itself holds. The ramp file is shaped as data:
 
 ```json
 { "startedAt": "2026-11-11T00:00:00.000Z",

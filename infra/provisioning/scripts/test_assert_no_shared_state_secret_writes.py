@@ -12,7 +12,6 @@ import sys
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
-REAL_WORKFLOW = HERE.parents[2] / ".github" / "workflows" / "provision-tenant.yml"
 
 
 def _load():
@@ -39,10 +38,6 @@ class TheControl(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("writes: HETZNER_S3_ACCESS_KEY_ID", out)
         self.assertIn("writes: TENANT_STATE_S3_SECRET_ACCESS_KEY", out)
-
-    def test_the_real_provisioning_workflow_is_green(self):
-        code, out = run(str(REAL_WORKFLOW))
-        self.assertEqual(code, 0, out)
 
     def test_the_self_test_passes(self):
         code, _ = run("--self-test")

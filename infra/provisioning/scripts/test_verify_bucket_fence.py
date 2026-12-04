@@ -121,6 +121,16 @@ GRANT_ENVIRONMENT = dict(
 
 ENDPOINT_HOST = "hel1.your-objectstorage.com"
 ENDPOINT = f"https://{ENDPOINT_HOST}"
+ENDPOINT_REGION = "hel1"
+
+
+def _verify_main(argv, **kwargs):
+    # --endpoint and --region have no default: every call names both.
+    if "--endpoint" not in argv:
+        argv = ["--endpoint", ENDPOINT, *argv]
+    if "--region" not in argv:
+        argv = ["--region", ENDPOINT_REGION, *argv]
+    return verify.main(argv, **kwargs)
 
 # Every `observed:` fixture below was captured against the live endpoint with
 # NO CREDENTIAL -- unsigned, or signed with a deliberately invalid key id -- so
@@ -440,7 +450,7 @@ def run(answers, environment=None, extra_args=(), transport=None):
     transport = transport or Transport(answers)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = verify.main(
+        code = _verify_main(
             [
                 "--bucket",
                 FENCED,
@@ -1155,7 +1165,7 @@ class TestShowAccount(unittest.TestCase):
         transport = Transport(a_fully_working_fence())
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = verify.main(
+            code = _verify_main(
                 ["--bucket", FENCED, "--foreign-control-bucket", CONTROL, "--show-account"],
                 transport=transport,
                 environ=dict(ENVIRONMENT),
@@ -1169,7 +1179,7 @@ class TestShowAccount(unittest.TestCase):
         # a fence is a statement about which credentials it separates.
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
-            verify.main([], transport=Transport({}), environ=dict(ENVIRONMENT))
+            _verify_main([], transport=Transport({}), environ=dict(ENVIRONMENT))
         for flag in ("--bucket", "--foreign-control-bucket", "--policy-file"):
             self.assertIn(flag, err.getvalue())
 
@@ -1182,7 +1192,7 @@ class TestShowAccount(unittest.TestCase):
         }
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = verify.main(
+            code = _verify_main(
                 ["--show-account"],
                 transport=Transport(a_fully_working_fence()),
                 environ=environment,
@@ -1200,7 +1210,7 @@ class TestShowAccount(unittest.TestCase):
         # verdict about a document nobody passed it.
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            verify.main(
+            _verify_main(
                 ["--show-account"],
                 transport=Transport(a_fully_working_fence()),
                 environ=dict(ENVIRONMENT),
@@ -1216,7 +1226,7 @@ class TestShowAccount(unittest.TestCase):
         transport = Transport(answers)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = verify.main(
+            code = _verify_main(
                 ["--bucket", FENCED, "--foreign-control-bucket", CONTROL, "--show-account"],
                 transport=transport,
                 environ=dict(ENVIRONMENT),
@@ -1876,7 +1886,7 @@ class Engine(Transport):
 def diagnose(engine, extra=()):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = verify.main(
+        code = _verify_main(
             ["--bucket", FENCED, "--diagnose-policy-engine", *extra],
             transport=engine,
             environ=dict(ENVIRONMENT),
@@ -2085,7 +2095,7 @@ class TestPolicyEngineDiagnostic(unittest.TestCase):
         # whether policies are enforced at all.
         out = io.StringIO()
         with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
-            verify.main(["--help"])
+            _verify_main(["--help"])
         help_text = " ".join(out.getvalue().split())
         self.assertIn("THIS PROJECT'S OWN KEYS", help_text)
         self.assertNotIn("whether it is enforced at all", help_text)
@@ -2480,7 +2490,7 @@ class TestPolicyEngineProbesAreSafe(unittest.TestCase):
         with mock.patch.object(verify, "PROBE_ACTIONS", frozenset({"s3:NoSuchAction"})):
             err = io.StringIO()
             with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-                code = verify.main(
+                code = _verify_main(
                     ["--bucket", FENCED, "--diagnose-policy-engine"],
                     transport=engine,
                     environ=dict(ENVIRONMENT),
@@ -2505,7 +2515,7 @@ class TestPolicyEngineProbesAreSafe(unittest.TestCase):
         ):
             err = io.StringIO()
             with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-                code = verify.main(
+                code = _verify_main(
                     ["--bucket", FENCED, "--diagnose-policy-engine"],
                     transport=engine,
                     environ=dict(ENVIRONMENT),
@@ -2611,7 +2621,7 @@ class TestPolicyEngineProbesAreSafe(unittest.TestCase):
         engine = Engine(engine_per_key)
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            code = verify.main(
+            code = _verify_main(
                 ["--bucket", FENCED, "--diagnose-policy-engine"],
                 transport=engine,
                 environ=environment,
@@ -2630,7 +2640,7 @@ class TestPolicyEngineProbesAreSafe(unittest.TestCase):
         }
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = verify.main(
+            code = _verify_main(
                 ["--bucket", FENCED, "--diagnose-policy-engine"],
                 transport=Engine(engine_per_key),
                 environ=environment,
@@ -2932,7 +2942,7 @@ class GrantEngine(Engine):
 def grant_probe(engine, extra=("--grantee-is-ours",), environment=None):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = verify.main(
+        code = _verify_main(
             ["--bucket", FENCED, "--probe-foreign-grant", *extra],
             transport=engine,
             environ=dict(environment or GRANT_ENVIRONMENT),
@@ -3616,7 +3626,7 @@ class TestForeignGrantProbeIsSafe(unittest.TestCase):
         with mock.patch.object(verify, "documented_grant_policy", locks_the_bucket):
             err = io.StringIO()
             with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-                code = verify.main(
+                code = _verify_main(
                     ["--bucket", FENCED, "--probe-foreign-grant", "--grantee-is-ours"],
                     transport=engine,
                     environ=dict(GRANT_ENVIRONMENT),
@@ -3727,7 +3737,7 @@ class TestForeignGrantProbeIsSafe(unittest.TestCase):
                 engine = GrantEngine(grant_engine_honours_any_allow)
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
-                    verify.main(
+                    _verify_main(
                         ["--bucket", FENCED, *pair],
                         transport=engine,
                         environ=dict(GRANT_ENVIRONMENT),
@@ -3741,7 +3751,7 @@ class TestForeignGrantProbeIsSafe(unittest.TestCase):
         engine = GrantEngine(grant_engine_honours_any_allow)
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
-            verify.main(
+            _verify_main(
                 ["--bucket", FENCED, "--diagnose-policy-engine", "--grantee-is-ours"],
                 transport=engine,
                 environ=dict(GRANT_ENVIRONMENT),
@@ -3753,7 +3763,7 @@ class TestForeignGrantProbeIsSafe(unittest.TestCase):
         engine = GrantEngine(grant_engine_honours_any_allow)
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            code = verify.main(
+            code = _verify_main(
                 ["--bucket", FENCED, "--probe-foreign-grant", "--grantee-is-ours"],
                 transport=engine,
                 environ=dict(ENVIRONMENT),
@@ -3780,7 +3790,7 @@ class TestForeignGrantProbeIsSafe(unittest.TestCase):
         engine = GrantEngine(grant_engine_honours_any_allow)
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            code = verify.main(
+            code = _verify_main(
                 ["--bucket", FENCED, "--probe-foreign-grant", "--grantee-is-ours"],
                 transport=engine,
                 environ=environment,
@@ -4419,7 +4429,7 @@ class TestSigningIsARequirement(unittest.TestCase):
                 with mock.patch.object(verify, "SIGNING_UNAVAILABLE", "objectstorage.py is missing"):
                     err = io.StringIO()
                     with contextlib.redirect_stderr(err):
-                        code = verify.main(
+                        code = _verify_main(
                             [
                                 "--bucket",
                                 FENCED,
@@ -4667,7 +4677,7 @@ class TestSetupRefusals(unittest.TestCase):
         # withdrawn conclusion. Checked before any credential is even read.
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
-                verify.main(
+                _verify_main(
                     ["--bucket", FENCED, "--probe-notprincipal", "--dwell-seconds", "0"],
                     transport=Transport({}),
                     environ=dict(ENVIRONMENT),
@@ -4676,7 +4686,7 @@ class TestSetupRefusals(unittest.TestCase):
     def test_a_negative_dwell_seconds_is_rejected(self):
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
-                verify.main(
+                _verify_main(
                     ["--bucket", FENCED, "--probe-notprincipal", "--dwell-seconds", "-5"],
                     transport=Transport({}),
                     environ=dict(ENVIRONMENT),
@@ -4686,7 +4696,7 @@ class TestSetupRefusals(unittest.TestCase):
         transport = Transport({})
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = verify.main(
+            code = _verify_main(
                 [
                     "--bucket",
                     FENCED,
@@ -4706,7 +4716,7 @@ class TestSetupRefusals(unittest.TestCase):
     def test_an_unreadable_policy_file_stops_the_run(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            code = verify.main(
+            code = _verify_main(
                 [
                     "--bucket",
                     FENCED,

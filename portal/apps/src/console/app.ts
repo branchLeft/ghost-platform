@@ -11,6 +11,7 @@ import { renderHealth } from '../shell/healthHtml.js';
 import { escapeHtml } from '../shell/html.js';
 import { renderSupportQueue } from '../shell/supportAccessHtml.js';
 import { createShell } from '../shell/app.js';
+import { createDeparturesScreen } from './departuresScreen.js';
 import { createDocumentsScreen } from './documentsScreen.js';
 import { createRequestsScreen, type ProvisioningOptions } from './requestsScreen.js';
 import { createTicketsScreen } from './ticketsScreen.js';
@@ -59,8 +60,15 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     clock: options.clock,
     fetchKeys: options.fetchKeys,
   });
-  const requests = createRequestsScreen(options.provisioning, options.ownerOrgId);
+  const requests = createRequestsScreen(
+    options.provisioning,
+    options.ownerOrgId,
+    async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress
+  );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
+  const departures = createDeparturesScreen(options.provisioning, options.ownerOrgId, async () =>
+    (await options.db.listHealth()).map((tenant) => tenant.tenantId)
+  );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
   return createShell<true>({
     issuer: options.issuer,
@@ -72,8 +80,14 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     verifier,
     secureCookies: options.secureCookies,
     title: 'OWNER_CONSOLE',
-    nav: [{ label: 'NAV_HOME', href: '/' }, ...requests.nav, ...tickets.nav, ...documents.nav],
-    pages: { ...requests.pages, ...tickets.pages, ...documents.pages },
+    nav: [
+      { label: 'NAV_HOME', href: '/' },
+      ...requests.nav,
+      ...tickets.nav,
+      ...departures.nav,
+      ...documents.nav,
+    ],
+    pages: { ...requests.pages, ...tickets.pages, ...departures.pages, ...documents.pages },
     formLimits: documents.formLimits,
     signOutLabel: 'SIGN_OUT',
     clock: options.clock,
@@ -100,6 +114,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     actions: {
       ...requests.actions,
       ...tickets.actions,
+      ...departures.actions,
       ...documents.actions,
       // The only thing the queue can do: mark one tenant's open request dealt
       // with. It writes the status and nothing else, and deletes nothing.

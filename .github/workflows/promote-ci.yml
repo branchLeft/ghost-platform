@@ -8,6 +8,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - promote/**
       - gate-set/gate-set.mjs
       - services/release-classifier/**
@@ -15,6 +16,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - promote/**
       - gate-set/gate-set.mjs
       - services/release-classifier/**

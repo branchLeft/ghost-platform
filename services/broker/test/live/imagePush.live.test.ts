@@ -34,7 +34,10 @@ const BRANCHLEFT_SLOT = join(
 const HOST_DOCKERFILE = join(FIXTURES_DIR, 'Dockerfile');
 const CONTROL_PLANE_CLI = join(FIXTURES_DIR, 'controlPlanePushCli.mjs');
 
-const GHOST_IMAGE = 'ghost-platform:ci-1241';
+// The Ghost image under test. CI points it at the image `build.yml` builds
+// (`GHOST_IMAGE=ghost-platform:ci`); locally it defaults to the tag a
+// developer may have built by hand.
+const GHOST_IMAGE = process.env.GHOST_IMAGE ?? 'ghost-platform:ci-1241';
 const HOST_TEST_IMAGE = 'ghost-imgpush-host-test:local';
 const CONTROL_PLANE_IMAGE = 'node:22-alpine';
 
@@ -171,13 +174,24 @@ describe.skipIf(!canRun)('LIVE — push delivery to an egress-denied host', () =
     execFileSync('docker', [
       'run',
       '-d',
-      '--rm',
+      // No `--rm`: a host that dies before it listens must leave its logs
+      // for waitForLog's failure message. afterAll removes it by name.
       '--name',
       hostContainerName,
       '--network',
       networkName,
+      // The host runs as the non-root "broker" account (uid 10001, see the
+      // fixture Dockerfile). It reaches the bind-mounted daemon socket
+      // through the socket's own group, the same way a real host's broker
+      // account is granted docker access -- never by running as root.
+      '--group-add',
+      String(statSync('/var/run/docker.sock').gid),
       '-v',
       `${DIST_DIR}:/app/dist:ro`,
+      // The compiled dist imports the broker's runtime packages
+      // (render-core, zod); Node resolves them from /app/node_modules.
+      '-v',
+      `${join(SERVICE_ROOT, 'node_modules')}:/app/node_modules:ro`,
       '-v',
       `${HOST_RECEIVER}:/app/hostReceiver.mjs:ro`,
       '-v',
@@ -254,9 +268,15 @@ describe.skipIf(!canRun)('LIVE — push delivery to an egress-denied host', () =
     const startedMs = performance.now();
     const result = controlPlanePush(expectedDigest);
     const elapsedMs = performance.now() - startedMs;
-    transferReport = `Done means "the transfer time for a Ghost image is recorded": ${GHOST_IMAGE} (${tarBytes} bytes) pushed and loaded in ${elapsedMs.toFixed(1)}ms`;
+    transferReport = `Done means "the transfer time for a Ghost image is recorded": ${GHOST_IMAGE} (${tarBytes} bytes) pushed and loaded in ${(elapsedMs / 1000).toFixed(3)} s`;
 
-    expect(result.ok).toBe(true);
+    // The refusal's status and body go into the failure message, so a CI run
+    // says why the push was refused rather than only that it was.
+    const hostLogs = spawnSync('docker', ['logs', hostContainerName], { encoding: 'utf-8' });
+    expect(
+      result.ok,
+      `push refused: ${result.status} ${JSON.stringify(result.body)}\nhost log:\n${hostLogs.stdout}${hostLogs.stderr}`
+    ).toBe(true);
     expect(result.status).toBe(200);
     expect(result.body).toMatchObject({ digest: expectedDigest, imageId: imageIdFull });
 
@@ -343,7 +363,10 @@ describe.skipIf(!canRun)('LIVE — push delivery to an egress-denied host', () =
       hostContainerName,
       'sh',
       '-c',
-      'test -f /root/.docker/config.json && echo present || echo absent',
+      // Both the root and the broker account's own docker config locations:
+      // the host runs as the non-root broker account, so its docker client
+      // would read ~/.docker there.
+      'for f in /root/.docker/config.json /home/broker/.docker/config.json; do test -f "$f" && { echo present; exit 0; }; done; echo absent',
     ])
       .toString()
       .trim();

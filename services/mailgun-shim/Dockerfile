@@ -20,7 +20,7 @@ FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43dd
 # five packages go in the same layer as the upgrade, and the scan has none of
 # them to report. The smoke step after `pnpm prune` proves node and the
 # service's modules still load without them.
-RUN apk upgrade --no-cache zlib \
+RUN apk upgrade --no-cache zlib busybox busybox-binsh \
  && apk del --no-cache apk-tools libapk ssl_client libssl3 libcrypto3
 
 # Node 26 ships without corepack, so pnpm is installed at the version the

@@ -68,14 +68,25 @@ decide, and it has no model in its path (D37).
 5. **No ring 2 without MySQL.** The entry ring is not entered unless ring 0
    held a MySQL tenant that reached `done` and stayed healthy (U6).
 
-Who is in which ring is data the caller supplies, never code in this
-module: `parseRingAssignments` (`src/ringMembership.ts`) refuses anything but
-all four rings named once with each tenant in exactly one, and
-`createListMembers` turns it into `listMembers`. A tenant's engine is read
-through an injected `engineOf`, never from the assignment data, so nothing
-can satisfy rule 5 by being labelled MySQL. The tenant-zero MySQL canary
-joins ring 0 by being listed there; the assignment data is held with the
-controller's own host configuration, not in this public repository.
+Who is in which ring is computed each tick, never listed by hand, and never
+code in the controller itself. `createRegisterMembership`
+(`src/registerRingMembership.ts`) reads the tenant register's export once per
+tick and places each tenant by a rule over its `kind`: ring 0 is the committed
+list of two canaries (demo slot 0 and tenant zero, as opaque ids,
+`RING_ZERO_CANARY_IDS`), ring 1 is every other demo slot, ring 2 is every other
+paying tenant (entry and professional together, until the register has a tier
+field), and ring 3 is empty. Every tenant in the register must land in exactly
+one ring or the tick holds, so a tenant can be neither stranded on an old Ghost
+nor bumped twice. `parseRingAssignments` (`src/ringMembership.ts`) refuses
+anything but all four rings named once with each tenant in exactly one, and
+`createListMembers` turns the result into `listMembers`.
+
+A tenant's engine is read from the running site (the database client Ghost
+reports), then checked against the engine its kind implies, so nothing can
+satisfy rule 5 by being labelled MySQL: a site that is labelled for MySQL and
+is not running it holds the tick. The register export and the site reader are
+interfaces (`ReadRegister`, `RunningEngineReader`); until each is delivered the
+`unavailable*` stand-ins throw, and every tick holds.
 
 A red gate, a major release or a regression is a hold, not a page: tenants
 stay on the current version, and the hold is raised as an operational alert
@@ -325,6 +336,74 @@ can read, and `src/promotionRecorder.ts` keeps the recorded head beside the
 log; the permission model, the four path variables and what the head does and
 does not anchor are in `src/README.md`. The role that makes the key and the
 copy kept off the host are not built here.
+
+## The hold sink
+
+`createHoldSink` is `RingControllerDependencies.hold`. A hold is an
+operational alert and an incident, and never a page: it is not in the page
+register and nothing here reaches the pager.
+
+- **Raised means durable.** `hold()` writes a record under `<state>/holds/`
+  (atomically, one file per digest, reason and ring) and then rewrites the
+  hold gauge. It resolves only after both, and rejects, with nothing counted
+  as raised, if either fails. A second hold with the same key writes nothing
+  new and files nothing. The record carries no `detail`.
+- **The gauge** is a textfile for `node_exporter`, in the directory named by
+  `RING_CONTROLLER_HOLD_GAUGE_DIR` (it must exist; the unit must be able to
+  write it). `ring_controller_hold_open` counts open holds by reason and ring
+  (the warning alert), and `ring_controller_hold_unfiled_age_seconds` is the
+  age of the oldest hold with no filed item (the second alert, at an hour).
+  `ring_controller_hold_records_unreadable` counts record files on this host
+  that cannot be read; the gauge skips each one and still counts the rest, so
+  one corrupt file never stops the open-hold series from updating (its own
+  alert, at any count above zero). The rules and the route are in `shared-infra`.
+- **Filing is `fileUnfiled()`**, called at the start and the end of every
+  tick. It retries every record with no filed item, files one incident issue
+  in the tracker through a GitHub App, and sets `filed` only from the
+  tracker's answer. The App key is read from `RING_CONTROLLER_HOLD_APP_KEY_FILE`
+  each time, under the signing key's permission rules. A key that is not
+  placed, or is refused, is a failure: the record stays unfiled and the age
+  gauge climbs. The idempotence key is a marker line in the item's body, searched
+  for (open and closed) before anything is created. Each label the item carries
+  is checked and made first, idempotently, so no label depends on the tracker
+  making one on the way; a label that can be neither found nor made refuses the
+  filing.
+- **The incident lifecycle is the estate's own.** The item is an issue
+  labelled `incident` in the tracker, and says it closes only with a link to
+  its entry in `INCIDENTS.md` of the operations docs (standards OPS-5), written
+  by an agent the owner starts. Filing starts no agent and the controller never
+  waits on the item.
+- `resolve(digest)` marks a release's open holds resolved, so the gauge stops
+  reporting them; the record and the filed item stay.
+
+The sabotage pairs are `test/unit/holdSinkSabotage.test.ts`: a write error
+swallowed or not awaited, a hold that ignores its own record, a filer that
+skips the search for its key, a filer that carries on without the key, and a
+sink that records a failed filing as filed each go red in a copy of the
+source and green in the real one.
+
+## The release it is given
+
+`createReadRelease()` (`src/releaseSource.ts`) reads the one release a tick
+takes through the rings: digest, version and route. There is no input ledger.
+A candidate is a published GitHub Release tagged `promotion-<digest hex>` with
+one `promotion-predicate.json` asset. The tag only says which digest to look at.
+The authority is the `promotion/v1` attestation on that digest, verified with
+`gh attestation verify` against the `promote-candidate.yml` signer on
+`refs/heads/main`, read from the registry's own bundle (no GitHub account is
+needed). Digest, version and route come from the verified statement alone, and
+the asset must agree with it.
+
+The reading is `release`, `none` (nothing published) or `refused` (published, but
+unreadable, unverifiable or malformed). Neither of the last two carries a
+release, and there is no default. Only the newest candidate is examined: a
+refused newest candidate is never replaced by an older one. The verifier child
+gets a minimal environment, no shell, and is killed at its deadline. The
+`consent` route is returned as it is signed; `runRelease` refuses it.
+
+Not built here: the workflow that publishes a candidate, the host entry's use
+of this adapter (a refused or absent reading must become a hold or a refused
+tick), and a hold reason for an unverifiable release.
 
 ## What this module deliberately does not build
 

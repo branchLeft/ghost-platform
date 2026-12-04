@@ -69,8 +69,15 @@ setup for the versioning, lifecycle and fencing layers, from a workstation with
 the **operator's** S3 credential in the environment — not `db1`'s backup
 credential, and never from `db1`:
 
+Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
+
 ```bash
-python3 infra/provisioning/scripts/render-bucket-fence-policy.py \
+read -r S3_ENDPOINT; export S3_ENDPOINT
+read -r S3_REGION; export S3_REGION
+```
+
+```bash
+python3 infra/provisioning/scripts/render-bucket-fence-policy.py --endpoint "$S3_ENDPOINT" --region "$S3_REGION" \
   --bucket branchleft-db-backups \
   --project-id 15766609 \
   --workload-access-key '<db1 backup key id>' \

@@ -17,6 +17,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'services/broker/**'
       - 'registers/**'
       - 'demo-host/provision/**'
@@ -31,6 +32,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'services/broker/**'
       - 'registers/**'
       - 'demo-host/provision/**'
