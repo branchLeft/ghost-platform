@@ -22,7 +22,7 @@ export const ENVELOPE_FORMAT = 'branchleft-release-record/v1';
 export const MAX_ENVELOPE_BYTES = 64 * 1024;
 
 const ENVELOPE_KEYS = ['format', 'keyId', 'payload', 'signature'];
-const SIGNATURE_BYTES = 64;
+export const SIGNATURE_BYTES = 64;
 
 export type RefusalReason =
   | 'too-large'
@@ -72,7 +72,7 @@ function signedBytes(payload: Buffer): Buffer {
 }
 
 /** Base64 that decodes and re-encodes to the same text; the lenient decoder is not trusted alone. */
-function decodeBase64(text: string): Buffer | undefined {
+export function decodeBase64(text: string): Buffer | undefined {
   const bytes = Buffer.from(text, 'base64');
   return bytes.toString('base64') === text ? bytes : undefined;
 }

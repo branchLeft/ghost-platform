@@ -1,6 +1,8 @@
 import { createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import { ENVELOPE_FORMAT, keyId, signRecord } from '../src/envelope.ts';
+import { HOLD_SCHEMA, signHold } from '../src/hold.ts';
+import type { ReleaseHold } from '../src/hold.ts';
 import { RECORD_SCHEMA } from '../src/record.ts';
 import type { ReleaseRecord } from '../src/record.ts';
 
@@ -78,4 +80,20 @@ export function tamperPayload(text: string, change: (payload: string) => string)
   const envelope = parseEnvelope(text);
   const changed = change(Buffer.from(envelope.payload, 'base64').toString('utf8'));
   return render({ ...envelope, payload: Buffer.from(changed, 'utf8').toString('base64') });
+}
+
+export const HOLD: ReleaseHold = {
+  schema: HOLD_SCHEMA,
+  ghostVersion: 'v6.66.0',
+  fromVersion: 'v6.65.0',
+  images: { 'ghost-tenant': TENANT_DIGEST },
+  releaseNotesUrl: 'https://github.com/TryGhost/Ghost/releases/tag/v6.66.0',
+  heldAt: '2026-12-03T10:15:00Z',
+};
+
+export const HOLD_KEY = `release-records/v1/consent/v6.66.0-${'a'.repeat(64)}.json`;
+
+/** The hold, signed the way the writer signs it. */
+export function signedHoldBy(keys: KeyPair, hold: ReleaseHold = HOLD): string {
+  return signHold(hold, keys.privateKey);
 }
