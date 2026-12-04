@@ -10,7 +10,7 @@ name: Promote candidate
 # Fixed code only: no model, no agent and no person in the path. A refusal is a
 # consent predicate, signed like any other, and whoever applies it refuses it.
 # Nothing here pushes an image or calls a host. Promote candidate runs after
-# promote-candidate-trigger.yml dispatches it for a Ghost pin change, and hands
+# promote-candidate-trigger.yml dispatches it, nightly or by hand, for a new Ghost pin, and hands
 # a fast-path release to release-record.yml, which writes the signed record to
 # our object storage. This workflow decides nothing about tenants: which of them
 # move, and when, is the ring controller's, on our own servers.

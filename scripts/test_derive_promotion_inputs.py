@@ -30,6 +30,7 @@ def dockerfile(pin: str) -> str:
 BASE = "c" * 40
 REPO = "example/platform"
 WORKFLOW = "promote-candidate-trigger.yml"
+PUSH_WORKFLOW = "registry-push.yml"
 
 
 def reader(head: str, parent: str, baseline: str = "") -> derive.ReadFile:
@@ -67,6 +68,8 @@ class World:
         jobs: Optional[Mapping[int, List[Mapping[str, Any]]]] = None,
         api_status: int = 200,
         api_body: Optional[bytes] = None,
+        push_runs: Optional[List[Mapping[str, Any]]] = None,
+        history_status: Optional[int] = None,
     ) -> None:
         self.digest = digest
         self.token_status = token_status
@@ -74,7 +77,10 @@ class World:
         self.runs = runs if runs is not None else []
         self.jobs = jobs if jobs is not None else {}
         self.api_status = api_status
+        # The trigger's own run history; it follows api_status unless a test splits the two.
+        self.history_status = api_status if history_status is None else history_status
         self.api_body = api_body
+        self.push_runs = push_runs if push_runs is not None else [{"head_sha": SHA, "head_branch": "main"}]
         self.urls: List[str] = []
 
     def __call__(self, method: str, url: str, headers: Mapping[str, str]) -> Tuple[int, Mapping[str, str], bytes]:
@@ -83,11 +89,14 @@ class World:
             assert headers["Authorization"] == "Bearer tok"
             if self.api_body is not None:
                 return self.api_status, {}, self.api_body
+            if f"/workflows/{PUSH_WORKFLOW}/runs?" in url:
+                assert f"head_sha={SHA}&branch=main&event=push&status=success" in url, url
+                return self.api_status, {}, json.dumps({"workflow_runs": self.push_runs}).encode()
             if "/runs?" in url:
                 assert f"/workflows/{WORKFLOW}/runs?status=success" in url, url
-                return self.api_status, {}, json.dumps({"workflow_runs": self.runs}).encode()
+                return self.history_status, {}, json.dumps({"workflow_runs": self.runs}).encode()
             run_id = int(url.split("/runs/")[1].split("/")[0])
-            return self.api_status, {}, json.dumps({"jobs": self.jobs.get(run_id, [])}).encode()
+            return self.history_status, {}, json.dumps({"jobs": self.jobs.get(run_id, [])}).encode()
         if "/token" in url:
             return self.token_status, {}, b'{"token":"t0k"}'
         assert method == "HEAD" and url.endswith(f"/manifests/{SHA}"), url
@@ -194,6 +203,36 @@ class LastProcessedTests(unittest.TestCase):
                 derive.last_processed_sha(repo, workflow, "tok", World())
 
 
+class PushSucceededTests(unittest.TestCase):
+    def check(self, world: World, token: str = "tok", sha: str = SHA) -> None:
+        derive.push_succeeded(REPO, PUSH_WORKFLOW, sha, token, world)
+
+    def test_passes_when_a_successful_push_run_on_main_built_the_commit(self) -> None:
+        self.check(World())
+
+    def test_refuses_a_commit_with_no_successful_push_run(self) -> None:
+        # Still running, failed, cancelled and never started all list nothing under status=success.
+        with self.assertRaises(derive.DeriveError):
+            self.check(World(push_runs=[]))
+
+    def test_refuses_a_run_of_another_commit_or_branch_even_if_the_listing_returns_it(self) -> None:
+        other: List[List[Mapping[str, Any]]] = [
+            [{"head_sha": "d" * 40, "head_branch": "main"}],
+            [{"head_sha": SHA, "head_branch": "feature"}],
+        ]
+        for runs in other:
+            with self.subTest(runs=runs), self.assertRaises(derive.DeriveError):
+                self.check(World(push_runs=runs))
+
+    def test_refuses_an_unreadable_listing_a_missing_token_and_malformed_names(self) -> None:
+        for world, token in [(World(api_status=500), "tok"), (World(api_body=b"nope"), "tok"), (World(api_body=b"{}"), "tok"), (World(), "")]:
+            with self.subTest(status=world.api_status, token=token), self.assertRaises(derive.DeriveError):
+                self.check(world, token)
+        for repo, workflow, sha in [("not a repo", PUSH_WORKFLOW, SHA), (REPO, "../x.yml", SHA), (REPO, PUSH_WORKFLOW, "main")]:
+            with self.subTest(repo=repo, workflow=workflow, sha=sha), self.assertRaises(derive.DeriveError):
+                derive.push_succeeded(repo, workflow, sha, "tok", World())
+
+
 class OutputTests(unittest.TestCase):
     def go(self, head: str, parent: str, world: World, baseline: Optional[str] = None, base_pin: str = "") -> Mapping[str, str]:
         return derive.outputs(SHA, IMAGE, reader(head, parent, base_pin), world, baseline)
@@ -243,7 +282,10 @@ class CliTests(unittest.TestCase):
             out = Path(tmp) / "out"
             with mock.patch.dict(os.environ, {"GH_TOKEN": token}):
                 code = derive.main(
-                    ["--sha", SHA, "--image", IMAGE, "--repo", REPO, "--workflow", WORKFLOW, "--output", str(out)],
+                    [
+                        "--sha", SHA, "--image", IMAGE, "--repo", REPO, "--workflow", WORKFLOW,
+                        "--push-workflow", PUSH_WORKFLOW, "--output", str(out),
+                    ],
                     reader(head, parent, baseline_pin),
                     world,
                 )
@@ -276,7 +318,12 @@ class CliTests(unittest.TestCase):
         self.assertEqual((code, text), (1, ""))
 
     def test_an_unreadable_run_history_exits_one_and_writes_nothing(self) -> None:
-        code, text = self.run_main(dockerfile(PIN_NEW), dockerfile(PIN_OLD), World(api_status=500))
+        code, text = self.run_main(dockerfile(PIN_NEW), dockerfile(PIN_OLD), World(history_status=500))
+        self.assertEqual((code, text), (1, ""))
+
+    def test_a_commit_with_no_successful_push_run_exits_one_and_writes_nothing(self) -> None:
+        # A pin change at the head whose image has not been pushed green is a red run, not a skip.
+        code, text = self.run_main(dockerfile(PIN_NEW), dockerfile(PIN_OLD), World(push_runs=[]))
         self.assertEqual((code, text), (1, ""))
 
     def test_no_token_exits_one_and_writes_nothing(self) -> None:

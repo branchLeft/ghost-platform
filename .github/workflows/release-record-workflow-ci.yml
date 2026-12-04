@@ -3,7 +3,7 @@ name: Release record workflow CI
 # Runs the text checks that pin the release record workflow
 # (workflow-release-record.test.ts): who may run it, which job holds which key,
 # that a record is verified before it is written; and the two workflows that
-# call it (workflow-release-handoff.test.ts): the fork-guarded trigger and the
+# call it (workflow-release-handoff.test.ts): the nightly and manual trigger and the
 # handoff job that dispatches it on the fast path only. Node built-ins only, no
 # install, no secret and no network.
 
