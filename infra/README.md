@@ -70,9 +70,8 @@ This repo's IaC, split by shape rather than lumped into one program:
   project's own token. See `demo-host/README.md`.
 
 - **`provisioning/scripts/`** -- not a Pulumi program: the bucket-fencing,
-  tenant-passphrase-escrow and provisioning-scoping guard scripts
-  `.github/workflows/provision-tenant.yml` calls at tenant-onboarding time
-  until that workflow is removed, plus their unit tests. Pure-stdlib Python, tested on every PR and push by
+  backup scripts (the tenant-onboarding guards were retired with `provision-tenant.yml`),
+  plus their unit tests. Pure-stdlib Python, tested on every PR and push by
   `.github/workflows/infra-provisioning-scripts-ci.yml`.
 
 Why split at all, rather than one program with a `sites`-style array (the

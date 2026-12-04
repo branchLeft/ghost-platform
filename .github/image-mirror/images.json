@@ -381,10 +381,6 @@
       "reason": "Unit test over a faked registry client; the references are rejected inputs and fixtures."
     },
     {
-      "path": "infra/provisioning/scripts/test_provision_tenant_image_pin.py",
-      "reason": "Negative fixtures for the tenant image-pin gate; the references are rejected inputs."
-    },
-    {
       "path": "infra/provisioning/scripts/test_scratch_boot_smoke.py",
       "reason": "Scratch boot smoke tests over a faked docker; the references are inputs to the fake."
     },

@@ -18,8 +18,10 @@ FROM node:26.13.1-alpine3.24@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a0
 # zlib 1.3.2 in this base has CVE-2026-4738 (critical), fixed in zlib 1.4-r0.
 # libcrypto3 and libssl3 3.5.9-r0 carry high CVEs fixed in 3.5.9-r1.
 # node 26.13.0 carried high CVEs fixed in 26.13.1, so the base moved to 26.13.1.
+# busybox, busybox-binsh and ssl_client 1.37.0-r31 carry high CVE-2026-140044,
+# fixed in 1.37.0-r32 (the image scan blocks the push on it).
 # Remove this line once the pinned base carries the fixed packages.
-RUN apk upgrade --no-cache zlib libcrypto3 libssl3
+RUN apk upgrade --no-cache zlib libcrypto3 libssl3 busybox busybox-binsh ssl_client
 
 WORKDIR /app
 
@@ -62,11 +64,17 @@ RUN --mount=type=secret,id=node_auth_token \
 
 WORKDIR /app/services/demo-gate
 
-USER node
+# The node image's `node` user is uid 1000. Numeric, so CON-4 can read it.
+USER 1000:1000
 
 # In front of a demo host's slots the gate listens where only the edge can
 # reach it; the address is set by whoever runs the container.
 ENV LISTEN_HOST=0.0.0.0
 EXPOSE 8080
+
+# CON-14: the gate has no health route, so the check is that its own port
+# accepts a TCP connection on loopback.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["node", "-e", "const s=require('node:net').connect(Number(process.env.PORT||8080),'127.0.0.1');s.setTimeout(3000,()=>process.exit(1));s.on('connect',()=>process.exit(0));s.on('error',()=>process.exit(1))"]
 
 CMD ["node", "dist/server.js"]

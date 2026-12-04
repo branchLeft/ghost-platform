@@ -1,6 +1,11 @@
 --- a/partials/components/footer.hbs
 +++ b/partials/components/footer.hbs
-@@ -27,6 +27,7 @@
+@@ -23,10 +23,11 @@
+ 
+         <div class="gh-copyright">
+             {{#unless footerText}}
+-                {{@site.title}} &copy; {{date format="YYYY"}}. {{{t "Powered by {ghostlink}" ghostlink="<a href=\"https://ghost.org/\" target=\"_blank\" rel=\"noopener\">Ghost</a>"}}}
++                {{@site.title}} &copy; {{date format="YYYY"}}.
              {{else}}
                  {{footerText}}
              {{/unless}}

@@ -136,3 +136,6 @@ analytics-store/store_check.py
 
 # The live check of the same store: applies the schema to a throwaway ClickHouse over HTTP and reads rows back.
 analytics-store/test_store_live.py
+
+# The static check's sabotage tests: they hold the store's SQL as test fixtures, and read the rendered text back, never run it.
+analytics-store/test_store_check.py

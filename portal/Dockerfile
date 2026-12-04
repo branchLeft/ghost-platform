@@ -29,9 +29,11 @@ FROM node:26.13.1-alpine3.24@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a0
 
 # zlib 1.3.2 in this base has CVE-2026-4738 (critical), fixed in zlib 1.4-r0.
 # libcrypto3 and libssl3 at 3.5.9-r0 carry four high CVEs fixed in 3.5.9-r1.
-# The pinned base has not been rebuilt against r1, so the packages are upgraded
-# here. Remove this line once the pinned base carries the fixed packages.
-RUN apk upgrade --no-cache zlib libcrypto3 libssl3
+# busybox, busybox-binsh and ssl_client 1.37.0-r31 carry high CVE-2026-140044,
+# fixed in 1.37.0-r32 (the image scan blocks the push on it).
+# The pinned base has not been rebuilt against these fixes, so the packages are
+# upgraded here. Remove this line once the pinned base carries the fixed packages.
+RUN apk upgrade --no-cache zlib libcrypto3 libssl3 busybox busybox-binsh ssl_client
 
 WORKDIR /app
 
@@ -52,7 +54,9 @@ COPY portal/apps/ portal/apps/
 # becomes part of a layer. `pnpm install` fails closed if the secret is absent.
 # The order matters: each application imports its siblings' built output.
 # The pnpm store is deleted in the same RUN: it holds every platform's binaries
-# of each package, which the image never runs and would otherwise ship.
+# of each package, which the image never runs and would otherwise ship. pnpm
+# itself is removed too: the container runs `node` only, and the global pnpm
+# bundles tar 7.5.22 (GHSA-25mm-r35j-6hgm and others, fixed in tar 8.0.0).
 RUN --mount=type=secret,id=node_auth_token \
     sh -eu -c 'npm install --global pnpm@11.28.11; \
       printf "//npm.pkg.github.com/:_authToken=%s\n" "$(cat /run/secrets/node_auth_token)" > /tmp/npmrc; \
@@ -66,11 +70,18 @@ RUN --mount=type=secret,id=node_auth_token \
       rm -f /tmp/npmrc; \
       store="$(pnpm store path)"; \
       rm -rf "$store"; \
+      rm -rf /usr/local/lib/node_modules/pnpm /usr/local/bin/pnpm /usr/local/bin/pnpx; \
       rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx'
 
 WORKDIR /app/portal/apps
 
-USER node
+# A numeric uid, as CON-4 requires; uid 1000 is the `node` user of the base.
+USER 1000
+
+# The shell's /healthz, on the port the container sets (both entry points serve
+# it). The same probe as the other images; a compose file may override it.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 # Each container sets its own PORT; the image publishes nothing itself.
 CMD ["node", "dist/tenant/main.js"]

@@ -37,7 +37,8 @@ describe('Dockerfile base image', () => {
     const removeAt = dockerfile.indexOf('/usr/local/lib/node_modules/npm');
     const pruneAt = dockerfile.indexOf('RUN pnpm prune --prod');
     expect(removeAt).toBeGreaterThan(pruneAt);
-    expect(dockerfile.indexOf('USER node')).toBeGreaterThan(removeAt);
+    // USER node or the numeric uid it resolves to (CON-4 needs the numeric form).
+    expect(dockerfile.search(/^USER (node|1000)(:\S+)?$/m)).toBeGreaterThan(removeAt);
   });
 
   it('removes pnpm, which bundles its own tar and undici, in the same step', () => {

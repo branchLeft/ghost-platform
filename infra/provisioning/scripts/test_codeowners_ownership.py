@@ -135,7 +135,6 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     (".github/dependabot.yml", False, "update settings: no owner"),
     (".github/ISSUE_TEMPLATE/bug.md", False, "template: no owner"),
     # 2. CODEOWNERS and ruleset payloads.
-    ("infra/provisioning/scripts/tenant-default-branch-ruleset.json", True, "ruleset"),
     # 3. Trust roots.
     ("scripts/digest-line-scope.js", True, "the script behind the digest-only merge gate"),
     ("registers/private-tenant-plan.json", True, "owner's approval register"),
