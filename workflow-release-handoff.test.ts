@@ -1,9 +1,10 @@
-// What calls the release record writer. A Ghost pin change on main starts Promote candidate
-// (promote-candidate-trigger.yml); a fast-path verdict from that workflow starts the record
-// writer (its handoff job). Both are couriers: the record writer verifies the attestation
-// itself before it signs. These checks pin what must not drift: only a green push run of this
-// repository on main can fire the trigger (a fork cannot); the trigger holds contents read and
-// actions write and nothing else; the handoff job holds actions write and nothing else, runs
+// What calls the release record writer. A nightly schedule, or a manual run with no input, starts
+// the trigger (promote-candidate-trigger.yml), which starts Promote candidate when the head of
+// main carries a new Ghost pin; a fast-path verdict from that workflow starts the record writer
+// (its handoff job). Both are couriers: the record writer verifies the attestation itself before
+// it signs. These checks pin what must not drift: the trigger fires on a schedule and by hand
+// and on nothing else, takes no input, and acts only on main (a fork or a branch cannot make it
+// release); the trigger holds contents read and actions write and nothing else; the handoff job holds actions write and nothing else, runs
 // after the job that signs, dispatches only on the fast path and only for the digest and
 // releases this run was given; neither signs, publishes or reads a secret; no input is spliced
 // into a script; every action is pinned by SHA. Each case that breaks one property in a copy of
@@ -71,29 +72,33 @@ export function triggerProblems(workflow: string): string[] {
   const found = hygiene('trigger', workflow);
   const job = jobBlock(workflow, 'trigger');
 
-  if (triggers(workflow).join() !== 'workflow_run') {
-    found.push('the trigger must fire on workflow_run and on nothing else');
+  if (triggers(workflow).join() !== 'schedule,workflow_dispatch') {
+    found.push('the trigger must fire on a schedule and by hand, and on nothing else');
   }
-  if (!/workflows: \['Push tenant image'\]/.test(workflow)) {
-    found.push('the trigger must listen for the tenant image push and nothing else');
+  // One nightly entry. A person starts a manual run with no input: nothing to name a digest.
+  const crons = [...workflow.matchAll(/^ {4}- cron: '([^']+)'$/gm)].map((m) => m[1] ?? '');
+  if (crons.length !== 1 || !/^\d{1,2} \d{1,2} \* \* \*$/.test(crons[0] ?? '')) {
+    found.push('the schedule must be one nightly entry (minute hour * * *)');
+  }
+  if (/^ {2}workflow_dispatch:\n {4}\S/m.test(workflow) || /\binputs\./.test(workflow)) {
+    found.push('a manual run takes no input');
   }
   if (!/^permissions: \{\}$/m.test(workflow)) found.push('the default token must hold nothing');
 
-  // A fork, another event or a run that did not pass cannot fire the job.
-  const condition = job.match(/\n {4}if: >-\n((?: {6}.*\n)+)/);
-  const clauses = (condition?.[1] ?? '')
-    .split('\n')
-    .map((l) => l.trim().replace(/ &&$/, ''))
-    .filter(Boolean);
-  const required = [
-    "github.event.workflow_run.conclusion == 'success'",
-    "github.event.workflow_run.event == 'push'",
-    "github.event.workflow_run.head_branch == 'main'",
-    'github.event.workflow_run.head_repository.full_name == github.repository',
-    "github.event.workflow_run.path == '.github/workflows/registry-push.yml'",
-  ];
-  for (const clause of required) {
-    if (!clauses.includes(clause)) found.push(`the job must run only when ${clause}`);
+  // A manual run from a branch cannot make the job release. A schedule only ever runs on main.
+  if (!/\n {4}if: github\.ref == 'refs\/heads\/main'\n/.test(job)) {
+    found.push("the job must run only when github.ref == 'refs/heads/main'");
+  }
+  // The processed commit is the head of main the run was started at, never an input or an event
+  // payload a contributor could shape.
+  if (/github\.event\./.test(workflow.replace(/^\s*#.*$/gm, ''))) {
+    found.push('the trigger reads no event payload: the commit is github.sha');
+  }
+  if (
+    !/^ {6}HEAD_SHA: \$\{\{ github\.sha \}\}$/m.test(job) ||
+    !/ref: \$\{\{ github\.sha \}\}/.test(job)
+  ) {
+    found.push('the job must process github.sha and check out that commit');
   }
 
   if (grants(job).join() !== 'contents: read,actions: write') {
@@ -127,17 +132,17 @@ export function triggerProblems(workflow: string): string[] {
   // derivation that dropped these flags would judge against the parent, and a push run that
   // was cancelled or failed would lose its pin change without a trace.
   if (
-    !/derive_promotion_inputs\.py --sha "\$HEAD_SHA" --image "\$IMAGE" --repo "\$GITHUB_REPOSITORY" --workflow promote-candidate-trigger\.yml --output "\$GITHUB_OUTPUT"/.test(
+    !/derive_promotion_inputs\.py --sha "\$HEAD_SHA" --image "\$IMAGE" --repo "\$GITHUB_REPOSITORY" --workflow promote-candidate-trigger\.yml --push-workflow "\$PUSH_WORKFLOW" --output "\$GITHUB_OUTPUT"/.test(
       derive
     )
   ) {
     found.push('the derivation must read the run history of this trigger (--repo and --workflow)');
   }
-  if (
-    !/^run-name: Trigger candidate promotion for \$\{\{ github\.event\.workflow_run\.head_sha \}\}$/m.test(
-      workflow
-    )
-  ) {
+  // The head's image must come from a green push run: an unpushed head is a red run, not a skip.
+  if (!/^ {2}PUSH_WORKFLOW: registry-push\.yml$/m.test(workflow)) {
+    found.push('the derivation must be told the push workflow that builds the image');
+  }
+  if (!/^run-name: Trigger candidate promotion for \$\{\{ github\.sha \}\}$/m.test(workflow)) {
     found.push('the run name must carry the processed commit, for the next run to read');
   }
   if (!/^ {2}trigger:\n {4}name: trigger\n/m.test(workflow)) {
@@ -227,7 +232,9 @@ test('the real handoff has no problem', () => {
   assert.deepEqual(handoffProblems(promote), []);
 });
 
-test('the workflow the trigger listens for is the one that pushes the tenant image', () => {
+test('the push workflow the derivation checks is the one that pushes the tenant image', () => {
+  const named = trigger.match(/^ {2}PUSH_WORKFLOW: (\S+)$/m)?.[1] ?? '';
+  assert.equal(named, 'registry-push.yml');
   assert.match(push, /^name: Push tenant image$/m);
   assert.deepEqual(triggers(push), ['push']);
 });
@@ -265,13 +272,13 @@ type Case = readonly [string, string, string, RegExp];
 const triggerSabotage: readonly Case[] = [
   [
     'the derivation judges against the commit parent again',
-    ' --repo "$GITHUB_REPOSITORY" --workflow promote-candidate-trigger.yml --output',
-    ' --output',
+    ' --repo "$GITHUB_REPOSITORY" --workflow promote-candidate-trigger.yml',
+    '',
     /read the run history of this trigger/,
   ],
   [
     'the run name stops carrying the processed commit',
-    'run-name: Trigger candidate promotion for ${{ github.event.workflow_run.head_sha }}\n',
+    'run-name: Trigger candidate promotion for ${{ github.sha }}\n',
     '',
     /run name must carry the processed commit/,
   ],
@@ -289,33 +296,64 @@ const triggerSabotage: readonly Case[] = [
   ],
   [
     'a pull request starts it',
-    'on:\n  workflow_run:',
-    'on:\n  pull_request:\n  workflow_run:',
-    /workflow_run and on nothing else/,
+    'on:\n  schedule:',
+    'on:\n  pull_request:\n  schedule:',
+    /on a schedule and by hand, and on nothing else/,
   ],
   [
-    'it listens for another workflow',
-    "workflows: ['Push tenant image']",
-    "workflows: ['Build']",
-    /listen for the tenant image push/,
+    'a push to any branch starts it',
+    'on:\n  schedule:',
+    'on:\n  push:\n  schedule:',
+    /on a schedule and by hand, and on nothing else/,
   ],
   [
-    'a fork can fire it',
-    '      github.event.workflow_run.head_repository.full_name == github.repository &&\n',
+    'the schedule is dropped, so nothing releases at night',
+    "  schedule:\n    - cron: '23 2 * * *'\n",
     '',
-    /head_repository\.full_name/,
+    /on a schedule and by hand/,
+  ],
+  ['the manual run is dropped', '  workflow_dispatch:\n', '', /on a schedule and by hand/],
+  [
+    'the schedule fires every minute',
+    "- cron: '23 2 * * *'",
+    "- cron: '* * * * *'",
+    /one nightly entry/,
   ],
   [
-    'a failed push run can fire it',
-    "      github.event.workflow_run.conclusion == 'success' &&\n",
+    'a second schedule entry is added',
+    "    - cron: '23 2 * * *'\n",
+    "    - cron: '23 2 * * *'\n    - cron: '23 14 * * *'\n",
+    /one nightly entry/,
+  ],
+  [
+    'a manual run takes a digest',
+    '  workflow_dispatch:\n',
+    '  workflow_dispatch:\n    inputs:\n      digest:\n        required: true\n',
+    /takes no input/,
+  ],
+  [
+    'a manual run from a branch can release',
+    "    if: github.ref == 'refs/heads/main'\n",
     '',
-    /conclusion == 'success'/,
+    /github\.ref == 'refs\/heads\/main'/,
   ],
   [
-    'a run of another file can fire it',
-    "      github.event.workflow_run.path == '.github/workflows/registry-push.yml'\n",
-    "      github.event.workflow_run.path == '.github/workflows/other.yml'\n",
-    /registry-push\.yml/,
+    'the processed commit is read from an event payload',
+    '      HEAD_SHA: ${{ github.sha }}',
+    '      HEAD_SHA: ${{ github.event.head_commit.id }}',
+    /reads no event payload|must process github\.sha/,
+  ],
+  [
+    'the derivation is not told which push run builds the image',
+    ' --push-workflow "$PUSH_WORKFLOW"',
+    '',
+    /run history of this trigger/,
+  ],
+  [
+    'the push workflow is another file',
+    'PUSH_WORKFLOW: registry-push.yml',
+    'PUSH_WORKFLOW: other.yml',
+    /push workflow that builds the image/,
   ],
   [
     'the trigger can write contents',
@@ -368,7 +406,7 @@ const triggerSabotage: readonly Case[] = [
   [
     'an input is spliced into a script',
     '        run: python3 scripts/derive_promotion_inputs.py --sha "$HEAD_SHA"',
-    '        run: python3 scripts/derive_promotion_inputs.py --sha "${{ github.event.workflow_run.head_sha }}"',
+    '        run: python3 scripts/derive_promotion_inputs.py --sha "${{ github.sha }}"',
     /splice an expression/,
   ],
 ];
