@@ -18,8 +18,5 @@ COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 # the scan was run against.
 RUN apk add --no-cache zlib=1.4-r0
 
-# libcrypto3 and libssl3 3.5.9-r0 carry high CVEs fixed in 3.5.10-r0.
-RUN apk upgrade --no-cache libcrypto3 libssl3
-
 # Its own RUN so the build fails when the module is missing from the binary.
 RUN caddy list-modules | grep -qx 'dns.providers.hetzner'
