@@ -8,6 +8,7 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -92,20 +93,30 @@ export function readState(dir: string): StoreState | undefined {
 
 function writeWhole(path: string, text: string): void {
   const temporary = `${path}.${String(process.pid)}.tmp`;
-  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, 0o600);
   try {
-    fchmodSync(fd, 0o600);
-    writeSync(fd, text);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  renameSync(temporary, path);
-  const directory = openSync(join(path, '..'), constants.O_RDONLY);
-  try {
-    fsyncSync(directory);
-  } finally {
-    closeSync(directory);
+    const fd = openSync(
+      temporary,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC,
+      0o600
+    );
+    try {
+      fchmodSync(fd, 0o600);
+      writeSync(fd, text);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temporary, path);
+    const directory = openSync(join(path, '..'), constants.O_RDONLY);
+    try {
+      fsyncSync(directory);
+    } finally {
+      closeSync(directory);
+    }
+  } catch (error) {
+    // A failed write leaves no temporary file: the old file, or none, is still the one on disk.
+    rmSync(temporary, { force: true });
+    throw error;
   }
 }
 
@@ -156,6 +167,30 @@ export function writeOwners(dir: string, owners: readonly OwnerEntry[]): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const body = owners.map((owner) => ({ tenantId: owner.tenantId, address: owner.address }));
   writeWhole(join(dir, OWNERS_FILE), `${JSON.stringify({ owners: body })}\n`);
+}
+
+/**
+ * The owners file's exact text, or undefined when none has been written. Taken before a change so
+ * a failed change can put the file back as it was. A file that cannot be read throws, so the
+ * change is refused before anything is written.
+ */
+export function snapshotOwners(dir: string): string | undefined {
+  try {
+    return readFileSync(join(dir, OWNERS_FILE), 'utf8');
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/** Puts the owners file back as snapshotted: its exact text, mode 0600, or no file at all. */
+export function restoreOwners(dir: string, snapshot: string | undefined): void {
+  const path = join(dir, OWNERS_FILE);
+  if (snapshot === undefined) {
+    rmSync(path, { force: true });
+    return;
+  }
+  writeWhole(path, snapshot);
 }
 
 /** The ledger the controller's executor reads: one entry per approved request and per approved departure. */
