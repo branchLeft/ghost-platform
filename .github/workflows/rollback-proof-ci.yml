@@ -63,6 +63,24 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    name: Read the rollback-proof matrix
+    if: ${{ github.event_name != 'workflow_call' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.read.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the cases
+        id: read
+        run: |
+          echo "matrix=$(jq -c '{include: .cases}' rollback-proof/matrix.json)" >> "$GITHUB_OUTPUT"
+
   proof:
     name: Rollback proof unit tests and sabotage
     if: ${{ github.event_name != 'workflow_call' }}
@@ -90,29 +108,14 @@ jobs:
   live:
     name: Live proof, ${{ matrix.case }}
     if: ${{ github.event_name != 'workflow_call' }}
-    needs: proof
+    needs: [plan, proof]
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    # The cases are read from rollback-proof/matrix.json by the plan job, so a
+    # Ghost pin bump edits that file and not this workflow.
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # The image the Dockerfile pins, on its own migrated data: nothing
-          # moved, so it is accepted. Moves with the Dockerfile's pin.
-          - case: accepted
-            old: ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e
-            new: ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e
-            expect: '0'
-            outcome: accepted
-          # The first real bump range: 6.58 renames a column the 6.55 code writes.
-          # Accepted with a warning: the way back is the backup. A fixed
-          # historic pair: it does not follow the Dockerfile, because an old
-          # image from 6.58 on no longer writes the renamed column.
-          - case: warned
-            old: ghost:6.55.0-alpine@sha256:de23ea18e09f1f6e94dd323c831c3821494fa054b7a55984a5bd0b817fcab918
-            new: ghost:6.69.0-alpine@sha256:db4c56c196d6d5ed8ef9c0e80012792c16c51d4c23adb1683279506f525212b5
-            expect: '0'
-            outcome: warned
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
