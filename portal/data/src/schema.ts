@@ -202,7 +202,10 @@ export const account = portal
  * write path can skip one. Nobody but the table's owner can write here: the
  * tenant role holds no privilege on it at all, and the owner role may read
  * (the console's history of one tenant) and nothing else. The first rows of an
- * existing tenant are its state when this table was added.
+ * existing tenant are its state when this table was added. The one exception
+ * to the append-only rule is the erasure step's function, which nulls a tenant's
+ * identifying values once its erasure reaches key_destroyed (migration 0023); the
+ * owner role may call it and nothing else may.
  */
 export const tenantHistory = portal
   .table(
@@ -220,6 +223,10 @@ export const tenantHistory = portal
         .default(sql`clock_timestamp()`),
       changedBy: text('changed_by'),
       changedByLogin: text('changed_by_login').notNull(),
+      // Set by the erasure step (migration 0023) when it nulls a row's identifying
+      // values. Only an erased row may hold equal values, both null, so the value
+      // check still refuses every other row that records nothing.
+      valuesErased: boolean('values_erased').notNull().default(false),
     },
     (table) => [
       check(
@@ -232,7 +239,7 @@ export const tenantHistory = portal
       ),
       check(
         'tenant_history_value_changed',
-        sql`${table.oldValue} IS DISTINCT FROM ${table.newValue}`
+        sql`(${table.oldValue} IS DISTINCT FROM ${table.newValue}) OR ${table.valuesErased}`
       ),
       index('tenant_history_tenant_time').on(table.tenantId, table.changedAt),
       pgPolicy('tenant_isolation', {

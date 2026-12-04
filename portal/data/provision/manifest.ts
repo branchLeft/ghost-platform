@@ -167,6 +167,7 @@ const FEDERATION = '0018_federation_setting';
 const OPEN_CLAIM = '0020_demo_one_open_claim';
 const SETTINGS_MIGRATION = '0021_tenant_settings_placement_history';
 const HISTORY_TRIGGER = '0022_tenant_register_history_trigger';
+const ERASURE_HISTORY = '0023_tenant_history_erasure';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -242,6 +243,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
       identity: 'portal.record_tenant_register_history()',
       since: HISTORY_TRIGGER,
       grants: [],
+    },
+    // The erasure step's one exception to the history's append-only rule. Only the
+    // owner role may call it; PUBLIC's default EXECUTE is revoked when it is created.
+    {
+      kind: 'function',
+      identity: 'portal.erase_tenant_history(pg_catalog.uuid)',
+      since: ERASURE_HISTORY,
+      grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
     },
     {
       kind: 'schema',
@@ -629,6 +638,13 @@ export const FUNCTIONS: Record<string, { since: string; fingerprint: string; def
     definer: true,
     fingerprint:
       'src=75bf7344a0f287df4d23fd66db54a478b107a845fdf9c412f621b0e1ae0188ca lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.erase_tenant_history(pg_catalog.uuid)': {
+    since: ERASURE_HISTORY,
+    definer: true,
+    fingerprint:
+      'src=9777063c9f4345562e3906031b59bd9fb598372e0990bed708dc4b7a80215e97 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {
@@ -1079,6 +1095,26 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         'ON portal.tenant_history USING btree (history_id)',
       'index portal.tenant_history_tenant_time CREATE INDEX tenant_history_tenant_time ' +
         'ON portal.tenant_history USING btree (tenant_id, changed_at)',
+    ],
+    // Migration 0023: the erasure flag, and a value check that also admits an erased row.
+    added: [
+      {
+        since: ERASURE_HISTORY,
+        lines: [
+          `column values_erased boolean notnull=true ${PLAIN}`,
+          'default values_erased false',
+        ],
+      },
+    ],
+    revised: [
+      {
+        since: ERASURE_HISTORY,
+        replaces: 'constraint tenant_history_value_changed CHECK',
+        lines: [
+          'constraint tenant_history_value_changed CHECK (((old_value IS DISTINCT FROM ' +
+            'new_value) OR values_erased))',
+        ],
+      },
     ],
   },
   'portal.account': {

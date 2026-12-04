@@ -913,7 +913,8 @@ async function functionDefinitions(
     .map((n) => `definition of ${n}: ${FUNCTIONS[n]!.fingerprint}`);
   const definers = await rows<{ text: string }>(
     client,
-    "SELECT 'SECURITY DEFINER function ' || oid::regprocedure::text AS text FROM pg_proc WHERE prosecdef"
+    // pg_identify_object qualifies every argument type, as the manifest names them (as M19 reads them).
+    "SELECT 'SECURITY DEFINER function ' || (pg_identify_object('pg_proc'::regclass, oid, 0)).identity AS text FROM pg_proc WHERE prosecdef"
   );
   return [
     { mechanism: 'M09', actual: found.map((r) => r.text), expected },

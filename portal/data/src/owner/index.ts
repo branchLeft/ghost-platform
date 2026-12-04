@@ -600,16 +600,21 @@ export class OwnerDb {
    */
   async recordKeyDestroyed(tenantId: string): Promise<boolean> {
     const id = parseTenantId(tenantId);
-    const changed = await this.run((tx) =>
-      tx
+    // The same transaction nulls the identifying values in the tenant's settings
+    // history (migration 0023), so no key-destroyed record exists without it. A
+    // request that moved nothing erases nothing.
+    return this.run(async (tx) => {
+      const changed = await tx
         .update(tenantErasureRequest)
         .set({ status: 'key_destroyed', keyDestroyedAt: sql`now()` })
         .where(
           and(eq(tenantErasureRequest.tenantId, id), eq(tenantErasureRequest.status, 'requested'))
         )
-        .returning({ tenantId: tenantErasureRequest.tenantId })
-    );
-    return changed.length > 0;
+        .returning({ tenantId: tenantErasureRequest.tenantId });
+      if (changed.length === 0) return false;
+      await tx.execute(sql`SELECT portal.erase_tenant_history(${id}::uuid)`);
+      return true;
+    });
   }
 
   /** Every demo with its current state, term and hostname: the console's read. It writes nothing. */

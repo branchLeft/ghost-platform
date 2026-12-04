@@ -116,6 +116,17 @@ portal/data/test/registerWrites.test.ts
 # writes the grants must refuse. Every statement is the thing being proven.
 portal/data/test/tenantSettingsHistory.test.ts
 
+# Test of the erasure step's one exception to the history's append-only rule: as
+# each portal role it attempts the updates and deletes the grants must refuse, and
+# it switches role inside a rolled-back transaction to prove the function's refusal.
+# The raw statements are the thing being proven, never the ORM.
+portal/data/test/tenantHistoryErasure.test.ts
+
+# Test of the backfill of the erasure migrations: it seeds a register at migration
+# 0020 with raw statements and migrates it, to prove the backfill and the erasure
+# on the rows that existed before the history did.
+portal/data/test/tenantHistoryBackfill.test.ts
+
 # Test of the prospect role's boundary: as an administrator it tampers with
 # the request table's checks and grants inside a rolled-back transaction to
 # prove each control fails closed, and reads the role's catalog facts back.

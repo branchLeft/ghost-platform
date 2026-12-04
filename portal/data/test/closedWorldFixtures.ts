@@ -865,6 +865,22 @@ $$`,
     expect: /extra M09: EXECUTE on function public.bound_address\(\) to portal_tenant/,
   },
   {
+    id: 'M09',
+    title: 'EXECUTE on the erasure function given to the tenant role',
+    apply: [[P, 'GRANT EXECUTE ON FUNCTION portal.erase_tenant_history(uuid) TO portal_tenant']],
+    undo: [[P, 'REVOKE EXECUTE ON FUNCTION portal.erase_tenant_history(uuid) FROM portal_tenant']],
+    expect:
+      /extra M09: EXECUTE on function portal\.erase_tenant_history\(pg_catalog\.uuid\) to portal_tenant/,
+  },
+  {
+    id: 'M09',
+    title: 'the erasure function changed to run with the caller’s rights',
+    apply: [[P, 'ALTER FUNCTION portal.erase_tenant_history(uuid) SECURITY INVOKER']],
+    undo: [[P, 'ALTER FUNCTION portal.erase_tenant_history(uuid) SECURITY DEFINER']],
+    expect:
+      /extra M09: definition of portal\.erase_tenant_history\(pg_catalog\.uuid\): .*secdef=false/,
+  },
+  {
     id: 'M06',
     title: 'UPDATE on the requests given to the prospect role',
     apply: [[P, 'GRANT UPDATE ON portal.demo_request TO portal_prospect']],

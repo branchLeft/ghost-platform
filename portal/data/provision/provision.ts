@@ -24,7 +24,10 @@ export function ident(value: string): string {
   return `"${value}"`;
 }
 
-const QUALIFIED = /^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?(\(\))?$/;
+// A function identity is named with no arguments, or with the one argument type
+// the erasure step takes (`pg_catalog.uuid`, as the catalog qualifies it, migration
+// 0023). Nothing else reaches SQL text.
+const QUALIFIED = /^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?(\(\)|\(pg_catalog\.uuid\))?$/;
 
 /** A manifest identity, checked to be plain before it reaches SQL text. */
 function identity(value: string): string {
