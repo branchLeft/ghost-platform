@@ -11,6 +11,7 @@ import {
   TermsNotAcceptedError,
   deriveAcceptanceView,
   deriveDocumentView,
+  pendingDocuments,
   type AcceptanceView,
   type DocumentKind,
   type DocumentView,
@@ -378,13 +379,7 @@ export class TenantDb {
    */
   async pendingAcceptances(scope: TenantScope, now: Date): Promise<DocumentView[]> {
     const accepted = await this.run(scope, (tx) => tx.select().from(documentAcceptance));
-    const have = new Set(accepted.map((row) => `${row.kind}:${row.version}`));
-    const pending: DocumentView[] = [];
-    for (const kind of ACCEPTABLE_KINDS) {
-      const current = await this.currentDocument(scope, kind, now);
-      if (current && !have.has(`${current.kind}:${current.version}`)) pending.push(current);
-    }
-    return pending;
+    return pendingDocuments(await this.currentDocuments(scope, now), accepted);
   }
 
   /** The gate: throws `TermsNotAcceptedError` while any current document is unaccepted. */

@@ -3,6 +3,7 @@ import { statSync } from 'node:fs';
 import { createServer as createContractListener } from '../generated/server.js';
 import { createHandlers } from './handlers.js';
 import { fileCredentials, type CredentialProblem } from './credentials.js';
+import type { DocumentsGate } from './documentsGate.js';
 import { DemoRegisterError, readDemoRegister } from './demoRegister.js';
 import { readSeed } from './seedFile.js';
 import { ProvisioningStore } from './store.js';
@@ -19,6 +20,12 @@ import type { ServiceConfig } from './config.js';
 
 export interface ServiceOptions {
   readonly config: ServiceConfig;
+  /**
+   * What an approval waits on: that the tenant has accepted the current
+   * documents. Required: there is no service without one, so no approval can
+   * go through unchecked.
+   */
+  readonly documents: DocumentsGate;
   /** Time source; a test passes a fixed one. */
   readonly now?: () => Date;
   /** Id source; a test passes a counter. */
@@ -159,7 +166,7 @@ export function createService(options: ServiceOptions): Service {
       if (problem !== undefined) report(problem);
     }
   );
-  const contract = createContractListener(createHandlers(store, credentials), {
+  const contract = createContractListener(createHandlers(store, credentials, options.documents), {
     ...(options.onError === undefined ? {} : { onError: options.onError }),
   });
   const server = createHttpServer((request, response) => {

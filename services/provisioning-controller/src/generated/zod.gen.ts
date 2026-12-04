@@ -5,6 +5,11 @@
 import * as z from 'zod';
 
 /**
+ * A kind of document a tenant must accept the current version of before a promotion goes ahead (the portal's `ACCEPTABLE_KINDS`).
+ */
+export const zAcceptableDocument = z.enum(['terms', 'usage']);
+
+/**
  * What one approval covers, as `ApprovalScope` in the controller's ports: setup, the web address and the first deploy for an onboarding, and `departure`, alone, for a tenant's departure.
  */
 export const zApprovalScope = z.enum([
@@ -104,11 +109,14 @@ export const zErrorCode = z.enum([
     'not-approvable',
     'ticket-not-found',
     'illegal-transition',
-    'ticket-limit'
+    'ticket-limit',
+    'documents-not-accepted',
+    'documents-gate-not-configured'
 ]);
 
 export const zErrorBody = z.object({
-    code: zErrorCode
+    code: zErrorCode,
+    pending_documents: z.array(zAcceptableDocument).optional()
 });
 
 /**

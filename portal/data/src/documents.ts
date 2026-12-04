@@ -1,3 +1,4 @@
+import { ACCEPTABLE_KINDS } from './schema.js';
 import type { documentAcceptance, documentVersion } from './schema.js';
 import type { AcceptableKind, DocumentKind, SubprocessorEntry } from './schema.js';
 
@@ -64,6 +65,26 @@ export interface UpcomingView {
   document: DocumentView;
   added: SubprocessorEntry[];
   removed: SubprocessorEntry[];
+}
+
+/**
+ * The documents among `current` a tenant has not accepted at that version, in
+ * the order of `ACCEPTABLE_KINDS`. The one rule behind the tenant's own view
+ * of what awaits it and the gate the promotion waits on: a kind with no
+ * version in force is nothing to accept, and a new version of a kind accepted
+ * before is pending again, because acceptance belongs to a version.
+ */
+export function pendingDocuments(
+  current: readonly DocumentView[],
+  accepted: readonly { readonly kind: string; readonly version: number }[]
+): DocumentView[] {
+  const have = new Set(accepted.map((row) => `${row.kind}:${row.version}`));
+  return ACCEPTABLE_KINDS.flatMap((kind) => {
+    const inForce = current.find((document) => document.kind === kind);
+    return inForce !== undefined && !have.has(`${inForce.kind}:${inForce.version}`)
+      ? [inForce]
+      : [];
+  });
 }
 
 /** Acceptance of a version that is not the current one for its kind. */

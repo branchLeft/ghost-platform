@@ -1,9 +1,10 @@
 import { ServiceConfigError, readServiceConfig } from './config.js';
+import { loadDocumentsGate } from './documentsGateLoader.js';
 import { createService } from './service.js';
 import { StateFileError } from './stateFile.js';
 
 /** Serves the provisioning API until the process is stopped. */
-function main(): void {
+async function main(): Promise<void> {
   const write = (text: string): void => {
     process.stderr.write(`provisioning service: ${text}\n`);
   };
@@ -11,8 +12,10 @@ function main(): void {
   let config;
   try {
     config = readServiceConfig(process.env);
+    const documents = await loadDocumentsGate(process.env);
     service = createService({
       config,
+      documents,
       onProblem: (code) => write(code),
       onError: (error) => write(error instanceof Error ? error.name : 'error'),
     });
@@ -36,4 +39,4 @@ function main(): void {
   process.on('SIGTERM', stop);
 }
 
-main();
+void main();

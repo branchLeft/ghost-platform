@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { tenantCredential } from '../../src/service/auth.js';
 import { createService, type Service, type ServiceOptions } from '../../src/service/service.js';
+import { NO_DOCUMENTS_PENDING } from '../../mock/noDocumentsGate.js';
 import { TENANT_A, TENANT_B } from './mockHarness.js';
 
 export { TENANT_A, TENANT_B };
@@ -88,6 +89,7 @@ export function makeRig(): Rig {
           demosFile: files.demos,
           stateDir: files.state,
         },
+        documents: NO_DOCUMENTS_PENDING,
         newId: () => {
           counter += 1;
           return `00000000-0000-4000-8000-${String(counter).padStart(12, '0')}`;
