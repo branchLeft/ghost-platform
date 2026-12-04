@@ -64,6 +64,24 @@ test('the pnpm store is removed in the same RUN that installs into it', () => {
   assert.ok(installRun.indexOf('pnpm install') < installRun.indexOf('rm -rf "$store"'));
 });
 
-test('zlib is upgraded past CVE-2026-4738 before anything else runs', () => {
-  assert.match(dockerfile, /^RUN apk upgrade --no-cache zlib libcrypto3 libssl3$/m);
+test('zlib, libcrypto3, libssl3 and busybox are upgraded before anything else runs', () => {
+  const upgrade = dockerfile.match(/^RUN apk upgrade --no-cache(.*)$/m);
+  const upgraded = upgrade ? upgrade[1].trim().split(/\s+/) : [];
+  const required = ['zlib', 'libcrypto3', 'libssl3', 'busybox', 'busybox-binsh', 'ssl_client'];
+  assert.deepEqual(
+    required.filter((pkg) => !upgraded.includes(pkg)),
+    [],
+    'CVE-2026-4738, the 3.5.9-r1 fixes and CVE-2026-140044'
+  );
+});
+
+test('pnpm is removed from the final image in the same RUN that installs it', () => {
+  const runs = dockerfile.split(/^RUN\s/m).slice(1);
+  const installRun = runs.find((run) => run.includes('npm install --global'));
+  assert.ok(installRun, 'a RUN installs with npm');
+  assert.match(installRun, /rm -rf \/usr\/local\/lib\/node_modules\/pnpm\b/);
+  assert.ok(
+    installRun.indexOf('npm install --global') <
+      installRun.indexOf('rm -rf /usr/local/lib/node_modules/pnpm')
+  );
 });
