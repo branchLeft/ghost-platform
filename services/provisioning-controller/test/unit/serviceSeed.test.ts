@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readServiceConfig, ServiceConfigError } from '../../src/service/config.js';
 import { createService, type Service } from '../../src/service/service.js';
+import { NO_DOCUMENTS_PENDING } from '../../mock/noDocumentsGate.js';
 import { readSeed, SeedFileError } from '../../src/service/seedFile.js';
 import { makeRig, TENANT_A, TENANT_B, type Rig } from '../support/serviceHarness.js';
 
@@ -32,6 +33,7 @@ function writeSeed(body: unknown, name = 'seed.json', mode = 0o644): string {
 function boot(seedFile: string | undefined, problems: string[]): Service {
   const { files } = currentRig();
   return createService({
+    documents: NO_DOCUMENTS_PENDING,
     config: {
       port: 0,
       host: '127.0.0.1',

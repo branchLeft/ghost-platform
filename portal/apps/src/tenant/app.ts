@@ -8,6 +8,7 @@ import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js
 import {
   TenantDb,
   parseFederationForm,
+  type ContentSource,
   type DocumentKind,
   type TenantScope,
 } from 'ghost-platform-portal-data/tenant';
@@ -26,6 +27,7 @@ import {
 import { createDemoRoutes } from './demoScreen.js';
 import { federationBody } from './federationSettings.js';
 import { moderationBody, saveModeration } from './moderationSettings.js';
+import { ITEM_PATH, QUEUE_PATH, itemBody, queueBody } from './moderationQueue.js';
 import { createPromotionRoutes } from './promotionRoutes.js';
 import type { ProvisioningSettings } from './provisioningSettings.js';
 import type { SupportSettings } from './supportMailer.js';
@@ -70,6 +72,11 @@ export interface TenantPortalOptions {
   readonly allowPlaceholderCopy?: boolean;
   /** The third-party-off copy; absent, the owner's copy in `thirdPartyOff.ts`. */
   readonly thirdPartyOffCopy?: ThirdPartyOffCopy;
+  /**
+   * The tenant's own Ghost, read when a reviewer opens a held item. Absent, the
+   * item screen is not served and the queue lists the held items without links.
+   */
+  readonly moderationContent?: ContentSource;
 }
 
 /**
@@ -119,6 +126,25 @@ export function createTenantPortal(options: TenantPortalOptions) {
     options.onError,
     recorder
   );
+  const content = options.moderationContent;
+  const moderationItemPages: Readonly<
+    Record<
+      string,
+      (scope: TenantScope, identity: unknown, query: URLSearchParams) => Promise<string>
+    >
+  > =
+    content === undefined
+      ? {}
+      : {
+          [ITEM_PATH]: async (scope: TenantScope, _identity: unknown, query: URLSearchParams) =>
+            itemBody(
+              scope,
+              (bound) => options.db.ownKind(bound),
+              options.db,
+              content,
+              query.get('id') ?? ''
+            ),
+        };
   return createShell<TenantScope>({
     issuer: options.issuer,
     clientId: options.clientId,
@@ -178,7 +204,12 @@ export function createTenantPortal(options: TenantPortalOptions) {
           scope,
           (bound) => options.db.ownKind(bound),
           (bound) => options.db.moderationSettings(bound)
-        )) + support.linkFrom('MODERATION'),
+        )) +
+        `<p><a href="${QUEUE_PATH}">MODERATION_QUEUE_LINK</a></p>` +
+        support.linkFrom('MODERATION'),
+      [QUEUE_PATH]: async (scope) =>
+        queueBody(scope, (bound) => options.db.ownKind(bound), options.db, content !== undefined),
+      ...moderationItemPages,
       '/federation': async (scope) => federationBody(scope, options.db),
       '/site-access': async (scope) => {
         const [access, request] = await Promise.all([

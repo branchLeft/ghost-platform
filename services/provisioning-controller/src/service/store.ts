@@ -285,6 +285,12 @@ export class ProvisioningStore {
       .sort((a, b) => a.requested_at.localeCompare(b.requested_at));
   }
 
+  /** One request by id, as recorded; undefined when there is none. */
+  getRequest(requestId: string): PromotionRequest | undefined {
+    this.refresh?.();
+    return this.requests.get(requestId);
+  }
+
   createRequest(tenantId: string, tier: PromotionTier): CreateOutcome {
     this.refresh?.();
     const record = this.tenants.get(tenantId);

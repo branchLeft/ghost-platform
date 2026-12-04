@@ -4,6 +4,7 @@ import { parse } from 'yaml';
 import { routes } from '../src/generated/server.js';
 import { serviceCredentials } from '../mock/auth.js';
 import { createMockHandlers } from '../mock/handlers.js';
+import { NO_DOCUMENTS_PENDING } from '../mock/noDocumentsGate.js';
 import { MockStore } from '../mock/store.js';
 import {
   OWNER_CREDENTIAL,
@@ -80,18 +81,19 @@ describe('the spec, the generated routes and the mock name the same operations',
   });
 
   it('the real service implements exactly the spec operations', () => {
-    const handlers = createHandlers(new MockStore(), {
-      owner: OWNER_CREDENTIAL,
-      tenantOf: () => undefined,
-      belongsTo: () => false,
-    });
+    const handlers = createHandlers(
+      new MockStore(),
+      { owner: OWNER_CREDENTIAL, tenantOf: () => undefined, belongsTo: () => false },
+      NO_DOCUMENTS_PENDING
+    );
     expect(sorted(Object.keys(handlers))).toEqual(sorted(operations.map((o) => o.id)));
   });
 
   it('the mock implements exactly the spec operations', () => {
     const handlers = createMockHandlers(
       new MockStore(),
-      serviceCredentials({ owner: OWNER_CREDENTIAL, tenants: new Map() })
+      serviceCredentials({ owner: OWNER_CREDENTIAL, tenants: new Map() }),
+      NO_DOCUMENTS_PENDING
     );
     expect(sorted(Object.keys(handlers))).toEqual(sorted(operations.map((o) => o.id)));
   });

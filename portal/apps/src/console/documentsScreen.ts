@@ -37,7 +37,7 @@ export const PUBLISH_FORM_BYTES = 512 * 1024;
 const TITLE_MAX = 200;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-const KIND_LABEL: Readonly<Record<DocumentKind, string>> = {
+export const KIND_LABEL: Readonly<Record<DocumentKind, string>> = {
   terms: 'KIND_TERMS',
   usage: 'KIND_USAGE',
   subprocessors: 'KIND_SUBPROCESSORS',

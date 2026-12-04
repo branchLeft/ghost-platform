@@ -1,0 +1,49 @@
+name: Analytics store CI
+
+# The analytics store's static checks: the schema is rendered and every access
+# and retention rule is tested, including the query user's read-only settings
+# profile. The live check (test_store_live.py) needs a ClickHouse server and is
+# not run here.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'analytics-store/**'
+      - '.github/workflows/analytics-store-ci.yml'
+  pull_request:
+    paths:
+      - 'analytics-store/**'
+      - '.github/workflows/analytics-store-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  store-checks:
+    name: Store checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Static store rules
+        working-directory: analytics-store
+        run: python3 store_check.py
+
+      - name: Store rule tests, with sabotage cases
+        working-directory: analytics-store
+        run: python3 -m unittest test_store_check -v

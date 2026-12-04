@@ -167,9 +167,13 @@ export function dockerfileProblems(source) {
     found.push('the base image is not the one FROM line pinned to the scanned digest');
   }
   if (/^FROM\s+[^\s@]+\s*$/m.test(text)) found.push('the base image is a bare tag');
-  if (!/^RUN apk upgrade --no-cache zlib libcrypto3 libssl3$/m.test(text)) {
+  const upgrade = text.match(/^RUN apk upgrade --no-cache(.*)$/m);
+  const upgraded = upgrade ? upgrade[1].trim().split(/\s+/) : [];
+  const required = ['zlib', 'libcrypto3', 'libssl3', 'busybox', 'busybox-binsh', 'ssl_client'];
+  const missing = required.filter((pkg) => !upgraded.includes(pkg));
+  if (missing.length > 0) {
     found.push(
-      'zlib, libcrypto3 and libssl3 are not upgraded before anything else runs (CVE-2026-4738 and the 3.5.9-r1 fixes)'
+      `${missing.join(', ')} not upgraded before anything else runs (CVE-2026-4738, the 3.5.9-r1 fixes, CVE-2026-140044)`
     );
   }
   const runs = text.split(/^RUN\s/m).slice(1);
@@ -204,7 +208,9 @@ export function dockerfileProblems(source) {
   ) {
     found.push('the pnpm store path is read after pnpm is removed');
   }
-  if (!/^USER node$/m.test(text)) found.push('the image does not run as USER node');
+  if (!/^USER (node|1000)(:\S+)?$/m.test(text)) {
+    found.push('the image does not run as USER node or USER 1000');
+  }
   if (/^USER (root|0)\b/m.test(text)) found.push('the image runs as root');
   if (!/^CMD \["node", "dist\/server\.js"\]$/m.test(text)) {
     found.push('the command is not node dist/server.js');
@@ -312,14 +318,21 @@ test('the Dockerfile checker reports each way the image can go wrong', () => {
   const cases = [
     [swap(DOCKERFILE, `FROM ${BASE}`, 'FROM node:26.13.0-alpine'), 'base image'],
     [swap(DOCKERFILE, `FROM ${BASE}`, `FROM ${BASE.replace('a90bda', 'c90bda')}`), 'base image'],
-    [swap(DOCKERFILE, 'RUN apk upgrade --no-cache zlib libcrypto3 libssl3', 'RUN true'), 'zlib'],
+    [
+      swap(
+        DOCKERFILE,
+        'RUN apk upgrade --no-cache zlib libcrypto3 libssl3 busybox busybox-binsh ssl_client',
+        'RUN true'
+      ),
+      'zlib',
+    ],
     [
       swap(
         DOCKERFILE,
         'RUN apk upgrade --no-cache zlib libcrypto3 libssl3',
         'RUN apk upgrade --no-cache zlib'
       ),
-      'zlib',
+      'libcrypto3',
     ],
     [
       swap(
@@ -340,8 +353,8 @@ test('the Dockerfile checker reports each way the image can go wrong', () => {
       swap(DOCKERFILE, 'RUN --mount=type=secret,id=node_auth_token \\\n', 'RUN \\\n'),
       'mount the token as a secret',
     ],
-    [swap(DOCKERFILE, 'USER node', 'USER root'), 'USER node'],
-    [swap(DOCKERFILE, 'USER node', 'USER node\nUSER root'), 'runs as root'],
+    [swap(DOCKERFILE, 'USER 1000:1000', 'USER root'), 'USER node'],
+    [swap(DOCKERFILE, 'USER 1000:1000', 'USER 1000:1000\nUSER root'), 'runs as root'],
     [
       swap(DOCKERFILE, `npm install --global ${PNPM};`, 'npm install --global pnpm@11.28.11;'),
       `exactly ${PNPM}`,

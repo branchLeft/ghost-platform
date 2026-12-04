@@ -3,7 +3,13 @@ import { resolve } from 'node:path';
 import { chromium, type Browser, type BrowserContext } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startRig, type Rig } from './rig.js';
-import { JOURNEY, PROFESSIONAL_JOURNEY, WITHOUT_APPROVE } from './steps/index.js';
+import {
+  ACCEPTED_JOURNEY,
+  JOURNEY,
+  PROFESSIONAL_JOURNEY,
+  REFUSED_JOURNEY,
+  WITHOUT_APPROVE,
+} from './steps/index.js';
 import { targetFromEnv } from './target.js';
 import { StepFailure, walk, type JourneyContext, type JourneyStep } from './walk.js';
 
@@ -11,7 +17,9 @@ import { StepFailure, walk, type JourneyContext, type JourneyStep } from './walk
 // console as their own processes (from `dist/`, or from the image named by
 // JOURNEY_IMAGE), the HTTP test identity provider, the provisioning mock and a
 // mail double, and one screenshot per screen in JOURNEY_SCREENSHOT_DIR
-// (default `journey-screenshots`, which CI uploads). Each test gets its own rig,
+// (default `journey-screenshots`, which CI uploads). The provisioning mock is
+// served by the rig itself, on a loopback port, behind the documents gate the
+// provisioning service loads in production. Each test gets its own rig,
 // so none depends on what another left in the database or the mock.
 
 const OUT = resolve(process.env['JOURNEY_SCREENSHOT_DIR'] ?? 'journey-screenshots');
@@ -124,6 +132,28 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
     const [message] = mail.delivered;
     expect(message?.raw).toContain(`PROFESSIONAL_ENQUIRY ${demoTenantId}`);
     expect(message?.raw).toContain('JOURNEY_ENQUIRY_MESSAGE');
+  });
+
+  it("the owner's Approve is refused by name before the tenant has accepted the documents, and the request and the demo are left as they were", async () => {
+    await started?.close();
+    started = await startRig(target, { publishedDocuments: true });
+    const context = await journeyContext();
+    const results = await walk(REFUSED_JOURNEY, context, `${OUT}/documents-refused`);
+    expect(results.map((r) => r.id)).toEqual(REFUSED_JOURNEY.map((s) => s.id));
+    for (const { screenshot } of results) {
+      expect(readFileSync(screenshot).subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
+    }
+  });
+
+  it('once the tenant has accepted the documents on its own screen, the same Approve goes through and the site is the Essentials site', async () => {
+    await started?.close();
+    started = await startRig(target, { publishedDocuments: true });
+    const context = await journeyContext();
+    const results = await walk(ACCEPTED_JOURNEY, context, `${OUT}/documents-accepted`);
+    expect(results.map((r) => r.id)).toEqual(ACCEPTED_JOURNEY.map((s) => s.id));
+    for (const { screenshot } of results) {
+      expect(readFileSync(screenshot).subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
+    }
   });
 
   it('fails a step whose screen lacks its expected placeholder, naming it', async () => {

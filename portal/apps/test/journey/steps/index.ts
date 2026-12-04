@@ -29,3 +29,5 @@ export const WITHOUT_APPROVE: readonly JourneyStep[] = JOURNEY.filter(
 );
 
 export { PROFESSIONAL_JOURNEY } from './professional.js';
+
+export { ACCEPTED_JOURNEY, REFUSED_JOURNEY } from './documents.js';

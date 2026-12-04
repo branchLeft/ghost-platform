@@ -59,10 +59,13 @@ export interface ShellOptions<S> extends OidcClient {
   readonly landing: (bound: S, identity: Signed) => Promise<string>;
   /**
    * Further signed-in pages by path, rendered like the landing area from the
-   * session alone. A path outside this set, or any that shadows the shell's
-   * own, is not served.
+   * session alone, with the request's query parameters as the third argument
+   * (for a named item, such as `?id=`). A path outside this set, or any that
+   * shadows the shell's own, is not served.
    */
-  readonly pages?: Readonly<Record<string, (bound: S, identity: Signed) => Promise<string>>>;
+  readonly pages?: Readonly<
+    Record<string, (bound: S, identity: Signed, query: URLSearchParams) => Promise<string>>
+  >;
   /**
    * Signed-in form posts by path. Each runs with the session's bound value and
    * the posted fields, and returns the path to redirect to. A post from any
@@ -211,7 +214,11 @@ export function createShell<S>(options: ShellOptions<S>): Handler {
   async function landing(
     request: IncomingMessage,
     response: ServerResponse,
-    render: (bound: S, identity: Signed) => Promise<string> = options.landing
+    render: (
+      bound: S,
+      identity: Signed,
+      query: URLSearchParams
+    ) => Promise<string> = options.landing
   ): Promise<void> {
     const cookies = parseCookies(request.headers.cookie);
     const session = sessions.get(cookies.get(sessionName));
@@ -222,10 +229,14 @@ export function createShell<S>(options: ShellOptions<S>): Handler {
     }
     let body: string;
     try {
-      body = await render(session.bound, {
-        subject: session.subject,
-        orgId: session.orgId,
-      });
+      body = await render(
+        session.bound,
+        {
+          subject: session.subject,
+          orgId: session.orgId,
+        },
+        new URL(request.url ?? '/', options.publicOrigin).searchParams
+      );
     } catch (error) {
       report('landing', error);
       return text(response, 500, 'FAILED');
