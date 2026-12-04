@@ -53,10 +53,9 @@ export interface RegisterEntry {
   readonly appHostUid: number;
   /**
    * The tenant's slug, for the consumers that identify a tenant by it (the descriptor validator's
-   * tenant record). Absent when the register the entry was read from holds none: the file register
-   * carries it when its entry names one, and the database register does not yet, because the
-   * controller's database role cannot read the tenant's name and the register has no slug column.
-   * Never derived from another field here.
+   * tenant record). The database register holds it as the tenant's name (`tenant_name`), in the
+   * form it was stored; the file register carries it when its entry names one. Absent when the
+   * register holds none (a demo slot). Never derived from another field here.
    */
   readonly slug?: string;
   /** Empty for a private slot with no public name; the steps that need one are then not applicable. */

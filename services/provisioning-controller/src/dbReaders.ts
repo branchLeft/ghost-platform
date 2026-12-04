@@ -154,7 +154,7 @@ export class DbApprovalLedger implements ApprovalLedger {
  * snapshot. Only columns the controller role holds are named.
  */
 const REGISTER_QUERY = `
-SELECT r.tenant_id, r.host, r.slot, r.app_host_port, r.app_host_uid, r.state_folder,
+SELECT r.tenant_id, r.tenant_name, r.host, r.slot, r.app_host_port, r.app_host_uid, r.state_folder,
        r.media_folder, r.media_bucket, r.image_digest, r.mail_enabled, r.backups_enabled,
        r.media_mode,
        ARRAY(SELECT d.fqdn FROM portal.connected_domain d
@@ -196,6 +196,7 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     backups_enabled: backups,
     media_mode: mode,
     hostnames,
+    tenant_name: name,
   } = row;
   if (!isText(tenantId)) throw unexpected('a tenant id');
   if (typeof mail !== 'boolean' || typeof backups !== 'boolean') throw unexpected('a switch');
@@ -205,6 +206,7 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
   }
   if (host !== null && typeof host !== 'string') throw unexpected('the host');
   if (slot !== null && typeof slot !== 'number') throw unexpected('the slot');
+  if (name !== null && typeof name !== 'string') throw unexpected('the tenant name');
   return {
     tenantId,
     mediaFolder: text(row['media_folder'], 'the media folder'),
@@ -218,6 +220,8 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     backups,
     mediaMode: mode,
     ...(digest !== null && { imageDigest: text(digest, 'the image digest') }),
+    // The tenant's slug is its name as the register stores it. A demo slot has none.
+    ...(name !== null && { slug: name }),
   };
 }
 

@@ -72,6 +72,11 @@ beforeAll(async () => {
     approvedAt: new Date('2026-12-04T11:00:00Z'),
     scopes: ['departure'],
   });
+  // The tenant's name is its slug. It is set at registration; the fixture names its real tenant here.
+  await fx.admin.query(
+    `UPDATE portal.tenant_register SET tenant_name = 'placeholder-alpha' WHERE tenant_id = $1`,
+    [TENANT_A]
+  );
   for (const fqdn of ['b-blog.example.org', 'a-blog.example.org']) {
     await fx.admin.query(
       `INSERT INTO portal.connected_domain (fqdn, tenant_id, connected_at) VALUES ($1, $2, now())`,
@@ -128,6 +133,7 @@ describe('the register reader reads the controller’s facts and the connected d
       backups: true,
       mediaMode: 's3',
       imageDigest: DIGEST,
+      slug: 'placeholder-alpha',
     });
     expect(invalidFields(entry!)).toEqual([]);
   });
@@ -136,6 +142,7 @@ describe('the register reader reads the controller’s facts and the connected d
     const entry = await new DbRegisterReader(reader()).read(TENANT_B);
     expect(entry).toMatchObject({ tenantId: TENANT_B, appHostSlot: '', hostnames: [] });
     expect(entry).not.toHaveProperty('imageDigest');
+    expect(entry).not.toHaveProperty('slug');
     expect(invalidFields(entry!)).toEqual(
       expect.arrayContaining([
         'mediaFolder',
@@ -253,7 +260,7 @@ const FORBIDDEN: readonly string[] = [
   `UPDATE portal.tenant_register SET app_host_port = 4000`,
   `DELETE FROM portal.approval`,
   'SELECT zitadel_org_id FROM portal.tenant_register',
-  'SELECT tenant_name FROM portal.tenant_register',
+  'SELECT account_id FROM portal.tenant_register',
   'SELECT * FROM portal.tenant_register',
   'SELECT * FROM portal.account',
   'SELECT connected_at FROM portal.connected_domain',

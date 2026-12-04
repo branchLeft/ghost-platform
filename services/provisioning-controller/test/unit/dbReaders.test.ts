@@ -36,6 +36,7 @@ const registerRow = (over: Record<string, unknown> = {}): Record<string, unknown
   backups_enabled: true,
   media_mode: 'gateway',
   hostnames: ['a.example.invalid'],
+  tenant_name: 'demo-tenant',
   ...over,
 });
 
@@ -169,10 +170,10 @@ describe('DbRegisterReader', () => {
       backups: true,
       mediaMode: 'gateway',
       imageDigest: DIGEST,
+      slug: 'demo-tenant',
     });
     expect(invalidFields(entry!)).toEqual([]);
-    // The register holds no slug the controller role can read, so none is made up.
-    expect(entry).not.toHaveProperty('slug');
+    expect(entry?.slug).toBe('demo-tenant');
   });
 
   it('carries the switches as they are, and leaves the digest out when it is unset', async () => {
@@ -187,6 +188,13 @@ describe('DbRegisterReader', () => {
     const entry = await register.read(TENANT);
     expect(entry).toMatchObject({ mail: false, backups: false, mediaMode: 's3' });
     expect(entry).not.toHaveProperty('imageDigest');
+  });
+
+  it('takes the slug from the tenant name, leaves it out for a demo slot, and lets the controller’s check name a malformed one', async () => {
+    const demo = registerOver([registerRow({ tenant_name: null })]);
+    expect(await demo.register.read(TENANT)).not.toHaveProperty('slug');
+    const odd = registerOver([registerRow({ tenant_name: 'Has Capitals' })]);
+    expect(invalidFields((await odd.register.read(TENANT))!)).toEqual(['slug']);
   });
 
   it('turns an unset fact into the value the controller’s own check refuses, so the plan names the field', async () => {
@@ -224,7 +232,7 @@ describe('DbRegisterReader', () => {
     const { pool, register } = registerOver([]);
     await register.read(TENANT);
     const statement = pool.log.find((s) => s.includes('tenant_register')) ?? '';
-    expect(statement).not.toMatch(/zitadel|tenant_name|account|SELECT \*|\br\.\*/);
+    expect(statement).not.toMatch(/zitadel|account_id|SELECT \*|\br\.\*/);
     expect(statement).toContain('portal.connected_domain');
   });
 
@@ -242,6 +250,7 @@ describe('DbRegisterReader', () => {
     ['a slot that is text', [registerRow({ slot: 'three' })]],
     ['no tenant id', [registerRow({ tenant_id: null })]],
     ['a digest that is a number', [registerRow({ image_digest: 5 })]],
+    ['a tenant name that is a number', [registerRow({ tenant_name: 5 })]],
   ])('refuses %s rather than act on it', async (_label, rows) => {
     const { register } = registerOver(rows);
     await expect(register.read(TENANT)).rejects.toThrow(PortalDatabaseError);
