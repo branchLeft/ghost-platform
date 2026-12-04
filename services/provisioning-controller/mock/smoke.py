@@ -69,9 +69,15 @@ def walk(base: str) -> list[str]:
         problems.append("listPromotionRequests: the queue is not the one pending request")
     status, _ = call(base, "GET", "/promotion-requests", tenant)
     expect("a tenant credential on the owner list", status, 403)
-    status, first = call(base, "POST", f"/promotion-requests/{request_id}/approve", owner)
+    # The owner console sends the verified sign-up address; a synthetic one here.
+    approve_body = {"signup_address": "signup-address@example.test"}
+    status, first = call(
+        base, "POST", f"/promotion-requests/{request_id}/approve", owner, approve_body
+    )
     expect("approvePromotionRequest", status, 200)
-    status, second = call(base, "POST", f"/promotion-requests/{request_id}/approve", owner)
+    status, second = call(
+        base, "POST", f"/promotion-requests/{request_id}/approve", owner, approve_body
+    )
     expect("a second approve", status, 200)
     if first != second:
         problems.append("a second approve did not return the identical body")

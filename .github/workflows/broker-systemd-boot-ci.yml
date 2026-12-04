@@ -9,6 +9,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'services/broker/**'
       - 'demo-host/provision/**'
       - '.dockerignore'
@@ -20,6 +21,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'services/broker/**'
       - 'demo-host/provision/**'
       - '.dockerignore'
@@ -96,6 +98,25 @@ jobs:
           docker exec broker-boot-proof curl -sf http://127.0.0.1:8090/status/0 > /tmp/status.json
           grep -q '"notReal":\[\]' /tmp/status.json
           grep -q '"interim":\[\]' /tmp/status.json
+
+      - name: Wait for the broker to report started before any signed request
+        run: |
+          # auth.ts refuses a request whose timestamp falls in the same
+          # wall-clock second as the broker's process start ("before-start",
+          # a 401). Poll the unsigned /status until it answers 200, bounded,
+          # then settle past the start second so no signed request below
+          # can land in it.
+          code=""
+          for i in $(seq 1 30); do
+            code="$(docker exec broker-boot-proof curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/status/0 || true)"
+            if [ "$code" = "200" ]; then break; fi
+            sleep 1
+          done
+          if [ "$code" != "200" ]; then
+            echo "the broker never answered /status/0 with 200 (last: ${code:-none})" >&2
+            exit 1
+          fi
+          sleep 1.1
 
       - name: A real signed GET /drain is refused openly, not answered empty
         run: |

@@ -48,3 +48,7 @@ option, because the host's published port is forwarded to the container's
 address on the one network that is not internal; the deployment gives the
 spool a fixed address on that network and passes it here. With no
 `SHIM_DRAIN_PORT` the variable is not read.
+
+`SHIM_EVENT_RETENTION_DAYS` sets how long event rows are kept before the
+cleanup pass deletes them. It defaults to 30 and must be a positive whole
+number; anything else falls back to 30. See `store.md#pruning-events`.

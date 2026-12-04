@@ -3371,8 +3371,8 @@ def main(argv: list[str] | None = None, transport=None, environ=None) -> int:
         "--policy-file",
         help="the policy document just applied; re-PUT as the recoverability check",
     )
-    parser.add_argument("--endpoint", default="https://hel1.your-objectstorage.com")
-    parser.add_argument("--region", default="hel1")
+    parser.add_argument("--endpoint", help="the Object Storage endpoint of the live region; required, no default")
+    parser.add_argument("--region", help="the Object Storage location of the live region; required, no default")
     parser.add_argument(
         "--show-account",
         action="store_true",
@@ -3441,6 +3441,10 @@ def main(argv: list[str] | None = None, transport=None, environ=None) -> int:
         f"produced the withdrawn conclusion this tool exists to prevent",
     )
     args = parser.parse_args(argv)
+    if not args.endpoint:
+        parser.error("--endpoint is required: name the Object Storage endpoint of the live region")
+    if not args.region:
+        parser.error("--region is required: name the Object Storage location of the live region")
     if args.dwell_seconds <= 0:
         # Zero does not mean "no wait needed" here -- it means every dwell in
         # this file degenerates to a single, untrusted read, which is the

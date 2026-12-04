@@ -21,6 +21,9 @@ export const TENANT_THREE = '33333333-3333-4333-8333-333333333333';
 export const OWNER_CREDENTIAL = 'TEST_OWNER_CREDENTIAL';
 export const TENANT_CREDENTIAL = 'TEST_TENANT_CREDENTIAL';
 
+/** The synthetic verified address the rig's register holds for a demo. */
+export const signupAddressFor = (demoId: string): string => `signup-${demoId}@example.test`;
+
 export interface Rig {
   readonly mock: Mock;
   readonly api: { readonly baseUrl: string; close(): Promise<void> };
@@ -28,6 +31,8 @@ export interface Rig {
   readonly issuer: FakeIssuer;
   /** Every `approve` the mock was asked to make, whether or not it changed anything. */
   readonly approveCalls: string[];
+  /** The sign-up address each of those calls carried; undefined where it carried none. */
+  readonly approveAddresses: (string | undefined)[];
   /** Every departure approval the mock was asked to record, whether or not it changed anything. */
   readonly departureCalls: string[];
   /** The lines the console wrote through `onError`. */
@@ -54,6 +59,8 @@ export interface RigOptions {
   readonly baseUrl?: string;
   /** The tenants the console's register lists; none when left out. */
   readonly registered?: readonly string[];
+  /** Demos whose request the register cannot find; every other demo has one. */
+  readonly demosWithoutRequest?: readonly string[];
 }
 
 /** The request ids the mock hands out, in order, so a test can name them. */
@@ -68,6 +75,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
   let counter = 0;
   let minute = 0;
   const approveCalls: string[] = [];
+  const approveAddresses: (string | undefined)[] = [];
   const departureCalls: string[] = [];
   const mock = createMock({
     credentials: {
@@ -85,9 +93,10 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
   counter = 0;
   minute = 0;
   const realApprove = mock.store.approve.bind(mock.store);
-  mock.store.approve = (id) => {
+  mock.store.approve = (id, address) => {
     approveCalls.push(id);
-    return realApprove(id);
+    approveAddresses.push(address);
+    return realApprove(id, address);
   };
   const realApproveDeparture = mock.store.approveDeparture.bind(mock.store);
   mock.store.approveDeparture = (tenantId) => {
@@ -124,6 +133,12 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
         countProfessionalEnquiries: () => Promise.resolve(0),
         listErasureRequests: () => Promise.resolve([]),
         waitingCount: () => Promise.resolve(0),
+        demoRequest: (demoId: string) =>
+          Promise.resolve(
+            (options.demosWithoutRequest ?? []).includes(demoId)
+              ? undefined
+              : { demoId, verifiedAddress: signupAddressFor(demoId) }
+          ),
       } as unknown as OwnerDb,
       secureCookies: false,
       clock: () => NOW,
@@ -147,6 +162,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     console_,
     issuer,
     approveCalls,
+    approveAddresses,
     departureCalls,
     errors,
     async ownerBrowser() {

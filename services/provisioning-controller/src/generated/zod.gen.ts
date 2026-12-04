@@ -14,6 +14,13 @@ export const zApprovalScope = z.enum([
     'departure'
 ]);
 
+/**
+ * What the owner console sends with an approval. Every property is optional in the schema, so an empty object and no body at all are both valid to the generated server; the empty-object default is what makes it accept a call with no body, as it does not otherwise honour `required: false` on a request body. The service then refuses an `essentials` approval that has no `signup_address` (400 `signup-address-required`).
+ */
+export const zApprovePromotionRequest = z.object({
+    signup_address: z.email().min(3).max(254).optional()
+}).default({});
+
 export const zCreateTicket = z.object({
     contact: z.string().min(3).max(254),
     kind: z.enum(['professional-enquiry', 'support']),
@@ -244,6 +251,8 @@ export const zListPromotionRequestsQuery = z.object({
  * The matching requests.
  */
 export const zListPromotionRequestsResponse = zPromotionRequestList;
+
+export const zApprovePromotionRequestBody = zApprovePromotionRequest;
 
 export const zApprovePromotionRequestPath = z.object({
     id: zUuid

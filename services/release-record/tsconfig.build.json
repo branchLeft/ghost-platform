@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  // The base sets `noEmit`; this is the config that emits. The `./x.ts`
+  // specifiers in the source are rewritten to `./x.js` in the output.
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "allowImportingTsExtensions": false,
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": "src"
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["test/**/*.ts"]
+}

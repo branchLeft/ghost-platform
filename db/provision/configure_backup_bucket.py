@@ -705,7 +705,8 @@ def main(argv: list[str]) -> int:
         f"verify-bucket-fence.py passes -- run it now, from this terminal. The media/ expiry is "
         f"not proven to actually expire anything until "
         f"probe-media-lifecycle-expiration.py's prefix-split check comes back PASS -- run its "
-        f"setup-split against a throwaway bucket, wait 24-48 hours, then run check-split."
+        f"setup-split --endpoint ENDPOINT --region REGION against a throwaway bucket, wait "
+        f"24-48 hours, then run check-split."
     )
     return 0
 

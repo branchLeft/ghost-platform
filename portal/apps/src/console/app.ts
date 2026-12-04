@@ -60,7 +60,11 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     clock: options.clock,
     fetchKeys: options.fetchKeys,
   });
-  const requests = createRequestsScreen(options.provisioning, options.ownerOrgId);
+  const requests = createRequestsScreen(
+    options.provisioning,
+    options.ownerOrgId,
+    async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress
+  );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(options.provisioning, options.ownerOrgId, async () =>
     (await options.db.listHealth()).map((tenant) => tenant.tenantId)

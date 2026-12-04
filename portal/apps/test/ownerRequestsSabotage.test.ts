@@ -4,6 +4,7 @@ import { CLIENT_CONSOLE, mint, OWNER_ORG } from './idp.js';
 import {
   OWNER_CREDENTIAL,
   requestId,
+  signupAddressFor,
   startRig,
   TENANT_ORG,
   TENANT_TWO,
@@ -75,7 +76,11 @@ describe('sabotage: the Approve action checks the organisation itself', () => {
   }> => {
     rig = await startRig();
     rig.mock.store.createRequest(TENANT_TWO, 'essentials');
-    const screen = make({ baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL }, OWNER_ORG);
+    const screen = make(
+      { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
+      OWNER_ORG,
+      (demoId) => Promise.resolve(signupAddressFor(demoId))
+    );
     const action = screen.actions['/requests/approve'];
     const form = new URLSearchParams({ request_id: requestId(1) });
     let outcome: string;

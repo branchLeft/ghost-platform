@@ -29,7 +29,10 @@ const location = demosProjectVerified.apply(() => ESTATE_LOCATION);
 
 const labels = { role: 'demo', env: 'production', 'managed-by': 'pulumi' };
 
-export const firewall = new hcloud.Firewall(`${NAME}-firewall`, {
+// Not exported: a stack output holding a whole resource holds its provider-
+// computed fields as unknown, so every preview diffed it and the apply waited
+// for approval with nothing to change. Only the scalars below are exported.
+const firewall = new hcloud.Firewall(`${NAME}-firewall`, {
   name: NAME,
   rules: pulumi
     .all([demosProjectVerified, edge1PublicIpv4])
@@ -51,10 +54,10 @@ function primaryIp(type: 'ipv4' | 'ipv6'): hcloud.PrimaryIp {
   });
 }
 
-export const primaryIpv4 = primaryIp('ipv4');
-export const primaryIpv6 = primaryIp('ipv6');
+const primaryIpv4 = primaryIp('ipv4');
+const primaryIpv6 = primaryIp('ipv6');
 
-export const server = new hcloud.Server(
+const server = new hcloud.Server(
   NAME,
   {
     name: NAME,

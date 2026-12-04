@@ -243,4 +243,11 @@ describe('loadConfig', () => {
       expect(config.drainHost).toBeUndefined();
     });
   });
+
+  it('keeps event rows for 30 days unless SHIM_EVENT_RETENTION_DAYS says otherwise', () => {
+    const env = { ...baseEnv, SHIM_ALLOW_EPHEMERAL_DB: 'true' };
+    expect(loadConfig(env).eventRetentionDays).toBe(30);
+    expect(loadConfig({ ...env, SHIM_EVENT_RETENTION_DAYS: '14' }).eventRetentionDays).toBe(14);
+    expect(loadConfig({ ...env, SHIM_EVENT_RETENTION_DAYS: '0' }).eventRetentionDays).toBe(30);
+  });
 });

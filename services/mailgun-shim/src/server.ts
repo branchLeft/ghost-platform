@@ -16,7 +16,9 @@ const throttle = createThrottle({
   envMessagesPerHour: config.messagesPerHour,
   log,
 });
-const cleanup = startCleanupScheduler(store, log);
+const cleanup = startCleanupScheduler(store, log, {
+  eventRetentionSeconds: config.eventRetentionDays * 24 * 3600,
+});
 
 const drainOptions = {
   holdMs: config.drainHoldMs,

@@ -108,13 +108,13 @@ export interface RingControllerDependencies {
 }
 
 /** The dependencies as the controller uses them: every outside call already bounded. */
-type BoundedDependencies = RingControllerDependencies & { deadlines: CallDeadlines };
+export type BoundedDependencies = RingControllerDependencies & { deadlines: CallDeadlines };
 
 /**
  * Wraps each awaited outside call in its deadline, once, so no call site can
  * forget one. A miss rejects like a throw and takes the throw's path.
  */
-function bounded(deps: RingControllerDependencies): BoundedDependencies {
+export function bounded(deps: RingControllerDependencies): BoundedDependencies {
   const deadlines = resolveCallDeadlines(deps.deadlines);
   return {
     ...deps,
@@ -145,23 +145,27 @@ interface Bumped {
   machine: BumpStateMachine;
 }
 
-interface BumpOutcome {
+export interface BumpOutcome {
   member: RingMember;
   machine: BumpStateMachine | undefined;
   state: BumpState | 'threw' | 'timed-out';
   detail?: string;
 }
 
-interface Problem {
+/** What one probe pass found wrong with one member. */
+export interface MemberProblem {
   tenantId: string;
-  machine: BumpStateMachine;
   reason: 'unhealthy' | 'reported-error' | 'probe-failed';
   detail: string;
 }
 
+interface Problem extends MemberProblem {
+  machine: BumpStateMachine;
+}
+
 type RingResult = { held: Held } | { held?: undefined; members: readonly RingMember[] };
 
-function messageOf(err: unknown): string {
+export function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
@@ -351,7 +355,7 @@ async function bumpInOrder(
   return outcomes;
 }
 
-async function bumpOne(
+export async function bumpOne(
   member: RingMember,
   release: Release,
   deps: BoundedDependencies
@@ -433,30 +437,28 @@ async function probeRing(
 ): Promise<Problem[]> {
   const problems: Problem[] = [];
   for (const { member, machine } of bumped) {
-    const problem = await probeMember(member.tenantId, machine, release, deps, ringStartedAt);
-    if (problem !== undefined) {
-      problems.push(problem);
+    const found = await probeMember(member.tenantId, release, deps, ringStartedAt);
+    if (found !== undefined) {
+      problems.push({ ...found, machine });
     }
   }
   return problems;
 }
 
-async function probeMember(
+export async function probeMember(
   tenantId: string,
-  machine: BumpStateMachine,
   release: Release,
   deps: BoundedDependencies,
   ringStartedAt: number
-): Promise<Problem | undefined> {
+): Promise<MemberProblem | undefined> {
   try {
     const health = await deps.health(tenantId);
     if (health.healthy !== true) {
-      return { tenantId, machine, reason: 'unhealthy', detail: 'the instance reports unhealthy' };
+      return { tenantId, reason: 'unhealthy', detail: 'the instance reports unhealthy' };
     }
     if (health.reportedDigest !== release.digest) {
       return {
         tenantId,
-        machine,
         reason: 'unhealthy',
         detail: 'the instance does not report the release digest',
       };
@@ -464,7 +466,6 @@ async function probeMember(
   } catch (err) {
     return {
       tenantId,
-      machine,
       reason: 'probe-failed',
       detail: `the health probe failed: ${messageOf(err)}`,
     };
@@ -474,7 +475,6 @@ async function probeMember(
     if (errors.length > 0) {
       return {
         tenantId,
-        machine,
         reason: 'reported-error',
         detail: `${errors.length} reported error(s) since the ring started`,
       };
@@ -482,7 +482,6 @@ async function probeMember(
   } catch (err) {
     return {
       tenantId,
-      machine,
       reason: 'probe-failed',
       detail: `the error probe failed: ${messageOf(err)}`,
     };

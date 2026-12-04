@@ -8,6 +8,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'services/import-hygiene/**'
       - '.github/workflows/import-hygiene-ci.yml'
   # A pull request or a push to main starts this only when the diff touches
@@ -15,6 +16,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'services/import-hygiene/**'
       - '.github/workflows/import-hygiene-ci.yml'
 

@@ -86,6 +86,28 @@ updates:
     labels:
       - 'dependencies'
 
+  # The tier-2 demo host's Go programs (certificate authority, Caddy build,
+  # stub DNS, build tools). Their go.mod files are how the toolchain and
+  # module pins move.
+  - package-ecosystem: 'gomod'
+    directories:
+      - '/demo-host/provision/tier2/ca'
+      - '/demo-host/provision/tier2/caddy'
+      - '/demo-host/provision/tier2/stubdns'
+      - '/demo-host/provision/tier2/tools'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+    open-pull-requests-limit: 5
+    groups:
+      gomod-minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - 'minor'
+          - 'patch'
+    labels:
+      - 'dependencies'
+
   # Actions used by workflows in .github/workflows. Every action here is
   # pinned to a full commit SHA, so these bumps are how those pins move.
   - package-ecosystem: 'github-actions'

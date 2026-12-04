@@ -309,6 +309,11 @@ export interface ShimStore {
 
   /** Returns the number of batches deleted. The events table is untouched. */
   cleanupCompletedBatches(olderThan: number): number;
+  /**
+   * Deletes events whose timestamp is strictly before olderThan, and returns
+   * how many it deleted. Suppressions are not events and are never touched.
+   */
+  pruneEvents(olderThan: number): number;
   /** Throws if the underlying connection can't run a trivial query. */
   ping(): void;
 
@@ -995,6 +1000,10 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
         }
         return rows.length;
       });
+    },
+
+    pruneEvents(olderThan) {
+      return db.delete(events).where(lt(events.timestamp, olderThan)).run().changes;
     },
 
     ping() {

@@ -6,7 +6,15 @@ import { fileCredentials, type CredentialProblem } from './credentials.js';
 import { DemoRegisterError, readDemoRegister } from './demoRegister.js';
 import { readSeed } from './seedFile.js';
 import { ProvisioningStore } from './store.js';
-import { readState, writeApprovals, writeState } from './stateFile.js';
+import {
+  readOwners,
+  readState,
+  restoreOwners,
+  snapshotOwners,
+  writeApprovals,
+  writeOwners,
+  writeState,
+} from './stateFile.js';
 import type { ServiceConfig } from './config.js';
 
 export interface ServiceOptions {
@@ -113,8 +121,22 @@ export function createService(options: ServiceOptions): Service {
     refresh: () => {
       if (self !== undefined) refreshAll(self);
     },
-    onChange: (state) => {
-      writeState(config.stateDir, state);
+    onChange: (state, owners) => {
+      // The owners file is the only file that holds an address, so it is written first. If the
+      // state then fails, the owners file goes back to its exact earlier text, and the change is
+      // refused: no address is left behind for a tenant the state does not show as approved.
+      const ownersBefore = snapshotOwners(config.stateDir);
+      try {
+        writeOwners(config.stateDir, owners);
+        writeState(config.stateDir, state);
+      } catch (error) {
+        try {
+          restoreOwners(config.stateDir, ownersBefore);
+        } catch {
+          report('owners-not-restored');
+        }
+        throw error;
+      }
       try {
         writeApprovals(config.stateDir, state);
       } catch {
@@ -126,6 +148,7 @@ export function createService(options: ServiceOptions): Service {
 
   const saved = readState(config.stateDir);
   if (saved !== undefined) store.restore(saved);
+  store.restoreOwners(readOwners(config.stateDir));
   refreshAll(store);
 
   const credentials = fileCredentials(
