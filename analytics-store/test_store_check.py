@@ -1,0 +1,90 @@
+"""The store's rules hold on the real schema, and each rule goes red when its control is removed."""
+
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+from store_check import PLACEHOLDER_PERIOD, check, read_period, render
+
+HERE = Path(__file__).resolve().parent
+SCHEMA = HERE / "schema"
+ENV = HERE / "config" / "retention.env"
+
+
+def _sql(period: str = PLACEHOLDER_PERIOD) -> str:
+    return render(SCHEMA, period, "{INGEST_PASSWORD}", "{QUERY_PASSWORD}")
+
+
+class StoreRulesTests(unittest.TestCase):
+    def test_real_schema_holds_with_no_expiry_set(self) -> None:
+        report = check(_sql(), PLACEHOLDER_PERIOD)
+        self.assertEqual(report.violations, [])
+        self.assertEqual(
+            sorted(report.pending_expiry),
+            ["analytics._mv_hits", "analytics.analytics_events"],
+        )
+
+    def test_placeholder_period_creates_no_expiry(self) -> None:
+        self.assertNotIn("TTL", _sql(PLACEHOLDER_PERIOD))
+
+    def test_numeric_period_renders_ttl_on_both_tables(self) -> None:
+        sql = _sql("90")
+        self.assertEqual(sql.count("TTL timestamp + INTERVAL 90 DAY DELETE"), 2)
+        report = check(sql, "90")
+        self.assertEqual(report.violations, [])
+        self.assertEqual(report.pending_expiry, [])
+
+    def test_retention_config_is_the_placeholder_until_owner_sets_it(self) -> None:
+        self.assertEqual(read_period(ENV.read_text()), PLACEHOLDER_PERIOD)
+
+    def test_row_policy_removed_is_red(self) -> None:
+        sql = _sql().replace(
+            "CREATE ROW POLICY IF NOT EXISTS site_isolation_events ON analytics.analytics_events "
+            "USING site_uuid = getSetting('analytics_site') TO analytics_query;",
+            "",
+        )
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(
+            any("analytics.analytics_events" in v and "row policy" in v for v in report.violations)
+        )
+
+    def test_ingest_granted_select_is_red(self) -> None:
+        sql = _sql() + "\nGRANT SELECT ON analytics.analytics_events TO analytics_ingest;"
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("analytics_ingest holds SELECT" in v for v in report.violations))
+
+    def test_query_granted_insert_is_red(self) -> None:
+        sql = _sql() + "\nGRANT INSERT ON analytics._mv_hits TO analytics_query;"
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("analytics_query holds INSERT" in v for v in report.violations))
+
+    def test_grant_all_is_red(self) -> None:
+        sql = _sql() + "\nGRANT ALL ON analytics.* TO analytics_query;"
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("GRANT ALL" in v for v in report.violations))
+
+    def test_literal_password_is_red(self) -> None:
+        sql = _sql().replace("{INGEST_PASSWORD}", "a-real-looking-value")
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("literal password" in v for v in report.violations))
+
+    def test_expiry_missing_on_one_table_is_red(self) -> None:
+        sql = _sql("90").replace("TTL timestamp + INTERVAL 90 DAY DELETE", "", 1)
+        report = check(sql, "90")
+        self.assertEqual(len(report.violations), 1)
+        self.assertIn("no expiry rule", report.violations[0])
+
+    def test_view_writing_to_a_siteless_table_is_red(self) -> None:
+        sql = _sql().replace("TO analytics._mv_hits\n", "TO analytics.other\n")
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("materialised view writes to" in v for v in report.violations))
+
+    def test_view_without_definer_is_red(self) -> None:
+        sql = _sql().replace("SQL SECURITY DEFINER AS", "AS")
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("SQL SECURITY DEFINER" in v for v in report.violations))
+
+
+if __name__ == "__main__":
+    unittest.main()
