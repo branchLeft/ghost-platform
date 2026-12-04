@@ -381,7 +381,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
       identity: 'portal.approval',
       since: FACTS,
       grants: [
-        { grantee: 'ownerRole', privileges: ['INSERT', 'SELECT'] },
+        // INSERT on the four data columns only: who recorded it and when come
+        // from the column defaults, so no writer can set them.
+        {
+          grantee: 'ownerRole',
+          privileges: ['INSERT'],
+          columns: ['approval_id', 'tenant_id', 'approved_at', 'scopes'],
+        },
+        { grantee: 'ownerRole', privileges: ['SELECT'] },
         { grantee: 'controllerRole', privileges: ['SELECT'] },
       ],
     },
