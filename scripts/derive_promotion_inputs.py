@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Derive the inputs of one promote-candidate dispatch from a commit pushed to main.
+"""Derive the inputs of one promote-candidate dispatch from the head of main.
 
 Usage:
     derive_promotion_inputs.py --sha <40 hex> --image ghcr.io/<owner>/<name> \
-        --repo <owner>/<name> --workflow promote-candidate-trigger.yml --output PATH
+        --repo <owner>/<name> --workflow promote-candidate-trigger.yml \
+        --push-workflow registry-push.yml --output PATH
     (env GH_TOKEN: the run's own token, used to read the run history)
 
 A release is a change of the pinned Ghost release in the Dockerfile and nothing
-else. The baseline is the commit the last successful run of the trigger
-processed, not the commit's parent: a cancelled or failed push run never starts
-the trigger, so its pin change stays ahead of the baseline and the next green
-push promotes it. Each run names its commit in its run name, and a run counts
-only when its `trigger` job concluded success. The parent stands in only when no
-run has succeeded.
+else, seen by the nightly or the manual trigger. The commit's image must have
+been pushed by a successful run of the push workflow, or the run is red. The
+baseline is the commit the last successful run of the trigger processed, not the
+commit's parent: a night with no green push, or a failed run, leaves a pin change
+ahead of the baseline and the next run promotes it. Each run names its commit in
+its run name, and a run counts only when its `trigger` job concluded success. The
+parent stands in only when no run has succeeded.
 
 Same pin: `promote=false`. Otherwise `promote=true`, the digest the registry
 holds for the commit's tag, `version` and `from-version` (plain tags such as
@@ -159,6 +161,29 @@ def last_processed_sha(repo: str, workflow_file: str, token: str, http: Http) ->
     raise DeriveError("no recent successful run of the trigger has a successful trigger job")
 
 
+def push_succeeded(repo: str, push_workflow: str, sha: str, token: str, http: Http) -> None:
+    """Raise unless a successful push run on main built this commit's image.
+
+    The registry holding a tag is not enough: a push run that failed after the
+    push step, or is still running, has not been through the push workflow's own
+    checks. A red nightly run is the signal; a green skip would hide it.
+    """
+    if REPO_NAME.match(repo) is None or WORKFLOW_FILE.match(push_workflow) is None or SHA.match(sha) is None:
+        raise DeriveError("the repository, the push workflow file or the commit is malformed")
+    if not token:
+        raise DeriveError("no token to read the push workflow's runs")
+    url = (
+        f"https://api.github.com/repos/{repo}/actions/workflows/{push_workflow}/runs"
+        f"?head_sha={sha}&branch=main&event=push&status=success&per_page=1"
+    )
+    listing = _get_json(url, token, http)
+    runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
+    if not isinstance(runs, list):
+        raise DeriveError("the push workflow's run listing is malformed")
+    if not any(isinstance(r, dict) and r.get("head_sha") == sha and r.get("head_branch") == "main" for r in runs):
+        raise DeriveError("no successful push run on main built this commit's image; run the trigger again once it has")
+
+
 def git_show(revision: str, path: str) -> str:
     def show() -> "subprocess.CompletedProcess[str]":
         return subprocess.run(["git", "show", f"{revision}:{path}"], check=False, capture_output=True, text=True)
@@ -205,10 +230,13 @@ def main(
     parser.add_argument("--image", required=True)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--workflow", required=True, help="the trigger's own file name, e.g. promote-candidate-trigger.yml")
+    parser.add_argument("--push-workflow", required=True, help="the file that pushes the image, e.g. registry-push.yml")
     parser.add_argument("--output", required=True)
     args = parser.parse_args(argv)
     try:
-        baseline = last_processed_sha(args.repo, args.workflow, os.environ.get("GH_TOKEN", ""), http)
+        token = os.environ.get("GH_TOKEN", "")
+        push_succeeded(args.repo, args.push_workflow, args.sha, token, http)
+        baseline = last_processed_sha(args.repo, args.workflow, token, http)
         print(f"baseline: {baseline or 'none, the commit parent stands in'}")
         result = outputs(args.sha, args.image, read_file, http, baseline)
     except DeriveError as error:

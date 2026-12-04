@@ -1,29 +1,29 @@
 name: Trigger candidate promotion
 
 # The commit this run processed, read back by the next run as its baseline.
-run-name: Trigger candidate promotion for ${{ github.event.workflow_run.head_sha }}
+run-name: Trigger candidate promotion for ${{ github.sha }}
 
-# Starts promote-candidate.yml for a tenant image that carries a new Ghost
-# release: a green push run on main whose Dockerfile pin differs from the pin at
-# the commit the last successful run of this trigger processed. Any other commit
-# ends here with nothing dispatched. The baseline is not the commit's parent: a
-# cancelled or failed push run never starts this trigger, and its pin change
-# would read as "no change" against its own child. Each run names the commit it
-# processed in its run name, and a red run does not move the baseline.
+# The release trigger: nightly, and by hand at will. It starts promote-candidate.yml
+# for the head of main when that commit's Dockerfile pin differs from the pin at the
+# commit the last successful run of this trigger processed, and does nothing
+# otherwise. Several pin changes in one day are one release. Each run names the
+# commit it processed in its run name, and a red run does not move the baseline.
 # promote/README.md has the whole chain and what is not claimed.
 
-# A fork cannot fire it: the trigger is a `workflow_run` of the push workflow,
-# which runs on push to main only, and the job runs only for a successful push
-# event on main, from a run of this same repository, of that workflow's own file.
-# It holds `actions: write` to dispatch and nothing else, signs nothing and
-# publishes nothing. The dispatch names `main`, and promote-candidate.yml refuses
-# any other ref itself. Fixed code only: no model, no agent, no person.
+# The owner's routes of 28 November 2026 (releases are nightly plus a manual one;
+# GitHub's part ends at a signed record in our storage) and 4 December 2026
+# (GitHub stays a push-only, non-critical part of running the platform). A
+# schedule fires on the default branch only; a manual run from any other ref skips
+# the job, and a skipped job never counts as processed. A manual run takes no input: a person cannot name a digest,
+# a version or a baseline, only start the same derivation sooner. The job holds
+# `actions: write` to dispatch and nothing else, signs nothing and publishes
+# nothing. The dispatch names `main`, and promote-candidate.yml refuses any other
+# ref itself. Fixed code only: no model, no agent in the path.
 
 on:
-  workflow_run:
-    workflows: ['Push tenant image']
-    types: [completed]
-    branches: [main]
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
 
 permissions: {}
 
@@ -36,34 +36,29 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/branchleft/ghost-tenant
+  PUSH_WORKFLOW: registry-push.yml
   POLICY_FILE: promote/policy.json
 
 jobs:
   trigger:
     name: trigger
-    # Every condition is about the run that finished, not about anything a
-    # contributor can type: a green push run of this repository on main.
-    if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.path == '.github/workflows/registry-push.yml'
+    # The head of main only: a manual run from another ref does nothing.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       actions: write
     env:
-      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      HEAD_SHA: ${{ github.sha }}
 
     steps:
-      # The commit the image was pushed from, with its parent; an older baseline commit
-      # is fetched by the script when it is needed.
-      - name: Checkout the pushed commit and its parent
+      # The head of main with its parent; an older baseline commit is fetched by the
+      # script when it is needed.
+      - name: Checkout the head of main and its parent
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
 
@@ -71,7 +66,7 @@ jobs:
         id: derive
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/derive_promotion_inputs.py --sha "$HEAD_SHA" --image "$IMAGE" --repo "$GITHUB_REPOSITORY" --workflow promote-candidate-trigger.yml --output "$GITHUB_OUTPUT"
+        run: python3 scripts/derive_promotion_inputs.py --sha "$HEAD_SHA" --image "$IMAGE" --repo "$GITHUB_REPOSITORY" --workflow promote-candidate-trigger.yml --push-workflow "$PUSH_WORKFLOW" --output "$GITHUB_OUTPUT"
 
       - name: Dispatch promote-candidate on main
         if: steps.derive.outputs.promote == 'true'
