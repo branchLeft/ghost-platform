@@ -46,7 +46,7 @@ each required gate once, no refusal).
 
 Dispatched from `main` with the digest, the two tags and the policy file path: by
 `promote-candidate-trigger.yml` when a push of the tenant image to `main` changes
-the Dockerfile's `FROM ghost:` pin (compared with the commit's parent), or by hand.
+the Dockerfile's `FROM ghost:` pin since the last commit a successful trigger run processed (a push run that was cancelled or failed never moves that baseline), or by hand.
 Four jobs, so the one that can sign installs nothing:
 
 1. `gates` pulls the digest and runs the gate set on it. Reads packages.
