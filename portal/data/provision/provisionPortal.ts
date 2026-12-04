@@ -4,6 +4,7 @@ import pg from 'pg';
 import { sql } from 'drizzle-orm';
 import { bind, connect, enterRole, type Tx } from '../src/db.js';
 import {
+  approval,
   demoRequest,
   demoStateEvent,
   documentAcceptance,
@@ -67,6 +68,14 @@ export interface ProvisionConfig {
    * as it is (see `provisionPortal`). Always empty for `--migrate-only`.
    */
   prospectPassword: string;
+  /** The provisioning controller's login, a member of `portal_controller` alone. */
+  controllerLogin: string;
+  /**
+   * The controller login's password: read from its file in a full run, and from
+   * an optional one in `--add-principals`, where a login that is created without
+   * one gets a password no one holds. Empty for `--migrate-only`.
+   */
+  controllerPassword: string;
   /** The login that owns the portal database and applies the migrations. */
   migratorLogin: string;
   migratorPassword: string;
@@ -77,6 +86,7 @@ export const DEFAULT_TENANT_LOGIN = 'portal_tenant_login';
 export const DEFAULT_OWNER_LOGIN = 'portal_owner_login';
 export const DEFAULT_PROVISIONER_LOGIN = 'portal_provisioner_login';
 export const DEFAULT_PROSPECT_LOGIN = 'portal_prospect_login';
+export const DEFAULT_CONTROLLER_LOGIN = 'portal_controller_login';
 export const DEFAULT_MIGRATOR_LOGIN = 'portal_migrator_login';
 
 type Env = Record<string, string | undefined>;
@@ -110,7 +120,7 @@ function connectionUrl(value: string, name: string): URL {
 
 /**
  * Reads the connection and the passwords from files named by the environment.
- * The full provision reads the administrator connection and the five login
+ * The full provision reads the administrator connection and the six login
  * passwords; the prospect password's file is optional. `--migrate-only` (`migrateOnly`) reads the migrator's own
  * connection URL alone: no administrator file, and no password file, because it
  * sets no password. The environment holds paths only; a secret passed as an
@@ -136,6 +146,7 @@ export function loadConfig(
     'PORTAL_OWNER_PASSWORD',
     'PORTAL_PROVISIONER_PASSWORD',
     'PORTAL_PROSPECT_PASSWORD',
+    'PORTAL_CONTROLLER_PASSWORD',
     'PORTAL_MIGRATOR_PASSWORD',
     'PORTAL_MIGRATOR_URL',
   ]) {
@@ -149,6 +160,7 @@ export function loadConfig(
     PORTAL_OWNER_LOGIN: env['PORTAL_OWNER_LOGIN'] ?? DEFAULT_OWNER_LOGIN,
     PORTAL_PROVISIONER_LOGIN: env['PORTAL_PROVISIONER_LOGIN'] ?? DEFAULT_PROVISIONER_LOGIN,
     PORTAL_PROSPECT_LOGIN: env['PORTAL_PROSPECT_LOGIN'] ?? DEFAULT_PROSPECT_LOGIN,
+    PORTAL_CONTROLLER_LOGIN: env['PORTAL_CONTROLLER_LOGIN'] ?? DEFAULT_CONTROLLER_LOGIN,
     PORTAL_MIGRATOR_LOGIN: env['PORTAL_MIGRATOR_LOGIN'] ?? DEFAULT_MIGRATOR_LOGIN,
   };
   for (const [name, value] of Object.entries(names)) {
@@ -163,10 +175,13 @@ export function loadConfig(
     names.PORTAL_OWNER_LOGIN,
     names.PORTAL_PROVISIONER_LOGIN,
     names.PORTAL_PROSPECT_LOGIN,
+    names.PORTAL_CONTROLLER_LOGIN,
     names.PORTAL_MIGRATOR_LOGIN,
   ];
   if (new Set(logins).size !== logins.length) {
-    throw new Error('the tenant, owner, provisioner, prospect and migrator logins must differ');
+    throw new Error(
+      'the tenant, owner, provisioner, prospect, controller and migrator logins must differ'
+    );
   }
   const base = {
     database: names.PORTAL_DATABASE_NAME,
@@ -174,6 +189,7 @@ export function loadConfig(
     ownerLogin: names.PORTAL_OWNER_LOGIN,
     provisionerLogin: names.PORTAL_PROVISIONER_LOGIN,
     prospectLogin: names.PORTAL_PROSPECT_LOGIN,
+    controllerLogin: names.PORTAL_CONTROLLER_LOGIN,
     migratorLogin: names.PORTAL_MIGRATOR_LOGIN,
   };
   if (migrateOnly) {
@@ -204,6 +220,7 @@ export function loadConfig(
       ownerPassword: '',
       provisionerPassword: '',
       prospectPassword: '',
+      controllerPassword: '',
     };
   }
   if (addPrincipals) {
@@ -214,7 +231,7 @@ export function loadConfig(
       if ((env[name] ?? '') === '') {
         throw new Error(
           `${name} must name a file; --add-principals reads the administrator URL and the ` +
-            'migrator URL and, optionally, a password file for the provisioner and prospect logins'
+            'migrator URL and, optionally, a password file for the provisioner, prospect and controller logins'
         );
       }
     }
@@ -250,6 +267,7 @@ export function loadConfig(
       ownerPassword: '',
       provisionerPassword: given('PORTAL_PROVISIONER_PASSWORD_FILE'),
       prospectPassword: given('PORTAL_PROSPECT_PASSWORD_FILE'),
+      controllerPassword: given('PORTAL_CONTROLLER_PASSWORD_FILE'),
     };
   }
   const adminUrl = secretFile(env, 'PORTAL_ADMIN_URL_FILE', read);
@@ -257,6 +275,7 @@ export function loadConfig(
   const tenantPassword = secretFile(env, 'PORTAL_TENANT_PASSWORD_FILE', read);
   const ownerPassword = secretFile(env, 'PORTAL_OWNER_PASSWORD_FILE', read);
   const provisionerPassword = secretFile(env, 'PORTAL_PROVISIONER_PASSWORD_FILE', read);
+  const controllerPassword = secretFile(env, 'PORTAL_CONTROLLER_PASSWORD_FILE', read);
   // The one optional file: the prospect login has no user yet, so the run needs
   // no typed secret for it. Naming the file still sets the password.
   const prospectPassword =
@@ -268,6 +287,7 @@ export function loadConfig(
     tenantPassword,
     ownerPassword,
     provisionerPassword,
+    controllerPassword,
     ...(prospectPassword === '' ? [] : [prospectPassword]),
     migratorPassword,
   ]) {
@@ -281,6 +301,7 @@ export function loadConfig(
     ownerPassword,
     provisionerPassword,
     prospectPassword,
+    controllerPassword,
     migratorPassword,
   };
 }
@@ -302,6 +323,7 @@ export function redact(message: string, config: Partial<ProvisionConfig>): strin
     config.ownerPassword,
     config.provisionerPassword,
     config.prospectPassword,
+    config.controllerPassword,
     config.migratorPassword,
   ]) {
     if (value !== undefined && value !== '') {
@@ -473,6 +495,7 @@ export async function verifyBoundary(
     ...Object.keys(PORTAL_TABLES),
     ...Object.keys(PROVISIONER_TABLES),
     ...Object.keys(PROSPECT_TABLES),
+    ...Object.keys(CONTROLLER_TABLES),
   ],
   readsOwnRow = true
 ): Promise<void> {
@@ -481,6 +504,7 @@ export async function verifyBoundary(
     .map((name) => PORTAL_TABLES[name]!);
   const written = tables.filter((name) => name in PROVISIONER_TABLES);
   const submitted = tables.filter((name) => name in PROSPECT_TABLES);
+  const read = tables.filter((name) => name in CONTROLLER_TABLES);
   await withPool(
     urlFor(config, config.database, config.tenantLogin),
     async (pool) => {
@@ -497,6 +521,9 @@ export async function verifyBoundary(
       );
       await expectOutcome(pool, 'tenant login assumes portal_prospect', PERMISSION_DENIED, (tx) =>
         enterRole(tx, 'portal_prospect')
+      );
+      await expectOutcome(pool, 'tenant login assumes portal_controller', PERMISSION_DENIED, (tx) =>
+        enterRole(tx, 'portal_controller')
       );
       await expectOutcome(pool, 'tenant login creates in public', PERMISSION_DENIED, (tx) =>
         tx.execute(sql`CREATE TABLE public.portal_provision_probe (id integer)`)
@@ -536,6 +563,9 @@ export async function verifyBoundary(
       await expectOutcome(pool, 'owner login assumes portal_prospect', PERMISSION_DENIED, (tx) =>
         enterRole(tx, 'portal_prospect')
       );
+      await expectOutcome(pool, 'owner login assumes portal_controller', PERMISSION_DENIED, (tx) =>
+        enterRole(tx, 'portal_controller')
+      );
     },
     config.ownerPassword
   );
@@ -559,6 +589,12 @@ export async function verifyBoundary(
         'provisioner login assumes portal_prospect',
         PERMISSION_DENIED,
         (tx) => enterRole(tx, 'portal_prospect')
+      );
+      await expectOutcome(
+        pool,
+        'provisioner login assumes portal_controller',
+        PERMISSION_DENIED,
+        (tx) => enterRole(tx, 'portal_controller')
       );
       for (const name of written) {
         const probe = PROVISIONER_TABLES[name]!;
@@ -588,6 +624,10 @@ export async function verifyBoundary(
   if (config.prospectPassword !== '') {
     await verifyProspectLogin(config, submitted, readsOwnRow);
   }
+  // Nor as the controller login: one that `--add-principals` made with no file has no known password.
+  if (config.controllerPassword !== '') {
+    await verifyControllerLogin(config, read);
+  }
   await verifyMigratorLogin(config);
 }
 
@@ -602,7 +642,12 @@ async function verifyProspectLogin(
       await expectOutcome(pool, 'prospect login assumes portal_prospect', 'ok', (tx) =>
         enterRole(tx, 'portal_prospect')
       );
-      for (const role of ['portal_tenant', 'portal_owner', 'portal_provisioner'] as const) {
+      for (const role of [
+        'portal_tenant',
+        'portal_owner',
+        'portal_provisioner',
+        'portal_controller',
+      ] as const) {
         await expectOutcome(pool, `prospect login assumes ${role}`, PERMISSION_DENIED, (tx) =>
           enterRole(tx, role)
         );
@@ -658,6 +703,59 @@ async function verifyProspectLogin(
   );
 }
 
+async function verifyControllerLogin(
+  config: ProvisionConfig,
+  read: readonly string[]
+): Promise<void> {
+  await withPool(
+    urlFor(config, config.database, config.controllerLogin),
+    async (pool) => {
+      const asController = (tx: Tx): Promise<void> => enterRole(tx, 'portal_controller');
+      await expectOutcome(pool, 'controller login assumes portal_controller', 'ok', asController);
+      for (const role of [
+        'portal_tenant',
+        'portal_owner',
+        'portal_provisioner',
+        'portal_prospect',
+      ] as const) {
+        await expectOutcome(pool, `controller login assumes ${role}`, PERMISSION_DENIED, (tx) =>
+          enterRole(tx, role)
+        );
+      }
+      for (const name of read) {
+        const probe = CONTROLLER_TABLES[name]!;
+        await expectOutcome(pool, `controller reads ${name}`, 'ok', async (tx) => {
+          await asController(tx);
+          await probe.read(tx);
+        });
+        await expectOutcome(
+          pool,
+          `controller inserts into ${name}`,
+          PERMISSION_DENIED,
+          async (tx) => {
+            await asController(tx);
+            await probe.insert(tx);
+          }
+        );
+        await expectOutcome(pool, `controller updates ${name}`, PERMISSION_DENIED, async (tx) => {
+          await asController(tx);
+          await probe.update(tx);
+        });
+        await expectOutcome(
+          pool,
+          `controller deletes from ${name}`,
+          PERMISSION_DENIED,
+          async (tx) => {
+            await asController(tx);
+            await probe.remove(tx);
+          }
+        );
+      }
+    },
+    config.controllerPassword
+  );
+}
+
 async function verifyMigratorLogin(config: ProvisionConfig): Promise<void> {
   // The migrator reaches no portal role and, with no superuser and no
   // CREATEROLE, can make no role either.
@@ -669,6 +767,7 @@ async function verifyMigratorLogin(config: ProvisionConfig): Promise<void> {
         'portal_owner',
         'portal_provisioner',
         'portal_prospect',
+        'portal_controller',
       ] as const) {
         await expectOutcome(pool, `migrator login assumes ${role}`, PERMISSION_DENIED, (tx) =>
           enterRole(tx, role)
@@ -735,6 +834,38 @@ const PROVISIONER_TABLES: Record<string, ProvisionerProbe> = {
         .set({ label: '' })
         .where(sql`false`),
     remove: (tx) => tx.delete(hostnameRetirement).where(sql`false`),
+  },
+};
+
+interface ControllerProbe {
+  read: (tx: Tx) => Promise<unknown>;
+  insert: (tx: Tx) => Promise<unknown>;
+  update: (tx: Tx) => Promise<unknown>;
+  remove: (tx: Tx) => Promise<unknown>;
+}
+
+/**
+ * The tables the controller reads, each with the four statements the smoke
+ * test tries. The three writes match no row or name an absent one: a missing
+ * privilege is refused before any row is looked at. The read names the columns
+ * the manifest gives the controller, since it holds no more.
+ */
+const CONTROLLER_TABLES: Record<string, ControllerProbe> = {
+  'portal.approval': {
+    read: (tx) => tx.select({ approvalId: approval.approvalId }).from(approval),
+    insert: (tx) =>
+      tx.insert(approval).values({
+        approvalId: PROBE_TENANT,
+        tenantId: PROBE_TENANT,
+        approvedAt: new Date(0),
+        scopes: ['setup'],
+      }),
+    update: (tx) =>
+      tx
+        .update(approval)
+        .set({ scopes: ['setup'] })
+        .where(sql`false`),
+    remove: (tx) => tx.delete(approval).where(sql`false`),
   },
 };
 
@@ -835,10 +966,12 @@ const PRINCIPALS: readonly Principal[] = [
   'ownerRole',
   'provisionerRole',
   'prospectRole',
+  'controllerRole',
   'tenantLogin',
   'ownerLogin',
   'provisionerLogin',
   'prospectLogin',
+  'controllerLogin',
   'migratorLogin',
 ];
 /** Every login: each has a password the command sets, and none may reach another database. */
@@ -847,6 +980,7 @@ const LOGINS: readonly Principal[] = [
   'ownerLogin',
   'provisionerLogin',
   'prospectLogin',
+  'controllerLogin',
   'migratorLogin',
 ];
 /** The logins that connect to the portal database as members of a role. */
@@ -855,6 +989,7 @@ const ROLE_LOGINS: readonly Principal[] = [
   'ownerLogin',
   'provisionerLogin',
   'prospectLogin',
+  'controllerLogin',
 ];
 /**
  * Serialises runs of this command; any constant would do. PostgreSQL scopes
@@ -1001,6 +1136,7 @@ async function hbaCheck(client: pg.ClientBase, config: ProvisionConfig, names: N
     ['ownerLogin', 'ownerRole'],
     ['provisionerLogin', 'provisionerRole'],
     ['prospectLogin', 'prospectRole'],
+    ['controllerLogin', 'controllerRole'],
     // The migrator is a member of no role; it reaches itself alone.
     ['migratorLogin', undefined],
   ] as const) {
@@ -1160,6 +1296,7 @@ export async function provisionPortal(
     config.ownerLogin,
     config.provisionerLogin,
     config.prospectLogin,
+    config.controllerLogin,
     config.migratorLogin
   );
   const maintenance = poolFor(urlFor(config, maintenanceDatabase(config)));
@@ -1214,6 +1351,7 @@ export async function provisionPortal(
       tenantLogin: config.tenantPassword,
       ownerLogin: config.ownerPassword,
       provisionerLogin: config.provisionerPassword,
+      controllerLogin: config.controllerPassword,
       prospectLogin: prospectUnset
         ? randomBytes(24).toString('base64url')
         : config.prospectPassword,
@@ -1315,6 +1453,7 @@ export async function provisionPortal(
       ...Object.keys(PORTAL_TABLES),
       ...Object.keys(PROVISIONER_TABLES),
       ...Object.keys(PROSPECT_TABLES),
+      ...Object.keys(CONTROLLER_TABLES),
     ].filter((name) =>
       manifest(14, config.database).some((o) => o.identity === name && tags.includes(o.since))
     ),
@@ -1442,6 +1581,7 @@ export async function addMissingPrincipals(
     config.ownerLogin,
     config.provisionerLogin,
     config.prospectLogin,
+    config.controllerLogin,
     config.migratorLogin
   );
   const maintenance = poolFor(urlFor(config, maintenanceDatabase(config)));
@@ -1514,6 +1654,7 @@ export async function addMissingPrincipals(
     const given: Partial<Record<Principal, string>> = {
       provisionerLogin: config.provisionerPassword,
       prospectLogin: config.prospectPassword,
+      controllerLogin: config.controllerPassword,
     };
     const passwords = new Map<Principal, string>(
       LOGINS.filter((p) => created.has(p)).map((p) => [
@@ -1600,6 +1741,7 @@ export async function migratePortal(
     config.ownerLogin,
     config.provisionerLogin,
     config.prospectLogin,
+    config.controllerLogin,
     config.migratorLogin
   );
   const url = urlFor(config, config.database, config.migratorLogin);

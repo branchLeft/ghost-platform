@@ -11,7 +11,7 @@ export function connect(pool: Pool): PortalDb {
 }
 
 export type PortalRole =
-  'portal_tenant' | 'portal_owner' | 'portal_provisioner' | 'portal_prospect';
+  'portal_tenant' | 'portal_owner' | 'portal_provisioner' | 'portal_prospect' | 'portal_controller';
 
 /**
  * Drops the transaction to one of the portal roles. The role is local to

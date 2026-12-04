@@ -78,10 +78,12 @@ const PRINCIPALS: readonly Principal[] = [
   'ownerRole',
   'provisionerRole',
   'prospectRole',
+  'controllerRole',
   'tenantLogin',
   'ownerLogin',
   'provisionerLogin',
   'prospectLogin',
+  'controllerLogin',
   'migratorLogin',
 ];
 
@@ -910,7 +912,13 @@ async function functionDefinitions(
   );
   const expected = names
     .filter((n) => checkpoint.applied.includes(FUNCTIONS[n]!.since))
-    .map((n) => `definition of ${n}: ${FUNCTIONS[n]!.fingerprint}`);
+    .map((n) => {
+      const revision = (FUNCTIONS[n]!.revised ?? []).filter((r) =>
+        checkpoint.applied.includes(r.since)
+      );
+      const current = revision.length > 0 ? revision[revision.length - 1]! : FUNCTIONS[n]!;
+      return `definition of ${n}: ${current.fingerprint}`;
+    });
   const definers = await rows<{ text: string }>(
     client,
     "SELECT 'SECURITY DEFINER function ' || oid::regprocedure::text AS text FROM pg_proc WHERE prosecdef"
