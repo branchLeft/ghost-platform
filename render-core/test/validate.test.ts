@@ -11,7 +11,21 @@ import {
 } from '../src/validate.js';
 import { FieldValidationError } from '../src/brand.js';
 import type { Instant } from '../src/brand.js';
-import { TEST_ZONES, breakGlassEnabled, demoDescriptor, tenantDescriptor } from './fixtures.js';
+import type { Slug } from '../src/brand.js';
+import type { TenantRecord } from '../src/naming.js';
+import {
+  OTHER_TENANT_RECORD,
+  TEST_ZONES,
+  TENANT_ZERO_RECORD,
+  breakGlassEnabled,
+  demoDescriptor,
+  tenantDescriptor,
+} from './fixtures.js';
+
+const ACME_RECORD: TenantRecord = {
+  tenantId: '00000000-0000-4000-8000-0000000000a4',
+  slug: 'acme' as Slug,
+};
 
 describe('validate() — descriptors that violate nothing', () => {
   it('accepts a well-formed demo descriptor', () => {
@@ -626,7 +640,6 @@ describe('validate() — mail sending identity', () => {
   });
 
   describe('named sending-domain exception (tenant zero)', () => {
-    const TENANT_ZERO_REPO = 'branchLeft/ghost-tenant-blog';
     const TENANT_ZERO_DOMAIN = 'blog.branchleft.co.uk';
     // Real-style owned domains: tenant zero's name sits under an owned
     // registrable domain, which is the case the exception exists for.
@@ -653,10 +666,10 @@ describe('validate() — mail sending identity', () => {
     const mailFieldError = (
       descriptor: TenantDescriptor,
       zones: typeof TEST_ZONES,
-      claimantRepo: string | undefined
+      tenantRecord: TenantRecord | undefined
     ): unknown => {
       try {
-        validate(descriptor, zones, { claimantRepo });
+        validate(descriptor, zones, { tenantRecord });
       } catch (error) {
         if (error instanceof FieldValidationError && error.field === 'mail.identity.domain') {
           return error;
@@ -669,7 +682,7 @@ describe('validate() — mail sending identity', () => {
     it('accepts tenant zero signing its own blog.branchleft.co.uk domain, as the register entry', () => {
       expect(() =>
         validate(blogWithSendingDomain(TENANT_ZERO_DOMAIN), ZONES_OWNING_BRANCHLEFT, {
-          claimantRepo: TENANT_ZERO_REPO,
+          tenantRecord: TENANT_ZERO_RECORD,
         })
       ).not.toThrow();
     });
@@ -678,15 +691,15 @@ describe('validate() — mail sending identity', () => {
       const error = mailFieldError(
         blogWithSendingDomain(TENANT_ZERO_DOMAIN, 'acme'),
         ZONES_OWNING_BRANCHLEFT,
-        'branchLeft/ghost-tenant-acme'
+        ACME_RECORD
       );
       expect(error).toBeInstanceOf(FieldValidationError);
     });
 
-    it('refuses the exception when the caller is not the register repository for tenant zero', () => {
+    it("refuses the exception when the record is another tenant's", () => {
       expect(() =>
         validate(blogWithSendingDomain(TENANT_ZERO_DOMAIN), ZONES_OWNING_BRANCHLEFT, {
-          claimantRepo: 'branchLeft/ghost-tenant-other',
+          tenantRecord: OTHER_TENANT_RECORD,
         })
       ).toThrow();
     });
@@ -709,7 +722,7 @@ describe('validate() — mail sending identity', () => {
         validate(
           withHostname(blogWithSendingDomain(TENANT_ZERO_DOMAIN), TENANT_ZERO_DOMAIN),
           ZONES_OWNING_BRANCHLEFT,
-          { claimantRepo: TENANT_ZERO_REPO }
+          { tenantRecord: TENANT_ZERO_RECORD }
         )
       ).not.toThrow();
     });
@@ -720,7 +733,7 @@ describe('validate() — mail sending identity', () => {
         validate(
           withHostname(blogWithSendingDomain('acme.example.test', 'acme'), TENANT_ZERO_DOMAIN),
           ZONES_OWNING_BRANCHLEFT,
-          { claimantRepo: 'branchLeft/ghost-tenant-acme' }
+          { tenantRecord: ACME_RECORD }
         );
       } catch (error) {
         caught = error;
@@ -735,7 +748,7 @@ describe('validate() — mail sending identity', () => {
           validate(
             withHostname(blogWithSendingDomain(TENANT_ZERO_DOMAIN), fqdn),
             ZONES_OWNING_BRANCHLEFT,
-            { claimantRepo: TENANT_ZERO_REPO }
+            { tenantRecord: TENANT_ZERO_RECORD }
           );
         } catch (error) {
           caught = error;
@@ -749,14 +762,14 @@ describe('validate() — mail sending identity', () => {
         mailFieldError(
           blogWithSendingDomain(`mail.${TENANT_ZERO_DOMAIN}`),
           ZONES_OWNING_BRANCHLEFT,
-          TENANT_ZERO_REPO
+          TENANT_ZERO_RECORD
         )
       ).toBeInstanceOf(FieldValidationError);
       expect(
         mailFieldError(
           blogWithSendingDomain('other.branchleft.co.uk'),
           ZONES_OWNING_BRANCHLEFT,
-          TENANT_ZERO_REPO
+          TENANT_ZERO_RECORD
         )
       ).toBeInstanceOf(FieldValidationError);
     });

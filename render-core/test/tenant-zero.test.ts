@@ -19,7 +19,7 @@ import {
 } from '../src/naming.js';
 import { render, type Artefact } from '../src/render.js';
 import { InvariantViolationError, validateTenantStack, type ZoneConfig } from '../src/validate.js';
-import { TEST_ZONES } from './fixtures.js';
+import { OTHER_TENANT_RECORD, TEST_ZONES, TENANT_ZERO_RECORD } from './fixtures.js';
 import {
   differences,
   flattenEmitted,
@@ -36,8 +36,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 const read = (...parts: string[]): string => readFileSync(join(here, ...parts), 'utf-8');
 const readJson = <T>(...parts: string[]): T => JSON.parse(read(...parts)) as T;
 
-const REPO = 'branchLeft/ghost-tenant-blog';
-
 /**
  * The fixture zones, with tenant zero's own domain outside every domain the
  * platform owns. The platform's real zones are the caller's to supply, and
@@ -50,7 +48,9 @@ function loadDescriptor(): TenantStackDescriptor {
 }
 
 function accepted(descriptor: unknown): TenantStackDescriptor {
-  return validateTenantStack(descriptor as TenantStackDescriptor, ZONES, { claimantRepo: REPO });
+  return validateTenantStack(descriptor as TenantStackDescriptor, ZONES, {
+    tenantRecord: TENANT_ZERO_RECORD,
+  });
 }
 
 function renderedArtefacts(descriptor: unknown = loadDescriptor()): readonly Artefact[] {
@@ -76,7 +76,7 @@ function mutate(path: string, value: unknown): unknown {
 }
 
 describe('tenant zero descriptor: accepted by the render core', () => {
-  it('validates as a tenant stack descriptor for its own repository, with no secret and no owner address', () => {
+  it('validates as a tenant stack descriptor for its own tenant record, with no secret and no owner address', () => {
     const descriptor = loadDescriptor();
     expect(() => accepted(descriptor)).not.toThrow();
     expect(Object.keys(descriptor)).not.toContain('ownerEmail');
@@ -196,12 +196,10 @@ describe('tenant zero descriptor: the control case, refused by validation', () =
     expect(() => accepted(mutate(path, value))).toThrow(FieldValidationError);
   });
 
-  it('refuses the name when another repository claims it, and when none is given', () => {
+  it('refuses the descriptor for another tenant record, and when none is given', () => {
     expect(() =>
-      validateTenantStack(loadDescriptor(), ZONES, {
-        claimantRepo: 'branchLeft/ghost-tenant-other',
-      })
-    ).toThrow(/registered to branchLeft\/ghost-tenant-blog/);
+      validateTenantStack(loadDescriptor(), ZONES, { tenantRecord: OTHER_TENANT_RECORD })
+    ).toThrow(/not the slug of the tenant record/);
     expect(() => validateTenantStack(loadDescriptor(), ZONES)).toThrow(FieldValidationError);
   });
 

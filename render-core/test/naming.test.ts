@@ -25,7 +25,13 @@ import {
 import { MAIL_SPOOL_STACK } from '../src/spool.js';
 import { render } from '../src/render.js';
 import { validate, validateTenantStack } from '../src/validate.js';
-import { TEST_ZONES, demoDescriptor, tenantDescriptor } from './fixtures.js';
+import {
+  OTHER_TENANT_RECORD,
+  TEST_ZONES,
+  TENANT_ZERO_RECORD,
+  demoDescriptor,
+  tenantDescriptor,
+} from './fixtures.js';
 
 const slug = 'my-tenant' as Slug;
 
@@ -135,9 +141,9 @@ describe('naming.ts', () => {
   });
 });
 
-const TENANT_ZERO_REPO = 'branchLeft/ghost-tenant-blog';
-// A template-generated duplicate runs in a repository of its own.
-const DUPLICATE_REPO = 'branchLeft/ghost-tenant-someone-else';
+const TENANT_ZERO = { kind: 'tenant', record: TENANT_ZERO_RECORD } as const;
+// Another tenant's record: its own id and slug.
+const OTHER = { kind: 'tenant', record: OTHER_TENANT_RECORD } as const;
 
 function blogDescriptor() {
   const base = tenantDescriptor();
@@ -169,8 +175,8 @@ describe('the reserved list and tenant zero', () => {
     expect(() => validateSlugAvailability('blog' as Slug)).not.toThrow();
   });
 
-  it("validates and renders tenant zero's descriptor from tenant zero's own repository", () => {
-    const validated = validate(blogDescriptor(), TEST_ZONES, { claimantRepo: TENANT_ZERO_REPO });
+  it("validates and renders tenant zero's descriptor from tenant zero's own record", () => {
+    const validated = validate(blogDescriptor(), TEST_ZONES, { tenantRecord: TENANT_ZERO_RECORD });
     const artefacts = render(validated, TEST_ZONES);
     expect(artefacts).toHaveLength(7);
     expect(artefacts.some((a) => a.content.includes('ghost-blog-content'))).toBe(true);
@@ -200,62 +206,91 @@ describe('registered tenant names and the claimant', () => {
       FieldValidationError
     );
     expect(() => validateSlugAvailability('blog' as Slug, { kind: 'demo' })).toThrow(
-      /registered to branchLeft\/ghost-tenant-blog/
+      /registered tenant name/
     );
   });
 
-  it('refuses a registered tenant name to a tenant in another repository, or none', () => {
-    const duplicate = { kind: 'tenant', repo: DUPLICATE_REPO } as const;
-    expect(() => validateSlugAvailability('blog' as Slug, duplicate)).toThrow(/registered to/);
+  it('refuses a registered tenant name to another tenant record, or none', () => {
+    expect(() => validateSlugAvailability('blog' as Slug, OTHER)).toThrow(/registered tenant name/);
     expect(() =>
-      validateSlugAvailability('blog' as Slug, { kind: 'tenant', repo: undefined })
-    ).toThrow(/registered to/);
+      validateSlugAvailability('blog' as Slug, { kind: 'tenant', record: undefined })
+    ).toThrow(/registered tenant name/);
   });
 
-  it("accepts a registered tenant name for that name's own repository, in any letter case", () => {
-    for (const repo of [TENANT_ZERO_REPO, TENANT_ZERO_REPO.toLowerCase()]) {
-      expect(() =>
-        validateSlugAvailability('blog' as Slug, { kind: 'tenant', repo })
-      ).not.toThrow();
-    }
+  it("accepts a registered tenant name for that name's own record", () => {
+    expect(() => validateSlugAvailability('blog' as Slug, TENANT_ZERO)).not.toThrow();
   });
 
-  it('control: an unregistered slug is accepted for a demo and for any tenant repository', () => {
+  it('control: an unregistered slug is accepted for a demo and for any tenant record', () => {
     expect(() => validateSlugAvailability('demo-1' as Slug, { kind: 'demo' })).not.toThrow();
-    expect(() =>
-      validateSlugAvailability('demo-1' as Slug, { kind: 'tenant', repo: DUPLICATE_REPO })
-    ).not.toThrow();
+    expect(() => validateSlugAvailability('demo-1' as Slug, OTHER)).not.toThrow();
   });
 
-  it('control: infrastructure names are refused to every claimant, including the owner repo', () => {
-    for (const claimant of [
-      { kind: 'demo' },
-      { kind: 'tenant', repo: TENANT_ZERO_REPO },
-    ] as const) {
+  it('control: infrastructure names are refused to every claimant, including tenant zero', () => {
+    for (const claimant of [{ kind: 'demo' }, TENANT_ZERO] as const) {
       expect(() => validateSlugAvailability('website' as Slug, claimant)).toThrow(/is reserved/);
     }
   });
 
   it('validate() refuses a demo descriptor slugged "blog" (the broker path)', () => {
     const demo = { ...demoDescriptor(), slug: 'blog' as Slug };
-    expect(() => validate(demo, TEST_ZONES)).toThrow(/registered to/);
+    expect(() => validate(demo, TEST_ZONES)).toThrow(/registered tenant name/);
     // Control: the same descriptor under an unregistered slug validates.
     expect(() => validate(demoDescriptor(), TEST_ZONES)).not.toThrow();
   });
 
-  it('validate() and validateTenantStack() refuse a duplicate of tenant zero', () => {
-    expect(() => validate(blogDescriptor(), TEST_ZONES)).toThrow(/registered to/);
-    expect(() => validate(blogDescriptor(), TEST_ZONES, { claimantRepo: DUPLICATE_REPO })).toThrow(
-      /registered to/
-    );
+  it("validate() and validateTenantStack() refuse tenant zero with no record, and with another tenant's", () => {
+    expect(() => validate(blogDescriptor(), TEST_ZONES)).toThrow(/registered tenant name/);
+    expect(() =>
+      validate(blogDescriptor(), TEST_ZONES, { tenantRecord: OTHER_TENANT_RECORD })
+    ).toThrow(/not the slug of the tenant record/);
     const stack: Record<string, unknown> = { ...blogDescriptor() };
     delete stack['ownerEmail'];
     expect(() =>
-      validateTenantStack(stack as never, TEST_ZONES, { claimantRepo: DUPLICATE_REPO })
-    ).toThrow(/registered to/);
+      validateTenantStack(stack as never, TEST_ZONES, { tenantRecord: OTHER_TENANT_RECORD })
+    ).toThrow(/not the slug of the tenant record/);
     expect(() =>
-      validateTenantStack(stack as never, TEST_ZONES, { claimantRepo: TENANT_ZERO_REPO })
+      validateTenantStack(stack as never, TEST_ZONES, { tenantRecord: TENANT_ZERO_RECORD })
     ).not.toThrow();
+  });
+
+  it('a render given only a repository name is refused, for tenant zero and for any other tenant', () => {
+    const repoOnly = { claimantRepo: 'branchLeft/ghost-tenant-blog' } as never;
+    expect(() => validate(blogDescriptor(), TEST_ZONES, repoOnly)).toThrow(
+      /named by its portal database record/
+    );
+    expect(() => validate(tenantDescriptor(), TEST_ZONES, repoOnly)).toThrow(
+      /named by its portal database record/
+    );
+    // Control: the same descriptor with its record is accepted.
+    expect(() =>
+      validate(blogDescriptor(), TEST_ZONES, { tenantRecord: TENANT_ZERO_RECORD })
+    ).not.toThrow();
+  });
+
+  it('refuses a record whose id is not a UUID or whose slug is not a slug', () => {
+    for (const bad of [
+      { tenantId: 'branchLeft/ghost-tenant-blog', slug: 'blog' },
+      { tenantId: TENANT_ZERO_RECORD.tenantId, slug: 'Not A Slug' },
+    ]) {
+      expect(() => validate(blogDescriptor(), TEST_ZONES, { tenantRecord: bad as never })).toThrow(
+        FieldValidationError
+      );
+    }
+  });
+
+  it("renders tenant zero's descriptor identically from its record and from the same record read again", () => {
+    const once = render(
+      validate(blogDescriptor(), TEST_ZONES, { tenantRecord: TENANT_ZERO_RECORD }),
+      TEST_ZONES
+    );
+    const again = render(
+      validate(blogDescriptor(), TEST_ZONES, {
+        tenantRecord: { ...TENANT_ZERO_RECORD },
+      }),
+      TEST_ZONES
+    );
+    expect(again).toEqual(once);
   });
 });
 

@@ -28,10 +28,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TenantStackDescriptor } from '../src/descriptor.js';
 import { render, type Artefact } from '../src/render.js';
 import { validateTenantStack } from '../src/validate.js';
-import { TEST_ZONES } from './fixtures.js';
+import { TEST_ZONES, TENANT_ZERO_RECORD } from './fixtures.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const REPO = 'branchLeft/ghost-tenant-blog';
 const BOOT_IMAGE = process.env.TENANT_BOOT_IMAGE ?? '';
 const PROJECT = `tenant-boot-${process.pid}`;
 const DB_ROOT_PASSWORD = 'boot-proof-root-not-a-secret';
@@ -59,7 +58,9 @@ function loadDescriptor(): TenantStackDescriptor {
 }
 
 function renderedCompose(): string {
-  const accepted = validateTenantStack(loadDescriptor(), TEST_ZONES, { claimantRepo: REPO });
+  const accepted = validateTenantStack(loadDescriptor(), TEST_ZONES, {
+    tenantRecord: TENANT_ZERO_RECORD,
+  });
   const artefacts: readonly Artefact[] = render(accepted, TEST_ZONES);
   const compose = artefacts.find((artefact) => artefact.path === 'compose.yml');
   if (compose === undefined) throw new Error('render produced no compose.yml');

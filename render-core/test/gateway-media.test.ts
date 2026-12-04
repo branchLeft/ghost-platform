@@ -121,7 +121,7 @@ describe('gateway media — the seven artefacts', () => {
   it('validateTenantStack accepts the descriptor without ownerEmail', () => {
     const { ownerEmail: _ownerEmail, ...stack } = gatewayTenantDescriptor();
     expect(() =>
-      validateTenantStack(stack, TEST_GATEWAY_ZONES, { claimantRepo: undefined })
+      validateTenantStack(stack, TEST_GATEWAY_ZONES, { tenantRecord: undefined })
     ).not.toThrow();
   });
 });

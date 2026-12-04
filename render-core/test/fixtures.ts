@@ -9,7 +9,20 @@ import type {
   TenantUid,
 } from '../src/brand.js';
 import type { TenantDescriptor } from '../src/descriptor.js';
+import type { TenantRecord } from '../src/naming.js';
 import { CURRENT_SCHEMA_VERSION, type ZoneConfig } from '../src/validate.js';
+
+/** Tenant zero as the portal database holds it: a test id and the slug it runs under. */
+export const TENANT_ZERO_RECORD: TenantRecord = {
+  tenantId: '00000000-0000-4000-8000-0000000000b1',
+  slug: 'blog' as Slug,
+};
+
+/** Any other tenant's record: a different id and slug. */
+export const OTHER_TENANT_RECORD: TenantRecord = {
+  tenantId: '00000000-0000-4000-8000-0000000000c2',
+  slug: 'someone-else' as Slug,
+};
 
 // Not derived through the branding validators — these fixtures are meant to
 // be valid by construction, so `validate()`'s own tests are what exercise
