@@ -53,12 +53,14 @@ function losing(lost: number): {
   };
 }
 
+// Every approval in these tests is for the one tenant the mock approves for, read through the
+// owner role's own method.
 const rows = async (): Promise<{ approval_id: string; tenant_id: string; scopes: string[] }[]> =>
-  (
-    await fx.admin.query(
-      'SELECT approval_id, tenant_id, scopes FROM portal.approval ORDER BY approved_at'
-    )
-  ).rows;
+  (await owner.approvalsOf(TENANT_TWO)).map((approval) => ({
+    approval_id: approval.approvalId,
+    tenant_id: approval.tenantId,
+    scopes: [...approval.scopes],
+  }));
 
 const controllerFinds = (approvalId: string) =>
   new DbApprovalLedger(new PortalDbReader(fx.controller as unknown as SqlPool)).find(approvalId);
