@@ -119,6 +119,13 @@ export function problems(workflow: string): string[] {
   ) {
     found.push('the migrate image does not get the upstream licence');
   }
+  if (
+    !/--file services\/activitypub\/migrate-tool\.Dockerfile --build-arg UPSTREAM_IMAGE=activitypub-migrate-licensed:ci/.test(
+      build
+    )
+  ) {
+    found.push('the migrate binary is not rebuilt from source on the licensed image');
+  }
   if (!/--platform linux\/amd64/.test(build))
     found.push('the images are not built for linux/amd64');
   if (!/--entrypoint node activitypub:ci --version \| grep -qx 'v26\.13\.1'/.test(build)) {
@@ -228,6 +235,25 @@ test('the upstream licence ships in each image through the overlay', () => {
   assert.match(overlay, /^FROM \$\{UPSTREAM_IMAGE\}$/m);
   assert.match(overlay, /^COPY LICENSE \/licenses\/LICENSE$/m);
   assert.doesNotMatch(overlay, /^(USER|ENTRYPOINT|CMD|ENV)\b/m, 'the overlay changes nothing else');
+});
+
+test('the migrate source build pins the six flagged modules and never runs go get -u', () => {
+  const tool = fs.readFileSync(
+    path.join(ROOT, 'services', 'activitypub', 'migrate-tool.Dockerfile'),
+    'utf8'
+  );
+  assert.doesNotMatch(tool, /go get\s+(-\S+\s+)*-u\b/, 'go get -u upgrades unflagged modules');
+  assert.doesNotMatch(tool, /go get[^\n]*\s-u(\s|$)/, 'go get -u upgrades unflagged modules');
+  for (const pin of [
+    'golang.org/x/net@v0.63.0',
+    'golang.org/x/text@v0.44.0',
+    'golang.org/x/crypto@v0.59.0',
+    'google.golang.org/grpc@v1.85.0',
+    'github.com/klauspost/compress@v1.20.5',
+    'github.com/go-jose/go-jose/v4@v4.1.9',
+  ]) {
+    assert.ok(tool.split(/\s+/).includes(pin), `${pin} is pinned`);
+  }
 });
 
 test('the publish package names are on the register as public', () => {
