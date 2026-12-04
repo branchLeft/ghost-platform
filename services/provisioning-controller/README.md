@@ -489,10 +489,9 @@ or to the step that stopped it. The approval id is the only per-run input.
   register columns a plan takes and two columns of the connected domains, and nothing else. The
   adapter writes nothing and builds no statement from a value. An unset register fact reaches the
   plan as the value its own check refuses, so the plan names the field. The slot's name is the
-  register's host and slot number joined (`app1-3`): the register holds no name for a slot, and
-  the controller role cannot read the tenant's own. For the same reason the entry's optional
-  `slug` (a tenant-name-shaped value the file register may carry) is absent from a database
-  entry: nothing is made up for it. A database that cannot be read stops the run
+  register's host and slot number joined (`app1-3`): the register holds no name for a slot. The
+  entry's optional `slug` is the tenant's `tenant_name`, which the controller role may read
+  (column-level `SELECT`), and is absent for a demo slot, which has none. A database that cannot be read stops the run
   before any step (`PortalDatabaseError`, with the SQLSTATE and never the database's message).
   Switching a deployment from `file` to `database` is one edit of this file; switching back is
   the reverse.
