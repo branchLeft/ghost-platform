@@ -16,7 +16,7 @@ export interface Handlers {
   ): Promise<HandlerResponse<ListPromotionRequestsResponses & ListPromotionRequestsErrors>>;
 
   approvePromotionRequest(
-    request: HandlerRequest<ApprovePromotionRequestData['path'], undefined, undefined, undefined>,
+    request: HandlerRequest<ApprovePromotionRequestData['path'], undefined, undefined, ApprovePromotionRequestData['body']>,
     context: RequestContext,
   ): Promise<HandlerResponse<ApprovePromotionRequestResponses & ApprovePromotionRequestErrors>>;
 

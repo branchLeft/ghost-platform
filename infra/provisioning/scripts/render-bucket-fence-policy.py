@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Render the fencing policy for one operational bucket, and the commands for it.
-
-See render-bucket-fence-policy.md.
-"""
+"""Render the fencing policy for one operational bucket, and the commands for it."""
 
 from __future__ import annotations
 
@@ -28,14 +25,8 @@ from bucketpolicy import (
     validate_bucket_name,
 )
 
-# Every bucket-resource action a read-write or read-only key keeps. All reads,
-# none of them a disclosure of the fence itself: `GetBucketPolicy` is
-# deliberately absent, so a compromised workload key cannot read back which
-# other keys are named here.
 WORKLOAD_BUCKET_READ_ACTIONS = BUCKET_READ_ACTIONS
 
-# Withheld from every key but the operator's. See render-bucket-fence-policy.md,
-# "Operator-only object actions".
 OPERATOR_ONLY_OBJECT_ACTIONS = [
     "s3:DeleteObjectVersion",
     "s3:PutObjectAcl",
@@ -49,13 +40,6 @@ OPERATOR_ONLY_OBJECT_ACTIONS = [
 def _narrow_role_allows(
     writers: list[str], readers: list[str], bucket_arn: str, objects_arn: str
 ) -> list[dict]:
-    """Exactly each narrow role's own actions, and no `s3:*`.
-
-    Redundant under Hetzner's project default, as the read-write Allows are,
-    and kept for the same reason: if that default is ever narrowed, the fence
-    must still be what grants the worker its put. An explicit allow of exactly
-    the put action, never a deny-everything-except, is the load-bearing shape.
-    """
     statements = []
     if writers:
         statements.append({
@@ -86,13 +70,6 @@ def _narrow_role_allows(
 def _narrow_role_denies(
     writers: list[str], readers: list[str], bucket_arn: str, objects_arn: str
 ) -> list[dict]:
-    """Every object action a narrow role does not hold, denied by name.
-
-    `Principal`, not `NotPrincipal`, so each statement's reach is the role's
-    own keys and nothing else. The put-only keys' bucket listing is also denied
-    by the bucket catch-all they are left under; it is stated here as well so
-    the denial does not rest on `NotPrincipal` alone.
-    """
     statements = []
     if writers:
         statements.append({
@@ -123,12 +100,6 @@ def _narrow_role_denies(
 def assert_roles_hold(
     policy: dict, principals: dict[str, list[str]], bucket_arn: str, objects_arn: str
 ) -> None:
-    """Refuse a policy under which any key cannot do its job, or can do more.
-
-    Evaluated, like `assert_recoverable`, on the way out of every render: a
-    put-only key that can read, or a drill key that cannot list, is a fence
-    that reads correctly and is wrong.
-    """
     an_object = objects_arn[:-1] + "dumps/any-object"
     for role, role_principals in principals.items():
         expectations = [
@@ -159,16 +130,6 @@ def render_policy(
     writer_project_id: str | None = None,
     reader_project_id: str | None = None,
 ) -> dict:
-    """The whole fence for one operational bucket, as one policy.
-
-    `workload_access_keys` are read-write, `writer_access_keys` put-only and
-    `reader_access_keys` read-only -- see `bucketpolicy.ROLES`. With no writer
-    or reader keys the document is exactly the read-write fence it always was,
-    so re-rendering an existing bucket's policy changes nothing on it.
-
-    `project_id` is the operator key's project; a role project id left as None
-    puts that role's keys in it. See "One project per storage key" in the .md.
-    """
     validate_bucket_name(bucket)
     given = {
         READ_WRITE: list(workload_access_keys),
@@ -182,10 +143,6 @@ def render_policy(
             "on the backup bucket it is a silent one until the next restore."
         )
 
-    # One key, one role. A key named twice would be granted by one role's Allow
-    # and denied by the other's Deny, and the Deny wins -- so a put-only key
-    # also listed as read-write silently loses its writes, and the reverse
-    # listing would read as a narrowing it is not.
     seen: dict[str, str] = {}
     for role, access_keys in given.items():
         for access_key in access_keys:
@@ -218,18 +175,9 @@ def render_policy(
         )
 
     named = workloads + [admin]
-    # Exempt from the object catch-all: every role touches objects. Exempt from
-    # the bucket catch-all: everyone but the put-only keys, which need no
-    # bucket-resource action at all -- leaving them under it denies every
-    # bucket action, listing included, without depending on an enumeration.
     named_objects = workloads + writers + readers + [admin]
     named_bucket = workloads + readers + [admin]
 
-    # `arn:aws:s3:::<bucket>` and `arn:aws:s3:::<bucket>/*` are two different
-    # resources: object actions match the second, bucket actions the first.
-    # Neither is ever written with a trailing `*` directly on the bucket name --
-    # `arn:aws:s3:::branchleft-db-backups*` would also match every object in
-    # `branchleft-db-backups-archive`.
     bucket_arn = f"arn:aws:s3:::{bucket}"
     objects_arn = f"arn:aws:s3:::{bucket}/*"
 
@@ -260,8 +208,6 @@ def render_policy(
             },
             *_narrow_role_allows(writers, readers, bucket_arn, objects_arn),
             {
-                # An enumerated Action list, never NotAction, which is stored and not
-                # enforced. See render-bucket-fence-policy.md, "The bucket-configuration deny".
                 "Sid": "DenyBucketConfigurationExceptOperator",
                 "Effect": "Deny",
                 "NotPrincipal": {"AWS": [admin]},
@@ -272,15 +218,6 @@ def render_policy(
                 "Resource": bucket_arn,
             },
             {
-                # The reads the statement above exempts, denied to everyone but
-                # the named keys. This is what makes the bucket unlistable
-                # *explicitly* rather than merely un-granted.
-                # `Action: s3:*`, not the enumerated read list: a construct
-                # this engine is observed to enforce, and the one place the
-                # catch-all property lost from the statement above can be had
-                # back. A bucket sub-resource nobody thought of falls closed
-                # against a stranger; only the named keys are exempt, and what
-                # THEY may do to the bucket is narrowed by the statement above.
                 "Sid": "DenyBucketAccessExceptNamedKeys",
                 "Effect": "Deny",
                 "NotPrincipal": {"AWS": named_bucket},
@@ -288,8 +225,6 @@ def render_policy(
                 "Resource": bucket_arn,
             },
             {
-                # No public read on an operational bucket, so this one takes
-                # every object action and needs no `NotAction` exemption.
                 "Sid": "DenyObjectAccessExceptNamedKeys",
                 "Effect": "Deny",
                 "NotPrincipal": {"AWS": named_objects},
@@ -309,24 +244,10 @@ def render_policy(
 
     assert_recoverable(policy, admin, bucket_arn)
     assert_roles_hold(policy, principals, bucket_arn, objects_arn)
-    # After assert_recoverable, not before: recoverability is evaluated with
-    # `decide()`, which now SKIPS a NotAction statement rather than evaluating
-    # its complement. A policy that only stays administrable because of a
-    # statement this engine ignores must fail the recoverability check on its
-    # own terms first, and be refused here second.
     return assert_enforceable(policy)
 
 
 def assert_recoverable(policy: dict, admin: str, bucket_arn: str) -> None:
-    """Refuse a policy that the operator could not replace once it is applied.
-
-    This runs on the way out of every render, not as a test, because the
-    failure it guards against is unrecoverable by any means this repository
-    controls. `configure_backup_bucket.py` re-checks the same invariant from
-    the opposite direction -- structurally, against the key actually in the
-    environment -- immediately before the PUT. Two independent checks of one
-    invariant is the intent, not an accident.
-    """
     for action in RECOVERY_ACTIONS:
         if decide(policy, admin, action, bucket_arn) != "allow":
             raise PolicyInputError(
@@ -338,7 +259,6 @@ def assert_recoverable(policy: dict, admin: str, bucket_arn: str) -> None:
 
 
 def command_notes(bucket_exists: bool) -> str:
-    """The prose that goes with the block: printed to stderr, never pasted."""
     step = 2 if bucket_exists else 4
     create = "" if bucket_exists else """\
 2. The bucket. Creating one is a spend decision and is the platform owner's
@@ -408,7 +328,6 @@ def render_commands(
     writer_project_id: str | None = None,
     reader_project_id: str | None = None,
 ) -> str:
-    """The operator sequence, with every value filled in."""
     policy = json.dumps(
         render_policy(
             bucket,
@@ -638,10 +557,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--admin-access-key", help="the operator's Object Storage access key id")
     parser.add_argument(
         "--endpoint",
-        default="https://hel1.your-objectstorage.com",
-        help="platform-wide Object Storage endpoint",
+        help="the Object Storage endpoint of the live region; required, no default",
     )
-    parser.add_argument("--region", default="hel1", help="platform-wide Object Storage location")
+    parser.add_argument("--region", help="the Object Storage location of the live region; required, no default")
     parser.add_argument(
         "--commands",
         choices=("new-bucket", "existing-bucket"),
@@ -653,6 +571,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         _self_test()
         return 0
+
+    if not args.endpoint:
+        parser.error("--endpoint is required: name the Object Storage endpoint of the live region")
+    if not args.region:
+        parser.error("--region is required: name the Object Storage location of the live region")
 
     missing = [name for name in ("bucket", "admin_access_key") if not getattr(args, name)]
     if not (args.workload_access_key or args.writer_access_key or args.reader_access_key):

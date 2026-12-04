@@ -35,8 +35,8 @@ const push = jobBlock(text, 'push');
 const steps = stepsOf(push);
 const stepIndex = (re) => steps.findIndex((s) => re.test(s));
 const gateAt = stepIndex(/mail-gate\.mjs/);
-const pushAt = stepIndex(/docker push/);
-const buildAt = stepIndex(/docker build(?!x)/);
+const pushAt = stepIndex(/^\s+--push\b/m);
+const buildAt = stepIndex(/^\s+--load\b/m);
 
 test('there is no separate gate job: the gate runs inside the push job', () => {
   assert.doesNotMatch(text, /^  mail-gate:\s*$/m);
@@ -44,17 +44,22 @@ test('there is no separate gate job: the gate runs inside the push job', () => {
   assert.ok(gateAt >= 0, 'the push job has a mail gate step');
 });
 
-test('the gate runs on the exact image that is built, then pushed', () => {
+test('the gate runs on the amd64 image that is built, then the list that holds it is pushed', () => {
   assert.match(steps[gateAt], /node scripts\/mail-gate\/mail-gate\.mjs "\$IMAGE:\$IMAGE_TAG"/);
+  assert.match(steps[buildAt], /--platform linux\/amd64 \\/);
   assert.match(steps[buildAt], /--tag "\$IMAGE:\$IMAGE_TAG"/);
-  assert.match(steps[pushAt], /docker push "\$IMAGE" --all-tags/);
+  assert.match(steps[pushAt], /--platform linux\/amd64,linux\/arm64 \\/);
+  assert.match(steps[pushAt], /--tag "\$IMAGE:\$IMAGE_TAG"/);
+  assert.match(steps[pushAt], /--tag "\$IMAGE:latest"/);
   assert.ok(buildAt >= 0 && buildAt < gateAt, 'the image is built before the gate runs');
   assert.ok(gateAt < pushAt, 'the gate runs before the push');
-  assert.equal(
-    steps.filter((s) => /docker build(?!x)/.test(s)).length,
-    1,
-    'one build only, so the gated image is the pushed image'
-  );
+  assert.equal(steps.filter((s) => /^\s+--load\b/m.test(s)).length, 1, 'one gated build only');
+  assert.equal(steps.filter((s) => /^\s+--push\b/m.test(s)).length, 1, 'one push only');
+  assert.doesNotMatch(push, /docker push|docker build(?!x)/, 'no second build or push route');
+  // The pushed amd64 entry must be the gated image: the digest step compares layers.
+  const digestStep = steps[stepIndex(/id: digest/)];
+  assert.match(digestStep, /\.RootFS\.Layers/);
+  assert.match(digestStep, /not the one the gates ran on/);
 });
 
 test('neither the gate step nor the push step can be skipped or waved through', () => {

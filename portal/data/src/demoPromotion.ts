@@ -1,5 +1,6 @@
 import { assertTransitionAllowed, type DemoPosition, type DemoState } from './demoLifecycle.js';
 import { TermsNotAcceptedError } from './documents.js';
+import { MediaFolderUnavailableError, mintMediaFolder, type RandomSource } from './mediaFolder.js';
 
 /**
  * The fields a promotion must supply by name. Each is tier-differentiated, so
@@ -8,14 +9,15 @@ import { TermsNotAcceptedError } from './documents.js';
  * targets plus the tenant-owned settings. The import keeps the demo's value of
  * every setting, so each tenant-owned one is named here for the rewrite to drop.
  *
- * `mediaEndpoint` is the gateway endpoint, `mediaFolder` the tenant's opaque
- * folder under it (never the slug), and `mediaAddress` the media address.
+ * `mediaEndpoint` is the gateway endpoint and `mediaAddress` the media address.
+ * The tenant's opaque folder under the endpoint is not a target: the caller
+ * cannot supply it. `promoteDemo` draws it from a CSPRNG (`mintMediaFolder`)
+ * and hands it to `commitSwap` beside the targets.
  */
 export const PROMOTION_TARGET_FIELDS = [
   'databaseHost',
   'databasePort',
   'mediaEndpoint',
-  'mediaFolder',
   'mediaAddress',
   'mediaResize',
   'mediaSrcsets',
@@ -34,6 +36,9 @@ export type PromotionTargetField = (typeof PROMOTION_TARGET_FIELDS)[number];
 
 /** What the caller supplies; presence is checked here, shape by the render core. */
 export type PromotionTargets = Readonly<Partial<Record<PromotionTargetField, unknown>>>;
+
+/** What `commitSwap` records: the caller's targets and the folder this module minted. */
+export type PromotionSwap = PromotionTargets & { readonly mediaFolder: string };
 
 /** A recorded fact the promotion rests on: what it is and when it was recorded. */
 export interface PromotionEvidence {
@@ -83,8 +88,18 @@ export interface PromotionEffects {
   assertDocumentsAccepted(demoId: string): Promise<void>;
   /** Records a transition of the demo's state history. */
   transition(demoId: string, to: DemoState): Promise<void>;
-  /** Re-points the record to the tenant's descriptor, atomically: it commits whole or not at all. */
-  commitSwap(demoId: string, targets: PromotionTargets): Promise<void>;
+  /**
+   * Every media folder already in the tenant register, the demo records' included. The minted
+   * folder is drawn again if it is one of these.
+   */
+  takenMediaFolders(): Promise<ReadonlySet<string>>;
+  /**
+   * Re-points the record to the tenant's descriptor, atomically: it commits whole or not at all.
+   * `swap.mediaFolder` is the tenant's folder for good (a change orphans every published image).
+   * The register's own uniqueness rule is the last word on it: a race on the same folder is a
+   * failed swap, rolled back like any other.
+   */
+  commitSwap(demoId: string, swap: PromotionSwap): Promise<void>;
   /** Puts the record back as it was before `commitSwap`. */
   rollbackSwap(demoId: string): Promise<void>;
   verifyContent(demoId: string): Promise<ContentVerification>;
@@ -189,10 +204,10 @@ async function assertPreconditions(
   }
   const missing = missingTargets(request.targets);
   if (missing.length > 0) throw new PromotionTargetMissingError(missing);
-  if (request.targets.mediaFolder === request.tenantSlug) {
+  if (Object.hasOwn(request.targets, 'mediaFolder')) {
     throw new PromotionRefusedError(
       'targets',
-      'mediaFolder is the tenant slug, not an opaque prefix'
+      'mediaFolder is made by the promotion from a random source and cannot be supplied'
     );
   }
   if (request.exportDone === null || request.exportDone.archiveReference === '') {
@@ -205,6 +220,30 @@ async function assertPreconditions(
   const verdict = await effects.gateVerdict(request.demoId);
   if (verdict !== 'PROMOTE') {
     throw new PromotionRefusedError('gate', `the gate answered ${verdict}`);
+  }
+}
+
+/**
+ * The targets plus a fresh folder, made before the first write. The folder comes from a CSPRNG
+ * and from nothing of the tenant: the slug only refuses a draw that spells it, as the render
+ * core would, and the register only refuses one it already holds.
+ */
+async function withMintedFolder(
+  request: PromotionRequest,
+  effects: PromotionEffects,
+  random: RandomSource | undefined
+): Promise<PromotionSwap> {
+  const taken = await effects.takenMediaFolders();
+  const slug = request.tenantSlug.toLowerCase();
+  const acceptable = (folder: string): boolean =>
+    !taken.has(folder) && !folder.toLowerCase().includes(slug);
+  try {
+    return { ...request.targets, mediaFolder: mintMediaFolder(acceptable, random) };
+  } catch (error) {
+    if (error instanceof MediaFolderUnavailableError) {
+      throw new PromotionRefusedError('targets', 'no media folder could be minted');
+    }
+    throw error;
   }
 }
 
@@ -240,16 +279,18 @@ function dumpExists(receipt: DumpReceipt | undefined): receipt is DumpReceipt {
  */
 export async function promoteDemo(
   request: PromotionRequest,
-  effects: PromotionEffects
+  effects: PromotionEffects,
+  random?: RandomSource
 ): Promise<PromotionOutcome> {
   await assertPreconditions(request, effects);
+  const swap = await withMintedFolder(request, effects, random);
   const { demoId } = request;
   await effects.transition(demoId, 'PROMOTING');
 
   let step: PromotionStep = 'swap';
   let swapCommitted = false;
   try {
-    await effects.commitSwap(demoId, request.targets);
+    await effects.commitSwap(demoId, swap);
     swapCommitted = true;
     step = 'content';
     if (!contentIsVerified(await effects.verifyContent(demoId))) {

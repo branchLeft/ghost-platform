@@ -1,4 +1,14 @@
-import { link, mkdir, readdir, readFile, stat, symlink, writeFile, chmod } from 'node:fs/promises';
+import {
+  link,
+  mkdir,
+  readdir,
+  readFile,
+  stat,
+  symlink,
+  unlink,
+  writeFile,
+  chmod,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -88,6 +98,38 @@ class FakeDb implements DbEntryTransport {
     }
     this.made.add(name);
     return created(name);
+  }
+}
+
+const REKEYED = 'DBPW-rekeyed-3d5f7a9b1c2e4f6a8b0c2d4e6f8a0b2c';
+
+/**
+ * A stand-in for db-t1's program as it now behaves: a name already made is given a new password
+ * while its database holds nothing, and refused (`exists`) once the first migration has run.
+ */
+class RekeyingDb extends FakeDb {
+  /** The next calls make the database and then lose the reply, as a dropped ssh call does. */
+  lose = 0;
+  /** The next calls make the database and then answer with lines the controller cannot read. */
+  garble = 0;
+  /** True once the tenant's first migration has put a table in the database. */
+  migrated = false;
+  override async send(verb: 'create-tenant-db', name: string): Promise<EntryReply> {
+    this.sent.push(`${verb} ${name}`);
+    if (this.made.has(name) && this.migrated) {
+      return reply(DB_EXIT.exists, '', 'branchleft-tenant-db-entry: refused reason=exists\n');
+    }
+    const password = this.made.has(name) ? REKEYED : PASSWORD;
+    this.made.add(name);
+    if (this.lose > 0) {
+      this.lose -= 1;
+      throw new Error('ssh: connection dropped');
+    }
+    if (this.garble > 0) {
+      this.garble -= 1;
+      return reply(0, `the new password is ${password}\n`);
+    }
+    return created(name, password);
   }
 }
 
@@ -306,6 +348,91 @@ describe('FileDatabaseHandOver: one private file per slot', () => {
     await chmod(handDir, 0o700);
   });
 
+  describe('after a death in the middle of a store', () => {
+    const copy = (): string => join(handDir, 'db-handover-demo-tenant.json');
+    const temporary = (slot = 'demo-tenant', digits = '0123456789ab'): string =>
+      join(handDir, `.${slot}.${digits}.tmp`);
+    const body = JSON.stringify({ password: PASSWORD });
+
+    it('heals a copy whose second name is the slot’s own temporary file', async () => {
+      const hand = new FileDatabaseHandOver(handDir);
+      await writeFile(copy(), body, { mode: 0o600 });
+      await link(copy(), temporary());
+      expect(await hand.read('demo-tenant')).toBe(PASSWORD);
+      expect(await readdir(handDir)).toEqual(['db-handover-demo-tenant.json']);
+      expect((await stat(copy())).nlink).toBe(1);
+      expect(await hand.has('demo-tenant')).toBe(true);
+    });
+
+    it('refuses a copy whose second name is anything but the slot’s own temporary file', async () => {
+      const hand = new FileDatabaseHandOver(handDir);
+      await writeFile(copy(), body, { mode: 0o600 });
+      for (const other of [
+        temporary('other'),
+        join(handDir, '.demo-tenant.not-hex.tmp'),
+        join(handDir, 'db-handover-demo-tenant.json.bak'),
+        join(work.dir, '.demo-tenant.0123456789ab.tmp'),
+      ]) {
+        await link(copy(), other);
+        await expect(hand.read('demo-tenant')).rejects.toThrow(/more than one link/);
+        expect((await stat(other)).nlink).toBe(2);
+        await unlink(other);
+      }
+      expect(await hand.read('demo-tenant')).toBe(PASSWORD);
+    });
+
+    it('removes only the temporary name that is the copy itself, never another file with a temporary name', async () => {
+      const hand = new FileDatabaseHandOver(handDir);
+      await writeFile(copy(), body, { mode: 0o600 });
+      await link(copy(), join(work.dir, 'second-name.json'));
+      await writeFile(temporary(), body, { mode: 0o600 });
+      await expect(hand.read('demo-tenant')).rejects.toThrow(/more than one link/);
+      expect(await readdir(handDir)).toContain('.demo-tenant.0123456789ab.tmp');
+    });
+
+    it('refuses a copy with two other names, not only one', async () => {
+      const hand = new FileDatabaseHandOver(handDir);
+      await writeFile(copy(), body, { mode: 0o600 });
+      await link(copy(), temporary());
+      await link(copy(), join(work.dir, 'second-name.json'));
+      await expect(hand.read('demo-tenant')).rejects.toThrow(/more than one link/);
+    });
+
+    it('brings in the one temporary file that holds a whole credential, and removes the rest', async () => {
+      const hand = new FileDatabaseHandOver(handDir);
+      await writeFile(temporary('demo-tenant', 'aaaaaaaaaaaa'), '{"passw', { mode: 0o600 });
+      await writeFile(temporary('demo-tenant', 'bbbbbbbbbbbb'), body, { mode: 0o600 });
+      await writeFile(temporary('other'), body, { mode: 0o600 });
+      expect(await hand.read('demo-tenant')).toBe(PASSWORD);
+      expect((await readdir(handDir)).sort()).toEqual([
+        '.other.0123456789ab.tmp',
+        'db-handover-demo-tenant.json',
+      ]);
+      expect((await stat(copy())).nlink).toBe(1);
+      expect((await stat(copy())).mode & 0o777).toBe(0o600);
+    });
+
+    it('holds nothing, and leaves no password at rest, when no temporary file is whole', async () => {
+      const hand = new FileDatabaseHandOver(handDir);
+      await writeFile(temporary('demo-tenant', 'aaaaaaaaaaaa'), '{"password":"short"}', {
+        mode: 0o600,
+      });
+      await writeFile(temporary('demo-tenant', 'bbbbbbbbbbbb'), body, { mode: 0o640 });
+      await chmod(temporary('demo-tenant', 'bbbbbbbbbbbb'), 0o640);
+      expect(await hand.read('demo-tenant')).toBeUndefined();
+      expect(await readdir(handDir)).toEqual([]);
+    });
+
+    it('does not follow a link planted under a temporary name', async () => {
+      const hand = new FileDatabaseHandOver(handDir);
+      await writeFile(join(work.dir, 'elsewhere.json'), body, { mode: 0o600 });
+      await symlink(join(work.dir, 'elsewhere.json'), temporary());
+      expect(await hand.read('demo-tenant')).toBeUndefined();
+      expect(await readdir(handDir)).toEqual(['.demo-tenant.0123456789ab.tmp']);
+      expect(await readFile(join(work.dir, 'elsewhere.json'), 'utf8')).toBe(body);
+    });
+  });
+
   it('leaves no temporary file behind when a copy cannot be linked in', async () => {
     const hand = new FileDatabaseHandOver(handDir);
     await mkdir(join(handDir, 'db-handover-demo-tenant.json'));
@@ -340,7 +467,7 @@ describe('DbEntryHost: db-t1’s program, and the one place the password goes', 
     expect(db.sent).toEqual([]);
   });
 
-  it('turns a refused request, an existing name and a bad reply into permanent errors that hold no value', async () => {
+  it('turns a refused request and an existing name into permanent errors, and a bad reply into a retried one, none holding a value', async () => {
     const { db, hand, host } = rig();
     db.forced = reply(DB_EXIT.refused, '', 'branchleft-tenant-db-entry: refused reason=bad-name\n');
     expect(await message(host.run(request('create-database')))).toMatch(
@@ -363,7 +490,7 @@ describe('DbEntryHost: db-t1’s program, and the one place the password goes', 
     for (const stdout of bad) {
       db.forced = reply(0, stdout);
       const text = await message(host.run(request('create-database')));
-      expect(text).toMatch(/PermanentStepError: the db host's reply is not the three lines/);
+      expect(text).toMatch(/^Error: the db host's reply is not the three lines/);
       expect(text).not.toContain(PASSWORD);
     }
     expect(await hand.has('demo-tenant')).toBe(false);
@@ -400,13 +527,13 @@ describe('DbEntryHost: db-t1’s program, and the one place the password goes', 
     expect(db.sent).toEqual([]);
   });
 
-  it('says the database was made but not held when the copy cannot be written, without the value', async () => {
+  it('says the database was made but not held when the copy cannot be written, as a retried error, without the value', async () => {
     const { db, hand, host } = rig();
     await chmod(handDir, 0o500);
     await chmod(handDir, 0o700);
     vi.spyOn(hand, 'store').mockRejectedValue(new Error(`disk ${PASSWORD}`));
     const text = await message(host.run(request('create-database')));
-    expect(text).toMatch(/PermanentStepError: the database for slot demo-tenant was made/);
+    expect(text).toMatch(/^Error: the database for slot demo-tenant was made/);
     expect(text).not.toContain(PASSWORD);
     expect(db.made.has('demo-tenant')).toBe(true);
   });
@@ -548,9 +675,8 @@ describe('the whole run: the password goes db-t1 to app-t1 and nowhere else', ()
     readonly output: Surfaces;
   }
 
-  function flow(store?: StateStore): Flow {
+  function flow(store?: StateStore, db: FakeDb = new FakeDb()): Flow {
     const output = captureOutput();
-    const db = new FakeDb();
     const app = new FakeApp();
     const world = new World();
     world.entry = DEMO;
@@ -744,6 +870,86 @@ describe('the whole run: the password goes db-t1 to app-t1 and nowhere else', ()
     expect(f.app.received?.['GHOST_DB_PASSWORD']).toBe(PASSWORD);
     expect(await readdir(handDir)).toEqual([]);
     expect(JSON.stringify(records)).not.toContain(PASSWORD);
+  });
+
+  describe('a password the controller never held', () => {
+    const quick = { retry: { maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 1 } } as const;
+
+    it('is replaced when the reply is lost after db-t1 made the account, with no person on db-t1', async () => {
+      const db = new RekeyingDb();
+      db.lose = 1;
+      const f = flow(undefined, db);
+      const result = await executeOnboarding(APPROVAL.approvalId, f.ports, quick);
+      expect(result.status).toBe('complete');
+      expect(db.sent).toEqual(['create-tenant-db demo-tenant', 'create-tenant-db demo-tenant']);
+      expect(f.app.received?.['GHOST_DB_PASSWORD']).toBe(REKEYED);
+      expect(await readdir(handDir)).toEqual([]);
+      expect(await leaks(f, [PASSWORD, REKEYED])).toEqual([]);
+    });
+
+    it('is replaced when the reply cannot be read, without the value in any record', async () => {
+      const db = new RekeyingDb();
+      db.garble = 1;
+      const f = flow(undefined, db);
+      const result = await executeOnboarding(APPROVAL.approvalId, f.ports, quick);
+      expect(result.status).toBe('complete');
+      expect(db.sent).toHaveLength(2);
+      expect(f.app.received?.['GHOST_DB_PASSWORD']).toBe(REKEYED);
+      expect(await leaks(f, [PASSWORD, REKEYED])).toEqual([]);
+    });
+
+    it('is replaced when the copy could not be stored the first time', async () => {
+      const db = new RekeyingDb();
+      const f = flow(undefined, db);
+      vi.spyOn(f.hand, 'store').mockRejectedValueOnce(new Error(`disk ${PASSWORD}`));
+      const result = await executeOnboarding(APPROVAL.approvalId, f.ports, quick);
+      expect(result.status).toBe('complete');
+      expect(db.sent).toHaveLength(2);
+      expect(f.app.received?.['GHOST_DB_PASSWORD']).toBe(REKEYED);
+      expect(await leaks(f, [PASSWORD, REKEYED])).toEqual([]);
+    });
+
+    it('completes when the process died between linking the copy and removing its temporary name', async () => {
+      const f = flow();
+      await f.hand.store('demo-tenant', PASSWORD);
+      await link(
+        join(handDir, 'db-handover-demo-tenant.json'),
+        join(handDir, '.demo-tenant.0123456789ab.tmp')
+      );
+      const result = await executeOnboarding(APPROVAL.approvalId, f.ports);
+      expect(result.status).toBe('complete');
+      expect(f.db.sent).toEqual([]);
+      expect(f.app.received?.['GHOST_DB_PASSWORD']).toBe(PASSWORD);
+      expect(await readdir(handDir)).toEqual([]);
+    });
+
+    it('completes when the process died before linking the copy in, with no second create', async () => {
+      const f = flow();
+      await writeFile(
+        join(handDir, '.demo-tenant.0123456789ab.tmp'),
+        JSON.stringify({ password: PASSWORD }),
+        { mode: 0o600 }
+      );
+      const result = await executeOnboarding(APPROVAL.approvalId, f.ports);
+      expect(result.status).toBe('complete');
+      expect(f.db.sent).toEqual([]);
+      expect(f.app.received?.['GHOST_DB_PASSWORD']).toBe(PASSWORD);
+      expect(await readdir(handDir)).toEqual([]);
+    });
+
+    it('stops for a person once the database holds data, and holds and records no value', async () => {
+      const db = new RekeyingDb();
+      db.made.add('demo-tenant');
+      db.migrated = true;
+      const f = flow(undefined, db);
+      const result = await executeOnboarding(APPROVAL.approvalId, f.ports, quick);
+      expect(result.status).toBe('stopped');
+      expect(result.stoppedAt?.key).toBe('demo-tenant/create-database');
+      expect(db.sent).toEqual(['create-tenant-db demo-tenant']);
+      expect(await readdir(handDir)).toEqual([]);
+      expect(f.app.verbs).toEqual([]);
+      expect(await leaks(f, [PASSWORD, REKEYED])).toEqual([]);
+    });
   });
 
   it('drops a copy the host no longer needs when it already has the secrets', async () => {

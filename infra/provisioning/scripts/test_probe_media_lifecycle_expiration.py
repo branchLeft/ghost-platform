@@ -320,6 +320,66 @@ class TestCheckReadsTheReceiptNotOperatorInput(unittest.TestCase):
         self.assertIn("'media'", verdict)
 
 
+class TestSetupRefusesWithoutEndpointOrRegion(unittest.TestCase):
+    """No default: a missing or empty endpoint/region exits 2 before any request."""
+
+    def _run_refused(self, argv):
+        def record_and_fail(**kwargs):
+            calls.append(kwargs)
+            raise RuntimeError("a request must not be sent")
+
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = str(pathlib.Path(tmp) / "receipt.json")
+            env = {"AWS_ACCESS_KEY_ID": ACCESS_KEY, "AWS_SECRET_ACCESS_KEY": SECRET_KEY}
+            with mock.patch.object(probe, "signed_request", side_effect=record_and_fail):
+                with mock.patch.dict("os.environ", env, clear=True):
+                    with contextlib.redirect_stderr(io.StringIO()) as err:
+                        with self.assertRaises(SystemExit) as raised:
+                            probe.main(argv + ["--receipt", receipt])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertEqual(calls, [])
+        return err.getvalue()
+
+    def test_each_setup_command_refuses_a_missing_endpoint(self):
+        for command in ("setup", "setup-split"):
+            with self.subTest(command=command):
+                stderr = self._run_refused(
+                    [command, "--bucket", DISPOSABLE_BUCKET, "--region", "fsn1"]
+                )
+                self.assertIn("--endpoint is required", stderr)
+
+    def test_each_setup_command_refuses_an_empty_endpoint(self):
+        for command in ("setup", "setup-split"):
+            with self.subTest(command=command):
+                stderr = self._run_refused(
+                    [command, "--bucket", DISPOSABLE_BUCKET, "--endpoint", "", "--region", "fsn1"]
+                )
+                self.assertIn("--endpoint is required", stderr)
+
+    def test_each_setup_command_refuses_a_missing_region(self):
+        for command in ("setup", "setup-split"):
+            with self.subTest(command=command):
+                stderr = self._run_refused(
+                    [
+                        command, "--bucket", DISPOSABLE_BUCKET,
+                        "--endpoint", "https://objectstorage.example.test",
+                    ]
+                )
+                self.assertIn("--region is required", stderr)
+
+    def test_each_setup_command_refuses_an_empty_region(self):
+        for command in ("setup", "setup-split"):
+            with self.subTest(command=command):
+                stderr = self._run_refused(
+                    [
+                        command, "--bucket", DISPOSABLE_BUCKET,
+                        "--endpoint", "https://objectstorage.example.test", "--region", "",
+                    ]
+                )
+                self.assertIn("--region is required", stderr)
+
+
 class TestMainRequiresBothCredentialEnvVars(unittest.TestCase):
     def test_missing_credentials_stop_before_any_request(self):
         calls = []
@@ -806,6 +866,7 @@ class TestPrefixSplitCLIWiring(unittest.TestCase):
                     code = probe.main(
                         [
                             "setup-split", "--bucket", DISPOSABLE_BUCKET,
+                            "--endpoint", "https://objectstorage.example.test", "--region", "fsn1",
                             "--receipt", str(pathlib.Path(tmp) / "r.json"),
                         ]
                     )

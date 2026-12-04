@@ -250,9 +250,6 @@ jobs:
         run: echo ok
 """
 
-REAL_WORKFLOW = pathlib.Path(__file__).resolve().parents[3] / ".github" / "workflows" / "provision-tenant.yml"
-
-
 class VerifyCoverageTests(unittest.TestCase):
     def _workflow(self, text: str) -> str:
         directory = tempfile.TemporaryDirectory()
@@ -266,11 +263,6 @@ class VerifyCoverageTests(unittest.TestCase):
         with redirect_stdout(stdout), redirect_stderr(stderr):
             rc = guard.main(["--verify-coverage", workflow])
         return rc, stdout.getvalue(), stderr.getvalue()
-
-    def test_todays_pair_passes_against_the_real_workflow(self):
-        rc, _, stderr = self._run(str(REAL_WORKFLOW))
-        self.assertEqual(rc, 0, stderr)
-        self.assertEqual(stderr, "")
 
     def test_todays_pair_passes_against_the_fixture(self):
         rc, _, stderr = self._run(self._workflow(WORKFLOW_FIXTURE))

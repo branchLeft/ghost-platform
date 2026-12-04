@@ -73,7 +73,7 @@ describe('the seed of promotion requests', () => {
     const seed = writeSeed(ESSENTIALS_A);
     const first = boot(seed, []);
     const [request] = first.store.snapshot().requests;
-    first.store.approve(request?.request_id ?? '');
+    first.store.approve(request?.request_id ?? '', 'signup-address@example.test');
     const after = boot(seed, []).store.snapshot().requests;
     expect(after).toHaveLength(1);
     expect(after[0]?.state).toBe('approved');

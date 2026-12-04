@@ -735,8 +735,12 @@ def main(argv: list[str] | None = None) -> int:
 
     setup_parser = subparsers.add_parser("setup", help="apply the rule and upload the canaries")
     setup_parser.add_argument("--bucket", required=True)
-    setup_parser.add_argument("--endpoint", default="https://hel1.your-objectstorage.com")
-    setup_parser.add_argument("--region", default="hel1")
+    setup_parser.add_argument(
+        "--endpoint", help="the Object Storage endpoint of the live region; required, no default"
+    )
+    setup_parser.add_argument(
+        "--region", help="the Object Storage location of the live region; required, no default"
+    )
     setup_parser.add_argument("--noncurrent-days", type=int, default=DEFAULT_NONCURRENT_DAYS)
     setup_parser.add_argument(
         "--rule-shape", choices=sorted(RULE_SHAPES), default="media",
@@ -760,8 +764,12 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     split_setup_parser.add_argument("--bucket", required=True)
-    split_setup_parser.add_argument("--endpoint", default="https://hel1.your-objectstorage.com")
-    split_setup_parser.add_argument("--region", default="hel1")
+    split_setup_parser.add_argument(
+        "--endpoint", help="the Object Storage endpoint of the live region; required, no default"
+    )
+    split_setup_parser.add_argument(
+        "--region", help="the Object Storage location of the live region; required, no default"
+    )
     split_setup_parser.add_argument(
         "--media-noncurrent-days", type=int, default=SPLIT_MEDIA_NONCURRENT_DAYS
     )
@@ -777,6 +785,12 @@ def main(argv: list[str] | None = None) -> int:
     # No --bucket/--endpoint/--region here either -- same reasoning as `check`.
 
     args = parser.parse_args(argv)
+
+    if args.command in ("setup", "setup-split"):
+        if not args.endpoint:
+            parser.error("--endpoint is required: name the endpoint of the live region")
+        if not args.region:
+            parser.error("--region is required: name the location of the live region")
 
     access_key = os.environ.get("AWS_ACCESS_KEY_ID")
     secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY")

@@ -15,6 +15,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 const REQUIRED_KEYS = ['keyFile', 'knownHostsFile', 'jumpHops', 'target', 'inputs'] as const;
 const INPUT_KEYS = ['secretsFile', 'stackFile'] as const;
+const OPTIONAL_INPUT_KEYS = ['ownersFile'] as const;
 
 /** What the section holds: the transport's settings, and the files the tenant entry inputs are read from. */
 export interface ParsedSshEntry {
@@ -28,16 +29,16 @@ function parseInputFiles(raw: unknown, problems: string[]): TenantEntryFiles | u
     return undefined;
   }
   const before = problems.length;
-  const extra = Object.keys(raw).filter((k) => !(INPUT_KEYS as readonly string[]).includes(k));
+  const known: readonly string[] = [...INPUT_KEYS, ...OPTIONAL_INPUT_KEYS];
+  const extra = Object.keys(raw).filter((k) => !known.includes(k));
   if (extra.length > 0) problems.push(`sshEntry.inputs has unknown keys: ${extra.join(', ')}`);
+  const notPath = (value: unknown): boolean =>
+    typeof value !== 'string' || value.length === 0 || value.includes('\0') || !isAbsolute(value);
   for (const key of INPUT_KEYS) {
-    const value = raw[key];
-    if (
-      typeof value !== 'string' ||
-      value.length === 0 ||
-      value.includes('\0') ||
-      !isAbsolute(value)
-    ) {
+    if (notPath(raw[key])) problems.push(`sshEntry.inputs.${key} is not an absolute path`);
+  }
+  for (const key of OPTIONAL_INPUT_KEYS) {
+    if (raw[key] !== undefined && notPath(raw[key])) {
       problems.push(`sshEntry.inputs.${key} is not an absolute path`);
     }
   }
@@ -45,6 +46,7 @@ function parseInputFiles(raw: unknown, problems: string[]): TenantEntryFiles | u
   return {
     secretsFile: raw['secretsFile'] as string,
     stackFile: raw['stackFile'] as string,
+    ...(raw['ownersFile'] !== undefined && { ownersFile: raw['ownersFile'] as string }),
   };
 }
 const OPTIONAL_KEYS = [

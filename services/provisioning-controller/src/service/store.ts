@@ -76,11 +76,12 @@ export interface StoreOptions {
    */
   readonly settleOnApprove?: boolean;
   /**
-   * Called with the whole state after every change, before the change is
-   * answered. If it throws the change is undone and the throw goes on, so
-   * nothing is answered that was not written down.
+   * Called with the whole state and the owner addresses after every change,
+   * before the change is answered. The addresses are kept apart from the state
+   * and written to their own file. If it throws the change is undone and the
+   * throw goes on, so nothing is answered that was not written down.
    */
-  readonly onChange?: (state: StoreState) => void;
+  readonly onChange?: (state: StoreState, owners: readonly OwnerEntry[]) => void;
   /** Called first in every read and write, so a source of tenants can be looked at again. */
   readonly refresh?: () => void;
 }
@@ -94,7 +95,14 @@ export type CreateOutcome =
 export type ApproveOutcome =
   | { readonly kind: 'approved'; readonly request: PromotionRequest }
   | { readonly kind: 'no-request' }
-  | { readonly kind: 'not-approvable' };
+  | { readonly kind: 'not-approvable' }
+  | { readonly kind: 'signup-address-required' };
+
+/** A tenant's Ghost owner address, as the owners file holds it. Never in the state, a response or a log. */
+export interface OwnerEntry {
+  readonly tenantId: string;
+  readonly address: string;
+}
 
 export type ApproveDepartureOutcome =
   { readonly kind: 'approved'; readonly departure: Departure } | { readonly kind: 'no-tenant' };
@@ -129,11 +137,14 @@ export class ProvisioningStore {
   private readonly requests = new Map<string, PromotionRequest>();
   private readonly tickets = new Map<string, Ticket>();
   private readonly departures = new Map<string, Departure>();
+  /** Tenant id to the owner's address. Private: kept out of `snapshot`, so it is written only to the owners file. */
+  private readonly owners = new Map<string, string>();
   private readonly now: () => Date;
   private readonly newId: () => string;
   private readonly newTicketId: () => string;
   private readonly settleOnApprove: boolean;
-  private readonly onChange: ((state: StoreState) => void) | undefined;
+  private readonly onChange:
+    ((state: StoreState, owners: readonly OwnerEntry[]) => void) | undefined;
   private readonly refresh: (() => void) | undefined;
   private sequence = 0;
 
@@ -207,8 +218,21 @@ export class ProvisioningStore {
     return true;
   }
 
+  /** The owner addresses held, oldest tenant first. Read by the service to write the owners file. */
+  ownerEntries(): OwnerEntry[] {
+    return [...this.owners.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([tenantId, address]) => ({ tenantId, address }));
+  }
+
+  /** Replaces the owner addresses with those read back from the owners file at start. */
+  restoreOwners(entries: readonly OwnerEntry[]): void {
+    this.owners.clear();
+    for (const entry of entries) this.owners.set(entry.tenantId, entry.address);
+  }
+
   private persist(): void {
-    this.onChange?.(this.snapshot());
+    this.onChange?.(this.snapshot(), this.ownerEntries());
   }
 
   /** Adds a demo tenant with a `LIVE` demo, as a prospect who has signed in would have. */
@@ -397,13 +421,19 @@ export class ProvisioningStore {
   /**
    * Records one approval. An already approved request is returned exactly as
    * it was, so a second approve changes nothing and answers the same body.
+   *
+   * An Essentials approval must carry the verified sign-up address the owner
+   * console sends; without one it is refused and nothing is recorded (fail
+   * closed). The address is held apart from the state, in the owner addresses,
+   * and goes to the owners file only. It reaches no response or log line.
    */
-  approve(requestId: string): ApproveOutcome {
+  approve(requestId: string, signupAddress?: string): ApproveOutcome {
     this.refresh?.();
     const existing = this.requests.get(requestId);
     if (existing === undefined) return { kind: 'no-request' };
     if (existing.tier !== 'essentials') return { kind: 'not-approvable' };
     if (existing.state === 'approved') return { kind: 'approved', request: existing };
+    if (signupAddress === undefined) return { kind: 'signup-address-required' };
 
     const approved: PromotionRequest = {
       ...existing,
@@ -419,6 +449,8 @@ export class ProvisioningStore {
     // Fields are replaced, never edited in place, so holding them is a copy.
     const before = record === undefined ? undefined : { tenant: record.tenant, demo: record.demo };
     const sequenceBefore = this.sequence;
+    const ownerBefore = this.owners.get(existing.tenant_id);
+    this.owners.set(existing.tenant_id, signupAddress);
     this.requests.set(requestId, approved);
 
     if (record !== undefined) {
@@ -430,6 +462,8 @@ export class ProvisioningStore {
       this.persist();
     } catch (error) {
       this.requests.set(requestId, existing);
+      if (ownerBefore === undefined) this.owners.delete(existing.tenant_id);
+      else this.owners.set(existing.tenant_id, ownerBefore);
       if (record !== undefined && before !== undefined) {
         record.tenant = before.tenant;
         record.demo = before.demo;

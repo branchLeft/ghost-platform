@@ -8,6 +8,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'adapters/scanning-storage/**'
       # The verdict host builds the broker's signed-request check from these
       # (`pnpm run build:shared`), so a change to them is a change to the host.
@@ -32,6 +33,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'adapters/scanning-storage/**'
       # The verdict host builds the broker's signed-request check from these
       # (`pnpm run build:shared`), so a change to them is a change to the host.
