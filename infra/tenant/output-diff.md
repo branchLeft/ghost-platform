@@ -90,7 +90,10 @@ decision.
   `PUBLICPRESS_MAIN_SITE_URL` with `keepGhostCredit: true`. The owner's wording (ws#1762, "Powered by
   PublicPress. Published with Ghost.", a link on each name) is not in 0.10.0, which holds one text and one
   link, so it is not ratified here: it needs a new render core release, and raising the pin to that
-  release changes this value again, to be ratified then. The font and credit values are one path,
+  release changes this value again, to be ratified then. Until then the tenant package must not be
+  tagged from this pin: a tag publishes a package whose `footerCredit` holds the placeholders, and a
+  tenant that adopts it would show them on a live site. The tag waits for the render core release that
+  carries the owner's wording and the pin raised to it. The font and credit values are one path,
   `output.ghostSettings`, so they are one entry and keep its `render-core-artefact` decision, as
   `social_web` did.
 
