@@ -1,5 +1,6 @@
 import type { Handlers } from '../generated/server.js';
 import { authorizeOwner, authorizeTenant, type Credentials, type Refusal } from './auth.js';
+import type { DocumentsGate } from './documentsGate.js';
 import type { ProvisioningStore } from './store.js';
 
 /**
@@ -13,7 +14,11 @@ function refused(why: Refusal): { status: 401 | 403; body: { code: Refusal } } {
   return { status: why === 'unauthenticated' ? 401 : 403, body: { code: why } };
 }
 
-export function createHandlers(store: ProvisioningStore, credentials: Credentials): Handlers {
+export function createHandlers(
+  store: ProvisioningStore,
+  credentials: Credentials,
+  documents: DocumentsGate
+): Handlers {
   return {
     getDemo(request, context) {
       const { tenant } = request.path;
@@ -118,23 +123,33 @@ export function createHandlers(store: ProvisioningStore, credentials: Credential
       );
     },
 
-    approvePromotionRequest(request, context) {
+    async approvePromotionRequest(request, context) {
       const why = authorizeOwner(credentials, context.rawRequest);
-      if (why !== undefined) return Promise.resolve(refused(why));
+      if (why !== undefined) return refused(why);
+      // The owner's approval starts the promotion. Its first check, before the
+      // store records or changes anything, is that the tenant has accepted the
+      // current documents; a read that fails rejects here and records nothing.
+      const waiting = store.getRequest(request.path.id);
+      if (waiting?.tier === 'essentials' && waiting.state === 'pending') {
+        const pending = await documents.pending(waiting.tenant_id);
+        if (pending.length > 0) {
+          return {
+            status: 409,
+            body: { code: 'documents-not-accepted', pending_documents: [...pending] },
+          };
+        }
+      }
       const outcome = store.approve(request.path.id, request.body?.signup_address);
       switch (outcome.kind) {
         case 'approved':
-          return Promise.resolve({ status: 200, body: outcome.request });
+          return { status: 200, body: outcome.request };
         case 'no-request':
-          return Promise.resolve({ status: 404, body: { code: 'request-not-found' } });
+          return { status: 404, body: { code: 'request-not-found' } };
         case 'not-approvable':
-          return Promise.resolve({ status: 409, body: { code: 'not-approvable' } });
+          return { status: 409, body: { code: 'not-approvable' } };
         case 'signup-address-required':
           // A problem body, the contract's 400 shape. Names the reason, never an address.
-          return Promise.resolve({
-            status: 400,
-            body: { status: 400, title: 'signup-address-required' },
-          });
+          return { status: 400, body: { status: 400, title: 'signup-address-required' } };
       }
     },
   };

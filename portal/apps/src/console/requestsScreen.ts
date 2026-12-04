@@ -1,12 +1,15 @@
+import { ACCEPTABLE_KINDS } from 'ghost-platform-portal-data/owner';
 import {
   approvePromotionRequest,
   listPromotionRequests,
+  type AcceptableDocument,
   type PromotionRequest,
   type PromotionRequestState,
   type PromotionTier,
 } from 'ghost-platform-provisioning-controller/provisioning-api';
 import type { Signed } from '../shell/app.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
+import { KIND_LABEL } from './documentsScreen.js';
 
 /**
  * Where the owner console reaches the provisioning API, and the credential it
@@ -52,6 +55,29 @@ export const QUEUE_PATH = '/requests';
 export const APPROVE_PATH = '/requests/approve';
 export const NOT_FOUND_PATH = '/requests/not-found';
 export const NOT_APPROVABLE_PATH = '/requests/not-approvable';
+/** Where an approval refused for documents the tenant has not accepted lands; the kinds are in the path. */
+export const DOCUMENTS_NOT_ACCEPTED_PATH = '/requests/documents-not-accepted';
+
+/**
+ * The page for a refusal that names these documents. The path carries the
+ * kinds, drawn only from the closed list the contract allows and always in its
+ * order, so a page exists for each combination and nothing a caller sends is
+ * ever put in one. No kind named is the page that names none.
+ */
+export function documentsRefusalPath(pending: readonly AcceptableDocument[] | undefined): string {
+  const named = ACCEPTABLE_KINDS.filter((kind) => pending?.includes(kind) === true);
+  return named.length === 0
+    ? DOCUMENTS_NOT_ACCEPTED_PATH
+    : `${DOCUMENTS_NOT_ACCEPTED_PATH}/${named.join('-')}`;
+}
+
+/** Every non-empty combination of the acceptable kinds, in the contract's order. */
+function kindCombinations(): AcceptableDocument[][] {
+  return ACCEPTABLE_KINDS.reduce<AcceptableDocument[][]>(
+    (found, kind) => [...found, ...found.map((one) => [...one, kind]), [kind]],
+    []
+  );
+}
 
 const TIER_LABEL: Readonly<Record<PromotionTier, string>> = {
   essentials: 'TIER_ESSENTIALS',
@@ -119,7 +145,12 @@ export function createRequestsScreen(
     // A network failure leaves no response at all.
     const status = (result.response as Response | undefined)?.status;
     if (status === 404) return NOT_FOUND_PATH;
-    if (status === 409) return NOT_APPROVABLE_PATH;
+    if (status === 409) {
+      const refusal = result.error;
+      return refusal !== undefined && 'code' in refusal && refusal.code === 'documents-not-accepted'
+        ? documentsRefusalPath(refusal.pending_documents)
+        : NOT_APPROVABLE_PATH;
+    }
     throw new ProvisioningError('approve');
   }
 
@@ -143,9 +174,18 @@ export function createRequestsScreen(
   };
 
   const outcome =
-    (line: string): Page =>
+    (line: string, more = ''): Page =>
     () =>
-      Promise.resolve(`<p>${line}</p><p><a href="${QUEUE_PATH}">BACK_TO_REQUESTS</a></p>`);
+      Promise.resolve(`<p>${line}</p>${more}<p><a href="${QUEUE_PATH}">BACK_TO_REQUESTS</a></p>`);
+
+  /** The approval was refused: it changed nothing, and the request still waits. Names each document pending. */
+  const documentsRefusal = (kinds: readonly AcceptableDocument[]): Page =>
+    outcome(
+      'DOCUMENTS_NOT_ACCEPTED',
+      kinds.length === 0
+        ? ''
+        : `<ul>${kinds.map((kind) => `<li>${KIND_LABEL[kind]}</li>`).join('')}</ul>`
+    );
 
   const approveAction: Action = async (_bound, identity, form) => {
     if (identity.orgId !== ownerOrgId) throw new ProvisioningError('not-owner');
@@ -158,6 +198,10 @@ export function createRequestsScreen(
       [QUEUE_PATH]: queue,
       [NOT_FOUND_PATH]: outcome('REQUEST_NOT_FOUND'),
       [NOT_APPROVABLE_PATH]: outcome('REQUEST_NOT_APPROVABLE'),
+      [DOCUMENTS_NOT_ACCEPTED_PATH]: documentsRefusal([]),
+      ...Object.fromEntries(
+        kindCombinations().map((kinds) => [documentsRefusalPath(kinds), documentsRefusal(kinds)])
+      ),
     },
     actions: { [APPROVE_PATH]: approveAction },
   };

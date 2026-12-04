@@ -394,12 +394,28 @@ the service is.
   rejects an absent body for a body schema without a default, so `ApprovePromotionRequest` has
   `default: {}`; that is what keeps an older console working. The service accepts the field and
   does not yet keep it; it is in no response, state file or log line.
+- **Approve is gated on the tenant's accepted documents.** For an `essentials` request that is
+  still `pending`, the approve handler asks a `DocumentsGate` (`src/service/documentsGate.ts`)
+  which acceptable documents (`terms`, `usage`) the tenant has not accepted at the version in
+  force. Any of them refuses with 409 `documents-not-accepted` and a `pending_documents` list,
+  before the store records anything: no approval, no state change, nothing in `approvals.json`.
+  The owner's console shows the refusal by name on `/requests`. An already-approved request is
+  not asked again, so a second Approve stays idempotent. With no document published, nothing is
+  pending. The controller owns the port and has no portal-data dependency: the adapter is
+  `createDocumentsGate` in the portal apps package (`src/provisioning/documentsGate.ts`), loaded
+  by absolute path from `PROVISIONING_DOCUMENTS_GATE_MODULE`; it reads the portal database
+  through the owner login named by `PROVISIONING_DATABASE_URL_FILE`. **The service refuses to
+  start without a gate** (a missing, relative or unloadable module is a start-up error naming
+  only the variable), and a gate that cannot read answers 500 and records nothing, so a fault
+  never lets an unaccepted promotion through. The mock's default is `NO_DOCUMENTS_PENDING`
+  (`mock/noDocumentsGate.ts`), which the smoke test loads.
 - **Approve starts the move and does not finish it.** The tenant is `essentials` in state
   `provisioning` and the demo is `PROMOTING` until the executor, which is not wired to this
   service, says otherwise. `invoice_ref` stays null until something raises the invoice.
-- **Run it** from this directory after `pnpm run build`, with the four paths and
-  `LISTEN_HOST` (loopback by default; the container sets `0.0.0.0` and publishes no
-  port): `PROVISIONING_STATE_DIR=... PROVISIONING_DEMOS_FILE=... pnpm run service`. It
+- **Run it** from this directory after `pnpm run build`, with the four paths, the gate
+  module (`PROVISIONING_DOCUMENTS_GATE_MODULE`) and `LISTEN_HOST` (loopback by default; the
+  container sets `0.0.0.0` and publishes no port):
+  `PROVISIONING_STATE_DIR=... PROVISIONING_DEMOS_FILE=... pnpm run service`. It
   answers `GET /healthz` with no credential. `contract/smoke_service.py` does this
   from files of its own, walks the journey, restarts it and checks it kept its state.
 - **Seen on the real portal** (the done check of a private tracker item): sign in to the
