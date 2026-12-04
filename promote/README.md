@@ -44,19 +44,24 @@ each required gate once, no refusal).
 
 ## The workflow
 
-Dispatched by hand from `main` with the digest, the two tags and the policy file
-path. Three jobs, so the one that can sign installs nothing:
+Dispatched from `main` with the digest, the two tags and the policy file path: by
+`promote-candidate-trigger.yml` when a push of the tenant image to `main` changes
+the Dockerfile's `FROM ghost:` pin (compared with the commit's parent), or by hand.
+Four jobs, so the one that can sign installs nothing:
 
 1. `gates` pulls the digest and runs the gate set on it. Reads packages.
 2. `decide` reads Ghost's migrations at both tags, runs the classifier and builds the predicate. Installs the classifier's one dependency. Cannot sign.
 3. `attest` checks the predicate, signs it, verifies it, and proves a wrong signer is refused. Installs nothing. The only job with `id-token`, `attestations` and `packages: write` (the last stores the signed bundle beside the image; nothing is pushed).
+4. `handoff` reads the predicate `attest` signed. On the `fast-path` route it checks the digest and releases against this run's inputs and dispatches `release-record.yml`, which verifies the attestation again and writes the signed release record to our object storage; on any other route it dispatches nothing and says so in the summary. Holds `actions: write` and nothing else.
 
-`workflow-promote-candidate.test.js` pins these properties as text.
+GitHub's part of a release ends at that record write. Which tenants move, and when, is decided by the ring controller on our own servers, from the record.
+
+`workflow-promote-candidate.test.js` and `workflow-release-handoff.test.ts` pin these properties as text.
 
 ## Not claimed
 
-- Nothing calls this workflow, and nothing yet refuses an image that lacks the attestation: that is the host check.
-- No policy file exists yet. The workflow hashes whichever path it is given.
+- Nothing yet refuses an image that lacks the attestation: that is the host check.
+- The policy file is `promote/policy.json`; the workflow hashes whichever path it is given.
 - One step is classified: the pinned tag to the candidate's tag, comparing the two trees. A chain of releases is not built.
 - The gate set's `digest` is the candidate image digest here. Its own CI job uses the digest the Dockerfile pins.
 - `gh attestation verify --format json` output shape and the gates against a pulled digest are exercised only by a live run.
