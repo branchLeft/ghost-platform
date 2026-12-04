@@ -198,6 +198,8 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0018_federation_setting',
       'applied migration 0019_account_entity',
       'applied migration 0020_demo_one_open_claim',
+      'applied migration 0021_tenant_settings_placement_history',
+      'applied migration 0022_tenant_register_history_trigger',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',
       'portal database migrated',
