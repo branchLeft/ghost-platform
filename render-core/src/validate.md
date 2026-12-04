@@ -117,16 +117,18 @@ on the first violation found rather than collecting every one, because both
 callers reject before any side effect regardless of how many things are
 wrong.
 
-`options.claimantRepo` names the repository the caller runs in. It matters
-for one check only: a tenant name in the register (tenant zero's) is accepted
-for a tenant descriptor only when this equals the repository the register
-records for it, and a demo never gets one. Omitted, a registered tenant name is
-refused (see `naming.md#validateslugavailability-and-the-claimant`).
+`options.tenantRecord` is the tenant's record in the portal database (tenant id
+and slug). When given, the descriptor's slug must be the record's. It also
+decides one check: a tenant name in the register (tenant zero's) is accepted
+for a tenant descriptor only when the record's slug is that name, and a demo
+never gets one. Omitted, a registered tenant name is refused. `claimantRepo` is
+no longer an option and is refused if passed (see `naming.md#the-tenant-record`
+and `naming.md#validateslugavailability-and-the-claimant`).
 
 The owned-domain refusal has one named exception, for tenant zero only: it
 keeps `blog.branchleft.co.uk`, both as its `mail.identity.domain` and as its
 `theirs` `hostname.fqdn`. It is matched by identity (the slug must be `blog`
-and the claimant must be the register's repository for it), and the name must
+and the record's slug must be that name), and the name must
 be exactly that domain, so a subdomain, a sibling, or any other tenant on an
 owned domain is still refused. The from-address and the mail spool are not
 covered.

@@ -173,8 +173,9 @@ export {
   stackName,
   validateDatabaseIdentity,
   validateSlugAvailability,
+  validateTenantRecord,
 } from './naming.js';
-export type { RegisteredName, SlugClaimant } from './naming.js';
+export type { RegisteredName, SlugClaimant, TenantRecord } from './naming.js';
 export { DEFAULT_RSS_BUDGET_MIB, DEFAULT_UPLOAD_CEILING_MIB, uploadLimits } from './runtime.js';
 export type { UploadLimits } from './runtime.js';
 export {

@@ -16,6 +16,7 @@ import { render } from '../src/render.js';
 import { TierMismatchError, validate, validateTenantStack } from '../src/validate.js';
 import {
   TEST_ZONES,
+  TENANT_ZERO_RECORD,
   demoDescriptor,
   entryTenantDescriptor,
   professionalTenantDescriptor,
@@ -163,7 +164,7 @@ describe('an absent route changes nothing', () => {
       expect(mailRouteOf(descriptor.mail)).toBe('mx1');
     }
     expect(() =>
-      validateTenantStack(blog, TEST_ZONES, { claimantRepo: 'branchLeft/ghost-tenant-blog' })
+      validateTenantStack(blog, TEST_ZONES, { tenantRecord: TENANT_ZERO_RECORD })
     ).not.toThrow();
   });
 

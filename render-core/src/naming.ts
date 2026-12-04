@@ -4,7 +4,7 @@
  */
 
 import type { Slug } from './brand.js';
-import { FieldValidationError } from './brand.js';
+import { FieldValidationError, validateSlug } from './brand.js';
 import type { DatabaseSpec } from './descriptor.js';
 
 /** Mirrors `db/provision/naming.py`'s `TENANT_DB_PREFIX`. Kept identical so a
@@ -48,17 +48,29 @@ export const RESERVED_STACK_NAMES: readonly string[] = TENANT_NAME_REGISTER.filt
   (entry) => entry.kind === 'infrastructure'
 ).map((entry) => entry.name);
 
-/** Who is asking for a slug: the broker for a demo, or a tenant's own repository. */
+/**
+ * A tenant as the portal database holds it: the platform's tenant id and the
+ * slug it runs under. This is the only identity a render is given. Whatever
+ * reads it from the database is the caller's (a port); this package has no
+ * identity of its own and does no I/O. See naming.md#the-tenant-record.
+ */
+export interface TenantRecord {
+  readonly tenantId: string;
+  readonly slug: Slug;
+}
+
+/** Who is asking for a slug: the broker for a demo, or a tenant by its database record. */
 export type SlugClaimant =
-  { readonly kind: 'demo' } | { readonly kind: 'tenant'; readonly repo: string | undefined };
+  | { readonly kind: 'demo' }
+  | { readonly kind: 'tenant'; readonly record: TenantRecord | undefined };
 
 /**
  * The availability half of slug validation: whether the slug names something
  * already on the host, or is too long for the MySQL account it becomes.
  * With a `claimant`, a registered tenant name is also refused to a demo, and
- * to a tenant unless `claimant.repo` is that name's own repository (undefined
- * refuses). With none, only infrastructure names and length are checked:
- * `render()` has no caller identity. See naming.md.
+ * to a tenant unless `claimant.record` is that name's own record (its slug is
+ * the name; undefined refuses). With none, only infrastructure names and
+ * length are checked: `render()` has no caller identity. See naming.md.
  */
 export function validateSlugAvailability(slug: Slug, claimant?: SlugClaimant): void {
   if (slug.length > MAX_TENANT_SLUG_LENGTH) {
@@ -84,16 +96,34 @@ export function validateSlugAvailability(slug: Slug, claimant?: SlugClaimant): v
     return;
   }
   const owns =
-    claimant.kind === 'tenant' &&
-    claimant.repo !== undefined &&
-    claimant.repo.toLowerCase() === entry.repo.toLowerCase();
+    claimant.kind === 'tenant' && claimant.record !== undefined && claimant.record.slug === slug;
   if (!owns) {
     throw new FieldValidationError(
       'slug',
-      `slug "${slug}" is registered to ${entry.repo} and cannot be taken by ` +
-        `${claimant.kind === 'demo' ? 'a demo' : 'any other repository'}.`
+      `slug "${slug}" is a registered tenant name and cannot be taken by ` +
+        `${claimant.kind === 'demo' ? 'a demo' : "a render without that tenant's own record"}.`
     );
   }
+}
+
+const TENANT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Refuses a tenant record whose id is not a lower-case UUID or whose slug is
+ * not a valid slug. Never echoes the id.
+ */
+export function validateTenantRecord(record: TenantRecord): TenantRecord {
+  if (typeof record !== 'object' || record === null) {
+    throw new FieldValidationError('tenantRecord', 'tenantRecord must be an object.');
+  }
+  if (typeof record.tenantId !== 'string' || !TENANT_ID_PATTERN.test(record.tenantId)) {
+    throw new FieldValidationError(
+      'tenantRecord.tenantId',
+      'tenantRecord.tenantId must be a lower-case UUID.'
+    );
+  }
+  validateSlug(record.slug);
+  return record;
 }
 
 /** MySQL identifiers cannot carry the hyphens a slug may. */

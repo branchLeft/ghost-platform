@@ -21,13 +21,12 @@ import { FieldValidationError } from '../src/brand.js';
 import type { TenantStackDescriptor } from '../src/descriptor.js';
 import { render, type Artefact } from '../src/render.js';
 import { validateTenantStack, type ZoneConfig } from '../src/validate.js';
-import { TEST_ZONES } from './fixtures.js';
+import { TEST_ZONES, TENANT_ZERO_RECORD } from './fixtures.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (...parts: string[]): string => readFileSync(join(here, ...parts), 'utf-8');
 const readJson = <T>(...parts: string[]): T => JSON.parse(read(...parts)) as T;
 
-const REPO = 'branchLeft/ghost-tenant-blog';
 const ZONES: ZoneConfig = TEST_ZONES;
 const APP_T1 = '10.20.1.201';
 const DB_T1 = '10.20.1.200';
@@ -116,7 +115,7 @@ const loadDemo = (): TenantStackDescriptor =>
   readJson<TenantStackDescriptor>('demo-tenant', 'demo-tenant.descriptor.json');
 
 function accepted(descriptor: TenantStackDescriptor): TenantStackDescriptor {
-  return validateTenantStack(descriptor, ZONES, { claimantRepo: REPO });
+  return validateTenantStack(descriptor, ZONES, { tenantRecord: TENANT_ZERO_RECORD });
 }
 
 function artefacts(descriptor: TenantStackDescriptor = loadBlog()): readonly Artefact[] {
@@ -200,7 +199,7 @@ describe("blog on the tenant ring: the image is the blog's attested digest", () 
 });
 
 describe('blog on the tenant ring: the descriptor renders', () => {
-  it('validates for its own repository with no secret and no owner address', () => {
+  it('validates for its own tenant record with no secret and no owner address', () => {
     const d = loadBlog();
     expect(() => accepted(d)).not.toThrow();
     expect(Object.keys(d)).not.toContain('ownerEmail');

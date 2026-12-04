@@ -7,13 +7,14 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Slug } from '../src/brand.js';
 import { validateSlugAvailability } from '../src/naming.js';
+import { OTHER_TENANT_RECORD } from './fixtures.js';
 import { cleanupSabotageTmp, importSabotaged } from './helpers/sourceSabotage.js';
 
 afterAll(() => {
   cleanupSabotageTmp();
 });
 
-const DUPLICATE_REPO = 'branchLeft/ghost-tenant-someone-else';
+const OTHER = { kind: 'tenant', record: OTHER_TENANT_RECORD } as const;
 const blog = 'blog' as Slug;
 
 type Naming = { validateSlugAvailability: typeof validateSlugAvailability };
@@ -31,29 +32,27 @@ describe('registered-name claim — source-mutation sabotage', () => {
   it('without the ownership test a duplicate of tenant zero and a demo are accepted; the real module refuses both', async () => {
     const naming = await sabotage('if (!owns) {', 'if (false) {');
     // RED
-    expect(() =>
-      naming.validateSlugAvailability(blog, { kind: 'tenant', repo: DUPLICATE_REPO })
-    ).not.toThrow();
+    expect(() => naming.validateSlugAvailability(blog, OTHER)).not.toThrow();
     expect(() => naming.validateSlugAvailability(blog, { kind: 'demo' })).not.toThrow();
     // GREEN
-    expect(() => validateSlugAvailability(blog, { kind: 'tenant', repo: DUPLICATE_REPO })).toThrow(
-      /registered to/
+    expect(() => validateSlugAvailability(blog, OTHER)).toThrow(/registered tenant name/);
+    expect(() => validateSlugAvailability(blog, { kind: 'demo' })).toThrow(
+      /registered tenant name/
     );
-    expect(() => validateSlugAvailability(blog, { kind: 'demo' })).toThrow(/registered to/);
   });
 
-  it('if an undefined repository counted as a match, a run with no repository is accepted; the real module refuses it', async () => {
+  it('if an absent record counted as a match, a run with no record is accepted; the real module refuses it', async () => {
     const naming = await sabotage(
-      'claimant.repo !== undefined &&\n    claimant.repo.toLowerCase() === entry.repo.toLowerCase();',
-      '(claimant.repo ?? entry.repo).toLowerCase() === entry.repo.toLowerCase();'
+      'claimant.record !== undefined && claimant.record.slug === slug;',
+      '(claimant.record?.slug ?? slug) === slug;'
     );
     // RED
     expect(() =>
-      naming.validateSlugAvailability(blog, { kind: 'tenant', repo: undefined })
+      naming.validateSlugAvailability(blog, { kind: 'tenant', record: undefined })
     ).not.toThrow();
     // GREEN
-    expect(() => validateSlugAvailability(blog, { kind: 'tenant', repo: undefined })).toThrow(
-      /registered to/
+    expect(() => validateSlugAvailability(blog, { kind: 'tenant', record: undefined })).toThrow(
+      /registered tenant name/
     );
   });
 });

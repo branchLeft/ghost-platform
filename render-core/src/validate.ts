@@ -25,8 +25,9 @@ import {
   TENANT_NAME_REGISTER,
   validateDatabaseIdentity,
   validateSlugAvailability,
+  validateTenantRecord,
 } from './naming.js';
-import type { SlugClaimant } from './naming.js';
+import type { SlugClaimant, TenantRecord } from './naming.js';
 import {
   bareHttpsOrigin,
   mediaPublicBaseUrl,
@@ -847,21 +848,21 @@ const NAMED_SENDING_DOMAIN_EXCEPTION = {
  * tenant-zero name and the caller must be that entry's repository. Another
  * tenant on an owned domain fails here whatever domain it names.
  */
-function isTenantZeroIdentity(slug: string, claimantRepo: string | undefined): boolean {
+function isTenantZeroIdentity(slug: string, record: TenantRecord | undefined): boolean {
   if (slug !== NAMED_SENDING_DOMAIN_EXCEPTION.slug) return false;
   const entry = TENANT_NAME_REGISTER.find((candidate) => candidate.name === slug);
-  return entry !== undefined && entry.kind === 'tenant' && claimantRepo === entry.repo;
+  return entry !== undefined && entry.kind === 'tenant' && record?.slug === entry.name;
 }
 
 /** The exception applies to tenant zero's identity and its one named domain. */
 function isNamedTenantZeroName(
   name: string,
   slug: string,
-  claimantRepo: string | undefined
+  record: TenantRecord | undefined
 ): boolean {
   return (
     normalizeDomain(name) === NAMED_SENDING_DOMAIN_EXCEPTION.domain &&
-    isTenantZeroIdentity(slug, claimantRepo)
+    isTenantZeroIdentity(slug, record)
   );
 }
 
@@ -869,7 +870,7 @@ function validateMailIdentity(
   mail: TenantDescriptor['mail'],
   zones: ZoneConfig,
   slug: string,
-  claimantRepo: string | undefined
+  record: TenantRecord | undefined
 ): void {
   if (mail.ceiling > mail.estateCeiling) {
     throw new FieldValidationError(
@@ -901,7 +902,7 @@ function validateMailIdentity(
   }
   if (
     !isOutsideOwnedDomains(mail.identity.domain, zones.ownedDomains) &&
-    !isNamedTenantZeroName(mail.identity.domain, slug, claimantRepo)
+    !isNamedTenantZeroName(mail.identity.domain, slug, record)
   ) {
     throw new FieldValidationError(
       'mail.identity.domain',
@@ -1200,7 +1201,7 @@ function validateHostname(
   hostname: TenantDescriptor['hostname'],
   zones: ZoneConfig,
   slug: string,
-  claimantRepo: string | undefined
+  record: TenantRecord | undefined
 ): void {
   if (hostname.kind === 'ours') {
     if (!HOSTNAME_LABEL_PATTERN.test(hostname.sub)) {
@@ -1222,7 +1223,7 @@ function validateHostname(
   }
   if (
     !isOutsideOwnedDomains(hostname.fqdn, zones.ownedDomains) &&
-    !isNamedTenantZeroName(hostname.fqdn, slug, claimantRepo)
+    !isNamedTenantZeroName(hostname.fqdn, slug, record)
   ) {
     throw new FieldValidationError(
       'hostname.fqdn',
@@ -1602,11 +1603,13 @@ export function validate(
 
 /**
  * Who is validating, for the registered-name claim in `validateSlugAvailability`.
- * `claimantRepo` is the repository the caller runs in; only a tenant-kind
- * descriptor uses it, and absent means a registered tenant name is refused.
+ * `tenantRecord` is the tenant's record in the portal database; a tenant-kind
+ * descriptor uses it for the claim, and absent means a registered tenant name
+ * is refused. When present, the descriptor's slug must be the record's.
+ * A repository name is not an identity here: see naming.md#the-tenant-record.
  */
 export interface ValidateOptions {
-  readonly claimantRepo?: string;
+  readonly tenantRecord?: TenantRecord;
 }
 
 /**
@@ -1733,8 +1736,22 @@ function validateFields(
   checkVersion(descriptor);
 
   validateSlug(descriptor.slug);
+  if (Object.hasOwn(options, 'claimantRepo')) {
+    throw new FieldValidationError(
+      'options.claimantRepo',
+      'a tenant is named by its portal database record (options.tenantRecord), never by a repository.'
+    );
+  }
+  const record =
+    options.tenantRecord === undefined ? undefined : validateTenantRecord(options.tenantRecord);
+  if (record !== undefined && record.slug !== descriptor.slug) {
+    throw new FieldValidationError(
+      'slug',
+      `slug "${descriptor.slug}" is not the slug of the tenant record it is rendered for.`
+    );
+  }
   const claimant: SlugClaimant =
-    descriptor.kind === 'demo' ? { kind: 'demo' } : { kind: 'tenant', repo: options.claimantRepo };
+    descriptor.kind === 'demo' ? { kind: 'demo' } : { kind: 'tenant', record };
   validateSlugAvailability(descriptor.slug, claimant);
   validateAbsoluteUrl(descriptor.siteUrl);
   validateDigestPinnedRef(descriptor.image);
@@ -1748,9 +1765,9 @@ function validateFields(
   validateMedia(descriptor.slug, descriptor.media, zones);
   validateBackup(descriptor.backup);
   validateTransport(descriptor.transport);
-  validateMailIdentity(descriptor.mail, zones, descriptor.slug, options.claimantRepo);
+  validateMailIdentity(descriptor.mail, zones, descriptor.slug, record);
   validateBulkMail(descriptor);
-  validateHostname(descriptor.hostname, zones, descriptor.slug, options.claimantRepo);
+  validateHostname(descriptor.hostname, zones, descriptor.slug, record);
   validateGate(descriptor.gate);
   validateAnalytics(descriptor);
   validateActivityPub(descriptor);
