@@ -4,7 +4,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createServer as createContractListener } from '../../src/generated/server.js';
 import { serviceCredentials } from '../../mock/auth.js';
 import { MockStore } from '../../mock/store.js';
-import type { DocumentsGate } from '../../src/service/documentsGate.js';
+import { UNCONFIGURED_GATE, type DocumentsGate } from '../../src/service/documentsGate.js';
+import { loadDocumentsGate } from '../../src/service/documentsGateLoader.js';
 import { createHandlers } from '../../src/service/handlers.js';
 import { OWNER_CREDENTIAL, TENANT_A, raw } from '../support/mockHarness.js';
 import { clearMutants, importSabotaged } from '../support/sabotage.js';
@@ -29,7 +30,10 @@ afterEach(() => {
 });
 
 /** A tenant that has accepted nothing asks for Essentials, and the owner approves. */
-async function approveUnaccepted(make: typeof createHandlers): Promise<{
+async function approveUnaccepted(
+  make: typeof createHandlers,
+  gate: DocumentsGate = NOT_ACCEPTED
+): Promise<{
   readonly status: number;
   readonly body: unknown;
   readonly tier: string | undefined;
@@ -41,7 +45,7 @@ async function approveUnaccepted(make: typeof createHandlers): Promise<{
   const handlers = make(
     store,
     serviceCredentials({ owner: OWNER_CREDENTIAL, tenants: new Map() }),
-    NOT_ACCEPTED
+    gate
   );
   server = createServer(createContractListener(handlers));
   await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', resolve));
@@ -69,8 +73,8 @@ describe('sabotage: an approval waits on the documents gate', () => {
     const broken = await importSabotaged<HandlersModule>(
       'handlers-no-documents-gate',
       'handlers.ts',
-      'const pending = await documents.pending(waiting.tenant_id);',
-      'const pending: readonly never[] = [];'
+      'pending = await documents.pending(waiting.tenant_id);',
+      'pending = [];'
     );
     const red = await approveUnaccepted(broken.createHandlers);
     expect(red).toMatchObject({ status: 200, tier: 'essentials' });
@@ -83,5 +87,37 @@ describe('sabotage: an approval waits on the documents gate', () => {
       body: { code: 'documents-not-accepted', pending_documents: ['terms', 'usage'] },
       tier: 'demo',
     });
+  });
+
+  it('RED: handlers that do not name an unconfigured gate answer a bare failure, GREEN: the real ones refuse by name', async () => {
+    const broken = await importSabotaged<HandlersModule>(
+      'handlers-unnamed-unconfigured',
+      'handlers.ts',
+      'if (isGateNotConfigured(error)) {',
+      'if (Boolean(0)) {'
+    );
+    const red = await approveUnaccepted(broken.createHandlers, UNCONFIGURED_GATE);
+    expect(red).toMatchObject({ status: 500, tier: 'demo' });
+    expect(JSON.stringify(red.body)).not.toContain('documents-gate-not-configured');
+    await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
+    server = undefined;
+
+    const green = await approveUnaccepted(createHandlers, UNCONFIGURED_GATE);
+    expect(green).toEqual({
+      status: 409,
+      body: { code: 'documents-gate-not-configured' },
+      tier: 'demo',
+    });
+  });
+
+  it('RED: a loader that refuses to start without the module stops the service, GREEN: the real one starts it', async () => {
+    const broken = await importSabotaged<{ readonly loadDocumentsGate: typeof loadDocumentsGate }>(
+      'loader-refuses-start',
+      'documentsGateLoader.ts',
+      'return UNCONFIGURED_GATE;',
+      "throw new ServiceConfigError('unset');"
+    );
+    await expect(broken.loadDocumentsGate({})).rejects.toThrow('unset');
+    await expect(loadDocumentsGate({})).resolves.toBe(UNCONFIGURED_GATE);
   });
 });

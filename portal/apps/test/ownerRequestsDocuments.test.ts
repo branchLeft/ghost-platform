@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ACCEPTABLE_KINDS } from 'ghost-platform-portal-data/owner';
 import type { AcceptableDocument } from 'ghost-platform-provisioning-controller/provisioning-api';
 import { documentsRefusalPath } from '../src/console/requestsScreen.js';
+import { createDocumentsGate } from '../src/provisioning/documentsGate.js';
 import { requestId, startRig, TENANT_TWO, type Rig } from './ownerRequestsRig.js';
 
 // The owner presses Approve for a tenant that has not accepted the current
@@ -46,6 +47,24 @@ describe('the console shows an approval refused for documents not accepted', () 
     expect(queue.body).toContain(requestId(1));
     expect(queue.body).toContain('<button type="submit">APPROVE</button>');
     expect(queue.body).not.toContain('REQUESTS_APPROVED_HEADING');
+  });
+
+  it('names a deployment that has no documents gate configured, and the request still waits', async () => {
+    rig = await startRig({ documents: createDocumentsGate({}) });
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    const browser = await rig.ownerBrowser();
+    const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
+    expect(reply.status).toBe(303);
+    expect(reply.location).toBe('/requests/documents-gate-not-configured');
+    const page = await browser.request(reply.location ?? '');
+    expect(page.status).toBe(200);
+    expect(page.body).toContain('DOCUMENTS_GATE_NOT_CONFIGURED');
+    expect(page.body).not.toContain('REQUEST_NOT_APPROVABLE');
+    expect(page.body).toContain('BACK_TO_REQUESTS');
+    expect(rig.approveCalls).toEqual([]);
+    expect(rig.mock.store.getTenant(TENANT_TWO)?.tier).toBe('demo');
+    const queue = await browser.request('/requests');
+    expect(queue.body).toContain(requestId(1));
   });
 
   it('names only the document still pending', async () => {

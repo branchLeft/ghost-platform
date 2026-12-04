@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AcceptableDocument } from '../../src/generated/index.js';
-import type { DocumentsGate } from '../../src/service/documentsGate.js';
+import { UNCONFIGURED_GATE, type DocumentsGate } from '../../src/service/documentsGate.js';
 import { OWNER_CREDENTIAL, TENANT_A, TENANT_B, raw, startMock } from '../support/mockHarness.js';
 import type { RunningMock } from '../support/mockHarness.js';
 import * as real from '../support/serviceHarness.js';
@@ -145,6 +145,52 @@ describe('the documents gate on the approval', () => {
     expect(JSON.stringify(answer.json)).not.toContain('SECRET_MARKER');
     expect((await waiting(baseUrl)).json).toMatchObject({ items: [{ request_id: id }] });
     expect(store.getTenant(TENANT_A)?.tier).toBe('demo');
+  });
+});
+
+describe('a deployment with no documents gate configured', () => {
+  it('refuses an approval by name, and records nothing', async () => {
+    const { baseUrl, id, store } = await started(UNCONFIGURED_GATE);
+    const answer = await approve(baseUrl, id);
+    expect([answer.status, answer.json]).toEqual([409, { code: 'documents-gate-not-configured' }]);
+    expect((await waiting(baseUrl)).json).toMatchObject({ items: [{ request_id: id }] });
+    expect(store.getTenant(TENANT_A)?.tier).toBe('demo');
+    expect(store.getDemo(TENANT_A)?.state).toBe('LIVE');
+    expect(store.ownerEntries()).toEqual([]);
+  });
+
+  it('refuses by name in the real service too, which still serves everything else', async () => {
+    const rig = real.makeRig();
+    try {
+      const service = await rig.start({ documents: UNCONFIGURED_GATE });
+      const created = service.service.store.createRequest(real.TENANT_A, 'essentials');
+      if (created.kind !== 'recorded') throw new Error('no request');
+      const refused = await approve(
+        service.baseUrl,
+        created.request.request_id,
+        real.OWNER_CREDENTIAL
+      );
+      expect([refused.status, refused.json]).toEqual([
+        409,
+        { code: 'documents-gate-not-configured' },
+      ]);
+      const queue = await raw(service.baseUrl, 'GET', '/promotion-requests?state=pending', {
+        headers: { ...HEADERS, 'x-owner-credential': real.OWNER_CREDENTIAL },
+      });
+      expect(queue.status).toBe(200);
+      await service.close();
+    } finally {
+      await rig.cleanup();
+    }
+  });
+
+  it('does not let a failure that is not about configuration say so', async () => {
+    const steer = steerable();
+    steer.breakReading();
+    const { baseUrl, id } = await started(steer.gate);
+    const answer = await approve(baseUrl, id);
+    expect(answer.status).toBe(500);
+    expect(JSON.stringify(answer.json)).not.toContain('documents-gate-not-configured');
   });
 });
 

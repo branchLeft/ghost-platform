@@ -1,4 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { DocumentsGate } from 'ghost-platform-provisioning-controller/documents-gate';
+import { createDocumentsGate } from '../src/provisioning/documentsGate.js';
 import { createRequestsScreen } from '../src/console/requestsScreen.js';
 import { OWNER_CREDENTIAL, requestId, startRig, TENANT_TWO, type Rig } from './ownerRequestsRig.js';
 import { clearMutants, importSabotaged, REQUESTS } from './sourceSabotage.js';
@@ -20,11 +22,15 @@ afterEach(async () => {
 });
 
 /** What the owner is shown after pressing Approve for a tenant with two documents pending. */
-async function refusalShown(make: typeof createRequestsScreen): Promise<{
+async function refusalShown(
+  make: typeof createRequestsScreen,
+  documents: DocumentsGate = { pending: () => Promise.resolve(['terms', 'usage']) }
+): Promise<{
   readonly location: string | undefined;
   readonly names: boolean;
+  readonly page: string;
 }> {
-  rig = await startRig({ documents: { pending: () => Promise.resolve(['terms', 'usage']) } });
+  rig = await startRig({ documents });
   rig.mock.store.createRequest(TENANT_TWO, 'essentials');
   const screen = make(
     { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
@@ -38,6 +44,7 @@ async function refusalShown(make: typeof createRequestsScreen): Promise<{
   return {
     location,
     names: (page ?? '').includes('KIND_TERMS') && (page ?? '').includes('KIND_USAGE'),
+    page: page ?? '',
   };
 }
 
@@ -50,14 +57,32 @@ describe('sabotage: the console names the documents an approval was refused for'
       REQUESTS
     );
     const red = await refusalShown(broken.createRequestsScreen);
-    expect(red).toEqual({ location: '/requests/not-approvable', names: false });
+    expect(red).toMatchObject({ location: '/requests/not-approvable', names: false });
     await rig?.close();
     rig = undefined;
 
     const green = await refusalShown(createRequestsScreen);
-    expect(green).toEqual({
+    expect(green).toMatchObject({
       location: '/requests/documents-not-accepted/terms-usage',
       names: true,
     });
+  });
+
+  it('RED: a console that answers an unconfigured gate as not approvable says the wrong thing, GREEN: the real one names it', async () => {
+    const broken = await importSabotaged<RequestsModule>(
+      'requests-unconfigured-is-not-approvable',
+      'return DOCUMENTS_GATE_NOT_CONFIGURED_PATH;',
+      'return NOT_APPROVABLE_PATH;',
+      REQUESTS
+    );
+    const red = await refusalShown(broken.createRequestsScreen, createDocumentsGate({}));
+    expect(red.location).toBe('/requests/not-approvable');
+    expect(red.page).not.toContain('DOCUMENTS_GATE_NOT_CONFIGURED');
+    await rig?.close();
+    rig = undefined;
+
+    const green = await refusalShown(createRequestsScreen, createDocumentsGate({}));
+    expect(green.location).toBe('/requests/documents-gate-not-configured');
+    expect(green.page).toContain('DOCUMENTS_GATE_NOT_CONFIGURED');
   });
 });

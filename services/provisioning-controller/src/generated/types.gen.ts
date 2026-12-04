@@ -124,7 +124,7 @@ export type ErrorBody = {
 /**
  * A machine-readable reason. A caller branches on this and never on wording; the service sends no prose.
  */
-export type ErrorCode = 'unauthenticated' | 'forbidden' | 'tenant-not-found' | 'demo-not-found' | 'request-not-found' | 'demo-not-promotable' | 'request-already-open' | 'not-approvable' | 'ticket-not-found' | 'illegal-transition' | 'ticket-limit' | 'documents-not-accepted';
+export type ErrorCode = 'unauthenticated' | 'forbidden' | 'tenant-not-found' | 'demo-not-found' | 'request-not-found' | 'demo-not-promotable' | 'request-already-open' | 'not-approvable' | 'ticket-not-found' | 'illegal-transition' | 'ticket-limit' | 'documents-not-accepted' | 'documents-gate-not-configured';
 
 export type MoveTicket = {
     state: TicketState;
@@ -331,7 +331,7 @@ export type ApprovePromotionRequestErrors = {
      */
     404: ErrorBody;
     /**
-     * `not-approvable`: the request is a `professional-enquiry`. Or `documents-not-accepted`: the tenant has not accepted the current version of every document, and `pending_documents` names each one (nothing is recorded).
+     * `not-approvable`: the request is a `professional-enquiry`. Or `documents-not-accepted`: the tenant has not accepted the current version of every document, and `pending_documents` names each one (nothing is recorded). Or `documents-gate-not-configured`: this deployment has no way to read acceptance yet, so no promotion goes ahead (nothing is recorded).
      */
     409: ErrorBody;
 };

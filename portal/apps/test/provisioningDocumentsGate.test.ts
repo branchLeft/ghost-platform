@@ -5,6 +5,7 @@ import { createFixture, TENANT_A, TENANT_B, type Fixture } from '../../data/test
 import { ConfigError } from '../src/shell/config.js';
 import {
   createDocumentsGate,
+  GateNotConfiguredError,
   documentsGateOver,
   UnnamedDocumentError,
 } from '../src/provisioning/documentsGate.js';
@@ -84,11 +85,27 @@ describe('the documents gate over the portal database', () => {
 });
 
 describe('the gate the provisioning service loads', () => {
-  it('refuses to be made without a connection file named', () => {
-    expect(() => createDocumentsGate({})).toThrow(ConfigError);
-    expect(() => createDocumentsGate({ PROVISIONING_DATABASE_URL_FILE: '' })).toThrow(
-      'PROVISIONING_DATABASE_URL_FILE is not set'
-    );
+  it('is made without a connection file named, and refuses every promotion by name', async () => {
+    for (const env of [{}, { PROVISIONING_DATABASE_URL_FILE: '' }]) {
+      const gate = createDocumentsGate(env, () => {
+        throw new Error('no file may be read');
+      });
+      const error: unknown = await gate.pending(TENANT_A).then(
+        () => undefined,
+        (rejection: unknown) => rejection
+      );
+      expect(error).toBeInstanceOf(GateNotConfiguredError);
+      expect((error as { code: string }).code).toBe('documents-gate-not-configured');
+    }
+  });
+
+  it('refuses to be made when the connection file it names cannot be read', () => {
+    const unreadable = (): string => {
+      throw new ConfigError('cannot read');
+    };
+    expect(() =>
+      createDocumentsGate({ PROVISIONING_DATABASE_URL_FILE: '/run/none' }, unreadable)
+    ).toThrow(ConfigError);
   });
 
   it('reads the connection from the file and never from the environment, and rejects when it cannot connect', async () => {

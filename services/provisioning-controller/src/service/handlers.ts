@@ -1,6 +1,7 @@
+import type { AcceptableDocument } from '../generated/index.js';
 import type { Handlers } from '../generated/server.js';
 import { authorizeOwner, authorizeTenant, type Credentials, type Refusal } from './auth.js';
-import type { DocumentsGate } from './documentsGate.js';
+import { isGateNotConfigured, type DocumentsGate } from './documentsGate.js';
 import type { ProvisioningStore } from './store.js';
 
 /**
@@ -131,7 +132,17 @@ export function createHandlers(
       // current documents; a read that fails rejects here and records nothing.
       const waiting = store.getRequest(request.path.id);
       if (waiting?.tier === 'essentials' && waiting.state === 'pending') {
-        const pending = await documents.pending(waiting.tenant_id);
+        let pending: readonly AcceptableDocument[];
+        try {
+          pending = await documents.pending(waiting.tenant_id);
+        } catch (error) {
+          // A deployment with no gate configured refuses by name; any other
+          // failure to read rejects, and the generated server answers 500.
+          if (isGateNotConfigured(error)) {
+            return { status: 409, body: { code: 'documents-gate-not-configured' } };
+          }
+          throw error;
+        }
         if (pending.length > 0) {
           return {
             status: 409,

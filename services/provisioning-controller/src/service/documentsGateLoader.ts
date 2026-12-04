@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ServiceConfigError } from './config.js';
-import type { DocumentsGate } from './documentsGate.js';
+import { UNCONFIGURED_GATE, type DocumentsGate } from './documentsGate.js';
 
 const VARIABLE = 'PROVISIONING_DOCUMENTS_GATE_MODULE';
 
@@ -19,15 +19,19 @@ function isGate(value: unknown): value is DocumentsGate {
  * The documents gate of a deployment, from the module `PROVISIONING_DOCUMENTS_GATE_MODULE`
  * names by absolute path. The module exports `createDocumentsGate(env)`, which
  * returns the gate (or a promise of it) and reads its own variables from `env`.
- * The service refuses to start without one: a service that cannot read
- * acceptance must not approve a promotion. Nothing the module says is put in
- * an error, so a path or a connection string cannot reach a log.
+ * With the variable unset the service still starts, with a gate that refuses
+ * every promotion by name (`documents-gate-not-configured`): a service that
+ * cannot read acceptance must not approve a promotion, but it must not stop
+ * serving everything else because a deployment has not set the variable yet.
+ * A value that is set and wrong is a mistake, and refuses to start. Nothing
+ * the module says is put in an error, so a path or a connection string cannot
+ * reach a log.
  *
  * @throws ServiceConfigError
  */
 export async function loadDocumentsGate(env: Environment): Promise<DocumentsGate> {
   const path = env[VARIABLE];
-  if (path === undefined || path === '') throw new ServiceConfigError(`${VARIABLE} is not set`);
+  if (path === undefined || path === '') return UNCONFIGURED_GATE;
   if (!isAbsolute(path)) throw new ServiceConfigError(`${VARIABLE} must be an absolute path`);
   let loaded: unknown;
   try {

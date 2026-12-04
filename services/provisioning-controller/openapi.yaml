@@ -259,6 +259,9 @@ paths:
         nothing is recorded, the request stays `pending`, and the call can be
         made again once the tenant has accepted. An acceptance the controller
         cannot read refuses too, as a failed call (500) with nothing recorded.
+        A deployment that has not been given the means to read acceptance
+        refuses by name as well (409 `documents-gate-not-configured`), with
+        nothing recorded: the service runs, and no promotion goes ahead.
 
         The contract accepts a call with no body, but an `essentials`
         approval must carry the request's verified sign-up address as
@@ -319,7 +322,9 @@ paths:
             `not-approvable`: the request is a `professional-enquiry`. Or
             `documents-not-accepted`: the tenant has not accepted the current
             version of every document, and `pending_documents` names each one
-            (nothing is recorded).
+            (nothing is recorded). Or `documents-gate-not-configured`: this
+            deployment has no way to read acceptance yet, so no promotion goes
+            ahead (nothing is recorded).
           content:
             application/json:
               schema:
@@ -589,6 +594,7 @@ components:
         - illegal-transition
         - ticket-limit
         - documents-not-accepted
+        - documents-gate-not-configured
       description: >-
         A machine-readable reason. A caller branches on this and never on
         wording; the service sends no prose.

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ServiceConfigError } from '../../src/service/config.js';
+import { isGateNotConfigured } from '../../src/service/documentsGate.js';
 import { loadDocumentsGate } from '../../src/service/documentsGateLoader.js';
 
 const VARIABLE = 'PROVISIONING_DOCUMENTS_GATE_MODULE';
@@ -30,11 +31,15 @@ const refusal = (env: Record<string, string | undefined>): Promise<unknown> =>
   );
 
 describe('loading the documents gate a deployment names', () => {
-  it('refuses to start without a module named', async () => {
+  it('starts with no module named, with a gate that refuses every promotion by name', async () => {
     for (const env of [{}, { [VARIABLE]: '' }]) {
-      const error = await refusal(env);
-      expect(error).toBeInstanceOf(ServiceConfigError);
-      expect((error as Error).message).toBe(`${VARIABLE} is not set`);
+      const gate = await loadDocumentsGate(env);
+      const error = await gate.pending('00000000-0000-4000-8000-000000000001').then(
+        () => undefined,
+        (rejection: unknown) => rejection
+      );
+      expect(isGateNotConfigured(error)).toBe(true);
+      expect((error as Error).message).toBe('documents gate not configured');
     }
   });
 

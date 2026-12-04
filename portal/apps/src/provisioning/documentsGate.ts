@@ -1,6 +1,6 @@
 import { ACCEPTABLE_KINDS, OwnerDb } from 'ghost-platform-portal-data/owner';
 import type { DocumentsGate } from 'ghost-platform-provisioning-controller/documents-gate';
-import { requireEnv, readText, type FileReader } from '../shell/config.js';
+import { readText, type FileReader } from '../shell/config.js';
 import { createPortalPool } from '../shell/pool.js';
 
 /** The only part of the owner's data layer the gate reads. */
@@ -39,10 +39,33 @@ export function documentsGateOver(
 const DATABASE_URL_FILE = 'PROVISIONING_DATABASE_URL_FILE';
 
 /**
+ * Rejected by a gate that was not given its connection file. The controller
+ * reads `code`, not the class, because this module is loaded from this
+ * package's build and shares no code with it; the value is the controller's
+ * `documents-gate-not-configured`.
+ */
+export class GateNotConfiguredError extends Error {
+  readonly code = 'documents-gate-not-configured';
+  constructor() {
+    super('documents gate not configured');
+    this.name = 'GateNotConfiguredError';
+  }
+}
+
+/** The gate of a deployment that sets no connection file: every promotion is refused by name. */
+const UNCONFIGURED: DocumentsGate = {
+  pending: () => Promise.reject(new GateNotConfiguredError()),
+};
+
+/**
  * The entry the provisioning service loads (`PROVISIONING_DOCUMENTS_GATE_MODULE`):
  * the gate over the owner role's reading of the portal database, from the
  * connection file `PROVISIONING_DATABASE_URL_FILE` names. The connection string
  * is read from the file and never from the environment, a log or an error.
+ * With `PROVISIONING_DATABASE_URL_FILE` unset the gate is still made, and
+ * refuses every promotion by name, so a deployment that has not been given the
+ * file yet keeps its provisioning service running. A file that is named and
+ * cannot be read is a mistake, and throws.
  *
  * @throws ConfigError
  */
@@ -50,7 +73,9 @@ export function createDocumentsGate(
   env: Readonly<Record<string, string | undefined>>,
   read: FileReader = readText
 ): DocumentsGate {
-  const connectionString = read(requireEnv(env, DATABASE_URL_FILE)).trim();
+  const file = env[DATABASE_URL_FILE];
+  if (file === undefined || file === '') return UNCONFIGURED;
+  const connectionString = read(file).trim();
   const pool = createPortalPool({
     connectionString,
     onError: (line) => void process.stderr.write(`${line}\n`),

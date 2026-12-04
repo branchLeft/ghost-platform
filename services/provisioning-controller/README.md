@@ -404,11 +404,15 @@ the service is.
   pending. The controller owns the port and has no portal-data dependency: the adapter is
   `createDocumentsGate` in the portal apps package (`src/provisioning/documentsGate.ts`), loaded
   by absolute path from `PROVISIONING_DOCUMENTS_GATE_MODULE`; it reads the portal database
-  through the owner login named by `PROVISIONING_DATABASE_URL_FILE`. **The service refuses to
-  start without a gate** (a missing, relative or unloadable module is a start-up error naming
-  only the variable), and a gate that cannot read answers 500 and records nothing, so a fault
-  never lets an unaccepted promotion through. The mock's default is `NO_DOCUMENTS_PENDING`
-  (`mock/noDocumentsGate.ts`), which the smoke test loads.
+  through the owner login named by `PROVISIONING_DATABASE_URL_FILE`. **A deployment that has
+  not set either variable still starts**, and refuses every promotion by name instead: 409
+  `documents-gate-not-configured`, nothing recorded, shown on the owner console's `/requests`
+  like a missing acceptance (a pull of this image onto a host before its configuration lands
+  must not take provisioning down). A module variable that is set and wrong (relative, not
+  loadable, no `createDocumentsGate`) is a start-up error naming only the variable, and so is a
+  connection file that is named and cannot be read. A gate that cannot read answers 500 and
+  records nothing, so a fault never lets an unaccepted promotion through. The mock's default
+  is `NO_DOCUMENTS_PENDING` (`mock/noDocumentsGate.ts`), which the smoke test loads.
 - **Approve starts the move and does not finish it.** The tenant is `essentials` in state
   `provisioning` and the demo is `PROMOTING` until the executor, which is not wired to this
   service, says otherwise. `invoice_ref` stays null until something raises the invoice.

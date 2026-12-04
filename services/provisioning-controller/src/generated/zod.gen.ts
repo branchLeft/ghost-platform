@@ -110,7 +110,8 @@ export const zErrorCode = z.enum([
     'ticket-not-found',
     'illegal-transition',
     'ticket-limit',
-    'documents-not-accepted'
+    'documents-not-accepted',
+    'documents-gate-not-configured'
 ]);
 
 export const zErrorBody = z.object({

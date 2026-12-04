@@ -57,6 +57,8 @@ export const NOT_FOUND_PATH = '/requests/not-found';
 export const NOT_APPROVABLE_PATH = '/requests/not-approvable';
 /** Where an approval refused for documents the tenant has not accepted lands; the kinds are in the path. */
 export const DOCUMENTS_NOT_ACCEPTED_PATH = '/requests/documents-not-accepted';
+/** Where an approval lands when this deployment cannot yet read acceptance: refused by name, nothing changed. */
+export const DOCUMENTS_GATE_NOT_CONFIGURED_PATH = '/requests/documents-gate-not-configured';
 
 /**
  * The page for a refusal that names these documents. The path carries the
@@ -147,9 +149,15 @@ export function createRequestsScreen(
     if (status === 404) return NOT_FOUND_PATH;
     if (status === 409) {
       const refusal = result.error;
-      return refusal !== undefined && 'code' in refusal && refusal.code === 'documents-not-accepted'
-        ? documentsRefusalPath(refusal.pending_documents)
-        : NOT_APPROVABLE_PATH;
+      if (refusal !== undefined && 'code' in refusal) {
+        if (refusal.code === 'documents-not-accepted') {
+          return documentsRefusalPath(refusal.pending_documents);
+        }
+        if (refusal.code === 'documents-gate-not-configured') {
+          return DOCUMENTS_GATE_NOT_CONFIGURED_PATH;
+        }
+      }
+      return NOT_APPROVABLE_PATH;
     }
     throw new ProvisioningError('approve');
   }
@@ -198,6 +206,7 @@ export function createRequestsScreen(
       [QUEUE_PATH]: queue,
       [NOT_FOUND_PATH]: outcome('REQUEST_NOT_FOUND'),
       [NOT_APPROVABLE_PATH]: outcome('REQUEST_NOT_APPROVABLE'),
+      [DOCUMENTS_GATE_NOT_CONFIGURED_PATH]: outcome('DOCUMENTS_GATE_NOT_CONFIGURED'),
       [DOCUMENTS_NOT_ACCEPTED_PATH]: documentsRefusal([]),
       ...Object.fromEntries(
         kindCombinations().map((kinds) => [documentsRefusalPath(kinds), documentsRefusal(kinds)])
