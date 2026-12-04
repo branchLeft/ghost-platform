@@ -143,17 +143,24 @@ const RESOLVER_TOKEN: unique symbol = Symbol('resolver');
 
 /**
  * An absolute path to an allow-listed binary, resolved once by `resolveAllowedBinary`. The
- * constructor takes a token only this module holds, so no other file can make one, and a
- * `'/bin/sh' as ResolvedBinary` does not compile (the class has a `path`; a string is not
- * comparable to it). The runner takes nothing but this type.
+ * constructor takes a token only this module holds. The private `#resolved` brand makes the type
+ * nominal: an object literal with a `path` field is not a ResolvedBinary, so `const b: ResolvedBinary
+ * = { path: '/bin/sh' }` does not compile. A cast (`as ResolvedBinary`) is still possible, so the
+ * modelFree guard flags it outside this module. The runner takes nothing but this type.
  */
 export class ResolvedBinary {
+  readonly #resolved = true;
   readonly path: string;
 
   constructor(token: typeof RESOLVER_TOKEN, path: string) {
     if (token !== RESOLVER_TOKEN) throw new Error('only the resolver makes a ResolvedBinary');
     if (!isAbsolute(path)) throw new Error('a ResolvedBinary is an absolute path');
     this.path = path;
+  }
+
+  /** True only for a value the resolver made: the brand is read here, so it is not dead. */
+  static isResolved(value: unknown): value is ResolvedBinary {
+    return typeof value === 'object' && value !== null && #resolved in value;
   }
 }
 
@@ -211,6 +218,12 @@ export const runNoShellProcess = (
   options: { timeoutMs: number; env: Record<string, string> }
 ): Promise<{ exitCode: number; stdout: string }> =>
   new Promise((resolve, reject) => {
+    // The type is compile-time only: a cast, `any`, or an object built on the prototype would pass it.
+    // The brand is the runtime test, so a binary the resolver did not make is never spawned.
+    if (!ResolvedBinary.isResolved(binary)) {
+      reject(new Error('the verifier binary is not resolved'));
+      return;
+    }
     execFile(
       binary.path,
       [...args],

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { ForbiddenTransitionError, type DemoState } from '../src/demoLifecycle.js';
 import { TermsNotAcceptedError, type DocumentView } from '../src/documents.js';
@@ -10,6 +11,7 @@ import {
   type GateVerdict,
   type PromotionEffects,
   type PromotionRequest,
+  type PromotionSwap,
   type PromotionTargets,
 } from '../src/demoPromotion.js';
 
@@ -34,6 +36,8 @@ const COMPLETE_CONTENT: ContentVerification = {
 interface Fake {
   effects: PromotionEffects;
   calls: string[];
+  /** What each `commitSwap` was given. */
+  swaps: PromotionSwap[];
 }
 
 interface Behaviour {
@@ -44,10 +48,13 @@ interface Behaviour {
   content?: ContentVerification;
   failing?: string[];
   dumpReference?: string;
+  /** Folders the tenant register already holds. */
+  taken?: readonly string[];
 }
 
 function fake(behaviour: Behaviour = {}): Fake {
   const calls: string[] = [];
+  const swaps: PromotionSwap[] = [];
   const fails = (name: string): boolean => behaviour.failing?.includes(name) ?? false;
   const run = async <T>(name: string, value: T): Promise<T> => {
     calls.push(name);
@@ -72,7 +79,11 @@ function fake(behaviour: Behaviour = {}): Fake {
       }
     },
     transition: (_id, to) => run(`transition:${to}`, undefined),
-    commitSwap: () => run('commitSwap', undefined),
+    takenMediaFolders: () => run('takenMediaFolders', new Set(behaviour.taken ?? [])),
+    commitSwap: (_id, swap) => {
+      swaps.push(swap);
+      return run('commitSwap', undefined);
+    },
     rollbackSwap: () => run('rollbackSwap', undefined),
     verifyContent: () => run('verifyContent', behaviour.content ?? COMPLETE_CONTENT),
     takeFirstDump: () =>
@@ -80,7 +91,7 @@ function fake(behaviour: Behaviour = {}): Fake {
     abortPromotion: (_id, returnTo) => run(`abortPromotion:${returnTo}`, undefined),
     retireHostname: () => run('retireHostname', undefined),
   };
-  return { effects, calls };
+  return { effects, calls, swaps };
 }
 
 function request(overrides: Partial<PromotionRequest> = {}): PromotionRequest {
@@ -110,6 +121,7 @@ describe('promoteDemo, the whole path', () => {
       'assertDocumentsAccepted',
       'isDrained',
       'gateVerdict',
+      'takenMediaFolders',
       'transition:PROMOTING',
       'commitSwap',
       'verifyContent',
@@ -264,10 +276,11 @@ describe('promoteDemo, preconditions are enforced before any write', () => {
 });
 
 describe('promoteDemo, the gateway folder and the tenant-owned settings', () => {
-  it('names the gateway endpoint, the opaque folder and the media address as targets', () => {
+  it('names the gateway endpoint and the media address as targets, and not the folder', () => {
     expect(PROMOTION_TARGET_FIELDS).toEqual(
-      expect.arrayContaining(['mediaEndpoint', 'mediaFolder', 'mediaAddress'])
+      expect.arrayContaining(['mediaEndpoint', 'mediaAddress'])
     );
+    expect(PROMOTION_TARGET_FIELDS).not.toContain('mediaFolder');
     expect(PROMOTION_TARGET_FIELDS).not.toContain('mediaRegion');
   });
 
@@ -277,22 +290,18 @@ describe('promoteDemo, the gateway folder and the tenant-owned settings', () => 
     );
   });
 
-  it('refuses a folder that is the tenant slug, by name, before any write', async () => {
-    const { effects, calls } = fake();
-    const targets = { ...TARGETS, mediaFolder: SLUG };
-    const refused = promoteDemo(request({ targets }), effects);
-    await expect(refused).rejects.toBeInstanceOf(PromotionRefusedError);
-    await expect(refused).rejects.toThrow('mediaFolder');
-    await expect(refused).rejects.toMatchObject({ precondition: 'targets' });
-    expect(calls).toEqual([]);
-  });
-
-  it('accepts a folder that differs from the slug', async () => {
-    const { effects } = fake();
-    const targets = { ...TARGETS, mediaFolder: 'OPAQUE_PREFIX' };
-    const outcome = await promoteDemo(request({ targets }), effects);
-    expect(outcome.status).toBe('promoted');
-  });
+  it.each([SLUG, 'OPAQUE_PREFIX', undefined])(
+    'refuses a caller who supplies a folder (%s), before any write',
+    async (folder) => {
+      const { effects, calls } = fake();
+      const targets = { ...TARGETS, mediaFolder: folder };
+      const refused = promoteDemo(request({ targets }), effects);
+      await expect(refused).rejects.toBeInstanceOf(PromotionRefusedError);
+      await expect(refused).rejects.toThrow('mediaFolder');
+      await expect(refused).rejects.toMatchObject({ precondition: 'targets' });
+      expect(calls).toEqual([]);
+    }
+  );
 
   it('is incomplete when the content check sees a media count that does not match the list', async () => {
     const content = { ...COMPLETE_CONTENT, mediaStored: 0, mediaListed: 1 };
@@ -415,5 +424,106 @@ describe('promoteDemo, a failure after PROMOTING is incomplete, never done', () 
     effects.takeFirstDump = () => Promise.reject('SECRET_TEXT');
     const outcome = await promoteDemo(request(), effects);
     expect(outcome).toMatchObject({ status: 'incomplete', reason: 'unknown failure' });
+  });
+});
+
+// The tenant's folder is in every published media URL for good. These tests hold the promotion to
+// drawing it from a random source and from nothing of the tenant. Replacing the draw with a value
+// made from the slug (a hash, an encoding, a counter) or a constant turns them red.
+describe('promoteDemo, the media folder is minted, never derived', () => {
+  const GATEWAY_FOLDER = /^[A-Za-z0-9_-]{16,128}$/;
+  const fixedBytes = (fill: number) => (size: number) => new Uint8Array(size).fill(fill);
+  const folderOf = async (
+    behaviour: Behaviour,
+    random?: (bytes: number) => Uint8Array,
+    overrides: Partial<PromotionRequest> = {}
+  ): Promise<string> => {
+    const { effects, swaps } = fake(behaviour);
+    const outcome = await promoteDemo(request(overrides), effects, random);
+    expect(outcome.status).toBe('promoted');
+    return swaps[0]?.mediaFolder ?? '';
+  };
+
+  it('records exactly the 128 bits the random source gave, as the gateway accepts them', async () => {
+    const asked: number[] = [];
+    const source = (size: number): Uint8Array => {
+      asked.push(size);
+      return Uint8Array.from({ length: size }, (_unused, i) => i * 7 + 3);
+    };
+    const folder = await folderOf({}, source);
+    expect(asked).toEqual([16]);
+    expect(folder).toBe(Buffer.from(source(16)).toString('base64url'));
+    expect(folder).toMatch(GATEWAY_FOLDER);
+  });
+
+  it('keeps the caller targets beside the folder and passes no other tenant field into it', async () => {
+    const { effects, swaps } = fake();
+    await promoteDemo(request(), effects, fixedBytes(0));
+    expect(swaps).toEqual([{ ...TARGETS, mediaFolder: Buffer.alloc(16).toString('base64url') }]);
+  });
+
+  it('gives a different tenant the same folder only if the random source does', async () => {
+    const one = await folderOf({}, fixedBytes(1), { tenantSlug: 'tenant-one' });
+    const two = await folderOf({}, fixedBytes(1), { tenantSlug: 'tenant-two' });
+    expect(two).toBe(one);
+  });
+
+  it('does not derive the folder from the slug, however the slug is turned into text', async () => {
+    const slug = 'tenant-example';
+    const derived = [
+      createHash('sha256').update(slug).digest('base64url').slice(0, 22),
+      createHash('sha256').update(slug).digest('hex').slice(0, 32),
+      createHash('md5').update(slug).digest('base64url'),
+      Buffer.from(slug).toString('base64url').padEnd(16, '0'),
+      slug.padEnd(16, '0'),
+      'tenant00000000001',
+      'a'.repeat(16),
+    ];
+    const first = await folderOf({}, undefined, { tenantSlug: slug });
+    const again = await folderOf({}, undefined, { tenantSlug: slug });
+    expect(derived).not.toContain(first);
+    expect(first).not.toBe(again);
+    expect(first.toLowerCase()).not.toContain(slug);
+  });
+
+  it('draws a fresh folder every time, from the default (operating system) source', async () => {
+    const folders = new Set<string>();
+    for (let i = 0; i < 200; i += 1) folders.add(await folderOf({}));
+    expect(folders.size).toBe(200);
+    for (const folder of folders) expect(folder).toMatch(GATEWAY_FOLDER);
+  });
+
+  it('draws again when the register already holds the folder, and records the new one', async () => {
+    const taken = Buffer.alloc(16, 1).toString('base64url');
+    const draws = [fixedBytes(1), fixedBytes(2)];
+    const folder = await folderOf({ taken: [taken] }, (size) =>
+      (draws.shift() ?? fixedBytes(9))(size)
+    );
+    expect(folder).toBe(Buffer.alloc(16, 2).toString('base64url'));
+    expect(draws).toEqual([]);
+  });
+
+  it('draws again when a draw spells the slug in any letter case', async () => {
+    const spelled = Buffer.alloc(16, 1).toString('base64url');
+    const slug = spelled.slice(3, 9).toUpperCase();
+    const draws = [fixedBytes(1), fixedBytes(2)];
+    const folder = await folderOf({}, (size) => (draws.shift() ?? fixedBytes(9))(size), {
+      tenantSlug: slug,
+    });
+    expect(folder).toBe(Buffer.alloc(16, 2).toString('base64url'));
+  });
+
+  it('refuses before any write when no draw is accepted', async () => {
+    const { effects, calls } = fake({ taken: [Buffer.alloc(16, 1).toString('base64url')] });
+    const refused = promoteDemo(request(), effects, fixedBytes(1));
+    await expect(refused).rejects.toBeInstanceOf(PromotionRefusedError);
+    await expect(refused).rejects.toMatchObject({ precondition: 'targets' });
+    expect(mutations(calls)).toEqual([]);
+  });
+
+  it('refuses before any write when the register cannot be read', async () => {
+    const { effects, calls } = fake({ failing: ['takenMediaFolders'] });
+    await expect(promoteDemo(request(), effects)).rejects.toThrow('INJECTED_FAILURE');
+    expect(mutations(calls)).toEqual([]);
   });
 });

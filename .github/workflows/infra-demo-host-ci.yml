@@ -106,6 +106,12 @@ jobs:
     timeout-minutes: 30
     needs: [typecheck]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # The plan's own environment (branch policy `main`, no reviewer: a plan
+    # runs unattended after every merge). It holds this stack's plan
+    # credentials, so they need not live at the repository level. Until the
+    # environment holds a name, the job still reads the repository-level
+    # secret of that name.
+    environment: demo-host-plan
     outputs:
       has_changes: ${{ steps.noop.outputs.has_changes }}
       # Which environment the paired apply runs in. Unset or anything but
@@ -282,8 +288,10 @@ jobs:
     # Its own environment, not `production`: the hosts stack's apply job
     # (infra-hosts-ci.yml) is held by `production`, and a deployment protection
     # rule is per environment, so sharing one would put the hosts stack behind
-    # whatever gates this stack. The secrets above are repository-level, so
-    # none moves with the name. A job naming an environment that does not
+    # whatever gates this stack. Each environment holds its own copy of the
+    # secrets this job reads (an environment secret is not shared between
+    # environments), so a secret is set in every environment that names it.
+    # A job naming an environment that does not
     # exist makes GitHub create it with NO protection; the first step below
     # fails the job closed in that case. A plan the spend gate says is free
     # runs in `production-free` instead; only the exact string selects it.

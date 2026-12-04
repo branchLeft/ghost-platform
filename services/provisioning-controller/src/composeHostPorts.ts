@@ -5,6 +5,7 @@ import type { HostPorts } from './executePorts.js';
 import type { RunConfig } from './runConfig.js';
 import { ControllerHost } from './controllerHost.js';
 import { GeneratedTenantEntryInputs } from './generatedSecrets.js';
+import type { OwnerAddresses } from './ownerAddresses.js';
 import { SlotDeployHost } from './slotDeployHost.js';
 import type { SlotKeys } from './slotKeys.js';
 import { DB_ENTRY_VERBS, SshEntryTransport, hopConfigProblems } from './sshEntryTransport.js';
@@ -27,6 +28,8 @@ export interface HostComposition {
   readonly slotKeys?: SlotKeys;
   /** The source of generated secret values; the operating system's random source when absent. */
   readonly random?: () => string;
+  /** Where a tenant's owner address is read from when the secrets file pins none; absent, none is. */
+  readonly ownerAddresses?: OwnerAddresses;
 }
 
 /** The run must not start: the ssh entry point is configured and something about it is not usable. */
@@ -83,7 +86,8 @@ export async function composeHostPorts(
       inputs: new GeneratedTenantEntryInputs(
         composition.tenantEntryInputs,
         handOver,
-        composition.random
+        composition.random,
+        composition.ownerAddresses
       ),
       fallback: new SlotDeployHost({
         transport,

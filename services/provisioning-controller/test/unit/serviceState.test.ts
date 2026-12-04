@@ -35,6 +35,9 @@ afterEach(async () => {
 const t = (credential: string): Record<string, string> => ({ 'x-tenant-credential': credential });
 const o = (): Record<string, string> => ({ 'x-owner-credential': OWNER_CREDENTIAL });
 const JSON_HEADER = { 'content-type': 'application/json' };
+// A synthetic address: the owner console sends the verified sign-up address with an Essentials approve.
+const APPROVE_BODY = JSON.stringify({ signup_address: 'signup-address@example.test' });
+const oj = (): Record<string, string> => ({ ...o(), ...JSON_HEADER });
 const ask = (tier: string): string => JSON.stringify({ tier });
 
 describe('the real service keeps what it was told', () => {
@@ -62,7 +65,8 @@ describe('the real service keeps what it was told', () => {
       'POST',
       `/promotion-requests/${request.request_id}/approve`,
       {
-        headers: o(),
+        headers: oj(),
+        body: APPROVE_BODY,
       }
     );
     expect(approved.status).toBe(200);
@@ -74,7 +78,8 @@ describe('the real service keeps what it was told', () => {
       'POST',
       `/promotion-requests/${request.request_id}/approve`,
       {
-        headers: o(),
+        headers: oj(),
+        body: APPROVE_BODY,
       }
     );
     expect([again.status, again.json]).toEqual([200, approved.json]);
@@ -102,11 +107,13 @@ describe('the real service keeps what it was told', () => {
     });
     const id = (made.json as { request_id: string }).request_id;
     const one = await raw(running.baseUrl, 'POST', `/promotion-requests/${id}/approve`, {
-      headers: o(),
+      headers: oj(),
+      body: APPROVE_BODY,
     });
     const stateAfterOne = readFileSync(join(rig.files.state, 'state.json'), 'utf8');
     const two = await raw(running.baseUrl, 'POST', `/promotion-requests/${id}/approve`, {
-      headers: o(),
+      headers: oj(),
+      body: APPROVE_BODY,
     });
     expect([two.status, two.json]).toEqual([one.status, one.json]);
     expect(readFileSync(join(rig.files.state, 'state.json'), 'utf8')).toBe(stateAfterOne);
@@ -120,7 +127,8 @@ describe('the real service keeps what it was told', () => {
     });
     const id = (made.json as { request_id: string }).request_id;
     const approved = await raw(running.baseUrl, 'POST', `/promotion-requests/${id}/approve`, {
-      headers: o(),
+      headers: oj(),
+      body: APPROVE_BODY,
     });
     const approval = (approved.json as { approval: { approval_id: string; approved_at: string } })
       .approval;
@@ -153,7 +161,8 @@ describe('the real service keeps what it was told', () => {
     });
     const id = (made.json as { request_id: string }).request_id;
     const refused = await raw(running.baseUrl, 'POST', `/promotion-requests/${id}/approve`, {
-      headers: o(),
+      headers: oj(),
+      body: APPROVE_BODY,
     });
     expect([refused.status, refused.json]).toEqual([409, { code: 'not-approvable' }]);
   });
@@ -207,7 +216,8 @@ describe('the real service keeps what it was told', () => {
     const id = (made.json as { request_id: string }).request_id;
     mkdirSync(join(rig.files.state, `state.json.${String(process.pid)}.tmp`));
     const failed = await raw(running.baseUrl, 'POST', `/promotion-requests/${id}/approve`, {
-      headers: o(),
+      headers: oj(),
+      body: APPROVE_BODY,
     });
     expect(failed.status).toBe(500);
     const tenant = await raw(running.baseUrl, 'GET', `/tenants/${TENANT_A}`, {
@@ -229,7 +239,8 @@ describe('the real service keeps what it was told', () => {
     const id = (made.json as { request_id: string }).request_id;
     mkdirSync(join(rig.files.state, `approvals.json.${String(process.pid)}.tmp`));
     const approved = await raw(running.baseUrl, 'POST', `/promotion-requests/${id}/approve`, {
-      headers: o(),
+      headers: oj(),
+      body: APPROVE_BODY,
     });
     expect(approved.status).toBe(200);
     expect(rig.problems).toContain('approvals-ledger-not-written');
@@ -282,7 +293,10 @@ describe('the register of demos decides which tenants exist', () => {
       body: ask('essentials'),
     });
     const id = (made.json as { request_id: string }).request_id;
-    await raw(running.baseUrl, 'POST', `/promotion-requests/${id}/approve`, { headers: o() });
+    await raw(running.baseUrl, 'POST', `/promotion-requests/${id}/approve`, {
+      headers: oj(),
+      body: APPROVE_BODY,
+    });
     writeFileSync(
       rig.files.demos,
       demoRegister([{ tenantId: TENANT_A, demoId: DEMO_A, state: 'LIVE' }])

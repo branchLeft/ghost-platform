@@ -26,6 +26,15 @@ assert _spec is not None and _spec.loader is not None
 fence = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(fence)
 
+
+def _fence_main(argv):
+    # --endpoint and --region have no default: every call names both.
+    if "--endpoint" not in argv:
+        argv = ["--endpoint", "https://objectstorage.example.test", *argv]
+    if "--region" not in argv:
+        argv = ["--region", "hel1", *argv]
+    return fence.main(argv)
+
 # The apply-time guard lives with the db1 scripts and imports its siblings
 # bare, the way it runs on the host.
 _DB_PROVISION = _HERE.parents[2] / "db" / "provision"
@@ -312,7 +321,7 @@ class TestTheCommandLine(unittest.TestCase):
     def run_main(self, argv):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = fence.main(argv)
+            code = _fence_main(argv)
         return code, out.getvalue(), err.getvalue()
 
     def base(self):
@@ -460,7 +469,7 @@ class TestThePerKeyProjectFlags(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
-                code = fence.main(argv)
+                code = _fence_main(argv)
             except SystemExit as exit_:
                 code = exit_.code
         return code, out.getvalue(), err.getvalue()

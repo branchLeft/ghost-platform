@@ -6,7 +6,7 @@ import { fileCredentials, type CredentialProblem } from './credentials.js';
 import { DemoRegisterError, readDemoRegister } from './demoRegister.js';
 import { readSeed } from './seedFile.js';
 import { ProvisioningStore } from './store.js';
-import { readState, writeApprovals, writeState } from './stateFile.js';
+import { readOwners, readState, writeApprovals, writeOwners, writeState } from './stateFile.js';
 import type { ServiceConfig } from './config.js';
 
 export interface ServiceOptions {
@@ -113,7 +113,10 @@ export function createService(options: ServiceOptions): Service {
     refresh: () => {
       if (self !== undefined) refreshAll(self);
     },
-    onChange: (state) => {
+    onChange: (state, owners) => {
+      // The owners file first: it is the only file that holds an address, and a failure here
+      // refuses the change before the state says the tenant is approved.
+      writeOwners(config.stateDir, owners);
       writeState(config.stateDir, state);
       try {
         writeApprovals(config.stateDir, state);
@@ -126,6 +129,7 @@ export function createService(options: ServiceOptions): Service {
 
   const saved = readState(config.stateDir);
   if (saved !== undefined) store.restore(saved);
+  store.restoreOwners(readOwners(config.stateDir));
   refreshAll(store);
 
   const credentials = fileCredentials(

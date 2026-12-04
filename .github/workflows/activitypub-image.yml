@@ -111,7 +111,10 @@ jobs:
       - name: Add the upstream licence to each image
         run: |
           docker build --platform linux/amd64 --file services/activitypub/licence.Dockerfile --build-arg UPSTREAM_IMAGE=activitypub-upstream:ci --tag activitypub:ci services/activitypub
-          docker build --platform linux/amd64 --file services/activitypub/licence.Dockerfile --build-arg UPSTREAM_IMAGE=activitypub-migrate-upstream:ci --tag activitypub-migrate:ci services/activitypub
+          docker build --platform linux/amd64 --file services/activitypub/licence.Dockerfile --build-arg UPSTREAM_IMAGE=activitypub-migrate-upstream:ci --tag activitypub-migrate-licensed:ci services/activitypub
+          # The migrate binary is rebuilt from golang-migrate's pinned source with a
+          # current Go toolchain, replacing the published binary, on the licensed image.
+          docker build --platform linux/amd64 --file services/activitypub/migrate-tool.Dockerfile --build-arg UPSTREAM_IMAGE=activitypub-migrate-licensed:ci --tag activitypub-migrate:ci services/activitypub
 
       # What this proves: the service runs its pinned Node runtime and has the
       # built bundle; the migrate image runs its migration tool; both carry the

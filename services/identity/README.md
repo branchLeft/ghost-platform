@@ -55,6 +55,12 @@ the command line can ask for this (never the configuration file), both origins
 must be loopback `http`, and every production application keeps development
 mode off.
 
+To take the tenant list from the tenant register instead of the file, export the
+register as a JSON array of `{ "tenantName": ..., "kind": ... }` rows and pass
+`--register=<file>`; the configuration then names no tenants. Only named `REAL`
+rows become tenants (`src/register.ts`). The export is the only place customer
+names exist, so the file never goes in the repository.
+
 The credential is read from a file, never argv or the environment. Output per
 action is `created`, `unchanged` or `drift`; a second run against an unchanged
 list writes nothing. **Drift is reported, never overwritten** (exit status 1): a

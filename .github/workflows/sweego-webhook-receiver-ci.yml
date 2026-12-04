@@ -8,6 +8,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'services/sweego-webhook-receiver/**'
       - '.github/workflows/sweego-webhook-receiver-ci.yml'
   # A pull request starts this only when its diff touches something the job
@@ -15,6 +16,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - 'services/sweego-webhook-receiver/**'
       - '.github/workflows/sweego-webhook-receiver-ci.yml'
 

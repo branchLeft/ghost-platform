@@ -2,6 +2,8 @@
 // "ungated environment" check must read the environment the job is in, or the
 // check passes on one environment while another (or none) holds the job. The
 // routing is replayed by infra/scripts/test_apply_environment_routing.py.
+// Each plan job runs in its own plan environment (branch policy main, no
+// reviewer), named by a literal: the plan holds that stack's plan credentials.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -42,12 +44,12 @@ function read(file) {
   return fs.readFileSync(path.join(WORKFLOWS, file), 'utf8');
 }
 
-for (const [file, owner, label] of [
-  ['infra-demo-host-ci.yml', 'production-demo-host', 'demo-host'],
-  ['infra-hosts-ci.yml', 'production', 'hosts stack'],
+for (const [file, owner, label, planEnvironment] of [
+  ['infra-demo-host-ci.yml', 'production-demo-host', 'demo-host', 'demo-host-plan'],
+  ['infra-hosts-ci.yml', 'production', 'hosts stack', 'hosts-plan'],
 ]) {
-  test(`the ${label} apply job declares its own environment or the free one, by the exact expression`, () => {
-    assert.deepEqual(environmentsDeclared(read(file)), [routed(owner)]);
+  test(`the ${label} plan job declares its plan environment and the apply job its own or the free one, by the exact expression`, () => {
+    assert.deepEqual(environmentsDeclared(read(file)), [planEnvironment, routed(owner)]);
   });
 
   test(`the ${label} job's APPLY_ENVIRONMENT is the same expression`, () => {
