@@ -381,13 +381,15 @@ describe('the tenant moderation page, through the route', () => {
     expect(page.status).toBe(200);
     expect(page.body).not.toContain('DEMO_NO_MODERATION_SETTINGS');
     // The shell's own sign-out form sits in the header, outside <main>; the
-    // settings body carries one form, to the save route, and no link.
+    // settings body carries one form, to the save route, and one link, to the
+    // queue of held items. The floor has no link of its own.
     const main = page.body.slice(page.body.indexOf('<main>'));
     expect(main).toContain('FLOOR_HEADING');
     expect(main).toContain('SETTINGS_NOT_YET_SAVED');
     expect(main.match(/<form\b/g)).toHaveLength(1);
     expect(main).toContain('action="/moderation/save"');
-    expect(main).not.toContain('href=');
+    expect(main.match(/href=/g)).toHaveLength(1);
+    expect(main).toContain('href="/moderation/queue"');
     expect(main).not.toContain('/moderation/appeal');
     const fields = main.match(/<(input|select)\b[^>]*>/g) ?? [];
     expect(fields.length).toBeGreaterThan(0);
