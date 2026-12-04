@@ -17,9 +17,7 @@ FROM node:26.13.1-alpine@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a03404
 # zlib, libcrypto3 and libssl3 carry findings whose fixed releases are newer
 # than the base's packages, so they are upgraded explicitly. Node 26.13.0 has
 # high findings fixed in 26.13.1, which the tag bump above takes.
-# busybox, busybox-binsh and ssl_client 1.37.0-r31 carry high CVE-2026-140044,
-# fixed in 1.37.0-r32 (the image scan blocks the push on it).
-RUN apk upgrade --no-cache zlib libcrypto3 libssl3 busybox busybox-binsh ssl_client
+RUN apk upgrade --no-cache zlib libcrypto3 libssl3
 
 # Node 26 ships without corepack, so pnpm is installed at the version the
 # package.json pins.
