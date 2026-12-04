@@ -226,6 +226,49 @@ console screen, suspension and any provider integration are separate stories.
 `test/billing.test.ts` holds the tests; the manifest's grants, policy and shape
 (`provision/manifest.ts`) and the closed-world tampers pin the table.
 
+## Settings, placement and their history
+
+`portal.tenant_register` also holds, all unset (null) until the owner sets them:
+
+- **Settings:** `tier` (`ESSENTIAL` or `PROFESSIONAL`; a demo slot has none),
+  three limits (`limit_storage_mb`, `limit_monthly_mail`, `limit_memory_mb`), a
+  mail identity (`mail_domain` with its `mail_dkim_selector`, both or neither) and
+  the existing federation switch.
+- **Placement:** `ring` (the ring controller's four names, held equal by a test),
+  and a `host` with a `slot` on it (both or neither). A host and slot are held by
+  one tenant at a time, by a unique constraint.
+
+Every one of those is a CHECK on the table as well as in the parsers in
+`tenantSettings.ts`, so a statement that skips the code is refused too.
+
+**The history.** `portal.tenant_history` is append-only: one row per field
+changed, with `old_value` and `new_value` as text, `changed_at` (the database's
+clock), `changed_by` (the label the caller bound, if any) and `changed_by_login`
+(the database login, which the caller cannot choose). The rows are written by an
+`AFTER INSERT OR UPDATE` trigger on the register, in the same transaction as the
+change, so no write path can skip one: not `OwnerDb`, not the tenant's own
+federation switch, not a statement typed by hand. A statement that sets a value
+to what it was records nothing. A history write that fails fails the change.
+Existing tenants start with a row for the state they held when the table was
+added.
+
+**Who can do what.** The tenant role holds no privilege on `tenant_history` at
+all, and `UPDATE` on only the three federation columns of the register, so a
+tenant cannot change its own tier, limits, mail identity or placement. The owner
+role holds `SELECT` on the history and `UPDATE` on the settings and placement
+columns; no role may insert, update or delete a history row. Because the tenant's
+federation change must still be recorded, the trigger function runs with its
+owner's rights. It is the one such function in the database: its `search_path` is
+fixed, it names everything by schema, no role may call it, and the provisioning
+command pins its definition (M09) and refuses any other (M10).
+
+`OwnerDb` has `setTier`, `setLimits`, `setMailIdentity` and `setPlacement` (each
+takes who made the change), `settingsOf` and `historyOf(tenantId)`, the console's
+read of one tenant's history, oldest first. `test/tenantSettingsHistory.test.ts`
+holds the tests, including the sabotage that drops the trigger inside a rolled-back
+transaction and shows no history is left, and the closed-world tampers pin the
+trigger, the function and the grants.
+
 ## Versioned documents and acceptance
 
 `document_version` has no row-level policy: it holds no tenant's data, and a

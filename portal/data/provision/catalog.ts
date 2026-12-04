@@ -5,6 +5,7 @@ import {
   INIT,
   MEMBERSHIPS,
   NAMED_INDEXES,
+  NAMED_TRIGGERS,
   policiesAt,
   ROLE_ATTRIBUTES,
   ROW_SECURITY,
@@ -617,7 +618,7 @@ async function ownership(
         `${DERIVED_WITH}
          SELECT pg_get_userbyid(c.${col}) || ' owns ' || (o).type || ' ' || coalesce((o).identity, '?') AS text
            FROM m, pg_catalog.${table} c, pg_identify_object('pg_catalog.${table}'::regclass, c.oid, 0) o
-          WHERE c.${col} = ANY($6::oid[]) AND (${rule})`,
+          WHERE c.${col} = ANY($7::oid[]) AND (${rule})`,
         [...derivedParams(checkpoint), scope.mayOwnOids]
       );
       permitted.push(...allowed.map((r) => r.text));
@@ -916,7 +917,15 @@ async function functionDefinitions(
   );
   return [
     { mechanism: 'M09', actual: found.map((r) => r.text), expected },
-    { mechanism: 'M10', actual: definers.map((r) => r.text), expected: [] },
+    {
+      mechanism: 'M10',
+      actual: definers.map((r) => r.text),
+      expected: names
+        .filter(
+          (n) => FUNCTIONS[n]!.definer === true && checkpoint.applied.includes(FUNCTIONS[n]!.since)
+        )
+        .map((n) => `SECURITY DEFINER function ${n}`),
+    },
   ];
 }
 
@@ -1089,8 +1098,9 @@ const DERIVED: Record<string, string> = {
                   WHERE r.oid = ANY(m.rels))`,
   pg_proc: 'c.oid = ANY(m.funcs)',
   pg_constraint: 'c.conrelid = ANY(m.rels)',
-  pg_trigger: `c.tgisinternal AND c.tgconstraint IN
-    (SELECT oid FROM pg_constraint WHERE contype = 'f' AND conrelid = ANY(m.rels))`,
+  pg_trigger: `(c.tgisinternal AND c.tgconstraint IN
+      (SELECT oid FROM pg_constraint WHERE contype = 'f' AND conrelid = ANY(m.rels)))
+    OR (NOT c.tgisinternal AND (c.tgrelid::regclass::text || ':' || c.tgname) = ANY(m.trigs))`,
   pg_policy: "(c.polrelid::regclass::text || ':' || c.polname) = ANY(m.pols)",
   pg_attrdef: 'c.adrelid = ANY(m.rels)',
 };
@@ -1105,9 +1115,12 @@ const IDENTIFY_AS: Record<string, string> = {
 const DERIVED_WITH = `WITH m AS (SELECT ARRAY(SELECT to_regclass(r) FROM unnest($1::text[]) r)::oid[] AS rels,
                          ARRAY(SELECT to_regprocedure(f) FROM unnest($2::text[]) f)::oid[] AS funcs,
                          $3::text[] AS schemas, $4::text[] AS pols,
-                         ARRAY(SELECT to_regclass(i) FROM unnest($5::text[]) i)::oid[] AS idxs)`;
+                         ARRAY(SELECT to_regclass(i) FROM unnest($5::text[]) i)::oid[] AS idxs,
+                         $6::text[] AS trigs)`;
 
-function derivedParams(checkpoint: Checkpoint): [string[], string[], string[], string[], string[]] {
+function derivedParams(
+  checkpoint: Checkpoint
+): [string[], string[], string[], string[], string[], string[]] {
   const expected = expectedObjects(checkpoint);
   return [
     relationList(checkpoint),
@@ -1115,6 +1128,7 @@ function derivedParams(checkpoint: Checkpoint): [string[], string[], string[], s
     expected.filter((o) => o.kind === 'schema').map((o) => o.identity),
     policiesAt(checkpoint.applied).map((p) => `${p.table}:${p.name}`),
     NAMED_INDEXES.filter((i) => checkpoint.applied.includes(i.since)).map((i) => i.identity),
+    NAMED_TRIGGERS.filter((t) => checkpoint.applied.includes(t.since)).map((t) => t.identity),
   ];
 }
 
@@ -1137,7 +1151,7 @@ async function catchAll(
   checkpoint: Checkpoint,
   scope: Scope
 ): Promise<Observation> {
-  const [rels, funcs, schemas, pols, idxs] = derivedParams(checkpoint);
+  const [rels, funcs, schemas, pols, idxs, trigs] = derivedParams(checkpoint);
   const catalogs = await rows<{ relname: string; readable: boolean }>(
     client,
     `SELECT c.relname, has_table_privilege(c.oid, 'SELECT') AS readable
@@ -1163,7 +1177,7 @@ async function catchAll(
          FROM m, ${source} c,
               LATERAL pg_identify_object('pg_catalog.${IDENTIFY_AS[relname] ?? relname}'::regclass, c.oid, 0) o
         WHERE c.oid >= 16384 AND NOT (${rule})`,
-      [rels, funcs, schemas, pols, idxs]
+      [rels, funcs, schemas, pols, idxs, trigs]
     );
     unclassified.push(...found.map((r) => `unclassified ${r.text}`));
   }

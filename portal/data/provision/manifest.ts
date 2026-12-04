@@ -165,6 +165,8 @@ const PROFESSIONAL_ENQUIRY = '0017_professional_enquiry';
 const ACCOUNT = '0019_account_entity';
 const FEDERATION = '0018_federation_setting';
 const OPEN_CLAIM = '0020_demo_one_open_claim';
+const SETTINGS_MIGRATION = '0021_tenant_settings_placement_history';
+const HISTORY_TRIGGER = '0022_tenant_register_history_trigger';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -233,6 +235,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: STATUS_READ,
       grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
     },
+    // The register's history trigger runs this as its owner. Nobody may call it:
+    // PUBLIC's default EXECUTE is revoked when it is created, and no role is given it.
+    {
+      kind: 'function',
+      identity: 'portal.record_tenant_register_history()',
+      since: HISTORY_TRIGGER,
+      grants: [],
+    },
     {
       kind: 'schema',
       identity: 'portal',
@@ -268,7 +278,40 @@ export function manifest(major: number, database: string): readonly ManifestObje
             },
           ],
         },
+        // OwnerDb sets a tenant's tier, limits, mail identity and placement, and
+        // only those columns. The tenant role holds none of them, so a tenant
+        // cannot change its own tier, limits or placement.
+        {
+          since: SETTINGS_MIGRATION,
+          grants: [
+            {
+              grantee: 'ownerRole',
+              privileges: ['UPDATE'],
+              columns: [
+                'tier',
+                'limit_storage_mb',
+                'limit_monthly_mail',
+                'limit_memory_mb',
+                'mail_domain',
+                'mail_dkim_selector',
+                'ring',
+                'host',
+                'slot',
+              ],
+            },
+          ],
+        },
       ],
+    },
+    // The history of every settings and placement change. Written only by the
+    // register's trigger, which runs as the table's owner: no role holds INSERT,
+    // UPDATE or DELETE, and the tenant role holds nothing at all. OwnerDb.historyOf
+    // reads one tenant's history.
+    {
+      kind: 'table',
+      identity: 'portal.tenant_history',
+      since: SETTINGS_MIGRATION,
+      grants: [{ grantee: 'ownerRole', privileges: ['SELECT'] }],
     },
     // TenantDb reads its own account through its register row; OwnerDb
     // registerTenant inserts the account a new tenant belongs to, and
@@ -540,6 +583,7 @@ export function rowSecurityEnabled(want: RowSecurity, applied: readonly string[]
 export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.tenant_register': { enabled: true, forced: false },
   'portal.account': { enabled: true, forced: false },
+  'portal.tenant_history': { enabled: true, forced: false },
   'portal.health_reading': { enabled: true, forced: false },
   'portal.support_access_reading': { enabled: true, forced: false },
   'portal.support_access_request': { enabled: true, forced: false },
@@ -563,9 +607,11 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
 
 /**
  * The definition of each manifest function (M09): a SHA-256 of `prosrc` and
- * the attributes that decide how it runs.
+ * the attributes that decide how it runs. `definer` marks the only functions
+ * that may run with their owner's rights (M10): the history trigger, which
+ * writes a table no portal role may write. Any other such function is an extra.
  */
-export const FUNCTIONS: Record<string, { since: string; fingerprint: string }> = {
+export const FUNCTIONS: Record<string, { since: string; fingerprint: string; definer?: true }> = {
   'public.bound_tenant()': {
     since: FIRST,
     fingerprint:
@@ -577,6 +623,13 @@ export const FUNCTIONS: Record<string, { since: string; fingerprint: string }> =
     fingerprint:
       'src=9eab2b396e407b7655f4ee175b776f08baf64140c416fa6e04564a12a2ed560c lang=sql ' +
       'volatile=s secdef=false leakproof=false config=null',
+  },
+  'portal.record_tenant_register_history()': {
+    since: HISTORY_TRIGGER,
+    definer: true,
+    fingerprint:
+      'src=75bf7344a0f287df4d23fd66db54a478b107a845fdf9c412f621b0e1ae0188ca lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {
     since: STATUS_READ,
@@ -602,6 +655,17 @@ export const NAMED_INDEXES: readonly NamedIndex[] = [
   { identity: 'portal.support_access_request_one_open', since: SUPPORT_ACCESS },
   // One open request per verified address; any number of FAILED ones.
   { identity: 'portal.demo_request_one_open_claim_per_address', since: OPEN_CLAIM },
+  // One tenant's history, in time order.
+  { identity: 'portal.tenant_history_tenant_time', since: SETTINGS_MIGRATION },
+];
+
+/**
+ * The triggers the manifest names, as `table:trigger`. Every other trigger on a
+ * manifest table is an extra (M25, and M21 pins its definition line by line).
+ */
+export const NAMED_TRIGGERS: readonly NamedIndex[] = [
+  // Writes every settings and placement change to the history, in the same transaction.
+  { identity: 'portal.tenant_register:tenant_register_history', since: HISTORY_TRIGGER },
 ];
 
 /**
@@ -675,6 +739,14 @@ export const POLICIES: readonly PolicyEntry[] = [
     '(account_id = ( SELECT tenant_register.account_id\n   FROM portal.tenant_register\n' +
       '  WHERE (tenant_register.tenant_id = public.bound_tenant())))',
     'null'
+  ),
+  policy(
+    'portal.tenant_history',
+    'tenant_isolation',
+    SETTINGS_MIGRATION,
+    '*',
+    `(${BOUND})`,
+    `(${BOUND})`
   ),
   policy('portal.health_reading', 'tenant_isolation', HEALTH, '*', `(${BOUND})`, `(${BOUND})`),
   policy(
@@ -937,6 +1009,76 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
             '(account_id) REFERENCES portal.account(account_id)',
         ],
       },
+      // Settings and placement: all unset until the owner sets them, each shape pinned.
+      {
+        since: SETTINGS_MIGRATION,
+        lines: [
+          `column tier text notnull=false ${PLAIN}`,
+          `column limit_storage_mb integer notnull=false ${PLAIN}`,
+          `column limit_monthly_mail integer notnull=false ${PLAIN}`,
+          `column limit_memory_mb integer notnull=false ${PLAIN}`,
+          `column mail_domain text notnull=false ${PLAIN}`,
+          `column mail_dkim_selector text notnull=false ${PLAIN}`,
+          `column ring text notnull=false ${PLAIN}`,
+          `column host text notnull=false ${PLAIN}`,
+          `column slot integer notnull=false ${PLAIN}`,
+          "constraint tenant_register_tier_known CHECK ((tier = ANY (ARRAY['ESSENTIAL'::text, " +
+            "'PROFESSIONAL'::text])))",
+          "constraint tenant_register_tier_not_demo CHECK ((NOT ((tier IS NOT NULL) AND (kind = 'DEMO'::text))))",
+          'constraint tenant_register_limit_storage_positive CHECK ((limit_storage_mb > 0))',
+          'constraint tenant_register_limit_mail_not_negative CHECK ((limit_monthly_mail >= 0))',
+          'constraint tenant_register_limit_memory_positive CHECK ((limit_memory_mb > 0))',
+          'constraint tenant_register_mail_identity_shape CHECK ((((mail_domain IS NULL) = ' +
+            '(mail_dkim_selector IS NULL)) AND (mail_domain ~ ' +
+            `'${FQDN_REGEX}'::text) AND (mail_dkim_selector ~ ` +
+            "'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)))",
+          "constraint tenant_register_ring_known CHECK ((ring = ANY (ARRAY['slot-0'::text, " +
+            "'demos'::text, 'entry'::text, 'professional'::text])))",
+          'constraint tenant_register_placement_shape CHECK ((((host IS NULL) = (slot IS NULL)) ' +
+            "AND (host ~ '^[a-z][a-z0-9-]{0,61}[a-z0-9]$'::text) AND (slot >= 0)))",
+          'constraint tenant_register_host_slot_unique UNIQUE (host, slot)',
+          'index portal.tenant_register_host_slot_unique CREATE UNIQUE INDEX ' +
+            'tenant_register_host_slot_unique ON portal.tenant_register USING btree (host, slot)',
+        ],
+      },
+      // The trigger that writes every settings and placement change to the history.
+      {
+        since: HISTORY_TRIGGER,
+        lines: [
+          'trigger tenant_register_history CREATE TRIGGER tenant_register_history AFTER INSERT ' +
+            'OR UPDATE ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION ' +
+            'portal.record_tenant_register_history()',
+        ],
+      },
+    ],
+  },
+  'portal.tenant_history': {
+    since: SETTINGS_MIGRATION,
+    lines: [
+      `column history_id uuid notnull=true ${PLAIN}`,
+      `column tenant_id uuid notnull=true ${PLAIN}`,
+      `column field text notnull=true ${PLAIN}`,
+      `column old_value text notnull=false ${PLAIN}`,
+      `column new_value text notnull=false ${PLAIN}`,
+      `column changed_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column changed_by text notnull=false ${PLAIN}`,
+      `column changed_by_login text notnull=true ${PLAIN}`,
+      'default history_id gen_random_uuid()',
+      'default changed_at clock_timestamp()',
+      'constraint tenant_history_pkey PRIMARY KEY (history_id)',
+      'constraint tenant_history_field_known CHECK ((field = ANY (ARRAY[' +
+        "'tier'::text, 'limit_storage_mb'::text, 'limit_monthly_mail'::text, 'limit_memory_mb'::text, " +
+        "'mail_domain'::text, 'mail_dkim_selector'::text, 'federation_enabled'::text, 'ring'::text, " +
+        "'host'::text, 'slot'::text])))",
+      'constraint tenant_history_changed_by_length CHECK (((length(changed_by) >= 1) AND ' +
+        '(length(changed_by) <= 200)))',
+      'constraint tenant_history_value_changed CHECK ((old_value IS DISTINCT FROM new_value))',
+      'constraint tenant_history_tenant_id_tenant_register_tenant_id_fk FOREIGN KEY (tenant_id) ' +
+        'REFERENCES portal.tenant_register(tenant_id)',
+      'index portal.tenant_history_pkey CREATE UNIQUE INDEX tenant_history_pkey ' +
+        'ON portal.tenant_history USING btree (history_id)',
+      'index portal.tenant_history_tenant_time CREATE INDEX tenant_history_tenant_time ' +
+        'ON portal.tenant_history USING btree (tenant_id, changed_at)',
     ],
   },
   'portal.account': {

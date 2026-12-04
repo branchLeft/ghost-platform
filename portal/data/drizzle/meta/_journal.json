@@ -148,6 +148,20 @@
       "when": 1795548490143,
       "tag": "0020_demo_one_open_claim",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796396622700,
+      "tag": "0021_tenant_settings_placement_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796396626758,
+      "tag": "0022_tenant_register_history_trigger",
+      "breakpoints": true
     }
   ]
 }

@@ -79,6 +79,7 @@ import {
 } from '../supportAccess.js';
 import { deriveErasureView, type ErasureView } from '../tenantErasure.js';
 import { parseTenantId } from '../tenantId.js';
+import { parseChangedBy } from '../tenantSettings.js';
 import { assertBindingIntact } from './binding.js';
 import { parseTenantKind, type TenantKind } from '../tenantKind.js';
 import { bindTenant, type TenantScope } from './scope.js';
@@ -507,6 +508,8 @@ export class TenantDb {
       const row = rows[0];
       if (!row) throw new TenantNotRegisteredError();
       if (parseTenantKind(row.kind) !== 'REAL') throw new FederationNotAvailableError();
+      // The register's history trigger records this change under this label.
+      await bind(tx, 'portal.changed_by', parseChangedBy(request.updatedBy));
       await tx
         .update(tenantRegister)
         .set({
