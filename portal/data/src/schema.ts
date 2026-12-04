@@ -23,6 +23,16 @@ import { TENANT_KINDS } from './tenantKind.js';
 import { BILLING_REFERENCE_PATTERN, CARD_NUMBER_LIKE_PATTERN, PAYMENT_STATES } from './billing.js';
 import { TENANT_NAME_PATTERN } from './tenantName.js';
 import {
+  APP_HOST_PORT_MAX,
+  APP_HOST_PORT_MIN,
+  APP_HOST_UID_MAX,
+  APP_HOST_UID_MIN,
+  IMAGE_DIGEST_PATTERN,
+  MEDIA_MODES,
+  OPAQUE_NAME_PATTERN,
+} from './provisioningFacts.js';
+import { ALL_APPROVAL_SCOPES, ONBOARDING_APPROVAL_SCOPES } from './approvals.js';
+import {
   CHANGED_BY_MAX,
   DKIM_SELECTOR_PATTERN,
   HISTORY_FIELDS,
@@ -59,6 +69,8 @@ import {
  */
 export const portalTenant = pgRole('portal_tenant').existing();
 export const portalOwner = pgRole('portal_owner').existing();
+/** The provisioning controller's read-only role; created by provisioning like the others. */
+export const portalController = pgRole('portal_controller').existing();
 
 export const portal = pgSchema('portal');
 
@@ -104,6 +116,19 @@ export const tenantRegister = portal
       ring: text('ring'),
       host: text('host'),
       slot: integer('slot'),
+      // What the provisioning controller plans an onboarding from
+      // (`provisioningFacts.ts`). Unset (null) until the owner sets them, and
+      // the tenant role holds no write privilege on any of them. The three
+      // switches carry the controller's own defaults.
+      appHostPort: integer('app_host_port'),
+      appHostUid: integer('app_host_uid'),
+      stateFolder: text('state_folder'),
+      mediaFolder: text('media_folder'),
+      mediaBucket: text('media_bucket'),
+      imageDigest: text('image_digest'),
+      mailEnabled: boolean('mail_enabled').notNull().default(true),
+      backupsEnabled: boolean('backups_enabled').notNull().default(true),
+      mediaMode: text('media_mode').notNull().default('gateway'),
     },
     (table) => [
       check(
@@ -142,6 +167,45 @@ export const tenantRegister = portal
         sql`(${table.host} IS NULL) = (${table.slot} IS NULL) AND ${table.host} ~ ${sql.raw(`'${PLACEMENT_HOST_PATTERN}'`)} AND ${table.slot} >= 0`
       ),
       unique('tenant_register_host_slot_unique').on(table.host, table.slot),
+      check(
+        'tenant_register_app_host_port_range',
+        sql`${table.appHostPort} BETWEEN ${sql.raw(String(APP_HOST_PORT_MIN))} AND ${sql.raw(String(APP_HOST_PORT_MAX))}`
+      ),
+      check(
+        'tenant_register_app_host_uid_range',
+        sql`${table.appHostUid} BETWEEN ${sql.raw(String(APP_HOST_UID_MIN))} AND ${sql.raw(String(APP_HOST_UID_MAX))}`
+      ),
+      check(
+        'tenant_register_state_folder_shape',
+        sql`${table.stateFolder} ~ ${sql.raw(`'${OPAQUE_NAME_PATTERN}'`)}`
+      ),
+      check(
+        'tenant_register_media_folder_shape',
+        sql`${table.mediaFolder} ~ ${sql.raw(`'${OPAQUE_NAME_PATTERN}'`)}`
+      ),
+      check(
+        'tenant_register_media_bucket_shape',
+        sql`${table.mediaBucket} ~ ${sql.raw(`'${OPAQUE_NAME_PATTERN}'`)}`
+      ),
+      check(
+        'tenant_register_image_digest_shape',
+        sql`${table.imageDigest} ~ ${sql.raw(`'${IMAGE_DIGEST_PATTERN}'`)}`
+      ),
+      check(
+        'tenant_register_media_mode_known',
+        sql`${table.mediaMode} IN (${sql.raw(sqlList(MEDIA_MODES))})`
+      ),
+      // A state prefix is random, so it can be neither the tenant's id nor the media folder.
+      check(
+        'tenant_register_state_folder_not_derived',
+        sql`lower(${table.stateFolder}) <> lower(${table.tenantId}::text) AND lower(${table.stateFolder}) <> lower(${table.mediaFolder})`
+      ),
+      // Assigned once to one tenant, and never reissued to another.
+      unique('tenant_register_state_folder_unique').on(table.stateFolder),
+      unique('tenant_register_media_folder_unique').on(table.mediaFolder),
+      // One port and one uid per slot's host.
+      unique('tenant_register_host_port_unique').on(table.host, table.appHostPort),
+      unique('tenant_register_host_uid_unique').on(table.host, table.appHostUid),
       // The name a customer signed up under, in its stored (normalised) form.
       // Null for a demo slot. Unique, so a second sign-up under a taken name is
       // refused by the table even to a statement that skips the code.
@@ -162,6 +226,13 @@ export const tenantRegister = portal
         for: 'select',
         to: portalTenant,
         using: sql`${table.zitadelOrgId} = public.bound_organisation()`,
+      }),
+      // The provisioning controller reads every tenant's row, and nothing else.
+      pgPolicy('controller_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalController,
+        using: sql`true`,
       }),
     ]
   )
@@ -241,6 +312,57 @@ export const tenantHistory = portal
         to: portalTenant,
         using: sql`${table.tenantId} = public.bound_tenant()`,
         withCheck: sql`${table.tenantId} = public.bound_tenant()`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
+ * The owner's approvals: one row per decision the owner made in the console,
+ * the only trigger the provisioning controller acts on. Append-only. The
+ * console's owner role inserts (the approval the provisioning API returned,
+ * under the API's own id, so a retried click records it once) and reads; the
+ * controller role reads; nobody else holds anything. No role holds UPDATE or
+ * DELETE, and a trigger refuses both, and TRUNCATE, even to the table's owner
+ * (migration 0024), so a recorded approval can be neither changed nor taken back.
+ * A departure's approval has the one scope `departure`, and an onboarding
+ * approval never carries it.
+ */
+export const approval = portal
+  .table(
+    'approval',
+    {
+      approvalId: uuid('approval_id').primaryKey(),
+      tenantId: uuid('tenant_id')
+        .notNull()
+        .references(() => tenantRegister.tenantId),
+      approvedAt: timestamp('approved_at', { withTimezone: true }).notNull(),
+      scopes: text('scopes').array().notNull(),
+      recordedAt: timestamp('recorded_at', { withTimezone: true })
+        .notNull()
+        .default(sql`clock_timestamp()`),
+      recordedByLogin: text('recorded_by_login')
+        .notNull()
+        .default(sql`session_user`),
+    },
+    (table) => [
+      check(
+        'approval_scopes_shape',
+        sql`cardinality(${table.scopes}) BETWEEN 1 AND ${sql.raw(String(ONBOARDING_APPROVAL_SCOPES.length))} AND ${table.scopes} <@ ARRAY[${sql.raw(sqlList(ALL_APPROVAL_SCOPES))}]::text[] AND NOT (${table.scopes} @> ARRAY['departure']::text[] AND cardinality(${table.scopes}) > 1)`
+      ),
+      index('approval_tenant_time').on(table.tenantId, table.approvedAt),
+      pgPolicy('tenant_isolation', {
+        as: 'permissive',
+        for: 'all',
+        to: portalTenant,
+        using: sql`${table.tenantId} = public.bound_tenant()`,
+        withCheck: sql`${table.tenantId} = public.bound_tenant()`,
+      }),
+      pgPolicy('controller_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalController,
+        using: sql`true`,
       }),
     ]
   )
@@ -723,6 +845,13 @@ export const connectedDomain = portal
         to: portalTenant,
         using: sql`${table.tenantId} = public.bound_tenant()`,
         withCheck: sql`${table.tenantId} = public.bound_tenant()`,
+      }),
+      // The controller reads the names a tenant's site is served under.
+      pgPolicy('controller_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalController,
+        using: sql`true`,
       }),
     ]
   )

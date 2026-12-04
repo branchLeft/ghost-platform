@@ -40,7 +40,25 @@ import {
   tenantErasureRequest,
   tenantHistory,
   tenantRegister,
+  approval,
 } from '../schema.js';
+import {
+  ALL_APPROVAL_SCOPES,
+  ApprovalConflictError,
+  InvalidApprovalError,
+  parseApproval,
+  type ApprovalScope,
+  type RecordedApproval,
+} from '../approvals.js';
+import {
+  InvalidProvisioningFactError,
+  ProvisioningFactTakenError,
+  assertStateFolderNotDerived,
+  parseMediaMode,
+  parseProvisioningFactsChange,
+  type ProvisioningFacts,
+  type ProvisioningFactsChange,
+} from '../provisioningFacts.js';
 import {
   assertSupportReading,
   type SupportAccessReading,
@@ -103,6 +121,21 @@ import { readDatabaseError, UNIQUE_VIOLATION } from '../databaseError.js';
 import { TenantNotRegisteredError, type TenantRegistration } from '../tenant/session.js';
 
 export { InvalidTenantNameError, TenantNameTakenError } from '../tenantName.js';
+export {
+  ALL_APPROVAL_SCOPES,
+  ApprovalConflictError,
+  InvalidApprovalError,
+  type ApprovalScope,
+  type RecordedApproval,
+} from '../approvals.js';
+export {
+  InvalidProvisioningFactError,
+  MEDIA_MODES,
+  ProvisioningFactTakenError,
+  type MediaMode,
+  type ProvisioningFacts,
+  type ProvisioningFactsChange,
+} from '../provisioningFacts.js';
 export {
   BILLING_REFERENCE_PATTERN,
   InvalidBillingReferenceError,
@@ -293,6 +326,120 @@ export class OwnerDb {
       ring: parsed.ring,
       host: parsed.host,
       slot: parsed.slot,
+    });
+  }
+
+  /**
+   * Sets the facts the provisioning controller plans from (app host port and
+   * uid, storage names, image digest, the mail, backups and media-mode
+   * switches), each validated and each change recorded in the history by the
+   * register's trigger. A field the change leaves out is left alone; null
+   * clears the six that may be unset. A name another tenant already holds, or
+   * a port or uid another slot on the same host holds, is refused with
+   * `ProvisioningFactTakenError`: the register's unique constraints decide, so
+   * two assignments racing for one value cannot both win. A tenant that is not
+   * registered is refused with `SettingTenantNotRegisteredError`.
+   */
+  async setProvisioningFacts(
+    tenantId: string,
+    change: ProvisioningFactsChange,
+    changedBy: string
+  ): Promise<ProvisioningFacts> {
+    const id = parseTenantId(tenantId);
+    const author = parseChangedBy(changedBy);
+    const set = parseProvisioningFactsChange(change);
+    if (Object.keys(set).length === 0) throw new InvalidProvisioningFactError('the change');
+    try {
+      return await this.run(async (tx) => {
+        await bind(tx, 'portal.changed_by', author);
+        const [row] = await tx
+          .update(tenantRegister)
+          .set(set)
+          .where(eq(tenantRegister.tenantId, id))
+          .returning();
+        if (row === undefined) throw new SettingTenantNotRegisteredError();
+        return deriveFactsView(row);
+      });
+    } catch (error) {
+      const refused = readDatabaseError(error);
+      if (
+        refused?.code === UNIQUE_VIOLATION &&
+        refused.constraint !== undefined &&
+        /^tenant_register_(state_folder|media_folder|host_port|host_uid)_unique$/.test(
+          refused.constraint
+        )
+      ) {
+        throw new ProvisioningFactTakenError();
+      }
+      if (refused?.constraint === 'tenant_register_state_folder_not_derived') {
+        assertStateFolderNotDerived(id, set.stateFolder ?? null, set.mediaFolder ?? null);
+        throw new InvalidProvisioningFactError('the state folder');
+      }
+      throw error;
+    }
+  }
+
+  /** One tenant's controller facts; null when it is not registered. */
+  async provisioningFactsOf(tenantId: string): Promise<ProvisioningFacts | null> {
+    const id = parseTenantId(tenantId);
+    return this.run(async (tx) => {
+      const [row] = await tx.select().from(tenantRegister).where(eq(tenantRegister.tenantId, id));
+      return row ? deriveFactsView(row) : null;
+    });
+  }
+
+  /**
+   * Records one approval the owner made, as the provisioning API returned it,
+   * under the API's own id. Append-only: the same approval recorded again (a
+   * retried click) is recorded once and returned as it was; the same id with a
+   * different tenant, time or scopes is refused with `ApprovalConflictError` and
+   * changes nothing. A tenant that is not registered is refused by the table.
+   * The controller reads this row; nothing can change or remove it.
+   */
+  async recordApproval(input: {
+    approvalId: string;
+    tenantId: string;
+    approvedAt: Date | string;
+    scopes: readonly string[];
+  }): Promise<RecordedApproval> {
+    const wanted = parseApproval(input);
+    return this.run(async (tx) => {
+      await tx
+        .insert(approval)
+        .values({
+          approvalId: wanted.approvalId,
+          tenantId: wanted.tenantId,
+          approvedAt: wanted.approvedAt,
+          scopes: [...wanted.scopes],
+        })
+        .onConflictDoNothing({ target: approval.approvalId });
+      const [row] = await tx
+        .select()
+        .from(approval)
+        .where(eq(approval.approvalId, wanted.approvalId));
+      if (row === undefined) throw new Error('the approval was neither recorded nor found');
+      const have = deriveApproval(row);
+      if (
+        have.tenantId !== wanted.tenantId ||
+        have.approvedAt.getTime() !== wanted.approvedAt.getTime() ||
+        have.scopes.join(',') !== wanted.scopes.join(',')
+      ) {
+        throw new ApprovalConflictError();
+      }
+      return have;
+    });
+  }
+
+  /** One tenant's approvals, oldest first. */
+  async approvalsOf(tenantId: string): Promise<RecordedApproval[]> {
+    const id = parseTenantId(tenantId);
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(approval)
+        .where(eq(approval.tenantId, id))
+        .orderBy(asc(approval.approvedAt), asc(approval.approvalId));
+      return rows.map(deriveApproval);
     });
   }
 
@@ -728,6 +875,35 @@ function deriveSettingsView(row: typeof tenantRegister.$inferSelect): TenantSett
       host: row.host,
       slot: row.slot,
     }),
+  };
+}
+
+/** A register row as the controller's facts. */
+function deriveFactsView(row: typeof tenantRegister.$inferSelect): ProvisioningFacts {
+  return {
+    appHostPort: row.appHostPort,
+    appHostUid: row.appHostUid,
+    stateFolder: row.stateFolder,
+    mediaFolder: row.mediaFolder,
+    mediaBucket: row.mediaBucket,
+    imageDigest: row.imageDigest,
+    mailEnabled: row.mailEnabled,
+    backupsEnabled: row.backupsEnabled,
+    mediaMode: parseMediaMode(row.mediaMode),
+  };
+}
+
+/** An approval row as recorded. */
+function deriveApproval(row: typeof approval.$inferSelect): RecordedApproval {
+  const known: readonly string[] = ALL_APPROVAL_SCOPES;
+  if (!row.scopes.every((scope) => known.includes(scope))) {
+    throw new InvalidApprovalError('a stored scope');
+  }
+  return {
+    approvalId: row.approvalId,
+    tenantId: row.tenantId,
+    approvedAt: row.approvedAt,
+    scopes: row.scopes as ApprovalScope[],
   };
 }
 

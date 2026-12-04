@@ -1,6 +1,7 @@
 import {
   approvePromotionRequest,
   listPromotionRequests,
+  type Approval,
   type PromotionRequest,
   type PromotionRequestState,
   type PromotionTier,
@@ -25,6 +26,42 @@ export interface ProvisioningOptions {
  * raised from, read with the owner role; undefined when there is none.
  */
 export type SignupAddressOf = (demoId: string) => Promise<string | undefined>;
+
+/**
+ * Where an approval the API answered with is written to the portal database,
+ * for the controller to read there. The write is idempotent on the approval's
+ * id, so the owner repeating a click, or the API answering again with the same
+ * approval, records one row.
+ */
+export type RecordApproval = (approval: {
+  readonly approvalId: string;
+  readonly tenantId: string;
+  readonly approvedAt: string;
+  readonly scopes: readonly string[];
+}) => Promise<unknown>;
+
+/**
+ * Writes the approval the API returned, or does nothing when there is none or
+ * no recorder is wired. A failure is the one named step `record-approval`, never
+ * the database's message: the approval is already with the API, and the owner
+ * repeating the click returns the same approval and tries the write again.
+ */
+export async function recordApprovalOf(
+  record: RecordApproval | undefined,
+  approval: Approval | null
+): Promise<void> {
+  if (record === undefined || approval === null) return;
+  try {
+    await record({
+      approvalId: approval.approval_id,
+      tenantId: approval.tenant_id,
+      approvedAt: approval.approved_at,
+      scopes: approval.scopes,
+    });
+  } catch {
+    throw new ProvisioningError('record-approval');
+  }
+}
 
 type Page = (bound: true, identity: Signed) => Promise<string>;
 type Action = (bound: true, identity: Signed, form: URLSearchParams) => Promise<string>;
@@ -79,7 +116,8 @@ const NONE: RequestsScreen = { nav: [], pages: {}, actions: {} };
 export function createRequestsScreen(
   provisioning: ProvisioningOptions | undefined,
   ownerOrgId: string,
-  signupAddressOf: SignupAddressOf
+  signupAddressOf: SignupAddressOf,
+  recordApproval?: RecordApproval
 ): RequestsScreen {
   if (provisioning === undefined) return NONE;
 
@@ -115,7 +153,10 @@ export function createRequestsScreen(
       path: { id: requestId },
       ...(body === undefined ? {} : { body }),
     });
-    if (result.data !== undefined) return QUEUE_PATH;
+    if (result.data !== undefined) {
+      await recordApprovalOf(recordApproval, result.data.approval);
+      return QUEUE_PATH;
+    }
     // A network failure leaves no response at all.
     const status = (result.response as Response | undefined)?.status;
     if (status === 404) return NOT_FOUND_PATH;

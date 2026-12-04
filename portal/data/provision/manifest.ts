@@ -4,16 +4,18 @@
 // never repairs. A migration that adds an object needs an entry here, or the
 // migration-sync test fails before the migration can reach a server.
 
-/** The nine principals, by the part each plays. */
+/** The eleven principals, by the part each plays. */
 export type Principal =
   | 'tenantRole'
   | 'ownerRole'
   | 'provisionerRole'
   | 'prospectRole'
+  | 'controllerRole'
   | 'tenantLogin'
   | 'ownerLogin'
   | 'provisionerLogin'
   | 'prospectLogin'
+  | 'controllerLogin'
   | 'migratorLogin';
 export type Grantee = Principal | 'PUBLIC';
 
@@ -21,16 +23,19 @@ export const TENANT_ROLE = 'portal_tenant';
 export const OWNER_ROLE = 'portal_owner';
 export const PROVISIONER_ROLE = 'portal_provisioner';
 export const PROSPECT_ROLE = 'portal_prospect';
+export const CONTROLLER_ROLE = 'portal_controller';
 
 export interface Names {
   tenantRole: string;
   ownerRole: string;
   provisionerRole: string;
   prospectRole: string;
+  controllerRole: string;
   tenantLogin: string;
   ownerLogin: string;
   provisionerLogin: string;
   prospectLogin: string;
+  controllerLogin: string;
   migratorLogin: string;
 }
 
@@ -39,6 +44,7 @@ export function principalNames(
   ownerLogin: string,
   provisionerLogin: string,
   prospectLogin: string,
+  controllerLogin: string,
   migratorLogin: string
 ): Names {
   return {
@@ -46,10 +52,12 @@ export function principalNames(
     ownerRole: OWNER_ROLE,
     provisionerRole: PROVISIONER_ROLE,
     prospectRole: PROSPECT_ROLE,
+    controllerRole: CONTROLLER_ROLE,
     tenantLogin,
     ownerLogin,
     provisionerLogin,
     prospectLogin,
+    controllerLogin,
     migratorLogin,
   };
 }
@@ -68,10 +76,14 @@ export const ROLE_ATTRIBUTES: Record<Principal, RoleAttributes> = {
   provisionerRole: { canLogin: false, bypassRls: false },
   // The internet-facing front door: inserts a request and reads its own.
   prospectRole: { canLogin: false, bypassRls: false },
+  // The provisioning controller on ops1: reads the register and the owner's
+  // approvals, column-limited and by policy, and writes nothing.
+  controllerRole: { canLogin: false, bypassRls: false },
   tenantLogin: { canLogin: true, bypassRls: false },
   ownerLogin: { canLogin: true, bypassRls: false },
   provisionerLogin: { canLogin: true, bypassRls: false },
   prospectLogin: { canLogin: true, bypassRls: false },
+  controllerLogin: { canLogin: true, bypassRls: false },
   // Owns the portal database and everything the migrations create, and applies
   // them. A login like the others: no superuser, no BYPASSRLS, no CREATEROLE,
   // no CREATEDB, no REPLICATION, and a member of no role. The database's
@@ -88,6 +100,7 @@ export const MEMBERSHIPS: readonly (readonly [Principal, Principal])[] = [
   ['ownerLogin', 'ownerRole'],
   ['provisionerLogin', 'provisionerRole'],
   ['prospectLogin', 'prospectRole'],
+  ['controllerLogin', 'controllerRole'],
 ];
 
 export type ObjectKind = 'database' | 'schema' | 'table' | 'sequence' | 'function';
@@ -167,6 +180,10 @@ const FEDERATION = '0018_federation_setting';
 const OPEN_CLAIM = '0020_demo_one_open_claim';
 const SETTINGS_MIGRATION = '0021_tenant_settings_placement_history';
 const HISTORY_TRIGGER = '0022_tenant_register_history_trigger';
+/** The register's facts for the controller, the approvals table, and the controller's policies. */
+const FACTS = '0023_tenant_provisioning_facts_and_approval';
+/** The history function with the new fields, and the approvals' append-only triggers. */
+const FACTS_TRIGGERS = '0024_register_facts_history_and_approval_append_only';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -190,6 +207,35 @@ export function publicSchema(major: number): ManifestObject {
   };
 }
 
+/** The register columns the owner role may set for the controller's plan (0023). */
+const REGISTER_FACT_COLUMNS = [
+  'app_host_port',
+  'app_host_uid',
+  'state_folder',
+  'media_folder',
+  'media_bucket',
+  'image_digest',
+  'mail_enabled',
+  'backups_enabled',
+  'media_mode',
+] as const;
+
+/** The register columns the controller role may read: its plan's inputs, and nothing else. */
+const CONTROLLER_REGISTER_COLUMNS = [
+  'tenant_id',
+  'kind',
+  'tier',
+  'limit_storage_mb',
+  'limit_monthly_mail',
+  'limit_memory_mb',
+  'mail_domain',
+  'mail_dkim_selector',
+  'ring',
+  'host',
+  'slot',
+  ...REGISTER_FACT_COLUMNS,
+] as const;
+
 /** Every object the manifest manages on a database whose server is `major`. */
 export function manifest(major: number, database: string): readonly ManifestObject[] {
   return [
@@ -202,6 +248,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'ownerLogin', privileges: ['CONNECT'] },
         { grantee: 'provisionerLogin', privileges: ['CONNECT'] },
         { grantee: 'prospectLogin', privileges: ['CONNECT'] },
+        { grantee: 'controllerLogin', privileges: ['CONNECT'] },
       ],
     },
     publicSchema(major),
@@ -243,6 +290,13 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: HISTORY_TRIGGER,
       grants: [],
     },
+    // The approvals' triggers call this; it only raises. Nobody may call it.
+    {
+      kind: 'function',
+      identity: 'portal.refuse_approval_change()',
+      since: FACTS_TRIGGERS,
+      grants: [],
+    },
     {
       kind: 'schema',
       identity: 'portal',
@@ -252,6 +306,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'ownerRole', privileges: ['USAGE'] },
         { grantee: 'provisionerRole', privileges: ['USAGE'] },
         { grantee: 'prospectRole', privileges: ['USAGE'] },
+        { grantee: 'controllerRole', privileges: ['USAGE'] },
       ],
     },
     // TenantDb.ownRegistration, ownKind and scopeForOrganisation read; OwnerDb
@@ -301,6 +356,33 @@ export function manifest(major: number, database: string): readonly ManifestObje
             },
           ],
         },
+        // OwnerDb sets the facts the controller plans from, and only those
+        // columns. The tenant role holds none of them. The controller reads
+        // the columns of its plan and nothing else: not the Zitadel
+        // organisation, the account, the customer's name or the federation switch.
+        {
+          since: FACTS,
+          grants: [
+            { grantee: 'ownerRole', privileges: ['UPDATE'], columns: [...REGISTER_FACT_COLUMNS] },
+            {
+              grantee: 'controllerRole',
+              privileges: ['SELECT'],
+              columns: [...CONTROLLER_REGISTER_COLUMNS],
+            },
+          ],
+        },
+      ],
+    },
+    // The owner's approvals, append-only. OwnerDb.recordApproval inserts what the
+    // provisioning API returned and reads it back; the controller reads. No role
+    // holds UPDATE or DELETE, and the triggers refuse both to the table's owner too.
+    {
+      kind: 'table',
+      identity: 'portal.approval',
+      since: FACTS,
+      grants: [
+        { grantee: 'ownerRole', privileges: ['INSERT', 'SELECT'] },
+        { grantee: 'controllerRole', privileges: ['SELECT'] },
       ],
     },
     // The history of every settings and placement change. Written only by the
@@ -465,6 +547,15 @@ export function manifest(major: number, database: string): readonly ManifestObje
       identity: 'portal.connected_domain',
       since: CUSTOM_DOMAIN,
       grants: [{ grantee: 'tenantRole', privileges: ['DELETE', 'INSERT', 'SELECT'] }],
+      // The controller reads which names serve which tenant, and not when they were connected.
+      added: [
+        {
+          since: FACTS,
+          grants: [
+            { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['fqdn', 'tenant_id'] },
+          ],
+        },
+      ],
     },
     // ProvisionerDb appends events and reads the latest to decide the next;
     // OwnerDb.listDemos and demoHistory read. No role updates or deletes an
@@ -584,6 +675,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.tenant_register': { enabled: true, forced: false },
   'portal.account': { enabled: true, forced: false },
   'portal.tenant_history': { enabled: true, forced: false },
+  'portal.approval': { enabled: true, forced: false },
   'portal.health_reading': { enabled: true, forced: false },
   'portal.support_access_reading': { enabled: true, forced: false },
   'portal.support_access_request': { enabled: true, forced: false },
@@ -611,7 +703,16 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
  * that may run with their owner's rights (M10): the history trigger, which
  * writes a table no portal role may write. Any other such function is an extra.
  */
-export const FUNCTIONS: Record<string, { since: string; fingerprint: string; definer?: true }> = {
+export const FUNCTIONS: Record<
+  string,
+  {
+    since: string;
+    fingerprint: string;
+    definer?: true;
+    /** A later migration that replaced the body: once applied, its fingerprint is the one expected. */
+    revised?: readonly { since: string; fingerprint: string }[];
+  }
+> = {
   'public.bound_tenant()': {
     since: FIRST,
     fingerprint:
@@ -630,6 +731,20 @@ export const FUNCTIONS: Record<string, { since: string; fingerprint: string; def
     fingerprint:
       'src=75bf7344a0f287df4d23fd66db54a478b107a845fdf9c412f621b0e1ae0188ca lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: FACTS_TRIGGERS,
+        fingerprint:
+          'src=66844ef3775f0fc222198df8cc91431dc8011e6f55016a3c7c644c8f244241f6 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
+  },
+  'portal.refuse_approval_change()': {
+    since: FACTS_TRIGGERS,
+    fingerprint:
+      'src=9e8819991a111147654bad26c134757d1ae983dc41db0be1b3ccc7f165f8e7c4 lang=plpgsql ' +
+      'volatile=v secdef=false leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {
     since: STATUS_READ,
@@ -657,6 +772,8 @@ export const NAMED_INDEXES: readonly NamedIndex[] = [
   { identity: 'portal.demo_request_one_open_claim_per_address', since: OPEN_CLAIM },
   // One tenant's history, in time order.
   { identity: 'portal.tenant_history_tenant_time', since: SETTINGS_MIGRATION },
+  // One tenant's approvals, in time order.
+  { identity: 'portal.approval_tenant_time', since: FACTS },
 ];
 
 /**
@@ -666,6 +783,9 @@ export const NAMED_INDEXES: readonly NamedIndex[] = [
 export const NAMED_TRIGGERS: readonly NamedIndex[] = [
   // Writes every settings and placement change to the history, in the same transaction.
   { identity: 'portal.tenant_register:tenant_register_history', since: HISTORY_TRIGGER },
+  // Refuse every UPDATE, DELETE and TRUNCATE of a recorded approval, to the table's owner too.
+  { identity: 'portal.approval:approval_append_only', since: FACTS_TRIGGERS },
+  { identity: 'portal.approval:approval_no_truncate', since: FACTS_TRIGGERS },
 ];
 
 /**
@@ -689,7 +809,7 @@ export interface PolicyEntry {
   name: string;
   since: string;
   /** The principal the policy is written `TO`; the tenant role unless stated. */
-  role: 'tenantRole' | 'prospectRole' | 'provisionerRole';
+  role: 'tenantRole' | 'prospectRole' | 'provisionerRole' | 'controllerRole';
   text: string;
 }
 
@@ -699,6 +819,7 @@ const POLICY_ROLE_NAMES: Record<PolicyEntry['role'], string> = {
   tenantRole: TENANT_ROLE,
   prospectRole: PROSPECT_ROLE,
   provisionerRole: PROVISIONER_ROLE,
+  controllerRole: CONTROLLER_ROLE,
 };
 
 function policy(
@@ -748,6 +869,19 @@ export const POLICIES: readonly PolicyEntry[] = [
     `(${BOUND})`,
     `(${BOUND})`
   ),
+  // The controller reads every row of the three tables it has grants on, and writes none.
+  policy('portal.tenant_register', 'controller_read', FACTS, 'r', 'true', 'null', 'controllerRole'),
+  policy(
+    'portal.connected_domain',
+    'controller_read',
+    FACTS,
+    'r',
+    'true',
+    'null',
+    'controllerRole'
+  ),
+  policy('portal.approval', 'tenant_isolation', FACTS, '*', `(${BOUND})`, `(${BOUND})`),
+  policy('portal.approval', 'controller_read', FACTS, 'r', 'true', 'null', 'controllerRole'),
   policy('portal.health_reading', 'tenant_isolation', HEALTH, '*', `(${BOUND})`, `(${BOUND})`),
   policy(
     'portal.support_access_reading',
@@ -1050,6 +1184,67 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
             'portal.record_tenant_register_history()',
         ],
       },
+      // The controller's plan inputs: unset until the owner sets them, and each shape pinned.
+      {
+        since: FACTS,
+        lines: [
+          `column app_host_port integer notnull=false ${PLAIN}`,
+          `column app_host_uid integer notnull=false ${PLAIN}`,
+          `column state_folder text notnull=false ${PLAIN}`,
+          `column media_folder text notnull=false ${PLAIN}`,
+          `column media_bucket text notnull=false ${PLAIN}`,
+          `column image_digest text notnull=false ${PLAIN}`,
+          `column mail_enabled boolean notnull=true ${PLAIN}`,
+          `column backups_enabled boolean notnull=true ${PLAIN}`,
+          `column media_mode text notnull=true ${PLAIN}`,
+          'default mail_enabled true',
+          'default backups_enabled true',
+          "default media_mode 'gateway'::text",
+          'constraint tenant_register_app_host_port_range CHECK (((app_host_port >= 1024) AND (app_host_port <= 65535)))',
+          'constraint tenant_register_app_host_uid_range CHECK (((app_host_uid >= 1000) AND (app_host_uid <= 2147483647)))',
+          "constraint tenant_register_state_folder_shape CHECK ((state_folder ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'::text))",
+          "constraint tenant_register_media_folder_shape CHECK ((media_folder ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'::text))",
+          "constraint tenant_register_media_bucket_shape CHECK ((media_bucket ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'::text))",
+          "constraint tenant_register_image_digest_shape CHECK ((image_digest ~ '^sha256:[0-9a-f]{64}$'::text))",
+          "constraint tenant_register_media_mode_known CHECK ((media_mode = ANY (ARRAY['gateway'::text, 's3'::text])))",
+          'constraint tenant_register_state_folder_not_derived CHECK (((lower(state_folder) <> lower((tenant_id)::text)) AND (lower(state_folder) <> lower(media_folder))))',
+          'constraint tenant_register_state_folder_unique UNIQUE (state_folder)',
+          'constraint tenant_register_media_folder_unique UNIQUE (media_folder)',
+          'constraint tenant_register_host_port_unique UNIQUE (host, app_host_port)',
+          'constraint tenant_register_host_uid_unique UNIQUE (host, app_host_uid)',
+          'index portal.tenant_register_state_folder_unique CREATE UNIQUE INDEX tenant_register_state_folder_unique ON portal.tenant_register USING btree (state_folder)',
+          'index portal.tenant_register_media_folder_unique CREATE UNIQUE INDEX tenant_register_media_folder_unique ON portal.tenant_register USING btree (media_folder)',
+          'index portal.tenant_register_host_port_unique CREATE UNIQUE INDEX tenant_register_host_port_unique ON portal.tenant_register USING btree (host, app_host_port)',
+          'index portal.tenant_register_host_uid_unique CREATE UNIQUE INDEX tenant_register_host_uid_unique ON portal.tenant_register USING btree (host, app_host_uid)',
+        ],
+      },
+    ],
+  },
+  'portal.approval': {
+    since: FACTS,
+    lines: [
+      `column approval_id uuid notnull=true ${PLAIN}`,
+      `column tenant_id uuid notnull=true ${PLAIN}`,
+      `column approved_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column scopes text[] notnull=true ${PLAIN}`,
+      `column recorded_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column recorded_by_login text notnull=true ${PLAIN}`,
+      'default recorded_at clock_timestamp()',
+      'default recorded_by_login SESSION_USER',
+      'constraint approval_pkey PRIMARY KEY (approval_id)',
+      "constraint approval_scopes_shape CHECK ((((cardinality(scopes) >= 1) AND (cardinality(scopes) <= 3)) AND (scopes <@ ARRAY['setup'::text, 'web-address'::text, 'first-deploy'::text, 'departure'::text]) AND (NOT ((scopes @> ARRAY['departure'::text]) AND (cardinality(scopes) > 1)))))",
+      'constraint approval_tenant_id_tenant_register_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES portal.tenant_register(tenant_id)',
+      'index portal.approval_pkey CREATE UNIQUE INDEX approval_pkey ON portal.approval USING btree (approval_id)',
+      'index portal.approval_tenant_time CREATE INDEX approval_tenant_time ON portal.approval USING btree (tenant_id, approved_at)',
+    ],
+    added: [
+      {
+        since: FACTS_TRIGGERS,
+        lines: [
+          'trigger approval_append_only CREATE TRIGGER approval_append_only BEFORE DELETE OR UPDATE ON portal.approval FOR EACH ROW EXECUTE FUNCTION portal.refuse_approval_change()',
+          'trigger approval_no_truncate CREATE TRIGGER approval_no_truncate BEFORE TRUNCATE ON portal.approval FOR EACH STATEMENT EXECUTE FUNCTION portal.refuse_approval_change()',
+        ],
+      },
     ],
   },
   'portal.tenant_history': {
@@ -1079,6 +1274,21 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         'ON portal.tenant_history USING btree (history_id)',
       'index portal.tenant_history_tenant_time CREATE INDEX tenant_history_tenant_time ' +
         'ON portal.tenant_history USING btree (tenant_id, changed_at)',
+    ],
+    // The field list grew with the register's facts for the controller.
+    revised: [
+      {
+        since: FACTS,
+        replaces: 'constraint tenant_history_field_known CHECK',
+        lines: [
+          'constraint tenant_history_field_known CHECK ((field = ANY (ARRAY[' +
+            "'tier'::text, 'limit_storage_mb'::text, 'limit_monthly_mail'::text, 'limit_memory_mb'::text, " +
+            "'mail_domain'::text, 'mail_dkim_selector'::text, 'federation_enabled'::text, 'ring'::text, " +
+            "'host'::text, 'slot'::text, 'app_host_port'::text, 'app_host_uid'::text, 'state_folder'::text, " +
+            "'media_folder'::text, 'media_bucket'::text, 'image_digest'::text, 'mail_enabled'::text, " +
+            "'backups_enabled'::text, 'media_mode'::text])))",
+        ],
+      },
     ],
   },
   'portal.account': {

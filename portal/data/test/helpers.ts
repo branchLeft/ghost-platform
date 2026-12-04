@@ -16,6 +16,7 @@ const TENANT_LOGIN = 'portal_test_tenant_login';
 const OWNER_LOGIN = 'portal_test_owner_login';
 const PROVISIONER_LOGIN = 'portal_test_provisioner_login';
 const PROSPECT_LOGIN = 'portal_test_prospect_login';
+const CONTROLLER_LOGIN = 'portal_test_controller_login';
 const MIGRATOR_LOGIN = 'portal_test_migrator_login';
 const DUAL_LOGIN = 'portal_test_dual_login';
 const LOGIN_PASSWORD = 'test-only-not-a-secret';
@@ -38,6 +39,8 @@ export interface Fixture {
   provisioner: pg.Pool;
   /** Connected as a login that is a member of `portal_prospect` alone. */
   prospect: pg.Pool;
+  /** Connected as a login that is a member of `portal_controller` alone. */
+  controller: pg.Pool;
   /** A login that holds both roles and can itself bypass row-level policies. */
   dual: pg.Pool;
   close(): Promise<void>;
@@ -125,6 +128,7 @@ export async function createFixture(): Promise<Fixture> {
     OWNER_LOGIN,
     PROVISIONER_LOGIN,
     PROSPECT_LOGIN,
+    CONTROLLER_LOGIN,
     MIGRATOR_LOGIN,
     DUAL_LOGIN,
   ]) {
@@ -145,6 +149,8 @@ export async function createFixture(): Promise<Fixture> {
     provisionerPassword: LOGIN_PASSWORD,
     prospectLogin: PROSPECT_LOGIN,
     prospectPassword: LOGIN_PASSWORD,
+    controllerLogin: CONTROLLER_LOGIN,
+    controllerPassword: LOGIN_PASSWORD,
     migratorLogin: MIGRATOR_LOGIN,
     migratorPassword: LOGIN_PASSWORD,
   });
@@ -167,7 +173,7 @@ export async function createFixture(): Promise<Fixture> {
   await admin.query('GRANT SELECT ON portal_test.leaky TO portal_tenant');
   await admin.query('GRANT SELECT ON portal_test.note, portal_test.leaky TO portal_owner');
   await admin.query(
-    `GRANT portal_tenant, portal_owner, portal_provisioner, portal_prospect TO "${DUAL_LOGIN}"`
+    `GRANT portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller TO "${DUAL_LOGIN}"`
   );
 
   const adminDb = connect(admin);
@@ -183,6 +189,7 @@ export async function createFixture(): Promise<Fixture> {
   const owner = testPool(database, OWNER_LOGIN, LOGIN_PASSWORD);
   const provisioner = testPool(database, PROVISIONER_LOGIN, LOGIN_PASSWORD);
   const prospect = testPool(database, PROSPECT_LOGIN, LOGIN_PASSWORD);
+  const controller = testPool(database, CONTROLLER_LOGIN, LOGIN_PASSWORD);
   const dual = testPool(database, DUAL_LOGIN, LOGIN_PASSWORD, 1);
   return {
     admin,
@@ -191,6 +198,7 @@ export async function createFixture(): Promise<Fixture> {
     owner,
     provisioner,
     prospect,
+    controller,
     dual,
     async close() {
       await Promise.all([
@@ -198,6 +206,7 @@ export async function createFixture(): Promise<Fixture> {
         owner.end(),
         provisioner.end(),
         prospect.end(),
+        controller.end(),
         dual.end(),
         admin.end(),
       ]);
@@ -210,6 +219,7 @@ export async function createFixture(): Promise<Fixture> {
         OWNER_LOGIN,
         PROVISIONER_LOGIN,
         PROSPECT_LOGIN,
+        CONTROLLER_LOGIN,
         MIGRATOR_LOGIN,
         DUAL_LOGIN,
       ]) {

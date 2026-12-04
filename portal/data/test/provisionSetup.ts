@@ -19,11 +19,13 @@ export const TENANT = 'portal_prov_tenant';
 export const OWNER = 'portal_prov_owner';
 export const PROVISIONER = 'portal_prov_provisioner';
 export const PROSPECT = 'portal_prov_prospect';
+export const CONTROLLER = 'portal_prov_controller';
 export const MIGRATOR = 'portal_prov_migrator';
 export const TENANT_PW = 'tenant-secret-9f2c41';
 export const OWNER_PW = 'owner-secret-77ab03';
 export const PROVISIONER_PW = 'provisioner-secret-5d19e8';
 export const PROSPECT_PW = 'prospect-secret-c41a7d';
+export const CONTROLLER_PW = 'controller-secret-8e60b5';
 export const MIGRATOR_PW = 'migrator-secret-3b8e72';
 
 export function provConfig(): ProvisionConfig {
@@ -39,6 +41,8 @@ export function provConfig(): ProvisionConfig {
     provisionerPassword: PROVISIONER_PW,
     prospectLogin: PROSPECT,
     prospectPassword: PROSPECT_PW,
+    controllerLogin: CONTROLLER,
+    controllerPassword: CONTROLLER_PW,
     migratorLogin: MIGRATOR,
     migratorPassword: MIGRATOR_PW,
   };
@@ -66,6 +70,7 @@ export async function run(
     provisioner?: string;
     /** `null` names no prospect password file at all. */
     prospect?: string | null;
+    controller?: string;
     migrator?: string;
   } = {}
 ): Promise<Run> {
@@ -74,6 +79,7 @@ export async function run(
     tenant: passwords.tenant ?? TENANT_PW,
     owner: passwords.owner ?? OWNER_PW,
     provisioner: passwords.provisioner ?? PROVISIONER_PW,
+    controller: passwords.controller ?? CONTROLLER_PW,
     migrator: passwords.migrator ?? MIGRATOR_PW,
   };
   if (passwords.prospect !== null) files['prospect'] = passwords.prospect ?? PROSPECT_PW;
@@ -85,6 +91,7 @@ export async function run(
       PORTAL_TENANT_PASSWORD_FILE: 'tenant',
       PORTAL_OWNER_PASSWORD_FILE: 'owner',
       PORTAL_PROVISIONER_PASSWORD_FILE: 'provisioner',
+      PORTAL_CONTROLLER_PASSWORD_FILE: 'controller',
       ...(passwords.prospect === null ? {} : { PORTAL_PROSPECT_PASSWORD_FILE: 'prospect' }),
       PORTAL_MIGRATOR_PASSWORD_FILE: 'migrator',
       PORTAL_DATABASE_NAME: PROV_DB,
@@ -92,6 +99,7 @@ export async function run(
       PORTAL_OWNER_LOGIN: OWNER,
       PORTAL_PROVISIONER_LOGIN: PROVISIONER,
       PORTAL_PROSPECT_LOGIN: PROSPECT,
+      PORTAL_CONTROLLER_LOGIN: CONTROLLER,
       PORTAL_MIGRATOR_LOGIN: MIGRATOR,
     },
     [],
@@ -130,11 +138,13 @@ export async function resetServer(): Promise<void> {
       OWNER,
       PROVISIONER,
       PROSPECT,
+      CONTROLLER,
       MIGRATOR,
       'portal_tenant',
       'portal_owner',
       'portal_provisioner',
       'portal_prospect',
+      'portal_controller',
     ]) {
       await pool.query(`DROP ROLE IF EXISTS "${role}"`);
     }
@@ -165,7 +175,7 @@ export async function stateSnapshot(): Promise<string[]> {
     const checkpoint = checkpointFor(
       major,
       PROV_DB,
-      principalNames(TENANT, OWNER, PROVISIONER, PROSPECT, MIGRATOR),
+      principalNames(TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, MIGRATOR),
       readMigrations().map((m) => m.tag)
     );
     return await snapshot(client, checkpoint);

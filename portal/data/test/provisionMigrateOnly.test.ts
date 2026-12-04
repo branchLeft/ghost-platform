@@ -22,6 +22,7 @@ import {
   PROV_DB,
   PROVISIONER,
   PROSPECT,
+  CONTROLLER,
   TENANT,
   TENANT_PW,
   MIGRATOR_PW,
@@ -48,6 +49,7 @@ const ENV = {
   PORTAL_OWNER_LOGIN: OWNER,
   PORTAL_PROVISIONER_LOGIN: PROVISIONER,
   PORTAL_PROSPECT_LOGIN: PROSPECT,
+  PORTAL_CONTROLLER_LOGIN: CONTROLLER,
   PORTAL_MIGRATOR_LOGIN: MIGRATOR,
 };
 
@@ -174,7 +176,7 @@ describe('--migrate-only on a real server', () => {
   it('applies the pending migration with its grants and changes no password or role', async () => {
     await provisionedBeforeDocuments();
     const before = await logins();
-    expect(before).toHaveLength(9);
+    expect(before).toHaveLength(11);
     const result = await migrate();
     expect(result.err).toEqual([]);
     expect(result.code).toBe(0);
@@ -200,6 +202,8 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0020_demo_one_open_claim',
       'applied migration 0021_tenant_settings_placement_history',
       'applied migration 0022_tenant_register_history_trigger',
+      'applied migration 0023_tenant_provisioning_facts_and_approval',
+      'applied migration 0024_register_facts_history_and_approval_append_only',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',
       'portal database migrated',
@@ -654,6 +658,7 @@ describe('--migrate-only on a real server', () => {
           PORTAL_OWNER_LOGIN: OWNER,
           PORTAL_PROVISIONER_LOGIN: PROVISIONER,
           PORTAL_PROSPECT_LOGIN: PROSPECT,
+          PORTAL_CONTROLLER_LOGIN: CONTROLLER,
           PORTAL_MIGRATOR_LOGIN: MIGRATOR,
         },
         encoding: 'utf8',
@@ -729,7 +734,7 @@ describe('the migrator login is held to the manifest', () => {
     const checkpoint = checkpointFor(
       major,
       PROV_DB,
-      principalNames(TENANT, OWNER, PROVISIONER, PROSPECT, MIGRATOR),
+      principalNames(TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, MIGRATOR),
       readMigrations()
         .slice(0, 3)
         .map((m) => m.tag)
