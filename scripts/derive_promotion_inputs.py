@@ -4,25 +4,20 @@
 Usage:
     derive_promotion_inputs.py --sha <40 hex> --image ghcr.io/<owner>/<name> \
         --repo <owner>/<name> --workflow promote-candidate-trigger.yml --output PATH
-    (env GH_TOKEN: the run's own token, read-only use)
+    (env GH_TOKEN: the run's own token, used to read the run history)
 
-Run by promote-candidate-trigger.yml after the tenant image push for that commit
-went green. A release is a change of the pinned Ghost release in the Dockerfile
-and nothing else. The baseline is the commit the last *successful* run of the
-trigger processed, not the commit's parent: a push run that was cancelled or
-failed never started the trigger, so a pin change it carried is still ahead of
-the baseline and the next green push promotes it. Only when the trigger has never
-succeeded does the parent's pin stand in. Each run names the commit it processed in
-its run name, and a run counts only when its `trigger` job concluded success, so a
-skipped run or a failed dispatch never moves the baseline.
+A release is a change of the pinned Ghost release in the Dockerfile and nothing
+else. The baseline is the commit the last successful run of the trigger
+processed, not the commit's parent: a cancelled or failed push run never starts
+the trigger, so its pin change stays ahead of the baseline and the next green
+push promotes it. Each run names its commit in its run name, and a run counts
+only when its `trigger` job concluded success. The parent stands in only when no
+run has succeeded.
 
-When the pin equals the baseline's, `promote=false` is written and nothing is
-dispatched. Otherwise it writes `promote=true`, the image digest the registry holds
-for the commit's tag, `version` and `from-version` (plain tags such as v6.78.0).
-Exit 1 and nothing written when a pin, the run history or the digest cannot be read
-or is malformed, so a failure is a red run and never a silent skip. Fixed code only:
-no model. The reads are the registry's anonymous manifest head and the repository's
-own workflow runs and jobs, with the run's token.
+Same pin: `promote=false`. Otherwise `promote=true`, the digest the registry
+holds for the commit's tag, `version` and `from-version` (plain tags such as
+v6.78.0). Exit 1 and nothing written for anything unreadable, so a failure is a
+red run and never a silent skip. Fixed code only: no model.
 """
 
 from __future__ import annotations
