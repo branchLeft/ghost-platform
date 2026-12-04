@@ -86,14 +86,11 @@ decision.
   false` on the Ghost service, so Ghost builds no Gravatar address from a member's email and Portal sends
   nothing about a reader to Gravatar; and, in `ghostSettings`, `heading_font` and `body_font` as `''`,
   Ghost's "Theme default", so Ghost links no stylesheet from a third-party font host, and `footerCredit`.
-  The `footerCredit` value recorded is what 0.10.0 renders: the placeholders `FOOTER_CREDIT_TEXT` and
-  `PUBLICPRESS_MAIN_SITE_URL` with `keepGhostCredit: true`. The owner's wording (ws#1762, "Powered by
-  PublicPress. Published with Ghost.", a link on each name) is not in 0.10.0, which holds one text and one
-  link, so it is not ratified here: it needs a new render core release, and raising the pin to that
-  release changes this value again, to be ratified then. Until then the tenant package must not be
-  tagged from this pin: a tag publishes a package whose `footerCredit` holds the placeholders, and a
-  tenant that adopts it would show them on a live site. The tag waits for the render core release that
-  carries the owner's wording and the pin raised to it. The font and credit values are one path,
+  The pin is now 0.11.0, whose `footerCredit` is the owner's wording (ws#1762, "Powered by PublicPress.
+  Published with Ghost.", a link on each name) as `segments`, with `keepGhostCredit: false`. The owner
+  answered "ok" to the Desk step that publishes 0.11.0 (card `step-render-core-0110-a`, recorded on
+  ws#4728 on 2026-12-04), which ratifies this value. The placeholders of 0.10.0 are gone.
+  The font and credit values are one path,
   `output.ghostSettings`, so they are one entry and keep its `render-core-artefact` decision, as
   `social_web` did.
 
