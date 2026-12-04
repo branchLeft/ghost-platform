@@ -1,6 +1,6 @@
 --- a/default.hbs
 +++ b/default.hbs
-@@ -111,10 +111,11 @@
+@@ -110,10 +110,11 @@
  
              <div class="gh-copyright">
                  {{#unless @custom.footer_text}}

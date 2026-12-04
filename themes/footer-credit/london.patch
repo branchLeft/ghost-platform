@@ -1,6 +1,6 @@
 --- a/default.hbs
 +++ b/default.hbs
-@@ -98,7 +98,7 @@
+@@ -97,7 +97,7 @@
                  {{/if}}
              </div>
              <div class="gh-powered-by">

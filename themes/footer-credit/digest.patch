@@ -1,6 +1,6 @@
 --- a/default.hbs
 +++ b/default.hbs
-@@ -111,7 +111,7 @@
+@@ -110,7 +110,7 @@
                  {{/if}}
              </div>
              <div class="gh-powered-by">
@@ -9,4 +9,3 @@
              </div>
          </div>
      </footer>
-\ No newline at end of file

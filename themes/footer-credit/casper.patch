@@ -1,6 +1,6 @@
 --- a/default.hbs
 +++ b/default.hbs
-@@ -97,7 +97,9 @@
+@@ -96,7 +96,9 @@
                      {{navigation type="secondary"}}
                  </nav>
              </div>
