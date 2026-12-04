@@ -2,8 +2,10 @@
 // mistake in it is a forged or missing release. These checks pin what must not drift: it runs by
 // hand from main only; the signing key reaches the signing job alone and the bucket key reaches
 // the publish job alone, so no job can both sign and write; neither of those two installs
-// anything; a record is verified as the reader will read it before it is written; only the fast
-// path is accepted; the key written to is under the one folder the bucket key may write to; no
+// anything; a record or a hold is verified as the reader will read it before it is written; only
+// the route the attestation names is accepted, and it is one of two (a release on the fast path, a
+// consent hold on the consent route, signed by its own command and never written beside a
+// release); the key written to is under the one folder the bucket key may write to; no
 // input is spliced into a script; every action is pinned by SHA. Each case that breaks one
 // property in a copy of the real text requires the check to see it.
 import { test } from 'node:test';
@@ -38,6 +40,20 @@ export function problems(workflow: string): string[] {
     found.push('it must run by hand only: workflow_dispatch and no other trigger');
   }
   if (!/^permissions: \{\}$/m.test(workflow)) found.push('the default token must hold nothing');
+  // The route is a choice of two and reaches the scripts only through the top-level env.
+  if (
+    !/^ {6}route:\n {8}description: .*\n {8}required: true\n {8}type: choice\n {8}options:\n {10}- fast-path\n {10}- consent\n(?! {10}-)/m.test(
+      workflow
+    )
+  ) {
+    found.push('the route input must be a required choice of fast-path and consent');
+  }
+  if (!/^ {2}ROUTE: \$\{\{ inputs\.route \}\}$/m.test(workflow)) {
+    found.push('the route must reach the jobs through the top-level env ROUTE');
+  }
+  if (!/case "\$ROUTE" in fast-path\|consent\) ;; \*\) echo/.test(accept)) {
+    found.push('accept must refuse a route that is not fast-path or consent');
+  }
   if (/(id-token|attestations|packages|contents): write/.test(workflow)) {
     found.push('no job may hold a write grant: the record is written with the bucket key');
   }
@@ -90,10 +106,18 @@ export function problems(workflow: string): string[] {
   if (!/node services\/release-record\/src\/cli\.ts sign\b/.test(sign)) {
     found.push('sign must run the package command line');
   }
+  // A consent hold is signed by its own command and a release by the other, chosen by the route.
+  if (
+    !/if \[ "\$ROUTE" = "consent" \]; then\n {12}node services\/release-record\/src\/cli\.ts sign-hold \\\n[^]*?\n {10}else\n {12}node services\/release-record\/src\/cli\.ts sign \\\n/.test(
+      sign
+    )
+  ) {
+    found.push('sign must sign a hold with sign-hold on the consent route and a release with sign');
+  }
   if (/\baws\b/.test(sign)) found.push('sign must not reach the bucket');
   if (/cli\.ts sign\b/.test(publish)) found.push('publish must not sign');
 
-  // Accepted means attested on the fast path, for this version, by the promote workflow.
+  // Accepted means attested on the route named, for this version, by the promote workflow.
   if (
     !/signer-workflow branchLeft\/ghost-platform\/\.github\/workflows\/promote-candidate\.yml/.test(
       accept
@@ -110,20 +134,50 @@ export function problems(workflow: string): string[] {
   if (built === -1 || promoted === -1 || built > promoted) {
     found.push('accept must verify the tenant image was built on main by registry-push.yml first');
   }
-  if (!/route=fast-path/.test(accept) || !/grep -Fxq/.test(accept)) {
-    found.push('accept must require the fast path');
+  if (!/grep -Fxq "VERIFIED \$IMAGE@\$tenant route=\$ROUTE"/.test(accept)) {
+    found.push('accept must require the route it was told, exactly');
   }
 
   // The record is checked as the reader will read it, then written under the one folder.
+  if (
+    !/if \[ "\$ROUTE" = "consent" \]; then\n {12}node services\/release-record\/src\/cli\.ts verify-hold --file "\$file" --object-key "\$OBJECT_KEY"\n {10}else\n {12}node services\/release-record\/src\/cli\.ts verify --file "\$file" --object-key "\$OBJECT_KEY"\n {10}fi/.test(
+      publish
+    )
+  ) {
+    found.push('publish must verify a hold with verify-hold and a release with verify');
+  }
   const verify = publish.indexOf('cli.ts verify');
   const put = publish.indexOf('aws s3api put-object');
   if (verify === -1 || put === -1 || verify > put) {
     found.push('the record must be verified before it is written');
   }
-  if (!/--object-key "\$OBJECT_KEY"/.test(publish))
-    found.push('the reader check must name the object key');
-  if (!/release-records\/v1\/\*\.json\) ;;/.test(publish)) {
+  const readerCalls = publish.split('\n').filter((line) => /cli\.ts verify/.test(line));
+  if (
+    readerCalls.length !== 2 ||
+    readerCalls.some((line) => !/--object-key "\$OBJECT_KEY"/.test(line))
+  ) {
+    found.push('every reader check must name the object key');
+  }
+  if (!/ {12}fast-path:release-records\/v1\/\*\.json\) ;;/.test(publish)) {
     found.push('the object key must be checked to be under release-records/v1/ before the write');
+  }
+  // A release is never written under the consent folder, and a hold nowhere else.
+  if (
+    !/ {12}fast-path:release-records\/v1\/consent\/\*\) echo .*exit 1 ;;\n {12}fast-path:/.test(
+      publish
+    )
+  ) {
+    found.push('a release must be refused under the consent folder, before the release pattern');
+  }
+  if (
+    !/ {12}consent:release-records\/v1\/consent\/\*\.json\) ;;\n {12}\*\) echo .*exit 1 ;;/.test(
+      publish
+    )
+  ) {
+    found.push('a hold may be written under release-records/v1/consent/ and nowhere else');
+  }
+  if (!/case "\$ROUTE:\$OBJECT_KEY" in/.test(publish)) {
+    found.push('the object key must be checked together with the route');
   }
   if (!/--key "\$OBJECT_KEY"/.test(publish))
     found.push('the write must use the verified object key');
@@ -270,7 +324,54 @@ const sabotage: ReadonlyArray<readonly [string, string, string, RegExp]> = [
     '          aws s3 ls\n          args=()\n',
     /not reach the bucket/,
   ],
-  ['the accept job stops requiring the fast path', 'route=fast-path', 'route=consent', /fast path/],
+  [
+    'the accept job takes whichever route the attestation names',
+    'grep -Fxq "VERIFIED $IMAGE@$tenant route=$ROUTE"',
+    'grep -Fq "VERIFIED $IMAGE@$tenant"',
+    /require the route it was told/,
+  ],
+  [
+    'the accept job takes a route that is neither',
+    'case "$ROUTE" in fast-path|consent) ;; *) echo',
+    'case "$ROUTE" in *) ;; *) echo',
+    /neither|not fast-path or consent/,
+  ],
+  [
+    'the route is another trigger-time input spliced into a script',
+    '          case "$ROUTE" in',
+    '          echo ${{ inputs.route }}\n          case "$ROUTE" in',
+    /input is used outside|splice an expression/,
+  ],
+  [
+    'the route input accepts any text',
+    '        type: choice\n        options:\n          - fast-path\n          - consent\n',
+    '        type: string\n',
+    /required choice of fast-path and consent/,
+  ],
+  [
+    'a hold is signed with the release command',
+    'sign-hold \\',
+    'sign \\',
+    /sign a hold with sign-hold/,
+  ],
+  [
+    'a hold is verified as a release',
+    'cli.ts verify-hold --file',
+    'cli.ts verify --file',
+    /verify a hold with verify-hold/,
+  ],
+  [
+    'a release may be written under the consent folder',
+    '            fast-path:release-records/v1/consent/*) echo "::error::a release is never written under the consent folder"; exit 1 ;;\n',
+    '',
+    /refused under the consent folder/,
+  ],
+  [
+    'a hold may be written beside the releases',
+    '            consent:release-records/v1/consent/*.json) ;;',
+    '            consent:release-records/v1/*.json) ;;',
+    /nowhere else/,
+  ],
   [
     'the accept job names another signer',
     'promote-candidate.yml \\',
@@ -279,21 +380,27 @@ const sabotage: ReadonlyArray<readonly [string, string, string, RegExp]> = [
   ],
   [
     'the record is written before it is verified',
-    '          node services/release-record/src/cli.ts verify --file "$file" --object-key "$OBJECT_KEY"',
+    '          if [ "$ROUTE" = "consent" ]; then\n            node services/release-record/src/cli.ts verify-hold --file "$file" --object-key "$OBJECT_KEY"\n          else\n            node services/release-record/src/cli.ts verify --file "$file" --object-key "$OBJECT_KEY"\n          fi',
     '          true',
     /verified before it is written/,
   ],
   [
     'the reader check drops the object name',
-    ' --object-key "$OBJECT_KEY"\n',
-    '\n',
+    'verify --file "$file" --object-key "$OBJECT_KEY"\n',
+    'verify --file "$file"\n',
     /name the object key/,
   ],
   [
     'the write is not limited to the folder',
-    '            release-records/v1/*.json) ;;',
-    '            *.json) ;;',
+    '            fast-path:release-records/v1/*.json) ;;',
+    '            fast-path:*.json) ;;',
     /under release-records\/v1\//,
+  ],
+  [
+    'the object key is checked without the route',
+    'case "$ROUTE:$OBJECT_KEY" in',
+    'case "$OBJECT_KEY" in',
+    /checked together with the route/,
   ],
   [
     'an input is spliced into a script',

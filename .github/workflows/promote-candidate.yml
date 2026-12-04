@@ -11,8 +11,10 @@ name: Promote candidate
 # consent predicate, signed like any other, and whoever applies it refuses it.
 # Nothing here pushes an image or calls a host. Promote candidate runs after
 # promote-candidate-trigger.yml dispatches it, nightly or by hand, for a new Ghost pin, and hands
-# a fast-path release to release-record.yml, which writes the signed record to
-# our object storage. This workflow decides nothing about tenants: which of them
+# the verdict to release-record.yml, which writes a signed object to our object
+# storage: a release record for a fast-path release, a consent hold for a
+# release on the consent route, so "refused, awaiting consent" is told from
+# "never ran" without opening GitHub. This workflow decides nothing about tenants: which of them
 # move, and when, is the ring controller's, on our own servers.
 # promote/README.md has the fields, the four jobs and what is not claimed.
 
@@ -22,10 +24,10 @@ name: Promote candidate
 #           Installs the classifier's one dependency. Cannot sign.
 #   attest  checks the predicate file, signs it, verifies it as a host will, and
 #           proves a wrong signer is refused. Installs nothing.
-#   handoff dispatches the record writer for a fast-path predicate and for no
-#           other. Holds `actions: write` and nothing else; it signs nothing and
-#           decides nothing, because the record writer verifies the attestation
-#           again before it signs a record.
+#   handoff dispatches the record writer with the route the predicate names,
+#           fast-path or consent. Holds `actions: write` and nothing else; it signs
+#           nothing and decides nothing, because the record writer verifies the
+#           attestation again, for that route, before it signs anything.
 
 on:
   workflow_dispatch:
@@ -328,16 +330,18 @@ jobs:
             --signer-workflow branchLeft/ghost-platform/.github/workflows/promote-candidate.yml \
             --version "$VERSION" --from-version "$FROM_VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # The one step that calls the record writer. A fast-path verdict is dispatched
-  # to release-record.yml with the digest the attestation names; the consent route
-  # ends here with a line in the summary and no record, so a release the gates or
-  # the classifier refused never reaches the bucket. It reads the predicate the
-  # attest job signed and holds a single grant, `actions: write`: it cannot sign,
-  # cannot write a package and cannot reach the bucket. release-record.yml verifies
-  # the attestation itself before anything is signed, so this job is a courier and
-  # a wrong input here yields a refused record, not a forged one.
+  # The one step that calls the record writer. The verdict is dispatched to
+  # release-record.yml with the route and the digest the attestation names: a
+  # fast-path verdict becomes a release record, a consent verdict becomes a
+  # consent hold, an object of another kind that the ring controller never reads
+  # as a release. Neither route is silent. It reads the predicate the attest job
+  # signed and holds a single grant, `actions: write`: it cannot sign, cannot
+  # write a package and cannot reach the bucket. release-record.yml verifies the
+  # attestation itself, for the route named, before anything is signed, so this
+  # job is a courier and a wrong input here yields a refused object, not a forged
+  # one.
   handoff:
-    name: Hand a fast-path release to the record writer
+    name: Hand the verdict to the record writer
     needs: attest
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -355,7 +359,7 @@ jobs:
       # are read from the predicate that was signed and must agree with this
       # run's own inputs before anything is dispatched. The dispatch names main;
       # release-record.yml refuses any other ref itself.
-      - name: Dispatch the record writer on the fast path only
+      - name: Dispatch the record writer with the route the predicate names
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -363,15 +367,16 @@ jobs:
           set -euo pipefail
           predicate="$RUNNER_TEMP/promotion/predicate.json"
           route="$(jq -r '.route' "$predicate")"
-          if [ "$route" != "fast-path" ]; then
-            printf 'No release record written for %s: the route is %s.\n' "$VERSION" "$route" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          case "$route" in
+            fast-path | consent) ;;
+            *) echo "::error::the predicate names a route this workflow does not hand on"; exit 1 ;;
+          esac
           test "$(jq -r '.digest' "$predicate")" = "$IMAGE_DIGEST" || { echo "::error::the predicate is not for this digest"; exit 1; }
           test "$(jq -r '.version' "$predicate")" = "$VERSION" || { echo "::error::the predicate is not for this release"; exit 1; }
           test "$(jq -r '.fromVersion' "$predicate")" = "$FROM_VERSION" || { echo "::error::the predicate is not from this release"; exit 1; }
           gh workflow run release-record.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f route="$route" \
             -f ghost-version="$VERSION" \
             -f from-version="$FROM_VERSION" \
             -f images="ghost-tenant=$IMAGE_DIGEST"
-          printf 'Dispatched the release record writer for %s (%s).\n' "$VERSION" "$IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Dispatched the release record writer for %s (%s), route %s.\n' "$VERSION" "$IMAGE_DIGEST" "$route" >> "$GITHUB_STEP_SUMMARY"

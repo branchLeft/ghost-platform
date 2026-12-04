@@ -1,12 +1,13 @@
 // What calls the release record writer. A nightly schedule, or a manual run with no input, starts
 // the trigger (promote-candidate-trigger.yml), which starts Promote candidate when the head of
 // main carries a new Ghost pin; a fast-path verdict from that workflow starts the record writer
-// (its handoff job). Both are couriers: the record writer verifies the attestation itself before
+// (its handoff job), on the fast path and on the consent route, so a candidate that was refused leaves
+// a consent hold and is not silent. Both are couriers: the record writer verifies the attestation itself before
 // it signs. These checks pin what must not drift: the trigger fires on a schedule and by hand
 // and on nothing else, takes no input, and acts only on main (a fork or a branch cannot make it
 // release); the trigger holds contents read and actions write and nothing else; the handoff job holds actions write and nothing else, runs
-// after the job that signs, dispatches only on the fast path and only for the digest and
-// releases this run was given; neither signs, publishes or reads a secret; no input is spliced
+// after the job that signs, dispatches only the two routes the writer knows and only for the digest and
+// releases this run was given, and names the route the signed predicate names; neither signs, publishes or reads a secret; no input is spliced
 // into a script; every action is pinned by SHA. Each case that breaks one property in a copy of
 // the real text requires the check to see it, and the real text is clean.
 import { test } from 'node:test';
@@ -180,18 +181,22 @@ export function handoffProblems(workflow: string): string[] {
   if (/uses: actions\/(checkout|attest|setup-)/.test(handoff) || /\bpnpm|npm |pip /.test(handoff)) {
     found.push('handoff checks out and installs nothing');
   }
-  // Route and identity: the dispatch is the fast path only, for what this run was given.
+  // Route and identity: the fast path and the consent route are handed on, and nothing else,
+  // for what this run was given. A consent verdict leaves a hold; it is never silent.
   if (
-    !/route="\$\(jq -r '\.route' "\$predicate"\)"\n {10}if \[ "\$route" != "fast-path" \]; then/.test(
+    !/route="\$\(jq -r '\.route' "\$predicate"\)"\n {10}case "\$route" in\n {12}fast-path \| consent\) ;;\n {12}\*\) echo "::error::[^"]*"; exit 1 ;;\n {10}esac\n/.test(
       step
     )
   ) {
-    found.push('handoff must read the route and stop unless it is the fast path');
+    found.push('handoff must read the route and hand on the fast path and the consent route only');
   }
-  if (!/printf .*the route is %s.*\n {12}exit 0/.test(step)) {
-    found.push('a refused route must leave a line in the summary and dispatch nothing');
+  if (!/-f route="\$route"/.test(step)) {
+    found.push("the dispatch must pass the predicate's route, as read");
   }
-  const gate = step.indexOf('"$route" != "fast-path"');
+  if (/exit 0/.test(step)) {
+    found.push('no route may end the step without a dispatch: a consent verdict is not silent');
+  }
+  const gate = step.indexOf('case "$route" in');
   const run = step.indexOf('gh workflow run release-record.yml');
   if (gate === -1 || run === -1 || gate > run) {
     found.push('the route check must come before the dispatch');
@@ -466,16 +471,34 @@ const handoffSabotage: readonly Case[] = [
     /reads no secret/,
   ],
   [
-    'the handoff dispatches on the consent route too',
-    'if [ "$route" != "fast-path" ]; then',
-    'if [ "$route" = "never" ]; then',
-    /stop unless it is the fast path/,
+    'the handoff stops handing on the consent route',
+    'fast-path | consent) ;;',
+    'fast-path) ;;',
+    /fast path and the consent route only/,
   ],
   [
-    'a refused route is silent',
-    'printf \'No release record written for %s: the route is %s.\\n\' "$VERSION" "$route" >> "$GITHUB_STEP_SUMMARY"\n            exit 0',
-    'exit 0',
-    /leave a line in the summary/,
+    'the handoff hands on any route the predicate names',
+    'fast-path | consent) ;;\n            *) echo "::error::the predicate names a route this workflow does not hand on"; exit 1 ;;',
+    '*) ;;',
+    /fast path and the consent route only/,
+  ],
+  [
+    'a consent verdict is silent again',
+    '          case "$route" in\n            fast-path | consent) ;;',
+    '          case "$route" in\n            consent) printf \'none\\n\' >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;\n            fast-path | consent) ;;',
+    /not silent/,
+  ],
+  [
+    'the dispatch drops the route',
+    '            -f route="$route" \\\n',
+    '',
+    /pass the predicate's route|exactly the record writer's inputs/,
+  ],
+  [
+    'the dispatch names a fixed route',
+    '-f route="$route"',
+    '-f route=fast-path',
+    /pass the predicate's route/,
   ],
   [
     'the digest is not checked against this run',
@@ -509,8 +532,8 @@ const handoffSabotage: readonly Case[] = [
   ],
   [
     'a step can be skipped',
-    '      - name: Dispatch the record writer on the fast path only\n        shell: bash',
-    '      - name: Dispatch the record writer on the fast path only\n        if: always()\n        shell: bash',
+    '      - name: Dispatch the record writer with the route the predicate names\n        shell: bash',
+    '      - name: Dispatch the record writer with the route the predicate names\n        if: always()\n        shell: bash',
     /can be skipped/,
   ],
 ];
