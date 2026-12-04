@@ -3,14 +3,14 @@
 The route this file serves is no longer how a tenant is created (2 December 2026). A tenant is a record in the portal database, applied by the provisioning controller. This key stays for the existing workflow until that workflow is removed.
 
 `tenant-passphrase-escrow.pub.pem` is the **public** half of the platform
-owner's escrow keypair. `provision-tenant.yml` encrypts each newly minted tenant
+owner's escrow keypair. The retired `provision-tenant.yml` encrypted each newly minted tenant
 stack passphrase to it and publishes the ciphertext in the run, because
 `branchLeft/ghost-platform` is public and there is no other channel a run can use
 to hand a human a secret.
 
 **This directory must never contain a private key.** The repository-wide
 committed-secret guard is not a key detector, so the check that matters is the
-one in `scripts/escrow-tenant-passphrase.py`: it refuses a file carrying a
+one in `scripts/escrow-tenant-passphrase.py` (retired with the workflow; git keeps it): it refuses a file carrying a
 `PRIVATE KEY` block outright, and the workflow calls it before it mints anything.
 
 ## Generating the keypair — once, by the platform owner
@@ -47,7 +47,7 @@ openssl pkeyutl -decrypt -inkey ~/tenant-passphrase-escrow.key \
   -in escrow.bin
 ```
 
-`test_escrow_tenant_passphrase.py` asserts that exact command against a
+the test that asserted that exact command (removed with the script) checked a
 ciphertext the escrow script produced, so the two cannot drift apart. The hash
 options are named on both sides on purpose: `rsa_oaep_md` and `rsa_mgf1_md` are
 separate options that default differently across OpenSSL versions, and a decrypt
