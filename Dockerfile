@@ -228,10 +228,12 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.branchleft.sh
 # this, so the root-only chown path in the entrypoint is not the deployed one.
 USER 1000
 
-# Ghost's public site API answers 200 once the server is listening and its
-# config loaded (CON-14). It needs no database credentials to answer.
+# The admin API's unauthenticated site endpoint answers 200 once the server is
+# listening and its config loaded (CON-14). It needs no database credentials to
+# answer. With an https `url` Ghost redirects any request that lacks
+# X-Forwarded-Proto: https, so the probe sends it, as render-core's compose does.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-2368}/ghost/api/admin/site/" || exit 1
+  CMD wget -q -O /dev/null --header 'X-Forwarded-Proto: https' "http://127.0.0.1:${PORT:-2368}/ghost/api/admin/site/" || exit 1
 
 ENTRYPOINT ["docker-entrypoint.branchleft.sh"]
 CMD ["node", "current/index.js"]
