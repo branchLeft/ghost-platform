@@ -8,11 +8,13 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - services/release-classifier/**
       - .github/workflows/release-classifier-ci.yml
   pull_request:
     branches: [main]
     paths:
+      - '.github/actions/setup-pnpm-node/**'
       - services/release-classifier/**
       - .github/workflows/release-classifier-ci.yml
 
