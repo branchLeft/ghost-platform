@@ -58,7 +58,8 @@ RUN pnpm prune --prod
 
 FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS runtime
 
-RUN apk upgrade --no-cache zlib
+# libcrypto3 and libssl3 3.5.9-r0 carry high CVEs fixed in 3.5.10-r0.
+RUN apk upgrade --no-cache zlib libcrypto3 libssl3
 
 # npm is not needed to run the service, and its bundled packages are findings
 # of their own, so the shipped image carries none.
@@ -79,7 +80,9 @@ COPY --from=build /app/drizzle ./drizzle
 # volume, which the host mounts and names in STORAGE_GATEWAY_STORE_ANCHOR_PATH.
 RUN mkdir -p /var/lib/storage-gateway && chown node:node /var/lib/storage-gateway
 
-USER node
+# Numeric uid:gid of the node user in this base (1000:1000), so the image gate
+# (CON-4) can read it. Same user as before: the chown above is by name.
+USER 1000:1000
 
 # The tenant-facing listener and the admin listener. The host decides the
 # address each binds to (STORAGE_GATEWAY_LISTEN_HOST and
