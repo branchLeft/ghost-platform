@@ -113,6 +113,11 @@ async function withRegisterWrites(work: () => Promise<void>): Promise<void> {
     await fx.admin.query(
       'REVOKE INSERT, UPDATE, DELETE ON portal.tenant_register FROM portal_tenant'
     );
+    // The register's trigger recorded the rows the work added; they go with them.
+    await fx.admin.query('DELETE FROM portal.tenant_history WHERE tenant_id NOT IN ($1, $2)', [
+      TENANT_A,
+      TENANT_B,
+    ]);
     await fx.adminDb
       .delete(tenantRegister)
       .where(notInArray(tenantRegister.tenantId, [TENANT_A, TENANT_B]));

@@ -481,7 +481,7 @@
   {
     "change": "added",
     "path": "output.ghostSettings",
-    "after": "{\n  \"codeinjection_head\": \"\",\n  \"codeinjection_foot\": \"\",\n  \"codeInjectionExplainer\": \"ALL_CAPS_PLACEHOLDER: code injection explainer copy\",\n  \"footerCredit\": {\n    \"text\": \"FOOTER_CREDIT_TEXT\",\n    \"url\": \"PUBLICPRESS_MAIN_SITE_URL\",\n    \"keepGhostCredit\": true\n  },\n  \"members_support_address\": \"hello@zero-mail.example.test\",\n  \"heading_font\": \"\",\n  \"body_font\": \"\",\n  \"social_web\": false\n}\n",
+    "after": "{\n  \"codeinjection_head\": \"\",\n  \"codeinjection_foot\": \"\",\n  \"codeInjectionExplainer\": \"ALL_CAPS_PLACEHOLDER: code injection explainer copy\",\n  \"footerCredit\": {\n    \"segments\": [\n      {\n        \"text\": \"Powered by \"\n      },\n      {\n        \"text\": \"PublicPress\",\n        \"url\": \"https://publicpress.co.uk/\"\n      },\n      {\n        \"text\": \". Published with \"\n      },\n      {\n        \"text\": \"Ghost\",\n        \"url\": \"https://ghost.org\"\n      },\n      {\n        \"text\": \".\"\n      }\n    ],\n    \"keepGhostCredit\": false\n  },\n  \"members_support_address\": \"hello@zero-mail.example.test\",\n  \"heading_font\": \"\",\n  \"body_font\": \"\",\n  \"social_web\": false\n}\n",
     "decision": "render-core-artefact"
   },
   {

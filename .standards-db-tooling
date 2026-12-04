@@ -110,6 +110,12 @@ portal/data/test/helpers.ts
 # role's write privileges as an administrator, and undoes them after each case.
 portal/data/test/registerWrites.test.ts
 
+# Test of the settings and placement history: as an administrator it drops the
+# history trigger and adds a refusing check inside rolled-back transactions to
+# prove a change then leaves no history, and as each portal role it attempts the
+# writes the grants must refuse. Every statement is the thing being proven.
+portal/data/test/tenantSettingsHistory.test.ts
+
 # Test of the prospect role's boundary: as an administrator it tampers with
 # the request table's checks and grants inside a rolled-back transaction to
 # prove each control fails closed, and reads the role's catalog facts back.

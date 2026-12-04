@@ -16,6 +16,10 @@ name: Portal journey
 #     and dated, the tenant's acceptance;
 #   - portal-journey-owner-publishes-document: the owner publishes a version in
 #     the console and the tenant's documents page shows it;
+#   - portal-journey-documents-refused: the owner's Approve refused by name
+#     until the tenant has accepted the terms and the usage document;
+#   - portal-journey-documents-accepted: the tenant accepts on its own screen
+#     and the same Approve then goes through;
 #   - portal-journey-controls: the screenshots of the deliberate failures.
 # A feature with no screen in the portal has no walk, and the summary of every
 # run lists the walks it made.
@@ -408,6 +412,24 @@ jobs:
         with:
           name: portal-journey-owner-publishes-document
           path: journey-screenshots/owner-publishes-document/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the screenshots, the documents gate refusing Approve
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-journey-documents-refused
+          path: journey-screenshots/documents-refused/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the screenshots, the documents accepted, then Approve
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-journey-documents-accepted
+          path: journey-screenshots/documents-accepted/*.png
           if-no-files-found: error
           retention-days: 30
 

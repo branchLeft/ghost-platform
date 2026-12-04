@@ -6,9 +6,6 @@ import type { Target } from './target.js';
 
 /** portal/apps, where `dist/<app>/main.js` is run from, as the image's working directory is. */
 const APPS_DIR = fileURLToPath(new URL('../../', import.meta.url));
-const MOCK_ENTRY = fileURLToPath(
-  new URL('../../../../services/provisioning-controller/dist/mock/main.js', import.meta.url)
-);
 
 /** The last of a process's output kept for a failure message; never a value the test chose to hide. */
 const OUTPUT_KEPT = 8000;
@@ -61,12 +58,6 @@ function track(
       await Promise.race([done, new Promise<void>((resolve) => setTimeout(resolve, 10_000))]);
     },
   };
-}
-
-/** The provisioning mock, built in `services/provisioning-controller/dist/mock`, as its own process. */
-export function startMock(env: Readonly<Record<string, string>>): Running & { exited(): boolean } {
-  const child = spawn(process.execPath, [MOCK_ENTRY], { env: { ...env }, stdio: 'pipe' });
-  return track('provisioning-mock', child, () => child.kill('SIGTERM'));
 }
 
 export type AppName = 'tenant' | 'console';

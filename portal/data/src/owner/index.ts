@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, lte, sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import {
   TenantNotBillableError,
@@ -7,13 +7,14 @@ import {
   parsePaymentState,
   type BillingView,
 } from '../billing.js';
-import { connect, enterRole, type PortalDb, type Tx } from '../db.js';
+import { bind, connect, enterRole, type PortalDb, type Tx } from '../db.js';
 import { deriveHealthView } from '../healthView.js';
 import { deriveReading, type HealthView } from '../reading.js';
 import {
   InvalidPublicationError,
   SUBPROCESSOR_NOTICE_DAYS,
   deriveDocumentView,
+  pendingDocuments,
   type DocumentKind,
   type DocumentView,
   type SubprocessorEntry,
@@ -30,6 +31,7 @@ import {
 import type { DemoRequestView } from '../demoRequest.js';
 import type { DemoEventView, DemoSummary, HostnameView } from '../demoLifecycle.js';
 import {
+  documentAcceptance,
   documentVersion,
   healthReading,
   professionalEnquiry,
@@ -38,6 +40,7 @@ import {
   supportAccessRequest,
   tenantBilling,
   tenantErasureRequest,
+  tenantHistory,
   tenantRegister,
 } from '../schema.js';
 import {
@@ -47,9 +50,27 @@ import {
   type SupportRequestView,
 } from '../supportAccess.js';
 import { deriveErasureView, type ErasureRequestView } from '../tenantErasure.js';
+import { CUSTOM_DOMAIN_FQDN_PATTERN } from '../customDomain.js';
+import {
+  DemoHasNoTierError,
+  PlacementTakenError,
+  SettingTenantNotRegisteredError,
+  deriveHistoryEntry,
+  parseChangedBy,
+  parseLimits,
+  parseMailIdentity,
+  parsePlacement,
+  parseTier,
+  type HistoryEntry,
+  type MailIdentity,
+  type TenantLimits,
+  type TenantPlacement,
+  type TenantSettingsView,
+} from '../tenantSettings.js';
 
 export { MalformedScrapeError, type HealthView } from '../reading.js';
 export {
+  ACCEPTABLE_KINDS,
   DOCUMENT_KINDS,
   InvalidPublicationError,
   SUBPROCESSOR_NOTICE_DAYS,
@@ -95,6 +116,23 @@ export {
   type PaymentState,
 } from '../billing.js';
 export { TenantNotRegisteredError } from '../tenant/session.js';
+export {
+  DemoHasNoTierError,
+  HISTORY_FIELDS,
+  InvalidTenantSettingError,
+  PLACEMENT_RINGS,
+  PlacementTakenError,
+  SettingTenantNotRegisteredError,
+  TENANT_TIERS,
+  type HistoryEntry,
+  type HistoryField,
+  type MailIdentity,
+  type PlacementRing,
+  type TenantLimits,
+  type TenantPlacement,
+  type TenantSettingsView,
+  type TenantTier,
+} from '../tenantSettings.js';
 
 /** A tenant being registered: the register row, plus the name it signed up under. */
 export interface NewTenantRegistration extends TenantRegistration {
@@ -145,6 +183,7 @@ export class OwnerDb {
       // The account and the register row go in one transaction: a refused name
       // leaves no account behind to block a retry under the same organisation.
       await this.run(async (tx) => {
+        await bind(tx, 'portal.changed_by', 'registration');
         const [created] = await tx
           .insert(account)
           .values({ identityOrgId: registration.zitadelOrgId })
@@ -168,6 +207,121 @@ export class OwnerDb {
       }
       throw error;
     }
+  }
+
+  /**
+   * Applies one settings or placement change to a registered tenant's row and
+   * returns its new state. The history row is written by the register's own
+   * trigger in this transaction, under `changedBy`; this method only binds the
+   * label, so a change that reaches the database by any other route is recorded
+   * too. A tenant that is not registered is refused with
+   * `SettingTenantNotRegisteredError`, and nothing is written.
+   */
+  private async changeSettings(
+    tenantId: string,
+    changedBy: string,
+    set: Partial<typeof tenantRegister.$inferInsert>
+  ): Promise<TenantSettingsView> {
+    const id = parseTenantId(tenantId);
+    const author = parseChangedBy(changedBy);
+    try {
+      return await this.run(async (tx) => {
+        await bind(tx, 'portal.changed_by', author);
+        const [row] = await tx
+          .update(tenantRegister)
+          .set(set)
+          .where(eq(tenantRegister.tenantId, id))
+          .returning();
+        if (row === undefined) throw new SettingTenantNotRegisteredError();
+        return deriveSettingsView(row);
+      });
+    } catch (error) {
+      const refused = readDatabaseError(error);
+      if (
+        refused?.code === UNIQUE_VIOLATION &&
+        refused.constraint === 'tenant_register_host_slot_unique'
+      ) {
+        throw new PlacementTakenError();
+      }
+      if (refused?.constraint === 'tenant_register_tier_not_demo') throw new DemoHasNoTierError();
+      throw error;
+    }
+  }
+
+  /** Sets a real tenant's tier. A demo slot is refused with `DemoHasNoTierError`. */
+  async setTier(tenantId: string, tier: string, changedBy: string): Promise<TenantSettingsView> {
+    return this.changeSettings(tenantId, changedBy, { tier: parseTier(tier) });
+  }
+
+  /** Sets the three limits together; a null clears that limit. */
+  async setLimits(
+    tenantId: string,
+    limits: TenantLimits,
+    changedBy: string
+  ): Promise<TenantSettingsView> {
+    const parsed = parseLimits(limits);
+    return this.changeSettings(tenantId, changedBy, {
+      limitStorageMb: parsed.storageMb,
+      limitMonthlyMail: parsed.monthlyMail,
+      limitMemoryMb: parsed.memoryMb,
+    });
+  }
+
+  /** Sets, or given null clears, the domain and DKIM selector the tenant's mail is signed for. */
+  async setMailIdentity(
+    tenantId: string,
+    identity: MailIdentity | null,
+    changedBy: string
+  ): Promise<TenantSettingsView> {
+    const parsed =
+      identity === null ? null : parseMailIdentity(identity, CUSTOM_DOMAIN_FQDN_PATTERN);
+    return this.changeSettings(tenantId, changedBy, {
+      mailDomain: parsed?.domain ?? null,
+      mailDkimSelector: parsed?.dkimSelector ?? null,
+    });
+  }
+
+  /**
+   * Sets the ring, host and slot together. A host and slot another tenant holds
+   * is refused with `PlacementTakenError`: the register's unique constraint
+   * decides, so two placements racing for one slot cannot both win.
+   */
+  async setPlacement(
+    tenantId: string,
+    placement: TenantPlacement,
+    changedBy: string
+  ): Promise<TenantSettingsView> {
+    const parsed = parsePlacement(placement);
+    return this.changeSettings(tenantId, changedBy, {
+      ring: parsed.ring,
+      host: parsed.host,
+      slot: parsed.slot,
+    });
+  }
+
+  /** One tenant's settings and placement; null when it is not registered. */
+  async settingsOf(tenantId: string): Promise<TenantSettingsView | null> {
+    const id = parseTenantId(tenantId);
+    return this.run(async (tx) => {
+      const [row] = await tx.select().from(tenantRegister).where(eq(tenantRegister.tenantId, id));
+      return row ? deriveSettingsView(row) : null;
+    });
+  }
+
+  /**
+   * One tenant's history of settings and placement changes, oldest first: the
+   * console's read. It writes nothing, and the owner role holds no privilege to.
+   */
+  async historyOf(tenantId: string): Promise<HistoryEntry[]> {
+    const id = parseTenantId(tenantId);
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(tenantHistory)
+        .where(eq(tenantHistory.tenantId, id))
+        .orderBy(asc(tenantHistory.changedAt), asc(tenantHistory.historyId));
+      return rows.map(deriveHistoryEntry);
+    });
   }
 
   async listTenants(): Promise<TenantRegistration[]> {
@@ -494,6 +648,30 @@ export class OwnerDb {
   }
 
   /**
+   * The documents in force at `now` that `tenantId` has not accepted at that
+   * version, in the order of `ACCEPTABLE_KINDS`: the read behind the gate a
+   * promotion waits on. The same rule as the tenant's own view of what awaits
+   * it (`pendingDocuments`), read across tenants for the one named. A tenant
+   * with no acceptance at all has every document in force pending, so one that
+   * is not registered is never let through. It writes nothing.
+   */
+  async pendingAcceptances(tenantId: string, now: Date): Promise<DocumentView[]> {
+    const id = parseTenantId(tenantId);
+    return this.run(async (tx) => {
+      const current = await tx
+        .selectDistinctOn([documentVersion.kind])
+        .from(documentVersion)
+        .where(lte(documentVersion.effectiveAt, now))
+        .orderBy(asc(documentVersion.kind), desc(documentVersion.version));
+      const accepted = await tx
+        .select({ kind: documentAcceptance.kind, version: documentAcceptance.version })
+        .from(documentAcceptance)
+        .where(eq(documentAcceptance.tenantId, id));
+      return pendingDocuments(current.map(deriveDocumentView), accepted);
+    });
+  }
+
+  /**
    * Publishes the next version of a document. The version number is the
    * previous one plus one. A sub-processor list version must name at least one
    * entry and carries a notice period of at least `SUBPROCESSOR_NOTICE_DAYS`
@@ -555,6 +733,29 @@ export class OwnerDb {
       return deriveDocumentView(inserted[0]!);
     });
   }
+}
+
+/** A register row as the console reads its settings and placement. */
+function deriveSettingsView(row: typeof tenantRegister.$inferSelect): TenantSettingsView {
+  return {
+    tenantId: row.tenantId,
+    tier: row.tier === null ? null : parseTier(row.tier),
+    limits: {
+      storageMb: row.limitStorageMb,
+      monthlyMail: row.limitMonthlyMail,
+      memoryMb: row.limitMemoryMb,
+    },
+    mailIdentity:
+      row.mailDomain === null || row.mailDkimSelector === null
+        ? null
+        : { domain: row.mailDomain, dkimSelector: row.mailDkimSelector },
+    federationEnabled: row.federationEnabled,
+    placement: parsePlacement({
+      ring: row.ring as TenantPlacement['ring'],
+      host: row.host,
+      slot: row.slot,
+    }),
+  };
 }
 
 /** Refuses a tenant that is not registered or is a demo slot: only a real tenant is billed. */

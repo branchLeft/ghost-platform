@@ -706,8 +706,10 @@ needs the same `PORTAL_TEST_DATABASE_URL` as the tests, a browser
 The tenant portal and the owner console run as their own processes, each
 configured only by the variables and files it reads in production, against the
 fixture database, an HTTP test identity provider (`test/idpServer.ts`), the
-provisioning mock (`services/provisioning-controller/dist/mock`) as its own
-process, and an SMTP server standing in for the mail host. Set `JOURNEY_IMAGE`
+provisioning mock (`services/provisioning-controller/dist/mock`) served in the
+rig's own process over the fixture database, with the real documents gate
+(`src/provisioning/documentsGate.ts`) in front of Approve, and an SMTP server
+standing in for the mail host. Set `JOURNEY_IMAGE`
 to a `registry/name@sha256:...` reference and the two applications run from that
 image instead, on the host network; a tag is refused. The rig, the identity
 provider and the mail double are never in the image.
@@ -717,7 +719,10 @@ provider and the mail double are never in the image.
   Essentials site, with the tenant's home, the request's confirmation and the
   queue after the click photographed between. `PROFESSIONAL_JOURNEY` is the
   second run, the Professional enquiry to its confirmation, with the mail
-  double holding one message. To add a screen, add one `JourneyStep`: whose page
+  double holding one message. `REFUSED_JOURNEY` and `ACCEPTED_JOURNEY`
+  (`test/journey/steps/documents.ts`) are the promotion gate: with terms and
+  usage published, Approve is refused by name and the request stays waiting; once
+  the tenant has accepted both, Approve proceeds. To add a screen, add one `JourneyStep`: whose page
   it is, how to reach the screen, and the placeholder text it must show.
 - Each delivered feature with a screen has its own walk in the same file, with
   its own screenshot directory (one CI artifact each): `MODERATION_SETTINGS_WALK`

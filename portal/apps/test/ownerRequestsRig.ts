@@ -1,5 +1,6 @@
 import type { AddressInfo } from 'node:net';
 import type { OwnerDb } from 'ghost-platform-portal-data/owner';
+import type { DocumentsGate } from '../../../services/provisioning-controller/src/service/documentsGate.js';
 import { createMock, type Mock } from '../../../services/provisioning-controller/mock/server.js';
 import { createOwnerConsole } from '../src/console/app.js';
 import { Browser, serve, type Running } from './browser.js';
@@ -61,6 +62,8 @@ export interface RigOptions {
   readonly registered?: readonly string[];
   /** Demos whose request the register cannot find; every other demo has one. */
   readonly demosWithoutRequest?: readonly string[];
+  /** What the controller's approval waits on; left out, no tenant has a document pending. */
+  readonly documents?: DocumentsGate;
 }
 
 /** The request ids the mock hands out, in order, so a test can name them. */
@@ -83,6 +86,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
       tenants: new Map([[TENANT_CREDENTIAL, TENANT_ONE]]),
     },
     tenants: [TENANT_ONE, TENANT_TWO, TENANT_THREE],
+    ...(options.documents === undefined ? {} : { documents: options.documents }),
     newId: () => {
       counter += 1;
       return requestId(counter);

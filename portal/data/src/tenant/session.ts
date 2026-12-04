@@ -11,6 +11,7 @@ import {
   TermsNotAcceptedError,
   deriveAcceptanceView,
   deriveDocumentView,
+  pendingDocuments,
   type AcceptanceView,
   type DocumentKind,
   type DocumentView,
@@ -79,6 +80,7 @@ import {
 } from '../supportAccess.js';
 import { deriveErasureView, type ErasureView } from '../tenantErasure.js';
 import { parseTenantId } from '../tenantId.js';
+import { parseChangedBy } from '../tenantSettings.js';
 import { assertBindingIntact } from './binding.js';
 import { parseTenantKind, type TenantKind } from '../tenantKind.js';
 import { bindTenant, type TenantScope } from './scope.js';
@@ -378,13 +380,7 @@ export class TenantDb {
    */
   async pendingAcceptances(scope: TenantScope, now: Date): Promise<DocumentView[]> {
     const accepted = await this.run(scope, (tx) => tx.select().from(documentAcceptance));
-    const have = new Set(accepted.map((row) => `${row.kind}:${row.version}`));
-    const pending: DocumentView[] = [];
-    for (const kind of ACCEPTABLE_KINDS) {
-      const current = await this.currentDocument(scope, kind, now);
-      if (current && !have.has(`${current.kind}:${current.version}`)) pending.push(current);
-    }
-    return pending;
+    return pendingDocuments(await this.currentDocuments(scope, now), accepted);
   }
 
   /** The gate: throws `TermsNotAcceptedError` while any current document is unaccepted. */
@@ -507,6 +503,8 @@ export class TenantDb {
       const row = rows[0];
       if (!row) throw new TenantNotRegisteredError();
       if (parseTenantKind(row.kind) !== 'REAL') throw new FederationNotAvailableError();
+      // The register's history trigger records this change under this label.
+      await bind(tx, 'portal.changed_by', parseChangedBy(request.updatedBy));
       await tx
         .update(tenantRegister)
         .set({

@@ -10,6 +10,7 @@ import {
   pgSchema,
   primaryKey,
   foreignKey,
+  index,
   text,
   timestamp,
   unique,
@@ -21,6 +22,14 @@ import { ERASURE_STATUSES } from './tenantErasure.js';
 import { TENANT_KINDS } from './tenantKind.js';
 import { BILLING_REFERENCE_PATTERN, CARD_NUMBER_LIKE_PATTERN, PAYMENT_STATES } from './billing.js';
 import { TENANT_NAME_PATTERN } from './tenantName.js';
+import {
+  CHANGED_BY_MAX,
+  DKIM_SELECTOR_PATTERN,
+  HISTORY_FIELDS,
+  PLACEMENT_HOST_PATTERN,
+  PLACEMENT_RINGS,
+  TENANT_TIERS,
+} from './tenantSettings.js';
 import { CUSTOM_DOMAIN_FQDN_PATTERN, VERIFICATION_TOKEN_PATTERN } from './customDomain.js';
 import {
   DEMO_STATES,
@@ -83,6 +92,18 @@ export const tenantRegister = portal
       federationEnabled: boolean('federation_enabled').notNull().default(false),
       federationUpdatedBy: text('federation_updated_by'),
       federationUpdatedAt: timestamp('federation_updated_at', { withTimezone: true }),
+      // Settings the owner sets. Unset (null) until set; the tenant role holds
+      // no write privilege on any of them.
+      tier: text('tier'),
+      limitStorageMb: integer('limit_storage_mb'),
+      limitMonthlyMail: integer('limit_monthly_mail'),
+      limitMemoryMb: integer('limit_memory_mb'),
+      mailDomain: text('mail_domain'),
+      mailDkimSelector: text('mail_dkim_selector'),
+      // Placement: the ring, and the host and slot the tenant runs in.
+      ring: text('ring'),
+      host: text('host'),
+      slot: integer('slot'),
     },
     (table) => [
       check(
@@ -94,6 +115,33 @@ export const tenantRegister = portal
         'tenant_register_federation_demo_off',
         sql`NOT (${table.federationEnabled} AND ${table.kind} = 'DEMO')`
       ),
+      check(
+        'tenant_register_tier_known',
+        sql`${table.tier} IN (${sql.raw(sqlList(TENANT_TIERS))})`
+      ),
+      // A demo slot is not a paying tenant: it has no tier.
+      check(
+        'tenant_register_tier_not_demo',
+        sql`NOT (${table.tier} IS NOT NULL AND ${table.kind} = 'DEMO')`
+      ),
+      check('tenant_register_limit_storage_positive', sql`${table.limitStorageMb} > 0`),
+      check('tenant_register_limit_mail_not_negative', sql`${table.limitMonthlyMail} >= 0`),
+      check('tenant_register_limit_memory_positive', sql`${table.limitMemoryMb} > 0`),
+      // The sending domain and its DKIM selector go together or not at all.
+      check(
+        'tenant_register_mail_identity_shape',
+        sql`(${table.mailDomain} IS NULL) = (${table.mailDkimSelector} IS NULL) AND ${table.mailDomain} ~ ${sql.raw(`'${CUSTOM_DOMAIN_FQDN_PATTERN}'`)} AND ${table.mailDkimSelector} ~ ${sql.raw(`'${DKIM_SELECTOR_PATTERN}'`)}`
+      ),
+      check(
+        'tenant_register_ring_known',
+        sql`${table.ring} IN (${sql.raw(sqlList(PLACEMENT_RINGS))})`
+      ),
+      // A host and a slot on it go together or not at all, and no two tenants share one.
+      check(
+        'tenant_register_placement_shape',
+        sql`(${table.host} IS NULL) = (${table.slot} IS NULL) AND ${table.host} ~ ${sql.raw(`'${PLACEMENT_HOST_PATTERN}'`)} AND ${table.slot} >= 0`
+      ),
+      unique('tenant_register_host_slot_unique').on(table.host, table.slot),
       // The name a customer signed up under, in its stored (normalised) form.
       // Null for a demo slot. Unique, so a second sign-up under a taken name is
       // refused by the table even to a statement that skips the code.
@@ -140,6 +188,59 @@ export const account = portal
         for: 'select',
         to: portalTenant,
         using: sql`${table.accountId} = (SELECT ${tenantRegister.accountId} FROM ${tenantRegister} WHERE ${tenantRegister.tenantId} = public.bound_tenant())`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
+ * The append-only history of every change to a tenant's settings or placement:
+ * one row per field changed, with its old and new value as text, the
+ * database-clock time, who the caller said made it and the database login it
+ * came through. The rows are written by a trigger on the register in the same
+ * transaction as the change (migration 0022), never by application code, so no
+ * write path can skip one. Nobody but the table's owner can write here: the
+ * tenant role holds no privilege on it at all, and the owner role may read
+ * (the console's history of one tenant) and nothing else. The first rows of an
+ * existing tenant are its state when this table was added.
+ */
+export const tenantHistory = portal
+  .table(
+    'tenant_history',
+    {
+      historyId: uuid('history_id').primaryKey().defaultRandom(),
+      tenantId: uuid('tenant_id')
+        .notNull()
+        .references(() => tenantRegister.tenantId),
+      field: text('field').notNull(),
+      oldValue: text('old_value'),
+      newValue: text('new_value'),
+      changedAt: timestamp('changed_at', { withTimezone: true })
+        .notNull()
+        .default(sql`clock_timestamp()`),
+      changedBy: text('changed_by'),
+      changedByLogin: text('changed_by_login').notNull(),
+    },
+    (table) => [
+      check(
+        'tenant_history_field_known',
+        sql`${table.field} IN (${sql.raw(sqlList(HISTORY_FIELDS))})`
+      ),
+      check(
+        'tenant_history_changed_by_length',
+        sql`length(${table.changedBy}) BETWEEN 1 AND ${sql.raw(String(CHANGED_BY_MAX))}`
+      ),
+      check(
+        'tenant_history_value_changed',
+        sql`${table.oldValue} IS DISTINCT FROM ${table.newValue}`
+      ),
+      index('tenant_history_tenant_time').on(table.tenantId, table.changedAt),
+      pgPolicy('tenant_isolation', {
+        as: 'permissive',
+        for: 'all',
+        to: portalTenant,
+        using: sql`${table.tenantId} = public.bound_tenant()`,
+        withCheck: sql`${table.tenantId} = public.bound_tenant()`,
       }),
     ]
   )

@@ -84,3 +84,5 @@ export const OWNER_PUBLISHES_DOCUMENT_WALK: readonly JourneyStep[] = [
   tenantHome,
   tenantSeesPublished,
 ];
+
+export { ACCEPTED_JOURNEY, REFUSED_JOURNEY } from './documents.js';

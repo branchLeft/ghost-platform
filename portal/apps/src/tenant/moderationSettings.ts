@@ -154,7 +154,7 @@ export function parseModerationForm(form: URLSearchParams): CommentSettingChange
  * there is no default, so a kind that was never supplied cannot pass for either
  * a real tenant or a demo slot.
  */
-async function kindFrom<S>(
+export async function kindFrom<S>(
   scope: S,
   kindOf: ((scope: S) => Promise<unknown>) | undefined
 ): Promise<TenantKind> {

@@ -95,6 +95,9 @@ def main() -> int:
             "PROVISIONING_TENANT_KEY_FILE": str(root / "tenant-key"),
             "PROVISIONING_DEMOS_FILE": str(register),
             "PROVISIONING_STATE_DIR": str(root / "state"),
+            # The smoke is about files, state and the contract: the gate it loads finds no
+            # document pending. The documents gate itself is tested in the unit tests.
+            "PROVISIONING_DOCUMENTS_GATE_MODULE": str(PACKAGE / "dist" / "mock" / "noDocumentsGate.js"),
         }
         process, base = start(env)
         try:

@@ -5,11 +5,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { startRig, type Rig } from './rig.js';
 import { seedDocumentSet } from './steps/documents.js';
 import {
+  ACCEPTED_JOURNEY,
   DOCUMENT_SET_WALK,
   JOURNEY,
   MODERATION_SETTINGS_WALK,
   OWNER_PUBLISHES_DOCUMENT_WALK,
   PROFESSIONAL_JOURNEY,
+  REFUSED_JOURNEY,
   SUPPORT_TICKET_WALK,
   WITHOUT_APPROVE,
 } from './steps/index.js';
@@ -21,7 +23,9 @@ import { StepFailure, walk, type JourneyContext, type JourneyStep } from './walk
 // JOURNEY_IMAGE), the HTTP test identity provider, the provisioning mock and a
 // mail double, and one screenshot per screen in JOURNEY_SCREENSHOT_DIR
 // (default `journey-screenshots`, which CI uploads, one artifact per directory
-// of a walk that shows a delivered feature). Each test gets its own rig,
+// of a walk that shows a delivered feature). The provisioning mock is served by
+// the rig itself, on a loopback port, behind the documents gate the provisioning
+// service loads in production. Each test gets its own rig,
 // so none depends on what another left in the database or the mock.
 
 const OUT = resolve(process.env['JOURNEY_SCREENSHOT_DIR'] ?? 'journey-screenshots');
@@ -137,6 +141,28 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
     const [message] = mail.delivered;
     expect(message?.raw).toContain(`PROFESSIONAL_ENQUIRY ${demoTenantId}`);
     expect(message?.raw).toContain('JOURNEY_ENQUIRY_MESSAGE');
+  });
+
+  it("the owner's Approve is refused by name before the tenant has accepted the documents, and the request and the demo are left as they were", async () => {
+    await started?.close();
+    started = await startRig(target, { publishedDocuments: true });
+    const context = await journeyContext();
+    const results = await walk(REFUSED_JOURNEY, context, `${OUT}/documents-refused`);
+    expect(results.map((r) => r.id)).toEqual(REFUSED_JOURNEY.map((s) => s.id));
+    for (const { screenshot } of results) {
+      expect(readFileSync(screenshot).subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
+    }
+  });
+
+  it('once the tenant has accepted the documents on its own screen, the same Approve goes through and the site is the Essentials site', async () => {
+    await started?.close();
+    started = await startRig(target, { publishedDocuments: true });
+    const context = await journeyContext();
+    const results = await walk(ACCEPTED_JOURNEY, context, `${OUT}/documents-accepted`);
+    expect(results.map((r) => r.id)).toEqual(ACCEPTED_JOURNEY.map((s) => s.id));
+    for (const { screenshot } of results) {
+      expect(readFileSync(screenshot).subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
+    }
   });
 
   it('the moderation settings page: a real tenant sees the floor with no switch and saves its comment checks, a demo slot sees none of the layers', async () => {

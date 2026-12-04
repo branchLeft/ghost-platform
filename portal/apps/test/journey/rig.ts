@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,18 +19,13 @@ import {
   type Fixture,
 } from '../../../data/test/helpers.js';
 import type { PortalDb } from '../../../data/src/db.js';
+import { createMock } from '../../../../services/provisioning-controller/mock/server.js';
+import { documentsGateOver } from '../../src/provisioning/documentsGate.js';
 import { CLIENT_CONSOLE, CLIENT_PORTAL, PROJECT_ID } from '../idp.js';
 import { startTestIdp, type TestIdp } from '../idpServer.js';
 import { generateTestCertificate } from '../selfSignedCert.js';
 import { startSmtpHarness, type SmtpHarness } from '../supportSmtpServer.js';
-import {
-  freePort,
-  startApp,
-  startMock,
-  waitUntilServing,
-  type AppSpec,
-  type Running,
-} from './processes.js';
+import { freePort, startApp, waitUntilServing, type AppSpec, type Running } from './processes.js';
 import { demoRequest } from '../../../data/src/schema.js';
 import type { Target } from './target.js';
 
@@ -84,18 +80,30 @@ function databaseUrl(login: string | undefined, adminUrl: string): string {
 const describeLogs = (processes: readonly Started[]): string =>
   processes.map((p) => `--- ${p.name}\n${p.output()}`).join('\n');
 
+/** The one day before today: a document published to be in force. */
+const YESTERDAY_MS = 24 * 60 * 60 * 1000;
+
 /**
  * The journey's rig. The tenant portal and the owner console run as their own
  * processes (from the built checkout, or from the image), each configured only
  * by the variables and files it reads in production, against: the data layer's
  * fixture database (migrated by the provisioning command, a DEMO tenant in the
- * register), the HTTP test identity provider, the provisioning API mock as its
- * own process, and an SMTP server standing in for the mail host. Needs
- * `PORTAL_TEST_DATABASE_URL`, like the data-layer tests.
+ * register), the HTTP test identity provider, the provisioning API mock served
+ * on a loopback port by the rig itself, and an SMTP server standing in for the
+ * mail host. Needs `PORTAL_TEST_DATABASE_URL`, like the data-layer tests.
+ *
+ * The mock's approval waits on the same documents gate the provisioning service
+ * loads in production, over the fixture database. With no document published
+ * there is nothing for a tenant to accept; `publishedDocuments` publishes the
+ * terms and the usage document, both in force, so the demo tenant has two to
+ * accept before the owner's Approve goes through.
  */
 export async function startRig(
   target: Target,
-  options: { readonly allowPlaceholderCopy?: boolean } = {}
+  options: {
+    readonly allowPlaceholderCopy?: boolean;
+    readonly publishedDocuments?: boolean;
+  } = {}
 ): Promise<Rig> {
   const adminUrl = process.env['PORTAL_TEST_DATABASE_URL'];
   if (adminUrl === undefined) throw new Error('PORTAL_TEST_DATABASE_URL is not set');
@@ -163,11 +171,19 @@ export async function startRig(
     });
     cleanups.push(() => mail.close());
 
-    const [portalPort, consolePort, mockPort] = await Promise.all([
-      freePort(),
-      freePort(),
-      freePort(),
-    ]);
+    const ownerDb = new OwnerDb(fixture.owner);
+    if (options.publishedDocuments === true) {
+      for (const kind of ['terms', 'usage'] as const) {
+        await ownerDb.publishDocument({
+          kind,
+          title: `JOURNEY_${kind.toUpperCase()}_TITLE`,
+          body: `JOURNEY_${kind.toUpperCase()}_BODY`,
+          effectiveAt: new Date(Date.now() - YESTERDAY_MS),
+        });
+      }
+    }
+
+    const [portalPort, consolePort] = await Promise.all([freePort(), freePort()]);
     const portalOrigin = `http://${LOOPBACK}:${String(portalPort)}`;
     const consoleOrigin = `http://${LOOPBACK}:${String(consolePort)}`;
     idp.allowRedirect(CLIENT_PORTAL, `${portalOrigin}${CALLBACK_PATH}`);
@@ -176,15 +192,22 @@ export async function startRig(
     const TENANT_KEY = randomBytes(32).toString('hex');
     const tenantCredential = createHmac('sha256', TENANT_KEY).update(TENANT_B).digest('hex');
     const ownerCredential = randomBytes(16).toString('hex');
-    const mock = startMock({
-      MOCK_OWNER_CREDENTIAL: ownerCredential,
-      MOCK_TENANT_CREDENTIALS: `${TENANT_B}=${tenantCredential}`,
-      PORT: String(mockPort),
-      LISTEN_HOST: LOOPBACK,
+    const mockErrors: string[] = [];
+    const mock = createMock({
+      credentials: { owner: ownerCredential, tenants: new Map([[tenantCredential, TENANT_B]]) },
+      tenants: [TENANT_B],
+      documents: documentsGateOver(ownerDb),
+      onError: (error) => mockErrors.push(error instanceof Error ? error.name : 'error'),
     });
-    processes.push(mock);
-    cleanups.push(() => mock.stop());
-    const provisioningUrl = `http://${LOOPBACK}:${String(mockPort)}`;
+    await new Promise<void>((resolve) => mock.server.listen(0, LOOPBACK, resolve));
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          mock.server.close(() => resolve());
+          mock.server.closeAllConnections();
+        })
+    );
+    const provisioningUrl = `http://${LOOPBACK}:${String((mock.server.address() as AddressInfo).port)}`;
 
     const outputs = file(
       'outputs.json',
@@ -255,7 +278,6 @@ export async function startRig(
     cleanups.push(() => owner_.stop());
 
     await Promise.all([
-      waitUntilServing(provisioningUrl, mock),
       waitUntilServing(portalOrigin, portal),
       waitUntilServing(consoleOrigin, owner_),
     ]);
@@ -282,7 +304,6 @@ export async function startRig(
     // A health reading for each tenant, so a screen that carries the tenant's
     // Ghost version has one to carry: written through the data layer's own
     // entry point, as the collector writes it.
-    const ownerDb = new OwnerDb(fixture.owner);
     const scrape = [
       'drain_sidecar_drained 0',
       `drain_sidecar_ghost_version_info{version="${JOURNEY_GHOST_VERSION}"} 1`,
@@ -300,7 +321,7 @@ export async function startRig(
       ownerDb,
       adminDb: fixture.adminDb,
       mail,
-      logs: () => describeLogs(processes),
+      logs: () => `${describeLogs(processes)}\n--- provisioning-mock\n${mockErrors.join('\n')}`,
       close,
     };
   } catch (error) {

@@ -919,6 +919,46 @@ $$`,
     expect:
       /missing M21: portal\.demo_request index portal\.demo_request_one_open_claim_per_address CREATE UNIQUE INDEX/,
   },
+  {
+    id: 'M21',
+    title: 'the history trigger dropped from the register',
+    apply: [[P, 'DROP TRIGGER tenant_register_history ON portal.tenant_register']],
+    undo: [
+      [
+        P,
+        'CREATE TRIGGER tenant_register_history AFTER INSERT OR UPDATE ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION portal.record_tenant_register_history()',
+      ],
+    ],
+    expect: /missing M21: portal\.tenant_register trigger tenant_register_history/,
+  },
+  {
+    id: 'M09',
+    title: 'the history function changed to run with the caller’s rights',
+    apply: [[P, 'ALTER FUNCTION portal.record_tenant_register_history() SECURITY INVOKER']],
+    undo: [[P, 'ALTER FUNCTION portal.record_tenant_register_history() SECURITY DEFINER']],
+    expect: /extra M09: definition of portal\.record_tenant_register_history\(\): .*secdef=false/,
+  },
+  {
+    id: 'M06',
+    title: 'INSERT on the history given to the tenant role',
+    apply: [[P, 'GRANT INSERT ON portal.tenant_history TO portal_tenant']],
+    undo: [[P, 'REVOKE INSERT ON portal.tenant_history FROM portal_tenant']],
+    expect: /extra M06: INSERT on table portal.tenant_history to portal_tenant/,
+  },
+  {
+    id: 'M06',
+    title: 'UPDATE on the history given to the owner role',
+    apply: [[P, 'GRANT UPDATE ON portal.tenant_history TO portal_owner']],
+    undo: [[P, 'REVOKE UPDATE ON portal.tenant_history FROM portal_owner']],
+    expect: /extra M06: UPDATE on table portal.tenant_history to portal_owner/,
+  },
+  {
+    id: 'M07',
+    title: 'UPDATE on the tier column given to the tenant role',
+    apply: [[P, 'GRANT UPDATE (tier) ON portal.tenant_register TO portal_tenant']],
+    undo: [[P, 'REVOKE UPDATE (tier) ON portal.tenant_register FROM portal_tenant']],
+    expect: /extra M07: .*tier.*portal_tenant/,
+  },
 ];
 
 /** One per ACL family: a manifest grant taken away. */
