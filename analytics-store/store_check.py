@@ -54,6 +54,8 @@ _MV_TARGET = re.compile(
 _MV_WORDS = re.compile(r"\bCREATE\s+MATERIALIZED\s+VIEW\b", re.IGNORECASE)
 _MV_DEFINER = re.compile(r"DEFINER\s*=\s*\S+\s+SQL\s+SECURITY\s+DEFINER\s+AS", re.IGNORECASE)
 _TTL = re.compile(r"TTL\s+timestamp\s*\+\s*INTERVAL", re.IGNORECASE)
+_PROFILE = re.compile(r"CREATE SETTINGS PROFILE IF NOT EXISTS (\S+)\s+SETTINGS (.+?)\s+TO (\w+)\s*;", re.S)
+_PROFILE_ASSIGN = re.compile(r"ALTER USER (\w+) SETTINGS PROFILE '([^']+)'")
 
 
 @dataclass
@@ -153,6 +155,26 @@ def check(raw_sql: str, period: str) -> Report:
             report.pending_expiry.append(table)
         elif not _TTL.search(tables[table]):
             report.violations.append(f"{table}: no expiry rule for period {period} days")
+
+    profiles = [m for m in _PROFILE.finditer(sql) if m.group(3) == QUERY_USER]
+    if not profiles:
+        report.violations.append(f"{QUERY_USER} has no settings profile")
+    else:
+        profile = profiles[0]
+        name, body = profile.group(1), profile.group(2)
+        if not re.search(r"\breadonly = 1\b", body):
+            report.violations.append(f"{QUERY_USER}'s settings profile does not set readonly = 1")
+        if not re.search(r"\buse_query_cache = 0 READONLY\b", body):
+            report.violations.append(f"{QUERY_USER}'s settings profile does not pin the query cache off")
+        if not re.search(rf"\b{SITE_SETTING} CHANGEABLE_IN_READONLY\b", body):
+            report.violations.append(f"{QUERY_USER}'s settings profile does not leave {SITE_SETTING} changeable")
+        assigned = [
+            m for m in _PROFILE_ASSIGN.finditer(sql) if m.group(1) == QUERY_USER and m.group(2) == name
+        ]
+        if not assigned:
+            report.violations.append(f"{QUERY_USER} is not assigned its settings profile {name}")
+        elif assigned[0].start() < profile.start():
+            report.violations.append(f"{QUERY_USER} is assigned {name} before the profile is created")
 
     for statement in statements:
         if not _GRANT_WORD.search(statement):

@@ -85,6 +85,41 @@ class StoreRulesTests(unittest.TestCase):
         report = check(sql, PLACEHOLDER_PERIOD)
         self.assertTrue(any("SQL SECURITY DEFINER" in v for v in report.violations))
 
+    def test_real_schema_gives_query_user_its_read_only_profile(self) -> None:
+        report = check(_sql(), PLACEHOLDER_PERIOD)
+        self.assertEqual(report.violations, [])
+
+    def test_query_user_without_profile_is_red(self) -> None:
+        sql = _sql()
+        start = sql.index("CREATE SETTINGS PROFILE")
+        end = sql.index("TO analytics_query;", start) + len("TO analytics_query;")
+        report = check(sql[:start] + sql[end:], PLACEHOLDER_PERIOD)
+        self.assertTrue(any("no settings profile" in v for v in report.violations))
+
+    def test_profile_without_readonly_is_red(self) -> None:
+        sql = _sql().replace("readonly = 1, ", "", 1)
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("readonly = 1" in v for v in report.violations))
+
+    def test_profile_locking_site_setting_is_red(self) -> None:
+        sql = _sql().replace("analytics_site CHANGEABLE_IN_READONLY", "analytics_site", 1)
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("analytics_site" in v for v in report.violations))
+
+    def test_user_not_assigned_profile_is_red(self) -> None:
+        sql = _sql().replace(
+            "ALTER USER analytics_query SETTINGS PROFILE 'analytics_query_profile';", ""
+        )
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("not assigned" in v for v in report.violations))
+
+    def test_assignment_before_profile_is_red(self) -> None:
+        sql = _sql()
+        assign = "ALTER USER analytics_query SETTINGS PROFILE 'analytics_query_profile';"
+        sql = assign + "\n" + sql.replace(assign, "")
+        report = check(sql, PLACEHOLDER_PERIOD)
+        self.assertTrue(any("before the profile is created" in v for v in report.violations))
+
 
     def test_commented_out_row_policy_is_red(self) -> None:
         # The policy is still in the text, but a SQL comment disables it: the store must not pass.

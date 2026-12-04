@@ -13,18 +13,14 @@ const workflow = read('.github', 'workflows', 'rollback-proof-ci.yml');
 const code = workflow.replace(/^[ \t]*#.*$/gm, '');
 const dockerfile = read('Dockerfile');
 const mirror = JSON.parse(read('.github', 'image-mirror', 'images.json'));
-
 const GHOST_REF = /ghost:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}/g;
-const matrix = [
-  ...code.matchAll(
-    /- case: (\w+)\n\s+old: (\S+)\n\s+new: (\S+)\n\s+expect: '(\d)'\n\s+outcome: (\w+)/g
-  ),
-].map((m) => ({ name: m[1], old: m[2], new: m[3], expect: m[4], outcome: m[5] }));
+
+const matrix = JSON.parse(read('rollback-proof', 'matrix.json')).cases;
 
 describe('the live matrix', () => {
   it('has the accepted case and the warned case, each with the exit code and outcome the CLI gives', () => {
     assert.deepEqual(
-      matrix.map((m) => [m.name, m.expect, m.outcome]),
+      matrix.map((m) => [m.case, m.expect, m.outcome]),
       [
         ['accepted', String(EXIT.accepted), 'accepted'],
         ['warned', String(EXIT.warned), 'warned'],
@@ -35,7 +31,7 @@ describe('the live matrix', () => {
   it('runs the accepted case on the image the Dockerfile pins today', () => {
     const pinned = dockerfile.match(/^FROM (ghost:\S+-alpine@sha256:[0-9a-f]{64})$/m)?.[1];
     assert.ok(pinned, 'the Dockerfile pins a ghost image by digest');
-    const accepted = matrix.find((m) => m.name === 'accepted');
+    const accepted = matrix.find((m) => m.case === 'accepted');
     assert.equal(accepted?.old, pinned, `old image is ${pinned}`);
     assert.equal(accepted?.new, pinned, `new image is ${pinned}`);
   });
@@ -46,7 +42,7 @@ describe('the live matrix', () => {
         .match(/^ghost:(\d+)\.(\d+)\./)
         .slice(1)
         .map(Number);
-    const warned = matrix.find((m) => m.name === 'warned');
+    const warned = matrix.find((m) => m.case === 'warned');
     const [major, minor] = version(warned.old);
     assert.ok(major === 6 && minor < 58, `${warned.old} writes email_batches.provider_id`);
   });
@@ -113,6 +109,13 @@ describe('the job steps', () => {
     assert.match(code, /NEW_IMAGE: \$\{\{ inputs\.new-image \}\}/);
   });
 
+  it('reads its cases from the data file, and names no Ghost image of its own', () => {
+    assert.match(code, /jq -c '\{include: \.cases\}' rollback-proof\/matrix\.json/);
+    assert.match(code, /matrix: \$\{\{ fromJSON\(needs\.plan\.outputs\.matrix\) \}\}/);
+    assert.doesNotMatch(code, /ghost:\S*@sha256/);
+    assert.doesNotMatch(code, /\b[0-9a-f]{64}\b/);
+  });
+
   it('reads exactly one mysql pin from the db runbook, and it exists', () => {
     const pins = new Set(read('db', 'RUNBOOK-db.md').match(/mysql:8\.0@sha256:[0-9a-f]{64}/g));
     assert.equal(pins.size, 1);
@@ -135,10 +138,10 @@ describe('what the workflow may do', () => {
   });
 
   it('runs the live jobs only after the unit tests, and never on a call', () => {
-    assert.match(code, /live:[\s\S]*?needs: proof/);
+    assert.match(code, /live:[\s\S]*?needs: \[plan, proof\]/);
     assert.equal(
       (code.match(/if: \$\{\{ github\.event_name != 'workflow_call' \}\}/g) ?? []).length,
-      2
+      3
     );
   });
 });
