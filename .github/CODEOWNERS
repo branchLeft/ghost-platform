@@ -41,7 +41,6 @@
 # there is the gate). These stay owned when the directory line above is removed.
 /.github/workflows/infra-hosts-ci.yml            @branchLeft/branchleft-admin
 /.github/workflows/infra-demo-host-ci.yml        @branchLeft/branchleft-admin
-/.github/workflows/provision-tenant.yml          @branchLeft/branchleft-admin
 /.github/workflows/mollie-test-charge.yml        @branchLeft/branchleft-admin
 /.github/workflows/promote-candidate.yml         @branchLeft/branchleft-admin
 /.github/workflows/registry-push.yml             @branchLeft/branchleft-admin

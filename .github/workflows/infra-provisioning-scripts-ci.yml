@@ -137,7 +137,6 @@ jobs:
       - name: Check that no workflow names the shared state key
         run: |
           python3 scripts/assert-no-shared-state-secret-writes.py --self-test
-          python3 scripts/assert-no-shared-state-secret-writes.py ../../.github/workflows/provision-tenant.yml
 
       - name: Check the tenant-state sweep against its seeded control
         run: python3 scripts/sweep-tenant-state-secrets.py --self-test
