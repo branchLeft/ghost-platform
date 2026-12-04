@@ -60,7 +60,13 @@ test('the identity the signature is verified against is a literal naming this fi
   const values = [...text.matchAll(/--signer-workflow (\S+)/g)].map((m) => m[1]);
   assert.deepEqual(values, [`branchLeft/ghost-platform/${FILE}`]);
   assert.doesNotMatch(text, /workflow_ref|job_workflow_ref/);
-  assert.doesNotMatch(text, /registry-push\.yml/, 'not the identity that pushes the image');
+  // registry-push.yml is named once, in the gates job, as the build identity a candidate must
+  // carry; it is never the identity this workflow signs or verifies its own predicate as.
+  assert.doesNotMatch(
+    text.replace(gates, ''),
+    /registry-push\.yml/,
+    'not the identity that pushes the image'
+  );
   assert.match(text, /--repo branchLeft\/ghost-platform\b/);
 });
 
