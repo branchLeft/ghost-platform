@@ -220,6 +220,22 @@ RUN set -eux; \
     grep -q '"version": *"11.0.7"' "$dir/package.json"; \
     cd /; rm -rf /tmp/dep-fix
 
+# Ghost's own dompurify 3.4.17 (high, ghsa-hrxw-jjj6-2g2j, fixed in 3.5.0) is
+# reached through the base's Ghost core. The directory is replaced in place with
+# the fixed npm release, checked against its pinned sha512 before it is unpacked.
+# dompurify 3.5.0 has no runtime dependencies. The build fails if the base moved
+# and the directory is no longer there.
+RUN set -eux; \
+    pnpm_dir=/var/lib/ghost/versions/6.78.0/node_modules/.pnpm; \
+    mkdir -p /tmp/dep-fix; cd /tmp/dep-fix; \
+    wget -q -O dompurify.tgz https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz; \
+    echo "2d80b466413c3f5578d89b11613c0c7667bfd844fc4a939ce4003678e1633ff21a76f45dd9fc224f84d5cf9be47f2d17531d76692d946919139df54f34ebfdbf  dompurify.tgz" | sha512sum -c -; \
+    dir="$pnpm_dir/dompurify@3.4.17/node_modules/dompurify"; \
+    test -d "$dir"; rm -rf "$dir"; mkdir -p "$dir"; \
+    tar -xzf dompurify.tgz -C "$dir" --strip-components=1; \
+    grep -q '"version": *"3.5.0"' "$dir/package.json"; \
+    cd /; rm -rf /tmp/dep-fix
+
 COPY docker-entrypoint.branchleft.sh /usr/local/bin/docker-entrypoint.branchleft.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.branchleft.sh
 
