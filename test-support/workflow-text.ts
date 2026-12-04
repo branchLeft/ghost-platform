@@ -40,8 +40,8 @@ export function swap(text: string, from: string, to: string): string {
 // The tag patterns under a workflow's `tags:` trigger.
 export function tagPatterns(text: string): string[] {
   const block = text.match(/tags:\n((?:[ \t]+- .*\n)+)/);
-  assert.ok(block, 'workflow has a tags trigger');
-  return [...block[1].matchAll(/- '([^']+)'/g)].map((m) => m[1]);
+  assert.ok(block?.[1], 'workflow has a tags trigger');
+  return [...block[1].matchAll(/- '([^']+)'/g)].flatMap((m) => m[1] ?? []);
 }
 
 // GitHub's tag filter is a glob over the whole ref name; the only operator

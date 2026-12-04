@@ -1,8 +1,17 @@
 name: Push tenant image
 
-# Builds the tenant Ghost image once and pushes it to GHCR on every merge to
+# Builds the tenant Ghost image and pushes it to GHCR on every merge to
 # `main`, tagged with the git SHA and `latest`, so a tenant has a real,
 # digest-pinned image to reference wherever it runs.
+#
+# What is pushed is one manifest list (an OCI image index) holding exactly
+# linux/amd64 and linux/arm64, so any Hetzner line (CX, CPX, CAX) can host a
+# tenant. The digest that is scanned, attested, pinned and gauged is the list's
+# digest, read back from the registry after the push, never a per-arch digest:
+# a host that pins it pulls whichever platform it runs on. The linux/amd64
+# image the gates run on is the one inside the pushed list (checked by layer),
+# and the list carries no buildkit attestation manifests, so it is exactly two
+# entries.
 #
 # GHCR (`ghcr.io/branchleft/ghost-tenant`) is the one a Hetzner app host pulls
 # from, and is what the retired `provision-tenant.yml` accepted.
@@ -83,14 +92,26 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Same build as build.yml's `build` job (plain `docker build`, no
-      # buildx action) -- this story changes where the image goes, not how
-      # it's built. Two tags in one build so there is exactly one image
-      # underneath both: `latest` never points at a different layer set than
-      # the SHA tag pushed alongside it.
-      - name: Build image
+      # arm64 is built under emulation; amd64 is native. Only these two steps
+      # and the push below know about platforms.
+      - name: Set up QEMU (arm64 emulation)
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The linux/amd64 image, loaded into the local store for the gates below.
+      # Two tags in one build so there is exactly one image underneath both.
+      # The push step builds the two-platform list on this same builder, so its
+      # amd64 half is this build's cache, and the digest step proves it is the
+      # same layers.
+      - name: Build image (linux/amd64, the one the gates run on)
         run: |
-          docker build \
+          docker buildx build \
+            --platform linux/amd64 \
+            --load \
             --tag "$IMAGE:$IMAGE_TAG" \
             --tag "$IMAGE:latest" \
             .
@@ -118,23 +139,57 @@ jobs:
       - name: Mail gate (the image sends through its own spool)
         run: node scripts/mail-gate/mail-gate.mjs "$IMAGE:$IMAGE_TAG"
 
-      # `--all-tags` pushes every locally-tagged reference for this
-      # repository (`docker push --help`: "Push all tags of an image to the
-      # repository") -- both tags built above, in one push, rather than two
-      # separate `docker push` invocations that could observably race.
-      - name: Push to GHCR
-        run: docker push "$IMAGE" --all-tags
+      # One build-and-push of the two-platform list, both tags in the one
+      # command so they cannot race and `latest` is never a different list from
+      # the SHA tag. `--provenance=false --sbom=false` keep buildkit from adding
+      # attestation manifests to the list: the artifact attestation below is the
+      # one signature, and the list stays exactly two entries.
+      - name: Push the linux/amd64 + linux/arm64 manifest list to GHCR
+        run: |
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --provenance=false \
+            --sbom=false \
+            --tag "$IMAGE:$IMAGE_TAG" \
+            --tag "$IMAGE:latest" \
+            --push \
+            .
 
-      # The digest is read from the image store after the push, never
-      # assembled from a tag. Both tags share it, so one attestation covers
-      # `latest` and the SHA tag. A missing or malformed digest fails the job.
-      - name: Read and verify the pushed digest
+      # The digest is the manifest list's, read from the registry after the push
+      # (`imagetools inspect`), never assembled from a tag and never a per-arch
+      # digest. The step fails unless: the digest is well formed; the list holds
+      # exactly linux/amd64 and linux/arm64; `latest` is the same list; the
+      # amd64 entry has the same layers as the image the gates ran on; and the
+      # arm64 entry runs (Node reports arm64). Both tags share the digest, so one
+      # attestation covers `latest` and the SHA tag.
+      - name: Read and verify the pushed manifest list digest
         id: digest
         run: |
-          reference="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$IMAGE_TAG" | grep "^$IMAGE@" | head -n 1)"
-          digest="${reference#*@}"
+          set -euo pipefail
+          digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:$IMAGE_TAG")"
           if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
-            echo "::error::no well-formed sha256 digest for $IMAGE:$IMAGE_TAG (got: '$reference')"
+            echo "::error::no well-formed sha256 digest for $IMAGE:$IMAGE_TAG (got: '$digest')"
+            exit 1
+          fi
+          platforms="$(docker buildx imagetools inspect --raw "$IMAGE@$digest" | jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)"] | sort | join(",")')"
+          if [ "$platforms" != 'linux/amd64,linux/arm64' ]; then
+            echo "::error::$IMAGE@$digest is not exactly linux/amd64 + linux/arm64 (got: '$platforms')"
+            exit 1
+          fi
+          latest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:latest")"
+          if [ "$latest" != "$digest" ]; then
+            echo "::error::latest ($latest) is not the list $digest"
+            exit 1
+          fi
+          pushed_layers="$(docker buildx imagetools inspect --format '{{json .Image}}' "$IMAGE@$digest" | jq -c '."linux/amd64".rootfs.diff_ids')"
+          gated_layers="$(docker image inspect --format '{{json .RootFS.Layers}}' "$IMAGE:$IMAGE_TAG")"
+          if [ -z "$pushed_layers" ] || [ "$pushed_layers" = null ] || [ "$pushed_layers" != "$gated_layers" ]; then
+            echo "::error::the pushed linux/amd64 image is not the one the gates ran on"
+            exit 1
+          fi
+          arch="$(docker run --rm --platform linux/arm64 --entrypoint node "$IMAGE@$digest" -p process.arch)"
+          if [ "$arch" != 'arm64' ]; then
+            echo "::error::the linux/arm64 entry runs as '$arch', not arm64"
             exit 1
           fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
@@ -149,7 +204,7 @@ jobs:
             echo '## Tenant image push'
             echo
             echo "Commit: \`$IMAGE_TAG\`"
-            echo "Image: \`$IMAGE:$IMAGE_TAG\`"
+            echo "Image: \`$IMAGE:$IMAGE_TAG\` (manifest list: linux/amd64, linux/arm64)"
             echo "Pin this: \`${PINNED_IMAGE:-NO DIGEST: push did not complete}\`"
             echo 'Also tagged `latest`.'
             echo "The scan and attest jobs follow: use this digest only once both are green, and check it with \`scripts/verify-image-attestation.sh\`."

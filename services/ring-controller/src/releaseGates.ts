@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { readFile, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { GateReport, GateResult } from './gates.js';
 
 /**
@@ -29,6 +30,13 @@ export const REQUIRED_GATES: readonly string[] = Object.freeze([
 
 /** The child's own limit. Matches the controller's runGatesMs, so a late child is killed, not left writing. */
 export const DEFAULT_GATE_SET_TIMEOUT_MS = 30 * 60 * 1000;
+
+/**
+ * The most output a gate run may print before execFile kills it. gate-set streams container
+ * output, so a noisy run can pass Node's 1 MiB default; the output is discarded and the gates
+ * judged from the record, so this cap is generous and bounded, not a verdict on the gates.
+ */
+export const GATE_SET_MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 
 /** The only variables the gate-set child receives: its container runtime and a working directory. */
 const CHILD_ENV_KEYS: readonly string[] = [
@@ -100,7 +108,12 @@ export const runGateSetProcess: GateSetRun = (script, args, options) =>
     execFile(
       process.execPath,
       [script, ...args],
-      { env: options.env, timeout: options.timeoutMs, killSignal: 'SIGKILL' },
+      {
+        env: options.env,
+        timeout: options.timeoutMs,
+        killSignal: 'SIGKILL',
+        maxBuffer: GATE_SET_MAX_OUTPUT_BYTES,
+      },
       (error) => {
         if (error === null) {
           resolve({ exitCode: 0 });
@@ -118,6 +131,123 @@ export const runGateSetProcess: GateSetRun = (script, args, options) =>
           return;
         }
         reject(new Error('gate-set could not be run'));
+      }
+    );
+  });
+
+/** The most output a no-shell child may print before it is killed; larger output is refused. */
+export const NO_SHELL_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+
+/** Held only by this module: the one token a ResolvedBinary constructor accepts. */
+const RESOLVER_TOKEN: unique symbol = Symbol('resolver');
+
+/**
+ * An absolute path to an allow-listed binary, resolved once by `resolveAllowedBinary`. The
+ * constructor takes a token only this module holds. The private `#resolved` brand makes the type
+ * nominal: an object literal with a `path` field is not a ResolvedBinary, so `const b: ResolvedBinary
+ * = { path: '/bin/sh' }` does not compile. A cast (`as ResolvedBinary`) is still possible, so the
+ * modelFree guard flags it outside this module. The runner takes nothing but this type.
+ */
+export class ResolvedBinary {
+  readonly #resolved = true;
+  readonly path: string;
+
+  constructor(token: typeof RESOLVER_TOKEN, path: string) {
+    if (token !== RESOLVER_TOKEN) throw new Error('only the resolver makes a ResolvedBinary');
+    if (!isAbsolute(path)) throw new Error('a ResolvedBinary is an absolute path');
+    this.path = path;
+  }
+
+  /** True only for a value the resolver made: the brand is read here, so it is not dead. */
+  static isResolved(value: unknown): value is ResolvedBinary {
+    return typeof value === 'object' && value !== null && #resolved in value;
+  }
+}
+
+/** The only binaries a no-shell child may run, by name. Anything else is refused. */
+export const VERIFIER_BINARIES: readonly string[] = Object.freeze(['gh']);
+
+/**
+ * The real file a candidate resolves to, if it may be run: the symlinks are followed here, once,
+ * and the target (not the name) is what runs, so nothing is looked up again later. A target
+ * writable by group or others, or owned by someone other than root or this user, is refused,
+ * since a link into such a file would let someone else choose what runs.
+ */
+function trustedTarget(candidate: string): string | undefined {
+  try {
+    const real = realpathSync(candidate);
+    const st = statSync(real);
+    if (!st.isFile() || (st.mode & 0o022) !== 0) return undefined;
+    const uid = process.getuid?.();
+    if (st.uid !== 0 && st.uid !== uid) return undefined;
+    accessSync(real, constants.X_OK);
+    return real;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Resolves an allow-listed name to the absolute path of an executable of that
+ * name in the PATH given. Relative PATH entries are skipped, so a binary in the
+ * working directory can never be chosen. Undefined when the name is not on the
+ * list or nothing trustworthy is found: the caller then runs nothing.
+ */
+export function resolveAllowedBinary(
+  name: string,
+  pathValue: string | undefined
+): ResolvedBinary | undefined {
+  if (!VERIFIER_BINARIES.includes(name) || pathValue === undefined) return undefined;
+  for (const dir of pathValue.split(':')) {
+    if (dir === '' || !isAbsolute(dir)) continue;
+    const target = trustedTarget(join(dir, name));
+    if (target !== undefined) return new ResolvedBinary(RESOLVER_TOKEN, target);
+  }
+  return undefined;
+}
+
+/**
+ * A no-shell child process with its own minimal environment, killed at its timeout. The release
+ * source's verifier runs through this, so the only file that starts a child stays this one. It takes
+ * only a resolved allow-listed binary, never a name. Standard output is returned only for a clean
+ * exit; anything printed on a failure is discarded.
+ */
+export const runNoShellProcess = (
+  binary: ResolvedBinary,
+  args: readonly string[],
+  options: { timeoutMs: number; env: Record<string, string> }
+): Promise<{ exitCode: number; stdout: string }> =>
+  new Promise((resolve, reject) => {
+    // The type is compile-time only: a cast, `any`, or an object built on the prototype would pass it.
+    // The brand is the runtime test, so a binary the resolver did not make is never spawned.
+    if (!ResolvedBinary.isResolved(binary)) {
+      reject(new Error('the verifier binary is not resolved'));
+      return;
+    }
+    execFile(
+      binary.path,
+      [...args],
+      {
+        env: options.env,
+        timeout: options.timeoutMs,
+        killSignal: 'SIGKILL',
+        maxBuffer: NO_SHELL_MAX_OUTPUT_BYTES,
+      },
+      (error, stdout) => {
+        if (error === null) {
+          resolve({ exitCode: 0, stdout });
+          return;
+        }
+        if (error.killed) {
+          reject(new Error(`the verifier did not finish within ${options.timeoutMs} ms`));
+          return;
+        }
+        // A non-zero exit is an answer; anything else (not found, a signal, output too large) is not.
+        if (typeof error.code === 'number') {
+          resolve({ exitCode: error.code, stdout: '' });
+          return;
+        }
+        reject(new Error('the verifier could not be run'));
       }
     );
   });

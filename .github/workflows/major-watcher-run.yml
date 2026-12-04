@@ -52,6 +52,11 @@ jobs:
     name: Poll upstream and page on a new major line
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Its own environment (branch policy `main`, no reviewer: a scheduled run
+    # cannot wait for an approval). It holds the pager and App secrets, so
+    # they need not live at the repository level. Until the environment holds
+    # a name, the job still reads the repository-level secret of that name.
+    environment: major-watcher
 
     steps:
       - name: Checkout

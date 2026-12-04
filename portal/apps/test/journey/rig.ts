@@ -26,6 +26,7 @@ import {
   type AppSpec,
   type Running,
 } from './processes.js';
+import { demoRequest } from '../../../data/src/schema.js';
 import type { Target } from './target.js';
 
 export const OWNER_ORG_ID = 'org-owner-journey';
@@ -238,6 +239,25 @@ export async function startRig(
       waitUntilServing(portalOrigin, portal),
       waitUntilServing(consoleOrigin, owner_),
     ]);
+
+    // The console reads the address of the demo request an Approve is for, so
+    // the register holds one under the id the mock gave the demo: a throwaway
+    // address on a reserved name, read by nothing outside this run.
+    const demoRead = await fetch(`${provisioningUrl}/tenants/${TENANT_B}/demo`, {
+      headers: { 'x-tenant-credential': tenantCredential },
+    });
+    const demo = (await demoRead.json()) as { demo_id?: unknown };
+    if (typeof demo.demo_id !== 'string') throw new Error('the mock holds no demo to register');
+    await fixture.adminDb.insert(demoRequest).values({
+      demoId: demo.demo_id,
+      verifiedSubject: 'journey-demo-subject',
+      verifiedAddress: 'journey-signup@example.test',
+      publicationName: 'JOURNEY_PUBLICATION',
+      newToGhost: true,
+      outletType: 'outlet-type',
+      consentWording: 'CONSENT_CONTACT_WORDING',
+      explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
+    });
 
     return {
       portalOrigin,

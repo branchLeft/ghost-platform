@@ -52,8 +52,8 @@ The names the workflow reads, all on `branchLeft/ghost-platform`:
 
 - Repository variable `DIGEST_APP_ID`: the App's id. While it is unset the mint
   step is skipped and the run opens no PR.
-- Repository secret `DIGEST_APP_PRIVATE_KEY`: the App's private key, read by the
-  mint step alone.
+- Secret `DIGEST_APP_PRIVATE_KEY`, held by the `release-watcher` environment:
+  the App's private key, read by the mint step alone.
 
 The token asks for the least the watcher uses, on this repository only:
 

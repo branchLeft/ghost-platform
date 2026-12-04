@@ -79,6 +79,20 @@ afterAll(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
+/**
+ * True when the text makes a ResolvedBinary without the resolver: a cast, a `new`, a literal assigned
+ * to a ResolvedBinary-typed name, or a literal passed straight to the no-shell runner.
+ */
+function forgesResolvedBinary(text: string): boolean {
+  return [
+    /\b(?:as|new|satisfies)\s+ResolvedBinary\b/,
+    /\bas\s+unknown\s+as\s+ResolvedBinary\b/,
+    /<\s*ResolvedBinary\s*>\s*[{(]/,
+    /\bResolvedBinary\b[^;=]*=\s*\{/,
+    /\brunNoShellProcess\s*\(\s*\{/,
+  ].some((pattern) => pattern.test(text));
+}
+
 describe('assertModelFreeEnvironment', () => {
   it('passes an environment with no model key and no agent binary', () => {
     expect(() => assertModelFreeEnvironment({})).not.toThrow();
@@ -310,7 +324,10 @@ const PROCESS_MODULES = new Set([
  * holds the file to exactly that; any other child_process use in it is still a finding.
  */
 const CHILD_PROCESS_ALLOWED: ReadonlyMap<string, string> = new Map([
-  ['releaseGates.ts', 'runs gate-set with an explicit allow-listed env and no shell'],
+  [
+    'releaseGates.ts',
+    'runs gate-set (node) and the verifier (an allow-listed gh, resolved to an absolute path) with an explicit env and no shell',
+  ],
 ]);
 const CHILD_PROCESS_MODULES = new Set(['child_process', 'node:child_process']);
 /** Properties of `process` that reach the whole environment or load any module or native code by name. */
@@ -529,6 +546,54 @@ describe('sabotage: each route to the environment off process is caught', () => 
     ['worker_threads SHARE_ENV import', "import { Worker, SHARE_ENV } from 'node:worker_threads';"],
   ])('flags %s outside processEntry.ts', (_form, source) => {
     expect(flagsEnvironmentRead('someOtherFile.ts', source)).toBe(true);
+  });
+
+  it('names the no-shell runner in exactly two files: its module, and the one module that calls it', () => {
+    const named = listSourceFiles(srcDir)
+      .filter((name) => /\brunNoShellProcess\b/.test(readFileSync(join(srcDir, name), 'utf-8')))
+      .sort();
+    expect(named).toEqual(['releaseGates.ts', 'releaseSource.ts']);
+  });
+
+  it('lets no module but the resolver construct a ResolvedBinary or export a runner', () => {
+    const offenders = listSourceFiles(srcDir)
+      .filter((name) => name !== 'releaseGates.ts')
+      .flatMap((name) => {
+        const text = readFileSync(join(srcDir, name), 'utf-8');
+        const found: string[] = [];
+        if (forgesResolvedBinary(text)) found.push('constructs a ResolvedBinary');
+        // A runner is any `run…Process` export other than the process entries (`run…FromProcess`).
+        const runner = String.raw`\brun(?!\w*FromProcess\b)\w*Process\b`;
+        if (
+          new RegExp(
+            String.raw`\bexport\s+(?:const|let|function|async\s+function)\s+` + runner
+          ).test(text)
+        )
+          found.push('exports a runner');
+        if (new RegExp(String.raw`\bexport\s*\{[^}]*` + runner).test(text))
+          found.push('exports a runner');
+        return found.map((what) => `${name}: ${what}`);
+      });
+    expect(offenders).toEqual([]);
+  });
+
+  it.each([
+    ['a cast', "const b = { path: '/bin/sh' } as ResolvedBinary;"],
+    ['a new', 'const b = new ResolvedBinary(token, p);'],
+    ['an angle-bracket cast', "const b = <ResolvedBinary>{ path: '/bin/sh' };"],
+    ['a literal typed as ResolvedBinary', "const b: ResolvedBinary = { path: '/bin/sh' };"],
+    [
+      'a literal typed as an optional ResolvedBinary',
+      "let b: ResolvedBinary | undefined = { path: '/bin/sh' };",
+    ],
+    ['a literal passed to the runner', "runNoShellProcess({ path: '/bin/sh' }, [], opts);"],
+  ])('flags %s outside releaseGates.ts', (_form, source) => {
+    expect(forgesResolvedBinary(source)).toBe(true);
+  });
+
+  it('does not flag the resolver call or an ordinary object', () => {
+    expect(forgesResolvedBinary("const b = resolveAllowedBinary('gh', p);")).toBe(false);
+    expect(forgesResolvedBinary('const opts: Options = { timeoutMs: 5, env: {} };')).toBe(false);
   });
 
   it('allows a child process in exactly one named file, which exists', () => {

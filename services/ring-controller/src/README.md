@@ -398,8 +398,9 @@ order.
   throws or ends anywhere but `closed` holds the release as `bump-not-done`.
 
 Not built here: the real adapters (broker reconcile, health and gate
-runners, the source of the ring assignments and of each tenant's engine).
-Release and ring progress is kept by `releaseTick.ts`, below.
+runners, the register export and the running-site engine reader that
+`registerRingMembership.ts` takes as interfaces). Release and ring progress is
+kept by `releaseTick.ts`, below.
 
 ## releaseProgress.ts and releaseTick.ts
 

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { DatabaseHandOver } from './dbHandOver.js';
 import { PermanentStepError } from './errors.js';
 import type { StepRequest } from './executePorts.js';
+import type { OwnerAddresses } from './ownerAddresses.js';
 import { MEDIA_PLACEHOLDER_NAMES } from './plan.js';
 import type {
   EntryClaim,
@@ -19,8 +20,10 @@ import type {
  *   source for it, and a value for it in the base's literals is refused.
  * - the object-store keys: placeholder values the controller generates and marks as such, so the
  *   slot starts and uploads are refused until real keys arrive through the storage gateway.
- * - `GHOST_OWNER_EMAIL`: a literal, not a secret, from the base's literals. It is required. This
- *   is the one place the controller reads the owner's address: it goes into the values below, onto
+ * - `GHOST_OWNER_EMAIL`: a literal, not a secret. It is required. A literal in the base's literals
+ *   for the slot is used as it is; with none, the address recorded for the step's tenant in the
+ *   approval record's owners file (`OwnerAddresses`) is used, so a paying tenant needs no entry
+ *   per tenant on the host. This is the one place the controller reads the owner's address: it goes into the values below, onto
  *   the secrets verb's standard input, and into the host's secrets file, from which the host's own
  *   owner script reads it. The owner step never sees it (`owner` below passes only the name, the
  *   title, the colour and the site's address), and it is held in no field and written nowhere.
@@ -78,7 +81,8 @@ export class GeneratedTenantEntryInputs implements TenantEntryInputs {
   constructor(
     private readonly base: TenantEntryInputs,
     private readonly handOver: DatabaseHandOver,
-    private readonly random: () => string = systemRandom
+    private readonly random: () => string = systemRandom,
+    private readonly owners?: OwnerAddresses
   ) {}
 
   async secrets(request: StepRequest): Promise<{
@@ -111,7 +115,7 @@ export class GeneratedTenantEntryInputs implements TenantEntryInputs {
         }
         values[name] = password;
       } else if (LITERAL_KEYS.includes(name)) {
-        const literal = literals[name];
+        const literal = literals[name] ?? (await this.owners?.find(request));
         if (literal === undefined) {
           throw new PermanentStepError(
             `the secrets file has no value for ${name} for slot ${slot}`

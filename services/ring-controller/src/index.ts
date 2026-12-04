@@ -35,7 +35,12 @@ export type {
   PromotionChainLogOptions,
   PromotionRecord,
 } from './promotionChainLog.js';
-export { KeyFileError, loadPublicKeyFile, loadSigningKeyFile } from './signingKeyFile.js';
+export {
+  KeyFileError,
+  loadPublicKeyFile,
+  loadRsaPrivateKeyFile,
+  loadSigningKeyFile,
+} from './signingKeyFile.js';
 export type { KeyFileFailure, SigningKeyFileOptions } from './signingKeyFile.js';
 export {
   ENV_HEAD_FILE,
@@ -75,6 +80,32 @@ export {
 export type { ModelFreeEnvironment } from './modelFreeEnvironment.js';
 export { createListMembers, parseRingAssignments, RingAssignmentError } from './ringMembership.js';
 export type { EngineOf, RingAssignments } from './ringMembership.js';
+export {
+  EngineMismatchError,
+  RING_ZERO_CANARY_IDS,
+  RingCompletenessError,
+  SourceUnavailableError,
+  assertComplete,
+  checkCanaries,
+  createRegisterMembership,
+  engineForKind,
+  engineFromClient,
+  parseRegister,
+  placeRings,
+  ringByKind,
+  ringSizes,
+  unavailableEngineReader,
+  unavailableRegister,
+} from './registerRingMembership.js';
+export type {
+  ReadRegister,
+  RegisterMembership,
+  RegisterMembershipOptions,
+  RegisterTenant,
+  RingRule,
+  RunningEngineReader,
+  TenantKind,
+} from './registerRingMembership.js';
 export {
   RESTORE_DRILL_MAX_AGE_MS,
   UNATTENDED_MINOR_FLAG,
@@ -117,6 +148,53 @@ export {
   switchColour,
 } from './colourSwitch.js';
 export type { Colour, ColourHost, RunningAfter, SwitchPlan, SwitchResult } from './colourSwitch.js';
+export {
+  HOLD_ENV,
+  HOLD_RECORD_DIR,
+  HoldSinkConfigError,
+  createHoldSink,
+  createHoldSinkFromEnv,
+} from './holdSink.js';
+export type { FileUnfiledResult, HoldSink, HoldSinkOptions } from './holdSink.js';
+export { HoldRecordError, createFileHoldRecordStore, holdKey } from './holdRecordStore.js';
+export type { FiledHoldItem, HoldRecord, HoldRecordStore } from './holdRecordStore.js';
+export { GAUGE_FILE_NAME, renderHoldGauge, writeHoldGauge } from './holdGauge.js';
+export {
+  HoldFilingError,
+  INCIDENT_LABEL,
+  ITEM_LABELS,
+  TRACKER_REPO,
+  buildHoldItem,
+  createGitHubAppHoldFiler,
+  holdMarker,
+} from './holdFiler.js';
+export type {
+  FiledHold,
+  HoldFiler,
+  HoldFilerConfig,
+  HoldFilerDependencies,
+  HoldFilingFailure,
+  HoldItem,
+} from './holdFiler.js';
+export {
+  CANDIDATE_ASSET,
+  CANDIDATE_TAG_PATTERN,
+  PROMOTION_PREDICATE_TYPE,
+  PROMOTION_SIGNER_WORKFLOW,
+  RELEASE_IMAGE,
+  RELEASE_REPO,
+  createFetchText,
+  createReadRelease,
+  verifierEnvironment,
+  verifyArguments,
+} from './releaseSource.js';
+export type {
+  FetchText,
+  ReleaseReading,
+  ReleaseRefusal,
+  ReleaseSourceConfig,
+  VerifyRun,
+} from './releaseSource.js';
 export {
   PROGRESS_FORMAT,
   ReleaseProgressCorruptError,

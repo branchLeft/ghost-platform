@@ -1,0 +1,5 @@
+<!-- Analytics store server config: lets a query name its site with the per-query setting analytics_site,
+     which the row policies read through getSetting. Mounted into the server's config.d directory. -->
+<clickhouse>
+    <custom_settings_prefixes>analytics_site</custom_settings_prefixes>
+</clickhouse>
