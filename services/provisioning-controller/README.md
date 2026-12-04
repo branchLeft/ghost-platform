@@ -216,7 +216,7 @@ the app host's secrets file by the controller alone.
   time and kept nowhere; an entry has exactly those two fields, a tenant appears once, and the
   address is one plain address (no name, list, comment or line break). An approved tenant with no
   entry stops its secrets step permanently, naming the slot and never an address. The file's
-  writer, from the portal's verified sign-up address to this file, is not here: see "Known limits".
+  writer is the approve call, which writes `owners.json` (see "State survives a restart"); the relay of that file into the controller's inputs directory is not here: see "Known limits".
 - **No value in a log.** Nothing here writes a log line. The adapter's errors are fixed text and a
   fixed reason code; `redactSecrets` stays as the backstop. `test/unit/dbHandOver.test.ts` runs the
   whole plan with a scan of the output, the state file, the console events and every file under the
@@ -227,9 +227,8 @@ the app host's secrets file by the controller alone.
 
 Known limits: the SSH transport and its file-based inputs are wired (see "Running it"), but
 something must still write those files on the controller host, and, for a paying tenant, the
-owners file (the portal's verified sign-up address, carried by the owner console's approval into
-the API's private state and relayed to the controller's inputs directory; none of those three hops
-is built); `publish-hostnames` still takes
+owners file's relay (the provisioning API writes `owners.json` on approval; copying it into the
+controller's inputs directory is not built); `publish-hostnames` still takes
 its port from the register, not from the claim (`claimOf` is the way a
 deployment's edge step reads the host's number); `confirm-register-assignment` and `escrow-stack-passphrase` go through the fallback, having
 no program of their own. The host needs the owner script and node installed before the `owner` verb
@@ -359,8 +358,12 @@ the service is.
 - **State survives a restart.** `PROVISIONING_STATE_DIR` holds `state.json` (replaced whole by
   a rename after the new content is on disk, mode 0600, refused at start if damaged,
   linked or readable by others) and `approvals.json`, the approval ledger in the shape
-  `FileApprovalLedger` reads, so the executor can be given an approval the console recorded.
-  A change that cannot be written down is undone and answered 500.
+  `FileApprovalLedger` reads, so the executor can be given an approval the console recorded, and
+  `owners.json` (mode 0600), each approved Essentials tenant's owner address in the shape
+  `FileOwnerAddresses` reads. The address is written to that file only: not to the state, the
+  ledger, a response or a log line. An Essentials approval with no `signup_address` is refused
+  with 400 `signup-address-required` and records nothing. A change that cannot be written down is
+  undone and answered 500.
 - **Tickets: every contact request, at every tier.** The state holds a `tickets` list beside
   the requests (a state file written before it existed starts with none). A ticket has a kind
   (`essentials`, `professional-enquiry` or `support`), the contact address and message the

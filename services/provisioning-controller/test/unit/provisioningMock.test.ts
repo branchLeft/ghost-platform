@@ -20,6 +20,9 @@ import {
 
 let running: RunningMock | undefined;
 
+// A synthetic address: the owner console sends the verified sign-up address with an Essentials approve.
+const SIGNUP = { signup_address: 'signup-address@example.test' };
+
 afterEach(async () => {
   await running?.close();
   running = undefined;
@@ -59,6 +62,7 @@ describe('the promotion journey, through the generated client and server', () =>
     const approved = await approvePromotionRequest({
       client: owner,
       path: { id: asked.data?.request_id ?? '' },
+      body: SIGNUP,
     });
     expect(approved.response?.status).toBe(200);
     expect(approved.data?.state).toBe('approved');
@@ -90,7 +94,11 @@ describe('the promotion journey, through the generated client and server', () =>
       path: { tenant: TENANT_A },
       body: { tier: 'essentials' },
     });
-    await approvePromotionRequest({ client: owner, path: { id: asked.data?.request_id ?? '' } });
+    await approvePromotionRequest({
+      client: owner,
+      path: { id: asked.data?.request_id ?? '' },
+      body: SIGNUP,
+    });
     const during = await getTenant({ client: tenant, path: { tenant: TENANT_A } });
     expect(during.data).toMatchObject({
       tier: 'essentials',
@@ -230,10 +238,10 @@ describe('approving', () => {
       body: { tier: 'essentials' },
     });
     const id = asked.data?.request_id ?? '';
-    const first = await approvePromotionRequest({ client: owner, path: { id } });
+    const first = await approvePromotionRequest({ client: owner, path: { id }, body: SIGNUP });
     const siteAfterFirst = await getTenant({ client: tenant, path: { tenant: TENANT_A } });
-    const second = await approvePromotionRequest({ client: owner, path: { id } });
-    const third = await approvePromotionRequest({ client: owner, path: { id } });
+    const second = await approvePromotionRequest({ client: owner, path: { id }, body: SIGNUP });
+    const third = await approvePromotionRequest({ client: owner, path: { id }, body: SIGNUP });
 
     expect(second.response?.status).toBe(first.response?.status);
     expect(second.data).toEqual(first.data);

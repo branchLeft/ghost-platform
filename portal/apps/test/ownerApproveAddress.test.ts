@@ -98,7 +98,11 @@ describe('Approve sends the verified sign-up address with the call', () => {
   });
 
   it('RED: a console that omits the field sends none, GREEN: the real one sends it', async () => {
-    const run = async (make: typeof createRequestsScreen): Promise<(string | undefined)[]> => {
+    // The service refuses an Essentials approval with no address, so the console that omits it is
+    // refused as well as seen sending none.
+    const run = async (
+      make: typeof createRequestsScreen
+    ): Promise<{ seen: (string | undefined)[]; refused: boolean }> => {
       rig = await startRig();
       rig.mock.store.createRequest(TENANT_TWO, 'essentials');
       const screen = make(
@@ -107,15 +111,20 @@ describe('Approve sends the verified sign-up address with the call', () => {
         (demoId) => Promise.resolve(signupAddressFor(demoId))
       );
       const action = screen.actions['/requests/approve'];
-      await action?.(
-        true,
-        { subject: 'user-1', orgId: OWNER_ORG },
-        new URLSearchParams({ request_id: requestId(1) })
-      );
+      let refused = false;
+      try {
+        await action?.(
+          true,
+          { subject: 'user-1', orgId: OWNER_ORG },
+          new URLSearchParams({ request_id: requestId(1) })
+        );
+      } catch {
+        refused = true;
+      }
       const seen = [...rig.approveAddresses];
       await rig.close();
       rig = undefined;
-      return seen;
+      return { seen, refused };
     };
     const broken = await importSabotaged<RequestsModule>(
       'requests-omit-address',
@@ -123,10 +132,11 @@ describe('Approve sends the verified sign-up address with the call', () => {
       '',
       REQUESTS
     );
-    expect(await run(broken.createRequestsScreen)).toEqual([undefined]);
+    expect(await run(broken.createRequestsScreen)).toEqual({ seen: [undefined], refused: true });
 
     const green = await run(createRequestsScreen);
-    expect(green).toHaveLength(1);
-    expect(green[0]).toMatch(/^signup-.+@example\.test$/);
+    expect(green.refused).toBe(false);
+    expect(green.seen).toHaveLength(1);
+    expect(green.seen[0]).toMatch(/^signup-.+@example\.test$/);
   });
 });

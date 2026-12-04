@@ -49,22 +49,28 @@ describe('approve carries the verified sign-up address', () => {
     expect(JSON.stringify(answer.json)).not.toContain(ADDRESS);
   });
 
-  it('still approves a call with no body, as an older console sends it', async () => {
+  it('refuses an Essentials approval with no body, as an older console sends it', async () => {
     const { baseUrl, id, handedOver } = await pending();
     const answer = await raw(baseUrl, 'POST', `/promotion-requests/${id}/approve`, {
       headers: { 'x-owner-credential': OWNER_CREDENTIAL },
     });
-    expect(answer.status).toBe(200);
+    expect([answer.status, answer.json]).toEqual([
+      400,
+      { status: 400, title: 'signup-address-required' },
+    ]);
     expect(handedOver).toEqual([undefined]);
   });
 
-  it('still approves a call with an empty object', async () => {
+  it('refuses an Essentials approval with an empty object', async () => {
     const { baseUrl, id } = await pending();
     const answer = await raw(baseUrl, 'POST', `/promotion-requests/${id}/approve`, {
       headers: JSON_HEADERS,
       body: '{}',
     });
-    expect(answer.status).toBe(200);
+    expect([answer.status, answer.json]).toEqual([
+      400,
+      { status: 400, title: 'signup-address-required' },
+    ]);
   });
 
   it('refuses a malformed address without echoing it', async () => {
