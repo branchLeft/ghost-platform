@@ -23,11 +23,13 @@ const ADDED_ENTRY = { name: 'JOURNEY_PROCESSOR_THREE', purpose: 'JOURNEY_PURPOSE
 /**
  * Seeds what the tenant's documents page shows: terms in force, a sub-processor
  * list in force, and a later list that adds one entry and is still inside its
- * notice period. The terms and the later list go through the owner entry point
- * of the data layer, which refuses a publication that breaks the notice rule.
- * The list in force was published long enough ago to be in force now, which the
- * entry point cannot be asked to do (it stamps the time of publication), so it
- * is written as a row with a publication date in the past.
+ * notice period. The terms go through the owner entry point of the data layer.
+ * Both lists are written as rows with a publication date in the past: the entry
+ * point stamps the time of publication from the database's clock, and a page
+ * only announces a list whose publication is not after the portal's own clock,
+ * so a list published a moment ago would race the portal's clock. The rows keep
+ * the table's own rule (a list takes effect at least its notice after it was
+ * published), which the database enforces.
  */
 export async function seedDocumentSet(rig: Rig): Promise<void> {
   const now = Date.now();
@@ -37,23 +39,28 @@ export async function seedDocumentSet(rig: Rig): Promise<void> {
     body: SEEDED_TERMS_BODY,
     effectiveAt: new Date(now - 10 * DAY_MS),
   });
-  await rig.adminDb.insert(documentVersion).values({
-    kind: 'subprocessors',
-    version: 1,
-    title: SEEDED_LIST_TITLE,
-    body: 'JOURNEY_SEEDED_LIST_BODY',
-    entries: IN_FORCE_ENTRIES,
-    publishedAt: new Date(now - 60 * DAY_MS),
-    effectiveAt: new Date(now - 20 * DAY_MS),
-    noticeDays: 30,
-  });
-  await rig.ownerDb.publishDocument({
-    kind: 'subprocessors',
-    title: SEEDED_UPCOMING_TITLE,
-    body: 'JOURNEY_UPCOMING_LIST_BODY',
-    entries: [...IN_FORCE_ENTRIES, ADDED_ENTRY],
-    effectiveAt: new Date(now + 31 * DAY_MS),
-  });
+  await rig.adminDb.insert(documentVersion).values([
+    {
+      kind: 'subprocessors',
+      version: 1,
+      title: SEEDED_LIST_TITLE,
+      body: 'JOURNEY_SEEDED_LIST_BODY',
+      entries: IN_FORCE_ENTRIES,
+      publishedAt: new Date(now - 60 * DAY_MS),
+      effectiveAt: new Date(now - 20 * DAY_MS),
+      noticeDays: 30,
+    },
+    {
+      kind: 'subprocessors',
+      version: 2,
+      title: SEEDED_UPCOMING_TITLE,
+      body: 'JOURNEY_UPCOMING_LIST_BODY',
+      entries: [...IN_FORCE_ENTRIES, ADDED_ENTRY],
+      publishedAt: new Date(now - DAY_MS),
+      effectiveAt: new Date(now + 31 * DAY_MS),
+      noticeDays: 30,
+    },
+  ]);
 }
 
 /** The documents page of a signed-in tenant, from the navigation. */
