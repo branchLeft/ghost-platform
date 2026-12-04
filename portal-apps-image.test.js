@@ -85,3 +85,9 @@ test('pnpm is removed from the final image in the same RUN that installs it', ()
       installRun.indexOf('rm -rf /usr/local/lib/node_modules/pnpm')
   );
 });
+
+test('the final stage runs as a numeric non-root uid and has a health check (CON-4, CON-14)', () => {
+  const user = [...dockerfile.matchAll(/^USER\s+(\S+)$/gm)].pop();
+  assert.ok(user && /^[1-9]\d*(:\d+)?$/.test(user[1]), 'the last USER is a numeric non-root uid');
+  assert.match(dockerfile, /^HEALTHCHECK\s/m);
+});

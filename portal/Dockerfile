@@ -75,7 +75,13 @@ RUN --mount=type=secret,id=node_auth_token \
 
 WORKDIR /app/portal/apps
 
-USER node
+# A numeric uid, as CON-4 requires; uid 1000 is the `node` user of the base.
+USER 1000
+
+# The shell's /healthz, on the port the container sets (both entry points serve
+# it). The same probe as the other images; a compose file may override it.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 # Each container sets its own PORT; the image publishes nothing itself.
 CMD ["node", "dist/tenant/main.js"]
