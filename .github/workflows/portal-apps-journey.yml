@@ -47,8 +47,11 @@ name: Portal journey
 # image; the image job below proves that. No production data and no secret
 # beyond the job's own token is read.
 #
-# The registry token is on the install steps alone; a build or test step runs
-# code from the repository and from what was just installed.
+# The job's token is read-only (contents, packages, actions). It is on the
+# install steps, and on a run of an image it is also in the Docker config from
+# the registry login until the job ends, so the walk's test code could read it;
+# it cannot write anything and is dead when the job is. A build or test step
+# runs code from the repository and from what was just installed.
 
 on:
   # A push that changes what the image holds is walked by the workflow_run
@@ -156,7 +159,26 @@ jobs:
             reference="$(sh scripts/resolve-published-image.sh portal-apps-image.yml "$repository")"
           fi
           if [ -n "$reference" ]; then
-            if ! printf '%s\n' "$reference" | grep -Eq "^$repository@sha256:[0-9a-f]{64}\$"; then
+            # A line-wise match would pass a value with a second line, which
+            # would then write a second variable to GITHUB_ENV; refuse any line
+            # break first, without printing the value.
+            newline="$(printf '\n_')"
+            newline="${newline%_}"
+            carriage_return="$(printf '\r_')"
+            carriage_return="${carriage_return%_}"
+            case "$reference" in
+              *"$newline"* | *"$carriage_return"*)
+                echo "::error::the image input must be one line"
+                exit 1
+                ;;
+            esac
+            # The repository is matched literally (a dot is not a wildcard), then
+            # exactly 64 lower-case hex digits.
+            case "$reference" in
+              "$repository"@sha256:*) hex="${reference#"$repository"@sha256:}" ;;
+              *) hex='' ;;
+            esac
+            if ! printf '%s' "$hex" | grep -Eq '^[0-9a-f]{64}$'; then
               echo "::error::the image must be $repository@sha256:<64 lower-case hex>, or just sha256:<64 hex>; got: $reference"
               exit 1
             fi
@@ -165,7 +187,13 @@ jobs:
             exit 1
           fi
           echo "image: ${reference:-none, walking the build of this checkout}"
-          echo "IMAGE=$reference" >> "$GITHUB_ENV"
+          # A random delimiter, so no value can end the block and add a variable.
+          delimiter="image_$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
+          {
+            echo "IMAGE<<$delimiter"
+            printf '%s\n' "$reference"
+            echo "$delimiter"
+          } >> "$GITHUB_ENV"
 
       # Before anything starts: an image with no attestation is refused, and
       # refused for that reason (the registry holds none), not for a fault.
