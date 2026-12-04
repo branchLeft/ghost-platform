@@ -6,7 +6,7 @@ name: Release record
 # else (the owner's ruling of 28 November 2026, release records in our storage). The
 # record, its signature and the reader are services/release-record/; the bucket
 # and its write-only key are provisioned outside this repository.
-#
+
 # A release is accepted when the promotion attestation that promote-candidate.yml
 # signed onto the tenant image digest verifies, for this Ghost version, on the
 # fast path. A consent route (a hold) writes no record. Fixed code only: no
@@ -14,14 +14,14 @@ name: Release record
 # promote-candidate.yml dispatches it, on the fast path only, once the candidate's
 # attestation has been signed and verified; this workflow verifies it again. A
 # dispatch by hand with the same inputs is the recovery.
-#
+
 # Three jobs, so no job holds both keys and the two that hold one install nothing:
 #   accept   reads packages and the attestation. Holds no secret.
 #   sign     holds the signing key. Cannot reach the bucket.
 #   publish  holds the bucket key, which can only write under release-records/v1/.
 #            Cannot sign. It verifies the record with the public key before it
 #            writes, so a record the reader would refuse never reaches the bucket.
-#
+
 # The secrets and variables live on two environments, each limited to main:
 #   release-record-signing   secret RELEASE_RECORD_SIGNING_KEY
 #   release-record-publish   secrets RELEASE_RECORD_S3_ACCESS_KEY_ID and
