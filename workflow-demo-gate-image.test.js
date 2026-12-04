@@ -208,7 +208,9 @@ export function dockerfileProblems(source) {
   ) {
     found.push('the pnpm store path is read after pnpm is removed');
   }
-  if (!/^USER node$/m.test(text)) found.push('the image does not run as USER node');
+  if (!/^USER (node|1000)(:\S+)?$/m.test(text)) {
+    found.push('the image does not run as USER node or USER 1000');
+  }
   if (/^USER (root|0)\b/m.test(text)) found.push('the image runs as root');
   if (!/^CMD \["node", "dist\/server\.js"\]$/m.test(text)) {
     found.push('the command is not node dist/server.js');
@@ -351,8 +353,8 @@ test('the Dockerfile checker reports each way the image can go wrong', () => {
       swap(DOCKERFILE, 'RUN --mount=type=secret,id=node_auth_token \\\n', 'RUN \\\n'),
       'mount the token as a secret',
     ],
-    [swap(DOCKERFILE, 'USER node', 'USER root'), 'USER node'],
-    [swap(DOCKERFILE, 'USER node', 'USER node\nUSER root'), 'runs as root'],
+    [swap(DOCKERFILE, 'USER 1000:1000', 'USER root'), 'USER node'],
+    [swap(DOCKERFILE, 'USER 1000:1000', 'USER 1000:1000\nUSER root'), 'runs as root'],
     [
       swap(DOCKERFILE, `npm install --global ${PNPM};`, 'npm install --global pnpm@11.28.11;'),
       `exactly ${PNPM}`,
