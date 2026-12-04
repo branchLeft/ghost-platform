@@ -28,6 +28,35 @@ The object is stored as `release-records/v1/<ghostVersion>-<tenant image hex>.js
 (`recordObjectKey`). `release-records/v1/` is the one folder the writer's key may
 write to.
 
+## The consent hold
+
+A release whose candidate lands on the consent route is not a release, and it
+must still leave a trace, so the ring controller and the owner can tell
+"refused, awaiting consent" from "never ran". It is a second kind of object with
+its own schema, `release-consent-hold/v1` (`src/hold.ts`), its own envelope
+format and signed label (`branchleft-release-consent-hold/v1`) and its own
+folder, `release-records/v1/consent/`. The folder is inside the one folder the
+writer's key may write to, so the key is not widened. The release reader refuses
+a hold at the format check, the hold reader refuses a release the same way, and a
+hold is never stored beside a release: a listing of `release-records/v1/` for
+releases must read only the keys with no further `/` after the folder, and
+`release-records/v1/consent/` for holds. A hold moves no tenant.
+
+| Field             | Meaning                                                                  |
+| ----------------- | ------------------------------------------------------------------------ |
+| `schema`          | `release-consent-hold/v1`.                                               |
+| `ghostVersion`    | The Ghost release whose candidate was refused, a plain tag.              |
+| `fromVersion`     | The Ghost release the tenants run, a plain tag.                          |
+| `images`          | Image name to digest; always holds `ghost-tenant`, the attested digest.  |
+| `releaseNotesUrl` | An https link, no credentials, no whitespace.                            |
+| `heldAt`          | UTC, whole seconds.                                                      |
+
+Stored as `release-records/v1/consent/<ghostVersion>-<tenant image hex>.json`
+(`holdObjectKey`). Which route a digest took is not taken from the writer's
+input: the workflow verifies the signed promotion attestation says `consent`
+before it signs a hold. How consent is given, and what a controller does with a
+hold, are not this package's.
+
 ## The envelope and the signature
 
 One JSON object per stored object: `format`, `keyId`, `payload` (the record's
@@ -65,6 +94,12 @@ node src/cli.ts sign   --ghost-version v6.66.0 --image ghost-tenant=sha256:<hex>
 
 node src/cli.ts verify --file F --object-key release-records/v1/...
     env RELEASE_RECORD_PUBLIC_KEYS   one or more Ed25519 public key PEMs
+
+node src/cli.ts sign-hold   --ghost-version v6.66.0 --from-version v6.65.0 \
+                            --image ghost-tenant=sha256:<hex> --release-notes-url https://... \
+                            [--held-at 2026-12-03T10:15:00Z] --out-dir DIR
+node src/cli.ts verify-hold --file F --object-key release-records/v1/consent/...
+    the same two environment variables; prints object-key and file as sign does
 ```
 
 Exit 0 done, 2 a record was refused, 1 a usage error. `sign` never overwrites a
@@ -87,7 +122,8 @@ signing job. The public key is not secret: it is the variable
 real line of `src/` in a throwaway copy per refusal (the signature check, the key
 lookup, the name check, the canonical check, the base64 round-trip, the field
 list, the digest shape, https) and asserts the bad record is accepted by the copy
-(red) and refused by the real module (green).
+(red) and refused by the real module (green). `test/holdSabotage.test.ts` does the
+same for the hold: its folder, the signature, the format, the name, the fixed fields.
 
 ## Not claimed
 
