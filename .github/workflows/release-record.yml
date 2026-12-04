@@ -1,17 +1,24 @@
 name: Release record
 
-# Writes one signed release record per accepted release to a folder in our
-# object storage, and stops there: GitHub's part of a release ends at this
-# write, and the ring controller on our own servers reads the record and nothing
-# else (the owner's ruling of 28 November 2026, release records in our storage). The
-# record, its signature and the reader are services/release-record/; the bucket
+# Writes one signed object per release candidate to a folder in our object
+# storage, and stops there: GitHub's part of a release ends at this write, and
+# the ring controller on our own servers reads the object and nothing else (the
+# owner's ruling of 28 November 2026, release records in our storage). The
+# object, its signature and the reader are services/release-record/; the bucket
 # and its write-only key are provisioned outside this repository.
 
-# A release is accepted when the promotion attestation that promote-candidate.yml
-# signed onto the tenant image digest verifies, for this Ghost version, on the
-# fast path. A consent route (a hold) writes no record. Fixed code only: no
-# model, no agent and no person in the path. The handoff job of
-# promote-candidate.yml dispatches it, on the fast path only, once the candidate's
+# Two routes, told by the input `route`, and never taken on the caller's word:
+# the promotion attestation that promote-candidate.yml signed onto the tenant
+# image digest must verify, for this Ghost version, on the very route named.
+#   fast-path  a release record, release-records/v1/<version>-<digest>.json: the
+#              release the rings may take tenants to.
+#   consent    a consent hold, release-records/v1/consent/<version>-<digest>.json:
+#              the candidate was refused and awaits consent. It is another kind of
+#              object, with its own schema, format and signed label, so the release
+#              reader refuses it and it can never be read as a release. It moves no
+#              tenant. Its folder is inside the one the bucket key may write to.
+# Fixed code only: no model, no agent and no person in the path. The handoff job of
+# promote-candidate.yml dispatches it, on either route, once the candidate's
 # attestation has been signed and verified; this workflow verifies it again. A
 # dispatch by hand with the same inputs is the recovery.
 
@@ -34,6 +41,13 @@ name: Release record
 on:
   workflow_dispatch:
     inputs:
+      route:
+        description: 'The route the promotion attestation names for this digest: fast-path writes a release record, consent writes a consent hold.'
+        required: true
+        type: choice
+        options:
+          - fast-path
+          - consent
       ghost-version:
         description: 'The Ghost release the images carry, as a tag such as v6.66.0.'
         required: true
@@ -57,6 +71,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/branchleft/ghost-tenant
+  ROUTE: ${{ inputs.route }}
   GHOST_VERSION: ${{ inputs.ghost-version }}
   FROM_VERSION: ${{ inputs.from-version }}
   IMAGES: ${{ inputs.images }}
@@ -84,6 +99,7 @@ jobs:
 
       - name: Refuse an input that is not the expected shape
         run: |
+          case "$ROUTE" in fast-path|consent) ;; *) echo "::error::route is not fast-path or consent"; exit 1 ;; esac
           printf '%s' "$GHOST_VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::ghost-version is not a plain release tag"; exit 1; }
           printf '%s' "$FROM_VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::from-version is not a plain release tag"; exit 1; }
           tenant=""
@@ -118,9 +134,11 @@ jobs:
           sh scripts/verify-image-attestation.sh "$IMAGE@$tenant" branchLeft/ghost-platform branchLeft/ghost-platform/.github/workflows/registry-push.yml
 
       # The same verification a host will make: both reads, every identity flag
-      # fixed, the wrong signer refused. It prints the route; only the fast path
-      # is accepted. `shell: bash` so the pipe cannot hide a failed verification.
-      - name: Verify the promotion attestation and require the fast path
+      # fixed, the wrong signer refused. It prints the route; only the route this
+      # run was told is accepted, so a dispatch cannot turn a refused candidate
+      # into a release, or a release into a hold. `shell: bash` so the pipe cannot
+      # hide a failed verification.
+      - name: Verify the promotion attestation and require the route named
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -133,10 +151,10 @@ jobs:
             --repo branchLeft/ghost-platform \
             --signer-workflow branchLeft/ghost-platform/.github/workflows/promote-candidate.yml \
             --version "$GHOST_VERSION" --from-version "$FROM_VERSION" | tee "$RUNNER_TEMP/verified.txt"
-          grep -Fxq "VERIFIED $IMAGE@$tenant route=fast-path" "$RUNNER_TEMP/verified.txt"
+          grep -Fxq "VERIFIED $IMAGE@$tenant route=$ROUTE" "$RUNNER_TEMP/verified.txt"
 
   sign:
-    name: Build the record and sign it
+    name: Build the record or the hold and sign it
     needs: accept
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -167,7 +185,8 @@ jobs:
       # Node's own type stripping runs the source: nothing is installed in the
       # job that holds the key. The command line prints the object key and the
       # file it wrote, one `name=value` per line, which are this step's outputs.
-      - name: Sign the record
+      # A consent hold is signed by its own command, which cannot make a release.
+      - name: Sign the record or the hold
         id: sign
         shell: bash
         env:
@@ -175,11 +194,20 @@ jobs:
         run: |
           args=()
           for entry in $IMAGES; do args+=(--image "$entry"); done
-          node services/release-record/src/cli.ts sign \
-            --ghost-version "$GHOST_VERSION" \
-            "${args[@]}" \
-            --release-notes-url "$NOTES_BASE/$GHOST_VERSION" \
-            --out-dir "$RUNNER_TEMP/record" | tee -a "$GITHUB_OUTPUT"
+          if [ "$ROUTE" = "consent" ]; then
+            node services/release-record/src/cli.ts sign-hold \
+              --ghost-version "$GHOST_VERSION" \
+              --from-version "$FROM_VERSION" \
+              "${args[@]}" \
+              --release-notes-url "$NOTES_BASE/$GHOST_VERSION" \
+              --out-dir "$RUNNER_TEMP/record" | tee -a "$GITHUB_OUTPUT"
+          else
+            node services/release-record/src/cli.ts sign \
+              --ghost-version "$GHOST_VERSION" \
+              "${args[@]}" \
+              --release-notes-url "$NOTES_BASE/$GHOST_VERSION" \
+              --out-dir "$RUNNER_TEMP/record" | tee -a "$GITHUB_OUTPUT"
+          fi
 
       - name: Keep the signed record
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -189,7 +217,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Verify the record and write it to the bucket
+    name: Verify the record or the hold and write it to the bucket
     needs: sign
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -221,22 +249,26 @@ jobs:
           name: release-record
           path: ${{ runner.temp }}/record
 
-      # The reader's own check, with the public key and the object name the record
-      # must be found under. A record it would refuse is never written.
-      - name: Verify the record as the ring controller will read it
+      # The reader's own check, with the public key and the object name the object
+      # must be found under. One it would refuse is never written.
+      - name: Verify the record or the hold as the ring controller will read it
         env:
           RELEASE_RECORD_PUBLIC_KEYS: ${{ vars.RELEASE_RECORD_PUBLIC_KEYS }}
           OBJECT_KEY: ${{ needs.sign.outputs.object-key }}
         run: |
           file="$RUNNER_TEMP/record/${OBJECT_KEY##*/}"
-          node services/release-record/src/cli.ts verify --file "$file" --object-key "$OBJECT_KEY"
+          if [ "$ROUTE" = "consent" ]; then
+            node services/release-record/src/cli.ts verify-hold --file "$file" --object-key "$OBJECT_KEY"
+          else
+            node services/release-record/src/cli.ts verify --file "$file" --object-key "$OBJECT_KEY"
+          fi
 
       # The bucket key can put under release-records/v1/ and nothing else, so a
       # read-back is not possible from here; the ETag in the response is the
       # bucket's receipt. `when_required` keeps the CLI from adding checksum
       # trailers an S3-compatible store may refuse. Path-style addressing,
       # because the endpoint's wildcard certificate covers one label only.
-      - name: Write the record to the bucket
+      - name: Write the record or the hold to the bucket
         shell: bash
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.RELEASE_RECORD_S3_ACCESS_KEY_ID }}
@@ -248,9 +280,11 @@ jobs:
           S3_BUCKET: ${{ vars.RELEASE_RECORD_S3_BUCKET }}
           OBJECT_KEY: ${{ needs.sign.outputs.object-key }}
         run: |
-          case "$OBJECT_KEY" in
-            release-records/v1/*.json) ;;
-            *) echo "::error::the object key is not under release-records/v1/"; exit 1 ;;
+          case "$ROUTE:$OBJECT_KEY" in
+            fast-path:release-records/v1/consent/*) echo "::error::a release is never written under the consent folder"; exit 1 ;;
+            fast-path:release-records/v1/*.json) ;;
+            consent:release-records/v1/consent/*.json) ;;
+            *) echo "::error::the object key is not under release-records/v1/ for this route"; exit 1 ;;
           esac
           aws configure set default.s3.addressing_style path
           file="$RUNNER_TEMP/record/${OBJECT_KEY##*/}"
