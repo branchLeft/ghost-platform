@@ -10,8 +10,10 @@ name: Release record
 # A release is accepted when the promotion attestation that promote-candidate.yml
 # signed onto the tenant image digest verifies, for this Ghost version, on the
 # fast path. A consent route (a hold) writes no record. Fixed code only: no
-# model, no agent and no person in the path. Nothing calls this workflow yet;
-# the promotion trigger will dispatch it once a candidate is attested.
+# model, no agent and no person in the path. The handoff job of
+# promote-candidate.yml dispatches it, on the fast path only, once the candidate's
+# attestation has been signed and verified; this workflow verifies it again. A
+# dispatch by hand with the same inputs is the recovery.
 #
 # Three jobs, so no job holds both keys and the two that hold one install nothing:
 #   accept   reads packages and the attestation. Holds no secret.

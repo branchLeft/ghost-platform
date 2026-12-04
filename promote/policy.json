@@ -1,0 +1,6 @@
+{
+  "schema": "promotion-policy/1",
+  "release": "a change of the pinned Ghost release in the Dockerfile, and nothing else",
+  "fast-path": "a reversible classification of the migrations new since the pinned release, and a green record of every required gate",
+  "consent": "anything else; the refused route, which asks nobody"
+}
