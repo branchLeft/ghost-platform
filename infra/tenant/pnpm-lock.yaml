@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@branchleft/ghost-platform-render-core':
-        specifier: 0.6.0
-        version: 0.6.0
+        specifier: 0.10.0
+        version: 0.10.0
       '@pulumi/pulumi':
         specifier: ^3.278.0
         version: 3.278.0(typescript@6.0.3)
@@ -36,8 +36,8 @@ importers:
 
 packages:
 
-  '@branchleft/ghost-platform-render-core@0.6.0':
-    resolution: {integrity: sha512-2ZsOJZx3mu8H9TwnWbZT1Phz//rLoLOapp8e3R1aK1Vx3y1N6HysG9Nn78/oNxNrpHc377xfz9ntMliBQ6CuBA==, tarball: https://npm.pkg.github.com/download/@branchleft/ghost-platform-render-core/0.6.0/efb77c378a0646a07c12ba83ed027922bf4c9a1c}
+  '@branchleft/ghost-platform-render-core@0.10.0':
+    resolution: {integrity: sha512-84HFWBVw2eHkTtDhD3/wzjmj/SrEj4bYeVDTK2E3d0Xq6/Pm8W0jxZZeMLDjw1xgx5mWSKc9s9HCiBTS8CeCng==, tarball: https://npm.pkg.github.com/download/@branchleft/ghost-platform-render-core/0.10.0/911db77f9969c8f384c354133f404cca10d6bd6c}
     engines: {node: '>=20.19'}
 
   '@branchleft/tsconfig@0.9.0':
@@ -884,7 +884,7 @@ packages:
 
 snapshots:
 
-  '@branchleft/ghost-platform-render-core@0.6.0': {}
+  '@branchleft/ghost-platform-render-core@0.10.0': {}
 
   '@branchleft/tsconfig@0.9.0': {}
 
