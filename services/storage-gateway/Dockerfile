@@ -80,7 +80,9 @@ COPY --from=build /app/drizzle ./drizzle
 # volume, which the host mounts and names in STORAGE_GATEWAY_STORE_ANCHOR_PATH.
 RUN mkdir -p /var/lib/storage-gateway && chown node:node /var/lib/storage-gateway
 
-USER node
+# Numeric uid:gid of the node user in this base (1000:1000), so the image gate
+# (CON-4) can read it. Same user as before: the chown above is by name.
+USER 1000:1000
 
 # The tenant-facing listener and the admin listener. The host decides the
 # address each binds to (STORAGE_GATEWAY_LISTEN_HOST and

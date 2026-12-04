@@ -76,8 +76,8 @@ describe('the Dockerfile', () => {
   });
 
   it('runs as the unprivileged node user, with the migrations the store reads at start', () => {
-    expect(runtime).toMatch(/^USER node$/m);
-    expect(runtime?.indexOf('USER node')).toBeGreaterThan(runtime?.indexOf('rm -rf') ?? 0);
+    expect(runtime).toMatch(/^USER 1000:1000$/m);
+    expect(runtime?.indexOf('USER 1000:1000')).toBeGreaterThan(runtime?.indexOf('rm -rf') ?? 0);
     expect(runtime).toMatch(/COPY --from=build \/app\/drizzle \.\/drizzle/);
     expect(runtime).toMatch(/^CMD \["node", "dist\/main\.js"\]$/m);
   });
