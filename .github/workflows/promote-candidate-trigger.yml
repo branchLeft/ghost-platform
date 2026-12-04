@@ -4,42 +4,20 @@ name: Trigger candidate promotion
 run-name: Trigger candidate promotion for ${{ github.event.workflow_run.head_sha }}
 
 # Starts promote-candidate.yml for a tenant image that carries a new Ghost
-# release. It runs when the tenant image push for a commit on main has finished
-# green, which means the image was built, gated, scanned and attested. A release
-# is a change of the pinned Ghost release in the Dockerfile and nothing else:
-# any other commit ends here with nothing dispatched.
-#
-# What it does:
-#   1. Reads the Dockerfile's `FROM ghost:` pin at the pushed commit and at the
-#      commit the last successful run of this trigger processed
-#      (scripts/derive_promotion_inputs.py, from this repository's own run
-#      history). Same pin, nothing to do. The baseline is not the commit's parent:
-#      a push run that was cancelled or failed never started this trigger, and
-#      the pin change it carried would be a "no change" against its own child.
-#      Against the last processed commit it is still a change, so the next green
-#      push promotes it. Each run names the commit it processed in its run name;
-#      only when this trigger has never succeeded does the parent stand in.
-#   2. Reads the image digest the registry holds for the commit's tag.
-#   3. Dispatches promote-candidate.yml on main with the digest, the two
-#      release tags and the policy file. That workflow runs the gates, signs the
-#      verdict and, on the fast path only, hands over to release-record.yml,
-#      which writes the signed record to our object storage. GitHub's part of a
-#      release ends at that write; which tenants move, and when, is the ring
-#      controller's on our own servers.
-#
-# A failed read or dispatch is a red run, never a skipped one, and a red run does
-# not move the baseline, so the next green push tries again. A candidate whose own
-# gates fail is a red Promote candidate run and is not retried: dispatch
-# promote-candidate.yml by hand with the same inputs once the cause is fixed.
-#
+# release: a green push run on main whose Dockerfile pin differs from the pin at
+# the commit the last successful run of this trigger processed. Any other commit
+# ends here with nothing dispatched. The baseline is not the commit's parent: a
+# cancelled or failed push run never starts this trigger, and its pin change
+# would read as "no change" against its own child. Each run names the commit it
+# processed in its run name, and a red run does not move the baseline.
+# promote/README.md has the whole chain and what is not claimed.
+
 # A fork cannot fire it: the trigger is a `workflow_run` of the push workflow,
 # which runs on push to main only, and the job runs only for a successful push
-# event on main, from a run of this same repository, of that workflow's own
-# file. It holds `actions: write` to dispatch and nothing else, signs nothing
-# and publishes nothing, and its token is in the dispatch step alone. The dispatch
-# names `main`, and promote-candidate.yml refuses any other ref itself.
-#
-# Fixed code only: no model, no agent and no person in the path.
+# event on main, from a run of this same repository, of that workflow's own file.
+# It holds `actions: write` to dispatch and nothing else, signs nothing and
+# publishes nothing. The dispatch names `main`, and promote-candidate.yml refuses
+# any other ref itself. Fixed code only: no model, no agent, no person.
 
 on:
   workflow_run:

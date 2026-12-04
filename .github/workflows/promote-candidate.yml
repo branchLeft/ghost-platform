@@ -15,7 +15,7 @@ name: Promote candidate
 # our object storage. This workflow decides nothing about tenants: which of them
 # move, and when, is the ring controller's, on our own servers.
 # promote/README.md has the fields, the four jobs and what is not claimed.
-#
+
 # Four jobs, so the one that can sign installs nothing:
 #   gates   pulls the digest and runs the gate set. Reads packages.
 #   decide  reads Ghost's migrations at both tags and builds the predicate.
