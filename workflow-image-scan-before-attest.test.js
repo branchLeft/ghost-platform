@@ -764,9 +764,11 @@ test('only the allow-listed workflows pass exemptions-path, each at a file that 
 // the system libssl and libcrypto packages of the tenant and portal images,
 // granted 2026-11-23, lapsing 2026-12-23. Two further images are in the same
 // acceptance: the drain sidecar, granted 2026-11-24 and lapsing 2026-12-23, and
-// the demo gate, granted 2026-11-24 and lapsing 2026-12-24. The exemption file
-// may hold exactly these forty entries (five advisories, two packages, four
-// images) for those packages, and nothing else for those four images. Widening
+// the demo gate, granted 2026-11-24 and lapsing 2026-12-24. The activitypub
+// service and its migrate image, granted 2026-11-28 and lapsing 2026-12-24 by
+// the owner's extension. The exemption file may hold exactly these sixty entries
+// (five advisories, two packages, six images) for those packages, and nothing
+// else for those six images. Widening
 // it by an advisory, a package or an image, or giving an entry no expiry or a
 // later one than its image allows, fails here. Removing the entries is the
 // follow-up that ends the acceptance, and it removes this block with them.
@@ -780,19 +782,27 @@ const OPENSSL_VULNERABILITIES = [
 const OPENSSL_PACKAGES = ['libcrypto3', 'libssl3'];
 const DRAIN_SIDECAR_IMAGE = 'ghcr.io/branchleft/drain-sidecar';
 const DEMO_GATE_IMAGE = 'ghcr.io/branchleft/demo-gate';
+const ACTIVITYPUB_IMAGES = PUBLISHERS['activitypub-image.yml'];
 const OPENSSL_IMAGES = [
   PUBLISHERS['registry-push.yml'],
   PUBLISHERS['portal-apps-image.yml'],
   DRAIN_SIDECAR_IMAGE,
   DEMO_GATE_IMAGE,
+  ...ACTIVITYPUB_IMAGES,
 ];
 const OPENSSL_GRANTED = '2026-11-23';
 const OPENSSL_EXPIRES = '2026-12-23';
 // The drain sidecar and the demo gate were granted the next day; the demo gate
-// lapses a day after the others.
+// lapses a day after the others. The activitypub pair was granted on 2026-11-28
+// and lapses with the demo gate.
 const grantedFor = (image) =>
-  image === DRAIN_SIDECAR_IMAGE || image === DEMO_GATE_IMAGE ? '2026-11-24' : OPENSSL_GRANTED;
-const expiresFor = (image) => (image === DEMO_GATE_IMAGE ? '2026-12-24' : OPENSSL_EXPIRES);
+  ACTIVITYPUB_IMAGES.includes(image)
+    ? '2026-11-28'
+    : image === DRAIN_SIDECAR_IMAGE || image === DEMO_GATE_IMAGE
+      ? '2026-11-24'
+      : OPENSSL_GRANTED;
+const expiresFor = (image) =>
+  image === DEMO_GATE_IMAGE || ACTIVITYPUB_IMAGES.includes(image) ? '2026-12-24' : OPENSSL_EXPIRES;
 
 export function opensslExemptionProblems(source) {
   const data = JSON.parse(source);
@@ -808,7 +818,7 @@ export function opensslExemptionProblems(source) {
       OPENSSL_PACKAGES.includes(entry.package) &&
       OPENSSL_IMAGES.includes(entry.image);
     if (!inScope) {
-      found.push(`${id} is outside the five advisories, two packages and four images accepted`);
+      found.push(`${id} is outside the five advisories, two packages and six images accepted`);
       continue;
     }
     seen.set(id, (seen.get(id) ?? 0) + 1);
