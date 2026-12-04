@@ -96,6 +96,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # Only an image registry-push.yml built and attested on main is a candidate.
+      # The digest arrives as an input, read from a tag any workflow holding
+      # packages: write can move, so its build attestation is checked before the
+      # gates run and long before anything is signed. Read from the registry's copy
+      # of the bundle: no token is needed and none is given.
+      - name: Refuse a candidate registry-push.yml did not build on main
+        run: sh scripts/verify-image-attestation.sh "$IMAGE@$IMAGE_DIGEST" branchLeft/ghost-platform branchLeft/ghost-platform/.github/workflows/registry-push.yml --bundle-from-oci
+
       - name: Set up pnpm and Node
         uses: ./.github/actions/setup-pnpm-node
         with:

@@ -220,6 +220,17 @@ export function handoffProblems(workflow: string): string[] {
   if (workflow.split('GH_TOKEN').length - 1 !== 2) {
     found.push('the token appears in the verify step and the dispatch step only');
   }
+  // A candidate is an image registry-push.yml built on main, checked before the gates pull it.
+  const gates = jobBlock(workflow, 'gates');
+  const built = gates.search(
+    /^ {8}run: sh scripts\/verify-image-attestation\.sh "\$IMAGE@\$IMAGE_DIGEST" branchLeft\/ghost-platform branchLeft\/ghost-platform\/\.github\/workflows\/registry-push\.yml --bundle-from-oci$/m
+  );
+  const pulled = gates.indexOf('docker pull');
+  if (built === -1 || pulled === -1 || built > pulled) {
+    found.push(
+      'gates must refuse a candidate registry-push.yml did not build on main, before the pull'
+    );
+  }
   if (/^\s+if:/m.test(workflow)) found.push('no step of the signing workflow can be skipped');
   return found;
 }
@@ -412,6 +423,24 @@ const triggerSabotage: readonly Case[] = [
 ];
 
 const handoffSabotage: readonly Case[] = [
+  [
+    'the gates take a candidate nobody saw built on main',
+    '      - name: Refuse a candidate registry-push.yml did not build on main\n        run: sh scripts/verify-image-attestation.sh "$IMAGE@$IMAGE_DIGEST" branchLeft/ghost-platform branchLeft/ghost-platform/.github/workflows/registry-push.yml --bundle-from-oci\n',
+    '',
+    /did not build on main/,
+  ],
+  [
+    'the gates take a build attestation from another workflow',
+    'workflows/registry-push.yml --bundle-from-oci',
+    'workflows/build.yml --bundle-from-oci',
+    /did not build on main/,
+  ],
+  [
+    'the gates soften the build check',
+    'registry-push.yml --bundle-from-oci',
+    'registry-push.yml --bundle-from-oci || true',
+    /did not build on main/,
+  ],
   [
     'the handoff can run before attest',
     '    needs: attest\n    runs-on: ubuntu-latest\n    timeout-minutes: 5',
