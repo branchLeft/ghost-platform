@@ -1,0 +1,234 @@
+import {
+  ALL_APPROVAL_SCOPES,
+  MEDIA_MODES,
+  type ApprovalLedger,
+  type MediaMode,
+  type RecordedApproval,
+  type RegisterEntry,
+  type TenantRegisterReader,
+} from './ports.js';
+
+/**
+ * The approval ledger and the tenant register read from the portal database,
+ * behind the same two ports the file readers sit behind. The controller reads
+ * as the database's `portal_controller` role and as nothing wider: every read
+ * is one read-only transaction that drops to that role first, so a login that
+ * holds more still reads with what the role holds (SELECT on the approvals,
+ * the register columns the plan takes and two columns of the connected
+ * domains). Nothing here writes, and no statement is built from a value.
+ *
+ * Like the file readers, each call reads again, so an approval is seen at the
+ * step that checks it. Anything unreadable or malformed throws, and a throw
+ * stops the run. A tenant the register has no row for is `undefined`.
+ *
+ * This module imports no database driver: a deployment hands it a pool
+ * (`SqlPool`), which the `pg` pool satisfies as it is.
+ */
+
+/** The role every read runs as. The login that connects is a member of it and inherits nothing. */
+export const CONTROLLER_ROLE = 'portal_controller';
+
+/** One statement's rows. */
+export interface SqlResult {
+  readonly rows: readonly Record<string, unknown>[];
+}
+
+/** One connection, taken from a pool and given back. */
+export interface SqlSession {
+  query(text: string, values?: readonly unknown[]): Promise<SqlResult>;
+  /** An error given discards the connection rather than returning it to the pool. */
+  release(error?: Error): void;
+}
+
+export interface SqlPool {
+  connect(): Promise<SqlSession>;
+}
+
+/**
+ * The database could not be read, or answered with something the controller will not act on. It
+ * carries the SQLSTATE or the system error code when there is one, and never the database's own
+ * message, which can name a host, a column or a value.
+ */
+export class PortalDatabaseError extends Error {
+  readonly code: string | undefined;
+  constructor(
+    readonly problem: string,
+    cause?: unknown
+  ) {
+    const raw = (cause as { code?: unknown } | undefined)?.code;
+    const code = typeof raw === 'string' && /^[A-Za-z0-9_]{1,24}$/.test(raw) ? raw : undefined;
+    // The cause is kept for a debugger; the message, which is all a log line carries, is fixed text.
+    super(
+      `The portal database could not be read: ${problem}${code === undefined ? '' : ` (${code})`}.`,
+      { cause }
+    );
+    this.name = 'PortalDatabaseError';
+    this.code = code;
+  }
+}
+
+type Query = (
+  text: string,
+  values?: readonly unknown[]
+) => Promise<readonly Record<string, unknown>[]>;
+
+/** Runs reads as the controller role, each in its own read-only transaction. */
+export class PortalDbReader {
+  constructor(private readonly pool: SqlPool) {}
+
+  async read<T>(work: (query: Query) => Promise<T>): Promise<T> {
+    let session: SqlSession;
+    try {
+      session = await this.pool.connect();
+    } catch (e) {
+      throw new PortalDatabaseError('it could not be reached', e);
+    }
+    let discard: Error | undefined;
+    try {
+      await session.query('BEGIN READ ONLY');
+      await session.query(`SET LOCAL ROLE ${CONTROLLER_ROLE}`);
+      const result = await work(async (text, values) => (await session.query(text, values)).rows);
+      await session.query('COMMIT');
+      return result;
+    } catch (e) {
+      try {
+        await session.query('ROLLBACK');
+      } catch {
+        discard = new Error('the transaction could not be rolled back');
+      }
+      throw e instanceof PortalDatabaseError ? e : new PortalDatabaseError('a read failed', e);
+    } finally {
+      session.release(discard);
+    }
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+const isMediaMode = (v: unknown): v is MediaMode => (MEDIA_MODES as readonly unknown[]).includes(v);
+
+/** A stored value that is not the shape the table promises: the row is not acted on. */
+const unexpected = (what: string): PortalDatabaseError =>
+  new PortalDatabaseError(`${what} is not in the shape the table promises`);
+
+function asApproval(row: Record<string, unknown>): RecordedApproval {
+  const { approval_id: id, tenant_id: tenant, approved_at: at, scopes } = row;
+  if (!isText(id) || !isText(tenant)) throw unexpected('an approval');
+  if (!(at instanceof Date) || Number.isNaN(at.getTime())) throw unexpected('an approval time');
+  if (
+    !Array.isArray(scopes) ||
+    scopes.length === 0 ||
+    !scopes.every((s) => (ALL_APPROVAL_SCOPES as readonly unknown[]).includes(s))
+  ) {
+    throw unexpected('an approval scope list');
+  }
+  return {
+    approvalId: id,
+    tenantId: tenant,
+    approvedAt: at.toISOString(),
+    scopes: scopes as RecordedApproval['scopes'],
+  };
+}
+
+export class DbApprovalLedger implements ApprovalLedger {
+  constructor(private readonly reader: PortalDbReader) {}
+
+  async find(approvalId: string): Promise<RecordedApproval | undefined> {
+    // The column is a uuid: anything else is an id no approval can have, not a database error.
+    if (!UUID.test(approvalId)) return undefined;
+    const rows = await this.reader.read((query) =>
+      query(
+        'SELECT approval_id, tenant_id, approved_at, scopes FROM portal.approval WHERE approval_id = $1',
+        [approvalId.toLowerCase()]
+      )
+    );
+    if (rows.length > 1) throw unexpected('an approval id that appears twice');
+    const [row] = rows;
+    return row === undefined ? undefined : asApproval(row);
+  }
+}
+
+/**
+ * The register row and the tenant's connected domain names, in one statement so they are one
+ * snapshot. Only columns the controller role holds are named.
+ */
+const REGISTER_QUERY = `
+SELECT r.tenant_id, r.host, r.slot, r.app_host_port, r.app_host_uid, r.state_folder,
+       r.media_folder, r.media_bucket, r.image_digest, r.mail_enabled, r.backups_enabled,
+       r.media_mode,
+       ARRAY(SELECT d.fqdn FROM portal.connected_domain d
+              WHERE d.tenant_id = r.tenant_id ORDER BY d.fqdn) AS hostnames
+  FROM portal.tenant_register r
+ WHERE r.tenant_id = $1`;
+
+/**
+ * The slot's name the plan uses: the host and the slot number the register places the tenant at.
+ * The register holds no name for a slot and the controller role cannot read the tenant's own, so
+ * the name is derived from the placement, which is also what makes it unlike the tenant's name.
+ * An unplaced tenant has none, and the plan refuses the entry for it.
+ */
+export function slotNameOf(host: unknown, slot: unknown): string {
+  return typeof host === 'string' && typeof slot === 'number' ? `${host}-${String(slot)}` : '';
+}
+
+/**
+ * An unset fact becomes the value the controller's own check refuses (`''`, `0`), so the plan
+ * stops naming the field, rather than a value being guessed here.
+ */
+function asEntry(row: Record<string, unknown>): RegisterEntry {
+  const text = (v: unknown, what: string): string => {
+    if (v === null) return '';
+    if (typeof v !== 'string') throw unexpected(what);
+    return v;
+  };
+  const whole = (v: unknown, what: string): number => {
+    if (v === null) return 0;
+    if (typeof v !== 'number' || !Number.isInteger(v)) throw unexpected(what);
+    return v;
+  };
+  const {
+    tenant_id: tenantId,
+    host,
+    slot,
+    image_digest: digest,
+    mail_enabled: mail,
+    backups_enabled: backups,
+    media_mode: mode,
+    hostnames,
+  } = row;
+  if (!isText(tenantId)) throw unexpected('a tenant id');
+  if (typeof mail !== 'boolean' || typeof backups !== 'boolean') throw unexpected('a switch');
+  if (!isMediaMode(mode)) throw unexpected('the media mode');
+  if (!Array.isArray(hostnames) || !hostnames.every((h) => typeof h === 'string')) {
+    throw unexpected('a connected domain list');
+  }
+  if (host !== null && typeof host !== 'string') throw unexpected('the host');
+  if (slot !== null && typeof slot !== 'number') throw unexpected('the slot');
+  return {
+    tenantId,
+    mediaFolder: text(row['media_folder'], 'the media folder'),
+    stateFolder: text(row['state_folder'], 'the state folder'),
+    mediaBucket: text(row['media_bucket'], 'the media bucket'),
+    appHostSlot: slotNameOf(host, slot),
+    appHostPort: whole(row['app_host_port'], 'the app host port'),
+    appHostUid: whole(row['app_host_uid'], 'the app host uid'),
+    hostnames: hostnames as readonly string[],
+    mail,
+    backups,
+    mediaMode: mode,
+    ...(digest !== null && { imageDigest: text(digest, 'the image digest') }),
+  };
+}
+
+export class DbRegisterReader implements TenantRegisterReader {
+  constructor(private readonly reader: PortalDbReader) {}
+
+  async read(tenantId: string): Promise<RegisterEntry | undefined> {
+    if (!UUID.test(tenantId)) return undefined;
+    const rows = await this.reader.read((query) => query(REGISTER_QUERY, [tenantId.toLowerCase()]));
+    if (rows.length > 1) throw unexpected('a tenant that appears twice');
+    const [row] = rows;
+    return row === undefined ? undefined : asEntry(row);
+  }
+}

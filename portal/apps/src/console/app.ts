@@ -10,10 +10,11 @@ import { renderErasureQueue } from '../shell/erasureHtml.js';
 import { renderHealth } from '../shell/healthHtml.js';
 import { escapeHtml } from '../shell/html.js';
 import { renderSupportQueue } from '../shell/supportAccessHtml.js';
-import { createShell } from '../shell/app.js';
-import { createDeparturesScreen } from './departuresScreen.js';
+import { createShell, type Signed } from '../shell/app.js';
+import { createApprovalReconciler } from './approvalReconcile.js';
+import { createDeparturesScreen, DEPARTURES_PATH } from './departuresScreen.js';
 import { createDocumentsScreen } from './documentsScreen.js';
-import { createRequestsScreen, type ProvisioningOptions } from './requestsScreen.js';
+import { createRequestsScreen, QUEUE_PATH, type ProvisioningOptions } from './requestsScreen.js';
 import { createTicketsScreen } from './ticketsScreen.js';
 
 export interface OwnerConsoleOptions {
@@ -74,6 +75,35 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     (approval) => options.db.recordApproval(approval)
   );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
+  // An approval the API accepted but the database write lost is written again when the owner
+  // opens either list (and on the timer in main.ts): see approvalReconcile.ts.
+  const reconciler =
+    options.provisioning === undefined
+      ? undefined
+      : createApprovalReconciler(options.provisioning, (approval) =>
+          options.db.recordApproval(approval)
+        );
+  const reconciling = <
+    P extends Record<string, (bound: true, identity: Signed) => Promise<string>>,
+  >(
+    pages: P,
+    paths: readonly string[]
+  ): P =>
+    Object.fromEntries(
+      Object.entries(pages).map(([path, page]) => [
+        path,
+        !paths.includes(path) || reconciler === undefined
+          ? page
+          : async (bound: true, identity: Signed) => {
+              const outcome = await reconciler.run().catch(() => undefined);
+              const unrecorded =
+                outcome !== undefined && outcome.failed > 0
+                  ? `<p>APPROVALS_NOT_RECORDED ${String(outcome.failed)}</p>`
+                  : '';
+              return (await page(bound, identity)) + unrecorded;
+            },
+      ])
+    ) as P;
   return createShell<true>({
     issuer: options.issuer,
     clientId: options.clientId,
@@ -91,7 +121,12 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...departures.nav,
       ...documents.nav,
     ],
-    pages: { ...requests.pages, ...tickets.pages, ...departures.pages, ...documents.pages },
+    pages: {
+      ...reconciling(requests.pages, [QUEUE_PATH]),
+      ...tickets.pages,
+      ...reconciling(departures.pages, [DEPARTURES_PATH]),
+      ...documents.pages,
+    },
     formLimits: documents.formLimits,
     signOutLabel: 'SIGN_OUT',
     clock: options.clock,

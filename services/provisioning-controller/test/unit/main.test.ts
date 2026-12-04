@@ -1,6 +1,14 @@
 import { chmod, readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EXIT, STEP_IDS, runCli, type Env, type RunResult } from '../../src/index.js';
+import {
+  EXIT,
+  STEP_IDS,
+  TrustedFileError,
+  runCli,
+  type Env,
+  type RunResult,
+} from '../../src/index.js';
+import { databaseError, FakePool } from '../support/fakePool.js';
 import { APPROVAL } from '../support/doubles.js';
 import { Workdir } from '../support/workdir.js';
 
@@ -217,5 +225,134 @@ describe('runCli: bad input is refused before anything is read or run', () => {
     const outcome = await runApproval(invalid);
     expect(outcome.code).toBe(EXIT.usage);
     expect(outcome.stderr[0]).toContain('RunConfigError');
+  });
+});
+
+describe('runCli: the approvals and the register come from the portal database when the configuration says so', () => {
+  const TENANT = '11111111-1111-4111-8111-111111111111';
+  const APPROVAL_ID = '44444444-4444-4444-8444-444444444444';
+  const DATABASE = {
+    host: '127.0.0.1',
+    name: 'portal',
+    user: 'LOGIN_PLACEHOLDER',
+    passwordFile: '/SECRET_DIR_PLACEHOLDER/login',
+    tls: 'off',
+  };
+
+  /** What the portal database holds for one approved tenant, answered by statement. */
+  const portal = (): FakePool =>
+    new FakePool((text) => {
+      if (text.includes('portal.approval')) {
+        return [
+          {
+            approval_id: APPROVAL_ID,
+            tenant_id: TENANT,
+            approved_at: new Date('2026-12-04T10:00:00Z'),
+            scopes: ['setup', 'web-address', 'first-deploy'],
+          },
+        ];
+      }
+      return [
+        {
+          tenant_id: TENANT,
+          host: 'app1',
+          slot: 3,
+          app_host_port: 3101,
+          app_host_uid: 20003,
+          state_folder: 'Kq3vTt9sZpX1',
+          media_folder: 'media-opaque-91',
+          media_bucket: 'bucket-opaque-1',
+          image_digest: null,
+          mail_enabled: true,
+          backups_enabled: true,
+          media_mode: 'gateway',
+          hostnames: ['host-one.example.invalid'],
+        },
+      ];
+    });
+
+  /** The deployment's configuration switched to the database, with its two files gone. */
+  const databaseConfig = (): Promise<string> =>
+    work.deployment({
+      source: 'database',
+      database: DATABASE,
+      approvalsFile: undefined,
+      registerFile: undefined,
+    });
+
+  async function runWith(
+    config: string,
+    approvalId: string,
+    openDatabase: NonNullable<Parameters<typeof runCli>[1]['openDatabase']>
+  ): Promise<Outcome> {
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const code = await runCli(['--config', config, '--approval-id', approvalId], {
+      stdout: (l) => stdout.push(l),
+      stderr: (l) => stderr.push(l),
+      env: { PATH: process.env['PATH'] },
+      openDatabase,
+    });
+    return { code, stdout, stderr };
+  }
+
+  const opening = (pool: FakePool) => async () => ({
+    pool,
+    close: async () => {
+      pool.closed = true;
+    },
+  });
+
+  it('plans and runs from database rows alone, with no approvals file and no register file, and closes the pool', async () => {
+    const pool = portal();
+    const outcome = await runWith(await databaseConfig(), APPROVAL_ID, opening(pool));
+    expect(outcome.code).toBe(EXIT.complete);
+    expect(await work.calledIds()).toHaveLength(STEP_IDS.length);
+    expect(pool.log).toContain('SET LOCAL ROLE portal_controller');
+    expect(pool.closed).toBe(true);
+  });
+
+  it('is refused with the approval error, not a crash, for an approval the database does not hold', async () => {
+    const pool = new FakePool(() => []);
+    const outcome = await runWith(await databaseConfig(), APPROVAL_ID, opening(pool));
+    expect(outcome.code).toBe(EXIT.refused);
+    expect(outcome.stderr.join('')).toContain('ApprovalRequiredError');
+    expect(await work.calledIds()).toEqual([]);
+    expect(pool.closed).toBe(true);
+  });
+
+  it('stops without acting when the database cannot be read, naming the error and not the host', async () => {
+    const pool = new FakePool(() => []);
+    pool.failConnect = databaseError('ECONNREFUSED', 'connect ECONNREFUSED 10.9.8.7:5432');
+    const outcome = await runWith(await databaseConfig(), APPROVAL_ID, opening(pool));
+    expect(outcome.code).toBe(EXIT.failed);
+    expect(outcome.stderr.join('')).toContain('PortalDatabaseError');
+    expect(outcome.stderr.join('')).not.toContain('10.9.8.7');
+    expect(await work.calledIds()).toEqual([]);
+    expect(pool.closed).toBe(true);
+  });
+
+  it('is a usage error, before anything runs, when the pool cannot be opened', async () => {
+    const outcome = await runWith(await databaseConfig(), APPROVAL_ID, async () => {
+      throw new TrustedFileError('/SECRET_DIR_PLACEHOLDER/login', 'it cannot be opened');
+    });
+    expect(outcome.code).toBe(EXIT.usage);
+    expect(outcome.stderr.join('')).toContain('TrustedFileError');
+  });
+
+  it('never opens the database for a configuration that does not name it: the files are what it reads', async () => {
+    const outcome = await runWith(await work.deployment(), APPROVAL.approvalId, async () => {
+      throw new Error('the database was opened');
+    });
+    expect(outcome.code).toBe(EXIT.complete);
+  });
+
+  it('is a usage error to name both the database and the files', async () => {
+    const config = await work.deployment({ source: 'database', database: DATABASE });
+    const outcome = await runWith(config, APPROVAL_ID, async () => {
+      throw new Error('the database was opened');
+    });
+    expect(outcome.code).toBe(EXIT.usage);
+    expect(outcome.stderr.join('')).toContain('approvalsFile is not used');
   });
 });

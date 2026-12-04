@@ -189,6 +189,25 @@ describe('planOnboarding', () => {
     ]);
   });
 
+  it.each([['Has-Capitals'], ['1-leading-digit'], ['trailing-'], ['x'.repeat(27)], ['']])(
+    'refuses a slug that is %j, and accepts one that is a tenant name',
+    async (slug) => {
+      const err = await planOnboarding(
+        APPROVAL.approvalId,
+        doubles({ approval: APPROVAL, entry: { ...ENTRY, slug } })
+      ).catch((e: unknown) => e);
+      expect((err as RegisterEntryInvalidError).fields).toEqual(['slug']);
+    }
+  );
+
+  it('accepts a slug that is a tenant name', async () => {
+    const plan = await planOnboarding(
+      APPROVAL.approvalId,
+      doubles({ approval: APPROVAL, entry: { ...ENTRY, slug: 'demo-tenant' } })
+    );
+    expect(plan.tenantId).toBe(ENTRY.tenantId);
+  });
+
   it.each([
     ['the tenant id', { stateFolder: 'tenant_id_placeholder' }],
     ['the media folder', { stateFolder: 'MEDIA_FOLDER_PLACEHOLDER' }],

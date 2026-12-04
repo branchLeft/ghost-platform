@@ -3,6 +3,9 @@ import { MEDIA_MODES, type RegisterEntry } from './ports.js';
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
 const OPAQUE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const MAX_PORT = 65535;
+/** The tenant-name rule, which a slug is held to: it is the same name the tenant's own database takes. */
+const SLUG = /^[a-z]([a-z0-9-]*[a-z0-9])?$/;
+const MAX_SLUG_LENGTH = 26;
 const IMAGE_DIGEST = /^sha256:[0-9a-f]{64}$/;
 
 const isId = (n: number, min: number, max: number): boolean =>
@@ -43,6 +46,12 @@ export function invalidFields(entry: RegisterEntry): string[] {
   }
   if (entry.imageDigest !== undefined && !IMAGE_DIGEST.test(entry.imageDigest)) {
     bad.push('imageDigest');
+  }
+  if (
+    entry.slug !== undefined &&
+    !(SLUG.test(entry.slug) && entry.slug.length <= MAX_SLUG_LENGTH)
+  ) {
+    bad.push('slug');
   }
   return bad;
 }

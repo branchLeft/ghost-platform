@@ -104,8 +104,21 @@ describe('FileRegisterReader', () => {
     expect(await reader.read('OTHER_PLACEHOLDER')).toBeUndefined();
   });
 
+  it('carries a slug the entry names, and leaves it out when the entry has none', async () => {
+    const file = await work.json('register.json', {
+      entries: [
+        { ...ENTRY, slug: 'demo-tenant' },
+        { ...ENTRY, tenantId: 'OTHER_PLACEHOLDER' },
+      ],
+    });
+    const reader = new FileRegisterReader(file);
+    expect((await reader.read(ENTRY.tenantId))?.slug).toBe('demo-tenant');
+    expect(await reader.read('OTHER_PLACEHOLDER')).not.toHaveProperty('slug');
+  });
+
   it.each([
     ['no list', {}],
+    ['a slug that is a number', { entries: [{ ...ENTRY, slug: 7 }] }],
     ['a port that is text', { entries: [{ ...ENTRY, appHostPort: '20001' }] }],
     [
       'hostnames that are not a list',
