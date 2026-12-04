@@ -2,8 +2,17 @@
 
 All notable changes to `@branchleft/ghost-platform-render-core` are recorded here.
 
-## Unreleased
+## 0.11.0
 
+- **Breaking, for a reader of `ghost-settings.json`:** `footerCredit` is now a list of `segments`
+  (`{ text, url? }`) in place of one `text` and one `url`, and `keepGhostCredit` is `false`, not `true`.
+  The segments read "Powered by PublicPress. Published with Ghost." (the owner's wording) with
+  PublicPress linking to `https://publicpress.co.uk/` and Ghost to `https://ghost.org`; the credit
+  carries the one Ghost link, so a theme prints it in place of its own Ghost line. The placeholder
+  constants `FOOTER_CREDIT_TEXT` and `FOOTER_CREDIT_URL` are gone; `FOOTER_CREDIT_SEGMENTS` and the type
+  `FooterCreditSegment` replace them. No other artefact changes, and the schema `version` stays 1. A
+  consumer that pins an output diff sees only the `settings.footerCredit` paths change. See
+  `src/settings.md`.
 - **Hardening (no change to rendered output):** `assertRuntimePosture` now refuses `extends` on any
   service, resolves a top-level volume's `name:` before judging a mount of the verdict volume, and
   compares a mount target with its `.`, `..` and repeated or trailing slashes resolved.

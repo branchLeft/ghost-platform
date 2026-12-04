@@ -53,15 +53,19 @@ platform's own self-hosted fonts are on another path (`themes/README.md`, "How t
 fonts are served").
 
 **`footerCredit` is the default footer credit, the same for every kind and
-tier.** Ghost's own "Powered by Ghost" line stays: `keepGhostCredit` is always
-`true`, and a theme renders the platform's credit beside Ghost's, never in
-its place (Ghost's licence and theme terms keep the Ghost credit). `text` and
-`url` are the placeholders `FOOTER_CREDIT_TEXT` and `PUBLICPRESS_MAIN_SITE_URL`
-until the owner supplies the wording and the main-site address; the copy is
-the owner's, so nothing here writes any. It is its own key, not a code
-injection: the code-injection posture stays blocked and empty, and the credit
-is not folded into `codeinjection_foot`. Ghost has no setting that holds it, so
-this artefact names it and the theme layer renders it; the broker's Admin API
-write names only the Ghost keys. Whether a tenant may turn it off, and on which
-tier, is the owner's open question on a tracked issue; there is no
-off switch and no descriptor field for it until that is answered.
+tier.** It is a list of `segments`, each a `text` and an optional `url`, read in
+order with nothing added between them (the spaces and full stops are in the
+`text` values). The owner's wording is "Powered by PublicPress. Published with
+Ghost." with PublicPress linking to `https://publicpress.co.uk/` and Ghost to
+`https://ghost.org` (`FOOTER_CREDIT_SEGMENTS`). A list, not one `text` and one
+`url`, because the credit has two links in one sentence pair and a theme must
+not have to split a string to find them. `keepGhostCredit` is always `false`:
+the credit already is a "Published with Ghost" link to ghost.org (Ghost's
+licence and theme terms keep a Ghost credit), so a theme prints this credit in
+place of its own Ghost line and the credit shows once. It is its own key, not a
+code injection: the code-injection posture stays blocked and empty, and the
+credit is not folded into `codeinjection_foot`. Ghost has no setting that holds
+it, so this artefact names it and the theme layer renders it; the broker's Admin
+API write names only the Ghost keys. Whether a tenant may turn it off, and on
+which tier, is the owner's open question on a tracked issue; there is no off
+switch and no descriptor field for it until that is answered.

@@ -1,6 +1,11 @@
 --- a/default.hbs
 +++ b/default.hbs
-@@ -104,6 +104,7 @@
+@@ -101,10 +101,11 @@
+ 
+             <div class="gh-copyright">
+                 {{#unless @custom.footer_text}}
+-                    {{@site.title}} © {{date format="YYYY"}}. {{{t "Powered by {ghostlink}" ghostlink="<a href=\"https://ghost.org/\" target=\"_blank\" rel=\"noopener\">Ghost</a>"}}}
++                    {{@site.title}} © {{date format="YYYY"}}.
                  {{else}}
                      {{@custom.footer_text}}
                  {{/unless}}

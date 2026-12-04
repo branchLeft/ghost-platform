@@ -5,7 +5,7 @@
                  </nav>
              </div>
 -            <div class="gh-powered-by"><a href="https://ghost.org/" target="_blank" rel="noopener">{{t "Powered by Ghost"}}</a></div>
-+            <div class="gh-powered-by"><a href="https://ghost.org/" target="_blank" rel="noopener">{{t "Powered by Ghost"}}</a>
++            <div class="gh-powered-by">
 +                {{> platform-footer-credit}}
 +            </div>
          </div>
