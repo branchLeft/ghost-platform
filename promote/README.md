@@ -45,8 +45,11 @@ each required gate once, no refusal).
 ## The workflow
 
 Dispatched from `main` with the digest, the two tags and the policy file path: by
-`promote-candidate-trigger.yml` when a push of the tenant image to `main` changes
-the Dockerfile's `FROM ghost:` pin since the last commit a successful trigger run processed (a push run that was cancelled or failed never moves that baseline), or by hand.
+`promote-candidate-trigger.yml`, or by hand. The trigger is the release: it runs nightly
+and on a manual run with no input, and acts on `main` only. For the head of `main`, which must
+have a successful push run of the tenant image, it dispatches this workflow when the Dockerfile's
+`FROM ghost:` pin differs from the pin at the commit the last successful trigger run processed
+(several pin changes in one day are one release; a failed or missed run never moves that baseline).
 Four jobs, so the one that can sign installs nothing:
 
 1. `gates` pulls the digest and runs the gate set on it. Reads packages.

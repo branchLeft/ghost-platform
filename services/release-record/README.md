@@ -129,8 +129,8 @@ same for the hold: its folder, the signature, the format, the name, the fixed fi
 
 - A record is written only when the workflow runs: it is called by the `handoff`
   job of `promote-candidate.yml` for a fast-path release (a Ghost pin change on
-  main, started by `promote-candidate-trigger.yml`), or by hand from main with
-  the same inputs. A release on the consent route writes no record, and nothing
+  main, found by the nightly or manual run of `promote-candidate-trigger.yml`),
+  or by hand from main with the same inputs. A release on the consent route writes no record, and nothing
   yet tells the controller, the console or email that it was refused. The bucket,
   its keys and the two environments are the owner's to provision.
 - The package is `private`. The ring controller reading it (its own issue) means
