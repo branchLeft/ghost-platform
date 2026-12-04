@@ -81,6 +81,18 @@ decision.
   lines, which now name the host script that fills the file; the 0.5.0 and
   0.6.0 options are all opt-in and absent from this fixture. A host must have the metrics volume (re-run
   `provision_tenant_volume.py`) before a stack rendered with this pin starts.
+  Raising the pin to 0.10.0 changes four more values, all from 0.7.0 and recorded in
+  `render-core/CHANGELOG.md`, ratified as the Desk card on ws#1762 recommended: `privacy__useGravatar:
+  false` on the Ghost service, so Ghost builds no Gravatar address from a member's email and Portal sends
+  nothing about a reader to Gravatar; and, in `ghostSettings`, `heading_font` and `body_font` as `''`,
+  Ghost's "Theme default", so Ghost links no stylesheet from a third-party font host, and `footerCredit`.
+  The `footerCredit` value recorded is what 0.10.0 renders: the placeholders `FOOTER_CREDIT_TEXT` and
+  `PUBLICPRESS_MAIN_SITE_URL` with `keepGhostCredit: true`. The owner's wording (ws#1762, "Powered by
+  PublicPress. Published with Ghost.", a link on each name) is not in 0.10.0, which holds one text and one
+  link, so it is not ratified here: it needs a new render core release, and raising the pin to that
+  release changes this value again, to be ratified then. The font and credit values are one path,
+  `output.ghostSettings`, so they are one entry and keep its `render-core-artefact` decision, as
+  `social_web` did.
 
 ## The slug
 
