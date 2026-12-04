@@ -2,24 +2,34 @@
 """Derive the inputs of one promote-candidate dispatch from a commit pushed to main.
 
 Usage:
-    derive_promotion_inputs.py --sha <40 hex> --image ghcr.io/<owner>/<name> --output PATH
+    derive_promotion_inputs.py --sha <40 hex> --image ghcr.io/<owner>/<name> \
+        --repo <owner>/<name> --workflow promote-candidate-trigger.yml --output PATH
+    (env GH_TOKEN: the run's own token, read-only use)
 
 Run by promote-candidate-trigger.yml after the tenant image push for that commit
 went green. A release is a change of the pinned Ghost release in the Dockerfile
-and nothing else, judged against the commit's parent: the platform has one image
-pin, no tenant has a pin of its own, and GitHub keeps no record of what was
-promoted, so the parent's pin is the only baseline there is. When the pin equals
-the parent's, `promote=false` is written and nothing is dispatched. Otherwise it
-writes `promote=true`, the image digest the registry holds for the commit's tag,
-`version` and `from-version` (plain tags such as v6.78.0). Exit 1 and nothing
-written when a pin or the digest cannot be read or is malformed, so a failure is
-a red run and never a silent skip. Fixed code only: no model. The one network
-read is the registry's anonymous manifest head.
+and nothing else. The baseline is the commit the last *successful* run of the
+trigger processed, not the commit's parent: a push run that was cancelled or
+failed never started the trigger, so a pin change it carried is still ahead of
+the baseline and the next green push promotes it. Only when the trigger has never
+succeeded does the parent's pin stand in. Each run names the commit it processed in
+its run name, and a run counts only when its `trigger` job concluded success, so a
+skipped run or a failed dispatch never moves the baseline.
+
+When the pin equals the baseline's, `promote=false` is written and nothing is
+dispatched. Otherwise it writes `promote=true`, the image digest the registry holds
+for the commit's tag, `version` and `from-version` (plain tags such as v6.78.0).
+Exit 1 and nothing written when a pin, the run history or the digest cannot be read
+or is malformed, so a failure is a red run and never a silent skip. Fixed code only:
+no model. The reads are the registry's anonymous manifest head and the repository's
+own workflow runs and jobs, with the run's token.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import re
 import subprocess
 import sys
@@ -31,6 +41,13 @@ from typing import Callable, Mapping, Optional, Sequence, Tuple
 SHA = re.compile(r"\A[0-9a-f]{40}\Z")
 DIGEST = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
 IMAGE = re.compile(r"\Aghcr\.io/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*\Z")
+RUN_NAME = re.compile(r"\ATrigger candidate promotion for ([0-9a-f]{40})\Z")
+REPO_NAME = re.compile(r"\A[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\Z")
+WORKFLOW_FILE = re.compile(r"\A[A-Za-z0-9._-]+\.yml\Z")
+# The job whose success means a commit was processed; promote-candidate-trigger.yml names it.
+TRIGGER_JOB = "trigger"
+# Recent successful runs looked through to find one whose job succeeded.
+RUNS_LOOKED_AT = 20
 FROM_LINE = re.compile(r"^FROM ghost:(\d+\.\d+\.\d+)-alpine@sha256:[0-9a-f]{64}$")
 MANIFEST_TYPES = ", ".join(
     [
@@ -62,10 +79,10 @@ def ghost_pin(dockerfile: str) -> str:
     return f"v{match.group(1)}"
 
 
-def derive(head_dockerfile: str, parent_dockerfile: str) -> Optional[Tuple[str, str]]:
-    """(from_version, version) when the commit changes the pinned Ghost release, else None."""
+def derive(head_dockerfile: str, baseline_dockerfile: str) -> Optional[Tuple[str, str]]:
+    """(from_version, version) when the pin differs from the baseline's, else None."""
     version = ghost_pin(head_dockerfile)
-    from_version = ghost_pin(parent_dockerfile)
+    from_version = ghost_pin(baseline_dockerfile)
     return None if version == from_version else (from_version, version)
 
 
@@ -98,20 +115,80 @@ def registry_digest(image: str, tag: str, http: Http = urllib_http) -> str:
     return digest
 
 
+def _get_json(url: str, token: str, http: Http) -> object:
+    status, _, body = http("GET", url, {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    if status != 200:
+        raise DeriveError("the workflow run history could not be read")
+    try:
+        return json.loads(body)
+    except ValueError:
+        raise DeriveError("the workflow run history is not JSON") from None
+
+
+def last_processed_sha(repo: str, workflow_file: str, token: str, http: Http) -> Optional[str]:
+    """The commit the newest successful run of the trigger processed, or None when none has.
+
+    A run counts only when its own `trigger` job concluded success, whatever the
+    run's conclusion says of a skipped job. A run whose name does not carry a
+    commit, a listing that cannot be read and a listing with no usable run among
+    the newest few all raise: an unreadable baseline must never look like "no
+    release has been processed".
+    """
+    if REPO_NAME.match(repo) is None or WORKFLOW_FILE.match(workflow_file) is None:
+        raise DeriveError("the repository or the workflow file is malformed")
+    if not token:
+        raise DeriveError("no token to read the workflow run history")
+    api = f"https://api.github.com/repos/{repo}/actions"
+    listing = _get_json(f"{api}/workflows/{workflow_file}/runs?status=success&per_page={RUNS_LOOKED_AT}", token, http)
+    runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
+    if not isinstance(runs, list):
+        raise DeriveError("the workflow run listing is malformed")
+    if not runs:
+        return None
+    for run in runs:
+        run_id = run.get("id") if isinstance(run, dict) else None
+        title = run.get("display_title") if isinstance(run, dict) else None
+        if not isinstance(run_id, int) or isinstance(run_id, bool) or not isinstance(title, str):
+            raise DeriveError("a workflow run in the listing is malformed")
+        jobs_body = _get_json(f"{api}/runs/{run_id}/jobs?per_page=100", token, http)
+        jobs = jobs_body.get("jobs") if isinstance(jobs_body, dict) else None
+        if not isinstance(jobs, list):
+            raise DeriveError("a workflow run's job listing is malformed")
+        done = any(isinstance(j, dict) and j.get("name") == TRIGGER_JOB and j.get("conclusion") == "success" for j in jobs)
+        if not done:
+            continue
+        named = RUN_NAME.match(title)
+        if named is None:
+            raise DeriveError("the newest processed run does not name its commit")
+        return named.group(1)
+    raise DeriveError("no recent successful run of the trigger has a successful trigger job")
+
+
 def git_show(revision: str, path: str) -> str:
-    result = subprocess.run(
-        ["git", "show", f"{revision}:{path}"], check=False, capture_output=True, text=True
-    )
+    def show() -> "subprocess.CompletedProcess[str]":
+        return subprocess.run(["git", "show", f"{revision}:{path}"], check=False, capture_output=True, text=True)
+
+    result = show()
+    if result.returncode != 0 and SHA.match(revision) is not None:
+        # The baseline is an older commit of main than the shallow checkout holds.
+        subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", revision], check=False, capture_output=True)
+        result = show()
     if result.returncode != 0:
         raise DeriveError(f"{path} could not be read at {revision}")
     return result.stdout
 
 
-def outputs(sha: str, image: str, read_file: ReadFile, http: Http) -> Mapping[str, str]:
-    """The lines to write for one commit. Raises DeriveError for anything unreadable."""
+def outputs(sha: str, image: str, read_file: ReadFile, http: Http, baseline: Optional[str]) -> Mapping[str, str]:
+    """The lines to write for one commit. Raises DeriveError for anything unreadable.
+
+    `baseline` is the commit the last successful trigger run processed; None stands in
+    the commit's parent, for a trigger that has never succeeded.
+    """
     if SHA.match(sha) is None:
         raise DeriveError("the commit is not 40 lowercase hex digits")
-    pins = derive(read_file(sha, "Dockerfile"), read_file(f"{sha}^", "Dockerfile"))
+    if baseline is not None and SHA.match(baseline) is None:
+        raise DeriveError("the baseline is not 40 lowercase hex digits")
+    pins = derive(read_file(sha, "Dockerfile"), read_file(baseline if baseline is not None else f"{sha}^", "Dockerfile"))
     if pins is None:
         return {"promote": "false"}
     from_version, version = pins
@@ -131,10 +208,14 @@ def main(
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--image", required=True)
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--workflow", required=True, help="the trigger's own file name, e.g. promote-candidate-trigger.yml")
     parser.add_argument("--output", required=True)
     args = parser.parse_args(argv)
     try:
-        result = outputs(args.sha, args.image, read_file, http)
+        baseline = last_processed_sha(args.repo, args.workflow, os.environ.get("GH_TOKEN", ""), http)
+        print(f"baseline: {baseline or 'none, the commit parent stands in'}")
+        result = outputs(args.sha, args.image, read_file, http, baseline)
     except DeriveError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

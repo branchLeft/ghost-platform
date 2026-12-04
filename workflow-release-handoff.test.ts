@@ -115,8 +115,33 @@ export function triggerProblems(workflow: string): string[] {
   ) {
     found.push('the dispatch must run only when the derivation said this commit is a release');
   }
-  if (workflow.split('GH_TOKEN').length - 1 !== 1) {
-    found.push('the dispatch token must appear once, in the dispatch step');
+  // The run's own token is read in the derivation step and in the dispatch step, and nowhere else.
+  const derive = job.slice(job.indexOf('- name: Derive'), job.indexOf('- name: Dispatch'));
+  if (
+    workflow.split('GH_TOKEN').length - 1 !== 2 ||
+    !/GH_TOKEN: \$\{\{ github\.token \}\}/.test(derive)
+  ) {
+    found.push('the run token must appear in the derivation step and the dispatch step only');
+  }
+  // The baseline is the last processed commit, read from this workflow's own run history: a
+  // derivation that dropped these flags would judge against the parent, and a push run that
+  // was cancelled or failed would lose its pin change without a trace.
+  if (
+    !/derive_promotion_inputs\.py --sha "\$HEAD_SHA" --image "\$IMAGE" --repo "\$GITHUB_REPOSITORY" --workflow promote-candidate-trigger\.yml --output "\$GITHUB_OUTPUT"/.test(
+      derive
+    )
+  ) {
+    found.push('the derivation must read the run history of this trigger (--repo and --workflow)');
+  }
+  if (
+    !/^run-name: Trigger candidate promotion for \$\{\{ github\.event\.workflow_run\.head_sha \}\}$/m.test(
+      workflow
+    )
+  ) {
+    found.push('the run name must carry the processed commit, for the next run to read');
+  }
+  if (!/^ {2}trigger:\n {4}name: trigger\n/m.test(workflow)) {
+    found.push('the job must be named trigger, the job whose success marks a commit processed');
   }
   if (!/ghost-platform-promote-candidate-trigger\n {2}cancel-in-progress: false/.test(workflow)) {
     found.push('one trigger at a time, and none cancelled');
@@ -218,6 +243,16 @@ test('the record writer is still reached only by dispatch from main', () => {
   assert.match(jobBlock(record, 'accept'), /\$GITHUB_REF" != "refs\/heads\/main"/);
 });
 
+test('the derivation reads the job and the run name this trigger writes', () => {
+  const script = fs.readFileSync(
+    path.join(import.meta.dirname, 'scripts/derive_promotion_inputs.py'),
+    'utf-8'
+  );
+  assert.match(script, /^TRIGGER_JOB = "trigger"$/m);
+  assert.match(script, /Trigger candidate promotion for \(\[0-9a-f\]\{40\}\)/);
+  assert.match(trigger, /^run-name: Trigger candidate promotion for /m);
+});
+
 test('the policy file the trigger names exists', () => {
   const named = trigger.match(/^ {2}POLICY_FILE: (\S+)$/m)?.[1] ?? '';
   const policy = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, named), 'utf-8'));
@@ -228,6 +263,30 @@ test('the policy file the trigger names exists', () => {
 type Case = readonly [string, string, string, RegExp];
 
 const triggerSabotage: readonly Case[] = [
+  [
+    'the derivation judges against the commit parent again',
+    ' --repo "$GITHUB_REPOSITORY" --workflow promote-candidate-trigger.yml --output',
+    ' --output',
+    /read the run history of this trigger/,
+  ],
+  [
+    'the run name stops carrying the processed commit',
+    'run-name: Trigger candidate promotion for ${{ github.event.workflow_run.head_sha }}\n',
+    '',
+    /run name must carry the processed commit/,
+  ],
+  [
+    'the trigger job is renamed so no run counts as processed',
+    '    name: trigger\n',
+    '    name: Dispatch\n',
+    /must be named trigger/,
+  ],
+  [
+    'the derivation step loses its token',
+    '        id: derive\n        env:\n          GH_TOKEN: ${{ github.token }}\n',
+    '        id: derive\n',
+    /run token must appear in the derivation step/,
+  ],
   [
     'a pull request starts it',
     'on:\n  workflow_run:',
