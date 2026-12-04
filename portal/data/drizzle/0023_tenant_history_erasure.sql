@@ -8,7 +8,8 @@ ALTER TABLE "portal"."tenant_history" ADD CONSTRAINT "tenant_history_value_chang
 -- time and changed_by_login. It is the one UPDATE the history allows, and only
 -- through this function, which runs with its owner's rights, so its search_path is
 -- fixed and it names every object by schema. Nothing else can update or delete a
--- history row. Only the owner role may call it; the provisioning command pins its
+-- history row. It refuses a tenant whose erasure has not reached key_destroyed.
+-- Only the owner role may call it; the provisioning command pins its
 -- definition and its grant (M09, M10). It returns the number of rows it touched.
 CREATE FUNCTION portal.erase_tenant_history(p_tenant_id uuid) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER
@@ -17,6 +18,15 @@ AS $$
 DECLARE
   touched integer;
 BEGIN
+  -- Only a tenant whose erasure has reached key_destroyed may be erased: the
+  -- owner role cannot use this to rewrite any other tenant's history.
+  IF NOT EXISTS (
+    SELECT 1 FROM portal.tenant_erasure_request AS r
+     WHERE r.tenant_id = p_tenant_id AND r.status = 'key_destroyed'
+  ) THEN
+    RAISE EXCEPTION 'the tenant''s erasure has not reached key_destroyed'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
   UPDATE portal.tenant_history AS h
      SET old_value = CASE WHEN h.field IN ('mail_domain', 'host') THEN NULL ELSE h.old_value END,
          new_value = CASE WHEN h.field IN ('mail_domain', 'host') THEN NULL ELSE h.new_value END,

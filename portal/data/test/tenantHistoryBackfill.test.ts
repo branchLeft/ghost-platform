@@ -102,6 +102,11 @@ describe('a register seeded at migration 0020 is backfilled and then erasable', 
         "UPDATE portal.tenant_register SET mail_domain = 'mail.backfill-check.example', mail_dkim_selector = 'bf1' WHERE tenant_id = $1",
         [TENANT_A]
       );
+      // The function erases only a tenant whose erasure has reached key_destroyed.
+      await client.query(
+        "INSERT INTO portal.tenant_erasure_request (tenant_id, status, key_destroyed_at) VALUES ($1, 'key_destroyed', now())",
+        [TENANT_A]
+      );
       await client.query('COMMIT');
     } finally {
       client.release();

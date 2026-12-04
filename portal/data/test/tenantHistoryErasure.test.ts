@@ -122,6 +122,40 @@ describe('the exception is narrow: every other update and delete is still refuse
     ).toMatch(/permission denied for function erase_tenant_history/);
   });
 
+  // TENANT_B never asked; a tenant whose request is only `requested` has not
+  // reached key_destroyed either. Neither may be erased by a direct call.
+  it('the owner role cannot erase a tenant that never asked', async () => {
+    expect(
+      await refusedAs(
+        fixture.owner,
+        'portal_owner',
+        'SELECT portal.erase_tenant_history($1::uuid)',
+        [TENANT_B]
+      )
+    ).toMatch(/erasure has not reached key_destroyed/);
+    expect(JSON.stringify(await stored(TENANT_B))).toContain(OTHER_DOMAIN);
+  });
+
+  it('the owner role cannot erase a tenant whose request has not reached key_destroyed', async () => {
+    // Seeded as the database's owner, then called as the owner role, all rolled back.
+    const client = await fixture.admin.connect();
+    let message = 'the call was not refused';
+    try {
+      await client.query('BEGIN');
+      await client.query('INSERT INTO portal.tenant_erasure_request (tenant_id) VALUES ($1)', [
+        TENANT_B,
+      ]);
+      await client.query('SET LOCAL ROLE "portal_owner"');
+      await client.query('SELECT portal.erase_tenant_history($1::uuid)', [TENANT_B]);
+    } catch (error) {
+      message = rootMessage(error);
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release();
+    }
+    expect(message).toMatch(/erasure has not reached key_destroyed/);
+  });
+
   it.each([
     [
       'update the identifying values',

@@ -644,7 +644,7 @@ export const FUNCTIONS: Record<string, { since: string; fingerprint: string; def
     since: ERASURE_HISTORY,
     definer: true,
     fingerprint:
-      'src=9777063c9f4345562e3906031b59bd9fb598372e0990bed708dc4b7a80215e97 lang=plpgsql ' +
+      'src=d73a1489b4134c8042fd2881fff68df788b7783d51dd563bc1fd931671f51179 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {

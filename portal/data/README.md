@@ -274,7 +274,8 @@ field, `changed_at` and `changed_by_login`, as the audit trail. The erasure is o
 step of the erasure path, not a deletion: the register keeps the tenant row, and
 the other settings values (tier, limits, `mail_dkim_selector`, `federation_enabled`,
 `ring`, `slot`) keep theirs. A repeat record erases nothing, and a tenant that never
-asked is not touched. Only the owner role may call the function (`EXECUTE`, pinned
+asked is not touched: the function refuses any tenant whose erasure has not
+reached `key_destroyed`. Only the owner role may call the function (`EXECUTE`, pinned
 as M19); the tenant role has none. `test/tenantHistoryErasure.test.ts` holds the
 real-server tests, and `test/tenantHistoryBackfill.test.ts` seeds a register at
 migration 0020, migrates it, and erases a backfilled tenant.
