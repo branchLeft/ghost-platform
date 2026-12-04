@@ -50,9 +50,14 @@ const NOT_COVERED = {
   'image-mirror.yml': 'copies third-party images by digest; the mirror has its own change',
 };
 
-// The shapes of a step that sends an image to a registry.
+// Publishers whose image is a multi-platform manifest list: the digest they
+// publish is the list's, and `problems` holds them to that.
+const LIST_PUBLISHERS = new Set(['registry-push.yml']);
+
+// The shapes of a step that sends an image to a registry. `--push` on a
+// continuation line of a multi-line `docker buildx build` counts.
 const PUSHES =
-  /docker push|build-push-action|docker buildx build[^\n]*--push|imagetools create|skopeo copy|crane (?:copy|push|cp)\b/;
+  /docker push|build-push-action|docker buildx build[^\n]*--push|\n\s+--push\b|imagetools create|skopeo copy|crane (?:copy|push|cp)\b/;
 
 const read = (file) => fs.readFileSync(path.join(WORKFLOWS, file), 'utf8');
 // Whole-line comments go, so text inside a comment can never satisfy a check.
@@ -115,7 +120,37 @@ export function problems(source, { file, image }) {
   if (!/digest: \$\{\{ steps\.digest\.outputs\.digest \}\}/.test(push.text)) {
     found.push('push job does not output the pushed digest');
   }
-  if (
+  if (LIST_PUBLISHERS.has(file)) {
+    // A multi-platform image: the digest everything downstream pins is the
+    // manifest list's, read back from the registry. A per-arch digest, or the
+    // local store's RepoDigests, would let the attestation cover less than
+    // what a host pulls.
+    if (
+      !/echo "image=\$IMAGE@\$digest"/.test(push.text) ||
+      !/docker buildx imagetools inspect --format '\{\{\.Manifest\.Digest\}\}' "\$IMAGE:\$IMAGE_TAG"/.test(
+        push.text
+      )
+    ) {
+      found.push(
+        'the pushed reference is not the manifest list digest read back from the registry'
+      );
+    }
+    if (/RepoDigests/.test(push.text)) {
+      found.push('the digest is read from the local store, not the registry');
+    }
+    if (
+      !/--platform linux\/amd64,linux\/arm64\b/.test(push.text) ||
+      !/^\s+--push\b/m.test(push.text)
+    ) {
+      found.push('the push job does not push a linux/amd64 + linux/arm64 list');
+    }
+    if (!/!= 'linux\/amd64,linux\/arm64'/.test(push.text)) {
+      found.push('the push job does not refuse a list that is not exactly amd64 + arm64');
+    }
+    if (!/--provenance=false/.test(push.text) || !/--sbom=false/.test(push.text)) {
+      found.push('the push job lets buildkit add attestation manifests to the list');
+    }
+  } else if (
     !/echo "image=\$IMAGE@\$digest"/.test(push.text) ||
     !/docker inspect[^\n]*RepoDigests/.test(push.text)
   ) {
@@ -485,7 +520,7 @@ for (const [file, value] of Object.entries(PUBLISHERS)) {
       ],
       [
         swap(real, 'echo "image=$IMAGE@$digest"', 'echo "image=$IMAGE:$IMAGE_TAG"'),
-        'image@digest read back',
+        LIST_PUBLISHERS.has(file) ? 'manifest list digest read back' : 'image@digest read back',
       ],
       // The scan is softened.
       [
@@ -571,6 +606,58 @@ test('a signing grant on the push job is reported', () => {
     '    permissions:\n      contents: read\n      packages: write\n      id-token: write\n\n    outputs:'
   );
   assert.ok(hasProblem(problems(widened, { file, image: PUBLISHERS[file] }), 'only attest may'));
+});
+
+// The tenant image is a linux/amd64 + linux/arm64 manifest list, and the digest
+// that is scanned, attested and gauged is the list's. Each case breaks one
+// property of the real text and must be reported by name.
+test('the tenant image publishes a two-platform list and attests the list digest', () => {
+  const file = 'registry-push.yml';
+  const real = read(file);
+  const image = PUBLISHERS[file];
+  assert.deepEqual(problems(real, { file, image }), [], 'the real workflow is clean');
+  const cases = [
+    // The digest comes from the local store again (a per-arch digest at best).
+    [
+      swap(
+        real,
+        `docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:$IMAGE_TAG")"\n          if ! printf`,
+        `docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$IMAGE_TAG" | head -n 1)"\n          if ! printf`
+      ),
+      'manifest list digest read back from the registry',
+    ],
+    // Only one platform is built, or a platform is dropped from the check.
+    [
+      swap(real, '--platform linux/amd64,linux/arm64 \\', '--platform linux/amd64 \\'),
+      'does not push a linux/amd64 + linux/arm64 list',
+    ],
+    [
+      swap(real, "!= 'linux/amd64,linux/arm64'", "!= 'linux/amd64'"),
+      'does not refuse a list that is not exactly amd64 + arm64',
+    ],
+    // Buildkit attestation manifests would make the list more than two entries.
+    [
+      swap(real, '            --provenance=false \\\n', '            --provenance=true \\\n'),
+      'attestation manifests',
+    ],
+    [
+      swap(real, '            --sbom=false \\\n', '            --sbom=true \\\n'),
+      'attestation manifests',
+    ],
+    // The attest is pointed at something other than the list digest.
+    [
+      swap(
+        real,
+        'digest: ${{ needs.push.outputs.digest }}',
+        'digest: ${{ needs.push.outputs.image }}'
+      ),
+      'does not attest the pushed digest',
+    ],
+  ];
+  for (const [text, expected] of cases) {
+    const found = problems(text, { file, image });
+    assert.ok(hasProblem(found, expected), `expected "${expected}", got ${JSON.stringify(found)}`);
+  }
 });
 
 test('every workflow that pushes an image is covered here or named with a reason', () => {
