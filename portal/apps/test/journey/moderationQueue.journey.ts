@@ -19,6 +19,7 @@ import {
 import { createTenantPortal } from '../../src/tenant/app.js';
 import { Browser as HttpBrowser, serve, type Running } from '../browser.js';
 import { CLIENT_PORTAL, FakeIssuer, ISSUER, jwks, mint, NOW, PROJECT_ID } from '../idp.js';
+import type { Rig } from './rig.js';
 import { walk, type JourneyContext, type JourneyStep } from './walk.js';
 
 // The moderation queue walked in a browser, in the journey's step style. It
@@ -53,6 +54,16 @@ let source: DoubleSource;
 let itemA: string;
 let itemB: string;
 let pages: JourneyContext;
+
+/** This walk runs the portal in-process, with no rig: a step that asks for one fails loudly. */
+const NO_RIG = new Proxy(
+  {},
+  {
+    get() {
+      throw new Error('the moderation queue walk has no rig');
+    },
+  }
+) as Rig;
 
 const issuer = new FakeIssuer();
 const token = (org: string, subject: string): string =>
@@ -124,11 +135,13 @@ beforeAll(async () => {
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const tenant = await context.newPage();
   pages = {
-    pages: { tenant, owner: await context.newPage() },
+    pages: { tenant, owner: await context.newPage(), realTenant: await context.newPage() },
     portalOrigin: app.origin,
     consoleOrigin: app.origin,
     idpOrigin: ISSUER,
     demoTenantId: TENANT_A,
+    realTenantId: TENANT_A,
+    rig: NO_RIG,
   };
   await signInPage(tenant, app.origin);
 });
