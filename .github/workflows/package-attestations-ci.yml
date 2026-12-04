@@ -48,4 +48,4 @@ jobs:
           persist-credentials: false
 
       - name: Verify package attestations
-        uses: branchLeft/github-workflows/.github/actions/verify-package-attestations@f559ca696956d3d58440f56666d85f36c829c08b # v1.2.7
+        uses: branchLeft/github-workflows/.github/actions/verify-package-attestations@c6eb228a21574bbb754642a4aff70d1817f3e078 # v1.3.3
