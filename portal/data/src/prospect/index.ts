@@ -28,6 +28,13 @@ export {
   type OwnRequestView,
 } from '../demoRequest.js';
 export {
+  CURATED_FONTS,
+  CURATED_OUTLET_TYPES,
+  CURATED_THEMES,
+  isListed,
+  type CuratedChoice,
+} from '../curatedLists.js';
+export {
   DemoExtensionExistsError,
   InvalidDemoExtensionError,
   NoDemoToExtendError,

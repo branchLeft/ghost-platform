@@ -48,6 +48,8 @@ const FIXTURE_LOGIN_PASSWORD = 'test-only-not-a-secret';
 export interface Rig {
   readonly portalOrigin: string;
   readonly consoleOrigin: string;
+  /** The front door, served on its own origin under its own database login (the prospect role). */
+  readonly frontdoorOrigin: string;
   readonly idp: TestIdp;
   /** The demo tenant the journey signs in as: a DEMO row in the fixture register. */
   readonly demoTenantId: string;
@@ -183,9 +185,14 @@ export async function startRig(
       }
     }
 
-    const [portalPort, consolePort] = await Promise.all([freePort(), freePort()]);
+    const [portalPort, consolePort, frontdoorPort] = await Promise.all([
+      freePort(),
+      freePort(),
+      freePort(),
+    ]);
     const portalOrigin = `http://${LOOPBACK}:${String(portalPort)}`;
     const consoleOrigin = `http://${LOOPBACK}:${String(consolePort)}`;
+    const frontdoorOrigin = `http://${LOOPBACK}:${String(frontdoorPort)}`;
     idp.allowRedirect(CLIENT_PORTAL, `${portalOrigin}${CALLBACK_PATH}`);
     idp.allowRedirect(CLIENT_CONSOLE, `${consoleOrigin}${CALLBACK_PATH}`);
 
@@ -225,6 +232,10 @@ export async function startRig(
     const ownerDatabase = file(
       'owner-database-url',
       databaseUrl(fixture.owner.options.user, adminUrl)
+    );
+    const prospectDatabase = file(
+      'prospect-database-url',
+      databaseUrl(fixture.prospect.options.user, adminUrl)
     );
     // The mock holds TENANT_B's credential as the estate key derives it, so the portal's derived value matches.
     const tenantKeyFile = file('tenant-key', `${TENANT_KEY}\n`);
@@ -270,16 +281,30 @@ export async function startRig(
         CONSOLE_PROVISIONING_CREDENTIAL_FILE: ownerCredentialFile,
       },
     };
+    const frontdoor: AppSpec = {
+      app: 'frontdoor',
+      port: frontdoorPort,
+      filesDir: dir,
+      mountPoint: IMAGE_MOUNT,
+      env: {
+        FRONTDOOR_PUBLIC_ORIGIN: frontdoorOrigin,
+        FRONTDOOR_DATABASE_URL_FILE: prospectDatabase,
+      },
+    };
     const portal = startApp(target, tenant);
     processes.push(portal);
     cleanups.push(() => portal.stop());
     const owner_ = startApp(target, owner);
     processes.push(owner_);
     cleanups.push(() => owner_.stop());
+    const front = startApp(target, frontdoor);
+    processes.push(front);
+    cleanups.push(() => front.stop());
 
     await Promise.all([
       waitUntilServing(portalOrigin, portal),
       waitUntilServing(consoleOrigin, owner_),
+      waitUntilServing(frontdoorOrigin, front),
     ]);
 
     // The console reads the address of the demo request an Approve is for, so
@@ -315,6 +340,7 @@ export async function startRig(
     return {
       portalOrigin,
       consoleOrigin,
+      frontdoorOrigin,
       idp,
       demoTenantId: TENANT_B,
       realTenantId: TENANT_A,
