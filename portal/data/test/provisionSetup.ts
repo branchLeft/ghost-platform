@@ -20,12 +20,14 @@ export const OWNER = 'portal_prov_owner';
 export const PROVISIONER = 'portal_prov_provisioner';
 export const PROSPECT = 'portal_prov_prospect';
 export const CONTROLLER = 'portal_prov_controller';
+export const DOCUMENTS_READER = 'portal_prov_documents_reader';
 export const MIGRATOR = 'portal_prov_migrator';
 export const TENANT_PW = 'tenant-secret-9f2c41';
 export const OWNER_PW = 'owner-secret-77ab03';
 export const PROVISIONER_PW = 'provisioner-secret-5d19e8';
 export const PROSPECT_PW = 'prospect-secret-c41a7d';
 export const CONTROLLER_PW = 'controller-secret-8e60b5';
+export const DOCUMENTS_READER_PW = 'documents-reader-secret-2d71f4';
 export const MIGRATOR_PW = 'migrator-secret-3b8e72';
 
 export function provConfig(): ProvisionConfig {
@@ -43,6 +45,8 @@ export function provConfig(): ProvisionConfig {
     prospectPassword: PROSPECT_PW,
     controllerLogin: CONTROLLER,
     controllerPassword: CONTROLLER_PW,
+    documentsReaderLogin: DOCUMENTS_READER,
+    documentsReaderPassword: DOCUMENTS_READER_PW,
     migratorLogin: MIGRATOR,
     migratorPassword: MIGRATOR_PW,
   };
@@ -71,6 +75,8 @@ export async function run(
     /** `null` names no prospect password file at all. */
     prospect?: string | null;
     controller?: string;
+    /** `null` names no documents reader password file at all. */
+    documentsReader?: string | null;
     migrator?: string;
   } = {}
 ): Promise<Run> {
@@ -83,6 +89,9 @@ export async function run(
     migrator: passwords.migrator ?? MIGRATOR_PW,
   };
   if (passwords.prospect !== null) files['prospect'] = passwords.prospect ?? PROSPECT_PW;
+  if (passwords.documentsReader !== null) {
+    files['documents-reader'] = passwords.documentsReader ?? DOCUMENTS_READER_PW;
+  }
   const out: string[] = [];
   const err: string[] = [];
   const code = await runProvision(
@@ -92,6 +101,9 @@ export async function run(
       PORTAL_OWNER_PASSWORD_FILE: 'owner',
       PORTAL_PROVISIONER_PASSWORD_FILE: 'provisioner',
       PORTAL_CONTROLLER_PASSWORD_FILE: 'controller',
+      ...(passwords.documentsReader === null
+        ? {}
+        : { PORTAL_DOCUMENTS_READER_PASSWORD_FILE: 'documents-reader' }),
       ...(passwords.prospect === null ? {} : { PORTAL_PROSPECT_PASSWORD_FILE: 'prospect' }),
       PORTAL_MIGRATOR_PASSWORD_FILE: 'migrator',
       PORTAL_DATABASE_NAME: PROV_DB,
@@ -100,6 +112,7 @@ export async function run(
       PORTAL_PROVISIONER_LOGIN: PROVISIONER,
       PORTAL_PROSPECT_LOGIN: PROSPECT,
       PORTAL_CONTROLLER_LOGIN: CONTROLLER,
+      PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
       PORTAL_MIGRATOR_LOGIN: MIGRATOR,
     },
     [],
@@ -139,12 +152,14 @@ export async function resetServer(): Promise<void> {
       PROVISIONER,
       PROSPECT,
       CONTROLLER,
+      DOCUMENTS_READER,
       MIGRATOR,
       'portal_tenant',
       'portal_owner',
       'portal_provisioner',
       'portal_prospect',
       'portal_controller',
+      'portal_documents_reader',
     ]) {
       await pool.query(`DROP ROLE IF EXISTS "${role}"`);
     }
@@ -175,7 +190,7 @@ export async function stateSnapshot(): Promise<string[]> {
     const checkpoint = checkpointFor(
       major,
       PROV_DB,
-      principalNames(TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, MIGRATOR),
+      principalNames(TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, DOCUMENTS_READER, MIGRATOR),
       readMigrations().map((m) => m.tag)
     );
     return await snapshot(client, checkpoint);

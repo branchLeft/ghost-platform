@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DocumentsReaderDb } from 'ghost-platform-portal-data/documents-reader';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import { TenantDb, bindTenant } from 'ghost-platform-portal-data/tenant';
 import { createFixture, TENANT_A, TENANT_B, type Fixture } from '../../data/test/helpers.js';
@@ -19,11 +20,14 @@ const day = (n: number): Date => new Date(BASE + n * DAY);
 
 let fixture: Fixture;
 let owner: OwnerDb;
+let reader: DocumentsReaderDb;
 let tenant: TenantDb;
 
 beforeAll(async () => {
   fixture = await createFixture();
   owner = new OwnerDb(fixture.owner);
+  // The gate reads on the documents reader's own login; the owner's publishes the documents.
+  reader = new DocumentsReaderDb(fixture.documentsReader);
   tenant = new TenantDb(fixture.tenant);
   for (const kind of ['terms', 'usage'] as const) {
     await owner.publishDocument({
@@ -41,12 +45,12 @@ afterAll(async () => {
 
 describe('the documents gate over the portal database', () => {
   it('names every document a tenant has not accepted', async () => {
-    const gate = documentsGateOver(owner);
+    const gate = documentsGateOver(reader);
     expect(await gate.pending(TENANT_A)).toEqual(['terms', 'usage']);
   });
 
   it('stops naming a document once the tenant has accepted it, and is empty when it has accepted all', async () => {
-    const gate = documentsGateOver(owner);
+    const gate = documentsGateOver(reader);
     const scope = bindTenant(TENANT_A);
     await tenant.acceptDocument(
       scope,
@@ -65,8 +69,13 @@ describe('the documents gate over the portal database', () => {
   });
 
   it('reads the clock it is given: a version not yet in force is not asked for', async () => {
-    const early = documentsGateOver(owner, () => day(-30));
+    const early = documentsGateOver(reader, () => day(-30));
     expect(await early.pending(TENANT_B)).toEqual([]);
+  });
+
+  it('cannot read as the owner login: the gate reads as the documents reader role, which the owner login cannot assume', async () => {
+    const gate = documentsGateOver(new DocumentsReaderDb(fixture.owner));
+    await expect(gate.pending(TENANT_A)).rejects.toMatchObject({ cause: { code: '42501' } });
   });
 
   it('rejects, rather than answering empty, when the reading fails', async () => {

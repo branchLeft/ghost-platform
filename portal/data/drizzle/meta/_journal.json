@@ -183,6 +183,13 @@
       "when": 1796405749060,
       "tag": "0025_tenant_history_erasure",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796427445408,
+      "tag": "0026_documents_reader_policy",
+      "breakpoints": true
     }
   ]
 }

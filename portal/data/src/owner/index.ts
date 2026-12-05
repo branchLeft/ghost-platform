@@ -20,7 +20,6 @@ import {
   InvalidPublicationError,
   SUBPROCESSOR_NOTICE_DAYS,
   deriveDocumentView,
-  pendingDocuments,
   type DocumentKind,
   type DocumentView,
   type SubprocessorEntry,
@@ -37,7 +36,6 @@ import {
 import type { DemoRequestView } from '../demoRequest.js';
 import type { DemoEventView, DemoSummary, HostnameView } from '../demoLifecycle.js';
 import {
-  documentAcceptance,
   documentVersion,
   healthReading,
   professionalEnquiry,
@@ -864,30 +862,6 @@ export class OwnerDb {
   /** The hostname register in full, each label with its retirement when it has one. */
   listHostnames(): Promise<HostnameView[]> {
     return this.run(listHostnames);
-  }
-
-  /**
-   * The documents in force at `now` that `tenantId` has not accepted at that
-   * version, in the order of `ACCEPTABLE_KINDS`: the read behind the gate a
-   * promotion waits on. The same rule as the tenant's own view of what awaits
-   * it (`pendingDocuments`), read across tenants for the one named. A tenant
-   * with no acceptance at all has every document in force pending, so one that
-   * is not registered is never let through. It writes nothing.
-   */
-  async pendingAcceptances(tenantId: string, now: Date): Promise<DocumentView[]> {
-    const id = parseTenantId(tenantId);
-    return this.run(async (tx) => {
-      const current = await tx
-        .selectDistinctOn([documentVersion.kind])
-        .from(documentVersion)
-        .where(lte(documentVersion.effectiveAt, now))
-        .orderBy(asc(documentVersion.kind), desc(documentVersion.version));
-      const accepted = await tx
-        .select({ kind: documentAcceptance.kind, version: documentAcceptance.version })
-        .from(documentAcceptance)
-        .where(eq(documentAcceptance.tenantId, id));
-      return pendingDocuments(current.map(deriveDocumentView), accepted);
-    });
   }
 
   /**

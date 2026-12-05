@@ -71,6 +71,8 @@ export const portalTenant = pgRole('portal_tenant').existing();
 export const portalOwner = pgRole('portal_owner').existing();
 /** The provisioning controller's read-only role; created by provisioning like the others. */
 export const portalController = pgRole('portal_controller').existing();
+/** The provisioning documents gate's read-only role; created by provisioning like the others. */
+export const portalDocumentsReader = pgRole('portal_documents_reader').existing();
 
 export const portal = pgSchema('portal');
 
@@ -720,6 +722,14 @@ export const documentAcceptance = portal
         to: portalTenant,
         using: sql`${table.tenantId} = public.bound_tenant()`,
         withCheck: sql`${table.tenantId} = public.bound_tenant()`,
+      }),
+      // The provisioning documents gate reads which versions each tenant has
+      // accepted, across tenants, through three columns (never who accepted).
+      pgPolicy('documents_reader_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalDocumentsReader,
+        using: sql`true`,
       }),
     ]
   )

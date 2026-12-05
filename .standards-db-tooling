@@ -157,6 +157,13 @@ portal/data/test/tenantHistoryErasure.test.ts
 # on the rows that existed before the history did.
 portal/data/test/tenantHistoryBackfill.test.ts
 
+# Test of the documents reader role's boundary: as an administrator it gives the
+# role one extra grant inside a rolled-back transaction to prove the grant check
+# goes red, drops its row policy to show the reader then sees no row, and as the
+# reader login it attempts every read and write the grants must refuse. Every
+# statement is the thing being proven.
+portal/data/test/documentsReaderRole.test.ts
+
 # Test of the prospect role's boundary: as an administrator it tampers with
 # the request table's checks and grants inside a rolled-back transaction to
 # prove each control fails closed, and reads the role's catalog facts back.

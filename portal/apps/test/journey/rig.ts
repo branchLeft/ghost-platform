@@ -8,6 +8,7 @@ import {
   ROLE_OWNER,
   ROLE_TENANT_ADMIN,
 } from 'ghost-platform-identity/dist/index.js';
+import { DocumentsReaderDb } from 'ghost-platform-portal-data/documents-reader';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import {
   createFixture,
@@ -196,7 +197,7 @@ export async function startRig(
     const mock = createMock({
       credentials: { owner: ownerCredential, tenants: new Map([[tenantCredential, TENANT_B]]) },
       tenants: [TENANT_B],
-      documents: documentsGateOver(ownerDb),
+      documents: documentsGateOver(new DocumentsReaderDb(fixture.documentsReader)),
       onError: (error) => mockErrors.push(error instanceof Error ? error.name : 'error'),
     });
     await new Promise<void>((resolve) => mock.server.listen(0, LOOPBACK, resolve));

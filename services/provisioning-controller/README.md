@@ -404,7 +404,9 @@ the service is.
   pending. The controller owns the port and has no portal-data dependency: the adapter is
   `createDocumentsGate` in the portal apps package (`src/provisioning/documentsGate.ts`), loaded
   by absolute path from `PROVISIONING_DOCUMENTS_GATE_MODULE`; it reads the portal database
-  through the owner login named by `PROVISIONING_DATABASE_URL_FILE`. **A deployment that has
+  through the read-only documents reader login (`portal_documents_reader`: the published
+  documents and three columns of the acceptances, and nothing else) named by
+  `PROVISIONING_DATABASE_URL_FILE`. **A deployment that has
   not set either variable still starts**, and refuses every promotion by name instead: 409
   `documents-gate-not-configured`, nothing recorded, shown on the owner console's `/requests`
   like a missing acceptance (a pull of this image onto a host before its configuration lands
