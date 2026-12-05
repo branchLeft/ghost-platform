@@ -76,10 +76,11 @@ def exempt_ghost(caddyfile: str) -> str:
 
 def unserve_landing(caddyfile: str) -> str:
     """The edge with the landing route matching a path nobody requests: the start page falls to the gate."""
-    marker = f"@landing path {LANDING_PATH}\n"
-    if caddyfile.count(marker) != 1:
+    # The renderer writes the start page's matcher as a block: `@landing {`, then `path /start`.
+    marker = f"path {LANDING_PATH}\n"
+    if caddyfile.count(marker) != 1 or "@landing {" not in caddyfile:
         raise RuntimeError("the rendered Caddyfile has no single landing route to break")
-    return caddyfile.replace(marker, "@landing path /no-such-page\n", 1)
+    return caddyfile.replace(marker, "path /no-such-page\n", 1)
 
 
 class StartError(RuntimeError):
