@@ -36,9 +36,11 @@ import {
   countDemosIn,
   countFailedHoldingSlot,
   eventsOf,
+  expiredTermRows,
   hostnameOf,
   latestEvent,
   requestOf,
+  type ExpiredTermRow,
 } from '../demoReads.js';
 import type { DemoRequestView } from '../demoRequest.js';
 import { deriveExtensionView, type DemoExtensionView } from '../demoExtension.js';
@@ -164,6 +166,16 @@ export class ProvisionerDb {
       const term = to === 'PROVISIONING' ? issuedNow() : carried(tx, latest);
       return this.append(tx, latest, to, term, 0);
     });
+  }
+
+  /**
+   * The demos whose term has passed while they still hold a slot (LIVE,
+   * EXTENDED or EXPIRING), by the database's clock. Read only: the reaper
+   * decides each one in its own step, through `transition`, `hostname` and
+   * `retireHostname`.
+   */
+  expiredTerms(): Promise<ExpiredTermRow[]> {
+    return this.run((tx) => expiredTermRows(tx));
   }
 
   /**
