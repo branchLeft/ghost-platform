@@ -21,6 +21,10 @@ class Fault(StrEnum):
     HASH_NOT_ROTATED = "hash-not-rotated"
     # The edge's route for the landing path matches some other path, so the gate answers the start page.
     LANDING_NOT_SERVED = "landing-not-served"
+    # A recycle that empties the slot but leaves one file of the previous tenancy in a colour's volume.
+    RESIDUE = "residue"
+    # A recycle that does not purge the outgoing lease's unsent mail: the queued message stays behind.
+    MAIL_KEPT = "mail-kept"
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,8 @@ SABOTAGES: tuple[Sabotage, ...] = (
     Sabotage("gated-read", Fault.WRONG_HASH, "the slot's hash is not the issued passphrase's"),
     Sabotage("gated-read", Fault.EXEMPT_GHOST, "the edge leaves /ghost/* outside the gate"),
     Sabotage("recycle", Fault.HASH_NOT_ROTATED, "a recycle keeps the previous tenancy's hash"),
+    Sabotage("recycle", Fault.RESIDUE, "a recycle leaves one file of the previous tenancy in a colour's volume"),
+    Sabotage("recycle", Fault.MAIL_KEPT, "a recycle does not purge the outgoing lease's unsent mail"),
 )
 
 

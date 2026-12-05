@@ -71,6 +71,14 @@ class Edge(Protocol):
         """Hand the slot to its next tenancy: a new passphrase and a new lease."""
         ...
 
+    def slot_residue(self) -> tuple[str, ...]:
+        """What is left in the slot directory and its colours' volumes, relative to the slot; empty when nothing is."""
+        ...
+
+    def queued_mail(self, lease: str) -> tuple[str, ...]:
+        """The unsent messages queued for `lease`, by name; empty when none is."""
+        ...
+
 
 def login(edge: Edge, passphrase: str, landing: str = "/ghost/") -> Reply:
     """The passphrase form's post, as a visitor's browser sends it."""
