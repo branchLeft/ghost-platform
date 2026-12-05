@@ -852,7 +852,7 @@ function policy(
 }
 
 export const POLICIES: readonly PolicyEntry[] = [
-  policy('portal.tenant_register', 'tenant_isolation', REGISTER, '*', `(${BOUND})`, `(${BOUND})`),
+  policy('portal.tenant_register', 'tenant_isolation', REGISTER, '*', `(${BOUND})`, 'true'),
   policy(
     'portal.tenant_register',
     'organisation_lookup',
