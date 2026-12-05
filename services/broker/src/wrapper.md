@@ -69,3 +69,12 @@ grep of the log finds the wrapper's reason on the same line as the failure.
 `stderrOneLine` trims the stderr, then writes every C0 control character, DEL,
 U+0085, U+2028 and U+2029 as a visible escape: `\r`, `\n` and `\t` by name,
 the rest as `\uXXXX`.
+
+## SlotWrapper purgeLease
+
+The enumerated `purge-lease <lease-id>` verb: mailgun-shim deletes the unsent
+mail of exactly that lease on demo1 (`mailgun-shim`'s `purge-lease`, which
+refuses anything but a 26-character ULID). The lease id is checked here before
+anything runs, and it is pushed as its own argv element, never joined. It
+resolves only when the wrapper exits 0. The sudoers line that lets the broker
+run this verb is a separate shared-infra change and is not built here.

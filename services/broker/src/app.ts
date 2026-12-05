@@ -32,12 +32,7 @@ import {
   type ImagePushDeps,
 } from './imagePush.js';
 import { clearLeaseAndHash, writeLeaseAndHash, type LeaseStoreConfig } from './leaseStore.js';
-import {
-  readRetiringLease,
-  runRecycleEffects,
-  type RecycleEffects,
-  type RetiringLease,
-} from './recycle.js';
+import { readRetiringLease, type RecycleEffects, type RetiringLease } from './recycle.js';
 import { otherColour, validateSlotLiteral, type Colour } from './literals.js';
 import type { RealTrafficChecker } from './realTraffic.js';
 import type { Renderer } from './render.js';
@@ -696,9 +691,10 @@ async function handleReset(deps: BrokerDeps, body: SlotBody): Promise<ResetResul
       await deps.adminApi.forget?.(slot);
       await deps.wrapper.reset(slot);
       // Only now, with both colours stopped and the slot emptied, can nothing
-      // queue more mail under the old lease: its unsent mail goes, then its
-      // hostname is retired. A failure here leaves the slot out of `free`.
-      if (retiring !== undefined) await runRecycleEffects(deps.recycle, retiring);
+      // queue more mail under the old lease: its unsent mail goes. A failure
+      // here leaves the slot out of `free`. The hostname is retired by the
+      // caller on ops1 after `free` (recycle.md).
+      if (retiring !== undefined) await deps.recycle.purgeUnsentMail(retiring.lease);
     } catch (err) {
       deps.log(`reset failed for slot "${slot}": ${errorLogText(err)}`);
       await writeSlotState(deps.stateDir, slot, {

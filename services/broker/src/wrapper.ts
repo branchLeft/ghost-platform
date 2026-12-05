@@ -25,7 +25,18 @@ export interface SlotWrapper {
    * See wrapper.md#slotwrapper-detach.
    */
   detach(slot: SlotName): Promise<DetachReceipt>;
+  /**
+   * The enumerated `purge-lease <lease-id>` verb: mailgun-shim deletes the
+   * unsent mail of exactly that lease, on demo1, where the spool lives. The
+   * lease id is checked here before anything runs, so only a ULID is ever
+   * passed on. The DB path the shim reads is the wrapper host's own setting,
+   * not this broker's. See wrapper.md#slotwrapper-purgelease.
+   */
+  purgeLease(lease: string): Promise<void>;
 }
+
+/** The 26-character Crockford ULID shape `render-core` issues a lease id in. */
+const LEASE_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** What a confirmed detach hands back: the held entry's name, its manifest digest, its byte count. */
 export interface DetachReceipt {
@@ -183,6 +194,10 @@ export function createSlotWrapper(config: WrapperConfig): SlotWrapper {
     // every other verb here -- never joined into one, for the identical
     // reason the module doc comment above gives for slot/colour/verb.
     load: (tarPath) => run(['load', tarPath]),
+    purgeLease: async (lease) => {
+      if (!LEASE_ID.test(lease)) throw new Error(`not a lease id: ${JSON.stringify(lease)}`);
+      await run(['purge-lease', lease]);
+    },
     // Same two-element shape as `reset`: the slot, then the literal verb.
     detach: async (slot) =>
       parseDetachReceipt(
