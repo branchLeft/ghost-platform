@@ -19,6 +19,8 @@ class Fault(StrEnum):
     # A recycle that writes the next tenancy's lease and keeps the last tenancy's hash:
     # the previous occupant simply logs in again.
     HASH_NOT_ROTATED = "hash-not-rotated"
+    # The edge's route for the landing path matches some other path, so the gate answers the start page.
+    LANDING_NOT_SERVED = "landing-not-served"
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,7 @@ class Sabotage:
 
 
 SABOTAGES: tuple[Sabotage, ...] = (
+    Sabotage("landing", Fault.LANDING_NOT_SERVED, "the edge's landing route matches a path nobody requests"),
     Sabotage("gated-read", Fault.WRONG_HASH, "the slot's hash is not the issued passphrase's"),
     Sabotage("gated-read", Fault.EXEMPT_GHOST, "the edge leaves /ghost/* outside the gate"),
     Sabotage("recycle", Fault.HASH_NOT_ROTATED, "a recycle keeps the previous tenancy's hash"),

@@ -5,6 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from demo_path_e2e.edge import COOKIE_NAME, Recycled, Reply
+from demo_path_e2e.stages import LANDING_PATH
+
+LANDING_HTML = "<h1>HEADLINE_TEXT</h1><a href='/front-door'>CTA_LABEL</a>"
 
 
 class FakeEdge:
@@ -14,6 +17,7 @@ class FakeEdge:
         wrong_hash: bool = False,
         exempt_ghost: bool = False,
         keep_hash_on_recycle: bool = False,
+        landing_not_served: bool = False,
     ) -> None:
         self._issued = "first-passphrase"
         self._lease = "LEASE-1"
@@ -21,6 +25,7 @@ class FakeEdge:
         self._exempt_ghost = exempt_ghost
         self._keep_hash = keep_hash_on_recycle
         self._generation = 1
+        self._landing_served = not landing_not_served
 
     @property
     def passphrase(self) -> str:
@@ -46,6 +51,8 @@ class FakeEdge:
         cookie: str = "",
         form: Mapping[str, str] | None = None,
     ) -> Reply:
+        if method == "GET" and path == LANDING_PATH and self._landing_served:
+            return Reply(200, {"content-type": ("text/html; charset=utf-8",)}, LANDING_HTML)
         if method == "POST" and path == "/__gate/login":
             if form is not None and form.get("passphrase") == self._on_file:
                 line = (

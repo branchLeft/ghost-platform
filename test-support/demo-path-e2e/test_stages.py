@@ -41,6 +41,15 @@ class StagesAgainstAFakeEdge(unittest.TestCase):
         self.assertIn("outgoing passphrase after the recycle", failed.detail)
         self.assertIn("saw 303", failed.detail)
 
+    def test_a_landing_page_not_served_is_red_at_landing_only(self) -> None:
+        got = outcomes(FakeEdge(landing_not_served=True))
+        self.assertEqual(Outcome.FAILED, got["landing"])
+        self.assertEqual(Outcome.NOT_RUN, got["gated-read"])
+        self.assertEqual(Outcome.NOT_RUN, got["recycle"])
+
+    def test_the_landing_passes_on_a_sound_edge(self) -> None:
+        self.assertEqual(Outcome.PASSED, outcomes(FakeEdge())["landing"])
+
     def test_a_sound_run_is_green_and_not_complete_while_stages_are_pending(self) -> None:
         report = run_stages(STAGES, FakeEdge())
         self.assertTrue(report.green)
