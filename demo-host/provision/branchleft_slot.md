@@ -198,9 +198,21 @@ named after the sidecar. Order on a host: the pin file is delivered first (the
 role), then the signed sidecar push; a push made before the file exists tags
 the sidecar under the slot name and must be repeated.
 
+The demo gate is named the same way, by the same rules, from its own pin
+file: `/etc/branchleft/demo-gate.image.env` (`GATE_IMAGE_ENV_PATH`, the file
+the gate's unit names as `EnvironmentFile=`, see `demo_gate.md`), whose one
+line is `DEMO_GATE_IMAGE=branchleft/demo-gate@sha256:<64 lowercase hex>`. A
+loaded image whose id is that digest is tagged `GATE_IMAGE_NAME`
+(`branchleft/demo-gate`, the broker's `GATE_IMAGE_REF` without its registry
+host; the gate push CLI prints the line in this bare form). The sidecar's pin
+is read first, so a digest pinned as both stays the sidecar's. Loading the
+gate restarts nothing: the role restarts `branchleft-demo-gate.service` after
+the push, as it starts the colour units after a sidecar push.
+
 Proof: `test_branchleft_slot.py` (`RealSlotOpsLoadImageTests`,
-`SidecarImagePinDriftGuardTests`), nine rows of `sabotage_branchleft_slot.py`,
-and `test_branchleft_slot_real_docker.py` against a real engine.
+`SidecarImagePinDriftGuardTests`, `GateImagePinDriftGuardTests`), the sidecar
+and gate rows of `sabotage_branchleft_slot.py`, and
+`test_branchleft_slot_real_docker.py` against a real engine.
 
 ## A loaded spool image is named, pinned and started
 

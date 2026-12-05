@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Sabotage proof for branchleft_slot: loosen one control at a time (the mount-point
-refusal, the reset's stopped-unit ruling, the volumes `start` creates, the tag `load` gives a loaded image, the sidecar pin it reads) in a scratch copy and require the suite red, then the untouched copy green.
+refusal, the reset's stopped-unit ruling, the volumes `start` creates, the tag `load` gives a loaded image, the sidecar and gate pins it reads) in a scratch copy and require the suite red, then the untouched copy green.
 
 Usage: sabotage_branchleft_slot.py
 
@@ -155,8 +155,8 @@ SABOTAGES = [
      'rf"{SIDECAR_IMAGE_VARIABLE}={re.escape(SIDECAR_IMAGE_NAME)}@',
      'rf"{SIDECAR_IMAGE_VARIABLE}=[a-z0-9./-]+@'),
     ("a pin file of several lines is believed on its first",
-     'fullmatch(text.removesuffix("\\n"))',
-     'fullmatch(text.splitlines()[0] if text else "")'),
+     '_SIDECAR_PIN_LINE.fullmatch(text.removesuffix("\\n"))',
+     '_SIDECAR_PIN_LINE.fullmatch(text.splitlines()[0] if text else "")'),
     ("load never names an image after the spool (the spool reference stays unresolved)",
      '    if spool is not None and spool.digest == image_id:\n',
      '    if False:\n'),
@@ -193,6 +193,29 @@ SABOTAGES = [
     ("a pin line with trailing text is believed",
      '_SIDECAR_PIN_LINE.fullmatch(',
      '_SIDECAR_PIN_LINE.match('),
+    ("load ignores the gate pin (the gate reference stays unresolved)",
+     '    if _pinned_gate_id(GATE_IMAGE_ENV_PATH) == image_id:\n',
+     '    if False:\n'),
+    ("load names every image after the gate once a gate pin exists",
+     '    if _pinned_gate_id(GATE_IMAGE_ENV_PATH) == image_id:\n',
+     '    if _pinned_gate_id(GATE_IMAGE_ENV_PATH) is not None:\n'),
+    ("the gate pin is read before the sidecar's, so a shared digest becomes the gate",
+     '    if _pinned_sidecar_id(SIDECAR_IMAGE_ENV_PATH) == image_id:\n        return SIDECAR_IMAGE_NAME\n'
+     '    if _pinned_gate_id(GATE_IMAGE_ENV_PATH) == image_id:\n        return GATE_IMAGE_NAME\n',
+     '    if _pinned_gate_id(GATE_IMAGE_ENV_PATH) == image_id:\n        return GATE_IMAGE_NAME\n'
+     '    if _pinned_sidecar_id(SIDECAR_IMAGE_ENV_PATH) == image_id:\n        return SIDECAR_IMAGE_NAME\n'),
+    ("a gate pin naming any repository is believed",
+     'rf"{GATE_IMAGE_VARIABLE}={re.escape(GATE_IMAGE_NAME)}@',
+     'rf"{GATE_IMAGE_VARIABLE}=[a-z0-9./-]+@'),
+    ("a gate pin file of several lines is believed on its first",
+     '_GATE_PIN_LINE.fullmatch(text.removesuffix("\\n"))',
+     '_GATE_PIN_LINE.fullmatch(text.splitlines()[0] if text else "")'),
+    ("a gate pin line with trailing text is believed",
+     '_GATE_PIN_LINE.fullmatch(',
+     '_GATE_PIN_LINE.match('),
+    ("the gate pin is read without the root-owned file checks",
+     '    text = _read_root_owned_text(path, _SIDECAR_IMAGE_ENV_READ_BYTES)\n    if text is None:\n        return None\n    match = _GATE_PIN_LINE',
+     '    try:\n        text = open(path, encoding="utf-8").read()\n    except OSError:\n        return None\n    match = _GATE_PIN_LINE'),
 ]
 
 
