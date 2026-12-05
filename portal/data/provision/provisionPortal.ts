@@ -1195,7 +1195,6 @@ async function applyInPortal(
   names: Names,
   major: number,
   migrations: readonly Migration[],
-  created: ReadonlySet<Principal>,
   log: (line: string) => void
 ): Promise<void> {
   await withPool(
@@ -1206,22 +1205,6 @@ async function applyInPortal(
         await inTransaction(client, '', async () => {
           await client.query('SELECT pg_advisory_xact_lock($1)', [LOCK_KEY]);
           const state = await readState(client, config, names, major, migrations, true);
-          // A principal this run created on a database that was provisioned
-          // without it (the prospect login, on a server from before it existed)
-          // holds nothing yet: give it what the manifest gives it on what is
-          // already there, so the check below sees a complete server.
-          if (state.checkpoint.databaseState === 'initialised' && created.size > 0) {
-            for (const object of manifest(major, config.database)) {
-              for (const statement of catchUpGrantStatements(
-                object,
-                state.checkpoint.applied,
-                created,
-                names
-              )) {
-                await client.query(statement);
-              }
-            }
-          }
           const first = await checkSeen(client, state, true);
           const again = [...(await migratorConnectionProblems(client, names)), ...first.lines];
           if (again.length > 0) throw new ProvisionRefused(again);
@@ -1231,12 +1214,6 @@ async function applyInPortal(
               for (const statement of grantStatements(object, names, major)) {
                 await client.query(statement);
               }
-            }
-          } else {
-            for (const login of ROLE_LOGINS.filter((p) => created.has(p))) {
-              await client.query(
-                `GRANT CONNECT ON DATABASE ${ident(config.database)} TO ${ident(names[login])}`
-              );
             }
           }
           const pending = migrations.slice(state.checkpoint.applied.length);
@@ -1365,21 +1342,37 @@ export async function provisionPortal(
     const rotated = LOGINS.filter(
       (p) => !created.has(p) && !(p === 'prospectLogin' && prospectKept)
     );
-    await inTransaction(lock, '', async () => {
+    // On a database that is already provisioned, a principal this run creates
+    // holds nothing until it is given what the manifest gives it on what is
+    // already there. Roles belong to the cluster, so the administrator creates
+    // them from a connection to the portal database, and creation, membership,
+    // the connection privilege and those grants are one transaction: a run that
+    // stops afterwards leaves principals that hold exactly what the manifest
+    // gives them, never a role without its grants, and the next run completes.
+    const grantNow = outside.checkpoint.databaseState === 'initialised' && created.size > 0;
+    const principals = async (client: pg.ClientBase): Promise<void> => {
       for (const principal of PRINCIPALS) {
         if (created.has(principal)) {
-          await createPrincipal(lock, names, principal, passwords[principal]);
+          await createPrincipal(client, names, principal, passwords[principal]);
         } else if (rotated.includes(principal)) {
-          await rotatePassword(lock, names[principal], passwords[principal]!);
+          await rotatePassword(client, names[principal], passwords[principal]!);
         }
       }
-      await grantMemberships(lock, names, created);
-    });
+      await grantMemberships(client, names, created);
+      if (grantNow) await grantWhatManifestGives(client, config, names, major, migrations, created);
+    };
+    if (grantNow) await asAdministratorInPortal(config, principals);
+    else await inTransaction(lock, '', () => principals(lock));
     say(
       created.size > 0
         ? `created ${[...created].map((p) => names[p]).join(', ')}`
         : 'passwords rotated'
     );
+    if (grantNow) {
+      say(
+        `granted what the manifest gives ${[...created].map((p) => names[p]).join(', ')} on what exists`
+      );
+    }
     if (prospectUnset) {
       say(
         created.has('prospectLogin')
@@ -1437,7 +1430,7 @@ export async function provisionPortal(
     }
 
     // 5. In the portal database, one transaction: check again, create, check all.
-    await applyInPortal(config, names, major, migrations, created, say);
+    await applyInPortal(config, names, major, migrations, say);
     say('post-check passed: the server matches the manifest');
   } finally {
     await lock.query('SELECT pg_advisory_unlock_all()').catch(() => undefined);
@@ -1706,7 +1699,7 @@ export async function addMissingPrincipals(
   }
 
   // 5. The pending migrations and the whole check, as `--migrate-only` does.
-  await applyInPortal(config, names, major, migrations, new Set(), log);
+  await applyInPortal(config, names, major, migrations, log);
   log('post-check passed: the server matches the manifest');
   log('the created logins were not smoke-tested: only the other databases refused them');
 }
@@ -1816,7 +1809,7 @@ export async function migratePortal(
   if (pre.lines.length > 0) throw new ProvisionRefused(pre.lines);
   log('pre-check passed: no difference from the manifest');
   if (pre.pending === 0) log('no pending migrations');
-  await applyInPortal(config, names, pre.major, migrations, new Set(), log);
+  await applyInPortal(config, names, pre.major, migrations, log);
   log('post-check passed: the server matches the manifest');
 }
 

@@ -1465,6 +1465,35 @@ describe('the hold branch', () => {
       );
     });
 
+    it.each([
+      ['a prefix with leading and trailing slashes', '/opaque-t1/', 'opaque-t1/'],
+      ['a prefix with no slashes', 'opaque-t1', 'opaque-t1/'],
+    ])(
+      'normalises the tenant folder to one separator in a held URL, for %s',
+      async (_label, tenantPrefix, folder) => {
+        const { instance: adapter } = buildAdapter({
+          unavailable: [BAD_DIGEST],
+          wrappedConfig: {
+            storagePath: 'wrapped',
+            bucket: 'test-bucket',
+            cdnUrl: 'https://cdn.example.test',
+            tenantPrefix,
+          },
+        });
+        adapter.wrapped.getTargetDir = () => '2026/09';
+        const file = await writeTempFile(BAD_BYTES, 'held.png');
+
+        const url = await adapter.save(file);
+
+        expect(url).toMatch(
+          new RegExp(
+            `^https://cdn\\.example\\.test/${folder}2026/09/${BAD_DIGEST}-[a-z2-7]{22}\\.png$`
+          )
+        );
+        expect(url.slice('https://'.length)).not.toMatch(/\/\//);
+      }
+    );
+
     it('builds the URL from endpoint+bucket when no cdnUrl is configured', async () => {
       const { instance: adapter } = buildAdapter({
         unavailable: [BAD_DIGEST],

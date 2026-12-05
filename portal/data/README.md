@@ -721,37 +721,30 @@ of `portal_owner` alone, so the tenant-facing connection cannot assume that role
 
 ## Recovering from a stopped first run
 
-A full run that stops on an already-initialised database, after it has created
-roles (steps 2 to 4), leaves those roles holding no grants. The next run refuses,
-naming each missing grant, for example `missing M05: USAGE on schema portal to
-portal_prospect`. The command never repairs this itself: a stopped run and a
-tampered role look the same, so both are refused. A stopped run on a fresh
-server needs no recovery: the next run completes the database.
+A full run that stops part-way needs no person to recover it. Run the same
+command again.
 
-If the refusal names roles with no grants, and you know the failed run created
-them, drop those roles on the database host as the administrator, then re-run
-the full command. Drop only the roles the refusal names. A refusal naming a role
-with no grants means exactly this, or that privileges were removed by hand:
-investigate before dropping anything.
+- On a fresh server, a run that stops after creating roles and logins leaves no
+  grant to miss: the database is still absent or empty, and the next run
+  completes it.
+- On a database that is already provisioned (a server from before the prospect
+  or provisioner principals existed), the run creates each absent principal,
+  its membership, the connection privilege and what the manifest gives it on
+  what already exists in one administrator transaction, before the probes of
+  the other databases and before the pending migrations. A run that stops
+  after that (a probe that admits a login, a lost connection, a migration that
+  fails) leaves the principals holding exactly what the manifest gives them,
+  none twice and none bare, so the next run's pre-check passes and the run
+  finishes the rest. A run that stops before it leaves nothing behind. The
+  output says `granted what the manifest gives ... on what exists`.
 
-Connect without a secret on the command line. The administrator password goes
-in a password file, never in the URL or in an argument list (`ps` shows
-arguments to every local user). Create it with mode 0600, one line:
-
-```text
-<host>:<port>:postgres:<administrator>:<password>
-```
-
-Then, with `PGPASSFILE` naming that file, run:
-
-```sh
-PGPASSFILE=/path/to/pgpass psql -h <host> -p <port> -U <administrator> -d postgres -v ON_ERROR_STOP=1 -c 'DROP ROLE portal_prospect' -c 'DROP ROLE portal_prospect_login'
-```
-
-The role is dropped first, so a refusal (the role holds a grant, a privilege or a
-policy reference) stops before the login is touched; `ON_ERROR_STOP` stops the
-run at the first error. Use your configured login names if they differ from the
-defaults in the table above. Delete the password file afterwards.
+Only a server stopped by an earlier build, which committed the roles and the
+grants separately, can hold roles with no grants: the refusal names each missing
+grant, for example `missing M05: USAGE on schema portal to portal_prospect`. A
+stopped run and a tampered role look the same to the full command, so it
+refuses both. Run `--add-principals` (see "Adding the principals a provisioned
+database lacks"): it gives every principal what the manifest gives it, and
+refuses any other difference.
 
 ## Running the tests
 
@@ -857,7 +850,10 @@ in a long-lived runner, removed after the run.
    absent role or database this run creates, refuses: exit 1, one line per
    difference on stderr, nothing written.
 2. Absent roles and logins are created; existing logins get the new password
-   (sent as a SCRAM verifier). The database is created if absent, owned by
+   (sent as a SCRAM verifier). On a database that is already provisioned,
+   the same transaction also gives each created principal its memberships,
+   the connection privilege and what the manifest gives it on what exists, so
+   a later stop leaves none bare. The database is created if absent, owned by
    the migrator.
 3. Each login, the migrator's included, tries every other database and must be
    refused by pg_hba (`28000`). This runs after step 2, so a refusal here names
