@@ -113,6 +113,20 @@ placed. `1` when any colour was not asked, or the container was not found, or th
 placement could not be read, or the collector failed. `2` for an argument, or an
 unusable setting, with nothing run.
 
+## Service hardening
+
+The service runs as root, as the Docker socket needs, but with little else. The
+program writes no file, so the whole file system is read-only
+(`ProtectSystem=strict`, no `ReadWritePaths`) and the capability bounding set is
+empty: root still opens the socket as the user that owns it. Only unix sockets
+(the Docker socket), IPv4 and IPv6 (each tenant host's health router) are
+allowed. Home directories are an empty `tmpfs`, not hidden: the docker client
+reads `~/.docker/config.json`, and an empty home answers "not found", which is
+silent, where a hidden one answers "permission denied" and a warning on every
+call. `test_health_collect.py` holds each directive. If a run ever fails with a
+refused call or a killed process, the journal names it, and the fix is to widen
+that one directive in the unit and in the test together.
+
 ## Delivery
 
 Not delivered by this change. The host role must install the program, the
