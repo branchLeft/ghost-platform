@@ -37,6 +37,52 @@ services:
     image: ${IMAGE}
     restart: unless-stopped
     network_mode: host
+    # Locked down at runtime (standards CON-5, CON-6, CON-10). Proven against
+    # the pinned image on a fresh and on an existing data directory: the
+    # entrypoint starts as root, creates and chowns its directories, then
+    # drops to `mysql` with gosu, and `mysqld` itself only ever writes to
+    # the data volume, the socket directory and /tmp.
+    read_only: true
+    tmpfs:
+      # mysqld's sort and temporary-table spill files. In memory, so it is
+      # counted against `mem_limit` below and bounded by its own `size`. A
+      # full-table sort of 1.5M wide rows filled 256m and failed with "No
+      # space left on device", and still filled 1g, so this is a bound, not
+      # a promise: a spill past it fails that one query, never the container.
+      - '/tmp:rw,noexec,nosuid,nodev,size=1g'
+    cap_drop:
+      - ALL
+    cap_add:
+      # The entrypoint's `find ... -exec chown mysql` over the data
+      # directory and the socket directory. ./run/mysqld is created by root
+      # on the host (db/RUNBOOK-db.md step 1), so the first start of a
+      # rebuilt host has to hand it to `mysql`; without this the entrypoint
+      # aborts with "Operation not permitted".
+      - CHOWN
+      # gosu drops root to `mysql`: setgid, then setuid. Without them the
+      # entrypoint's own `mysqld --help` config check fails at setgid.
+      - SETGID
+      - SETUID
+      # The same `find` runs as root over /var/lib/mysql-files, which is
+      # mode 750 and owned by `mysql`. Read and search only; it is the
+      # narrow half of DAC_OVERRIDE, which was tried and is not needed, as
+      # is FOWNER.
+      - DAC_READ_SEARCH
+    security_opt:
+      - 'no-new-privileges:true'
+    # Limits, from a measured run of this stack on the pinned image with
+    # conf.d's real settings (1 GiB buffer pool, 100 connections): at rest
+    # 450 MiB and 43 pids; with a 1.5M-row table loaded, a full-table sort
+    # that filled /tmp and 90 concurrent sessions, a peak of 1.7 GiB, 335
+    # pids (90 of them client processes of the test itself) and the CPU the
+    # test host gave it. They are ceilings above that, not a target: an OOM
+    # kill is a database outage, and `cpus` is db1's whole 2 vCPU (cx23, 4
+    # GB), so it never throttles below what the host itself can give. 3g
+    # leaves the host's last GB for the OS, Docker, sshd and the backup jobs
+    # that run outside any container.
+    mem_limit: '3g'
+    cpus: '2.0'
+    pids_limit: 1024
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in /etc/branchleft/db.env}
     volumes:
@@ -70,6 +116,18 @@ services:
     image: prom/mysqld-exporter:v0.20.0@sha256:abed8dac117b4ae5b70757f988e44795935b9a72c3b58d720c67ba688f8cb79e
     restart: unless-stopped
     network_mode: host
+    # Locked down at runtime (standards CON-5, CON-6, CON-10). A static Go
+    # binary running as `nobody`: it writes nothing and needs no capability.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - 'no-new-privileges:true'
+    # Measured at 12 MiB, 5 pids and about 2% of one CPU while scraping
+    # under the same load; the limits are 20x or more above that.
+    mem_limit: '256m'
+    cpus: '0.5'
+    pids_limit: 128
     volumes:
       - ./run/mysqld:/var/run/mysqld
       # Rendered on the host by db/provision/render_exporter_my_cnf.py, which
