@@ -83,6 +83,65 @@ const describeLogs = (processes: readonly Started[]): string =>
 /** The one day before today: a document published to be in force. */
 const YESTERDAY_MS = 24 * 60 * 60 * 1000;
 
+/** The public origins a live walk drives: the tenant portal, the owner console and the sign-in they use. */
+export interface LiveOrigins {
+  readonly portalOrigin: string;
+  readonly consoleOrigin: string;
+  readonly idpOrigin: string;
+}
+
+/**
+ * The live rig: the same walk against the public names. It starts no
+ * container: no Postgres, no identity provider, no mail double, no application
+ * process. The screens sign in through the public identity provider.
+ */
+export interface LiveRig extends LiveOrigins {
+  readonly mode: 'live';
+  close(): Promise<void>;
+}
+
+export interface ContainerRigOptions {
+  readonly allowPlaceholderCopy?: boolean;
+  readonly publishedDocuments?: boolean;
+}
+
+export interface LiveRigOptions {
+  readonly mode: 'live';
+  readonly origins: LiveOrigins;
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * One public origin, as a live walk is given it. https always; plain http only
+ * for a loopback address a local stub serves. Nothing here names a host.
+ */
+export function originFrom(name: string, raw: string | undefined): string {
+  if (raw === undefined || raw.trim() === '') throw new Error(`${name} is not set`);
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    throw new Error(`${name} is not a URL`);
+  }
+  const secure =
+    url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname));
+  if (!secure) throw new Error(`${name} must be an https origin`);
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '') {
+    throw new Error(`${name} is an origin: no path, query or fragment`);
+  }
+  return url.origin;
+}
+
+/** The live origins named by JOURNEY_LIVE_PORTAL_ORIGIN, JOURNEY_LIVE_CONSOLE_ORIGIN and JOURNEY_LIVE_IDP_ORIGIN. */
+export function liveOriginsFromEnv(env: Readonly<Record<string, string | undefined>>): LiveOrigins {
+  return {
+    portalOrigin: originFrom('JOURNEY_LIVE_PORTAL_ORIGIN', env['JOURNEY_LIVE_PORTAL_ORIGIN']),
+    consoleOrigin: originFrom('JOURNEY_LIVE_CONSOLE_ORIGIN', env['JOURNEY_LIVE_CONSOLE_ORIGIN']),
+    idpOrigin: originFrom('JOURNEY_LIVE_IDP_ORIGIN', env['JOURNEY_LIVE_IDP_ORIGIN']),
+  };
+}
+
 /**
  * The journey's rig. The tenant portal and the owner console run as their own
  * processes (from the built checkout, or from the image), each configured only
@@ -98,13 +157,28 @@ const YESTERDAY_MS = 24 * 60 * 60 * 1000;
  * terms and the usage document, both in force, so the demo tenant has two to
  * accept before the owner's Approve goes through.
  */
-export async function startRig(
+export function startRig(target: Target, options?: ContainerRigOptions): Promise<Rig>;
+export function startRig(target: Target, options: LiveRigOptions): Promise<LiveRig>;
+export function startRig(
   target: Target,
-  options: {
-    readonly allowPlaceholderCopy?: boolean;
-    readonly publishedDocuments?: boolean;
-  } = {}
-): Promise<Rig> {
+  options: ContainerRigOptions | LiveRigOptions = {}
+): Promise<Rig | LiveRig> {
+  if ('mode' in options) return startLiveRig(options.origins);
+  return startContainerRig(target, options);
+}
+
+/** The live rig: returns the public origins and starts nothing. */
+async function startLiveRig(origins: LiveOrigins): Promise<LiveRig> {
+  return {
+    mode: 'live',
+    portalOrigin: originFrom('portalOrigin', origins.portalOrigin),
+    consoleOrigin: originFrom('consoleOrigin', origins.consoleOrigin),
+    idpOrigin: originFrom('idpOrigin', origins.idpOrigin),
+    close: () => Promise.resolve(),
+  };
+}
+
+async function startContainerRig(target: Target, options: ContainerRigOptions): Promise<Rig> {
   const adminUrl = process.env['PORTAL_TEST_DATABASE_URL'];
   if (adminUrl === undefined) throw new Error('PORTAL_TEST_DATABASE_URL is not set');
   const cleanups: Array<() => Promise<void>> = [];

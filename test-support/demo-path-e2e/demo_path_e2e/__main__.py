@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from . import sabotage as sabotages
+from .edge import Edge, LiveEdge
 from .environment import Environment, StartError
 from .proof import problems_with
 from .report import Report
@@ -44,9 +45,21 @@ def _emit(report: Report, path: Path | None) -> None:
         path.write_text(report.to_json() + "\n")
 
 
+def _live_report(args: argparse.Namespace) -> Report:
+    """The same stages against the public names: one base URL, and the tenancy the operator names."""
+    if args.sabotage:
+        raise SystemExit("--sabotage needs the container environment, not --base-url")
+    passphrase = args.passphrase_file.read_text().strip() if args.passphrase_file else ""
+    edge: Edge = LiveEdge(args.base_url, passphrase, args.lease or "")
+    return run_stages(STAGES, edge, "")
+
+
 def _command_run(args: argparse.Namespace) -> int:
-    sabotage = sabotages.find(args.sabotage) if args.sabotage else None
-    report = _run_once(args.gate_image, sabotage)
+    if args.base_url:
+        report = _live_report(args)
+    else:
+        sabotage = sabotages.find(args.sabotage) if args.sabotage else None
+        report = _run_once(args.gate_image, sabotage)
     _emit(report, args.report)
     if not report.green:
         return 1
@@ -91,7 +104,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
 
     run = commands.add_parser("run", help="drive the path once")
-    run.add_argument("--gate-image", required=True, help="the demo-gate image under test")
+    run.add_argument("--gate-image", help="the demo-gate image under test (the container environment)")
+    run.add_argument("--base-url", help="drive the path against this public origin instead of containers")
+    run.add_argument("--passphrase-file", type=Path, help="with --base-url: the slot's current passphrase")
+    run.add_argument("--lease", help="with --base-url: the slot's current lease")
     run.add_argument("--report", type=Path, help="where to write the JSON report")
     run.add_argument("--sabotage", default="", help="run under one sabotage, e.g. gated-read:wrong-hash")
     run.add_argument("--require-complete", action="store_true", help="also fail while any stage is not built")
@@ -110,6 +126,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     listing.set_defaults(handler=_command_stages)
 
     args = parser.parse_args(argv)
+    if args.command == "run" and not args.base_url and not args.gate_image:
+        parser.error("run needs --gate-image (containers) or --base-url (public names)")
     try:
         return int(args.handler(args))
     except StartError as error:
