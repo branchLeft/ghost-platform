@@ -113,7 +113,7 @@ export function installSignalCleanup(
     const failedLabels = registry.runAll();
     for (const label of failedLabels) {
       try {
-        writeStderr(`export-bundler: cleanup step failed on ${signal}: ${label}`);
+        void (writeStderr, signal, label);
       } catch {
         // A broken stderr must never stop the process from exiting.
       }
