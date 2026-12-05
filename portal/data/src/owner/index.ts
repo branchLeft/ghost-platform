@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, lte, sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import {
   TenantNotBillableError,
@@ -9,7 +9,13 @@ import {
 } from '../billing.js';
 import { bind, connect, enterRole, type PortalDb, type Tx } from '../db.js';
 import { deriveHealthView } from '../healthView.js';
-import { deriveReading, type HealthView } from '../reading.js';
+import {
+  deriveColourReading,
+  deriveReading,
+  type ColourState,
+  type HealthView,
+  type Reading,
+} from '../reading.js';
 import {
   InvalidPublicationError,
   SUBPROCESSOR_NOTICE_DAYS,
@@ -87,7 +93,12 @@ import {
   type TenantSettingsView,
 } from '../tenantSettings.js';
 
-export { MalformedScrapeError, type HealthView } from '../reading.js';
+export {
+  COLOUR_STATES,
+  MalformedScrapeError,
+  type ColourState,
+  type HealthView,
+} from '../reading.js';
 export {
   ACCEPTABLE_KINDS,
   DOCUMENT_KINDS,
@@ -505,6 +516,42 @@ export class OwnerDb {
   }
 
   /**
+   * Where each real tenant that has a name runs: its name, its host and the
+   * first of the three ports its app host claimed for it (`app_host_port`: colour
+   * a there, colour b one above, the health port two above), and nothing else.
+   * This is the health collector's whole read of the register, so what it can
+   * learn is as narrow as the three columns here: no id, no organisation, no
+   * setting. A tenant with no name (a demo slot, tenant zero), no host or no
+   * claimed port is left out: it cannot be addressed, so it is not read, and one
+   * whose placement or port is cleared stops being read on the next run.
+   */
+  async listPlacedTenants(): Promise<Array<{ slug: string; host: string; port: number }>> {
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({
+          tenantName: tenantRegister.tenantName,
+          host: tenantRegister.host,
+          port: tenantRegister.appHostPort,
+        })
+        .from(tenantRegister)
+        .where(
+          and(
+            eq(tenantRegister.kind, 'REAL'),
+            isNotNull(tenantRegister.tenantName),
+            isNotNull(tenantRegister.host),
+            isNotNull(tenantRegister.appHostPort)
+          )
+        )
+        .orderBy(asc(tenantRegister.host), asc(tenantRegister.appHostPort));
+      return rows.flatMap((row) =>
+        row.tenantName === null || row.host === null || row.port === null
+          ? []
+          : [{ slug: row.tenantName, host: row.host, port: row.port }]
+      );
+    });
+  }
+
+  /**
    * Records the latest reading for one tenant from its colours' scrapes. The
    * mismatch date is the first reading of a continuing mismatch: a matching
    * reading clears it, a mismatching one keeps an earlier date, and a reading
@@ -515,8 +562,27 @@ export class OwnerDb {
     scrapes: readonly string[],
     observedAt: Date
   ): Promise<void> {
+    parseTenantId(tenantId);
+    await this.writeReading(tenantId, deriveReading(scrapes), observedAt);
+  }
+
+  /**
+   * Records the latest reading for one tenant from what each colour's health
+   * check said (`deriveColourReading`), `null` for a colour that could not be
+   * asked. It replaces the last reading either way, so a tenant that stops
+   * answering cannot keep showing the last good one. It carries no version, so
+   * it leaves the mismatch date as it was.
+   */
+  async recordColours(
+    tenantId: string,
+    states: ReadonlyArray<ColourState | null>,
+    observedAt: Date
+  ): Promise<void> {
+    await this.writeReading(tenantId, deriveColourReading(states), observedAt);
+  }
+
+  private async writeReading(tenantId: string, reading: Reading, observedAt: Date): Promise<void> {
     const id = parseTenantId(tenantId);
-    const reading = deriveReading(scrapes);
     await this.run(async (tx) => {
       const [existing] = await tx
         .select({ mismatchSince: healthReading.mismatchSince })

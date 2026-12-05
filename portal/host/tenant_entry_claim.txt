@@ -1,0 +1,4 @@
+# The line the tenant host's onboarding program prints when it claims a uid and ports for a tenant, copied
+# from shared-infra ansible/roles/tenant_entry/files/branchleft_tenant_entry.py (step_claim, at dd65a047).
+# portal/host/test_health_collect.py holds the program's port offsets equal to it.
+    return [f"claimed uid={uid} port_a={port} port_b={port + 1} port_health={port + 2}"]

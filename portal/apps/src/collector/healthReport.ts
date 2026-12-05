@@ -1,14 +1,21 @@
+import { COLOUR_STATES, type ColourState } from 'ghost-platform-portal-data/owner';
+
 /**
  * What the native program on ops1 hands the health collector, on standard
- * input, once per run: for each tenant it was told to read, the text each
- * colour's drain sidecar answered `GET /metrics` with, or `null` where a
- * colour could not be read.
+ * input, once per run: for each tenant the portal places, what each colour
+ * answered, or `null` where a colour could not be read.
  *
  *   {"tenants":[{"tenant":"<slug>","scrapes":["<text>", null]}]}
+ *   {"tenants":[{"tenant":"<slug>","colours":["serving","not-serving", null]}]}
+ *
+ * A tenant carries one or the other: the text of each colour's `/metrics`, or
+ * what each colour's health check (`/healthz` through the slot's health router)
+ * said, which has no version in it. Either way `null` is a colour that could not
+ * be read.
  *
  * A sidecar's text carries no tenant name (the sidecar does not know one), so
- * the slug here is the host program's own configuration, not something a host
- * said about itself. Anything that is not exactly this shape refuses the whole
+ * the slug here is the portal's own placement record, read by the host program,
+ * not something a host said about itself. Anything that is not exactly this shape refuses the whole
  * report: nothing is written from a report that cannot be trusted whole.
  */
 
@@ -21,11 +28,21 @@ export const MAX_COLOURS = 2;
 export const MAX_SCRAPE_CHARS = 16 * 1024;
 export const MAX_TENANTS = 500;
 
-export interface ReportedTenant {
+export interface ScrapedTenant {
   readonly slug: string;
   /** One entry per colour the program was told to read; null where that colour was not read. */
   readonly scrapes: ReadonlyArray<string | null>;
+  readonly colours?: undefined;
 }
+
+export interface CheckedTenant {
+  readonly slug: string;
+  readonly scrapes?: undefined;
+  /** One entry per colour; null where that colour's check could not be made. */
+  readonly colours: ReadonlyArray<ColourState | null>;
+}
+
+export type ReportedTenant = ScrapedTenant | CheckedTenant;
 
 export type ReportOutcome =
   | { readonly kind: 'read'; readonly tenants: readonly ReportedTenant[] }
@@ -57,19 +74,33 @@ export function parseHealthReport(text: string): ReportOutcome {
   const seen = new Set<string>();
   const tenants: ReportedTenant[] = [];
   for (const entry of list as unknown[]) {
-    if (!isRecord(entry) || !hasOnly(entry, ['tenant', 'scrapes'])) return REFUSED;
+    if (!isRecord(entry)) return REFUSED;
+    const kind = hasOnly(entry, ['tenant', 'scrapes'])
+      ? 'scrapes'
+      : hasOnly(entry, ['tenant', 'colours'])
+        ? 'colours'
+        : null;
+    if (kind === null) return REFUSED;
     const slug = entry['tenant'];
-    const scrapes = entry['scrapes'];
+    const colours = entry[kind];
     if (typeof slug !== 'string' || !SLUG.test(slug) || seen.has(slug)) return REFUSED;
-    if (!Array.isArray(scrapes) || scrapes.length < 1 || scrapes.length > MAX_COLOURS) {
+    if (!Array.isArray(colours) || colours.length < 1 || colours.length > MAX_COLOURS) {
       return REFUSED;
     }
-    for (const scrape of scrapes as unknown[]) {
-      if (scrape === null) continue;
-      if (typeof scrape !== 'string' || scrape.length > MAX_SCRAPE_CHARS) return REFUSED;
+    for (const colour of colours as unknown[]) {
+      if (colour === null) continue;
+      if (kind === 'scrapes') {
+        if (typeof colour !== 'string' || colour.length > MAX_SCRAPE_CHARS) return REFUSED;
+      } else if (!(COLOUR_STATES as readonly unknown[]).includes(colour)) {
+        return REFUSED;
+      }
     }
     seen.add(slug);
-    tenants.push({ slug, scrapes: scrapes as Array<string | null> });
+    tenants.push(
+      kind === 'scrapes'
+        ? { slug, scrapes: colours as Array<string | null> }
+        : { slug, colours: colours as Array<ColourState | null> }
+    );
   }
   return { kind: 'read', tenants };
 }

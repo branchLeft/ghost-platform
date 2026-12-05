@@ -17,6 +17,7 @@ const scrape = (drained: boolean, version?: string, match?: boolean): string =>
 const T0 = new Date('2026-10-01T10:00:00Z');
 const T1 = new Date('2026-10-02T10:00:00Z');
 const T2 = new Date('2026-10-03T10:00:00Z');
+const T3 = new Date('2026-10-04T10:00:00Z');
 
 let fixture: Fixture;
 let owner: OwnerDb;
@@ -152,5 +153,34 @@ describe('recordReading', () => {
     const all = await owner.listHealth();
     expect(all.find((row) => row.tenantId === TENANT_A)?.health).toBeNull();
     expect(await tenant.ownHealth(bindTenant(TENANT_A))).toBeNull();
+  });
+});
+
+describe('recordColours', () => {
+  it('writes healthy with no version for one serving colour, and unknown when a colour was not asked, replacing the last reading', async () => {
+    await owner.recordColours(TENANT_A, ['serving', 'not-serving'], T2);
+    expect(await tenant.ownHealth(bindTenant(TENANT_A))).toMatchObject({
+      health: 'healthy',
+      reportedVersion: null,
+      versionMatch: null,
+      observedAt: T2,
+    });
+    await owner.recordColours(TENANT_A, ['serving', null], T3);
+    expect(await tenant.ownHealth(bindTenant(TENANT_A))).toMatchObject({
+      health: 'unknown',
+      observedAt: T3,
+    });
+  });
+
+  it('leaves a continuing mismatch date as it was, since it carries no version', async () => {
+    await owner.recordReading(TENANT_B, [scrape(false, '6.54.0', false)], T1);
+    const dated = (await tenant.ownHealth(bindTenant(TENANT_B)))?.mismatchSince;
+    expect(dated).not.toBeNull();
+    await owner.recordColours(TENANT_B, ['not-serving', 'serving'], T3);
+    expect((await tenant.ownHealth(bindTenant(TENANT_B)))?.mismatchSince).toEqual(dated);
+  });
+
+  it('refuses a tenant id that is not one', async () => {
+    await expect(owner.recordColours('not-a-tenant', ['serving'], T3)).rejects.toThrow();
   });
 });

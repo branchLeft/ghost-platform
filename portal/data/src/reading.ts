@@ -76,6 +76,33 @@ export function deriveReading(scrapes: readonly string[]): Reading {
   };
 }
 
+/**
+ * What one colour's health check says, as the slot's health router answers it
+ * (`GET /healthz` with the colour named in the `X-Colour-Upstream` header): the
+ * colour serves (200) or it does not (503, whether drained or not ready: the
+ * router does not say which). The router carries no version, so this reading
+ * has none.
+ */
+export const COLOUR_STATES = ['serving', 'not-serving'] as const;
+export type ColourState = (typeof COLOUR_STATES)[number];
+
+/**
+ * The reading for one tenant from its colours' states, `null` where a colour
+ * could not be asked. Exactly one colour serving, and every colour answered, is
+ * `healthy`; anything else (a colour not asked, none serving, both serving) is
+ * `unknown`, which no page can mistake for health. The version and its match are
+ * left empty: the router does not report them.
+ */
+export function deriveColourReading(states: ReadonlyArray<ColourState | null>): Reading {
+  const serving = states.filter((state) => state === 'serving').length;
+  const answered = states.length > 0 && states.every((state) => state !== null);
+  return {
+    health: answered && serving === 1 ? 'healthy' : 'unknown',
+    reportedVersion: null,
+    versionMatch: null,
+  };
+}
+
 /** A stored reading, as shown. */
 export interface HealthView extends Reading {
   /** When the current run of mismatching readings began; null when there is none. */

@@ -114,16 +114,33 @@ What it writes, and what it never does:
 same image and run the same way
 (`docker exec -i <console> node dist/collector/healthMain.js`). Its input is the
 report of `portal/host/branchleft-health-collect.py`, the native program that
-fetches each tenant colour's drain-sidecar `GET /metrics` (a container on ops1
-has no route to a host): for each tenant, the text of each colour, or `null`
-where one could not be read. For each tenant that is registered under the
-report's slug it calls `OwnerDb.recordReading`, which keeps only the undrained
-colour's version and match.
+asks each tenant colour's health check (a container on ops1 has no route to a
+host): for each tenant, whether each colour is `serving` or `not-serving`, or
+`null` where one could not be asked. (A report may instead carry each colour's
+drain-sidecar `/metrics` text under `scrapes`, which `OwnerDb.recordReading`
+reads for its version and match; the program does not send that today, because no
+tenant host exposes each colour's `/metrics` to ops1.)
+
+The tenants it reads are the portal's own record, not a list anyone keeps. Before
+the checks, the same program runs `docker exec <console> node
+dist/collector/healthTargetsMain.js` (`src/collector/healthTargetsMain.ts`), which
+prints one line of JSON naming each real tenant that has a name, a host and a
+claimed port in the register (`OwnerDb.listPlacedTenants`): the name, the host
+and `app_host_port`, and nothing else. It reads with the console's own database
+URL file, like the collector's write, so no credential, route or port is added.
+The program turns host and port into the colour checks it asks (see
+`portal/host/branchleft-health-collect.md`), so a tenant the portal places is read
+on the next run with no step, and one it stops placing is not read. For each
+tenant that is registered under the report's slug the collector calls
+`OwnerDb.recordColours` for a report of colour states (healthy with no version
+for exactly one serving colour with both asked, otherwise unknown), or
+`OwnerDb.recordReading` for scrape texts, which keeps only the undrained colour's
+version and match.
 
 What it writes, and what it never does:
 
-- When any colour of a tenant is `null`, or its text has no drain flag, the
-  reading written is `unknown` with no scrape at all. The colour that did answer
+- When any colour of a tenant is `null` (or, for scrape texts, has no drain
+  flag), the reading written is `unknown` with no scrape at all. The colour that did answer
   is not used alone, and the last reading is replaced, so a stopped sidecar or a
   host that is down cannot keep showing the last good reading as healthy.
 - A tenant the report does not name is not written; one that is not registered

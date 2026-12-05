@@ -1,10 +1,15 @@
-import { MalformedScrapeError } from 'ghost-platform-portal-data/owner';
+import { MalformedScrapeError, type ColourState } from 'ghost-platform-portal-data/owner';
 import { parseHealthReport } from './healthReport.js';
 
 /** The two things the health collector needs of the owner's database layer. */
 export interface HealthSink {
   listTenantSlugs(): Promise<Array<{ slug: string; tenantId: string }>>;
   recordReading(tenantId: string, scrapes: readonly string[], observedAt: Date): Promise<void>;
+  recordColours(
+    tenantId: string,
+    states: ReadonlyArray<ColourState | null>,
+    observedAt: Date
+  ): Promise<void>;
 }
 
 export interface HealthSummary {
@@ -54,13 +59,33 @@ export async function collectHealth(input: HealthInput): Promise<HealthSummary> 
   let leftOut = 0;
   let failed = 0;
 
-  for (const { slug, scrapes } of parsed.tenants) {
+  for (const reported of parsed.tenants) {
+    const { slug } = reported;
     const tenantId = tenants.get(slug);
     if (tenantId === undefined) {
       leftOut += 1;
       input.log(`health: ${slug}: left out: unknown-tenant`);
       continue;
     }
+    if (reported.colours !== undefined) {
+      // What each colour's health check said: healthy for one serving colour, unknown for
+      // any other answer or a colour that could not be asked, never the last reading.
+      try {
+        await input.sink.recordColours(tenantId, reported.colours, input.now);
+        const healthy = reported.colours.filter((state) => state === 'serving').length === 1;
+        const asked = reported.colours.every((state) => state !== null);
+        recorded += 1;
+        if (!(healthy && asked)) unknown += 1;
+        input.log(
+          `health: ${slug}: recorded ${healthy && asked ? 'read' : 'unknown: not one colour serving'}`
+        );
+      } catch {
+        failed += 1;
+        input.log(`health: ${slug}: write failed`);
+      }
+      continue;
+    }
+    const { scrapes } = reported;
     const texts = scrapes.filter((s): s is string => s !== null);
     const allRead = texts.length === scrapes.length;
     try {
