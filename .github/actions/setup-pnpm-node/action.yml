@@ -8,6 +8,10 @@ inputs:
   node-version-file:
     description: Path to the .nvmrc that pins Node.
     required: true
+  package-json-file:
+    description: Path to the package.json whose packageManager field names the pnpm version.
+    required: false
+    default: package.json
   cache-dependency-path:
     description: Lockfile path(s) that key the pnpm cache. Empty leaves setup-node's default.
     required: false
@@ -30,6 +34,8 @@ runs:
   steps:
     - name: Setup pnpm
       uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: ${{ inputs.package-json-file }}
 
     - name: Setup Node
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

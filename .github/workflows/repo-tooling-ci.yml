@@ -105,17 +105,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Set up pnpm and Node
+        uses: ./.github/actions/setup-pnpm-node
         with:
           node-version-file: .nvmrc
+          cache-dependency-path: pnpm-lock.yaml
           registry-url: https://npm.pkg.github.com
           scope: '@branchleft'
           cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
 
       # Pinned rather than inherited from the runner image. Every Python check
       # below is `python3 -m unittest discover`, which reports success for a
@@ -309,6 +306,11 @@ jobs:
 
       - name: Workflow permissions test
         run: python3 -m unittest discover -s scripts -p 'test_workflow_permissions.py'
+
+      # Every job sets up pnpm and Node through the setup-pnpm-node composite.
+      # Fails a workflow or action that pins pnpm inline.
+      - name: Workflow pnpm setup test
+        run: python3 -m unittest discover -s scripts -p 'test_workflow_pnpm_setup.py'
 
       # The tenant image gauge's writer, and the registry-push job that runs it
       # only after the scan and the attestation, with the one contents grant.
