@@ -19,6 +19,7 @@ export default defineConfig({
         'src/collector/healthMain.ts',
         'src/collector/healthTargetsMain.ts',
         'src/erasure/main.ts',
+        'src/frontdoor/main.ts',
       ],
       thresholds: { lines: 90, statements: 90, functions: 90, branches: 90 },
     },

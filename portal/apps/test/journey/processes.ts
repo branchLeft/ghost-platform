@@ -60,7 +60,7 @@ function track(
   };
 }
 
-export type AppName = 'tenant' | 'console';
+export type AppName = 'tenant' | 'console' | 'frontdoor';
 
 export interface AppSpec {
   readonly app: AppName;
