@@ -52,7 +52,7 @@ portal places is read on the next run, and one it stops placing is not.
    `tenant_entry` is `port_a=<p> port_b=<p+1> port_health=<p+2>`. Colour `a`
    serves at `p`, colour `b` at `p+1`, and one health router answers for both at
    `p+2`. The router listens on the host's private address (from
-   `HEALTH_HOSTS`), answers `GET /healthz` only, and chooses the colour from the
+   `HEALTH_HOSTS`), answers `GET /healthz` and `GET /metrics` and no other path, and chooses the colour from the
    `X-Colour-Upstream` header, whose value is that colour's own upstream,
    `<host address>:<p>` or `<host address>:<p+1>`. The three offsets are held equal
    to a copy of the claim line by `test_health_collect.py`. A tenant whose host
@@ -64,13 +64,25 @@ portal places is read on the next run, and one it stops placing is not.
    (drained, or not ready: the router does not say which), and any other status,
    a refused or dropped connection, or no answer within 5 seconds is not read.
    The body is never read.
-6. Builds one report for the whole run and runs `docker exec -i <id> node
+6. When both colours were asked, asks each for its version with one
+   `GET /metrics`, naming that colour the same way. The router relays the
+   colour's own drain-sidecar text unchanged (see `health_router.md`, "The
+   metrics path"), so the one health port carries both and nothing else is
+   opened. Only a `200` is a text. It is read whole within 5 seconds in total
+   (a router that drips is cut off) and within 16 KiB, the portal's own limit
+   (`MAX_SCRAPE_CHARS`, which a test holds equal to this program's): a longer text
+   is refused, never cut, and so is one that is not UTF-8. A tenant is handed
+   over with its texts only when both colours' texts were read; one colour's text
+   is never handed over alone.
+7. Builds one report for the whole run and runs `docker exec -i <id> node
    dist/collector/healthMain.js` with it on standard input and an environment of
    `PATH` alone, limited to 60 seconds. The collector's own lines (one per
    tenant: recorded and whether it was read, or left out and why; never an id)
    go to the journal.
 
-The report is JSON: `{"tenants":[{"tenant":"<slug>","colours":["serving","not-serving"]}]}`,
+The report is JSON, one entry per tenant, with one of two forms. When both texts
+were read: `{"tenants":[{"tenant":"<slug>","scrapes":["<text a>","<text b>"]}]}`,
+colour a first. Otherwise: `{"tenants":[{"tenant":"<slug>","colours":["serving","not-serving"]}]}`,
 one state per colour in order, `null` for a colour that could not be asked.
 
 It runs nothing else: the only calls are `docker ps` and the two `docker exec`.
@@ -81,15 +93,29 @@ added; the read is the three columns above and no more.
 
 ## What the portal records
 
-The collector (`healthMain.ts`, `OwnerDb.recordColours`) writes one reading for
-each tenant from its two states: exactly one colour `serving`, with both asked,
-is `healthy`; anything else is `unknown`, which no page can mistake for health
-(no colour serving, both serving, or a colour not asked). The reading carries no
-version and no version match, because the router does not report them: a tenant
-read this way shows healthy with no version, and its mismatch date is left as it
-was. Reading each colour's version needs each colour's `/metrics`, which no
-tenant host exposes to ops1 today; that is a separate design decision and not
-built here.
+The collector (`healthMain.ts`) writes one reading for each tenant, from the
+form its report entry has.
+
+With the colours' texts (`OwnerDb.recordReading`): the undrained colour's
+`reportedVersion` and `versionMatch` are the tenant's, a drained colour's are
+never used, and with none or more than one undrained colour the reading is
+`unknown`. The mismatch date, `mismatchSince`, is the first reading of a
+continuing mismatch: a matching reading clears it, a mismatching one keeps the
+earlier date, and a reading that cannot tell leaves it as it was.
+
+With the states alone (`OwnerDb.recordColours`): exactly one colour `serving`,
+with both asked, is `healthy`; anything else is `unknown`, which no page can
+mistake for health (no colour serving, both serving, or a colour not asked). That
+reading carries no version and no version match, so a tenant read this way shows
+healthy with no version, and its mismatch date is left as it was.
+
+The texts are preferred because they carry the version. A tenant whose texts could
+not be read, with both colours' health asked, falls back to the states: a router
+that does not serve `/metrics` yet (404), a colour whose sidecar is down for the
+text alone, or a text that is too long, not UTF-8 or too slow. The run says which
+colour's version was not read and why, and it is not a failed run: the health was
+read, and the tenant reads as it did before the version existed. A tenant with a
+colour whose health was not asked is never asked for texts: it is `unknown`.
 
 ## When a colour cannot be asked
 
@@ -125,3 +151,9 @@ estate subnet at that address, on the tenant's health port (`app_host_port + 2`)
 A demo slot's router listens on loopback and its sidecars on unix sockets, so a
 demo is not read here: it is never a real tenant in the register. That is a
 separate gated apply.
+
+The version needs the router that serves `/metrics` too: a slot's router is
+`demo-host/provision/health_router.py`, and the copy the host role installs
+(`shared-infra`, `demo1_build/files/ghost-platform/...`) must be re-vendored
+for it. Until a host runs that router, its tenants read healthy with no version,
+as above.

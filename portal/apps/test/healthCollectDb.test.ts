@@ -9,6 +9,9 @@ import {
   DRAINED,
   NOT_A_SCRAPE,
   NOW,
+  RELAYED_DRAINED,
+  RELAYED_MATCHING,
+  RELAYED_MISMATCHED,
   UNDRAINED_MATCHING,
   UNDRAINED_MISMATCHED,
   report,
@@ -41,8 +44,8 @@ beforeEach(async () => {
 });
 
 const lines: string[] = [];
-const collect = (text: string) =>
-  collectHealth({ sink: owner, report: text, now: NOW, log: (line) => lines.push(line) });
+const collect = (text: string, now: Date = NOW) =>
+  collectHealth({ sink: owner, report: text, now, log: (line) => lines.push(line) });
 const pageRead = (tenantId: string) => tenant.ownHealth(bindTenant(tenantId));
 
 describe('a report written through the owner role, read back as the tenant page reads it', () => {
@@ -124,5 +127,69 @@ describe('a report of colour health checks, written through the owner role', () 
     await collect(colours(['not-serving', 'serving']));
     await collect(colours(['not-serving', 'not-serving']));
     expect((await pageRead(TENANT_A))?.health).toBe('unknown');
+  });
+});
+
+describe('the texts the host program relays through the health router, written through the owner role', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const LATER = new Date(NOW.getTime() + DAY);
+  const LATEST = new Date(NOW.getTime() + 2 * DAY);
+  const colours = (states: Array<string | null>): string =>
+    JSON.stringify({ tenants: [{ tenant: NAME_A, colours: states }] });
+
+  it('records the undrained colour version and its match from the drained colour and the undrained one together', async () => {
+    const summary = await collect(report([[NAME_A, [RELAYED_DRAINED, RELAYED_MATCHING]]]));
+    expect(summary).toEqual({ accepted: true, recorded: 1, unknown: 0, leftOut: 0, failed: 0 });
+    expect(await pageRead(TENANT_A)).toMatchObject({
+      health: 'healthy',
+      reportedVersion: '6.55.0',
+      versionMatch: true,
+      mismatchSince: null,
+    });
+  });
+
+  it('dates a mismatch at the first run that saw it, keeps that date while it goes on, and clears it on a match', async () => {
+    await collect(report([[NAME_A, [RELAYED_MISMATCHED, RELAYED_DRAINED]]]), NOW);
+    expect(await pageRead(TENANT_A)).toMatchObject({
+      reportedVersion: '6.54.0',
+      versionMatch: false,
+      mismatchSince: NOW,
+    });
+
+    await collect(report([[NAME_A, [RELAYED_DRAINED, RELAYED_MISMATCHED]]]), LATER);
+    expect(await pageRead(TENANT_A)).toMatchObject({
+      versionMatch: false,
+      mismatchSince: NOW,
+      observedAt: LATER,
+    });
+
+    await collect(report([[NAME_A, [RELAYED_MATCHING, RELAYED_DRAINED]]]), LATEST);
+    expect(await pageRead(TENANT_A)).toMatchObject({
+      reportedVersion: '6.55.0',
+      versionMatch: true,
+      mismatchSince: null,
+    });
+  });
+
+  it('never dates a mismatch from the drained colour alone or from a colour that was not relayed', async () => {
+    await collect(report([[NAME_A, [RELAYED_DRAINED, RELAYED_DRAINED]]]));
+    expect(await pageRead(TENANT_A)).toMatchObject({
+      health: 'unknown',
+      reportedVersion: null,
+      versionMatch: null,
+      mismatchSince: null,
+    });
+    await collect(report([[NAME_A, [RELAYED_MISMATCHED, null]]]));
+    expect(await pageRead(TENANT_A)).toMatchObject({ health: 'unknown', mismatchSince: null });
+  });
+
+  it('falls back to a health-only reading, with no version, when the host program could not relay the text', async () => {
+    await collect(report([[NAME_A, [RELAYED_MATCHING, RELAYED_DRAINED]]]));
+    await collect(colours(['serving', 'not-serving']));
+    expect(await pageRead(TENANT_A)).toMatchObject({
+      health: 'healthy',
+      reportedVersion: null,
+      versionMatch: null,
+    });
   });
 });

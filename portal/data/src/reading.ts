@@ -80,8 +80,9 @@ export function deriveReading(scrapes: readonly string[]): Reading {
  * What one colour's health check says, as the slot's health router answers it
  * (`GET /healthz` with the colour named in the `X-Colour-Upstream` header): the
  * colour serves (200) or it does not (503, whether drained or not ready: the
- * router does not say which). The router carries no version, so this reading
- * has none.
+ * router does not say which). `/healthz` carries no version, so this reading
+ * has none: the version comes from the colour's `/metrics` (`deriveReading`), which
+ * the host program prefers and falls back from to this.
  */
 export const COLOUR_STATES = ['serving', 'not-serving'] as const;
 export type ColourState = (typeof COLOUR_STATES)[number];
@@ -91,7 +92,7 @@ export type ColourState = (typeof COLOUR_STATES)[number];
  * could not be asked. Exactly one colour serving, and every colour answered, is
  * `healthy`; anything else (a colour not asked, none serving, both serving) is
  * `unknown`, which no page can mistake for health. The version and its match are
- * left empty: the router does not report them.
+ * left empty: `/healthz` does not report them.
  */
 export function deriveColourReading(states: ReadonlyArray<ColourState | null>): Reading {
   const serving = states.filter((state) => state === 'serving').length;

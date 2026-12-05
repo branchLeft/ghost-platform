@@ -39,20 +39,40 @@ class _UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer
 
 
 class FakeSidecar:
-    """Answers GET /healthz on a unix socket with a settable status."""
+    """Answers GET /healthz on a unix socket with a settable status, and GET
+    /metrics with a settable body (`raw` replaces the whole answer, bytes as sent)."""
 
-    def __init__(self, path: str, status: int = 200, hang: bool = False):
+    def __init__(self, path: str, status: int = 200, hang: bool = False, metrics: bytes = b"drain_sidecar_drained 0\n"):
         self.status = status
         self.hang = hang
+        self.metrics = metrics
+        # A drained colour answers /healthz 503 and /metrics 200, so the two are set apart.
+        self.metrics_status = 200
+        self.raw: bytes | None = None
         self.requests = 0
+        self.paths: list[str] = []
         self.release = threading.Event()
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
                 outer.requests += 1
+                outer.paths.append(self.path)
                 if outer.hang:
                     outer.release.wait(10)
+                if self.path == "/metrics":
+                    try:
+                        if outer.raw is not None:
+                            self.wfile.write(outer.raw)
+                            return
+                        self.send_response(outer.metrics_status)
+                        self.send_header("Content-Type", "text/plain; version=0.0.4")
+                        self.send_header("Content-Length", str(len(outer.metrics)))
+                        self.end_headers()
+                        self.wfile.write(outer.metrics)
+                    except OSError:
+                        pass
+                    return
                 try:
                     self.send_response(outer.status)
                     self.send_header("Content-Length", "2")
@@ -183,9 +203,12 @@ class ColourSelectionTests(_Case):
         self.assertEqual(a.requests, 0)
 
     def test_other_paths_are_not_found(self):
-        self.sidecar("a")
+        a = self.sidecar("a")
         port = self.start_router()
-        self.assertEqual(self.ask(port, "a", path="/metrics"), 404)
+        for path in ("/", "/ready", "/healthz/", "/metrics/", "/Metrics", "/metrics?x=1", "/healthz?x=1", "/metrics/../healthz"):
+            with self.subTest(path=path):
+                self.assertEqual(self.ask(port, "a", path=path), 404)
+        self.assertEqual(a.requests, 0)
 
     def test_only_get_is_served(self):
         self.sidecar("a")
@@ -256,6 +279,164 @@ class FailClosedTests(_Case):
                 self.assertEqual(self.ask(port, "a"), 503)
 
 
+SCRAPE_A = b"drain_sidecar_drained 0\ndrain_sidecar_ghost_version_info{version=\"6.55.0\"} 1\ndrain_sidecar_version_match 1\n"
+SCRAPE_B = b"drain_sidecar_drained 1\n"
+
+
+def answer(head: str, body: bytes) -> bytes:
+    """A raw sidecar answer: a status line, the given header lines, a blank line and the body."""
+    return head.encode() + b"\r\n\r\n" + body
+
+
+class MetricsRelayTests(_Case):
+    """`GET /metrics` relays the named colour's own sidecar text, over the same
+    verified socket and the same refusals as `/healthz`, and nothing else."""
+
+    def get(self, port: int, colour: str | None = "a", *, path: str = "/metrics", headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        sent = dict(headers or {})
+        if colour is not None:
+            sent[hr.COLOUR_HEADER] = f"127.0.0.1:{hr.slot_app_port(SLOT, colour)}"
+        conn.request("GET", path, headers=sent)
+        response = conn.getresponse()
+        result = (response.status, response.read(), response.getheader("Content-Type"))
+        conn.close()
+        return result
+
+    def test_each_colours_own_text_is_relayed_whole(self):
+        a, b = self.sidecar("a", metrics=SCRAPE_A), self.sidecar("b", metrics=SCRAPE_B)
+        port = self.start_router()
+        self.assertEqual(self.get(port, "a"), (200, SCRAPE_A, "text/plain; version=0.0.4"))
+        self.assertEqual(self.get(port, "b"), (200, SCRAPE_B, "text/plain; version=0.0.4"))
+        self.assertEqual((a.paths, b.paths), (["/metrics"], ["/metrics"]))
+
+    def test_a_drained_colours_text_is_relayed_too(self):
+        # The sidecar answers /healthz 503 when drained but /metrics 200: the router relays what it is given.
+        self.sidecar("a", status=200, metrics=SCRAPE_A)
+        b = self.sidecar("b", status=503, metrics=SCRAPE_B)
+        port = self.start_router()
+        self.assertEqual(self.get(port, "b")[1], SCRAPE_B)
+        self.assertEqual(b.paths, ["/metrics"])
+
+    def test_one_colours_request_never_reaches_the_others_socket(self):
+        a, b = self.sidecar("a", metrics=SCRAPE_A), self.sidecar("b", metrics=SCRAPE_B)
+        port = self.start_router()
+        for _ in range(3):
+            self.assertEqual(self.get(port, "a")[1], SCRAPE_A)
+        self.assertEqual(b.requests, 0)
+        self.assertEqual(a.requests, 3)
+
+    def test_each_path_asks_the_sidecar_for_that_path_only(self):
+        a = self.sidecar("a", metrics=SCRAPE_A)
+        port = self.start_router()
+        self.assertEqual(self.ask(port, "a"), 200)
+        self.get(port, "a")
+        self.assertEqual(a.paths, ["/healthz", "/metrics"])
+
+    def test_an_unnamed_colour_is_refused_with_no_body_and_no_sidecar_call(self):
+        a, b = self.sidecar("a", metrics=SCRAPE_A), self.sidecar("b", metrics=SCRAPE_B)
+        port = self.start_router()
+        self.assertEqual(self.get(port, None)[:2], (503, b"unhealthy"))
+        for value in (
+            "127.0.0.1:9306/../b",
+            "../b",
+            "a",
+            "b",
+            "127.0.0.1:9306,127.0.0.1:9307",
+            "127.0.0.1:9300",
+            "localhost:9306",
+            "",
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(self.get(port, None, headers={hr.COLOUR_HEADER: value})[:2], (503, b"unhealthy"))
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.putrequest("GET", "/metrics")
+        conn.putheader(hr.COLOUR_HEADER, "127.0.0.1:9306")
+        conn.putheader(hr.COLOUR_HEADER, "127.0.0.1:9307")
+        conn.endheaders()
+        self.assertEqual(conn.getresponse().status, 503)
+        self.assertEqual((a.requests, b.requests), (0, 0))
+
+    def test_only_the_two_paths_are_served(self):
+        a = self.sidecar("a", metrics=SCRAPE_A)
+        port = self.start_router()
+        for path in ("/", "/metrics/", "/metrics?uri=/ghost", "/METRICS","/metrics%2f", "/debug", "/ghost/api/admin/site/"):
+            with self.subTest(path=path):
+                self.assertEqual(self.get(port, "a", path=path)[0], 404)
+        self.assertEqual(a.requests, 0)
+
+    def test_only_get_is_served(self):
+        a = self.sidecar("a", metrics=SCRAPE_A)
+        port = self.start_router()
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("POST", "/metrics", headers={hr.COLOUR_HEADER: "127.0.0.1:9306"})
+        self.assertEqual(conn.getresponse().status, 501)
+        self.assertEqual(a.requests, 0)
+
+    def test_a_sidecar_status_other_than_200_is_503_with_no_body(self):
+        car = self.sidecar("a", metrics=SCRAPE_A)
+        port = self.start_router()
+        for status in (204, 301, 404, 500, 503):
+            with self.subTest(status=status):
+                car.metrics_status = status
+                self.assertEqual(self.get(port, "a")[:2], (503, b"unhealthy"))
+
+    def test_a_missing_or_stale_socket_is_503(self):
+        make_tree(self.root)
+        port = self.start_router()
+        self.assertEqual(self.get(port, "a")[0], 503)
+        car = self.sidecar("a", metrics=SCRAPE_A)
+        self.assertEqual(self.get(port, "a")[0], 200)
+        car.server.shutdown()
+        car.server.socket.close()
+        self.assertEqual(self.get(port, "a")[0], 503)
+
+    def test_the_socket_checks_apply_to_metrics_as_to_healthz(self):
+        a = self.sidecar("a", metrics=SCRAPE_A)
+        port = self.start_router(owner_uid=ME + 1)
+        self.assertEqual(self.get(port, "a")[:2], (503, b"unhealthy"))
+        self.assertEqual(a.requests, 0)
+
+    def test_an_answer_that_is_not_one_plain_complete_text_is_503(self):
+        car = self.sidecar("a")
+        port = self.start_router()
+        long_body = b"x" * (hr.MAX_METRICS_BODY_BYTES + 1)
+        cases = {
+            "chunked": answer("HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked", b"5\r\nhello\r\n0\r\n\r\n"),
+            "compressed": answer("HTTP/1.0 200 OK\r\nContent-Encoding: gzip", b"\x1f\x8b"),
+            "length too long for the body": answer("HTTP/1.0 200 OK\r\nContent-Length: 50", b"short"),
+            "length too short for the body": answer("HTTP/1.0 200 OK\r\nContent-Length: 2", b"longer"),
+            "body past the limit": answer("HTTP/1.0 200 OK", long_body),
+            "not UTF-8": answer("HTTP/1.0 200 OK", b"\xff\xfe"),
+            "no blank line": b"HTTP/1.0 200 OK\r\nX: y",
+            "not HTTP": b"nonsense\r\n\r\nbody",
+            "head past the limit": answer("HTTP/1.0 200 OK\r\nX: " + "y" * (hr.MAX_METRICS_HEAD_BYTES + 10), b"ok"),
+        }
+        for name, raw in cases.items():
+            with self.subTest(name):
+                car.raw = raw
+                self.assertEqual(self.get(port, "a")[:2], (503, b"unhealthy"))
+
+    def test_a_body_exactly_at_the_limit_is_relayed(self):
+        self.sidecar("a", metrics=b"x" * hr.MAX_METRICS_BODY_BYTES)
+        port = self.start_router()
+        status, body, _ = self.get(port, "a")
+        self.assertEqual((status, len(body)), (200, hr.MAX_METRICS_BODY_BYTES))
+
+    def test_a_hung_sidecar_is_503_within_the_metrics_timeout(self):
+        self.sidecar("a", hang=True)
+        port = self.start_router()
+        with mock.patch.object(hr.sidecar_metrics, "__defaults__", (0.4,)):
+            started = time.monotonic()
+            self.assertEqual(self.get(port, "a")[0], 503)
+        self.assertLess(time.monotonic() - started, 2.0)
+
+    def test_the_metrics_wait_allows_the_sidecars_own_probe_of_ghost(self):
+        # The sidecar's probe of Ghost waits up to 2 s before it answers; the router must outlast it.
+        self.assertGreater(hr.METRICS_TIMEOUT_SECONDS, 2.0)
+        self.assertLess(hr.METRICS_TIMEOUT_SECONDS, 5.0)  # the collector gives up at 5 s
+
+
 class DeadlineTests(_Case):
     def _drip_listener(self, interval: float) -> str:
         """A peer that sends one byte per `interval` and never a line end."""
@@ -291,6 +472,13 @@ class DeadlineTests(_Case):
         started = time.monotonic()
         with self.assertRaises(OSError):
             hr.sidecar_status(path, timeout=0.4)
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_a_slow_drip_on_metrics_is_cut_off_at_the_total_deadline(self):
+        path = self._drip_listener(0.05)
+        started = time.monotonic()
+        with self.assertRaises(OSError):
+            hr.sidecar_metrics(path, timeout=0.4)
         self.assertLess(time.monotonic() - started, 1.0)
 
     def test_the_deadline_covers_the_whole_exchange_through_the_router(self):
@@ -588,6 +776,16 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(hr.EDGE_ADDR, rde.DEMO_EDGE_ADDR)
         self.assertEqual(hr.HEALTH_URI, rde.HEALTH_URI)
         self.assertEqual((hr.APP_PORT_BASE, hr.HEALTH_PORT_BASE), (rde.APP_PORT_BASE, rde.HEALTH_PORT_BASE))
+
+    def test_the_metrics_path_and_limit_are_the_collectors(self):
+        # The collector asks `/healthz` and `/metrics` and refuses a text past its limit;
+        # a router that served another path or a longer text would be asked for neither.
+        source = (Path(__file__).resolve().parents[2] / "portal" / "host" / "branchleft-health-collect.py").read_text()
+        for name, value in (("HEALTH_PATH", hr.HEALTH_URI), ("METRICS_PATH", hr.METRICS_URI)):
+            self.assertIn(f"{name} = '{value}'", source)
+        self.assertIn("MAX_SCRAPE_BYTES = 16 * 1024", source)
+        self.assertEqual(hr.MAX_METRICS_BODY_BYTES, 16 * 1024)
+        self.assertLess(hr.METRICS_TIMEOUT_SECONDS, 5.0)  # the collector's own limit per colour
 
     def test_slot_and_colour_tables_match_the_wrapper(self):
         self.assertEqual(hr.SLOT_NAMES, rss.SLOT_NAMES)

@@ -7,7 +7,10 @@ and run by `branchleft-health-router@<slot>` (see `render_router_unit.md`).
 It listens on the slot's one loopback health port (`10100 + slot`) and is the
 only thing there. The edge's check is `GET /healthz` with
 `X-Colour-Upstream: 127.0.0.1:<colour port>`; the router asks that colour's
-drain sidecar over a unix socket and answers 200 only if the sidecar did.
+drain sidecar over a unix socket and answers 200 only if the sidecar did. The
+same port also relays that colour's `GET /metrics` (see "The metrics path"),
+so the one health port carries the colour's version reading as well as its
+health.
 
 ```text
 edge -> 127.0.0.1:<health> -> router (uid 30008)
@@ -39,7 +42,43 @@ no colour, so none is repaired or guessed past.
   line.
 - A sidecar status other than 200.
 
-A path other than `/healthz` is 404.
+A path other than `/healthz` and `/metrics` is 404, compared whole: a query
+string, a trailing slash or another case is a different path. Only `GET` is
+served.
+
+## The metrics path
+
+`GET /metrics` with the same `X-Colour-Upstream` header asks the same colour's
+sidecar for `GET /metrics` over the same verified socket and answers with the
+sidecar's text, unchanged, as `text/plain; version=0.0.4`. That text is the
+colour's `drain_sidecar_drained`, and, for an undrained colour,
+`drain_sidecar_ghost_version_info` and `drain_sidecar_version_match`. It is how
+the portal's collector (`portal/host/branchleft-health-collect.py`) reads a
+tenant's Ghost version and whether it is the intended one, with no port of
+its own and no sidecar published outside its colour.
+
+The path has every refusal `/healthz` has (the header, the socket and its
+directories, the sidecar's status), and answers 503 with a fixed body and none
+of the sidecar's text for each. Beyond them, an answer is relayed only when it
+is one plain, complete text:
+
+- the sidecar's status is 200 (a drained colour answers `/metrics` 200 with its
+  drain flag, which is the point of reading it);
+- no `Transfer-Encoding` or `Content-Encoding`, and a `Content-Length`, if
+  given, equal to the body that arrived;
+- the head is within 4 KiB and the body within 16 KiB (the collector's own
+  limit), never cut to fit;
+- the body is UTF-8.
+
+The whole exchange has 3.5 s, not 1.5 s: a sidecar waits for its probe of
+Ghost (2 s by default) before it answers `/metrics`. The collector gives up at
+5 s. The router never reads, parses or adds to the text; what it means is the
+collector's and the portal's to decide, and a text that is not a sidecar's is
+refused there.
+
+A tenant host's health router answers the same two paths on the tenant's health
+port (`app_host_port + 2`) with the same header, so the collector reads a tenant
+host the way it reads a slot.
 
 ## How the check and the connect stay one
 

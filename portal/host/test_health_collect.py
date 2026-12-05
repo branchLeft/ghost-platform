@@ -2,7 +2,7 @@
 
 The program under test learns its tenants from the portal's placement record, which
 it reads through `docker exec` in the console container, asks each tenant colour's
-health router `GET /healthz` over HTTP, and hands the report to the collector with
+health router `GET /healthz` and `GET /metrics` over HTTP, and hands the report to the collector with
 `docker exec -i`. It also runs `docker ps` once, to find the console container. Here
 the health routers are real local servers laid out on the ports a tenant's app host
 claims, and `docker` is a stand-in executable that logs every call, its environment
@@ -24,6 +24,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import socket
 import stat
 import sys
@@ -37,6 +38,8 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 HERE = pathlib.Path(__file__).resolve().parent
+PROVISION = HERE.parent.parent / "demo-host" / "provision"
+REPORT_CONTRACT = HERE.parent / "apps" / "src" / "collector" / "healthReport.ts"
 PROGRAM = HERE / "branchleft-health-collect.py"
 SERVICE = HERE / "branchleft-health-collect.service"
 TIMER = HERE / "branchleft-health-collect.timer"
@@ -68,13 +71,17 @@ class Answer:
     status: int = 200
     delay_s: float = 0.0
     drop: bool = False
+    # What `/metrics` relays with a 200: the colour's sidecar text, as bytes.
+    body: bytes = b""
 
 
 class Router:
-    """A local HTTP server standing in for one tenant's health router: one port, `/healthz` only,
-    the colour chosen by the `X-Colour-Upstream` header, 503 for a header it does not know."""
+    """A local HTTP server standing in for one tenant's health router: one port, the colour chosen
+    by the `X-Colour-Upstream` header, 503 for a header it does not know. `/healthz` answers each
+    colour's status; `/metrics` relays each colour's text when `metrics` is given, and is 404 as a
+    router that has not been updated is."""
 
-    def __init__(self, port: int, answers: dict[str, Answer]) -> None:
+    def __init__(self, port: int, answers: dict[str, Answer], metrics: dict[str, Answer] | None = None) -> None:
         outer = self
         self.requests: list[tuple[str, str | None]] = []
 
@@ -82,19 +89,25 @@ class Router:
             def do_GET(self) -> None:  # noqa: N802 -- the name http.server calls
                 upstream = self.headers.get("X-Colour-Upstream")
                 outer.requests.append((self.path, upstream))
-                if self.path != "/healthz":
+                if self.path == "/metrics" and metrics is not None:
+                    chosen = metrics.get(upstream or "", Answer(status=503))
+                    body = chosen.body if chosen.status == 200 else b""
+                else:
+                    chosen = answers.get(upstream or "", Answer(status=503))
+                    body = b""
+                if self.path not in ("/healthz", "/metrics") or (self.path == "/metrics" and metrics is None):
                     self.send_response(404)
                     self.end_headers()
                     return
-                answer = answers.get(upstream or "", Answer(status=503))
-                if answer.drop:
+                if chosen.drop:
                     self.connection.close()
                     return
-                time.sleep(answer.delay_s)
+                time.sleep(chosen.delay_s)
                 with contextlib.suppress(OSError):
-                    self.send_response(answer.status)
-                    self.send_header("Content-Length", "0")
+                    self.send_response(chosen.status)
+                    self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
+                    self.wfile.write(body)
 
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 return
@@ -134,9 +147,24 @@ def upstream(port: int, colour: int) -> str:
     return f"{ADDRESS}:{port + colour}"
 
 
-def serving_router(port: int, a: int = 200, b: int = 503) -> Router:
-    """A router for the tenant at `port`, on its health port, with the two colours' statuses."""
-    return Router(port + 2, {upstream(port, 0): Answer(status=a), upstream(port, 1): Answer(status=b)})
+def serving_router(port: int, a: int = 200, b: int = 503, metrics: dict[int, Answer] | None = None) -> Router:
+    """A router for the tenant at `port`, on its health port, with the two colours' statuses. With
+    `metrics` (an answer per colour index) it also relays `/metrics`; without, it is 404 there."""
+    relayed = None if metrics is None else {upstream(port, colour): answer for colour, answer in metrics.items()}
+    return Router(port + 2, {upstream(port, 0): Answer(status=a), upstream(port, 1): Answer(status=b)}, relayed)
+
+
+# What a drain sidecar's `/metrics` says, as its own renderer prints it (a version here is a placeholder).
+SCRAPE_UNDRAINED = (
+    "# HELP drain_sidecar_drained Whether this colour's drain flag is set (1) or clear (0).\n"
+    "# TYPE drain_sidecar_drained gauge\n"
+    "drain_sidecar_drained 0\n"
+    "# TYPE drain_sidecar_ghost_version_info gauge\n"
+    'drain_sidecar_ghost_version_info{version="6.55.0"} 1\n'
+    "# TYPE drain_sidecar_version_match gauge\n"
+    "drain_sidecar_version_match 0\n"
+)
+SCRAPE_DRAINED = "# TYPE drain_sidecar_drained gauge\ndrain_sidecar_drained 1\n"
 
 
 def placement(*entries: tuple[str, str, int]) -> str:
@@ -255,7 +283,7 @@ def check_asks_each_colour_of_the_placed_tenants_and_hands_one_report_to_the_col
         )
         for port, router in routers.items():
             ensure(
-                router.requests == [("/healthz", upstream(port, 0)), ("/healthz", upstream(port, 1))],
+                router.requests[:2] == [("/healthz", upstream(port, 0)), ("/healthz", upstream(port, 1))],
                 f"the router is asked once per colour, at /healthz, naming that colour's own upstream: {router.requests}",
             )
         ensure("recorded read" in err, "the collector's own run line reaches the journal")
@@ -321,6 +349,191 @@ def check_a_colour_that_cannot_be_asked_is_reported_as_null(mod: types.ModuleTyp
     with rig(mod, placement(("alpha-site", HOST, free_base()))) as r:
         code, _ = r.main()
         ensure(code == 1 and r.reports() == [{"tenants": [{"tenant": "alpha-site", "colours": [None, None]}]}], "no listener reads as null, null")
+
+
+def check_the_version_is_read_from_each_colours_relayed_metrics(mod: types.ModuleType) -> None:
+    base = free_base()
+    texts = {0: SCRAPE_UNDRAINED, 1: SCRAPE_DRAINED}
+    with serving_router(base, metrics={colour: Answer(body=text.encode()) for colour, text in texts.items()}) as router:
+        with rig(mod, placement(("alpha-site", HOST, base))) as r:
+            code, err = r.main()
+            ensure(code == 0, f"a clean run exits 0, got {code}: {err}")
+            ensure(
+                r.reports() == [{"tenants": [{"tenant": "alpha-site", "scrapes": [SCRAPE_UNDRAINED, SCRAPE_DRAINED]}]}],
+                f"each colour's text goes in whole, colour a first, and no health states beside it: {r.reports()}",
+            )
+            ensure(
+                router.requests
+                == [
+                    ("/healthz", upstream(base, 0)),
+                    ("/healthz", upstream(base, 1)),
+                    ("/metrics", upstream(base, 0)),
+                    ("/metrics", upstream(base, 1)),
+                ],
+                f"each colour is asked at /metrics, naming that colour's own upstream, after its health: {router.requests}",
+            )
+
+
+def check_a_tenant_whose_metrics_cannot_be_read_is_still_read_by_its_health(mod: types.ModuleType) -> None:
+    ok_a = Answer(body=SCRAPE_UNDRAINED.encode())
+    cases: dict[str, dict[int, Answer] | None] = {
+        "a router that does not serve /metrics yet (404)": None,
+        "a colour whose metrics answer 503": {0: ok_a, 1: Answer(status=503)},
+        "a colour whose metrics answer 500": {0: ok_a, 1: Answer(status=500)},
+        "a first colour whose metrics answer a redirect": {0: Answer(status=301), 1: ok_a},
+        "a colour whose metrics answer 204": {0: ok_a, 1: Answer(status=204)},
+        "a colour whose metrics connection is dropped": {0: ok_a, 1: Answer(drop=True)},
+        "a colour whose metrics are slower than the limit": {0: ok_a, 1: Answer(delay_s=1.0, body=b"x")},
+        "a colour whose metrics are past the size limit": {0: ok_a, 1: Answer(body=b"x" * (mod.MAX_SCRAPE_BYTES + 1))},
+        "a colour whose metrics are not UTF-8": {0: ok_a, 1: Answer(body=b"\xff\xfe")},
+    }
+    for name, metrics in cases.items():
+        base = free_base()
+        with serving_router(base, metrics=metrics):
+            with rig(mod, placement(("alpha-site", HOST, base))) as r:
+                code, err = r.main()
+                ensure(code == 0, f"{name} is no failed run: the health was read, got {code}: {err}")
+                ensure(
+                    r.reports() == [{"tenants": [{"tenant": "alpha-site", "colours": ["serving", "not-serving"]}]}],
+                    f"{name}: the tenant is handed over by its health states, never from one colour's text: {r.reports()}",
+                )
+                ensure("version not read" in err, f"{name}: the journal says the version was not read")
+
+
+def check_a_colour_that_is_not_asked_at_all_is_never_asked_for_metrics(mod: types.ModuleType) -> None:
+    base = free_base()
+    metrics = {0: Answer(body=SCRAPE_UNDRAINED.encode()), 1: Answer(body=SCRAPE_DRAINED.encode())}
+    with serving_router(base, a=200, b=500, metrics=metrics) as router:
+        with rig(mod, placement(("alpha-site", HOST, base))) as r:
+            code, _ = r.main()
+            ensure(code == 1, f"a colour that cannot be asked fails the run, got {code}")
+            ensure(
+                r.reports() == [{"tenants": [{"tenant": "alpha-site", "colours": ["serving", None]}]}],
+                f"the tenant is unread, not read from the colour whose text came: {r.reports()}",
+            )
+            ensure(all(path == "/healthz" for path, _ in router.requests), f"no text is fetched for a tenant that is already unread: {router.requests}")
+
+
+def check_the_metrics_are_read_whole_up_to_the_limit(mod: types.ModuleType) -> None:
+    base = free_base()
+    whole = "x" * mod.MAX_SCRAPE_BYTES
+    with serving_router(base, metrics={0: Answer(body=whole.encode()), 1: Answer(body=SCRAPE_DRAINED.encode())}):
+        with rig(mod, placement(("alpha-site", HOST, base))) as r:
+            code, _ = r.main()
+            ensure(code == 0, "a text exactly at the limit is read")
+            ensure(r.reports() == [{"tenants": [{"tenant": "alpha-site", "scrapes": [whole, SCRAPE_DRAINED]}]}], "a text at the limit is handed over whole, not cut")
+
+
+def check_a_router_that_drips_the_metrics_is_cut_off_at_the_total_deadline(mod: types.ModuleType) -> None:
+    base = free_base()
+
+    class Drip(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            serving = self.headers.get("X-Colour-Upstream") == upstream(base, 0)
+            if self.path == "/healthz":
+                self.send_response(200 if serving else 503)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", "40")
+            self.end_headers()
+            with contextlib.suppress(OSError):
+                for _ in range(40):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.05)
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+    server = http.server.ThreadingHTTPServer((ADDRESS, base + 2), Drip)
+    threading.Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True).start()
+    try:
+        # The fetch alone is timed, so the stand-in docker's start-up does not count.
+        target = mod.health_target(ADDRESS, base, 0)
+        started = time.monotonic()
+        try:
+            mod.fetch_metrics(mod.Config(fetch_timeout_s=0.5), target)
+            raise AssertionError("a text that drips past the total deadline was read")
+        except mod.NotRead:
+            pass
+        elapsed = time.monotonic() - started
+        ensure(elapsed < 1.5, f"a text dripped for 2 s is cut off at the 0.5 s total deadline, took {elapsed:.1f} s")
+        with rig(mod, placement(("alpha-site", HOST, base))) as r:
+            r.main()
+            ensure(
+                r.reports() == [{"tenants": [{"tenant": "alpha-site", "colours": ["serving", "not-serving"]}]}],
+                f"a text that did not arrive in time is not used: {r.reports()}",
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def check_the_scrape_limit_is_the_portals(mod: types.ModuleType, contract_text: str | None = None) -> None:
+    text = REPORT_CONTRACT.read_text() if contract_text is None else contract_text
+    found = re.search(r"MAX_SCRAPE_CHARS = (\d+) \* (\d+);", text)
+    ensure(found is not None, "the portal's scrape limit is not where this test looks for it")
+    assert found is not None
+    portal = int(found.group(1)) * int(found.group(2))
+    ensure(mod.MAX_SCRAPE_BYTES == portal, f"the program's text limit {mod.MAX_SCRAPE_BYTES} is not the portal's {portal}: a text between would be handed over only to be refused")
+
+
+def check_a_sidecars_text_reaches_the_report_through_the_real_router(mod: types.ModuleType) -> None:
+    """The real health router, in front of fake sidecars on unix sockets, in front of the real program."""
+    sys.path.insert(0, str(PROVISION))
+    try:
+        import health_router as router_module  # noqa: PLC0415
+        import test_health_router as router_tests  # noqa: PLC0415
+
+        slot = next(
+            (
+                candidate
+                for candidate in router_module.SLOT_NAMES
+                if port_is_free(router_module.slot_app_port(candidate, "a") + 2)
+            ),
+            None,
+        )
+        ensure(slot is not None, "no slot of the demo router's tables has its health port free here")
+        assert slot is not None
+        port = router_module.slot_app_port(slot, "a")
+        base = tempfile.mkdtemp(prefix="hr", dir="/tmp")
+        os.chmod(base, 0o755)
+        root = os.path.join(base, "demo-router")
+        os.mkdir(root, 0o755)
+        router_tests.make_tree(root, slot)
+        sidecars = [
+            router_tests.FakeSidecar(router_module.socket_path(root, slot, "a"), status=200, metrics=SCRAPE_UNDRAINED.encode()),
+            router_tests.FakeSidecar(router_module.socket_path(root, slot, "b"), status=503, metrics=SCRAPE_DRAINED.encode()),
+        ]
+        server = router_module.make_server(slot, root=root, owner_uid=os.getuid(), port=port + 2)
+        threading.Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True).start()
+        try:
+            with rig(mod, placement(("alpha-site", HOST, port))) as r:
+                code, err = r.main()
+                ensure(code == 0, f"the chain runs clean, got {code}: {err}")
+                ensure(
+                    r.reports() == [{"tenants": [{"tenant": "alpha-site", "scrapes": [SCRAPE_UNDRAINED, SCRAPE_DRAINED]}]}],
+                    f"what each sidecar printed is what the report carries: {r.reports()}",
+                )
+        finally:
+            server.shutdown()
+            server.server_close()
+            for sidecar in sidecars:
+                sidecar.close()
+            shutil.rmtree(base, True)
+    finally:
+        sys.path.remove(str(PROVISION))
+
+
+def port_is_free(port: int) -> bool:
+    with socket.socket() as probe:
+        try:
+            probe.bind((ADDRESS, port))
+        except OSError:
+            return False
+    return True
 
 
 def check_the_body_is_never_read_and_only_the_status_counts(mod: types.ModuleType) -> None:
@@ -545,6 +758,13 @@ CHECKS: dict[str, Callable[[types.ModuleType], None]] = {
     "placement_is_the_tenants": check_the_tenants_are_the_placement_of_each_run,
     "unread_colour": check_a_colour_that_cannot_be_asked_is_reported_as_null,
     "status_only": check_the_body_is_never_read_and_only_the_status_counts,
+    "version_relayed": check_the_version_is_read_from_each_colours_relayed_metrics,
+    "version_fallback": check_a_tenant_whose_metrics_cannot_be_read_is_still_read_by_its_health,
+    "no_metrics_for_unread": check_a_colour_that_is_not_asked_at_all_is_never_asked_for_metrics,
+    "metrics_whole": check_the_metrics_are_read_whole_up_to_the_limit,
+    "metrics_deadline": check_a_router_that_drips_the_metrics_is_cut_off_at_the_total_deadline,
+    "scrape_limit": check_the_scrape_limit_is_the_portals,
+    "chain": check_a_sidecars_text_reaches_the_report_through_the_real_router,
     "host_down": check_a_host_that_is_down_still_hands_over_so_the_old_reading_is_replaced,
     "no_address": check_a_tenant_with_no_address_is_reported_as_unread_never_skipped_or_guessed,
     "no_tenants": check_no_tenant_placed_hands_nothing_over,
@@ -615,8 +835,8 @@ class Sabotage(unittest.TestCase):
 
     def test_a_program_that_skips_a_tenant_it_could_not_read_is_red(self) -> None:
         module = self.broken(
-            "        entries.append({'tenant': tenant.slug, 'colours': colours})",
-            "        if complete:\n            entries.append({'tenant': tenant.slug, 'colours': colours})",
+            "        read = read_tenant(cfg, tenant)\n",
+            "        read = read_tenant(cfg, tenant)\n        if not read.complete:\n            continue\n",
         )
         self.assert_red(module, "unread_colour")
         self.assert_red(module, "host_down")
@@ -632,10 +852,10 @@ class Sabotage(unittest.TestCase):
         self.assert_red(self.broken("    raise NotRead(f'the health router answered {status}')", "    return NOT_SERVING"), "unread_colour")
 
     def test_a_program_that_reads_the_body_is_red(self) -> None:
-        self.assert_red(self.broken("        status = response.status\n", "        status = response.status if len(response.read()) < 1000 else 0\n"), "status_only")
+        self.assert_red(self.broken("        status = response.status\n    except", "        status = response.status if len(response.read()) < 1000 else 0\n    except"), "status_only")
 
     def test_a_program_with_no_timeout_is_red(self) -> None:
-        self.assert_red(self.broken("HTTPConnection(target.host, target.port, timeout=cfg.fetch_timeout_s)", "HTTPConnection(target.host, target.port)"), "unread_colour")
+        self.assert_red(self.broken("timeout=cfg.fetch_timeout_s)\n    try:", ")\n    try:"), "unread_colour")
 
     def test_a_program_that_runs_in_any_container_is_red(self) -> None:
         self.assert_red(self.broken("if len(ids) != 1 or", "if len(ids) < 1 or"), "no_container")
@@ -670,10 +890,62 @@ class Sabotage(unittest.TestCase):
 
     def test_a_program_that_leaves_the_colour_out_of_the_check_is_red(self) -> None:
         # The router answers 503 to a check that names no colour, so both would read as not serving.
-        self.assert_red(self.broken("headers={COLOUR_HEADER: target.upstream}", "headers={}"), "hands_over")
+        self.assert_red(self.broken("HEALTH_PATH, headers={COLOUR_HEADER: target.upstream}", "HEALTH_PATH, headers={}"), "hands_over")
 
     def test_a_program_that_names_the_same_colour_twice_is_red(self) -> None:
         self.assert_red(self.broken("f'{ip}:{port + colour_offset}'", "f'{ip}:{port}'"), "hands_over")
+
+    def test_a_program_that_never_sends_the_metrics_is_red(self) -> None:
+        # Every tenant would read healthy with no version, however the sidecars answer.
+        module = self.broken("    return TenantRead(tuple(states), tuple(scrapes), True)", "    return TenantRead(tuple(states), None, True)")
+        self.assert_red(module, "version_relayed")
+        self.assert_red(module, "chain")
+
+    def test_a_program_that_asks_metrics_without_naming_the_colour_is_red(self) -> None:
+        module = self.broken("METRICS_PATH, headers={COLOUR_HEADER: target.upstream}", "METRICS_PATH, headers={}")
+        self.assert_red(module, "version_relayed")
+        self.assert_red(module, "chain")
+
+    def test_a_program_that_asks_metrics_of_both_colours_for_colour_a_is_red(self) -> None:
+        # The second text would be the first colour's: a drained colour's version, or none, would be taken for the other's.
+        module = self.broken("            scrapes.append(fetch_metrics(cfg, target))", "            scrapes.append(fetch_metrics(cfg, tenant.colours[0]))")
+        self.assert_red(module, "version_relayed")
+
+    def test_a_program_that_takes_any_status_for_metrics_is_red(self) -> None:
+        module = self.broken("    if status != 200:\n        raise NotRead(f'the health router answered {status} for metrics')", "    if False:\n        raise NotRead(f'the health router answered {status} for metrics')")
+        self.assert_red(module, "version_fallback")
+
+    def test_a_program_that_sends_one_colours_text_alone_is_red(self) -> None:
+        # The portal would then write the tenant from the colour that answered, not both.
+        module = self.broken("            return TenantRead(tuple(states), None, True)", "            continue")
+        self.assert_red(module, "version_fallback")
+
+    def test_a_program_that_fails_the_run_for_a_version_it_could_not_read_is_red(self) -> None:
+        module = self.broken("            return TenantRead(tuple(states), None, True)", "            return TenantRead(tuple(states), None, False)")
+        self.assert_red(module, "version_fallback")
+
+    def test_a_program_that_asks_metrics_of_a_tenant_it_could_not_read_is_red(self) -> None:
+        module = self.broken("    if not complete:\n        return TenantRead(tuple(states), None, False)\n", "")
+        self.assert_red(module, "no_metrics_for_unread")
+
+    def test_a_program_that_cuts_a_long_text_instead_of_refusing_it_is_red(self) -> None:
+        module = self.broken("    if len(body) > MAX_SCRAPE_BYTES:\n        raise NotRead('the metrics are too long')\n", "    body = body[:MAX_SCRAPE_BYTES]\n")
+        self.assert_red(module, "version_fallback")
+
+    def test_a_program_that_refuses_a_text_at_the_limit_is_red(self) -> None:
+        self.assert_red(self.broken("    if len(body) > MAX_SCRAPE_BYTES:", "    if len(body) >= MAX_SCRAPE_BYTES:"), "metrics_whole")
+
+    def test_a_program_that_lets_a_drip_hold_the_run_is_red(self) -> None:
+        self.assert_red(self.broken("                if remaining <= 0:", "                if False:"), "metrics_deadline")
+
+    def test_a_program_whose_limit_drifts_from_the_portals_is_red(self) -> None:
+        self.assert_red(self.broken("MAX_SCRAPE_BYTES = 16 * 1024", "MAX_SCRAPE_BYTES = 32 * 1024"), "scrape_limit")
+        real = load(PROGRAM, "health_collect_for_limit")
+        text = REPORT_CONTRACT.read_text()
+        check_the_scrape_limit_is_the_portals(real, text)
+        self.assertEqual(text.count("MAX_SCRAPE_CHARS = 16 * 1024;"), 1)
+        with self.assertRaises(AssertionError):
+            check_the_scrape_limit_is_the_portals(real, text.replace("MAX_SCRAPE_CHARS = 16 * 1024;", "MAX_SCRAPE_CHARS = 8 * 1024;"))
 
     def test_a_program_that_asks_the_wrong_port_is_red(self) -> None:
         module = self.broken("PORT_HEALTH_OFFSET = 2", "PORT_HEALTH_OFFSET = 1")

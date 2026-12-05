@@ -12,7 +12,23 @@ placement step with a placement the test chooses. Run with
   command line), then one `docker exec -i <id> node dist/collector/healthMain.js`
   for the whole run. Each colour is asked once, `GET /healthz` at the tenant's
   port plus two, naming its own upstream in `X-Colour-Upstream`; the report has
-  `serving` for 200 and `not-serving` for 503, colour a first.
+  `serving` for 200 and `not-serving` for 503, colour a first. A router that
+  does not serve `/metrics` (404) leaves the report as those states.
+- The version: with both colours asked, each is asked `GET /metrics`, naming its
+  own upstream, after its health. When both texts arrive the tenant is handed
+  over as `scrapes`, each colour's text whole and colour a first, with no states
+  beside it. A text arrives only as a `200`, whole, within 16 KiB (a text at the
+  limit is read, one byte over is refused, never cut), as UTF-8, and within the
+  total deadline (a router that drips is cut off). A tenant whose texts cannot
+  all be read (a 404, 500, 503, 204 or a redirect, a dropped connection, a slow
+  or too long or non-UTF-8 text, on either colour) is handed over by its states,
+  never from one colour's text, is not a failed run, and the journal says the
+  version was not read. A tenant with a colour whose health was not asked is
+  never asked for texts. The 16 KiB equals the portal's `MAX_SCRAPE_CHARS`
+  (`portal/apps/src/collector/healthReport.ts`), broken at each copy.
+- The whole chain: the real health router (`demo-host/provision/health_router.py`)
+  in front of fake sidecars on unix sockets, in front of the real program; what
+  each sidecar printed is what the report carries.
 - The tenants are the placement of each run: a tenant the portal places next is
   in the next report with no other step, and one it no longer places is not.
 - A colour that answers 500, 404, 204, 429 or a redirect, is silent past the
@@ -59,5 +75,9 @@ placement step with a placement the test chooses. Run with
   a placement read once and remembered, the colour left out of the check or named
   twice, the wrong health port, the offsets drifting from the claim line at
   either copy, an address guessed for an unknown host, a port that fits refused,
-  any placement taken, a failed placement step forgotten). Each break must apply
-  to exactly one place.
+  any placement taken, a failed placement step forgotten, the texts never sent,
+  the colour not named on `/metrics`, colour a asked twice, any status taken for a
+  text, one colour's text sent alone, a failed run for a version not read, texts
+  asked of a tenant that was not read, a long text cut, a text at the limit
+  refused, a drip let to hold the run, the text limit drifting from the portal's).
+  Each break must apply to exactly one place.
