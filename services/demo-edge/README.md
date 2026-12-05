@@ -69,8 +69,15 @@ pinned `caddy:2.11.9-alpine` base. A `RUN` at the end fails the build when
   directive `dns hetzner {file./abs/path}` or `dns hetzner {env.NAME}`. The
   block form (`dns hetzner { api_token ... }`) is broken in module v2.0.1,
   and the renderer does not emit it.
-- Production uses the file form. The token file is root-only on the host and
-  is mounted read-only into the container. The token never appears in the
-  Caddyfile or in the image.
+- Production uses the file form. The token file is mounted read-only into the
+  container. The token never appears in the Caddyfile or in the image.
+- The image runs as uid/gid 65532, not root. Caddy binds 80 and 443 through a
+  file capability on its binary, so the container needs `NET_BIND_SERVICE` in
+  its bounding set (Docker's default has it; with `--cap-drop ALL` add it back
+  with `--cap-add NET_BIND_SERVICE`) and must not set `no-new-privileges`, which
+  makes the kernel ignore file capabilities. The host's token file stays
+  root-owned and is group-readable by gid 65532 (`chown root:65532`, mode
+  `0640`); it is never world-readable. `/data` is owned by 65532 in the image, so
+  a persistent volume needs the same owner on the host.
 - Caddy's data directory (`/data`) holds the issued certificate and account
   state. It must be a persistent volume, or each restart re-issues.
