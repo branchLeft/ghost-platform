@@ -132,8 +132,11 @@ scrape, no undrained colour or two the reading is `unknown` (`src/reading.ts`).
 writes the readings is `portal/apps/src/collector/healthMain.ts`, fed by the
 native program in `portal/host/branchleft-health-collect.py` (see
 `portal/apps/README.md`). The tenants the program reads are the register's own
-placement: `OwnerDb.listPlacedTenants()` returns the name, host and slot of each
-real tenant that has all three, and nothing else. It writes `unknown`, with no scrape at all, for a
+placement: `OwnerDb.listPlacedTenants()` returns the name, host and claimed app
+host port of each real tenant that has all three, and nothing else. The router's
+colour checks carry no version, so `OwnerDb.recordColours` writes a tenant with
+exactly one serving colour as healthy with no version, and anything else as
+unknown. It writes `unknown`, with no scrape at all, for a
 tenant when any of its colours could not be read. The grants on `portal.health_reading`
 (tenant `SELECT`, owner `SELECT, INSERT, UPDATE`) are in the manifest,
 `provision/manifest.ts`.

@@ -5,64 +5,55 @@ import { TENANT_A, TENANT_B, createFixture, newAccount, type Fixture } from './h
 import { nameTenant } from './supportAccessAdmin.js';
 
 // The health collector's read of the register: which tenants the portal places on
-// a host, and where. It goes through the real owner role, the one login the
-// console container already holds, and returns a name, a host and a slot, nothing else.
+// a host, and the first port each one's app host claimed. It goes through the real
+// owner role, the one login the console container already holds, and returns a
+// name, a host and a port, nothing else.
 let fixture: Fixture;
 let owner: OwnerDb;
 
-const UNPLACED_REAL = '33333333-3333-4333-8333-333333333333';
-const UNNAMED_REAL = '44444444-4444-4444-8444-444444444444';
+const NO_PORT = '33333333-3333-4333-8333-333333333333';
+const UNNAMED = '44444444-4444-4444-8444-444444444444';
 const DEMO_SLOT = '55555555-5555-4555-8555-555555555555';
 const SECOND_REAL = '66666666-6666-4666-8666-666666666666';
+const NO_HOST = '77777777-7777-4777-8777-777777777777';
+
+const placeOn = (tenantId: string, host: string, slot: number, port: number): Promise<unknown> =>
+  owner
+    .setPlacement(tenantId, { ring: 'entry', host, slot }, 'rob')
+    .then(() => owner.setProvisioningFacts(tenantId, { appHostPort: port }, 'rob'));
 
 beforeAll(async () => {
   fixture = await createFixture();
   owner = new OwnerDb(fixture.owner);
   const account = await newAccount(fixture.adminDb, 'org-placement-extra');
+  const base = { accountId: account, kind: 'REAL' } as const;
   await fixture.adminDb.insert(tenantRegister).values([
-    // Named but placed nowhere: not read.
-    {
-      tenantId: UNPLACED_REAL,
-      zitadelOrgId: 'org-c',
-      accountId: account,
-      kind: 'REAL',
-      tenantName: 'placeholder-charlie',
-    },
-    // Placed but with no name: nothing a host reports can reach it, so it is not read.
-    {
-      tenantId: UNNAMED_REAL,
-      zitadelOrgId: 'org-d',
-      accountId: account,
-      kind: 'REAL',
-      ring: 'entry',
-      host: 'app-t1',
-      slot: 7,
-    },
-    {
-      tenantId: SECOND_REAL,
-      zitadelOrgId: 'org-f',
-      accountId: account,
-      kind: 'REAL',
-      tenantName: 'placeholder-bravo',
-    },
+    // Named and placed but with no claimed port: not addressable, so not read.
+    { ...base, tenantId: NO_PORT, zitadelOrgId: 'org-c', tenantName: 'placeholder-charlie' },
+    // Placed with a port but no name: nothing a host reports can reach it, so it is not read.
+    { ...base, tenantId: UNNAMED, zitadelOrgId: 'org-d' },
+    { ...base, tenantId: SECOND_REAL, zitadelOrgId: 'org-f', tenantName: 'placeholder-bravo' },
+    // Named, with a port but no host: not read.
+    { ...base, tenantId: NO_HOST, zitadelOrgId: 'org-g', tenantName: 'placeholder-golf' },
     // A demo slot is placed, and answers on a socket ops1 cannot reach: not read.
     {
       tenantId: DEMO_SLOT,
       zitadelOrgId: 'org-e',
       accountId: account,
       kind: 'DEMO',
-      ring: 'demos',
-      host: 'demo1',
-      slot: 0,
     },
   ]);
   await nameTenant(fixture, TENANT_A, 'placeholder-alpha');
-  // The fixture's second tenant is a demo slot. Even given a name and a placement it is not read:
-  // the kind decides, not the name.
+  // The fixture's second tenant is a demo slot. Even given a name, a placement and a
+  // port it is not read: the kind decides, not the name.
   await nameTenant(fixture, TENANT_B, 'placeholder-demo');
-  await owner.setPlacement(TENANT_B, { ring: 'demos', host: 'demo1', slot: 1 }, 'rob');
-  await owner.setPlacement(SECOND_REAL, { ring: 'entry', host: 'app-t1', slot: 2 }, 'rob');
-  await owner.setPlacement(TENANT_A, { ring: 'entry', host: 'app-t1', slot: 0 }, 'rob');
+  await placeOn(TENANT_B, 'demo1', 1, 9302);
+  await placeOn(DEMO_SLOT, 'demo1', 0, 9300);
+  await placeOn(UNNAMED, 'app-t1', 7, 9330);
+  await owner.setPlacement(NO_PORT, { ring: 'entry', host: 'app-t1', slot: 5 }, 'rob');
+  await owner.setProvisioningFacts(NO_HOST, { appHostPort: 9340 }, 'rob');
+  await placeOn(SECOND_REAL, 'app-t1', 2, 9303);
+  await placeOn(TENANT_A, 'app-t1', 0, 9300);
 });
 
 afterAll(async () => {
@@ -70,41 +61,50 @@ afterAll(async () => {
 });
 
 describe('the tenants the portal places on a host', () => {
-  it('lists each real, named, placed tenant by name, host and slot, and nothing else', async () => {
+  it('lists each real, named, placed tenant with a claimed port by name, host and port, and nothing else', async () => {
     const placed = await owner.listPlacedTenants();
     expect(placed).toEqual([
-      { slug: 'placeholder-alpha', host: 'app-t1', slot: 0 },
-      { slug: 'placeholder-bravo', host: 'app-t1', slot: 2 },
+      { slug: 'placeholder-alpha', host: 'app-t1', port: 9300 },
+      { slug: 'placeholder-bravo', host: 'app-t1', port: 9303 },
     ]);
-    // The read carries no id, organisation, setting or address.
-    for (const entry of placed) expect(Object.keys(entry).sort()).toEqual(['host', 'slot', 'slug']);
+    // The read carries no id, organisation, slot, setting or address.
+    for (const entry of placed) expect(Object.keys(entry).sort()).toEqual(['host', 'port', 'slug']);
   });
 
-  it('leaves out a tenant with no placement, one with no name and a demo slot, even a named one', async () => {
+  it('leaves out a tenant with no port, no host or no name, and a demo slot, even a named one', async () => {
     const slugs = (await owner.listPlacedTenants()).map((entry) => entry.slug);
     expect(slugs).toEqual(['placeholder-alpha', 'placeholder-bravo']);
     expect(slugs).not.toContain('placeholder-charlie');
+    expect(slugs).not.toContain('placeholder-golf');
     expect(slugs).not.toContain('placeholder-demo');
   });
 
-  it('reads a tenant the portal places next, with nothing else done, and stops reading one whose placement is cleared', async () => {
-    await owner.setPlacement(UNPLACED_REAL, { ring: 'entry', host: 'app-t1', slot: 5 }, 'rob');
+  it('reads a tenant once its port is claimed, with nothing else done, and stops reading one whose port is cleared', async () => {
+    await owner.setProvisioningFacts(NO_PORT, { appHostPort: 9306 }, 'rob');
     expect((await owner.listPlacedTenants()).map((entry) => entry.slug)).toEqual([
       'placeholder-alpha',
       'placeholder-bravo',
       'placeholder-charlie',
     ]);
-    await owner.setPlacement(UNPLACED_REAL, { ring: null, host: null, slot: null }, 'rob');
+    await owner.setProvisioningFacts(NO_PORT, { appHostPort: null }, 'rob');
     expect((await owner.listPlacedTenants()).map((entry) => entry.slug)).toEqual([
       'placeholder-alpha',
       'placeholder-bravo',
     ]);
   });
 
-  it('orders by host and slot, so a run is the same however the register was written', async () => {
+  it('stops reading a tenant whose placement is cleared', async () => {
+    await owner.setPlacement(SECOND_REAL, { ring: null, host: null, slot: null }, 'rob');
+    expect((await owner.listPlacedTenants()).map((entry) => entry.slug)).toEqual([
+      'placeholder-alpha',
+    ]);
+    await owner.setPlacement(SECOND_REAL, { ring: 'entry', host: 'app-t1', slot: 2 }, 'rob');
+  });
+
+  it('orders by host and port, so a run is the same however the register was written', async () => {
     await owner.setPlacement(TENANT_A, { ring: 'entry', host: 'app-t2', slot: 0 }, 'rob');
-    expect((await owner.listPlacedTenants()).map((entry) => `${entry.host}/${entry.slot}`)).toEqual(
-      ['app-t1/2', 'app-t2/0']
+    expect((await owner.listPlacedTenants()).map((entry) => `${entry.host}/${entry.port}`)).toEqual(
+      ['app-t1/9303', 'app-t2/9300']
     );
     await owner.setPlacement(TENANT_A, { ring: 'entry', host: 'app-t1', slot: 0 }, 'rob');
   });

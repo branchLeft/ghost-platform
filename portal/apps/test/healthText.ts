@@ -1,4 +1,4 @@
-import { MalformedScrapeError } from 'ghost-platform-portal-data/owner';
+import { MalformedScrapeError, type ColourState } from 'ghost-platform-portal-data/owner';
 import type { HealthInput, HealthSink, HealthSummary } from '../src/collector/healthCollect.js';
 import { collectHealth } from '../src/collector/healthCollect.js';
 
@@ -41,6 +41,12 @@ export interface Write {
   readonly observedAt: Date;
 }
 
+export interface ColourWrite {
+  readonly tenantId: string;
+  readonly states: ReadonlyArray<ColourState | null>;
+  readonly observedAt: Date;
+}
+
 /**
  * A stand-in for the owner role that refuses a text with no drain flag the way
  * the real one does (`MalformedScrapeError`, before any write), and can refuse
@@ -49,14 +55,23 @@ export interface Write {
 export function fakeSink(options: { failFor?: string } = {}): {
   sink: HealthSink;
   writes: Write[];
+  colourWrites: ColourWrite[];
 } {
   const writes: Write[] = [];
+  const colourWrites: ColourWrite[] = [];
   const sink: HealthSink = {
     listTenantSlugs: () =>
       Promise.resolve([
         { slug: 'placeholder-one', tenantId: ONE },
         { slug: 'placeholder-two', tenantId: TWO },
       ]),
+    recordColours: (tenantId, states, observedAt) => {
+      if (options.failFor !== undefined && tenantId === options.failFor) {
+        return Promise.reject(new Error('database said no'));
+      }
+      colourWrites.push({ tenantId, states, observedAt });
+      return Promise.resolve();
+    },
     recordReading: (tenantId, scrapes, observedAt) => {
       if (scrapes.some((text) => !text.includes('drain_sidecar_drained'))) {
         return Promise.reject(new MalformedScrapeError('no drain flag'));
@@ -68,7 +83,7 @@ export function fakeSink(options: { failFor?: string } = {}): {
       return Promise.resolve();
     },
   };
-  return { sink, writes };
+  return { sink, writes, colourWrites };
 }
 
 /** Runs one collection at `NOW`; `run` is the real collector unless a sabotage test passes a broken copy. */

@@ -103,3 +103,26 @@ describe('a report written through the owner role, read back as the tenant page 
     expect(log).not.toContain('6.55.0');
   });
 });
+
+describe('a report of colour health checks, written through the owner role', () => {
+  const colours = (states: Array<string | null>): string =>
+    JSON.stringify({ tenants: [{ tenant: NAME_A, colours: states }] });
+
+  it('shows healthy with no version for one serving colour, then unknown once a colour cannot be asked', async () => {
+    await collect(colours(['not-serving', 'serving']));
+    expect(await pageRead(TENANT_A)).toMatchObject({
+      health: 'healthy',
+      reportedVersion: null,
+      versionMatch: null,
+      observedAt: NOW,
+    });
+    await collect(colours(['serving', null]));
+    expect((await pageRead(TENANT_A))?.health).toBe('unknown');
+  });
+
+  it('shows unknown when no colour serves, never the last good reading', async () => {
+    await collect(colours(['not-serving', 'serving']));
+    await collect(colours(['not-serving', 'not-serving']));
+    expect((await pageRead(TENANT_A))?.health).toBe('unknown');
+  });
+});

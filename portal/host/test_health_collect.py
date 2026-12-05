@@ -1,11 +1,12 @@
 """Tests for branchleft-health-collect.py. See test_health_collect.md.
 
 The program under test learns its tenants from the portal's placement record, which
-it reads through `docker exec` in the console container, fetches each tenant colour's
-sidecar text over HTTP, and hands the report to the collector with `docker exec -i`.
-It also runs `docker ps` once, to find the console container. Here the sidecars are
-real local servers and `docker` is a stand-in executable that logs every call, its
-environment and its standard input. No Docker, no root and no estate network.
+it reads through `docker exec` in the console container, asks each tenant colour's
+health router `GET /healthz` over HTTP, and hands the report to the collector with
+`docker exec -i`. It also runs `docker ps` once, to find the console container. Here
+the health routers are real local servers laid out on the ports a tenant's app host
+claims, and `docker` is a stand-in executable that logs every call, its environment
+and its standard input. No Docker, no root and no estate network.
 
 Each property is a `check_*` function over a module. The real program must pass all
 of them. The sabotage tests then break the real source in one named place, require
@@ -15,12 +16,14 @@ that the break was applied exactly once, and require the matching check to go re
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import http.server
 import importlib.util
 import io
 import json
 import os
 import pathlib
+import re
 import socket
 import stat
 import sys
@@ -37,10 +40,11 @@ HERE = pathlib.Path(__file__).resolve().parent
 PROGRAM = HERE / "branchleft-health-collect.py"
 SERVICE = HERE / "branchleft-health-collect.service"
 TIMER = HERE / "branchleft-health-collect.timer"
+CLAIM = HERE / "tenant_entry_claim.txt"
 
 CONTAINER = "0123456789ab"
-HEALTHY = 'drain_sidecar_drained 0\ndrain_sidecar_ghost_version_info{version="6.55.0"} 1\ndrain_sidecar_version_match 1\n'
-DRAINED = "drain_sidecar_drained 1\n"
+HOST = "app-t1"
+ADDRESS = "127.0.0.1"
 
 
 def ensure(condition: object, message: str) -> None:
@@ -57,41 +61,48 @@ def load(path: pathlib.Path, name: str = "health_collect") -> types.ModuleType:
     return module
 
 
-class Sidecar:
-    """A local HTTP server standing in for one colour's drain sidecar."""
+@dataclasses.dataclass
+class Answer:
+    """What the router says to one colour's check."""
 
-    def __init__(self, port: int = 0, status: int = 200, body: bytes = b"", delay_s: float = 0.0, path: str = "/metrics", drip_s: float = 0.0) -> None:
+    status: int = 200
+    delay_s: float = 0.0
+    drop: bool = False
+
+
+class Router:
+    """A local HTTP server standing in for one tenant's health router: one port, `/healthz` only,
+    the colour chosen by the `X-Colour-Upstream` header, 503 for a header it does not know."""
+
+    def __init__(self, port: int, answers: dict[str, Answer]) -> None:
         outer = self
-        self.requests: list[str] = []
+        self.requests: list[tuple[str, str | None]] = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802 -- the name http.server calls
-                outer.requests.append(self.path)
-                if self.path != path:
+                upstream = self.headers.get("X-Colour-Upstream")
+                outer.requests.append((self.path, upstream))
+                if self.path != "/healthz":
                     self.send_response(404)
                     self.end_headers()
                     return
-                self.send_response(status)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                time.sleep(delay_s)
+                answer = answers.get(upstream or "", Answer(status=503))
+                if answer.drop:
+                    self.connection.close()
+                    return
+                time.sleep(answer.delay_s)
                 with contextlib.suppress(OSError):
-                    if drip_s:
-                        for index in range(len(body)):
-                            self.wfile.write(body[index : index + 1])
-                            self.wfile.flush()
-                            time.sleep(drip_s)
-                    else:
-                        self.wfile.write(body)
+                    self.send_response(answer.status)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
 
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 return
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        self.port: int = self.server.server_address[1]
+        self.server = http.server.ThreadingHTTPServer((ADDRESS, port), Handler)
         self.thread = threading.Thread(target=lambda: self.server.serve_forever(poll_interval=0.01), daemon=True)
 
-    def __enter__(self) -> Sidecar:
+    def __enter__(self) -> Router:
         self.thread.start()
         return self
 
@@ -99,17 +110,9 @@ class Sidecar:
         self.server.shutdown()
         self.server.server_close()
 
-    @property
-    def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}/metrics"
-
-
-HOST = "app-t1"
-ADDRESS = "127.0.0.1"
-
 
 def free_base(width: int = 8) -> int:
-    """The first of `width` consecutive ports nobody is listening on, so a host's sidecars can be laid out."""
+    """The first of `width` consecutive ports nobody is listening on, so tenants' port blocks can be laid out."""
     for base in range(31000, 60000, width + 3):
         held: list[socket.socket] = []
         try:
@@ -126,8 +129,18 @@ def free_base(width: int = 8) -> int:
     raise RuntimeError("no free block of ports")
 
 
+def upstream(port: int, colour: int) -> str:
+    """The header value for one colour of the tenant whose first claimed port is `port`."""
+    return f"{ADDRESS}:{port + colour}"
+
+
+def serving_router(port: int, a: int = 200, b: int = 503) -> Router:
+    """A router for the tenant at `port`, on its health port, with the two colours' statuses."""
+    return Router(port + 2, {upstream(port, 0): Answer(status=a), upstream(port, 1): Answer(status=b)})
+
+
 def placement(*entries: tuple[str, str, int]) -> str:
-    return json.dumps({"tenants": [{"tenant": slug, "host": host, "slot": slot} for slug, host, slot in entries]}) + "\n"
+    return json.dumps({"tenants": [{"tenant": slug, "host": host, "port": port} for slug, host, port in entries]}) + "\n"
 
 
 STAND_IN = """\
@@ -153,7 +166,6 @@ class Rig:
         self,
         mod: types.ModuleType,
         root: pathlib.Path,
-        base: int,
         placed: str,
         ps: dict[str, Any] | None = None,
         run: dict[str, Any] | None = None,
@@ -177,7 +189,6 @@ class Rig:
         self.cfg = mod.Config(
             docker=str(stand_in),
             hosts=((HOST, ADDRESS),) if hosts is None else hosts,
-            port_base=base,
             fetch_timeout_s=0.5,
             list_timeout_s=10.0,
             exec_timeout_s=10.0,
@@ -206,28 +217,23 @@ class Rig:
 
 
 @contextlib.contextmanager
-def rig(mod: types.ModuleType, base: int, placed: str, **kwargs: Any) -> Iterator[Rig]:
+def rig(mod: types.ModuleType, placed: str, **kwargs: Any) -> Iterator[Rig]:
     with tempfile.TemporaryDirectory() as root:
-        yield Rig(mod, pathlib.Path(root), base, placed, **kwargs)
-
-
-def sidecar_port(base: int, slot: int, colour: int) -> int:
-    return base + slot * 2 + colour
+        yield Rig(mod, pathlib.Path(root), placed, **kwargs)
 
 
 # ---- the properties -------------------------------------------------------------------
 
 
-def check_hands_one_report_of_every_colour_of_the_placed_tenants_to_the_collector(mod: types.ModuleType) -> None:
+def check_asks_each_colour_of_the_placed_tenants_and_hands_one_report_to_the_collector(mod: types.ModuleType) -> None:
     base = free_base()
+    alpha, bravo = base, base + 4
     with contextlib.ExitStack() as stack:
-        sidecars = {
-            (0, 0): stack.enter_context(Sidecar(port=sidecar_port(base, 0, 0), body=DRAINED.encode())),
-            (0, 1): stack.enter_context(Sidecar(port=sidecar_port(base, 0, 1), body=HEALTHY.encode())),
-            (3, 0): stack.enter_context(Sidecar(port=sidecar_port(base, 3, 0), body=HEALTHY.encode())),
-            (3, 1): stack.enter_context(Sidecar(port=sidecar_port(base, 3, 1), body=DRAINED.encode())),
+        routers = {
+            alpha: stack.enter_context(serving_router(alpha, a=200, b=503)),
+            bravo: stack.enter_context(serving_router(bravo, a=503, b=200)),
         }
-        r = stack.enter_context(rig(mod, base, placement(("alpha-site", HOST, 0), ("bravo-site", HOST, 3))))
+        r = stack.enter_context(rig(mod, placement(("alpha-site", HOST, alpha), ("bravo-site", HOST, bravo))))
         code, err = r.main()
         ensure(code == 0, f"a clean run exits 0, got {code}: {err}")
         execs = r.execs()
@@ -240,14 +246,18 @@ def check_hands_one_report_of_every_colour_of_the_placed_tenants_to_the_collecto
             == [
                 {
                     "tenants": [
-                        {"tenant": "alpha-site", "scrapes": [DRAINED, HEALTHY]},
-                        {"tenant": "bravo-site", "scrapes": [HEALTHY, DRAINED]},
+                        {"tenant": "alpha-site", "colours": ["serving", "not-serving"]},
+                        {"tenant": "bravo-site", "colours": ["not-serving", "serving"]},
                     ]
                 }
             ],
-            f"each colour's text goes in as it came, colour a first, from the slot's own ports: {r.reports()}",
+            f"each colour's state goes in, colour a first, from the router two above the tenant's port: {r.reports()}",
         )
-        ensure(all(sidecar.requests == ["/metrics"] for sidecar in sidecars.values()), "each colour is fetched once, at /metrics")
+        for port, router in routers.items():
+            ensure(
+                router.requests == [("/healthz", upstream(port, 0)), ("/healthz", upstream(port, 1))],
+                f"the router is asked once per colour, at /healthz, naming that colour's own upstream: {router.requests}",
+            )
         ensure("recorded read" in err, "the collector's own run line reaches the journal")
         ps = [c for c in r.calls() if c["argv"][:1] == ["ps"]]
         ensure(len(ps) == 1, "the console container is looked up once per run")
@@ -270,89 +280,116 @@ def check_the_tenants_are_the_placement_of_each_run(mod: types.ModuleType) -> No
     # No tenant is typed anywhere: a tenant the portal places is read the next run, one it no longer places is not.
     base = free_base()
     with contextlib.ExitStack() as stack:
-        for slot in (0, 1):
-            for colour in (0, 1):
-                stack.enter_context(Sidecar(port=sidecar_port(base, slot, colour), body=HEALTHY.encode()))
-        with rig(mod, base, placement(("alpha-site", HOST, 0))) as first:
+        for port in (base, base + 4):
+            stack.enter_context(serving_router(port))
+        with rig(mod, placement(("alpha-site", HOST, base))) as first:
             ensure(first.main()[0] == 0, "one placed tenant is read")
             ensure([t["tenant"] for t in first.reports()[0]["tenants"]] == ["alpha-site"], f"only the placed tenant: {first.reports()}")
-        with rig(mod, base, placement(("alpha-site", HOST, 0), ("new-site", HOST, 1))) as second:
+        with rig(mod, placement(("alpha-site", HOST, base), ("new-site", HOST, base + 4))) as second:
             ensure(second.main()[0] == 0, "a newly placed tenant is read with no step")
             ensure(
                 [t["tenant"] for t in second.reports()[0]["tenants"]] == ["alpha-site", "new-site"],
                 f"the new tenant is in the next report: {second.reports()}",
             )
-        with rig(mod, base, placement(("new-site", HOST, 1))) as third:
+        with rig(mod, placement(("new-site", HOST, base + 4))) as third:
             ensure(third.main()[0] == 0, "a tenant that is no longer placed is not read")
             ensure([t["tenant"] for t in third.reports()[0]["tenants"]] == ["new-site"], f"the removed tenant is not in the report: {third.reports()}")
 
 
-def check_a_colour_that_cannot_be_read_is_reported_as_null(mod: types.ModuleType) -> None:
-    cases: dict[str, Callable[[int], Sidecar | None]] = {
-        "answers 500": lambda port: Sidecar(port=port, status=500, body=HEALTHY.encode()),
-        "answers 404": lambda port: Sidecar(port=port, status=404, body=HEALTHY.encode()),
-        "is not at the metrics path": lambda port: Sidecar(port=port, body=HEALTHY.encode(), path="/other"),
-        "sends more than the limit": lambda port: Sidecar(port=port, body=b"a" * (mod.MAX_BODY_BYTES + 1)),
-        "is silent for longer than the limit": lambda port: Sidecar(port=port, body=HEALTHY.encode(), delay_s=1.0),
-        "drips its answer past the limit": lambda port: Sidecar(port=port, body=b"abcdefgh", drip_s=0.1),
-        "sends text that is not UTF-8": lambda port: Sidecar(port=port, body=b"\xff\xfe"),
-        "is not listening": lambda port: None,
+def check_a_colour_that_cannot_be_asked_is_reported_as_null(mod: types.ModuleType) -> None:
+    cases: dict[str, Answer] = {
+        "answers 500": Answer(status=500),
+        "answers 404": Answer(status=404),
+        "answers 204": Answer(status=204),
+        "answers a redirect": Answer(status=301),
+        "answers 429": Answer(status=429),
+        "is silent for longer than the limit": Answer(delay_s=1.0),
+        "drops the connection": Answer(drop=True),
     }
-    for name, make in cases.items():
+    for name, answer in cases.items():
         base = free_base()
-        with contextlib.ExitStack() as stack:
-            stack.enter_context(Sidecar(port=sidecar_port(base, 0, 0), body=HEALTHY.encode()))
-            bad = make(sidecar_port(base, 0, 1))
-            if bad is not None:
-                stack.enter_context(bad)
-            r = stack.enter_context(rig(mod, base, placement(("alpha-site", HOST, 0))))
-            code, err = r.main()
-            ensure(code == 1, f"a colour that {name} makes the run fail, got {code}")
-            ensure(
-                r.reports() == [{"tenants": [{"tenant": "alpha-site", "scrapes": [HEALTHY, None]}]}],
-                f"a colour that {name} is reported as null and the tenant is still handed over: {r.reports()}",
-            )
-            ensure("colour b not read" in err, f"the journal names the colour that {name}")
+        with Router(base + 2, {upstream(base, 0): Answer(status=200), upstream(base, 1): answer}):
+            with rig(mod, placement(("alpha-site", HOST, base))) as r:
+                code, err = r.main()
+                ensure(code == 1, f"a colour that {name} makes the run fail, got {code}")
+                ensure(
+                    r.reports() == [{"tenants": [{"tenant": "alpha-site", "colours": ["serving", None]}]}],
+                    f"a colour that {name} is reported as null and the tenant is still handed over: {r.reports()}",
+                )
+                ensure("colour b not read" in err, f"the journal names the colour that {name}")
+    # A router that is not listening at all: neither colour is asked.
+    with rig(mod, placement(("alpha-site", HOST, free_base()))) as r:
+        code, _ = r.main()
+        ensure(code == 1 and r.reports() == [{"tenants": [{"tenant": "alpha-site", "colours": [None, None]}]}], "no listener reads as null, null")
+
+
+def check_the_body_is_never_read_and_only_the_status_counts(mod: types.ModuleType) -> None:
+    # A router that sends a long or odd body with a 200 is still just serving: the answer is the status.
+    base = free_base()
+
+    class Chatty(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            body = b"x" * 100000
+            self.send_response(200 if self.headers.get("X-Colour-Upstream") == upstream(base, 0) else 503)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            with contextlib.suppress(OSError):
+                self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+    server = http.server.ThreadingHTTPServer((ADDRESS, base + 2), Chatty)
+    thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
+    thread.start()
+    try:
+        with rig(mod, placement(("alpha-site", HOST, base))) as r:
+            code, _ = r.main()
+            ensure(code == 0, f"a long body does not matter, got {code}")
+            ensure(r.reports() == [{"tenants": [{"tenant": "alpha-site", "colours": ["serving", "not-serving"]}]}], f"only the status counts: {r.reports()}")
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def check_a_host_that_is_down_still_hands_over_so_the_old_reading_is_replaced(mod: types.ModuleType) -> None:
     base = free_base()
-    with rig(mod, base, placement(("alpha-site", HOST, 0), ("bravo-site", HOST, 1))) as r:
+    with rig(mod, placement(("alpha-site", HOST, base), ("bravo-site", HOST, base + 4))) as r:
         code, _ = r.main()
         ensure(code == 1, "an unreadable estate fails the run")
         ensure(
-            r.reports() == [{"tenants": [{"tenant": "alpha-site", "scrapes": [None, None]}, {"tenant": "bravo-site", "scrapes": [None, None]}]}],
+            r.reports() == [{"tenants": [{"tenant": "alpha-site", "colours": [None, None]}, {"tenant": "bravo-site", "colours": [None, None]}]}],
             f"every colour of every tenant is reported as null, not left out: {r.reports()}",
         )
 
 
 def check_a_tenant_with_no_address_is_reported_as_unread_never_skipped_or_guessed(mod: types.ModuleType) -> None:
     base = free_base()
-    with contextlib.ExitStack() as stack:
-        good = [stack.enter_context(Sidecar(port=sidecar_port(base, 0, colour), body=HEALTHY.encode())) for colour in (0, 1)]
-        # A host the program has no address for, and a slot whose port is off the end of the range.
-        r = stack.enter_context(rig(mod, base, placement(("alpha-site", HOST, 0), ("lost-site", "other-host", 0), ("far-site", HOST, 40000))))
-        code, err = r.main()
-        ensure(code == 1, f"a tenant that cannot be addressed fails the run, got {code}")
-        ensure(
-            r.reports()
-            == [
-                {
-                    "tenants": [
-                        {"tenant": "alpha-site", "scrapes": [HEALTHY, HEALTHY]},
-                        {"tenant": "lost-site", "scrapes": [None, None]},
-                        {"tenant": "far-site", "scrapes": [None, None]},
-                    ]
-                }
-            ],
-            f"a tenant with no address is handed over as unread, so its old reading is replaced: {r.reports()}",
-        )
-        ensure(all(sidecar.requests == ["/metrics"] for sidecar in good), "the addressable tenant's colours are each fetched once")
-        ensure("lost-site: colour a not read" in err, "the journal names the tenant that could not be addressed")
+    with serving_router(base):
+        # A host the program has no address for, and a port whose health port is off the end of the range.
+        with rig(mod, placement(("alpha-site", HOST, base), ("lost-site", "other-host", base), ("far-site", HOST, 65534))) as r:
+            code, err = r.main()
+            ensure(code == 1, f"a tenant that cannot be addressed fails the run, got {code}")
+            ensure(
+                r.reports()
+                == [
+                    {
+                        "tenants": [
+                            {"tenant": "alpha-site", "colours": ["serving", "not-serving"]},
+                            {"tenant": "lost-site", "colours": [None, None]},
+                            {"tenant": "far-site", "colours": [None, None]},
+                        ]
+                    }
+                ],
+                f"a tenant with no address is handed over as unread, so its old reading is replaced: {r.reports()}",
+            )
+            ensure("lost-site: colour a not read" in err, "the journal names the tenant that could not be addressed")
+    # The last port that fits is still asked.
+    ensure(mod.colour_target(types.SimpleNamespace(hosts=((HOST, ADDRESS),)), mod.Placed("edge-site", HOST, 65533), 0).port == 65535, "port 65533 has its health router at 65535")
 
 
 def check_no_tenant_placed_hands_nothing_over(mod: types.ModuleType) -> None:
-    with rig(mod, free_base(), placement()) as r:
+    with rig(mod, placement()) as r:
         code, _ = r.main()
         ensure(code == 0, f"nothing to read is not a failure, got {code}")
         ensure(r.execs() == [], "an empty placement hands nothing over")
@@ -360,14 +397,14 @@ def check_no_tenant_placed_hands_nothing_over(mod: types.ModuleType) -> None:
 
 def check_no_console_container_hands_nothing_over(mod: types.ModuleType) -> None:
     for ps in ({"stdout": ""}, {"stdout": CONTAINER + "\nfedcba987654\n"}, {"stdout": "not-an-id\n"}, {"exit": 1}):
-        with rig(mod, free_base(), placement(("alpha-site", HOST, 0)), ps=ps) as r:
+        with rig(mod, placement(("alpha-site", HOST, 9300)), ps=ps) as r:
             code, _ = r.main()
             ensure(code == 1, f"{ps}: no single console container makes the run fail")
             ensure(r.execs() == [] and r.placements() == [], f"{ps}: nothing is run in a container that was not found")
 
 
 def check_a_placement_that_is_not_the_contract_hands_nothing_over(mod: types.ModuleType) -> None:
-    good = {"tenant": "alpha-site", "host": HOST, "slot": 0}
+    good = {"tenant": "alpha-site", "host": HOST, "port": 9300}
 
     def doc(*entries: Any) -> str:
         return json.dumps({"tenants": list(entries)})
@@ -378,39 +415,41 @@ def check_a_placement_that_is_not_the_contract_hands_nothing_over(mod: types.Mod
         "an extra key": json.dumps({"tenants": [good], "more": 1}),
         "no tenants key": json.dumps({}),
         "an extra tenant key": doc({**good, "address": "10.0.0.1"}),
+        "the old slot key": doc({**good, "slot": 0}),
         "a missing tenant key": doc({"tenant": "alpha-site", "host": HOST}),
         "a slug that is not a slug": doc({**good, "tenant": "Alpha Site"}),
         "a host that is not a host": doc({**good, "host": "../x"}),
         "a host that is an address": doc({**good, "host": "10.0.0.1"}),
-        "a slot that is a string": doc({**good, "slot": "0"}),
-        "a slot that is a fraction": doc({**good, "slot": 1.5}),
-        "a slot that is a boolean": doc({**good, "slot": True}),
-        "a negative slot": doc({**good, "slot": -1}),
+        "a port that is a string": doc({**good, "port": "9300"}),
+        "a port that is a fraction": doc({**good, "port": 9300.5}),
+        "a port that is a boolean": doc({**good, "port": True}),
+        "a port below the register's range": doc({**good, "port": 1023}),
+        "a port above the register's range": doc({**good, "port": 65536}),
         "a tenant that is a number": doc(7),
-        "a tenant named twice": doc(good, {**good, "slot": 1}),
-        "too many tenants": doc(*[{"tenant": f"site-{n:04d}", "host": HOST, "slot": n} for n in range(501)]),
+        "a tenant named twice": doc(good, {**good, "port": 9304}),
+        "too many tenants": doc(*[{"tenant": f"site-{n:04d}", "host": HOST, "port": 1024 + n} for n in range(501)]),
     }
     for name, text in bad.items():
-        with rig(mod, free_base(), text) as r:
+        with rig(mod, text) as r:
             code, err = r.main()
             ensure(code == 1, f"a placement with {name} fails the run, got {code}")
             ensure(r.execs() == [], f"a placement with {name} hands nothing over")
             ensure("nothing written" in err, f"the journal says nothing was written for {name}")
     for name, spec in {
         "a failing step": {"exit": 1, "stderr": "health-targets: run failed: Error\n"},
-        "a failing step that still printed a placement": {"exit": 1, "stdout": placement(("alpha-site", HOST, 0))},
+        "a failing step that still printed a placement": {"exit": 1, "stdout": placement(("alpha-site", HOST, 9300))},
         "a step that prints too much": {"stdout": " " * (256 * 1024 + 1)},
         "a step that prints bytes that are not UTF-8": {"stdout": "\ud800"},
     }.items():
-        with rig(mod, free_base(), "", placed_spec=spec) as r:
+        with rig(mod, "", placed_spec=spec) as r:
             code, _ = r.main()
             ensure(code == 1 and r.execs() == [], f"{name} hands nothing over and fails the run")
 
 
 def check_a_collector_that_fails_fails_the_run(mod: types.ModuleType) -> None:
     base = free_base()
-    with Sidecar(port=sidecar_port(base, 0, 0), body=HEALTHY.encode()), Sidecar(port=sidecar_port(base, 0, 1), body=HEALTHY.encode()):
-        with rig(mod, base, placement(("alpha-site", HOST, 0)), run={"exit": 1}) as r:
+    with serving_router(base):
+        with rig(mod, placement(("alpha-site", HOST, base)), run={"exit": 1}) as r:
             code, err = r.main()
             ensure(code == 1, "a collector that exits non-zero fails the run")
             ensure("the collector exited 1" in err, "the journal names the exit")
@@ -418,8 +457,8 @@ def check_a_collector_that_fails_fails_the_run(mod: types.ModuleType) -> None:
 
 def check_the_children_get_no_environment(mod: types.ModuleType) -> None:
     base = free_base()
-    with Sidecar(port=sidecar_port(base, 0, 0), body=HEALTHY.encode()), Sidecar(port=sidecar_port(base, 0, 1), body=HEALTHY.encode()):
-        with rig(mod, base, placement(("alpha-site", HOST, 0))) as r:
+    with serving_router(base):
+        with rig(mod, placement(("alpha-site", HOST, base))) as r:
             r.main()
             ensure(len(r.calls()) == 3, "the container lookup, the placement and the hand-over all ran")
             for call in r.calls():
@@ -427,9 +466,9 @@ def check_the_children_get_no_environment(mod: types.ModuleType) -> None:
                 ensure(extra == [], f"the children get PATH alone, got {extra}")
 
 
-def check_no_tenant_can_be_typed_and_only_private_hosts_and_a_port_base_are_taken(mod: types.ModuleType) -> None:
-    for arguments in (["alpha-site=http://10.20.1.30:9300/metrics"], [""], ["x", "y"]):
-        with rig(mod, free_base(), placement(("alpha-site", HOST, 0))) as r:
+def check_no_tenant_can_be_typed_and_only_private_hosts_are_taken(mod: types.ModuleType) -> None:
+    for arguments in (["alpha-site=http://10.20.1.30:9300/healthz"], [""], ["x", "y"]):
+        with rig(mod, placement(("alpha-site", HOST, 9300))) as r:
             code, _ = r.main(arguments)
             ensure(code == 2, f"{arguments!r} is a usage error, got {code}")
             ensure(r.calls() == [], f"{arguments!r} runs nothing")
@@ -453,24 +492,36 @@ def check_no_tenant_can_be_typed_and_only_private_hosts_and_a_port_base_are_take
         except mod.UsageError:
             continue
         raise AssertionError(f"{bad!r} is not a list of private hosts")
-    ensure(mod.parse_port_base("10100") == 10100, "a port base parses")
-    for bad in ("", "0", "80", "1023", "65535", "70000", "10100.5", "-1", "abc", "010100"):
-        try:
-            mod.parse_port_base(bad)
-        except mod.UsageError:
-            continue
-        raise AssertionError(f"{bad!r} is not a port base")
 
     # The program as the unit runs it: the environment is the only configuration, and a bad one stops it.
-    for env in ({}, {"HEALTH_PORT_BASE": "10100", "HEALTH_HOSTS": "app-t1=8.8.8.8"}, {"HEALTH_HOSTS": good_hosts}, {"HEALTH_PORT_BASE": "80"}):
-        with tempfile.TemporaryDirectory() as root, unittest.mock.patch.dict(os.environ, env, clear=True):
+    for env in ({"HEALTH_HOSTS": "app-t1=8.8.8.8"}, {"HEALTH_HOSTS": "app-t1"}):
+        with unittest.mock.patch.dict(os.environ, env, clear=True):
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 code = mod.main([])
-            ensure(code == 2, f"{env}: a missing or unusable setting is a usage error, got {code}")
-    with unittest.mock.patch.dict(os.environ, {"HEALTH_PORT_BASE": "10100", "HEALTH_HOSTS": good_hosts}, clear=True):
+            ensure(code == 2, f"{env}: an unusable setting is a usage error, got {code}")
+    ensure(not hasattr(mod, "PORT_BASE_ENV") and not hasattr(mod, "PORTS_PER_SLOT"), "no port base or per-slot rule is left: the register's own port is used")
+    with unittest.mock.patch.dict(os.environ, {"HEALTH_HOSTS": good_hosts}, clear=True):
         config = mod.config_from_environment(dict(os.environ))
-        ensure(config.port_base == 10100 and dict(config.hosts)["app-t2"] == "10.20.1.202", "the two settings make the configuration")
+        ensure(dict(config.hosts)["app-t2"] == "10.20.1.202", "the one setting makes the configuration")
+
+
+def claim_offsets(claim_text: str) -> tuple[int, int, int]:
+    """The offsets of colour a, colour b and the health port from the first claimed port, as the claim line prints them."""
+    line = next((entry for entry in claim_text.splitlines() if "port_a=" in entry and not entry.lstrip().startswith("#")), "")
+    found = re.search(r"port_a=\{port(?: \+ (\d+))?\} port_b=\{port(?: \+ (\d+))?\} port_health=\{port(?: \+ (\d+))?\}", line)
+    ensure(found is not None, f"the claim line is not the tenant_entry shape: {line!r}")
+    assert found is not None
+    return tuple(int(group or 0) for group in found.groups())  # type: ignore[return-value]
+
+
+def check_the_port_offsets_are_the_tenant_entry_claim(mod: types.ModuleType, claim_text: str | None = None) -> None:
+    offsets = claim_offsets(CLAIM.read_text() if claim_text is None else claim_text)
+    ensure(
+        (mod.PORT_A_OFFSET, mod.PORT_B_OFFSET, mod.PORT_HEALTH_OFFSET) == offsets,
+        f"the program's offsets {(mod.PORT_A_OFFSET, mod.PORT_B_OFFSET, mod.PORT_HEALTH_OFFSET)} are not the claim line's {offsets}",
+    )
+    ensure(tuple(mod.COLOUR_OFFSETS) == offsets[:2], "the colours asked are colour a and colour b, at the claim line's offsets")
 
 
 def check_the_units(_mod: types.ModuleType) -> None:
@@ -481,7 +532,7 @@ def check_the_units(_mod: types.ModuleType) -> None:
         "the service runs the installed program with no argument: no tenant is passed to it",
     )
     ensure("$HEALTH_TENANTS" not in service and "HEALTH_TENANTS" not in PROGRAM.read_text(), "no tenant list is anywhere in the unit or the program")
-    ensure("EnvironmentFile=/etc/branchleft/health-collect.env" in service, "the host settings come from the host file")
+    ensure("EnvironmentFile=/etc/branchleft/health-collect.env" in service, "the host setting comes from the host file")
     ensure("User=" not in service, "it runs as root, as the Docker socket needs")
     timer = TIMER.read_text()
     ensure("OnUnitActiveSec=60s" in timer, "the timer fires 60 seconds after the last run finished")
@@ -490,9 +541,10 @@ def check_the_units(_mod: types.ModuleType) -> None:
 
 
 CHECKS: dict[str, Callable[[types.ModuleType], None]] = {
-    "hands_over": check_hands_one_report_of_every_colour_of_the_placed_tenants_to_the_collector,
+    "hands_over": check_asks_each_colour_of_the_placed_tenants_and_hands_one_report_to_the_collector,
     "placement_is_the_tenants": check_the_tenants_are_the_placement_of_each_run,
-    "unread_colour": check_a_colour_that_cannot_be_read_is_reported_as_null,
+    "unread_colour": check_a_colour_that_cannot_be_asked_is_reported_as_null,
+    "status_only": check_the_body_is_never_read_and_only_the_status_counts,
     "host_down": check_a_host_that_is_down_still_hands_over_so_the_old_reading_is_replaced,
     "no_address": check_a_tenant_with_no_address_is_reported_as_unread_never_skipped_or_guessed,
     "no_tenants": check_no_tenant_placed_hands_nothing_over,
@@ -500,7 +552,8 @@ CHECKS: dict[str, Callable[[types.ModuleType], None]] = {
     "placement_contract": check_a_placement_that_is_not_the_contract_hands_nothing_over,
     "collector_fails": check_a_collector_that_fails_fails_the_run,
     "env": check_the_children_get_no_environment,
-    "settings": check_no_tenant_can_be_typed_and_only_private_hosts_and_a_port_base_are_taken,
+    "settings": check_no_tenant_can_be_typed_and_only_private_hosts_are_taken,
+    "offsets": check_the_port_offsets_are_the_tenant_entry_claim,
     "units": check_the_units,
 }
 
@@ -556,14 +609,14 @@ class Sabotage(unittest.TestCase):
 
     def test_a_program_that_leaves_an_unread_colour_out_is_red(self) -> None:
         # The colour that did answer would then be read alone, and a stopped colour would look healthy.
-        module = self.broken("            scrapes.append(None)\n", "            pass\n")
+        module = self.broken("            states.append(None)\n", "            pass\n")
         self.assert_red(module, "unread_colour")
         self.assert_red(module, "host_down")
 
     def test_a_program_that_skips_a_tenant_it_could_not_read_is_red(self) -> None:
         module = self.broken(
-            "        entries.append({'tenant': tenant.slug, 'scrapes': scrapes})",
-            "        if complete:\n            entries.append({'tenant': tenant.slug, 'scrapes': scrapes})",
+            "        entries.append({'tenant': tenant.slug, 'colours': colours})",
+            "        if complete:\n            entries.append({'tenant': tenant.slug, 'colours': colours})",
         )
         self.assert_red(module, "unread_colour")
         self.assert_red(module, "host_down")
@@ -575,14 +628,14 @@ class Sabotage(unittest.TestCase):
     def test_a_program_that_reports_success_with_an_unread_colour_is_red(self) -> None:
         self.assert_red(self.broken("and ok else 1", "else 1"), "unread_colour")
 
-    def test_a_program_that_takes_any_status_is_red(self) -> None:
-        self.assert_red(self.broken("if response.status != 200:", "if False:"), "unread_colour")
+    def test_a_program_that_takes_any_status_as_an_answer_is_red(self) -> None:
+        self.assert_red(self.broken("    raise NotRead(f'the health router answered {status}')", "    return NOT_SERVING"), "unread_colour")
 
-    def test_a_program_with_no_size_cap_is_red(self) -> None:
-        self.assert_red(self.broken("if len(body) > MAX_BODY_BYTES:", "if False:"), "unread_colour")
+    def test_a_program_that_reads_the_body_is_red(self) -> None:
+        self.assert_red(self.broken("        status = response.status\n", "        status = response.status if len(response.read()) < 1000 else 0\n"), "status_only")
 
-    def test_a_program_with_no_deadline_is_red(self) -> None:
-        self.assert_red(self.broken("if time.monotonic() > deadline:", "if False:"), "unread_colour")
+    def test_a_program_with_no_timeout_is_red(self) -> None:
+        self.assert_red(self.broken("HTTPConnection(target.host, target.port, timeout=cfg.fetch_timeout_s)", "HTTPConnection(target.host, target.port)"), "unread_colour")
 
     def test_a_program_that_runs_in_any_container_is_red(self) -> None:
         self.assert_red(self.broken("if len(ids) != 1 or", "if len(ids) < 1 or"), "no_container")
@@ -601,8 +654,9 @@ class Sabotage(unittest.TestCase):
 
     def test_a_program_that_reads_the_tenants_from_nowhere_is_red(self) -> None:
         # A program whose tenants do not come from the placement reads none, however many are placed.
-        self.assert_red(self.broken("        placed = list_placed(cfg, container)", "        placed = []"), "hands_over")
-        self.assert_red(self.broken("        placed = list_placed(cfg, container)", "        placed = []"), "placement_is_the_tenants")
+        module = self.broken("        placed = list_placed(cfg, container)", "        placed = []")
+        self.assert_red(module, "hands_over")
+        self.assert_red(module, "placement_is_the_tenants")
 
     def test_a_program_that_reads_the_placement_once_and_remembers_it_is_red(self) -> None:
         # A tenant list kept from an earlier run would keep a removed tenant and miss a new one.
@@ -614,17 +668,43 @@ class Sabotage(unittest.TestCase):
         )
         self.assert_red(module, "placement_is_the_tenants")
 
-    def test_a_program_that_puts_every_slot_on_one_port_is_red(self) -> None:
-        self.assert_red(self.broken("placed.slot * PORTS_PER_SLOT + colour", "colour"), "hands_over")
+    def test_a_program_that_leaves_the_colour_out_of_the_check_is_red(self) -> None:
+        # The router answers 503 to a check that names no colour, so both would read as not serving.
+        self.assert_red(self.broken("headers={COLOUR_HEADER: target.upstream}", "headers={}"), "hands_over")
+
+    def test_a_program_that_names_the_same_colour_twice_is_red(self) -> None:
+        self.assert_red(self.broken("f'{ip}:{port + colour_offset}'", "f'{ip}:{port}'"), "hands_over")
+
+    def test_a_program_that_asks_the_wrong_port_is_red(self) -> None:
+        module = self.broken("PORT_HEALTH_OFFSET = 2", "PORT_HEALTH_OFFSET = 1")
+        self.assert_red(module, "hands_over")
+        self.assert_red(module, "offsets")
+
+    def test_a_program_whose_offsets_drift_from_the_claim_line_is_red(self) -> None:
+        # The invariant is held in two copies, the program's and the vendored claim line; each is broken in turn.
+        self.assert_red(self.broken("PORT_B_OFFSET = 1", "PORT_B_OFFSET = 2"), "offsets")
+        self.assert_red(self.broken("PORT_A_OFFSET = 0", "PORT_A_OFFSET = 1"), "offsets")
+        real = load(PROGRAM, "health_collect_for_claim")
+        text = CLAIM.read_text()
+        check_the_port_offsets_are_the_tenant_entry_claim(real, text)
+        for target, replacement in (
+            ("port_b={port + 1}", "port_b={port + 2}"),
+            ("port_health={port + 2}", "port_health={port + 3}"),
+            ("port_a={port}", "port_a={port + 1}"),
+        ):
+            self.assertEqual(text.count(target), 1, f"the claim sabotage target must occur exactly once: {target!r}")
+            with self.assertRaises(AssertionError):
+                check_the_port_offsets_are_the_tenant_entry_claim(real, text.replace(target, replacement))
 
     def test_a_program_that_guesses_an_address_for_an_unknown_host_is_red(self) -> None:
         self.assert_red(self.broken("dict(cfg.hosts).get(placed.host)", "dict(cfg.hosts).get(placed.host, '127.0.0.1')"), "no_address")
 
-    def test_a_program_that_wraps_a_port_off_the_end_of_the_range_is_red(self) -> None:
-        self.assert_red(self.broken("if address is None or not 0 < port < 65536:", "if address is None:"), "no_address")
+    def test_a_program_that_refuses_a_port_that_fits_is_red(self) -> None:
+        # The range's last port is allowed; a program that shortens it would never ask a tenant at the end.
+        self.assert_red(self.broken("health_port > PORT_MAX", "health_port > PORT_MAX - 5"), "no_address")
 
     def test_a_program_that_takes_any_placement_is_red(self) -> None:
-        self.assert_red(self.broken("or type(slot) is not int or not 0 <= slot < 65536", ""), "placement_contract")
+        self.assert_red(self.broken("or type(port) is not int or not PORT_MIN <= port <= PORT_MAX", ""), "placement_contract")
         self.assert_red(self.broken("    if len({entry.slug for entry in placed}) != len(placed):", "    if False:"), "placement_contract")
         self.assert_red(self.broken("or set(document) != {'tenants'}", ""), "placement_contract")
 

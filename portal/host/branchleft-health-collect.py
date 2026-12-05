@@ -1,10 +1,10 @@
 #!/usr/bin/python3 -I
-# Carries each tenant's drain-sidecar health into the portal, once a minute
+# Carries each tenant's colour health into the portal, once a minute
 # (branchleft-health-collect.timer). Installed root-owned, mode 0700, at
 # /usr/local/sbin/branchleft-health-collect, on ops1. See
 # branchleft-health-collect.md for why it is a native program, what it runs, how it
 # learns its tenants from the portal's own placement record, and the one rule that a
-# colour it could not read is never written as healthy.
+# colour it could not ask is never written as healthy.
 from __future__ import annotations
 
 import dataclasses
@@ -15,8 +15,6 @@ import os
 import re
 import subprocess
 import sys
-import time
-import urllib.parse
 
 PROG = 'branchleft-health-collect'
 DOCKER = '/usr/bin/docker'
@@ -36,11 +34,22 @@ PLACEMENT = ('node', 'dist/collector/healthTargetsMain.js')
 # What the children get: no inherited environment, so no DOCKER_HOST or the like.
 CHILD_ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'}
 
-METRICS_PATH = '/metrics'
-# A sidecar's text is a dozen short lines. The collector refuses a colour longer
-# than this (MAX_SCRAPE_CHARS in healthReport.ts), so a longer one is not read.
-MAX_BODY_BYTES = 16 * 1024
-MAX_COLOURS = 2
+# A tenant's app host claims three ports for it at onboarding and records the first,
+# `app_host_port` (the tenant_entry program's claim line, `port_a=<p> port_b=<p+1>
+# port_health=<p+2>`): colour a's Ghost there, colour b's one above, and the health
+# router two above. A test holds these offsets to a copy of that claim line.
+PORT_A_OFFSET = 0
+PORT_B_OFFSET = 1
+PORT_HEALTH_OFFSET = 2
+COLOUR_OFFSETS = (PORT_A_OFFSET, PORT_B_OFFSET)
+# The router answers `GET /healthz` only, and picks the colour from this header, whose
+# value is the colour's own upstream, `<host address>:<colour port>`. It answers 200 for
+# a colour that serves and 503 for any other state of it, drained or not ready, and says
+# no more: it carries no version.
+HEALTH_PATH = '/healthz'
+COLOUR_HEADER = 'X-Colour-Upstream'
+SERVING = 'serving'
+NOT_SERVING = 'not-serving'
 MAX_CHILD_LOG_BYTES = 64 * 1024
 USAGE_EXIT = 2
 
@@ -48,13 +57,12 @@ USAGE_EXIT = 2
 SLUG = re.compile(r'[a-z][a-z0-9-]{1,24}[a-z0-9]')
 # The same shape a placement host has (PLACEMENT_HOST_PATTERN): a short name.
 HOST = re.compile(r'[a-z][a-z0-9-]{0,61}[a-z0-9]')
-# A slot's sidecar for each colour, in the slot's own order: the host's base port, then
-# two ports a slot (colour a, colour b), as the broker allocates a slot's colour ports.
-PORTS_PER_SLOT = 2
+# A tenant's first claimed port: the register's own range (APP_HOST_PORT_MIN, _MAX).
+PORT_MIN = 1024
+PORT_MAX = 65535
 MAX_PLACED_BYTES = 256 * 1024
 MAX_PLACED = 500
 HOSTS_ENV = 'HEALTH_HOSTS'
-PORT_BASE_ENV = 'HEALTH_PORT_BASE'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -63,9 +71,7 @@ class Config:
     # Each tenant host's private address, by the short name the portal places a tenant under.
     # These are facts about hosts, which the estate fixes, not about tenants.
     hosts: tuple[tuple[str, str], ...] = ()
-    # The first sidecar port on every tenant host (the slot-0 colour a).
-    port_base: int = 0
-    # The whole fetch of one colour, connect to last byte, so one slow colour cannot hold the minute.
+    # The whole check of one colour, connect to the status line, so one slow colour cannot hold the minute.
     fetch_timeout_s: float = 5.0
     list_timeout_s: float = 30.0
     exec_timeout_s: float = 60.0
@@ -73,14 +79,16 @@ class Config:
 
 @dataclasses.dataclass(frozen=True)
 class Target:
+    # The host's private address and its health router's port, and the upstream the check names.
     host: str
     port: int
+    upstream: str
 
 
 @dataclasses.dataclass(frozen=True)
 class Tenant:
     slug: str
-    # One entry per colour, colour a first; None where the program has no address to dial.
+    # One entry per colour, colour a first; None where the program has no address to ask.
     colours: tuple[Target | None, ...]
 
 
@@ -88,7 +96,8 @@ class Tenant:
 class Placed:
     slug: str
     host: str
-    slot: int
+    # The first of the three ports the tenant's app host claimed for it (`app_host_port`).
+    port: int
 
 
 class UsageError(Exception):
@@ -103,27 +112,20 @@ def log(message: str) -> None:
     sys.stderr.write(f'{PROG}: {message}\n')
 
 
-def parse_target(address: str) -> Target:
-    """`http://<private IPv4>:<port>/metrics` and nothing else: no name, no login, no query, no other scheme."""
+def health_target(address: str, port: int, colour_offset: int) -> Target | None:
+    """The router on `port + PORT_HEALTH_OFFSET` at a private IPv4 address, asked about one colour.
+
+    None where that port would be past the end of the range: not wrapped, not clipped."""
+    health_port = port + PORT_HEALTH_OFFSET
+    if not PORT_MIN <= port or health_port > PORT_MAX:
+        return None
     try:
-        parts = urllib.parse.urlsplit(address)
-        port = parts.port
-        host = parts.hostname
+        ip = ipaddress.IPv4Address(address)
     except ValueError:
-        raise UsageError('a sidecar address is not a URL') from None
-    if parts.scheme != 'http' or parts.username is not None or parts.password is not None:
-        raise UsageError('a sidecar address must be plain http with no login')
-    if parts.path != METRICS_PATH or parts.query or parts.fragment:
-        raise UsageError(f'a sidecar address must end in {METRICS_PATH}, with nothing after it')
-    if host is None or port is None or not 0 < port < 65536:
-        raise UsageError('a sidecar address needs an address and a port')
-    try:
-        ip = ipaddress.IPv4Address(host)
-    except ValueError:
-        raise UsageError('a sidecar address must be an IPv4 address, not a name') from None
+        raise UsageError('a host address must be an IPv4 address, not a name') from None
     if not ip.is_private:
-        raise UsageError('a sidecar address must be a private address')
-    return Target(str(ip), port)
+        raise UsageError('a host address must be a private address')
+    return Target(str(ip), health_port, f'{ip}:{port + colour_offset}')
 
 
 def parse_hosts(text: str) -> tuple[tuple[str, str], ...]:
@@ -145,33 +147,20 @@ def parse_hosts(text: str) -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
-def parse_port_base(text: str) -> int:
-    if re.fullmatch(r'[0-9]{4,5}', text) is None or not 1024 <= int(text) < 65535:
-        raise UsageError(f'{PORT_BASE_ENV} is a port from 1024 to 65534')
-    return int(text)
-
-
 def config_from_environment(environ: dict[str, str]) -> Config:
-    return Config(
-        hosts=parse_hosts(environ.get(HOSTS_ENV, '')),
-        port_base=parse_port_base(environ.get(PORT_BASE_ENV, '')),
-    )
+    return Config(hosts=parse_hosts(environ.get(HOSTS_ENV, '')))
 
 
-def sidecar_address(cfg: Config, placed: Placed, colour: int) -> Target | None:
-    """The sidecar of one colour of a placed tenant's slot, or None where its host has no address here.
-
-    The port is the host's base plus two a slot, colour a then colour b. A port off the end of the range
-    is a placement that cannot be read, so None, not a wrapped or clipped port."""
+def colour_target(cfg: Config, placed: Placed, colour_offset: int) -> Target | None:
+    """The health check of one colour of a placed tenant, or None where its host has no address here."""
     address = dict(cfg.hosts).get(placed.host)
-    port = cfg.port_base + placed.slot * PORTS_PER_SLOT + colour
-    if address is None or not 0 < port < 65536:
+    if address is None:
         return None
-    return parse_target(f'http://{address}:{port}{METRICS_PATH}')
+    return health_target(address, placed.port, colour_offset)
 
 
 def parse_placed(text: str) -> list[Placed]:
-    """What the console container prints: `{"tenants":[{"tenant","host","slot"}]}` and nothing else."""
+    """What the console container prints: `{"tenants":[{"tenant","host","port"}]}` and nothing else."""
     try:
         document = json.loads(text)
     except ValueError:
@@ -183,16 +172,16 @@ def parse_placed(text: str) -> list[Placed]:
         raise NotRead('the placement had too many tenants')
     placed: list[Placed] = []
     for entry in entries:
-        if not isinstance(entry, dict) or set(entry) != {'tenant', 'host', 'slot'}:
+        if not isinstance(entry, dict) or set(entry) != {'tenant', 'host', 'port'}:
             raise NotRead('a placed tenant was not the contract')
-        slug, host, slot = entry['tenant'], entry['host'], entry['slot']
+        slug, host, port = entry['tenant'], entry['host'], entry['port']
         if (
             not isinstance(slug, str) or SLUG.fullmatch(slug) is None
             or not isinstance(host, str) or HOST.fullmatch(host) is None
-            or type(slot) is not int or not 0 <= slot < 65536
+            or type(port) is not int or not PORT_MIN <= port <= PORT_MAX
         ):
             raise NotRead('a placed tenant was not the contract')
-        placed.append(Placed(slug, host, slot))
+        placed.append(Placed(slug, host, port))
     if len({entry.slug for entry in placed}) != len(placed):
         raise NotRead('the placement named a tenant twice')
     return placed
@@ -213,32 +202,25 @@ def run(
 
 
 def fetch(cfg: Config, target: Target) -> str:
-    """One colour's sidecar text, or NotRead. No redirect is followed and no proxy is used."""
-    deadline = time.monotonic() + cfg.fetch_timeout_s
+    """One colour's state, or NotRead. No redirect is followed and no proxy is used.
+
+    The answer is its status alone: 200 is serving, 503 is not serving, and any other status
+    is not an answer from the router. The body is never read. A router that is silent is
+    cut off by the socket timeout, on the connect, the send and the status line each."""
     connection = http.client.HTTPConnection(target.host, target.port, timeout=cfg.fetch_timeout_s)
     try:
-        connection.request('GET', METRICS_PATH, headers={'Accept': 'text/plain'})
+        connection.request('GET', HEALTH_PATH, headers={COLOUR_HEADER: target.upstream})
         response = connection.getresponse()
-        if response.status != 200:
-            raise NotRead(f'the sidecar answered {response.status}')
-        body = bytearray()
-        while True:
-            if time.monotonic() > deadline:
-                raise NotRead('the sidecar was too slow')
-            chunk = response.read(4096)
-            if not chunk:
-                break
-            body.extend(chunk)
-            if len(body) > MAX_BODY_BYTES:
-                raise NotRead('the sidecar text is too long')
+        status = response.status
     except (OSError, http.client.HTTPException) as exc:
-        raise NotRead(f'the sidecar could not be read: {type(exc).__name__}') from None
+        raise NotRead(f'the health router could not be asked: {type(exc).__name__}') from None
     finally:
         connection.close()
-    try:
-        return bytes(body).decode('utf-8')
-    except UnicodeDecodeError:
-        raise NotRead('the sidecar text is not UTF-8') from None
+    if status == 200:
+        return SERVING
+    if status == 503:
+        return NOT_SERVING
+    raise NotRead(f'the health router answered {status}')
 
 
 def find_collector_container(cfg: Config) -> str:
@@ -281,21 +263,21 @@ def list_placed(cfg: Config, container: str) -> list[Placed]:
 
 
 def read_tenant(cfg: Config, tenant: Tenant) -> tuple[list[str | None], bool]:
-    """One entry per colour, None where it was not read, and whether every colour was read."""
-    scrapes: list[str | None] = []
+    """One state per colour, None where it was not asked, and whether every colour was."""
+    states: list[str | None] = []
     complete = True
     for colour, target in zip('ab', tenant.colours):
         try:
             if target is None:
-                raise NotRead('no address for its host or slot')
-            scrapes.append(fetch(cfg, target))
+                raise NotRead('no address for its host, or its ports are off the end of the range')
+            states.append(fetch(cfg, target))
         except NotRead as exc:
             # The collector writes this tenant as unknown: the colour that did answer is
-            # not enough to say which colour serves.
+            # not enough to say that exactly one colour serves.
             log(f'{tenant.slug}: colour {colour} not read: {exc}')
-            scrapes.append(None)
+            states.append(None)
             complete = False
-    return scrapes, complete
+    return states, complete
 
 
 def hand_over(cfg: Config, container: str, report: bytes) -> bool:
@@ -342,10 +324,10 @@ def main(argv: list[str], cfg: Config | None = None) -> int:
     ok = True
     entries: list[dict[str, object]] = []
     for entry in placed:
-        tenant = Tenant(entry.slug, tuple(sidecar_address(cfg, entry, colour) for colour in range(PORTS_PER_SLOT)))
-        scrapes, complete = read_tenant(cfg, tenant)
+        tenant = Tenant(entry.slug, tuple(colour_target(cfg, entry, offset) for offset in COLOUR_OFFSETS))
+        colours, complete = read_tenant(cfg, tenant)
         ok = ok and complete
-        entries.append({'tenant': tenant.slug, 'scrapes': scrapes})
+        entries.append({'tenant': tenant.slug, 'colours': colours})
     report = json.dumps({'tenants': entries}).encode('utf-8')
     return 0 if hand_over(cfg, container, report) and ok else 1
 

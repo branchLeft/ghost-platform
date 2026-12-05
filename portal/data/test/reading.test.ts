@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { MalformedScrapeError, deriveReading, parseScrape } from '../src/reading.js';
+import {
+  MalformedScrapeError,
+  deriveColourReading,
+  deriveReading,
+  parseScrape,
+} from '../src/reading.js';
 
 const scrape = (drained: boolean, version?: string, match?: boolean): string =>
   [
@@ -95,5 +100,23 @@ describe('deriveReading', () => {
     expect(deriveReading([scrape(false, '6.55.0', true), scrape(false, '6.54.0', false)])).toEqual(
       unknown
     );
+  });
+});
+
+describe('deriveColourReading', () => {
+  const unknown = { health: 'unknown', reportedVersion: null, versionMatch: null };
+
+  it('is healthy, with no version, when exactly one colour serves and every colour answered', () => {
+    const healthy = { health: 'healthy', reportedVersion: null, versionMatch: null };
+    expect(deriveColourReading(['serving', 'not-serving'])).toEqual(healthy);
+    expect(deriveColourReading(['not-serving', 'serving'])).toEqual(healthy);
+  });
+
+  it('is unknown when no colour serves, both serve, or any colour was not asked', () => {
+    expect(deriveColourReading(['not-serving', 'not-serving'])).toEqual(unknown);
+    expect(deriveColourReading(['serving', 'serving'])).toEqual(unknown);
+    expect(deriveColourReading(['serving', null])).toEqual(unknown);
+    expect(deriveColourReading([null, null])).toEqual(unknown);
+    expect(deriveColourReading([])).toEqual(unknown);
   });
 });
