@@ -3,14 +3,33 @@ import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import type { ResetReply } from '../../src/controlPlaneDemoBroker.js';
 import { sweepOnce, type ExpiredTerm, type ReaperStore } from '../../src/controlPlaneDemoReaper.js';
 
-/** A store that holds the given expired terms and records every write in order. */
+const SLOT_HOLDING = new Set(['LIVE', 'EXTENDED', 'EXPIRING']);
+
+/**
+ * A store that holds the given expired terms and records every write in order.
+ * `due` is the set of demos whose term has passed by the database's clock; a
+ * test moves a demo out of it to model an extension that landed in between.
+ */
 function fakeStore(terms: ExpiredTerm[], hostnames: Record<string, string | null> = {}) {
   const writes: string[] = [];
   const retired = new Set<string>();
   const state = new Map(terms.map((t) => [t.demoId, t.state]));
+  const due = new Set(terms.map((t) => t.demoId));
+  let sweeping = false;
   const store: ReaperStore = {
     async expiredTerms() {
-      return terms.filter((t) => state.has(t.demoId));
+      return terms
+        .filter((t) => due.has(t.demoId) && SLOT_HOLDING.has(state.get(t.demoId) ?? ''))
+        .map((t) => ({ demoId: t.demoId, state: state.get(t.demoId) ?? t.state }));
+    },
+    async expireIfDue(demoId) {
+      const now = state.get(demoId) ?? '';
+      if (!due.has(demoId) || !SLOT_HOLDING.has(now)) return false;
+      if (now !== 'EXPIRING') {
+        writes.push(`EXPIRING:${demoId}`);
+        state.set(demoId, 'EXPIRING');
+      }
+      return true;
     },
     async transition(demoId, to) {
       writes.push(`${to}:${demoId}`);
@@ -28,8 +47,17 @@ function fakeStore(terms: ExpiredTerm[], hostnames: Record<string, string | null
       }
       retired.add(label);
     },
+    async exclusive(work) {
+      if (sweeping) return undefined;
+      sweeping = true;
+      try {
+        return await work();
+      } finally {
+        sweeping = false;
+      }
+    },
   };
-  return { store, writes, state };
+  return { store, writes, state, due };
 }
 
 function fakeBroker(reply: ResetReply) {
@@ -148,16 +176,69 @@ describe('the demo reaper sweep', () => {
     expect(writes).toEqual(['retire:abc', 'PURGED:d1']);
   });
 
+  it.each(['EXTENDED', 'PROMOTING'] as const)(
+    'a demo moved to %s between the list and the move is not reset (stale read)',
+    async (to) => {
+      const { store, writes, state, due } = fakeStore([EXPIRED]);
+      const { slots, broker } = fakeBroker('free');
+      const listed = store.expiredTerms;
+      store.expiredTerms = async () => {
+        const found = await listed.call(store);
+        // The extension (or promotion) lands after the list was read.
+        state.set('d1', to);
+        if (to === 'EXTENDED') due.delete('d1');
+        return found;
+      };
+      const report = await sweepOnce({
+        store,
+        broker,
+        slotOf: async () => SLOT,
+        ping: async () => {},
+        log: () => {},
+      });
+      expect(report.outcomes.get('d1')).toBe('no-longer-due');
+      expect(slots).toEqual([]);
+      expect(writes).toEqual([]);
+      expect(state.get('d1')).toBe(to);
+    }
+  );
+
+  it('two concurrent sweeps send exactly one reset', async () => {
+    const { store, writes } = fakeStore([EXPIRED]);
+    const { slots, broker } = fakeBroker('free');
+    let pings = 0;
+    const deps = {
+      store,
+      broker,
+      slotOf: async () => SLOT,
+      ping: async () => {
+        pings += 1;
+      },
+      log: () => {},
+    };
+    const [first, second] = await Promise.all([sweepOnce(deps), sweepOnce(deps)]);
+    expect(slots).toEqual([SLOT]);
+    expect(writes.filter((w) => w.startsWith('PURGED'))).toEqual(['PURGED:d1']);
+    expect([first.skipped, second.skipped].sort()).toEqual([false, true]);
+    expect(pings).toBe(1);
+  });
+
   it('a failed sweep query does not ping the dead-man signal', async () => {
     const store: ReaperStore = {
       async expiredTerms() {
         throw new Error('database unreachable');
+      },
+      async expireIfDue() {
+        return false;
       },
       async transition() {},
       async hostname() {
         return null;
       },
       async retireHostname() {},
+      async exclusive(work) {
+        return work();
+      },
     };
     let pings = 0;
     await expect(

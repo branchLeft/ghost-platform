@@ -4,7 +4,9 @@
  * whose term has passed while it still holds a slot, and for each one, in
  * order:
  *
- * 1. moves a LIVE or EXTENDED demo to EXPIRING (the state machine allows it);
+ * 1. moves the demo to EXPIRING, but only if, in the store's own transaction,
+ *    it still holds a slot and its term has still passed (a demo extended or
+ *    promoted since the list was read is skipped);
  * 2. sends the broker's ordinary signed `/reset` for the demo's slot;
  * 3. only when the reset answers `free`, retires the demo's hostname in the
  *    register and records PURGED.
@@ -39,9 +41,20 @@ export interface ExpiredTerm {
  */
 export interface ReaperStore {
   expiredTerms(): Promise<readonly ExpiredTerm[]>;
-  transition(demoId: string, to: 'EXPIRING' | 'PURGED'): Promise<unknown>;
+  /**
+   * Moves the demo to EXPIRING if, re-checked in the same transaction as the
+   * write, it still holds a slot and its term has passed. Resolves false, and
+   * writes nothing, when it no longer does.
+   */
+  expireIfDue(demoId: string): Promise<boolean>;
+  transition(demoId: string, to: 'PURGED'): Promise<unknown>;
   hostname(demoId: string): Promise<string | null>;
   retireHostname(label: string): Promise<void>;
+  /**
+   * Runs `work` while no other sweep does. Resolves undefined, without running
+   * `work`, when another sweep holds the guard.
+   */
+  exclusive<T>(work: () => Promise<T>): Promise<T | undefined>;
 }
 
 export interface ReaperDeps {
@@ -55,10 +68,12 @@ export interface ReaperDeps {
   readonly log: (line: string) => void;
 }
 
-export type ReapOutcome = 'purged' | 'held' | 'slot-unknown' | 'failed';
+export type ReapOutcome = 'purged' | 'held' | 'slot-unknown' | 'no-longer-due' | 'failed';
 
 export interface SweepReport {
   readonly outcomes: ReadonlyMap<string, ReapOutcome>;
+  /** True when another sweep was running, so this one sent nothing and did not ping. */
+  readonly skipped: boolean;
 }
 
 /**
@@ -73,7 +88,10 @@ async function reapOne(deps: ReaperDeps, term: ExpiredTerm): Promise<ReapOutcome
     return 'slot-unknown';
   }
   try {
-    if (term.state !== 'EXPIRING') await store.transition(term.demoId, 'EXPIRING');
+    if (!(await store.expireIfDue(term.demoId))) {
+      log(`reap demo ${term.demoId}: no longer past its term, left alone`);
+      return 'no-longer-due';
+    }
     const reply = await broker.reset(slot);
     if (reply !== 'free') {
       log(
@@ -100,16 +118,23 @@ async function reapOne(deps: ReaperDeps, term: ExpiredTerm): Promise<ReapOutcome
   }
 }
 
-/**
- * One sweep over every expired term. Throws only when the query itself fails,
- * and then does not ping.
- */
-export async function sweepOnce(deps: ReaperDeps): Promise<SweepReport> {
+/** One sweep's body, run only while it holds the store's guard. */
+async function runSweep(deps: ReaperDeps): Promise<SweepReport> {
   const terms = await deps.store.expiredTerms();
   const outcomes = new Map<string, ReapOutcome>();
   for (const term of terms) {
     outcomes.set(term.demoId, await reapOne(deps, term));
   }
   await deps.ping();
-  return { outcomes };
+  return { outcomes, skipped: false };
+}
+
+/**
+ * One sweep over every expired term. At most one sweep runs at a time: a sweep
+ * that finds another running returns `skipped` and sends nothing. Throws only
+ * when the query itself fails, and then does not ping.
+ */
+export async function sweepOnce(deps: ReaperDeps): Promise<SweepReport> {
+  const report = await deps.store.exclusive(() => runSweep(deps));
+  return report ?? { outcomes: new Map(), skipped: true };
 }
