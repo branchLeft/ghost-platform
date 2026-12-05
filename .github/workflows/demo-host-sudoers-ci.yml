@@ -106,6 +106,30 @@ jobs:
             chmod 0755 /usr/bin/systemctl
             cp /usr/bin/systemctl /usr/local/bin/systemctl
 
+            # A fake docker for the occupancy steps below: `start` registers the
+            # slot'"'"'s mail credential and `reset` purges it through the spool'"'"'s
+            # own CLI, run with `docker compose ... exec`. This one logs every
+            # argv, and answers `register` the way the shim does, with a key on
+            # stdout, so the checks can prove the key never reached an argv. It
+            # lists no credential rows, so `reset` runs `purge-lease` and no
+            # `remove`. The image-load checks further down replace it.
+            mkdir -p /etc/branchleft
+            touch /var/log/fake-docker.log
+            chmod 0644 /var/log/fake-docker.log
+            cat > /usr/local/bin/docker <<"OCCUPANCY_DOCKER_EOF"
+          #!/bin/sh
+          echo "$@" >> /var/log/fake-docker.log
+          case " $* " in
+            *" dist/cli.js register "*)
+              echo "API key (shown once):"
+              echo "kQ3vT9xLm2Zp8RwYc5HdN7sUa1BeF4gJ6iOtXyV0zCk"
+              ;;
+          esac
+          exit 0
+          OCCUPANCY_DOCKER_EOF
+            chmod 0755 /usr/local/bin/docker
+            MAIL_KEY=kQ3vT9xLm2Zp8RwYc5HdN7sUa1BeF4gJ6iOtXyV0zCk
+
             echo "--- sudo -l: the enumerated invocation must be allowed ---"
             sudo -l -U broker /usr/local/sbin/branchleft-slot 0 reset
 
@@ -162,11 +186,59 @@ jobs:
             fi
             echo "accepted, and systemctl called correctly, as required"
 
+            echo "--- the first start minted the occupancy record and the key files, root 0600, and the key is in no argv ---"
+            record=/var/lib/branchleft/demo-occupancy/0
+            if [ "$(stat -c "%U:%a" "$record")" != "root:600" ]; then
+              echo "::error::the occupancy record is not root 0600:"
+              stat -c "%U:%a %n" "$record"
+              exit 1
+            fi
+            for colour in a b; do
+              keyfile=/etc/branchleft/demo-0-$colour.env
+              if [ "$(stat -c "%U:%a" "$keyfile")" != "root:600" ]; then
+                echo "::error::$keyfile is not root 0600"
+                exit 1
+              fi
+              if [ "$(cat "$keyfile")" != "GHOST_BULK_EMAIL_API_KEY=$MAIL_KEY" ]; then
+                echo "::error::$keyfile does not hold the key the spool issued"
+                exit 1
+              fi
+            done
+            if grep -qF "$MAIL_KEY" /var/log/fake-docker.log; then
+              echo "::error::the mail key appears in a docker argv:"
+              cat /var/log/fake-docker.log
+              exit 1
+            fi
+            if [ "$(grep -c " register " /var/log/fake-docker.log)" != "1" ]; then
+              echo "::error::expected exactly one register call:"
+              cat /var/log/fake-docker.log
+              exit 1
+            fi
+            occupancy="$(cat "$record")"
+            echo "--- a second start keeps the occupancy and registers nothing ---"
+            su broker -c "sudo -n /usr/local/sbin/branchleft-slot 0 b start"
+            if [ "$(cat "$record")" != "$occupancy" ] || [ "$(grep -c " register " /var/log/fake-docker.log)" != "1" ]; then
+              echo "::error::a second start changed the occupancy or registered again"
+              cat /var/log/fake-docker.log
+              exit 1
+            fi
+            echo "record and key files as required, the key in no argv, the second start kept it"
+
             echo "--- real sudo + real wrapper: reset stops both colours and wipes slot state ---"
             : > /var/log/fake-systemctl.log
             mkdir -p /opt/branchleft/demo-0
             touch /opt/branchleft/demo-0/leftover
+            : > /var/log/fake-docker.log
             su broker -c "sudo -n /usr/local/sbin/branchleft-slot 0 reset"
+            if ! grep -qF "dist/cli.js purge-lease $occupancy" /var/log/fake-docker.log; then
+              echo "::error::reset did not purge the occupancy:"
+              cat /var/log/fake-docker.log
+              exit 1
+            fi
+            if [ -e "$record" ] || [ -e /etc/branchleft/demo-0-a.env ] || [ -e /etc/branchleft/demo-0-b.env ]; then
+              echo "::error::reset left the occupancy record or a key file behind"
+              exit 1
+            fi
             if [ "$(cat /var/log/fake-systemctl.log)" != "$(printf "stop branchleft-compose@demo-0-a\nstop branchleft-compose@demo-0-b")" ]; then
               echo "::error::reset did not stop exactly both colours in order, got:"
               cat /var/log/fake-systemctl.log

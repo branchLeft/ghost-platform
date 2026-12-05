@@ -31,43 +31,96 @@ against it is the exact defect this module exists to not have.
 Per LLD-2 §02: validate that argv is exactly the enumerated shape, take an
 exclusive lock on the named slot so two reconciles cannot interleave, then
 start or stop the one systemd unit that shape names -- or for `reset`,
-stop both of a slot's colour units and wipe the slot's own state: the slot
-directory, the two env files, and the contents of the slot's Ghost data
-volume and content volume (see "Content volume emptying" below; the
-adapters volume is never touched). For
-every slot/colour/reset invocation it never touches the Docker socket,
-with one exception, `start` (see "Start creates the slot's volumes" below):
-systemctl is the privileged primitive everywhere else -- a docker
-command is root with no gradation, which is the exact erosion enumeration
-exists to avoid. It never accepts a path as an argument, never writes
-`/etc/branchleft/<slot>-<colour>.env` (the broker writes that,
-unprivileged, before ever asking for a start), and never reads or touches
-anything outside the one slot its argv names.
+stop both of a slot's colour units, purge the occupant's mail and credential,
+and wipe the slot's own state: the slot directory, the two env files, and the
+contents of the slot's Ghost data volume and content volume (see "Content volume
+emptying" below; the adapters volume is never touched). For every
+slot/colour/reset invocation it never touches the Docker socket directly, with
+two exceptions: `start` creates the slot's volumes (see "Start creates the slot's
+volumes" below), and `start` and `reset` run the mail spool's own CLI inside the
+spool container (see "The occupancy record" below), each with an explicit argv
+list. systemctl is the privileged primitive everywhere else -- a docker command
+is root with no gradation, which is the exact erosion enumeration exists to
+avoid. It never accepts a path as an argument, writes
+`/etc/branchleft/demo-<slot>-<colour>.env` only as the occupancy's key file at
+the first `start` of a new occupant (see "The occupancy record" below), and never
+reads or touches anything outside the one slot its argv names.
 
-## Reset and the slot's mail credential
+## The occupancy record
 
-`reset` removes both `demo-<slot>-<colour>.env` files, and with them the
-slot's `GHOST_BULK_EMAIL_API_KEY`. It does not touch the mail spool, and it
-cannot: the spool keeps only a salted hash of each key, so there is no
-plaintext to write back; this wrapper holds no key, never reaches the spool's
-SQLite file and never touches the Docker socket. So after a reset the slot's
-`slot-<uid>.<demoMailDomain>` row in the spool is stale (nothing holds its key)
-and the slot cannot send until a new key is provisioned.
+The slot's occupant gets a mail identity that the host mints and the host
+purges. The broker never names a lease to this wrapper, and there is no purge
+verb: the purge is part of the existing `reset`, and the key is made by the
+existing `start`. (Decided 5 Dec.)
 
-The shim CLI is the other half, run by the operator who writes the new env
-file (the file is operator-written, see above):
+**The record.** `/var/lib/branchleft/demo-occupancy/<slot>` (`OCCUPANCY_DIR`)
+holds the occupancy id: 26 Crockford characters from `secrets`, the first at
+most 7, so it is also a valid ULID and the shape the spool's `--lease` takes. The
+directory is created `0700` and the record `0600`, both root-owned, under the
+state root the broker cannot write. A record is believed only when the directory
+is root-owned and writable by no one else, and the record is a regular file with
+one link, root-owned, mode exactly `0600`, holding one well-formed id, opened
+`O_NOFOLLOW | O_NONBLOCK` and checked on the open descriptor. A wrong mode, a
+wrong owner, a link, a hard link, a FIFO or a malformed id refuses the `start`
+or `reset` with nothing started and nothing purged.
 
-- retire the stale row with `remove slot-<uid>.<demoMailDomain> --confirm
-  slot-<uid>.<demoMailDomain>` ([`cli.md#remove`](../../services/mailgun-shim/src/cli.md#remove)),
-  then `register` it again for the next lease and write the printed key into
-  both new env files; or
-- skip the `remove` and run `register slot-<uid>.<demoMailDomain>
-  --sender-domain <demoMailDomain> --rotate`, which replaces the key in one
-  step.
+**`start <slot> <colour>`, before the unit starts** (`_provision_occupancy`):
 
-Writing the key back automatically from the reset path would need a privileged
-path from this wrapper into the spool and a place for the wrapper to put a
-plaintext key; neither exists, and neither is added here.
+1. No record: read the slot's `compose.yml` for the From local part
+   (`_mail_local_part`), mint an id, write the record, register the slot's
+   credential in the spool for that id, and write the printed key into **both**
+   colours' key files, so a swap that starts the other colour finds it.
+2. A record: keep it. Mint nothing, register nothing. A key file for the started
+   colour must exist; a record with a key file for one colour and not the other
+   is refused.
+3. The one exception is a record with no key file for either colour. Only a first
+   `start` that failed after writing the record leaves that, and no unit ever
+   started, so no Ghost holds a key to lose: the credential is registered again
+   under the same id so the slot is not stuck until a reset.
+
+**The credential.** `register slot-<uid>.<DEMO_MAIL_DOMAIN> --sender-domain
+<DEMO_MAIL_DOMAIN> --lease <id> --rotate`, plus `--sender-local-part <local>` when
+the compose file names a From address, run inside the spool container:
+`docker compose -f /opt/branchleft/mail-spool/compose.yml --env-file
+/etc/branchleft/mail-spool.env exec -T mail-spool node dist/cli.js ...`, an argv
+list under `timeout`, stdin closed, output captured. `--rotate` replaces a row an
+earlier occupant or an operator left. The compose file is the broker's, so it is
+input to a root process: its credential domain must be this slot's own, its From
+address a plain local part at `DEMO_MAIL_DOMAIN`, and both the same in both
+colours, or the `start` is refused before a record is written. This is also the
+drift guard for `DEMO_MAIL_DOMAIN`, which equals the broker's
+`BROKER_DEMO_MAIL_DOMAIN`: a mismatch is a refusal, not a 401 on every send.
+
+**The handover.** The key reaches the slot's Ghost through the colour unit's own
+`EnvironmentFile=-/etc/branchleft/demo-<slot>-<colour>.env`, which Compose
+substitutes into `GHOST_BULK_EMAIL_API_KEY`. The file is written whole
+(`GHOST_BULK_EMAIL_API_KEY=<key>`), by a new file made exclusively beside it at
+`0600`, flushed, and renamed over it, so a link planted at the name is replaced
+and never written through. The key is never in argv (the shim prints it, the
+wrapper reads it from the captured output), never printed, never in an error
+message (a failed spool call names the command and its exit status and nothing it
+printed), and never in a log. It exists in the shim's output, in this process's
+memory, and in the two key files.
+
+**`reset <slot>`**, once both colours are stopped and the compose file has been
+read, and before anything is wiped: read the record (a bad one refuses here);
+`purge-lease <id>` deletes that occupancy's unsent mail; the slot's credential
+row is removed by `remove <its own credential domain>`; then the record is
+deleted. The row is removed only when `list` shows it, so a retry after a failure
+part-way finishes the job, and the record outlives the purge so the retry has the
+id. No record purges nothing and the reset goes on. The wipe that follows removes
+the key files with the rest, as before.
+
+**What this does not cover.** A slot upgraded in place with a running colour and
+no record gets a new key at its next `start`, which leaves the running colour on
+the old one until it is restarted. Demo slots are reset between occupants, so this
+is a one-off at roll-out. Shim calls are bounded at 6 s each, inside the broker's
+30 s default for one wrapper call with the volume creates; a reset with a row to
+remove makes three calls.
+
+**Sudo.** None of this adds a sudoers line. It is the same `<slot> <colour>
+start` and `<slot> reset` invocations; the wrapper runs as root and reaches the
+spool itself.
 
 ## The email-batches verb
 
