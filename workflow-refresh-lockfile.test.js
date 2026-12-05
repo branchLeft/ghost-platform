@@ -131,8 +131,11 @@ test('no expression is expanded inside any run block', () => {
 });
 
 test('every action is pinned to a full commit sha', () => {
-  const uses = [...body.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
-  assert.ok(uses.length >= 5);
+  // The one local composite that pins pnpm and setup-node once is the only unpinned `uses`.
+  const uses = [...body.matchAll(/uses: (\S+)/g)]
+    .map((m) => m[1])
+    .filter((u) => u !== './.github/actions/setup-pnpm-node');
+  assert.ok(uses.length >= 3);
   for (const u of uses) {
     assert.match(u, /@[0-9a-f]{40}$/, `unpinned action: ${u}`);
   }
