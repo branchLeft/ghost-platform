@@ -14,14 +14,30 @@ services:
   # for its own init-shim-data step: the named volume Docker creates is
   # root-owned until something chowns it.
   init-hc-data:
-    image: node:26.5.0-bookworm-slim
+    image: node:26.5.0-bookworm-slim@sha256:2d49d876e96237d76de412761cf05dbfe5aee325cc4406a4d41d5824c5bb8beb
     user: root
+    read_only: true
+    cap_drop: [ALL]
+    # Root with no capability cannot chown; CHOWN is the one this step is for.
+    cap_add: [CHOWN]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 32m
+    cpus: 0.25
+    pids_limit: 16
     volumes:
       - hc_data:/data
     command: ['chown', '999:999', '/data']
 
   healthchecks:
-    image: healthchecks/healthchecks:latest
+    image: healthchecks/healthchecks:v5.0.3@sha256:5eb96eb72dc63ac24743f1c0fc4469931155329e05c9781a0809320de0ae479c
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 100
     ports:
       - '8095:8000'
     volumes:
