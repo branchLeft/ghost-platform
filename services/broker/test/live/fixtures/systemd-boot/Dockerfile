@@ -11,7 +11,6 @@
 # repo root) so this Dockerfile can COPY the real `demo-host/provision/`
 # wrapper -- the exact files RUNBOOK-broker-deploy.md's install steps 1-3
 # use, never a copy -- alongside `services/broker`'s own built bundle.
-# standards-allow-next-line CON-4 systemd must be PID 1 as root: the fixture is the real init under proof, run --privileged
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 RUN apt-get update -qq \
