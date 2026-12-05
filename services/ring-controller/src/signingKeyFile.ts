@@ -2,6 +2,8 @@ import { createPrivateKey, createPublicKey } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
+import { isLedgerWriterCredentials } from './ledgerS3Sink.js';
+import type { LedgerWriterCredentials } from './ledgerS3Sink.js';
 
 /**
  * Reads the promotion-record keys from files. The permission model the private
@@ -21,7 +23,8 @@ export type KeyFileFailure =
   | 'not-a-private-key'
   | 'not-a-public-key'
   | 'not-an-ed25519-key'
-  | 'not-an-rsa-key';
+  | 'not-an-rsa-key'
+  | 'not-a-credential';
 
 /**
  * Names the failure and the path, never the file's content: this error reaches
@@ -73,11 +76,11 @@ function failureFor(error: unknown): KeyFileFailure {
  * on the opened file, so nothing can be swapped in between the check and the
  * read.
  */
-async function loadPrivateKeyFile(
+async function loadPrivateKeyFile<T>(
   path: string,
   options: SigningKeyFileOptions,
-  parse: (content: Buffer) => KeyObject
-): Promise<KeyObject> {
+  parse: (content: Buffer) => T
+): Promise<T> {
   const ownerUid = options.ownerUid ?? process.geteuid?.();
   if (ownerUid === undefined) throw new KeyFileError('owner-unknown', path);
 
@@ -142,6 +145,29 @@ export async function loadRsaPrivateKeyFile(
     }
     if (key.asymmetricKeyType !== 'rsa') throw new KeyFileError('not-an-rsa-key', path);
     return key;
+  });
+}
+
+/**
+ * Loads the ledger writer's Object Storage key: a file of two lines, the access key id and
+ * then the secret key, under the same permission model as a private key. The key can put
+ * under the ledger folder and nothing else. A file that is not exactly that is refused with
+ * `not-a-credential`, and the error names the path and never a line of it.
+ */
+export async function loadLedgerWriterKeyFile(
+  path: string,
+  options: SigningKeyFileOptions = {}
+): Promise<LedgerWriterCredentials> {
+  return loadPrivateKeyFile(path, options, (content) => {
+    const match = /^([^\r\n]+)\n([^\r\n]+)\n?$/.exec(content.toString('utf8'));
+    const credentials = {
+      accessKeyId: match?.[1] ?? '',
+      secretAccessKey: match?.[2] ?? '',
+    };
+    if (match === null || !isLedgerWriterCredentials(credentials)) {
+      throw new KeyFileError('not-a-credential', path);
+    }
+    return credentials;
   });
 }
 

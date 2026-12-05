@@ -3,6 +3,7 @@
  * source in a throwaway copy, asserts the property FAILS on that copy, then
  * asserts it HOLDS on the real module.
  */
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import * as realLedger from '../../src/promotionLedger.js';
@@ -171,7 +172,33 @@ describe('a seq is saved before anything is uploaded', () => {
         });
       const first = await refused(() => make(recordingSink(2)).publish(ENTRIES)); // body up, signature fails
       const second = await make(recordingSink()).publish(ENTRIES);
-      return first && second.seq === 2;
+      return first && second.seq === Math.floor(NOW.getTime() / 1000) + 1;
+    });
+  });
+});
+
+describe('a lost seq file never sends the seq backwards', () => {
+  it('the first seq after the file is lost is not below the last one published', async () => {
+    const dropFloor = ledgerMutation(
+      'Math.max((await readSeq(seqPath)) + 1, Math.floor(issued.getTime() / 1000))',
+      '(await readSeq(seqPath)) + 1'
+    );
+    await expectPair([dropFloor], async (mod) => {
+      const dir = await makeDir(dirs);
+      const keys = makeKeys();
+      const seqPath = join(dir, 'seq.json');
+      const make = (now: Date) =>
+        mod.createLedgerPublisher({
+          seqPath,
+          privateKey: keys.privateKey,
+          publicKey: keys.publicKey,
+          sink: recordingSink(),
+          now: () => now,
+        });
+      const before = await make(NOW).publish(ENTRIES);
+      await rm(seqPath);
+      const after = await make(new Date(NOW.getTime() + 60_000)).publish(ENTRIES);
+      return after.seq > before.seq;
     });
   });
 });

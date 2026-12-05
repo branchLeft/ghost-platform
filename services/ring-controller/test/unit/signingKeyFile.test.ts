@@ -3,7 +3,12 @@ import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeTempDir } from '../../src/atomicFile.js';
-import { KeyFileError, loadPublicKeyFile, loadSigningKeyFile } from '../../src/signingKeyFile.js';
+import {
+  KeyFileError,
+  loadLedgerWriterKeyFile,
+  loadPublicKeyFile,
+  loadSigningKeyFile,
+} from '../../src/signingKeyFile.js';
 import { removeAll } from './helpers/chainFixtures.js';
 import { keyBody, makeKeyFiles, type KeyFiles } from './helpers/keyFiles.js';
 
@@ -257,5 +262,63 @@ describe('loadPublicKeyFile', () => {
     const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
     await writeFile(ec, publicKey.export({ type: 'spki', format: 'pem' }));
     expect((await refusal(loadPublicKeyFile(ec))).code).toBe('not-an-ed25519-key');
+  });
+});
+
+describe('loadLedgerWriterKeyFile reads the two-line writer key under the private-key rules', () => {
+  const ACCESS = 'WRITERACCESSKEY0001';
+  const SECRET = 'writer-secret-0123456789abcdef';
+
+  async function credentialFile(content: string, mode = 0o400): Promise<string> {
+    const path = join(await keyDir(), 'ledger-writer.key');
+    await writeFile(path, content, { mode: 0o600 });
+    await chmod(path, mode);
+    return path;
+  }
+
+  it.each([
+    ['a final newline', `${ACCESS}\n${SECRET}\n`],
+    ['no final newline', `${ACCESS}\n${SECRET}`],
+  ])('loads a file with %s', async (_label, content) => {
+    const credentials = await loadLedgerWriterKeyFile(await credentialFile(content));
+    expect(credentials).toEqual({ accessKeyId: ACCESS, secretAccessKey: SECRET });
+  });
+
+  it.each([
+    ['one line', ACCESS],
+    ['three lines', `${ACCESS}\n${SECRET}\nextra\n`],
+    ['a blank line between', `${ACCESS}\n\n${SECRET}\n`],
+    ['windows line endings', `${ACCESS}\r\n${SECRET}\r\n`],
+    ['an access key id that is too short', `SHORT\n${SECRET}\n`],
+    ['a secret with a space', `${ACCESS}\nwriter secret with spaces 0123\n`],
+    ['an empty file', ''],
+  ])('refuses %s as not-a-credential, printing none of it', async (_label, content) => {
+    const path = await credentialFile(content);
+    const error = await refusal(loadLedgerWriterKeyFile(path));
+    expect(error.code).toBe('not-a-credential');
+    expect(error.message).toContain(path);
+    const printable = everythingPrintable(error);
+    expect(printable).not.toContain(SECRET);
+    expect(printable).not.toContain(ACCESS);
+  });
+
+  it.each([0o440, 0o640, 0o644, 0o604])('refuses mode %o', async (mode) => {
+    const path = await credentialFile(`${ACCESS}\n${SECRET}\n`, mode);
+    expect((await refusal(loadLedgerWriterKeyFile(path))).code).toBe('loose-permissions');
+  });
+
+  it('refuses a symlink and a missing file', async () => {
+    const path = await credentialFile(`${ACCESS}\n${SECRET}\n`);
+    const link = join(await keyDir(), 'link.key');
+    await symlink(path, link);
+    expect((await refusal(loadLedgerWriterKeyFile(link))).code).toBe('symlink');
+    expect((await refusal(loadLedgerWriterKeyFile(`${path}.absent`))).code).toBe('missing');
+  });
+
+  it('refuses a file the expected owner does not own', async () => {
+    const path = await credentialFile(`${ACCESS}\n${SECRET}\n`);
+    const uid = process.geteuid?.() as number;
+    const error = await refusal(loadLedgerWriterKeyFile(path, { ownerUid: uid + 1 }));
+    expect(error.code).toBe('wrong-owner');
   });
 });
