@@ -71,7 +71,13 @@ export function createFrontDoor(options: FrontDoorOptions) {
     request: IncomingMessage,
     response: ServerResponse
   ): Promise<void> {
-    const path = new URL(request.url ?? '/', options.publicOrigin).pathname;
+    let path: string;
+    try {
+      path = new URL(request.url ?? '/', options.publicOrigin).pathname;
+    } catch {
+      // A target no URL parser accepts (for example `//[`) is a bad request, not a crash.
+      return send(response, 400, 'BAD_REQUEST');
+    }
     const method = request.method ?? 'GET';
     const isForm = path === '/' || path === '/request';
     const isProvision = path === '/provision';

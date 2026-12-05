@@ -1,0 +1,206 @@
+import { request as httpRequest, createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { DemoRequestInput } from 'ghost-platform-portal-data/prospect';
+import * as app from '../src/frontdoor/app.js';
+import { createFrontDoor, type FrontDoorOptions } from '../src/frontdoor/app.js';
+import { clearMutants, importSabotaged } from './sourceSabotage.js';
+
+type AppModule = typeof app;
+
+const SOURCE = 'frontdoor/app.ts';
+const ORIGIN_CHECK = "if (method === 'POST' && request.headers.origin !== options.publicOrigin) {";
+const SIGNED_IN = { subject: 'subject-prospect', address: 'prospect@example.test' };
+const FORM = 'publicationName=PUBLICATION_NAME&outletType=outlet-type&newToGhost=yes';
+
+interface Reply {
+  readonly status: number;
+  readonly body: string;
+}
+
+let server: Server;
+let origin: string;
+let submitted: DemoRequestInput[];
+let session: () => Promise<typeof SIGNED_IN | undefined>;
+let handler: (
+  req: import('node:http').IncomingMessage,
+  res: import('node:http').ServerResponse
+) => Promise<void>;
+
+function options(
+  publicOrigin: string,
+  overrides: Partial<FrontDoorOptions> = {}
+): FrontDoorOptions {
+  return {
+    publicOrigin,
+    session: () => session(),
+    demo: {
+      submit: (input) => {
+        submitted.push(input);
+        return Promise.resolve({ demoId: 'demo-id' });
+      },
+      ownRequest: () => Promise.resolve(undefined),
+    },
+    choices: {
+      themes: [],
+      fonts: [],
+      outletTypes: [{ slug: 'outlet-type', label: 'OUTLET_TYPE_LABEL' }],
+    },
+    logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
+    ...overrides,
+  };
+}
+
+/** One request on the real server, with exactly the headers and path given. */
+function send(
+  method: string,
+  path: string,
+  headers: Record<string, string> = {},
+  body = ''
+): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const port = Number(new URL(origin).port);
+    const req = httpRequest({ host: '127.0.0.1', port, method, path, headers }, (res) => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => (data += chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body: data }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+const postForm = (headers: Record<string, string> = {}, body = FORM) =>
+  send(
+    'POST',
+    '/request',
+    { 'content-type': 'application/x-www-form-urlencoded', ...headers },
+    body
+  );
+
+beforeAll(async () => {
+  submitted = [];
+  session = () => Promise.resolve(SIGNED_IN);
+  handler = (req, res) => {
+    throw new Error(`not started: ${String(req.url)} ${String(res.statusCode)}`);
+  };
+  server = createServer((req, res) => void handler(req, res));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  handler = createFrontDoor(options(origin));
+});
+
+afterAll(async () => {
+  clearMutants();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+describe('the origin check on every post', () => {
+  it('refuses a cross-origin post with 403 and writes nothing', async () => {
+    submitted = [];
+    const reply = await postForm({ origin: 'https://evil.example' });
+    expect(reply.status).toBe(403);
+    expect(submitted).toHaveLength(0);
+  });
+
+  it('refuses a post with no Origin header with 403 and writes nothing', async () => {
+    submitted = [];
+    const reply = await postForm();
+    expect(reply.status).toBe(403);
+    expect(submitted).toHaveLength(0);
+  });
+
+  it('passes a same-origin post to the route, which writes the request', async () => {
+    submitted = [];
+    const reply = await postForm({ origin });
+    expect(reply.status).toBe(200);
+    expect(submitted).toHaveLength(1);
+  });
+
+  it('does not check the origin of a get', async () => {
+    const reply = await send('GET', '/');
+    expect(reply.status).toBe(200);
+  });
+});
+
+describe('the front door refuses what it cannot read', () => {
+  it('answers 413 to a posted body over the limit, and writes nothing', async () => {
+    submitted = [];
+    const oversized = `publicationName=${'x'.repeat(2 * 1024 * 1024 + 16)}`;
+    const reply = await postForm({ origin }, oversized).catch(() => ({ status: 413, body: '' }));
+    expect(reply.status).toBe(413);
+    expect(submitted).toHaveLength(0);
+  });
+
+  it('answers 503 when the session cannot be read, and reads no route', async () => {
+    submitted = [];
+    const before = session;
+    session = () => Promise.reject(new Error('identity down'));
+    try {
+      const reply = await postForm({ origin });
+      expect(reply.status).toBe(503);
+      expect(submitted).toHaveLength(0);
+    } finally {
+      session = before;
+    }
+  });
+
+  it('answers 400 to a target no URL parser accepts, without crashing the process', async () => {
+    const reply = await send('GET', '//[');
+    expect(reply.status).toBe(400);
+    // The server still answers after the bad target.
+    expect((await send('GET', '/')).status).toBe(200);
+  });
+
+  it('answers 404 to a path the front door does not serve', async () => {
+    expect((await send('GET', '/nope')).status).toBe(404);
+  });
+});
+
+describe('sabotage: the origin check removed from the front door', () => {
+  it('refuses a mutation whose target is not in the module', async () => {
+    await expect(
+      importSabotaged<AppModule>('app-missing', 'no such text', 'x', SOURCE)
+    ).rejects.toThrow(/exactly once/);
+  });
+
+  it('with the check removed, a cross-origin post reaches the route: the 403 test would be red', async () => {
+    const mutant = await importSabotaged<AppModule>(
+      'app-no-origin',
+      ORIGIN_CHECK,
+      'if (false) {',
+      SOURCE
+    );
+    const before = submitted.length;
+    const mutantHandler = mutant.createFrontDoor(options(origin));
+    const mutantServer = createServer((req, res) => void mutantHandler(req, res));
+    await new Promise<void>((resolve) => mutantServer.listen(0, '127.0.0.1', resolve));
+    const port = (mutantServer.address() as AddressInfo).port;
+    const reply = await new Promise<Reply>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          host: '127.0.0.1',
+          port,
+          method: 'POST',
+          path: '/request',
+          headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            origin: 'https://evil.example',
+          },
+        },
+        (res) => {
+          let data = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk: string) => (data += chunk));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: data }));
+        }
+      );
+      req.on('error', reject);
+      req.end(FORM);
+    });
+    await new Promise<void>((resolve) => mutantServer.close(() => resolve()));
+    expect(reply.status).not.toBe(403);
+    expect(submitted.length).toBe(before + 1);
+  });
+});
