@@ -514,6 +514,47 @@ carries file content, and the loader writes to no log. `loadPublicKeyFile`
 refuses a file holding a private key: Node would derive the public half from
 it, and the signer-key check would then compare a key with itself.
 
+## sshSignature.ts and promotionLedger.ts
+
+The signed ledger an app host reads to move a stack (`promote_host` and its
+applier in `shared-infra`). Nothing in this package yet decides what it says or
+sends it anywhere: these two files make a ledger the host accepts and refuse to
+hand on one it would not.
+
+- **One key.** The ledger is signed with the record-signing key the role already
+  makes, with no second key and no `ssh-keygen` on the controller's host. A
+  signature from `ssh-keygen -Y sign` is an ordinary Ed25519 signature over a
+  fixed blob (the text `SSHSIG`, the namespace, the hash name and the hash of the
+  message) inside an armoured envelope that carries the public key.
+  `signSshSignature` writes that envelope with `node:crypto`; `assertSshSignature`
+  reads one, strictly. Tests run both directions against the real `ssh-keygen`
+  with the host's arguments (namespace `branchleft-promotion-ledger`, principal
+  `ring-controller`), so a drift in the format is a red test.
+- **The key line the host trusts.** `sshPublicKeyLine` turns the committed
+  public half into the `ssh-ed25519 ...` line the role's signer input takes. A
+  test holds it to the role's own pattern.
+- **The envelope's key is never trusted.** It is compared with the expected key
+  and refused if it differs. The namespace, the reserved field, the hash name and
+  every length are checked, and trailing bytes are refused.
+- **What a ledger body is.** `renderLedgerBody` writes the host's schema exactly
+  (`v`, `seq`, `issued`, `expires`, `entries` of `uid`, `image`, `version`) and
+  throws a `LedgerRefusedError` for anything the host refuses whole: a uid
+  outside 30000 to 30999 or repeated, an image that is not `name@sha256:<64 hex>`
+  (a tag or registry port included), a version not `MAJOR.MINOR.PATCH`, a window
+  over 36 hours, a body over 1 MiB. The error names the failure and never a value.
+  The host's own parser is the authority; this one is the same rule at the source.
+- **Publishing.** `createLedgerPublisher.publish` takes the whole set of entries,
+  renders, signs, and checks its own signature against the committed public half
+  before it sends anything, so a private key that is not that half's is a refusal
+  with nothing uploaded. It saves `seq` (one more than the last, from a file in
+  the state directory, written atomically) before the first upload, so a failed
+  upload can skip a number and never reuse one. It then writes the body and the
+  signature, in that order, to a `LedgerSink`. A tick that lands between the two
+  sees a mismatched pair, which the host refuses without changing anything.
+- **Not here.** The sink that writes to the bucket (a typed S3 writer), the
+  entries (adapter 4), and a call from a tick. The place and the choice of key are
+  in `ghost-platform-docs`, `31-promotion-ledger-publication.md`.
+
 ## promotionRecorder.ts
 
 The recorder is the log plus the recorded head. `record` does, in order: read

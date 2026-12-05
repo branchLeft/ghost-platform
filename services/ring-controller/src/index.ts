@@ -220,3 +220,31 @@ export {
   runReleaseTick,
 } from './releaseTick.js';
 export type { TickDependencies, TickOutcome } from './releaseTick.js';
+export {
+  assertSshSignature,
+  isSshSignature,
+  signSshSignature,
+  sshPublicKeyLine,
+  SshSignatureError,
+} from './sshSignature.js';
+export type { SshSignatureFailure } from './sshSignature.js';
+export {
+  LEDGER_BODY_NAME,
+  LEDGER_NAMESPACE,
+  LEDGER_PRINCIPAL,
+  LEDGER_SIGNATURE_NAME,
+  LedgerRefusedError,
+  createLedgerPublisher,
+  isLedgerSignature,
+  renderLedgerBody,
+  signLedgerBody,
+} from './promotionLedger.js';
+export type {
+  LedgerContent,
+  LedgerEntry,
+  LedgerFailure,
+  LedgerPublisher,
+  LedgerPublisherOptions,
+  LedgerSink,
+  PublishedLedger,
+} from './promotionLedger.js';
