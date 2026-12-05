@@ -108,7 +108,7 @@ class FakeDocker:
                 index += 2
             elif argv[index] in ("--rm", "-i"):
                 index += 1
-            elif argv[index] in ("--network", "--log-driver"):
+            elif argv[index] in ("--network", "--log-driver", "--user"):
                 index += 2
             else:
                 break
@@ -424,6 +424,31 @@ class ErasureTests(unittest.TestCase):
             key.unlink()
         with self.assertRaises(rd.DrillConfigError):
             rd.prove_erasure(runner=FakeDocker(), image="img", identity_dir=self.ids, scratch_dir=self.scratch)
+
+
+class AgeDecryptUserTests(unittest.TestCase):
+    """The identity is a 0600 file in a 0700 directory, so the recovery image,
+    which no longer runs as root, can only read it as the caller's own uid."""
+
+    def test_the_container_runs_as_the_callers_uid_and_gid(self):
+        calls: list[list[str]] = []
+
+        def runner(argv, **_kwargs):
+            calls.append(list(argv))
+            return _completed(argv)
+
+        rd.age_decrypt(runner=runner, image="img", ciphertext=b"x", identity_paths=[pathlib.Path("/k/a.key")])
+        argv = calls[0]
+        self.assertIn("--user", argv)
+        self.assertEqual(argv[argv.index("--user") + 1], f"{os.getuid()}:{os.getgid()}")
+        self.assertLess(argv.index("--user"), argv.index("img"))
+
+    def test_the_shell_proof_passes_the_same_flag_on_its_identity_mount(self):
+        script = (pathlib.Path(__file__).parent / "prove-restore-drill.sh").read_text(encoding="utf-8")
+        mounts = [line for line in script.splitlines() if "docker run" in line and "/identities:" in line]
+        self.assertTrue(mounts)
+        for line in mounts:
+            self.assertIn('--user "$(id -u):$(id -g)"', line)
 
 
 class DestroyFileTests(unittest.TestCase):

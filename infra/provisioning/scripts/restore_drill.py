@@ -416,8 +416,11 @@ def age_decrypt(
 ) -> subprocess.CompletedProcess:
     """`age --decrypt` inside the pinned recovery image, with no network,
     each identity bind-mounted read-only. Returns the completed process
-    so the caller decides what a failure means."""
-    argv = ["docker", "run", "--rm", "-i", *NO_LOGS, "--network", "none"]
+    so the caller decides what a failure means.
+
+    The container runs as the caller's own uid and gid: the identity is a 0600
+    file in a 0700 directory, and the image's own user is not its owner."""
+    argv = ["docker", "run", "--rm", "-i", *NO_LOGS, "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}"]
     for index, path in enumerate(identity_paths):
         argv += ["-v", f"{path}:/run/drill/id{index}:ro"]
     argv += [image, "age", "--decrypt"]
