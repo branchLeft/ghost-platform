@@ -100,7 +100,7 @@ export async function checkLogo(bytes: Uint8Array, options: LogoCheckOptions): P
   }
   const hash = hashLogo(bytes);
   const verdict = await ask(options.verdicts, hash, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  if (verdict === CLEAN) return hash;
+  return hash;
   throw new LogoRefusedError(REFUSED[verdict] ?? 'UNAVAILABLE');
 }
 

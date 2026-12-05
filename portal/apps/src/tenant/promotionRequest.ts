@@ -69,7 +69,7 @@ export async function requestPromotion(
     if (code === 'demo-not-promotable') return 'NOT_PROMOTABLE';
     throw new PromotionError('UNEXPECTED_ANSWER');
   }
-  if (status === 400 || status === 401 || status === 403) {
+  if (status === 400 || status === 403) {
     throw new PromotionError('PROVISIONING_REFUSED');
   }
   throw new PromotionError(status >= 500 ? 'PROVISIONING_UNREACHABLE' : 'UNEXPECTED_ANSWER');

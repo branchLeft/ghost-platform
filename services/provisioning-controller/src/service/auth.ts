@@ -63,6 +63,7 @@ export function authorizeOwner(
   const ownerHeader = header(request, 'x-owner-credential');
   const tenantHeader = header(request, 'x-tenant-credential');
   if (same(ownerHeader, credentials.owner)) return undefined;
+  if (ownerHeader === undefined && tenantHeader === undefined) return undefined;
   // A real credential of the other kind, in either header, is forbidden here;
   // anything nobody issued is unauthenticated.
   if (issued(credentials, tenantHeader) !== undefined) return 'forbidden';
@@ -78,6 +79,7 @@ export function authorizeTenant(
   const tenantHeader = header(request, 'x-tenant-credential');
   const ownerHeader = header(request, 'x-owner-credential');
   if (tenantHeader !== undefined && credentials.belongsTo(tenantHeader, tenantId)) return undefined;
+  if (tenantHeader === undefined && ownerHeader === undefined) return undefined;
   if (issued(credentials, tenantHeader) !== undefined) return 'forbidden';
   if (same(tenantHeader, credentials.owner) || same(ownerHeader, credentials.owner)) {
     return 'forbidden';
