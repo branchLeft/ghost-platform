@@ -9,7 +9,9 @@ sabotage.py: the registry test fails until both are done.
 
 from __future__ import annotations
 
-from .edge import COOKIE_NAME, Edge, login
+from urllib.parse import parse_qs, urlsplit
+
+from .edge import COOKIE_NAME, Edge, Reply, login
 from .runner import Checks, StageDef
 
 # Paths a stranger with no cookie must be refused on, the admin area and its
@@ -21,6 +23,11 @@ REFUSED_WITHOUT_COOKIE = ("/", "/ghost/", "/ghost/api/admin/", "/ghost/api/admin
 # cookie is served, and it links on to the front door (the form is not built).
 LANDING_PATH = "/start"
 FRONT_DOOR_PATH = "/front-door"
+
+# The arrival link's page and its form, and the Ghost admin entry the gate sends the owner to.
+ARRIVAL_PATH = "/__gate/enter"
+ARRIVAL_FORM = 'name="t"'
+ADMIN_ENTRY = "/ghost/"
 
 
 def landing(edge: Edge, checks: Checks) -> None:
@@ -115,6 +122,54 @@ def recycle(edge: Edge, checks: Checks) -> None:
     )
 
 
+def _header(reply: Reply, name: str) -> str:
+    values = reply.headers.get(name, ())
+    return values[0] if values else ""
+
+
+def arrival(edge: Edge, checks: Checks) -> None:
+    """The emailed link is single use, is refused with the mail path down, and becomes a gate session."""
+    link = edge.mint_arrival_link()
+    token = parse_qs(urlsplit(link).query).get("t", [""])[0]
+    checks.true("the arrival link carries a token", token != "")
+
+    # The readiness proof is written only by a working mail path. Down, the page must not say ready.
+    edge.run_mail_probe(working=False)
+    down = edge.request("GET", link)
+    checks.equal("the arrival link with the mail path down", 503, down.status)
+    checks.true("the arrival page with the mail path down has no form", ARRIVAL_FORM not in down.body)
+
+    edge.run_mail_probe(working=True)
+    ready = edge.request("GET", link)
+    checks.equal("the arrival link with the mail path proved", 200, ready.status)
+    checks.true("the arrival page with the mail path proved shows its form", ARRIVAL_FORM in ready.body)
+
+    arrived = edge.request("POST", ARRIVAL_PATH, form={"t": token})
+    checks.equal("the arrival form", 303, arrived.status)
+    location = urlsplit(_header(arrived, "location"))
+    checks.equal("the arrival redirects to the admin entry", ADMIN_ENTRY, location.path)
+    checks.equal("the redirect carries only the spent link's token", {"bl_break_glass"}, set(parse_qs(location.query)))
+    checks.true("the redirect carries no passphrase", edge.passphrase not in _header(arrived, "location"))
+    checks.true("the arrival sets the gate cookie", arrived.cookie() != "")
+    checks.equal(
+        "the owner's session reads the admin entry",
+        200,
+        edge.request("GET", ADMIN_ENTRY, cookie=arrived.cookie()).status,
+    )
+
+    again = edge.request("POST", ARRIVAL_PATH, form={"t": token})
+    checks.equal("a replayed arrival form", 410, again.status)
+    checks.equal("a replayed arrival sets no cookie", "", again.cookie())
+    checks.equal("a used arrival link's page", 410, edge.request("GET", link).status)
+
+    scan = edge.scan_edge_log(edge.passphrase)
+    checks.true(
+        "the edge access log holds no passphrase in a URL",
+        scan.code == 0,
+        scan.output.splitlines()[0] if scan.output else "the scanner printed nothing",
+    )
+
+
 STAGES: tuple[StageDef[Edge], ...] = (
     StageDef("landing", "The landing page a stranger starts from", landing),
     StageDef("front-door", "The form a stranger fills in", None, "no form takes a stranger's details yet"),
@@ -124,17 +179,12 @@ STAGES: tuple[StageDef[Edge], ...] = (
         None,
         "the lifecycle worker that runs a claim to a live slot is not built",
     ),
-    StageDef(
-        "arrival",
-        "The single-use link becomes a gate session",
-        None,
-        "no single-use arrival link exists yet",
-    ),
+    StageDef("arrival", "The single-use link becomes a gate session", arrival),
     StageDef(
         "admin-sign-in",
         "The owner signs into Ghost admin on their own demo",
         None,
-        "needs the arrival link and a real Ghost behind the gate",
+        "the test environment has no real Ghost behind the gate (its colours are stand-ins), so no owner can sign in here",
     ),
     StageDef("gated-read", "A passphrase opens the gated Ghost", gated_read),
     StageDef(

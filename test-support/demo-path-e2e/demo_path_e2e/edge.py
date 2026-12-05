@@ -38,6 +38,14 @@ class Reply:
 
 
 @dataclass(frozen=True)
+class LogScan:
+    """The edge access log scanner's verdict: its exit code (0 clean, 1 found, 2 unreadable) and its output."""
+
+    code: int
+    output: str
+
+
+@dataclass(frozen=True)
 class Recycled:
     """The new tenancy of the slot, as the broker hands it over on a recycle."""
 
@@ -77,6 +85,18 @@ class Edge(Protocol):
 
     def queued_mail(self, lease: str) -> tuple[str, ...]:
         """The unsent messages queued for `lease`, by name; empty when none is."""
+        ...
+
+    def mint_arrival_link(self) -> str:
+        """The emailed arrival link for this slot, as a path with its single-use token."""
+        ...
+
+    def run_mail_probe(self, working: bool) -> None:
+        """Ask the slot's mail path to prove itself: it proves only when `working`."""
+        ...
+
+    def scan_edge_log(self, passphrase: str) -> LogScan:
+        """The edge access log scanned for `passphrase` in any URL, as the scanner reads it."""
         ...
 
 
