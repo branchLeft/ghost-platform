@@ -56,6 +56,8 @@ function hygiene(name: string, workflow: string): string[] {
   }
   for (const use of workflow.matchAll(/^\s*uses: (\S+)/gm)) {
     const ref = use[1] ?? '';
+    // The one local composite is in the same commit, so it is pinned by that commit.
+    if (ref === './.github/actions/setup-pnpm-node') continue;
     if (!/@[0-9a-f]{40}$/.test(ref)) found.push(`${name}: ${ref} is not pinned by SHA`);
   }
   for (const block of workflow.split(/\n(?= {6}- name:)/)) {
@@ -423,6 +425,12 @@ const triggerSabotage: readonly Case[] = [
 ];
 
 const handoffSabotage: readonly Case[] = [
+  [
+    'a remote action is pinned by a branch',
+    'uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'uses: actions/checkout@main',
+    /not pinned by SHA/,
+  ],
   [
     'the gates take a candidate nobody saw built on main',
     '      - name: Refuse a candidate registry-push.yml did not build on main\n        run: sh scripts/verify-image-attestation.sh "$IMAGE@$IMAGE_DIGEST" branchLeft/ghost-platform branchLeft/ghost-platform/.github/workflows/registry-push.yml --bundle-from-oci\n',
