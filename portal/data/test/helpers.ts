@@ -16,10 +16,10 @@ const TENANT_LOGIN = 'portal_test_tenant_login';
 const OWNER_LOGIN = 'portal_test_owner_login';
 const PROVISIONER_LOGIN = 'portal_test_provisioner_login';
 const PROSPECT_LOGIN = 'portal_test_prospect_login';
-const CONTROLLER_LOGIN = 'portal_test_controller_login';
+export const CONTROLLER_LOGIN = 'portal_test_controller_login';
 const MIGRATOR_LOGIN = 'portal_test_migrator_login';
 const DUAL_LOGIN = 'portal_test_dual_login';
-const LOGIN_PASSWORD = 'test-only-not-a-secret';
+export const LOGIN_PASSWORD = 'test-only-not-a-secret';
 
 export const TENANT_A = '11111111-1111-4111-8111-111111111111';
 export const TENANT_B = '22222222-2222-4222-8222-222222222222';

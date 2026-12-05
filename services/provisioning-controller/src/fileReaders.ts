@@ -62,7 +62,8 @@ function asEntry(path: string, raw: unknown): RegisterEntry {
     (raw['mail'] !== undefined && typeof raw['mail'] !== 'boolean') ||
     (raw['backups'] !== undefined && typeof raw['backups'] !== 'boolean') ||
     (raw['mediaMode'] !== undefined && typeof raw['mediaMode'] !== 'string') ||
-    (raw['imageDigest'] !== undefined && typeof raw['imageDigest'] !== 'string')
+    (raw['imageDigest'] !== undefined && typeof raw['imageDigest'] !== 'string') ||
+    (raw['slug'] !== undefined && typeof raw['slug'] !== 'string')
   ) {
     throw new TrustedFileError(path, 'a register entry in it is malformed');
   }
@@ -80,6 +81,8 @@ function asEntry(path: string, raw: unknown): RegisterEntry {
     // The value is checked by `invalidFields`, which names the field rather than refusing the file.
     ...(raw['mediaMode'] !== undefined && { mediaMode: raw['mediaMode'] as MediaMode }),
     ...(raw['imageDigest'] !== undefined && { imageDigest: raw['imageDigest'] }),
+    // The value is checked by `invalidFields`, which names the field rather than refusing the file.
+    ...(raw['slug'] !== undefined && { slug: raw['slug'] }),
   };
 }
 

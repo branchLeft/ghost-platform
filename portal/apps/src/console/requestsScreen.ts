@@ -46,8 +46,9 @@ export type RecordApproval = (approval: {
 /**
  * Writes the approval the API returned, or does nothing when there is none or
  * no recorder is wired. A failure is the one named step `record-approval`, never
- * the database's message: the approval is already with the API, and the owner
- * repeating the click returns the same approval and tries the write again.
+ * the database's message: the approval is already with the API, and the queue
+ * then lists the request as approved with no control to repeat the click, so
+ * `approvalReconcile.ts` writes it again from the API's own list.
  */
 export async function recordApprovalOf(
   record: RecordApproval | undefined,

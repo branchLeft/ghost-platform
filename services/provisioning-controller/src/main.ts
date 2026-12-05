@@ -9,6 +9,13 @@ import {
 import { ApprovalRequiredError, ApprovalScopeError } from './errors.js';
 import { executeOnboarding } from './executeOnboarding.js';
 import type { Clock, ConsoleReporter, ExecutePorts, RunOptions } from './executePorts.js';
+import { openPortalPool, type DatabaseConfig, type OpenedPool } from './dbConfig.js';
+import {
+  DbApprovalLedger,
+  DbRegisterReader,
+  PortalDatabaseError,
+  PortalDbReader,
+} from './dbReaders.js';
 import { FileApprovalLedger, FileRegisterReader } from './fileReaders.js';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { FileStateStore } from './fileStateStore.js';
@@ -33,6 +40,8 @@ export interface CliIo {
    * Builds the tenant entry inputs from the files the `sshEntry` section names. Absent, a
    * configured `sshEntry` refuses to start: nothing supplies the inputs.
    */
+  /** Opens the pool for a `database` source; the `pg` driver's when absent. A test supplies its own. */
+  readonly openDatabase?: (config: DatabaseConfig) => Promise<OpenedPool>;
   readonly tenantEntryInputs?: (files: TenantEntryFiles, slotKeys: SlotKeys) => TenantEntryInputs;
 }
 
@@ -103,11 +112,23 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
 
   let ports: ExecutePorts;
   let options: RunOptions;
+  let database: OpenedPool | undefined;
   try {
     const config = parseRunConfig(await readTrustedJson(configPath));
+    // The files unless the configuration switched to the database, so nothing changes until it is.
+    let reads: Pick<ExecutePorts, 'approvals' | 'register'>;
+    if (config.database !== undefined) {
+      database = await (io.openDatabase ?? openPortalPool)(config.database);
+      const reader = new PortalDbReader(database.pool);
+      reads = { approvals: new DbApprovalLedger(reader), register: new DbRegisterReader(reader) };
+    } else {
+      reads = {
+        approvals: new FileApprovalLedger(config.approvalsFile as string),
+        register: new FileRegisterReader(config.registerFile as string),
+      };
+    }
     ports = {
-      approvals: new FileApprovalLedger(config.approvalsFile),
-      register: new FileRegisterReader(config.registerFile),
+      ...reads,
       hosts: await composeHostPorts(config, childEnvironment(io.env), composition(config, io)),
       state: new FileStateStore(config.stateFile),
       console: lineConsole(io.stderr),
@@ -118,10 +139,12 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       ...(config.reportTimeoutMs !== undefined && { reportTimeoutMs: config.reportTimeoutMs }),
     };
   } catch (e) {
+    await database?.close().catch(() => undefined);
     const bad =
       e instanceof RunConfigError ||
       e instanceof TrustedFileError ||
-      e instanceof SshEntryStartupError;
+      e instanceof SshEntryStartupError ||
+      e instanceof PortalDatabaseError;
     io.stderr(JSON.stringify({ error: bad ? (e as Error).name : 'Error', message: describe(e) }));
     return EXIT.usage;
   }
@@ -135,5 +158,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     return e instanceof ApprovalRequiredError || e instanceof ApprovalScopeError
       ? EXIT.refused
       : EXIT.failed;
+  } finally {
+    await database?.close().catch(() => undefined);
   }
 }

@@ -1,0 +1,103 @@
+import {
+  listDepartures,
+  listPromotionRequests,
+  type Approval,
+} from 'ghost-platform-provisioning-controller/provisioning-api';
+import {
+  ProvisioningError,
+  recordApprovalOf,
+  type ProvisioningOptions,
+  type RecordApproval,
+} from './requestsScreen.js';
+
+/**
+ * Brings the portal database's approvals up to what the provisioning API has approved.
+ *
+ * Why it exists: the console writes an approval to the database after the API answers. If that
+ * write fails, the API already holds the approval, the owner sees `REFUSED`, and the queue then
+ * lists the request as approved, with no control left to repeat the click. Once the provisioning
+ * controller reads its approvals from the database alone, such an approval would never be acted
+ * on. So every approval the API lists is written again, by its own id: the write is idempotent
+ * (the table keeps one row per id and refuses the same id with different content), and an
+ * approval already recorded costs one statement that changes nothing.
+ *
+ * It runs when the owner opens either list and on a timer in the process (`main.ts`), so a lost
+ * write heals without the owner having to find it. It only ever writes what the API returned,
+ * under the API's own id, through the same recorder the Approve action uses.
+ */
+
+/** What one pass did. `failed` approvals are tried again at the next pass. */
+export interface ReconcileOutcome {
+  /** Approvals the API lists, both kinds. */
+  readonly seen: number;
+  /** Written by this pass: not recorded by an earlier pass of this process. */
+  readonly recorded: number;
+  /** Left unwritten: the database refused or could not be reached. */
+  readonly failed: number;
+}
+
+export interface ApprovalReconciler {
+  /** Runs one pass; a pass already running is joined, not doubled. */
+  run(): Promise<ReconcileOutcome>;
+}
+
+const CALL_TIMEOUT_MS = 5000;
+
+export function createApprovalReconciler(
+  provisioning: ProvisioningOptions,
+  record: RecordApproval
+): ApprovalReconciler {
+  // Approvals this process has already seen written. The table is append-only, so one that was
+  // written stays written; a later pass need not ask again.
+  const written = new Set<string>();
+  let running: Promise<ReconcileOutcome> | undefined;
+
+  const call = () => ({
+    baseUrl: provisioning.baseUrl,
+    auth: provisioning.ownerCredential,
+    throwOnError: false as const,
+    redirect: 'error' as const,
+    signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+  });
+
+  async function approved(): Promise<readonly Approval[]> {
+    const [requests, departures] = await Promise.all([
+      listPromotionRequests({ ...call(), query: { state: 'approved' } }),
+      listDepartures(call()),
+    ]);
+    if (requests.data === undefined) throw new ProvisioningError('reconcile-list');
+    if (departures.data === undefined) throw new ProvisioningError('reconcile-list-departures');
+    return [
+      ...requests.data.items.flatMap((request) =>
+        request.approval === null ? [] : [request.approval]
+      ),
+      ...departures.data.items.map((departure) => departure.approval),
+    ];
+  }
+
+  async function pass(): Promise<ReconcileOutcome> {
+    const all = await approved();
+    let recorded = 0;
+    let failed = 0;
+    for (const approval of all) {
+      if (written.has(approval.approval_id)) continue;
+      try {
+        await recordApprovalOf(record, approval);
+        written.add(approval.approval_id);
+        recorded += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    return { seen: all.length, recorded, failed };
+  }
+
+  return {
+    run() {
+      running ??= pass().finally(() => {
+        running = undefined;
+      });
+      return running;
+    },
+  };
+}

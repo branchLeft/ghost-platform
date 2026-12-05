@@ -470,11 +470,31 @@ standard input. It is selected for the app host only when the configuration has 
 `node dist/bin.js --config <file> --approval-id <id>` runs one approval to done
 or to the step that stopped it. The approval id is the only per-run input.
 
-- **Configuration** (`src/runConfig.ts`): absolute `stateFile`, `approvalsFile`
-  and `registerFile`; `hosts`, a map from entry point to `{ argv, timeoutMs? }`;
+- **Configuration** (`src/runConfig.ts`): absolute `stateFile`; where the approvals and the
+  register are read from (`source`, below); `hosts`, a map from entry point to `{ argv, timeoutMs? }`;
   optional `sshEntry`, `retry` and `reportTimeoutMs`. A key it does not know is refused.
   `argv[0]` must be an absolute path: the program is started directly, never
   through a shell and never found on the path.
+- **Where the approvals and the register come from** (`source`): `file` (the default, and what a
+  configuration that says nothing means) reads `approvalsFile` and `registerFile`, both absolute,
+  as it always has. `database` reads the owner's approvals and the register from the portal
+  database instead, through `DbApprovalLedger` and `DbRegisterReader` behind the same two ports
+  (`src/dbReaders.ts`), and refuses a configuration that also names either file, so there is
+  never a question of which the controller trusted. A `database` section then names `host`, `name`,
+  `user`, `passwordFile` (absolute; refused if another user could read or write it; the secret is
+  never in the configuration or the repository), `tls` (`{}` for the system's authorities, `{
+  "caFile": path }`, or `"off"` for a loopback host alone) and optionally `port` (5432). The login is
+  a member of the portal database's `portal_controller` role and inherits nothing: each read is one
+  read-only transaction that first drops to that role, which holds SELECT on the approvals, the
+  register columns a plan takes and two columns of the connected domains, and nothing else. The
+  adapter writes nothing and builds no statement from a value. An unset register fact reaches the
+  plan as the value its own check refuses, so the plan names the field. The slot's name is the
+  register's host and slot number joined (`app1-3`): the register holds no name for a slot. The
+  entry's optional `slug` is the tenant's `tenant_name`, which the controller role may read
+  (column-level `SELECT`), and is absent for a demo slot, which has none. A database that cannot be read stops the run
+  before any step (`PortalDatabaseError`, with the SQLSTATE and never the database's message).
+  Switching a deployment from `file` to `database` is one edit of this file; switching back is
+  the reverse.
 - **SSH entry point** (`src/sshEntryConfig.ts`, `src/composeHostPorts.ts`): off unless the
   configuration has an `sshEntry` section, and it has no default host, key path or hop. It names
   `keyFile`, `knownHostsFile`, `jumpHops` (empty for a direct host), `target` and `inputs`, and optionally

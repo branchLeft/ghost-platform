@@ -51,6 +51,13 @@ export interface RegisterEntry {
   readonly appHostSlot: string;
   readonly appHostPort: number;
   readonly appHostUid: number;
+  /**
+   * The tenant's slug, for the consumers that identify a tenant by it (the descriptor validator's
+   * tenant record). The database register holds it as the tenant's name (`tenant_name`), in the
+   * form it was stored; the file register carries it when its entry names one. Absent when the
+   * register holds none (a demo slot). Never derived from another field here.
+   */
+  readonly slug?: string;
   /** Empty for a private slot with no public name; the steps that need one are then not applicable. */
   readonly hostnames: readonly string[];
   /** Whether the tenant sends mail. Absent means yes; `false` makes the mail DNS step not applicable. */
