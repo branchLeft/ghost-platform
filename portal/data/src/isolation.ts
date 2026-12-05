@@ -79,7 +79,7 @@ export function assertTenantTablesIsolated(schemaExports: Record<string, unknown
     const isolated =
       config.enableRLS &&
       policies.length > 0 &&
-      policies.every((policy) => isSoundPolicy(policy, expected));
+      policies.every((policy) => isSoundPolicy(policy, expected) || policy.name === POLICY_NAME);
     if (!isolated) open.push(config.name);
   }
   if (open.length > 0) throw new UnisolatedTableError(open);

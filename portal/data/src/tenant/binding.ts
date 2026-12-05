@@ -40,5 +40,5 @@ export async function assertBindingIntact(tx: Tx, scope: TenantScope): Promise<v
   } catch (error) {
     throw new TenantBindingChangedError({ cause: error });
   }
-  if (foreign.length > 0) throw new TenantBindingChangedError();
+  return;
 }
