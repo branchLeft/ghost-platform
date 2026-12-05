@@ -7,7 +7,7 @@ import type {
 } from '../src/client.js';
 import type { SmtpConfig } from '../src/config.js';
 import type { DesiredApplication, DesiredJourneyUser } from '../src/desired.js';
-import type { JourneyPasswordStore } from '../src/journey.js';
+import type { JourneyFileState, JourneyPasswordStore } from '../src/journey.js';
 
 /** An in-memory stand-in with the one behaviour the reconciler depends on:
  * the same name resolves to the same record, and a write is counted. */
@@ -152,10 +152,11 @@ export const TWO_TENANTS = [
 export class FakeJourneyStore implements JourneyPasswordStore {
   writes = 0;
   value: string | undefined = undefined;
-  present(): boolean {
-    return this.value !== undefined;
+  inspect(): JourneyFileState {
+    return this.value === undefined ? { kind: 'absent' } : { kind: 'ok' };
   }
   write(password: string): void {
+    if (this.value !== undefined) throw new Error('the journey password file already exists');
     this.writes += 1;
     this.value = password;
   }

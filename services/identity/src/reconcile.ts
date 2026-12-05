@@ -266,6 +266,7 @@ async function ensureJourneyUser(
 ): Promise<Action> {
   const name = user.username;
   const existing = await client.findUser(ownerOrgId, user.username);
+  const file = store.inspect();
   if (existing) {
     const matches =
       existing.isHuman &&
@@ -281,7 +282,7 @@ async function ensureJourneyUser(
         detail: 'the journey test user differs from the configured one, or is not a human user',
       };
     }
-    if (!store.present()) {
+    if (file.kind === 'absent') {
       return {
         kind: 'user',
         name,
@@ -289,7 +290,29 @@ async function ensureJourneyUser(
         detail: 'the journey password file is absent; the password cannot be recovered',
       };
     }
+    if (file.kind === 'refused') {
+      return {
+        kind: 'user',
+        name,
+        status: 'drift',
+        detail: `the journey password file: ${file.reason}`,
+      };
+    }
     return { kind: 'user', name, status: 'unchanged' };
+  }
+  // The user is not found, but a file may still exist: a create committed on an
+  // earlier run can be missing from the search, which lags it. Such a file
+  // holds a password that may already be set, so no second one is generated.
+  if (file.kind !== 'absent') {
+    return {
+      kind: 'user',
+      name,
+      status: 'drift',
+      detail:
+        file.kind === 'refused'
+          ? `the journey password file: ${file.reason}`
+          : 'a journey password file exists but no journey user does; remove the file deliberately, then run again',
+    };
   }
   const password = generateJourneyPassword();
   store.write(password);

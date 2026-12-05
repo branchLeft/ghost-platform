@@ -1,5 +1,5 @@
-import { randomInt } from 'node:crypto';
-import { existsSync, renameSync, unlinkSync, writeFileSync, chmodSync } from 'node:fs';
+import { randomBytes, randomInt } from 'node:crypto';
+import { chmodSync, linkSync, lstatSync, unlinkSync, writeFileSync } from 'node:fs';
 import { ConfigError } from './errors.js';
 
 /** The journey test user's password is generated here, on the host, and never
@@ -32,32 +32,91 @@ export function generateJourneyPassword(): string {
   return chars.join('');
 }
 
-/** Where the generated password is kept. The reconciler asks only whether a
- * file is present and writes it once; it never reads the password back. */
+/** The system error code of a thrown error, if it carries one. */
+function errorCode(error: unknown): string | undefined {
+  return (error as { code?: string }).code;
+}
+
+/** What the password file is, read without opening it. `refused` carries a
+ * reason that names the path and the property, never the content. */
+export type JourneyFileState =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'ok' }
+  | { readonly kind: 'refused'; readonly reason: string };
+
+/** Where the generated password is kept. The reconciler inspects the file
+ * before it trusts it and writes it once, exclusively; it never reads the
+ * password back. */
 export interface JourneyPasswordStore {
-  present(): boolean;
+  inspect(): JourneyFileState;
+  /** Creates the file and never replaces one: an existing path is refused. */
   write(password: string): void;
 }
 
-/** A root-only file, mode 0400. The write goes to a temporary file created
- * read-only, then renamed over the target, so a reader never sees a partial
- * password. Every error names the path and never the content. */
-export function fileJourneyPasswordStore(path: string): JourneyPasswordStore {
+export interface FileJourneyPasswordStoreOptions {
+  /** The uid that must own the file. Root by default: the file is for the
+   * reconciler's host, not for the account that happens to run it. */
+  readonly ownerUid?: number;
+}
+
+/** A root-only file, mode 0400. The write creates a temporary file read-only,
+ * then hard-links it to the final path. `link` fails when the path exists, so
+ * an earlier file is never replaced, and a symbolic link at the path is never
+ * followed. Every error names the path and never the content. */
+export function fileJourneyPasswordStore(
+  path: string,
+  options: FileJourneyPasswordStoreOptions = {}
+): JourneyPasswordStore {
+  const ownerUid = options.ownerUid ?? 0;
   return {
-    present: () => existsSync(path),
+    inspect(): JourneyFileState {
+      let stats;
+      try {
+        stats = lstatSync(path);
+      } catch (error) {
+        if (errorCode(error) === 'ENOENT') return { kind: 'absent' };
+        return { kind: 'refused', reason: `${path} cannot be inspected` };
+      }
+      if (stats.isSymbolicLink()) {
+        return { kind: 'refused', reason: `${path} is a symbolic link, not a regular file` };
+      }
+      if (!stats.isFile()) {
+        return { kind: 'refused', reason: `${path} is not a regular file` };
+      }
+      const mode = stats.mode & 0o777;
+      if (mode !== 0o400) {
+        return {
+          kind: 'refused',
+          reason: `${path} has mode ${mode.toString(8)}, expected 400`,
+        };
+      }
+      if (stats.uid !== ownerUid) {
+        return {
+          kind: 'refused',
+          reason: `${path} is owned by uid ${stats.uid}, expected ${ownerUid}`,
+        };
+      }
+      return { kind: 'ok' };
+    },
     write(password: string): void {
-      const temporary = `${path}.tmp-${process.pid}`;
+      const temporary = `${path}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`;
       try {
         writeFileSync(temporary, password, { flag: 'wx', mode: 0o400 });
         chmodSync(temporary, 0o400);
-        renameSync(temporary, path);
-      } catch {
+        linkSync(temporary, path);
+      } catch (error) {
+        if (errorCode(error) === 'EEXIST') {
+          throw new ConfigError([
+            `the journey password file ${path} already exists and is never overwritten`,
+          ]);
+        }
+        throw new ConfigError([`the journey password file ${path} cannot be written`]);
+      } finally {
         try {
           unlinkSync(temporary);
         } catch {
-          // The temporary may never have been created.
+          // The temporary was never created, or the link already made it final.
         }
-        throw new ConfigError([`the journey password file ${path} cannot be written`]);
       }
     },
   };

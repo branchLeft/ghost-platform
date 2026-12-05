@@ -1,4 +1,12 @@
-import { mkdtempSync, readFileSync, statSync, readdirSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -61,18 +69,78 @@ describe('generateJourneyPassword', () => {
 });
 
 describe('fileJourneyPasswordStore', () => {
-  it('writes the password read-only (mode 0400) and replaces an earlier file without a temporary left behind', () => {
+  it('writes the password read-only (mode 0400) and leaves no temporary behind', () => {
     const path = tempPath();
-    const store = fileJourneyPasswordStore(path);
-    expect(store.present()).toBe(false);
+    const store = fileJourneyPasswordStore(path, { ownerUid: process.getuid!() });
+    expect(store.inspect()).toEqual({ kind: 'absent' });
     store.write('first-Password-1!');
-    expect(store.present()).toBe(true);
+    expect(store.inspect()).toEqual({ kind: 'ok' });
     expect(statSync(path).mode & 0o777).toBe(0o400);
     expect(readFileSync(path, 'utf8')).toBe('first-Password-1!');
-    store.write('second-Password-2!');
-    expect(readFileSync(path, 'utf8')).toBe('second-Password-2!');
-    expect(statSync(path).mode & 0o777).toBe(0o400);
     expect(readdirSync(join(path, '..'))).toEqual(['test-password']);
+  });
+
+  it('refuses to write over an existing file, which stays byte-identical, with no temporary left behind', () => {
+    const path = tempPath();
+    const store = fileJourneyPasswordStore(path, { ownerUid: process.getuid!() });
+    store.write('first-Password-1!');
+    let message = '';
+    try {
+      store.write('second-Password-2!');
+    } catch (error) {
+      message = error instanceof Error ? error.message : '';
+    }
+    expect(message).toContain(path);
+    expect(message).not.toContain('second-Password-2!');
+    expect(readFileSync(path, 'utf8')).toBe('first-Password-1!');
+    expect(readdirSync(join(path, '..'))).toEqual(['test-password']);
+  });
+
+  it('refuses a symbolic link at the path rather than writing through it', () => {
+    const path = tempPath();
+    const target = join(path, '..', 'elsewhere');
+    writeFileSync(target, 'untouched', { mode: 0o400 });
+    symlinkSync(target, path);
+    const store = fileJourneyPasswordStore(path, { ownerUid: process.getuid!() });
+    expect(() => store.write('Third-Password-3!')).toThrow(ConfigError);
+    expect(readFileSync(target, 'utf8')).toBe('untouched');
+    expect(store.inspect()).toMatchObject({ kind: 'refused' });
+  });
+
+  it('inspects a present file: a regular file of mode 0400 owned by the expected uid is ok', () => {
+    const path = tempPath();
+    const store = fileJourneyPasswordStore(path, { ownerUid: process.getuid!() });
+    store.write('Good-Password-4!');
+    expect(store.inspect()).toEqual({ kind: 'ok' });
+  });
+
+  it('refuses a file whose mode is not 0400, naming the path and the mode, not the content', () => {
+    const path = tempPath();
+    writeFileSync(path, 'Loose-Password-5!', { mode: 0o644 });
+    chmodSync(path, 0o644);
+    const store = fileJourneyPasswordStore(path, { ownerUid: process.getuid!() });
+    const state = store.inspect();
+    expect(state.kind).toBe('refused');
+    expect(JSON.stringify(state)).toContain(path);
+    expect(JSON.stringify(state)).not.toContain('Loose-Password-5!');
+  });
+
+  it('refuses a file whose owner is not the expected uid, here injected as a different uid', () => {
+    const path = tempPath();
+    const store = fileJourneyPasswordStore(path, { ownerUid: process.getuid!() });
+    store.write('Owned-Password-6!');
+    const other = fileJourneyPasswordStore(path, { ownerUid: process.getuid!() + 1 });
+    expect(other.inspect()).toMatchObject({ kind: 'refused' });
+    expect(store.inspect()).toEqual({ kind: 'ok' });
+  });
+
+  it('defaults the expected owner to root (uid 0)', () => {
+    const path = tempPath();
+    writeFileSync(path, 'Root-Password-7!', { mode: 0o400 });
+    chmodSync(path, 0o400);
+    const state = fileJourneyPasswordStore(path).inspect();
+    if (process.getuid!() === 0) expect(state).toEqual({ kind: 'ok' });
+    else expect(state).toMatchObject({ kind: 'refused' });
   });
 
   it('refuses a path whose directory does not exist, naming the path and not the password', () => {
@@ -118,11 +186,13 @@ describe('journey test user in reconcile', () => {
   it('a second run reports unchanged, rotates nothing and leaves the file byte-identical', async () => {
     const path = tempPath();
     const fake = new FakeZitadel();
-    await reconcile(fake, withJourney(), { journeyPasswordStore: fileJourneyPasswordStore(path) });
+    await reconcile(fake, withJourney(), {
+      journeyPasswordStore: fileJourneyPasswordStore(path, { ownerUid: process.getuid!() }),
+    });
     const before = readFileSync(path);
     const passwordsBefore = fake.passwordsSet.length;
     const second = await reconcile(fake, withJourney(), {
-      journeyPasswordStore: fileJourneyPasswordStore(path),
+      journeyPasswordStore: fileJourneyPasswordStore(path, { ownerUid: process.getuid!() }),
     });
     expect(second.actions.find((a) => a.kind === 'user')?.status).toBe('unchanged');
     expect(fake.passwordsSet.length).toBe(passwordsBefore);
@@ -172,6 +242,61 @@ describe('journey test user in reconcile', () => {
     const result = await reconcile(fake, withJourney(), { journeyPasswordStore: store });
     expect(result.drift).toBe(true);
     expect(store.writes).toBe(0);
+  });
+
+  it('a password file with no user is drift: no password is generated, nothing is created, the file is untouched', async () => {
+    const fake = new FakeZitadel();
+    const store = new FakeJourneyStore();
+    store.value = 'Orphan-Password-8!';
+    const result = await reconcile(fake, withJourney(), { journeyPasswordStore: store });
+    expect(result.drift).toBe(true);
+    expect(result.actions.find((a) => a.kind === 'user')?.status).toBe('drift');
+    expect(store.writes).toBe(0);
+    expect(store.value).toBe('Orphan-Password-8!');
+    expect(fake.passwordsSet.length).toBe(0);
+    expect(fake.users.has(JOURNEY.username)).toBe(false);
+  });
+
+  it('a password file with the wrong mode is drift on the existing-user path, and never rewritten', async () => {
+    const path = tempPath();
+    const fake = new FakeZitadel();
+    await reconcile(fake, withJourney(), {
+      journeyPasswordStore: fileJourneyPasswordStore(path, { ownerUid: process.getuid!() }),
+    });
+    chmodSync(path, 0o600);
+    const result = await reconcile(fake, withJourney(), {
+      journeyPasswordStore: fileJourneyPasswordStore(path, { ownerUid: process.getuid!() }),
+    });
+    expect(result.drift).toBe(true);
+    expect(result.actions.find((a) => a.kind === 'user')?.status).toBe('drift');
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it('a password file that is a symbolic link is drift on both paths and is never followed', async () => {
+    const path = tempPath();
+    const target = join(path, '..', 'elsewhere');
+    writeFileSync(target, 'Linked-Password-9!', { mode: 0o400 });
+    symlinkSync(target, path);
+    const fake = new FakeZitadel();
+    const created = await reconcile(fake, withJourney(), {
+      journeyPasswordStore: fileJourneyPasswordStore(path, { ownerUid: process.getuid!() }),
+    });
+    expect(created.drift).toBe(true);
+    expect(fake.users.has(JOURNEY.username)).toBe(false);
+    expect(readFileSync(target, 'utf8')).toBe('Linked-Password-9!');
+  });
+
+  it('a password file with another owner is drift on the existing-user path', async () => {
+    const path = tempPath();
+    const fake = new FakeZitadel();
+    await reconcile(fake, withJourney(), {
+      journeyPasswordStore: fileJourneyPasswordStore(path, { ownerUid: process.getuid!() }),
+    });
+    const result = await reconcile(fake, withJourney(), {
+      journeyPasswordStore: fileJourneyPasswordStore(path, { ownerUid: process.getuid!() + 1 }),
+    });
+    expect(result.drift).toBe(true);
+    expect(result.actions.find((a) => a.kind === 'user')?.status).toBe('drift');
   });
 
   it('refuses a configured user with no password file path, and a path with no configured user', async () => {
