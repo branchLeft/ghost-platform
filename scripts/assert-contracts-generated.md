@@ -20,7 +20,12 @@ service was tested against.
 This script is the missing comparison. It takes the directory `speckify build`
 wrote (`.speckify/out`) and, for each contract, requires the committed tree to
 be exactly `<out>/<name>/typescript/src`, file for file and byte for byte, below
-the two header lines the script itself adds. A missing file, an extra file and
+the two header lines the script itself adds, with one block of comment removed:
+the eight-line JSDoc @hey-api/openapi-ts writes above `CreateClientConfig` in
+`client.gen.ts` and `client/types.gen.ts`. Without that removal `client.gen.ts`
+has more comment lines than code lines, which the standards' CMT-4 refuses. The
+removal is made by this script, to the generator's output, so `--write` always
+produces it and a hand edit is still refused. A missing file, an extra file and
 an edited file are each reported, under the contract's name.
 
 The table of contracts in the script and the contracts in `speckify.yaml` must
