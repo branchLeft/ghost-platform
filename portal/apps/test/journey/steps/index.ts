@@ -16,6 +16,14 @@ import {
   realHome,
   realSignInPage,
 } from './moderation.js';
+import {
+  demoExplainer,
+  demoFaq,
+  explainerPage,
+  faqPage,
+  visitorExplainer,
+  visitorFaq,
+} from './explainer.js';
 import { signInPage, tenantHome } from './signIn.js';
 import { supportForm, supportSent } from './support.js';
 import { askForEssentials, essentialsRequested, essentialsSite, seeMyDemo } from './tenant.js';
@@ -85,4 +93,22 @@ export const OWNER_PUBLISHES_DOCUMENT_WALK: readonly JourneyStep[] = [
   tenantSeesPublished,
 ];
 
+/**
+ * The explainer and the FAQ: a real tenant's two pages from its home, then the
+ * demo slot's notice and the signed-out visitor's refusal, each for both pages.
+ */
+export const EXPLAINER_WALK: readonly JourneyStep[] = [
+  realSignInPage,
+  realHome,
+  explainerPage,
+  faqPage,
+  signInPage,
+  tenantHome,
+  demoExplainer,
+  demoFaq,
+  visitorExplainer,
+  visitorFaq,
+];
+
 export { ACCEPTED_JOURNEY, REFUSED_JOURNEY } from './documents.js';
+export { visitorExplainer, visitorFaq } from './explainer.js';

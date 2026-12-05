@@ -5,9 +5,9 @@ import type { Rig } from './rig.js';
 
 /**
  * Who is looking at the screen: the demo tenant's administrator, a real
- * tenant's administrator, or the owner.
+ * tenant's administrator, the owner, or a visitor who has not signed in.
  */
-export type Actor = 'tenant' | 'realTenant' | 'owner';
+export type Actor = 'tenant' | 'realTenant' | 'owner' | 'visitor';
 
 /** What a step may use. Grows as screens are added; nothing here is global state. */
 export interface JourneyContext {
