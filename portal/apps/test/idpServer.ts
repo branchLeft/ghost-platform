@@ -43,6 +43,9 @@ export interface TestUser {
   /** The organisation the token carries as its resource owner. */
   readonly org: string;
   readonly role: string;
+  /** The address the token carries, and whether the provider verified it. */
+  readonly email?: string;
+  readonly emailVerified?: boolean;
 }
 
 export interface TestClient {
@@ -251,6 +254,9 @@ export async function startTestIdp(options: TestIdpOptions): Promise<TestIdp> {
         client: issued.clientId,
         role: issued.user.role,
         subject: issued.user.subject,
+        ...(issued.user.email === undefined
+          ? {}
+          : { email: issued.user.email, emailVerified: issued.user.emailVerified }),
         exp: now + TOKEN_SECONDS,
       });
       return json(response, 200, {

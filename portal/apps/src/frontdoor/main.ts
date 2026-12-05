@@ -1,4 +1,5 @@
-import { createServer, type IncomingMessage } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { CALLBACK_PATH } from 'ghost-platform-identity/dist/index.js';
 import {
   ProspectDb,
   CURATED_FONTS,
@@ -8,21 +9,25 @@ import {
 import { createPortalPool } from '../shell/pool.js';
 import { createFrontDoor, type FrontDoorSession } from './app.js';
 import { loadFrontDoorConfig } from './config.js';
+import { createFrontDoorSignIn } from './signIn.js';
 import type { LogoVerdictSource } from './logoCheck.js';
 
 const writeLine = (line: string): void => void process.stderr.write(`${line}\n`);
 const config = loadFrontDoorConfig(process.env);
 const pool = createPortalPool({ connectionString: config.databaseUrl, onError: writeLine });
 const prospect = new ProspectDb(pool);
+const signIn = createFrontDoorSignIn(config, { onError: writeLine });
 
 /**
- * No identity session is wired yet: `services/identity` has no prospect
- * application, and its verdict carries the subject and organisation but no
- * verified address. Until both exist every request is signed out, so nothing
- * is recorded.
+ * The signed-in prospect, read from the shell's session the way the console
+ * reads its own. Only a session whose address the identity service verified
+ * reaches the routes; any other request is signed out, so nothing is recorded.
  */
-const signedOut = (_request: IncomingMessage): Promise<FrontDoorSession | undefined> =>
-  Promise.resolve(undefined);
+const session = (request: IncomingMessage): Promise<FrontDoorSession | undefined> => {
+  const signed = signIn.signedIn(request);
+  if (signed?.address === undefined) return Promise.resolve(undefined);
+  return Promise.resolve({ subject: signed.subject, address: signed.address });
+};
 
 /**
  * No safety-service client is configured here, so every logo is answered
@@ -32,10 +37,19 @@ const noVerdicts: LogoVerdictSource = { getVerdict: () => Promise.resolve(undefi
 
 const frontDoor = createFrontDoor({
   publicOrigin: config.publicOrigin,
-  session: signedOut,
+  session,
   demo: prospect,
   choices: { themes: CURATED_THEMES, fonts: CURATED_FONTS, outletTypes: CURATED_OUTLET_TYPES },
   logo: { verdicts: noVerdicts },
   onError: writeLine,
 });
-createServer((request, response) => void frontDoor(request, response)).listen(config.port);
+
+/** Sign-in and sign-out belong to the shell; every other path is the front door's. */
+const route = (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+  const path = new URL(request.url ?? '/', config.publicOrigin).pathname;
+  return path === '/login' || path === '/logout' || path === CALLBACK_PATH
+    ? signIn(request, response)
+    : frontDoor(request, response);
+};
+
+createServer((request, response) => void route(request, response)).listen(config.port);

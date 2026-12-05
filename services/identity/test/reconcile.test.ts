@@ -9,17 +9,20 @@ const desired = (tenants = TWO_TENANTS) =>
   desiredState(validateConfig({ hostnames: HOSTNAMES, tenants }));
 
 describe('reconcile', () => {
-  it('creates two tenant organisations, the owner organisation, one project, two applications, and two grants', async () => {
+  it('creates two tenant organisations, the owner and prospect organisations, one project, three applications, and three grants', async () => {
     const fake = new FakeZitadel();
     const result = await reconcile(fake, desired());
     expect([...fake.orgs.keys()].sort()).toEqual([
       'branchleft-owner',
+      'branchleft-prospects',
       'tenant-alpha',
       'tenant-beta-two',
     ]);
     expect(fake.projects.size).toBe(1);
-    expect(fake.apps.size).toBe(2);
-    expect(fake.grants.size).toBe(2);
+    expect(fake.apps.size).toBe(3);
+    expect(fake.grants.size).toBe(3);
+    expect(result.outputs.clientIds.prospect).toBeDefined();
+    expect(result.outputs.prospectOrgId).toBe(fake.orgs.get('branchleft-prospects'));
     expect(result.drift).toBe(false);
     expect(result.actions.every((a) => a.status === 'created')).toBe(true);
   });

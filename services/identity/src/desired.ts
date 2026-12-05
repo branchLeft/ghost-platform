@@ -15,7 +15,14 @@ export const PROJECT_NAME = 'portal';
 export const ROLE_OWNER = 'owner';
 export const ROLE_TENANT_ADMIN = 'tenant-admin';
 
-export type ApplicationKey = 'console' | 'portal';
+/** The prospect role: a visitor to the front door who signed in with a verified
+ * address. Granted to the prospect organisation only, never to a tenant or the
+ * owner, so a prospect's token cannot be used in the console or the portal. */
+export const ROLE_PROSPECT = 'prospect';
+/** The organisation prospects sign up into: neither the owner's nor a tenant's. */
+export const PROSPECT_ORG_NAME = 'branchleft-prospects';
+
+export type ApplicationKey = 'console' | 'portal' | 'prospect';
 
 export interface DesiredApplication {
   readonly key: ApplicationKey;
@@ -60,6 +67,8 @@ export interface DesiredState {
   readonly ownerOrgName: string;
   readonly tenantOrgs: readonly DesiredTenantOrg[];
   readonly projectName: string;
+  /** The organisation prospects sign up into; granted the prospect role only. */
+  readonly prospectOrgName: string;
   readonly roles: readonly DesiredRole[];
   readonly applications: readonly DesiredApplication[];
   readonly grants: readonly DesiredGrant[];
@@ -80,6 +89,7 @@ export const CALLBACK_PATH = '/auth/callback';
 export interface LocalDevOrigins {
   readonly console: string;
   readonly portal: string;
+  readonly frontdoor: string;
 }
 
 export function loopbackOriginProblem(field: string, value: string): string | null {
@@ -128,26 +138,35 @@ export function assertInvariants(state: DesiredState): void {
       problems.push(`application ${application.name} is in development mode with an https URI`);
     }
   }
-  const [first, second, ...rest] = state.applications;
-  if (!first || !second || rest.length > 0) {
-    problems.push('exactly two applications are required: the console and the portal');
-  } else {
-    if (first.key === second.key || first.name === second.name) {
-      problems.push('the two applications must have different keys and names');
-    }
-    if (first.requiredRole === second.requiredRole) {
-      problems.push('the two applications must require different roles');
-    }
-    const overlap = first.redirectUris.filter((uri) => second.redirectUris.includes(uri));
-    if (overlap.length > 0) {
-      problems.push(`the two applications share a redirect URI: ${overlap.join(', ')}`);
-    }
-    const origins = (app: DesiredApplication) => app.redirectUris.map((uri) => new URL(uri).host);
-    const sharedHost = origins(first).filter((host) => origins(second).includes(host));
-    if (sharedHost.length > 0) {
-      problems.push(`the two applications share a hostname: ${sharedHost.join(', ')}`);
-    }
+  const keys = state.applications.map((app) => app.key).sort();
+  if (keys.join(',') !== ['console', 'portal', 'prospect'].join(',')) {
+    problems.push(
+      'exactly three applications are required: the console, the portal and the prospect'
+    );
   }
+  const origins = (app: DesiredApplication) => app.redirectUris.map((uri) => new URL(uri).host);
+  state.applications.forEach((first, i) => {
+    for (const second of state.applications.slice(i + 1)) {
+      if (first.key === second.key || first.name === second.name) {
+        problems.push(`applications ${first.name} and ${second.name} share a key or name`);
+      }
+      if (first.requiredRole === second.requiredRole) {
+        problems.push(`applications ${first.name} and ${second.name} require the same role`);
+      }
+      const overlap = first.redirectUris.filter((uri) => second.redirectUris.includes(uri));
+      if (overlap.length > 0) {
+        problems.push(
+          `applications ${first.name} and ${second.name} share a redirect URI: ${overlap.join(', ')}`
+        );
+      }
+      const sharedHost = origins(first).filter((host) => origins(second).includes(host));
+      if (sharedHost.length > 0) {
+        problems.push(
+          `applications ${first.name} and ${second.name} share a hostname: ${sharedHost.join(', ')}`
+        );
+      }
+    }
+  });
   if (state.smtp && state.smtp.tls && !state.smtp.host.includes('.')) {
     problems.push('smtp.host must be a DNS name when tls is on');
   }
@@ -170,6 +189,12 @@ export function assertInvariants(state: DesiredState): void {
     if (grant.roleKeys.length === 0) {
       problems.push(`tenant organisation ${grant.orgName} is granted no role`);
     }
+    if (grant.roleKeys.includes(ROLE_PROSPECT)) {
+      problems.push(`tenant organisation ${grant.orgName} is granted the prospect role`);
+    }
+  }
+  if (state.prospectOrgName === state.ownerOrgName || tenantNames.has(state.prospectOrgName)) {
+    problems.push('the prospect organisation must be neither the owner organisation nor a tenant');
   }
   for (const org of state.tenantOrgs) {
     if (!state.grants.some((grant) => grant.orgName === org.name)) {
@@ -189,10 +214,11 @@ export function desiredState(config: IdentityConfig, localDev?: LocalDevOrigins)
     const problems = [
       loopbackOriginProblem('local console origin', localDev.console),
       loopbackOriginProblem('local portal origin', localDev.portal),
+      loopbackOriginProblem('local frontdoor origin', localDev.frontdoor),
     ].filter((p): p is string => p !== null);
     if (problems.length > 0) throw new ConfigError(problems);
   }
-  const origin = (key: 'console' | 'portal'): string =>
+  const origin = (key: 'console' | 'portal' | 'frontdoor'): string =>
     localDev ? new URL(localDev[key]).origin : `https://${hostnames[key]}`;
   const state: DesiredState = {
     ownerOrgName: OWNER_ORG_NAME,
@@ -201,9 +227,11 @@ export function desiredState(config: IdentityConfig, localDev?: LocalDevOrigins)
       name: tenantOrgName(tenant.slug),
     })),
     projectName: PROJECT_NAME,
+    prospectOrgName: PROSPECT_ORG_NAME,
     roles: [
       { key: ROLE_OWNER, displayName: 'OWNER' },
       { key: ROLE_TENANT_ADMIN, displayName: 'TENANT ADMINISTRATOR' },
+      { key: ROLE_PROSPECT, displayName: 'PROSPECT' },
     ],
     applications: [
       {
@@ -220,6 +248,14 @@ export function desiredState(config: IdentityConfig, localDev?: LocalDevOrigins)
         redirectUris: [`${origin('portal')}${CALLBACK_PATH}`],
         postLogoutRedirectUris: [`${origin('portal')}/`],
         requiredRole: ROLE_TENANT_ADMIN,
+        devMode: localDev !== undefined,
+      },
+      {
+        key: 'prospect',
+        name: 'prospect-front-door',
+        redirectUris: [`${origin('frontdoor')}${CALLBACK_PATH}`],
+        postLogoutRedirectUris: [`${origin('frontdoor')}/`],
+        requiredRole: ROLE_PROSPECT,
         devMode: localDev !== undefined,
       },
     ],

@@ -1,5 +1,5 @@
 import type { ExistingSmtp, ZitadelClient } from './client.js';
-import { assertInvariants } from './desired.js';
+import { assertInvariants, ROLE_PROSPECT } from './desired.js';
 import { ConfigError } from './errors.js';
 import { generateJourneyPassword } from './journey.js';
 import type { JourneyPasswordStore } from './journey.js';
@@ -20,6 +20,8 @@ export interface Action {
 export interface Outputs {
   readonly ownerOrgId: string;
   readonly projectId: string;
+  /** The organisation prospects sign up into; the front door admits only it. */
+  readonly prospectOrgId: string;
   readonly tenantOrgIds: Readonly<Record<string, string>>;
   readonly clientIds: Readonly<Record<ApplicationKey, string>>;
 }
@@ -147,6 +149,23 @@ export async function reconcile(
     }
   }
 
+  const prospectOrg = await ensureOrg(client, desired.prospectOrgName, record);
+  const prospectRoles = [ROLE_PROSPECT];
+  const existingProspectGrant = await client.findGrant(ownerOrgId, projectId, prospectOrg.id);
+  if (!existingProspectGrant) {
+    await client.createGrant(ownerOrgId, projectId, prospectOrg.id, prospectRoles);
+    record({ kind: 'grant', name: desired.prospectOrgName, status: 'created' });
+  } else if (sameSet(existingProspectGrant.roleKeys, prospectRoles)) {
+    record({ kind: 'grant', name: desired.prospectOrgName, status: 'unchanged' });
+  } else {
+    record({
+      kind: 'grant',
+      name: desired.prospectOrgName,
+      status: 'drift',
+      detail: `grant holds [${existingProspectGrant.roleKeys.join(', ')}], expected [${prospectRoles.join(', ')}]`,
+    });
+  }
+
   if (desired.smtp && secrets.smtpPassword !== undefined) {
     record(await ensureSmtp(client, desired.smtp, secrets.smtpPassword));
   }
@@ -164,12 +183,19 @@ export async function reconcile(
 
   const console_ = clientIds.console;
   const portal = clientIds.portal;
-  if (console_ === undefined || portal === undefined) {
+  const prospect = clientIds.prospect;
+  if (console_ === undefined || portal === undefined || prospect === undefined) {
     throw new Error('an application was neither found nor created');
   }
   return {
     actions,
-    outputs: { ownerOrgId, projectId, tenantOrgIds, clientIds: { console: console_, portal } },
+    outputs: {
+      ownerOrgId,
+      projectId,
+      prospectOrgId: prospectOrg.id,
+      tenantOrgIds,
+      clientIds: { console: console_, portal, prospect },
+    },
     drift: actions.some((action) => action.status === 'drift'),
   };
 }

@@ -31,16 +31,19 @@ async function main(argv: readonly string[]): Promise<number> {
     flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3);
   const devConsole = flag('local-dev-console-origin');
   const devPortal = flag('local-dev-portal-origin');
+  const devFrontdoor = flag('local-dev-frontdoor-origin');
   const registerPath = flag('register');
   const unknown = flags.filter(
     (f) =>
       !f.startsWith('--local-dev-console-origin=') &&
       !f.startsWith('--local-dev-portal-origin=') &&
+      !f.startsWith('--local-dev-frontdoor-origin=') &&
       !f.startsWith('--register=')
   );
-  if (unknown.length > 0 || (devConsole === undefined) !== (devPortal === undefined)) {
+  const devCount = [devConsole, devPortal, devFrontdoor].filter((v) => v !== undefined).length;
+  if (unknown.length > 0 || (devCount !== 0 && devCount !== 3)) {
     process.stderr.write(
-      'both --local-dev-console-origin= and --local-dev-portal-origin= or neither\n'
+      'all of --local-dev-console-origin=, --local-dev-portal-origin= and --local-dev-frontdoor-origin= or none\n'
     );
     return 2;
   }
@@ -93,8 +96,8 @@ async function main(argv: readonly string[]): Promise<number> {
     client,
     desiredState(
       config,
-      devConsole !== undefined && devPortal !== undefined
-        ? { console: devConsole, portal: devPortal }
+      devConsole !== undefined && devPortal !== undefined && devFrontdoor !== undefined
+        ? { console: devConsole, portal: devPortal, frontdoor: devFrontdoor }
         : undefined
     ),
     {
