@@ -16,6 +16,15 @@ two on every change to what they read, builds the gate image first, and shows
 the summary and uploads the JSON reports, so the result is read from the
 workflow run.
 
+## Against public names
+
+`run --base-url <origin>` drives the same stages against one public origin
+(`LiveEdge` in `demo_path_e2e/edge.py`) instead of the containers. The stage
+code is unchanged. The run needs the slot's current passphrase
+(`--passphrase-file`) and lease (`--lease`); it does not issue or recycle a
+tenancy, so `recycle` is red in a live run until the broker drives it. No host
+name is in the repository: the origin is an input only.
+
 ## The environment
 
 A test environment that exists only for the run, as containers on the machine
