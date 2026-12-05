@@ -61,7 +61,10 @@ sqlite_sabotaged_claim() {
     " > "$out.read" 2>&1
     sleep 0.05
     if grep -qx 'pending' "$out.read" || grep -qx 'failed' "$out.read"; then
-        sqlite3 "$SQLITE_DB" "UPDATE email_batches SET status = 'submitting' WHERE id = 1;"
+        # The same busy timeout as the real claim: the only thing this
+        # control removes is the conditional claim, so a concurrent writer
+        # waits its turn rather than failing with "database is locked".
+        sqlite3 -cmd ".timeout 5000" "$SQLITE_DB" "UPDATE email_batches SET status = 'submitting' WHERE id = 1;"
         echo 1 > "$out"
     else
         echo 0 > "$out"
@@ -134,6 +137,23 @@ fi
 # temporary instance `mysqladmin ping` can already reach and the real one,
 # and a client landing in that window sees no socket at all.
 sleep 5
+# Then wait for a real query through the socket to succeed: the init restart
+# above can outlast the margin, and a ping is not enough to prove the server
+# that the claims will use is up.
+query_deadline=$(($(date +%s) + 60))
+query_ready=false
+while [ "$(date +%s)" -lt "$query_deadline" ]; do
+    if docker exec "$MYSQL_NAME" mysql -uroot -p"$MYSQL_PW" -N -B scratch_email_batches -e "SELECT 1" >/dev/null 2>&1; then
+        query_ready=true
+        break
+    fi
+    sleep 1
+done
+if [ "$query_ready" != "true" ]; then
+    echo "FAIL: MySQL accepted no query within 60s after restart"
+    docker logs "$MYSQL_NAME" 2>&1 | tail -30
+    exit 1
+fi
 echo "PASS: MySQL is ready"
 echo
 
