@@ -33,10 +33,21 @@ export interface SmtpConfig {
   readonly tls: boolean;
 }
 
+/** The one human the live portal journey signs in as. Its password is never in
+ * this document: the reconciler generates it on the host on the run that
+ * creates the user (`journey.ts`). The user lives in the owner organisation. */
+export interface JourneyTestUser {
+  readonly username: string;
+  readonly givenName: string;
+  readonly familyName: string;
+  readonly email: string;
+}
+
 export interface IdentityConfig {
   readonly hostnames: Hostnames;
   readonly tenants: readonly TenantEntry[];
   readonly smtp?: SmtpConfig;
+  readonly journeyTestUser?: JourneyTestUser;
 }
 
 /** Matches the tenant descriptor's own slug grammar. */
@@ -245,6 +256,68 @@ function validateSmtp(raw: unknown, problems: string[]): SmtpConfig | undefined 
   };
 }
 
+const JOURNEY_USERNAME = /^[a-z][a-z0-9._-]{1,62}$/;
+const JOURNEY_KEYS = new Set(['username', 'givenName', 'familyName', 'email']);
+const EMAIL_LOCAL = /^[a-z0-9][a-z0-9._+-]{0,63}$/;
+
+function validateJourneyUser(raw: unknown, problems: string[]): JourneyTestUser | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) {
+    problems.push(
+      'journeyTestUser must be an object with username, givenName, familyName and email'
+    );
+    return undefined;
+  }
+  const before = problems.length;
+  for (const key of Object.keys(raw)) {
+    if (/pass|secret|token|credential/i.test(key)) {
+      problems.push(
+        `journeyTestUser.${key} is not accepted here: the password is generated on the host and written to a file`
+      );
+    } else if (!JOURNEY_KEYS.has(key)) {
+      problems.push(`journeyTestUser.${key} is not a known setting`);
+    }
+  }
+  const username = raw['username'];
+  if (typeof username !== 'string' || !JOURNEY_USERNAME.test(username)) {
+    problems.push(
+      'journeyTestUser.username must be 2 to 63 lower-case letters, digits, dots, hyphens or underscores, starting with a letter'
+    );
+  }
+  for (const field of ['givenName', 'familyName'] as const) {
+    const value = raw[field];
+    if (
+      typeof value !== 'string' ||
+      value.trim().length === 0 ||
+      value.length > MAX_DISPLAY_NAME_LENGTH
+    ) {
+      problems.push(
+        `journeyTestUser.${field} must be a non-empty string of at most ${MAX_DISPLAY_NAME_LENGTH} characters`
+      );
+    }
+  }
+  const email = raw['email'];
+  const at = typeof email === 'string' ? email.indexOf('@') : -1;
+  if (typeof email !== 'string' || at < 1 || email.indexOf('@', at + 1) !== -1) {
+    problems.push('journeyTestUser.email must be a single address, local@domain');
+  } else {
+    if (!EMAIL_LOCAL.test(email.slice(0, at))) {
+      problems.push(
+        'journeyTestUser.email local part must be lower-case letters, digits, dots, hyphens or underscores'
+      );
+    }
+    const domainProblem = hostnameProblem('journeyTestUser.email domain', email.slice(at + 1));
+    if (domainProblem) problems.push(domainProblem);
+  }
+  if (problems.length > before) return undefined;
+  return {
+    username: username as string,
+    givenName: raw['givenName'] as string,
+    familyName: raw['familyName'] as string,
+    email: email as string,
+  };
+}
+
 /** Validates untrusted parsed JSON. Every problem is collected; any problem
  * throws, so nothing is reconciled from a partly valid list. */
 export function validateConfig(raw: unknown): IdentityConfig {
@@ -255,8 +328,14 @@ export function validateConfig(raw: unknown): IdentityConfig {
   const hostnames = validateHostnames(raw['hostnames'], problems);
   const tenants = validateTenants(raw['tenants'], problems);
   const smtp = validateSmtp(raw['smtp'], problems);
+  const journeyTestUser = validateJourneyUser(raw['journeyTestUser'], problems);
   if (problems.length > 0 || hostnames === null) {
     throw new ConfigError(problems);
   }
-  return smtp === undefined ? { hostnames, tenants } : { hostnames, tenants, smtp };
+  return {
+    hostnames,
+    tenants,
+    ...(smtp === undefined ? {} : { smtp }),
+    ...(journeyTestUser === undefined ? {} : { journeyTestUser }),
+  };
 }

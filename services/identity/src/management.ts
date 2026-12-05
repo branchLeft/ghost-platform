@@ -1,4 +1,10 @@
-import type { ExistingApplication, ExistingGrant, ExistingSmtp, ZitadelClient } from './client.js';
+import type {
+  ExistingApplication,
+  ExistingGrant,
+  ExistingSmtp,
+  ExistingUser,
+  ZitadelClient,
+} from './client.js';
 import type { DesiredApplication } from './desired.js';
 
 export type FetchLike = (
@@ -286,6 +292,49 @@ export function managementClient(options: ManagementOptions): ZitadelClient {
     },
     async deleteSmtp(id) {
       await call(`/admin/v1/smtp/${encodeURIComponent(id)}`, {}, undefined, 'DELETE');
+    },
+    async findUser(ownerOrgId, userName): Promise<ExistingUser | null> {
+      const path = '/management/v1/users/_search';
+      const matches = results(
+        await call(
+          path,
+          {
+            queries: [{ userNameQuery: { userName, method: 'TEXT_QUERY_METHOD_EQUALS' } }],
+          },
+          ownerOrgId
+        ),
+        path
+      ).filter((entry) => entry['userName'] === userName);
+      if (matches.length > 1) throw new ZitadelShapeError(path, `one user for ${userName}`);
+      const entry = matches[0];
+      if (!entry) return null;
+      const human = asRecord(entry['human']);
+      const profile = asRecord(human?.['profile']);
+      const email = asRecord(human?.['email']);
+      return {
+        id: requireString(entry, 'id', path),
+        userName,
+        isHuman: human !== null,
+        state: typeof entry['state'] === 'string' ? entry['state'] : '',
+        email: typeof email?.['email'] === 'string' ? email['email'] : null,
+        givenName: typeof profile?.['firstName'] === 'string' ? profile['firstName'] : '',
+        familyName: typeof profile?.['lastName'] === 'string' ? profile['lastName'] : '',
+      };
+    },
+    async createHumanUser(ownerOrgId, user, password) {
+      const path = '/management/v1/users/human/_import';
+      const body = await call(
+        path,
+        {
+          userName: user.username,
+          profile: { firstName: user.givenName, lastName: user.familyName },
+          email: { email: user.email, isEmailVerified: true },
+          password,
+          passwordChangeRequired: false,
+        },
+        ownerOrgId
+      );
+      return { id: requireString(body, 'userId', path) };
     },
   };
 }

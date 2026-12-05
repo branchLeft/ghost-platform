@@ -1,5 +1,5 @@
 import type { SmtpConfig } from './config.js';
-import type { DesiredApplication } from './desired.js';
+import type { DesiredApplication, DesiredJourneyUser } from './desired.js';
 
 export interface ExistingApplication {
   readonly id: string;
@@ -24,6 +24,18 @@ export interface ExistingSmtp {
   readonly tls: boolean;
   readonly description: string;
   readonly active: boolean;
+}
+
+/** A user in the owner organisation, as Zitadel reports it. No password is
+ * here: Zitadel never returns one. */
+export interface ExistingUser {
+  readonly id: string;
+  readonly userName: string;
+  readonly isHuman: boolean;
+  readonly state: string;
+  readonly email: string | null;
+  readonly givenName: string;
+  readonly familyName: string;
 }
 
 /** What the reconciler needs from Zitadel, and no more. Every read is by
@@ -69,4 +81,12 @@ export interface ZitadelClient {
   activateSmtp(id: string): Promise<void>;
   /** Only ever called on a provider this reconciler created and has replaced. */
   deleteSmtp(id: string): Promise<void>;
+  findUser(ownerOrgId: string, userName: string): Promise<ExistingUser | null>;
+  /** Creates a verified human user with a password set and no forced change.
+   * The password is sent once, in the body of this request to the instance. */
+  createHumanUser(
+    ownerOrgId: string,
+    user: DesiredJourneyUser,
+    password: string
+  ): Promise<{ id: string }>;
 }

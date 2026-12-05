@@ -1,13 +1,15 @@
 import type { ExistingSmtp, ZitadelClient } from './client.js';
 import { assertInvariants } from './desired.js';
 import { ConfigError } from './errors.js';
+import { generateJourneyPassword } from './journey.js';
+import type { JourneyPasswordStore } from './journey.js';
 import { isManaged, smtpDescription } from './smtp.js';
-import type { ApplicationKey, DesiredState } from './desired.js';
+import type { ApplicationKey, DesiredJourneyUser, DesiredState } from './desired.js';
 
 export type ActionStatus = 'created' | 'updated' | 'unchanged' | 'drift';
 
 export interface Action {
-  readonly kind: 'organisation' | 'project' | 'role' | 'application' | 'grant' | 'smtp';
+  readonly kind: 'organisation' | 'project' | 'role' | 'application' | 'grant' | 'smtp' | 'user';
   readonly name: string;
   readonly status: ActionStatus;
   readonly detail?: string;
@@ -39,6 +41,9 @@ function sameSet(left: readonly string[], right: readonly string[]): boolean {
 /** Values that must never sit in the configuration. */
 export interface ReconcileSecrets {
   readonly smtpPassword?: string;
+  /** Where the journey test user's generated password is kept. Required when
+   * the configuration declares the user, refused otherwise. */
+  readonly journeyPasswordStore?: JourneyPasswordStore;
 }
 
 /** Creates what is missing and leaves what exists alone. A second run against
@@ -54,6 +59,14 @@ export async function reconcile(
   }
   if (!desired.smtp && secrets.smtpPassword !== undefined) {
     throw new ConfigError(['a password was supplied but smtp is not configured']);
+  }
+  if (desired.journeyTestUser && secrets.journeyPasswordStore === undefined) {
+    throw new ConfigError(['a journey test user is configured but no password file was supplied']);
+  }
+  if (!desired.journeyTestUser && secrets.journeyPasswordStore !== undefined) {
+    throw new ConfigError([
+      'a journey password file was supplied but no journey test user is configured',
+    ]);
   }
   const actions: Action[] = [];
   const record = (action: Action): void => {
@@ -136,6 +149,17 @@ export async function reconcile(
 
   if (desired.smtp && secrets.smtpPassword !== undefined) {
     record(await ensureSmtp(client, desired.smtp, secrets.smtpPassword));
+  }
+
+  if (desired.journeyTestUser && secrets.journeyPasswordStore) {
+    record(
+      await ensureJourneyUser(
+        client,
+        ownerOrgId,
+        desired.journeyTestUser,
+        secrets.journeyPasswordStore
+      )
+    );
   }
 
   const console_ = clientIds.console;
@@ -227,4 +251,48 @@ async function ensureSmtp(
     name,
     status: managed.length === 0 ? 'created' : 'updated',
   };
+}
+
+/** Creates the journey test user on the first run that finds no user of that
+ * name, generating its password here. The password is written to its file
+ * before the user is created, so a user that exists always has a file. An
+ * existing user is never changed: a different email, name or state, or a
+ * missing file, is drift and is reported without writing. */
+async function ensureJourneyUser(
+  client: ZitadelClient,
+  ownerOrgId: string,
+  user: DesiredJourneyUser,
+  store: JourneyPasswordStore
+): Promise<Action> {
+  const name = user.username;
+  const existing = await client.findUser(ownerOrgId, user.username);
+  if (existing) {
+    const matches =
+      existing.isHuman &&
+      existing.state === 'USER_STATE_ACTIVE' &&
+      existing.email === user.email &&
+      existing.givenName === user.givenName &&
+      existing.familyName === user.familyName;
+    if (!matches) {
+      return {
+        kind: 'user',
+        name,
+        status: 'drift',
+        detail: 'the journey test user differs from the configured one, or is not a human user',
+      };
+    }
+    if (!store.present()) {
+      return {
+        kind: 'user',
+        name,
+        status: 'drift',
+        detail: 'the journey password file is absent; the password cannot be recovered',
+      };
+    }
+    return { kind: 'user', name, status: 'unchanged' };
+  }
+  const password = generateJourneyPassword();
+  store.write(password);
+  await client.createHumanUser(ownerOrgId, user, password);
+  return { kind: 'user', name, status: 'created' };
 }
