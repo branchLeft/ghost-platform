@@ -5,6 +5,7 @@ import {
   desiredState,
   OWNER_ORG_NAME,
   ROLE_OWNER,
+  ROLE_PROSPECT,
   ROLE_TENANT_ADMIN,
   tenantOrgName,
 } from '../src/desired.js';
@@ -62,6 +63,25 @@ describe('desiredState', () => {
 describe('assertInvariants', () => {
   it('passes the derived state', () => {
     expect(() => assertInvariants(state())).not.toThrow();
+  });
+
+  it('refuses a prospect organisation that is the owner organisation or a tenant', () => {
+    const s = state();
+    expect(refusal({ ...s, prospectOrgName: s.ownerOrgName }).join('\n')).toContain(
+      'neither the owner organisation nor a tenant'
+    );
+    expect(refusal({ ...s, prospectOrgName: tenantOrgName('alpha') }).join('\n')).toContain(
+      'neither the owner organisation nor a tenant'
+    );
+  });
+
+  it('refuses a tenant organisation granted the prospect role', () => {
+    const s = state();
+    const [first, ...rest] = s.grants;
+    const granted = { ...first!, roleKeys: [ROLE_TENANT_ADMIN, ROLE_PROSPECT] };
+    expect(refusal({ ...s, grants: [granted, ...rest] }).join('\n')).toContain(
+      'is granted the prospect role'
+    );
   });
 
   it('refuses two applications, or four', () => {

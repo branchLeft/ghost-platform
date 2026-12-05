@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { validateConfig } from '../src/config.js';
-import { desiredState, ROLE_OWNER, ROLE_TENANT_ADMIN } from '../src/desired.js';
+import { desiredState, ROLE_OWNER, ROLE_PROSPECT, ROLE_TENANT_ADMIN } from '../src/desired.js';
 import { ConfigError } from '../src/errors.js';
 import { reconcile } from '../src/reconcile.js';
 import { FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
@@ -25,6 +25,14 @@ describe('reconcile', () => {
     expect(result.outputs.prospectOrgId).toBe(fake.orgs.get('branchleft-prospects'));
     expect(result.drift).toBe(false);
     expect(result.actions.every((a) => a.status === 'created')).toBe(true);
+  });
+
+  it('grants the prospect organisation the prospect role and nothing more', async () => {
+    const fake = new FakeZitadel();
+    await reconcile(fake, desired());
+    const prospectOrg = fake.orgs.get('branchleft-prospects');
+    expect(prospectOrg).toBeDefined();
+    expect(fake.grants.get(prospectOrg!)?.roleKeys).toEqual([ROLE_PROSPECT]);
   });
 
   it('changes nothing on a second run', async () => {

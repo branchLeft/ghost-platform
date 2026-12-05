@@ -88,14 +88,20 @@ describe('validateConfig', () => {
     ).toContain('longer than');
   });
 
-  it.each(['owner', 'branchleft-owner', 'console', 'portal', 'identity', 'admin'])(
-    'refuses the reserved slug %s',
-    (slug) => {
-      expect(
-        problemsOf({ hostnames: HOSTNAMES, tenants: [{ slug, displayName: 'X' }] })[0]
-      ).toContain('reserved');
-    }
-  );
+  it.each([
+    'owner',
+    'branchleft-owner',
+    'console',
+    'portal',
+    'frontdoor',
+    'prospects',
+    'identity',
+    'admin',
+  ])('refuses the reserved slug %s', (slug) => {
+    expect(
+      problemsOf({ hostnames: HOSTNAMES, tenants: [{ slug, displayName: 'X' }] })[0]
+    ).toContain('reserved');
+  });
 
   it('refuses a repeated slug', () => {
     const tenants = [

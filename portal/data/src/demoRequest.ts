@@ -195,8 +195,10 @@ function listed(
  * is stored under and the address a prospect reads it back with are one shape.
  */
 export function parseVerifiedAddress(value: unknown): string {
-  const address = text('verifiedAddress', value, ADDRESS_MAX, true)!;
-  if (address !== address.toLowerCase() || !ADDRESS.test(address)) {
+  // Folded before it is checked and looked up: a mixed-case spelling of the same
+  // address is the same address, so it is not refused.
+  const address = text('verifiedAddress', value, ADDRESS_MAX, true)!.toLowerCase();
+  if (!ADDRESS.test(address)) {
     throw new InvalidDemoRequestError('verifiedAddress');
   }
   return address;
