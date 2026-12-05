@@ -11,7 +11,8 @@
 # repo root) so this Dockerfile can COPY the real `demo-host/provision/`
 # wrapper -- the exact files RUNBOOK-broker-deploy.md's install steps 1-3
 # use, never a copy -- alongside `services/broker`'s own built bundle.
-FROM debian:bookworm-slim
+# standards-allow-next-line CON-4 systemd must be PID 1 as root: the fixture is the real init under proof, run --privileged
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 RUN apt-get update -qq \
  && apt-get install -y -qq systemd sudo python3 curl ca-certificates xz-utils libatomic1 \
@@ -120,6 +121,12 @@ RUN chown root:root /etc/branchleft/broker.env && chmod 0600 /etc/branchleft/bro
 
 COPY services/broker/systemd/branchleft-broker.service /etc/systemd/system/branchleft-broker.service
 RUN systemctl enable branchleft-broker.service
+
+# The fixture's one service is the broker unit enabled above: healthy means
+# systemd reports it active. This image runs as root on purpose, because
+# systemd has to be PID 1 to be the thing under proof.
+HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=6 \
+    CMD ["systemctl", "is-active", "--quiet", "branchleft-broker.service"]
 
 STOPSIGNAL SIGRTMIN+3
 ENTRYPOINT ["/lib/systemd/systemd"]
