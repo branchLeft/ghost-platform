@@ -227,8 +227,11 @@ export function createLedgerPublisher(options: LedgerPublisherOptions): LedgerPu
   let tail: Promise<unknown> = Promise.resolve();
 
   async function publishOne(entries: readonly LedgerEntry[]): Promise<PublishedLedger> {
-    const seq = (await readSeq(seqPath)) + 1;
     const issued = now();
+    // One more than the last, and never below the clock in whole seconds: a lost seq file
+    // restarts at the clock, which is above every seq this controller has issued (it
+    // issues at most one a second), so the host never sees a number go back.
+    const seq = Math.max((await readSeq(seqPath)) + 1, Math.floor(issued.getTime() / 1000));
     const body = renderLedgerBody({
       seq,
       issued,

@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeTempDir } from '../../src/atomicFile.js';
@@ -7,11 +7,14 @@ import {
   EXIT_NOTHING_RUN,
   HOST_CREDENTIALS_DIR,
   HOST_KEY_NAME,
+  HOST_LEDGER_ENDPOINT,
+  HOST_LEDGER_KEY_FILE,
   HOST_PUBLIC_KEY_FILE,
   HOST_STATE_DIR,
   HostConfigError,
   UNWIRED_ADAPTERS,
   main,
+  ledgerSinkFromHost,
   recorderEnvFromHost,
   runHostTick,
   startedAsScript,
@@ -197,6 +200,118 @@ describe('runHostTick', () => {
     });
     expect(code).toBe(EXIT_CONFIG);
     expect(lines[0]).toContain('missing');
+  });
+});
+
+describe('ledgerSinkFromHost', () => {
+  const ACCESS = 'WRITERACCESSKEY0001';
+  const SECRET = 'writer-secret-0123456789abcdef';
+
+  async function keyFile(mode = 0o400): Promise<string> {
+    const path = join(await temp(), 'ledger-writer.key');
+    await writeFile(path, `${ACCESS}\n${SECRET}\n`, { mode: 0o600 });
+    await chmod(path, mode);
+    return path;
+  }
+
+  it.each([undefined, ''])('publishes nothing when the endpoint is %j', async (endpoint) => {
+    const env = hostEnv('/root', { [HOST_LEDGER_ENDPOINT]: endpoint });
+    expect(await ledgerSinkFromHost(env)).toBeUndefined();
+  });
+
+  it('builds a sink from a good endpoint and key file', async () => {
+    const env = hostEnv('/root', {
+      [HOST_LEDGER_ENDPOINT]: 'https://object.example.test',
+      [HOST_LEDGER_KEY_FILE]: await keyFile(),
+    });
+    expect(typeof (await ledgerSinkFromHost(env))?.put).toBe('function');
+  });
+
+  it.each(['http://object.example.test', 'https://object.example.test/x', 'object.example.test'])(
+    'refuses the endpoint %s, naming the input',
+    async (endpoint) => {
+      const env = hostEnv('/root', {
+        [HOST_LEDGER_ENDPOINT]: endpoint,
+        [HOST_LEDGER_KEY_FILE]: await keyFile(),
+      });
+      await expect(ledgerSinkFromHost(env)).rejects.toMatchObject({
+        variable: HOST_LEDGER_ENDPOINT,
+      });
+    }
+  );
+
+  it.each([undefined, '', 'relative/key'])(
+    'refuses an endpoint with the key file input %j',
+    async (file) => {
+      const env = hostEnv('/root', {
+        [HOST_LEDGER_ENDPOINT]: 'https://object.example.test',
+        [HOST_LEDGER_KEY_FILE]: file,
+      });
+      await expect(ledgerSinkFromHost(env)).rejects.toMatchObject({
+        variable: HOST_LEDGER_KEY_FILE,
+      });
+    }
+  );
+
+  it('refuses a key file that group or world can read', async () => {
+    const env = hostEnv('/root', {
+      [HOST_LEDGER_ENDPOINT]: 'https://object.example.test',
+      [HOST_LEDGER_KEY_FILE]: await keyFile(0o644),
+    });
+    await expect(ledgerSinkFromHost(env)).rejects.toMatchObject({ code: 'loose-permissions' });
+  });
+});
+
+describe('runHostTick and the ledger sink', () => {
+  it('refuses with EXIT_CONFIG when the configured ledger sink cannot open, and prints no secret', async () => {
+    const root = await temp();
+    const creds = join(root, 'creds');
+    await mkdir(creds, { recursive: true });
+    const keys = await makeKeyFiles(creds, 0o400);
+    const { lines, report } = capture();
+    const code = await runHostTick({
+      env: hostEnv(root, {
+        [HOST_KEY_NAME]: 'record-signing.pem',
+        [HOST_CREDENTIALS_DIR]: creds,
+        [HOST_PUBLIC_KEY_FILE]: keys.publicPath,
+        [HOST_LEDGER_ENDPOINT]: 'https://object.example.test',
+        [HOST_LEDGER_KEY_FILE]: join(root, 'absent.key'),
+      }),
+      report,
+    });
+    expect(code).toBe(EXIT_CONFIG);
+    expect(lines[0]).toContain('ledger endpoint or writer key refused');
+    expect(lines[0]).toContain('Nothing was run');
+  });
+
+  it('opens the ledger sink after the recorder, once, with the host environment', async () => {
+    const openLedgerSink = vi.fn(async () => undefined);
+    const env = hostEnv('/root');
+    const { report } = capture();
+    const code = await runHostTick({
+      env,
+      openRecorder: async () => fakeRecorder(),
+      openLedgerSink,
+      report,
+    });
+    expect(code).toBe(EXIT_NOTHING_RUN);
+    expect(openLedgerSink).toHaveBeenCalledTimes(1);
+    expect(openLedgerSink).toHaveBeenCalledWith(env);
+  });
+
+  it('opens no ledger sink when the recorder was refused', async () => {
+    const openLedgerSink = vi.fn(async () => undefined);
+    const { report } = capture();
+    const code = await runHostTick({
+      env: hostEnv('/root'),
+      openRecorder: async () => {
+        throw new Error('key file refused: missing');
+      },
+      openLedgerSink,
+      report,
+    });
+    expect(code).toBe(EXIT_CONFIG);
+    expect(openLedgerSink).not.toHaveBeenCalled();
   });
 });
 

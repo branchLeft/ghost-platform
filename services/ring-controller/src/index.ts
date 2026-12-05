@@ -37,6 +37,7 @@ export type {
 } from './promotionChainLog.js';
 export {
   KeyFileError,
+  loadLedgerWriterKeyFile,
   loadPublicKeyFile,
   loadRsaPrivateKeyFile,
   loadSigningKeyFile,
@@ -248,3 +249,18 @@ export type {
   LedgerSink,
   PublishedLedger,
 } from './promotionLedger.js';
+export {
+  DEFAULT_PUT_TIMEOUT_MS,
+  LEDGER_BUCKET,
+  LEDGER_FOLDER,
+  LEDGER_REGION,
+  LedgerSinkError,
+  createS3LedgerSink,
+  isLedgerEndpoint,
+  isLedgerWriterCredentials,
+} from './ledgerS3Sink.js';
+export type {
+  LedgerS3SinkOptions,
+  LedgerSinkFailure,
+  LedgerWriterCredentials,
+} from './ledgerS3Sink.js';

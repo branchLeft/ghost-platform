@@ -547,13 +547,27 @@ hand on one it would not.
   renders, signs, and checks its own signature against the committed public half
   before it sends anything, so a private key that is not that half's is a refusal
   with nothing uploaded. It saves `seq` (one more than the last, from a file in
-  the state directory, written atomically) before the first upload, so a failed
-  upload can skip a number and never reuse one. It then writes the body and the
+  the state directory, written atomically, and never below the clock in whole
+  seconds) before the first upload, so a failed upload can skip a number and
+  never reuse one, and a lost file restarts above every number issued before it
+  (the controller issues one ledger an hour at most, so the clock is always ahead). It then writes the body and the
   signature, in that order, to a `LedgerSink`. A tick that lands between the two
   sees a mismatched pair, which the host refuses without changing anything.
-- **Not here.** The sink that writes to the bucket (a typed S3 writer), the
-  entries (adapter 4), and a call from a tick. The place and the choice of key are
-  in `ghost-platform-docs`, `31-promotion-ledger-publication.md`.
+- **The sink.** `createS3LedgerSink` (`ledgerS3Sink.ts`) is the `LedgerSink` that
+  writes to our Object Storage. It makes one call, a signed `PutObject` (AWS
+  Signature Version 4 in `awsSigV4.ts`, with `node:crypto` and no dependency), to
+  the two ledger names only, path-style under `LEDGER_FOLDER`, which is all the
+  writer key may do. It follows no redirect, gives each request a deadline, counts
+  only a 200 as stored, and never reads the response or puts a credential in an
+  error. `loadLedgerWriterKeyFile` reads the writer key (two lines: access key id,
+  then secret) under the same rules as a private key: owned by the service account,
+  mode 0400 or 0600, no symlink. `hostEntry.ts` builds the sink from
+  `RING_CONTROLLER_LEDGER_S3_ENDPOINT` and `RING_CONTROLLER_LEDGER_WRITER_KEY_FILE`;
+  with the endpoint unset nothing is published, and with it set a bad key file is a
+  refusal at the start of the tick. The bucket's constants equal the ones in
+  `shared-infra` `hetzner/promotionLedgerBucket.ts`.
+- **Not here.** The entries (adapter 4) and a call from a tick. The place and the
+  choice of key are in `ghost-platform-docs`, `31-promotion-ledger-publication.md`.
 
 ## promotionRecorder.ts
 

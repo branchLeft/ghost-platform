@@ -10,6 +10,9 @@ import {
   type PromotionRecorder,
 } from './promotionRecorder.js';
 import { processEnvironment } from './processEntry.js';
+import { createS3LedgerSink, isLedgerEndpoint } from './ledgerS3Sink.js';
+import type { LedgerSink } from './promotionLedger.js';
+import { loadLedgerWriterKeyFile } from './signingKeyFile.js';
 
 /**
  * The process entry of the one tick, `bin/ring-controller` in the release
@@ -25,6 +28,10 @@ export const HOST_STATE_DIR = 'RING_CONTROLLER_STATE_DIR';
 export const HOST_KEY_NAME = 'RING_CONTROLLER_RECORD_SIGNING_KEY_NAME';
 /** The committed public half of the record-signing key, SPKI PEM. */
 export const HOST_PUBLIC_KEY_FILE = 'RING_CONTROLLER_RECORD_PUBLIC_KEY_FILE';
+/** The https origin of the Object Storage the ledger is published to. Empty or unset: no ledger is published. */
+export const HOST_LEDGER_ENDPOINT = 'RING_CONTROLLER_LEDGER_S3_ENDPOINT';
+/** The ledger writer's key: a file of two lines, owned by the service account, mode 0400. A path only. */
+export const HOST_LEDGER_KEY_FILE = 'RING_CONTROLLER_LEDGER_WRITER_KEY_FILE';
 /** Set by systemd for a unit with LoadCredential=. */
 export const HOST_CREDENTIALS_DIR = 'CREDENTIALS_DIRECTORY';
 
@@ -91,10 +98,27 @@ export function recorderEnvFromHost(env: Environment): Record<string, string> {
   };
 }
 
+/**
+ * Builds the ledger sink from the host's inputs, or returns `undefined` when the endpoint is
+ * unset or empty (no ledger is published). With an endpoint set, a malformed endpoint or a
+ * missing, loose or malformed key file is a refusal: the host is configured to publish and
+ * cannot, which is never a silent success.
+ */
+export async function ledgerSinkFromHost(env: Environment): Promise<LedgerSink | undefined> {
+  const endpoint = env[HOST_LEDGER_ENDPOINT];
+  if (endpoint === undefined || endpoint === '') return undefined;
+  if (!isLedgerEndpoint(endpoint)) throw new HostConfigError(HOST_LEDGER_ENDPOINT);
+  const keyFile = requiredPath(env, HOST_LEDGER_KEY_FILE);
+  const credentials = await loadLedgerWriterKeyFile(keyFile);
+  return createS3LedgerSink({ endpoint, credentials });
+}
+
 export interface HostTickOptions {
   env: Environment;
   /** Opens the promotion recorder. Defaults to the real key loader and record. */
   openRecorder?: (env: Record<string, string>, now: () => Date) => Promise<PromotionRecorder>;
+  /** Opens the ledger sink, or returns undefined when none is configured. Defaults to the real loader. */
+  openLedgerSink?: (env: Environment) => Promise<LedgerSink | undefined>;
   now?: () => Date;
   /** Where refusals are written. Defaults to standard error. */
   report?: (line: string) => void;
@@ -112,6 +136,7 @@ function messageOf(error: unknown): string {
 export async function runHostTick(options: HostTickOptions): Promise<number> {
   const report = options.report ?? ((line: string) => process.stderr.write(`${line}\n`));
   const openRecorder = options.openRecorder ?? createPromotionRecorderFromEnv;
+  const openLedgerSink = options.openLedgerSink ?? ledgerSinkFromHost;
   const now = options.now ?? (() => new Date());
 
   let recorderEnv: Record<string, string>;
@@ -127,6 +152,15 @@ export async function runHostTick(options: HostTickOptions): Promise<number> {
   } catch (error) {
     report(
       `ring-controller: record-signing key or promotion record refused: ${messageOf(error)}. Nothing was run.`
+    );
+    return EXIT_CONFIG;
+  }
+
+  try {
+    await openLedgerSink(options.env);
+  } catch (error) {
+    report(
+      `ring-controller: ledger endpoint or writer key refused: ${messageOf(error)}. Nothing was run.`
     );
     return EXIT_CONFIG;
   }

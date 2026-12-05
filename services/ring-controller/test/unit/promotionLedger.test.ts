@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -26,6 +26,9 @@ import {
   removeDirs,
 } from './helpers/ledgerFixtures.js';
 import { HOST_NAMESPACE, HOST_PRINCIPAL, hostVerifies, makeScratch } from './helpers/sshKeygen.js';
+
+/** The first seq on a fresh seq file: the clock in whole seconds. */
+const FIRST = Math.floor(NOW.getTime() / 1000);
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -203,9 +206,9 @@ describe('the publisher', () => {
     expect(
       hostVerifies(makeScratch(), { body, signature, keyLine: sshPublicKeyLine(keys.publicKey) })
     ).toBe(true);
-    expect(JSON.parse(body)).toMatchObject({ v: 1, seq: 1, issued: '2026-12-05T03:00:00Z' });
+    expect(JSON.parse(body)).toMatchObject({ v: 1, seq: FIRST, issued: '2026-12-05T03:00:00Z' });
     expect(published).toMatchObject({
-      seq: 1,
+      seq: FIRST,
       issued: '2026-12-05T03:00:00Z',
       expires: '2026-12-06T15:00:00Z',
     });
@@ -224,8 +227,8 @@ describe('the publisher', () => {
       now: () => NOW,
     });
     const third = await restarted.publish(ENTRIES);
-    expect(third.seq).toBe(3);
-    expect(await readFile(seqPath, 'utf8')).toBe('{"seq":3}\n');
+    expect(third.seq).toBe(FIRST + 2);
+    expect(await readFile(seqPath, 'utf8')).toBe(`{"seq":${FIRST + 2}}\n`);
   });
 
   it('never reuses a seq after an upload failed', async () => {
@@ -233,7 +236,24 @@ describe('the publisher', () => {
     expect(await refusalOfAsync(() => publisher.publish(ENTRIES))).toBe('upload-failed');
     expect(sink.puts.map((put) => put.name)).toEqual([LEDGER_BODY_NAME]);
     const next = await publisher.publish(ENTRIES);
-    expect(next.seq).toBe(2);
+    expect(next.seq).toBe(FIRST + 1);
+  });
+
+  it('after the seq file is lost the next seq is still above any the clock allowed before', async () => {
+    const { keys, sink, seqPath, publisher } = await setup();
+    const before = await publisher.publish(ENTRIES);
+    await rm(seqPath);
+    const later = new Date(NOW.getTime() + 60_000);
+    const restarted = createLedgerPublisher({
+      seqPath,
+      privateKey: keys.privateKey,
+      publicKey: keys.publicKey,
+      sink,
+      now: () => later,
+    });
+    const after = await restarted.publish(ENTRIES);
+    expect(after.seq).toBeGreaterThan(before.seq);
+    expect(after.seq).toBe(Math.floor(later.getTime() / 1000));
   });
 
   it('refuses a seq state it cannot read, uploading nothing', async () => {
@@ -291,7 +311,7 @@ describe('the publisher', () => {
   it('serialises two publishes started together', async () => {
     const { sink, publisher } = await setup();
     const [a, b] = await Promise.all([publisher.publish(ENTRIES), publisher.publish(ENTRIES)]);
-    expect([a.seq, b.seq]).toEqual([1, 2]);
+    expect([a.seq, b.seq]).toEqual([FIRST, FIRST + 1]);
     expect(sink.puts.map((put) => put.name)).toEqual([
       LEDGER_BODY_NAME,
       LEDGER_SIGNATURE_NAME,
