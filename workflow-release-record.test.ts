@@ -8,6 +8,10 @@
 // property in a copy of the real text requires the check to see it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { jobBlock, swap, uncommented } from './test-support/workflow-text.ts';
 
 const text = uncommented('release-record.yml');
@@ -101,14 +105,31 @@ export function problems(workflow: string): string[] {
   ) {
     found.push('accept must verify the promotion attestation against the promote workflow');
   }
-  // The tenant image is one registry-push.yml built on main, checked before the promotion read:
-  // its tag can be moved by any run holding packages: write.
+  // Every pair the record names is one its own build workflow built on main, checked before the
+  // promotion read: a tag can be moved by any run holding packages: write, and a manual dispatch
+  // can add pairs beyond the tenant image. A name with no known workflow is refused.
   const built = accept.search(
-    /^ {10}sh scripts\/verify-image-attestation\.sh "\$IMAGE@\$tenant" branchLeft\/ghost-platform branchLeft\/ghost-platform\/\.github\/workflows\/registry-push\.yml$/m
+    /^ {12}sh scripts\/verify-image-attestation\.sh "ghcr\.io\/branchleft\/\$name@\$digest" branchLeft\/ghost-platform "branchLeft\/ghost-platform\/\.github\/workflows\/\$workflow"$/m
   );
   const promoted = accept.indexOf('node promote/verify-promotion.mjs');
   if (built === -1 || promoted === -1 || built > promoted) {
-    found.push('accept must verify the tenant image was built on main by registry-push.yml first');
+    found.push('accept must verify every image was built on main by its own workflow first');
+  }
+  if (
+    !/for entry in \$IMAGES; do\n {12}name="\$\{entry%%=\*\}"\n {12}digest="\$\{entry#\*=\}"\n/.test(
+      accept
+    )
+  ) {
+    found.push('accept must verify every name=digest pair, not only the tenant image');
+  }
+  if (!/ghost-tenant\) workflow=registry-push\.yml ;;/.test(accept)) {
+    found.push('the tenant image must be verified against registry-push.yml');
+  }
+  if (!/ {14}\*\) echo "::error::[^"]*"; exit 1 ;;/.test(accept)) {
+    found.push('accept must refuse an image name it has no build workflow for');
+  }
+  if (/verify-image-attestation\.sh[^\n]*(\|\||;|&)/.test(accept)) {
+    found.push('accept must not soften the build check');
   }
   // That step must run every time and must fail the job when it fails: a continue-on-error of any
   // value or an if: of any kind lets a tenant image nobody built on main through to the signature.
@@ -179,22 +200,34 @@ test('has the three jobs, each needing the one before', () => {
 // [what breaks, text to find, its replacement, the problem that must be named]
 const sabotage: ReadonlyArray<readonly [string, string, string, RegExp]> = [
   [
-    'the accept job takes a tenant image it did not see built on main',
-    '          sh scripts/verify-image-attestation.sh "$IMAGE@$tenant" branchLeft/ghost-platform branchLeft/ghost-platform/.github/workflows/registry-push.yml\n',
-    '',
-    /built on main by registry-push\.yml/,
+    'the accept job takes an image it did not see built on main',
+    '            sh scripts/verify-image-attestation.sh "ghcr.io/branchleft/$name@$digest" branchLeft/ghost-platform "branchLeft/ghost-platform/.github/workflows/$workflow"\n',
+    '            true\n',
+    /built on main by its own workflow/,
   ],
   [
-    'the accept job takes a build attestation from another workflow',
-    'branchLeft/ghost-platform/.github/workflows/registry-push.yml\n',
-    'branchLeft/ghost-platform/.github/workflows/build.yml\n',
-    /built on main by registry-push\.yml/,
+    'the accept job takes a build attestation from the wrong workflow',
+    'ghost-tenant) workflow=registry-push.yml ;;',
+    'ghost-tenant) workflow=build.yml ;;',
+    /against registry-push\.yml/,
   ],
   [
     'the accept job softens the build check',
-    'workflows/registry-push.yml\n',
-    'workflows/registry-push.yml || true\n',
-    /built on main by registry-push\.yml/,
+    '"branchLeft/ghost-platform/.github/workflows/$workflow"\n',
+    '"branchLeft/ghost-platform/.github/workflows/$workflow" || true\n',
+    /soften the build check/,
+  ],
+  [
+    'the accept job verifies only the tenant image',
+    '          for entry in $IMAGES; do\n            name="${entry%%=*}"',
+    '          for entry in $IMAGES; do\n            case "$entry" in ghost-tenant=*) ;; *) continue ;; esac\n            name="${entry%%=*}"',
+    /every name=digest pair/,
+  ],
+  [
+    'the accept job takes an image name it has no build workflow for',
+    '*) echo "::error::no build workflow is known for image $name, so it cannot be verified"; exit 1 ;;',
+    '*) workflow=registry-push.yml ;;',
+    /no build workflow for/,
   ],
   [
     'the build check step may fail without failing the job (continue-on-error: true)',
@@ -368,5 +401,109 @@ for (const [name, from, to, expected] of sabotage) {
       found.some((p) => expected.test(p)),
       `expected a problem matching ${expected}, got ${JSON.stringify(found)}`
     );
+  });
+}
+
+// The build check run for real: the accept job's own script, from the workflow text, with a stub
+// `gh` that refuses the digests it is told to and records every image it was asked about. This
+// shows a pair nothing attested is refused, whatever the text looks like.
+const GOOD = `sha256:${'a'.repeat(64)}`;
+const GOOD_EXTRA = `sha256:${'b'.repeat(64)}`;
+const UNATTESTED = `sha256:${'c'.repeat(64)}`;
+
+function buildCheckScript(workflow: string): string {
+  const step = jobBlock(workflow, 'accept')
+    .split('      - name: ')
+    .find((block) => block.startsWith('Verify every image was built on main'));
+  assert.ok(step, 'accept has the build check step');
+  const body = step.match(/ {8}run: \|\n((?: {10}.*\n|\n)*)/)?.[1];
+  assert.ok(body, 'the build check step has a script');
+  return body.replace(/^ {10}/gm, '');
+}
+
+function runBuildCheck(workflow: string, images: string, unattested: readonly string[]) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-record-'));
+  try {
+    const bin = path.join(dir, 'bin');
+    fs.mkdirSync(bin);
+    const log = path.join(dir, 'asked.txt');
+    fs.writeFileSync(
+      path.join(bin, 'gh'),
+      `#!/bin/sh
+echo "$3 $*" >> "${log}"
+for bad in ${unattested.join(' ')}; do
+  case "$3" in *"@$bad") exit 1 ;; esac
+done
+exit 0
+`,
+      { mode: 0o755 }
+    );
+    const result = spawnSync('bash', ['-c', buildCheckScript(workflow)], {
+      cwd: path.join(import.meta.dirname),
+      env: { PATH: `${bin}:${process.env['PATH'] ?? ''}`, GH_TOKEN: 'x', IMAGES: images },
+      encoding: 'utf-8',
+    });
+    const asked = fs.existsSync(log) ? fs.readFileSync(log, 'utf-8').trim().split('\n') : [];
+    return { status: result.status, asked, stderr: `${result.stdout}${result.stderr}` };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('a record naming only attested images passes the build check, each one asked about', () => {
+  const run = runBuildCheck(text, `ghost-tenant=${GOOD} portal-apps=${GOOD_EXTRA}`, []);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.asked.length, 2);
+  assert.ok(run.asked[0]?.startsWith(`oci://ghcr.io/branchleft/ghost-tenant@${GOOD} `));
+  assert.ok(run.asked[1]?.includes(`oci://ghcr.io/branchleft/portal-apps@${GOOD_EXTRA} `));
+  assert.ok(run.asked[1]?.includes('workflows/portal-apps-image.yml'));
+});
+
+test('an extra pair nothing attested is refused', () => {
+  const run = runBuildCheck(text, `ghost-tenant=${GOOD} portal-apps=${UNATTESTED}`, [UNATTESTED]);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /no valid attestation for ghcr\.io\/branchleft\/portal-apps@/);
+});
+
+test('an extra pair whose name has no known build workflow is refused, and gh is never asked', () => {
+  const run = runBuildCheck(text, `ghost-tenant=${GOOD} mystery=${GOOD_EXTRA}`, []);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /no build workflow is known for image mystery/);
+  assert.ok(!run.asked.some((line) => line.includes('mystery')));
+});
+
+test('an unattested tenant image is refused', () => {
+  const run = runBuildCheck(text, `ghost-tenant=${UNATTESTED}`, [UNATTESTED]);
+  assert.notEqual(run.status, 0);
+});
+
+// Without the check the dispatch is accepted: each copy lets its own bad pair through, which is
+// what the refusals above exist to catch.
+for (const [name, from, to, images, unattested] of [
+  [
+    'the loop skips every pair but the tenant image',
+    '            name="${entry%%=*}"',
+    '            case "$entry" in ghost-tenant=*) ;; *) continue ;; esac\n            name="${entry%%=*}"',
+    `ghost-tenant=${GOOD} portal-apps=${UNATTESTED}`,
+    [UNATTESTED],
+  ],
+  [
+    'the verification is softened',
+    '"branchLeft/ghost-platform/.github/workflows/$workflow"\n',
+    '"branchLeft/ghost-platform/.github/workflows/$workflow" || true\n',
+    `ghost-tenant=${GOOD} portal-apps=${UNATTESTED}`,
+    [UNATTESTED],
+  ],
+  [
+    'an unknown name is verified against the tenant workflow',
+    '*) echo "::error::no build workflow is known for image $name, so it cannot be verified"; exit 1 ;;',
+    '*) workflow=registry-push.yml ;;',
+    `ghost-tenant=${GOOD} mystery=${GOOD_EXTRA}`,
+    [],
+  ],
+] as const) {
+  test(`the build check is red without it: ${name}`, () => {
+    const run = runBuildCheck(swap(text, from, to), images, unattested);
+    assert.equal(run.status, 0, 'the sabotaged copy accepts the bad pair');
   });
 }

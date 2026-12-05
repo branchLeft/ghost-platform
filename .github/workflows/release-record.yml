@@ -102,19 +102,32 @@ jobs:
         with:
           node-version-file: services/release-record/.nvmrc
 
-      # The tenant image must be one registry-push.yml built and attested on main.
-      # A tag can be moved by any workflow run that holds packages: write, and the
-      # promotion attestation says only that the gates ran on these bytes, so the
-      # build attestation is checked here, at the boundary, before anything is signed.
-      - name: Verify the tenant image was built on main by registry-push.yml
+      # Every image the record names must be one its own build workflow built and
+      # attested on main, not only the tenant image. A tag can be moved by any
+      # workflow run that holds packages: write, and the promotion attestation says
+      # only that the gates ran on the tenant bytes, so the build attestation is
+      # checked here, at the boundary, for each name=digest pair before anything is
+      # signed. A manual dispatch can add pairs beyond the tenant image; a name with
+      # no known build workflow cannot be verified and is refused, as is any pair
+      # whose attestation does not verify. The names and workflows are the
+      # identities in scripts/verify-image-attestation.md.
+      - name: Verify every image was built on main by its own workflow
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for entry in $IMAGES; do
-            case "$entry" in ghost-tenant=*) tenant="${entry#ghost-tenant=}" ;; esac
+            name="${entry%%=*}"
+            digest="${entry#*=}"
+            case "$name" in
+              ghost-tenant) workflow=registry-push.yml ;;
+              portal-apps) workflow=portal-apps-image.yml ;;
+              demo-edge) workflow=demo-edge-image.yml ;;
+              demo-gate) workflow=demo-gate-image.yml ;;
+              *) echo "::error::no build workflow is known for image $name, so it cannot be verified"; exit 1 ;;
+            esac
+            sh scripts/verify-image-attestation.sh "ghcr.io/branchleft/$name@$digest" branchLeft/ghost-platform "branchLeft/ghost-platform/.github/workflows/$workflow"
           done
-          sh scripts/verify-image-attestation.sh "$IMAGE@$tenant" branchLeft/ghost-platform branchLeft/ghost-platform/.github/workflows/registry-push.yml
 
       # The same verification a host will make: both reads, every identity flag
       # fixed, the wrong signer refused. It prints the route; only the fast path
