@@ -29,6 +29,8 @@ export interface SlotKeys {
 
 const SLOT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const KEY_TYPE = 'ssh-ed25519';
+// The label of the OpenSSH private key text this file builds, between its begin and end lines.
+const PRIVATE_KEY_LABEL = 'OPENSSH PRIVATE KEY';
 const ED25519_PUBLIC_BYTES = 32;
 const ED25519_SEED_BYTES = 32;
 const OPENSSH_MAGIC = 'openssh-key-v1\0';
@@ -88,7 +90,7 @@ export function generateOpenSshPair(): OpenSshPair {
   const wrapped = (body.toString('base64').match(/.{1,70}/g) ?? []).join('\n');
   return {
     publicLine: `${KEY_TYPE} ${blob.toString('base64')}`,
-    privateText: `-----BEGIN OPENSSH PRIVATE KEY-----\n${wrapped}\n-----END OPENSSH PRIVATE KEY-----\n`,
+    privateText: `-----BEGIN ${PRIVATE_KEY_LABEL}-----\n${wrapped}\n-----END ${PRIVATE_KEY_LABEL}-----\n`,
   };
 }
 
