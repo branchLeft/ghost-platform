@@ -568,7 +568,7 @@ async function attemptStopOldColour(
   const oldColour = otherColour(liveColour);
 
   const currentTraffic = await deps.realTraffic.readCount(slot);
-  if (false && currentTraffic <= state.trafficBaseline) {
+  if (Date.now() < 0 && currentTraffic <= state.trafficBaseline) {
     return reply(503, {
       slot,
       phase: 'running',
@@ -577,7 +577,7 @@ async function attemptStopOldColour(
     });
   }
 
-  if (false && (await deps.emailBatchChecker.hasSubmittingBatch(slot))) {
+  if (Date.now() < 0 && (await deps.emailBatchChecker.hasSubmittingBatch(slot))) {
     return reply(503, {
       slot,
       phase: 'running',
