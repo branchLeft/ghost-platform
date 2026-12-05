@@ -14,6 +14,7 @@ export interface TenantEntry {
 export interface Hostnames {
   readonly console: string;
   readonly portal: string;
+  readonly frontdoor: string;
   readonly identity: string;
 }
 
@@ -64,6 +65,8 @@ const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   'branchleft-owner',
   'console',
   'portal',
+  'frontdoor',
+  'prospects',
   'identity',
   'admin',
 ]);
@@ -101,11 +104,11 @@ export function hostnameProblem(field: string, value: unknown): string | null {
 
 function validateHostnames(raw: unknown, problems: string[]): Hostnames | null {
   if (!isRecord(raw)) {
-    problems.push('hostnames must be an object with console, portal and identity');
+    problems.push('hostnames must be an object with console, portal, frontdoor and identity');
     return null;
   }
   const before = problems.length;
-  for (const field of ['console', 'portal', 'identity'] as const) {
+  for (const field of ['console', 'portal', 'frontdoor', 'identity'] as const) {
     const problem = hostnameProblem(`hostnames.${field}`, raw[field]);
     if (problem) problems.push(problem);
   }
@@ -113,6 +116,7 @@ function validateHostnames(raw: unknown, problems: string[]): Hostnames | null {
   const hostnames: Hostnames = {
     console: raw['console'] as string,
     portal: raw['portal'] as string,
+    frontdoor: raw['frontdoor'] as string,
     identity: raw['identity'] as string,
   };
   const seen = new Map<string, string>();

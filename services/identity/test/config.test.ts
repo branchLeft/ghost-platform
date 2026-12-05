@@ -27,7 +27,7 @@ describe('validateConfig', () => {
 
   it('refuses a missing or mistyped hostnames block and tenants list', () => {
     expect(problemsOf({ tenants: [] })).toContain(
-      'hostnames must be an object with console, portal and identity'
+      'hostnames must be an object with console, portal, frontdoor and identity'
     );
     expect(problemsOf({ hostnames: HOSTNAMES })).toContain('tenants must be an array');
     expect(problemsOf({ hostnames: HOSTNAMES, tenants: {} })).toContain('tenants must be an array');
@@ -67,7 +67,7 @@ describe('validateConfig', () => {
 
   it('collects every problem rather than stopping at the first', () => {
     const problems = problemsOf({
-      hostnames: { console: 'bad', portal: 'bad', identity: 'bad' },
+      hostnames: { console: 'bad', portal: 'bad', frontdoor: 'bad', identity: 'bad' },
       tenants: [{ slug: 'Bad' }],
     });
     expect(problems.length).toBeGreaterThan(3);
@@ -88,14 +88,20 @@ describe('validateConfig', () => {
     ).toContain('longer than');
   });
 
-  it.each(['owner', 'branchleft-owner', 'console', 'portal', 'identity', 'admin'])(
-    'refuses the reserved slug %s',
-    (slug) => {
-      expect(
-        problemsOf({ hostnames: HOSTNAMES, tenants: [{ slug, displayName: 'X' }] })[0]
-      ).toContain('reserved');
-    }
-  );
+  it.each([
+    'owner',
+    'branchleft-owner',
+    'console',
+    'portal',
+    'frontdoor',
+    'prospects',
+    'identity',
+    'admin',
+  ])('refuses the reserved slug %s', (slug) => {
+    expect(
+      problemsOf({ hostnames: HOSTNAMES, tenants: [{ slug, displayName: 'X' }] })[0]
+    ).toContain('reserved');
+  });
 
   it('refuses a repeated slug', () => {
     const tenants = [

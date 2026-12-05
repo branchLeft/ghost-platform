@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 export interface SessionRecord<S> {
   readonly subject: string;
   readonly orgId: string;
+  readonly address?: string;
   /** Seconds since the epoch. */
   readonly expiresAt: number;
   /** What the application bound at sign-in: the tenant scope for the portal. */

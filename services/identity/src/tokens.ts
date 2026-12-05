@@ -18,10 +18,20 @@ export interface VerifierOptions {
   readonly now: number;
   /** Tolerated clock skew in seconds. */
   readonly leewaySeconds?: number;
+  /** When true, the token must carry an address the sign-in service has verified
+   * (`email` with `email_verified` true), or it is refused. The front door sets
+   * this; the console and the portal never read an address. */
+  readonly requireVerifiedAddress?: boolean;
 }
 
 export type Verdict =
-  | { readonly ok: true; readonly orgId: string; readonly subject: string }
+  | {
+      readonly ok: true;
+      readonly orgId: string;
+      readonly subject: string;
+      /** The verified address, present only when the token carries one. */
+      readonly address?: string;
+    }
   | { readonly ok: false; readonly reason: string };
 
 const MAX_LEEWAY_SECONDS = 60;
@@ -82,5 +92,17 @@ export function verifyClaims(claims: Claims, options: VerifierOptions): Verdict 
   if (!Object.hasOwn(holders, orgId))
     return deny('role was not granted to the user’s organisation');
 
-  return { ok: true, orgId, subject };
+  // The address counts only when the sign-in service says it is verified; an
+  // unverified or unlabelled address is no address at all.
+  const email = claims['email'];
+  const verified = claims['email_verified'];
+  const address =
+    verified === true && typeof email === 'string' && email.length > 0 ? email : undefined;
+  if (options.requireVerifiedAddress === true && address === undefined) {
+    return deny('address is not verified');
+  }
+
+  return address === undefined
+    ? { ok: true, orgId, subject }
+    : { ok: true, orgId, subject, address };
 }

@@ -2,12 +2,13 @@ import { createHash, randomBytes } from 'node:crypto';
 
 /** What the portal asks Zitadel for: the roles and the user's organisation must
  * be in the token, and the project audience makes it a token for this project. */
-export function scopesFor(projectId: string): string {
+export function scopesFor(projectId: string, extra: readonly string[] = []): string {
   return [
     'openid',
     'urn:zitadel:iam:org:projects:roles',
     'urn:zitadel:iam:user:resourceowner',
     `urn:zitadel:iam:org:project:id:${projectId}:aud`,
+    ...extra,
   ].join(' ');
 }
 
@@ -26,6 +27,8 @@ export interface OidcClient {
   readonly clientId: string;
   readonly projectId: string;
   readonly redirectUri: string;
+  /** Scopes added to the defaults. The front door asks for `email`, the claim its verified address comes from. */
+  readonly extraScopes?: readonly string[];
 }
 
 const trimSlash = (url: string): string => (url.endsWith('/') ? url.slice(0, -1) : url);
@@ -36,7 +39,7 @@ export function authorizeUrl(client: OidcClient, state: string, challenge: strin
     client_id: client.clientId,
     redirect_uri: client.redirectUri,
     response_type: 'code',
-    scope: scopesFor(client.projectId),
+    scope: scopesFor(client.projectId, client.extraScopes ?? []),
     code_challenge: challenge,
     code_challenge_method: 'S256',
     state,

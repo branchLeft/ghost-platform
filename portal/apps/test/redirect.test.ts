@@ -19,6 +19,7 @@ const registered = desiredState(
     hostnames: {
       console: 'console.example.test',
       portal: 'portal.example.test',
+      frontdoor: 'front.example.test',
       identity: 'id.example.test',
     },
     tenants: [{ slug: 'alpha', displayName: 'ALPHA' }],

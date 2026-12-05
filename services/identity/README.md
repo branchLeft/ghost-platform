@@ -1,9 +1,10 @@
 # identity
 
 Zitadel as configuration. From a tenant list this service reconciles one
-organisation per tenant, plus one project holding **two OIDC applications**
-(the owner console and the tenant portal), and it verifies that a token belongs
-to the application and the tenant presenting it. Design:
+organisation per tenant, plus one project holding **three OIDC applications**
+(the owner console, the tenant portal and the prospect front door), and it
+verifies that a token belongs to the application and the tenant presenting it.
+Design:
 `ghost-platform-docs/19-try-it-now-design/08-portal.html` §02, §03, §11.
 
 It touches no instance on its own: the reconciler runs only when an operator
@@ -11,14 +12,20 @@ points it at one.
 
 ## What it holds
 
-- **Two clients, never one with role checks.** `owner-console` and
-  `tenant-portal` are separate public PKCE clients with separate hostnames and
-  redirect URIs. There is no client secret to create or custody.
-- **Two roles in one project.** `owner` (the console) and `tenant-admin` (the
-  portal). A tenant organisation is granted `tenant-admin` only, so `owner` is
-  unobtainable for a tenant's user rather than merely unchecked. One tenant role
+- **Three clients, never one with role checks.** `owner-console`, `tenant-portal`
+  and `prospect-front-door` are separate public PKCE clients with separate
+  hostnames and redirect URIs. There is no client secret to create or custody.
+- **Three roles in one project.** `owner` (the console), `tenant-admin` (the
+  portal) and `prospect` (the front door). A tenant organisation is granted
+  `tenant-admin` only, so `owner` is unobtainable for a tenant's user rather than
+  merely unchecked. The prospect organisation (`branchleft-prospects`) is granted
+  `prospect` only and is neither the owner's nor a tenant's. One tenant role
   serves MVP (one login per tenant); a second role is a new entry in
   `src/desired.ts` and one grant row, not a new shape.
+- **A verified address for prospects.** The prospect application's verifier is
+  built with `requireVerifiedAddress`: the token must carry `email` with
+  `email_verified` true, or it is refused. The other applications never read an
+  address.
 - **One organisation per tenant**, named `tenant-<slug>`, plus the owner's own
   organisation. The tenant a request belongs to is the organisation its token
   carries, and nothing else.
@@ -34,7 +41,7 @@ decides them.
 
 ```json
 {
-  "hostnames": { "console": "...", "portal": "...", "identity": "..." },
+  "hostnames": { "console": "...", "portal": "...", "frontdoor": "...", "identity": "..." },
   "tenants": [{ "slug": "alpha", "displayName": "ALPHA" }]
 }
 ```
@@ -49,7 +56,7 @@ The return address is `CALLBACK_PATH` (`/auth/callback`), exported from
 `src/index.ts`: the reconciler registers it and both portal applications send
 and serve it from that one constant, and `portal/apps/test/redirect.test.ts`
 fails if the two differ. For a local run against a throwaway instance only,
-`--local-dev-console-origin=http://localhost:PORT --local-dev-portal-origin=http://localhost:PORT`
+`--local-dev-console-origin=http://localhost:PORT --local-dev-portal-origin=http://localhost:PORT --local-dev-frontdoor-origin=http://localhost:PORT`
 registers plain-HTTP loopback addresses with Zitadel's development mode on. Only
 the command line can ask for this (never the configuration file), both origins
 must be loopback `http`, and every production application keeps development

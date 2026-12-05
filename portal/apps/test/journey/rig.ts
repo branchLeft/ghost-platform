@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {
   CALLBACK_PATH,
   ROLE_OWNER,
+  ROLE_PROSPECT,
   ROLE_TENANT_ADMIN,
 } from 'ghost-platform-identity/dist/index.js';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
@@ -21,7 +22,7 @@ import {
 import type { PortalDb } from '../../../data/src/db.js';
 import { createMock } from '../../../../services/provisioning-controller/mock/server.js';
 import { documentsGateOver } from '../../src/provisioning/documentsGate.js';
-import { CLIENT_CONSOLE, CLIENT_PORTAL, PROJECT_ID } from '../idp.js';
+import { CLIENT_CONSOLE, CLIENT_PORTAL, CLIENT_PROSPECT, PROJECT_ID } from '../idp.js';
 import { startTestIdp, type TestIdp } from '../idpServer.js';
 import { generateTestCertificate } from '../selfSignedCert.js';
 import { startSmtpHarness, type SmtpHarness } from '../supportSmtpServer.js';
@@ -30,6 +31,11 @@ import { demoRequest } from '../../../data/src/schema.js';
 import type { Target } from './target.js';
 
 export const OWNER_ORG_ID = 'org-owner-journey';
+/** The organisation prospects sign up into; the front door admits only it. */
+export const PROSPECT_ORG_ID = 'org-prospects-journey';
+/** Throwaway addresses on a reserved name, read by nothing outside this run. */
+export const PROSPECT_ADDRESS = 'journey-prospect@example.test';
+export const PROSPECT_UNVERIFIED_ADDRESS = 'journey-unverified@example.test';
 
 /** The Ghost version the seeded health readings report; a screen that shows it proves it read the reading. */
 export const JOURNEY_GHOST_VERSION = '6.55.0';
@@ -226,10 +232,30 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
           org: OWNER_ORG_ID,
           role: ROLE_OWNER,
         },
+        // A prospect whose address the sign-in service verified, and one it did not.
+        {
+          id: 'prospect',
+          label: 'PROSPECT',
+          subject: 'journey-prospect',
+          org: PROSPECT_ORG_ID,
+          role: ROLE_PROSPECT,
+          email: PROSPECT_ADDRESS,
+          emailVerified: true,
+        },
+        {
+          id: 'prospect-unverified',
+          label: 'PROSPECT_UNVERIFIED',
+          subject: 'journey-prospect-unverified',
+          org: PROSPECT_ORG_ID,
+          role: ROLE_PROSPECT,
+          email: PROSPECT_UNVERIFIED_ADDRESS,
+          emailVerified: false,
+        },
       ],
       clients: [
         { clientId: CLIENT_PORTAL, redirectUris: [] },
         { clientId: CLIENT_CONSOLE, redirectUris: [] },
+        { clientId: CLIENT_PROSPECT, redirectUris: [] },
       ],
     });
     cleanups.push(() => idp.close());
@@ -269,6 +295,7 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
     const frontdoorOrigin = `http://${LOOPBACK}:${String(frontdoorPort)}`;
     idp.allowRedirect(CLIENT_PORTAL, `${portalOrigin}${CALLBACK_PATH}`);
     idp.allowRedirect(CLIENT_CONSOLE, `${consoleOrigin}${CALLBACK_PATH}`);
+    idp.allowRedirect(CLIENT_PROSPECT, `${frontdoorOrigin}${CALLBACK_PATH}`);
 
     const TENANT_KEY = randomBytes(32).toString('hex');
     const tenantCredential = createHmac('sha256', TENANT_KEY).update(TENANT_B).digest('hex');
@@ -295,7 +322,8 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
       JSON.stringify({
         ownerOrgId: OWNER_ORG_ID,
         projectId: PROJECT_ID,
-        clientIds: { console: CLIENT_CONSOLE, portal: CLIENT_PORTAL },
+        clientIds: { console: CLIENT_CONSOLE, portal: CLIENT_PORTAL, prospect: CLIENT_PROSPECT },
+        prospectOrgId: PROSPECT_ORG_ID,
         tenantOrgIds: { demo: ORG_B, real: ORG_A },
       })
     );
@@ -362,6 +390,8 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
       mountPoint: IMAGE_MOUNT,
       env: {
         FRONTDOOR_PUBLIC_ORIGIN: frontdoorOrigin,
+        FRONTDOOR_ISSUER_URL: idp.issuer,
+        FRONTDOOR_OUTPUTS_FILE: outputs,
         FRONTDOOR_DATABASE_URL_FILE: prospectDatabase,
       },
     };

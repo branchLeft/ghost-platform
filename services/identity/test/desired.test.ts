@@ -5,6 +5,7 @@ import {
   desiredState,
   OWNER_ORG_NAME,
   ROLE_OWNER,
+  ROLE_PROSPECT,
   ROLE_TENANT_ADMIN,
   tenantOrgName,
 } from '../src/desired.js';
@@ -64,19 +65,38 @@ describe('assertInvariants', () => {
     expect(() => assertInvariants(state())).not.toThrow();
   });
 
-  it('refuses one application, or three', () => {
+  it('refuses a prospect organisation that is the owner organisation or a tenant', () => {
     const s = state();
-    const [a, b] = s.applications;
-    expect(refusal({ ...s, applications: [a!] })[0]).toContain('exactly two');
-    expect(refusal({ ...s, applications: [a!, b!, a!] })[0]).toContain('exactly two');
+    expect(refusal({ ...s, prospectOrgName: s.ownerOrgName }).join('\n')).toContain(
+      'neither the owner organisation nor a tenant'
+    );
+    expect(refusal({ ...s, prospectOrgName: tenantOrgName('alpha') }).join('\n')).toContain(
+      'neither the owner organisation nor a tenant'
+    );
   });
 
-  it('refuses two applications collapsed into one client shape', () => {
+  it('refuses a tenant organisation granted the prospect role', () => {
+    const s = state();
+    const [first, ...rest] = s.grants;
+    const granted = { ...first!, roleKeys: [ROLE_TENANT_ADMIN, ROLE_PROSPECT] };
+    expect(refusal({ ...s, grants: [granted, ...rest] }).join('\n')).toContain(
+      'is granted the prospect role'
+    );
+  });
+
+  it('refuses two applications, or four', () => {
+    const s = state();
+    const [a, b, c] = s.applications;
+    expect(refusal({ ...s, applications: [a!, b!] })[0]).toContain('exactly three');
+    expect(refusal({ ...s, applications: [a!, b!, c!, a!] })[0]).toContain('exactly three');
+  });
+
+  it('refuses applications collapsed into one client shape', () => {
     const s = state();
     const [a] = s.applications;
-    const problems = refusal({ ...s, applications: [a!, { ...a! }] });
-    expect(problems.join('\n')).toContain('different keys and names');
-    expect(problems.join('\n')).toContain('different roles');
+    const problems = refusal({ ...s, applications: [a!, { ...a! }, { ...a! }] });
+    expect(problems.join('\n')).toContain('share a key or name');
+    expect(problems.join('\n')).toContain('require the same role');
     expect(problems.join('\n')).toContain('share a redirect URI');
     expect(problems.join('\n')).toContain('share a hostname');
   });
@@ -133,13 +153,15 @@ describe('local development origins', () => {
   const config = () => validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS });
 
   it('registers http loopback return addresses in development mode, on the shared path', () => {
-    const [a, b] = desiredState(config(), {
+    const [a, b, p] = desiredState(config(), {
       console: 'http://localhost:18081',
       portal: 'http://localhost:18082',
+      frontdoor: 'http://localhost:18083',
     }).applications;
     expect(a?.redirectUris).toEqual(['http://localhost:18081/auth/callback']);
     expect(b?.redirectUris).toEqual(['http://localhost:18082/auth/callback']);
-    expect([a?.devMode, b?.devMode]).toEqual([true, true]);
+    expect(p?.redirectUris).toEqual(['http://localhost:18083/auth/callback']);
+    expect([a?.devMode, b?.devMode, p?.devMode]).toEqual([true, true, true]);
   });
 
   it('keeps development mode off for every production application', () => {
@@ -148,9 +170,13 @@ describe('local development origins', () => {
 
   it('refuses a non-loopback or https development origin', () => {
     for (const bad of ['https://localhost:1', 'http://example.test:1', 'http://localhost']) {
-      expect(() => desiredState(config(), { console: bad, portal: 'http://localhost:2' })).toThrow(
-        ConfigError
-      );
+      expect(() =>
+        desiredState(config(), {
+          console: bad,
+          portal: 'http://localhost:2',
+          frontdoor: 'http://localhost:3',
+        })
+      ).toThrow(ConfigError);
     }
   });
 

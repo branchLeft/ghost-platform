@@ -26,7 +26,21 @@ export const COLOUR_PATTERN = '^#[0-9a-f]{6}$';
 /** A 256-bit hash, lower-case hexadecimal: the form the safety service is asked about. */
 export const LOGO_HASH_PATTERN = '^[0-9a-f]{64}$';
 
-const ADDRESS = /^[^@\s]+@[^@\s]+[.][^@\s]+$/;
+/**
+ * The language ADDRESS_PATTERN describes, checked without a regular expression
+ * so no input can make it backtrack: exactly one `@` with a local part before
+ * it, no whitespace, and a dot inside the domain (not as its first or last
+ * character). The table's CHECK keeps ADDRESS_PATTERN; both accept the same set.
+ */
+function isAddress(value: string): boolean {
+  const at = value.indexOf('@');
+  if (at < 1 || value.indexOf('@', at + 1) !== -1) return false;
+  if (/\s/.test(value)) return false;
+  return value
+    .slice(at + 1)
+    .slice(1, -1)
+    .includes('.');
+}
 const SLUG = /^[a-z0-9-]{1,40}$/;
 const COLOUR = /^#[0-9a-f]{6}$/;
 const LOGO_HASH = /^[0-9a-f]{64}$/;
@@ -195,8 +209,10 @@ function listed(
  * is stored under and the address a prospect reads it back with are one shape.
  */
 export function parseVerifiedAddress(value: unknown): string {
-  const address = text('verifiedAddress', value, ADDRESS_MAX, true)!;
-  if (address !== address.toLowerCase() || !ADDRESS.test(address)) {
+  // Folded before it is checked and looked up: a mixed-case spelling of the same
+  // address is the same address, so it is not refused.
+  const address = text('verifiedAddress', value, ADDRESS_MAX, true)!.toLowerCase();
+  if (!isAddress(address)) {
     throw new InvalidDemoRequestError('verifiedAddress');
   }
   return address;

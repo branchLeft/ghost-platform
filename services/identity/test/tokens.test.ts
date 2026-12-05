@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { validateConfig } from '../src/config.js';
-import { desiredState, ROLE_OWNER, ROLE_TENANT_ADMIN } from '../src/desired.js';
+import { desiredState, ROLE_OWNER, ROLE_PROSPECT, ROLE_TENANT_ADMIN } from '../src/desired.js';
 import { reconcile } from '../src/reconcile.js';
 import type { Outputs } from '../src/reconcile.js';
 import { CLAIM_PROJECT_ROLES, CLAIM_RESOURCE_OWNER, verifyClaims } from '../src/tokens.js';
@@ -243,5 +243,67 @@ describe('verifyClaims fails closed', () => {
   it('does not treat inherited object keys as a role grant', () => {
     const claims = { ...good(), [CLAIM_RESOURCE_OWNER]: 'toString' };
     expect(verifyClaims(claims, opts).ok).toBe(false);
+  });
+});
+
+describe('the verified-address claim (the prospect application)', () => {
+  async function prospectOpts(): Promise<VerifierOptions> {
+    const { outputs } = await reconcile(
+      new FakeZitadel(),
+      desiredState(validateConfig({ hostnames: HOSTNAMES, tenants: TWO_TENANTS }))
+    );
+    projectClients = [
+      outputs.clientIds.console,
+      outputs.clientIds.portal,
+      outputs.clientIds.prospect,
+    ];
+    return {
+      issuer: ISSUER,
+      clientId: outputs.clientIds.prospect,
+      requiredRole: ROLE_PROSPECT,
+      allowedOrgIds: new Set([outputs.prospectOrgId]),
+      now: NOW,
+      requireVerifiedAddress: true,
+    };
+  }
+
+  const prospectClaims = (org: string, extra: Claims): Claims =>
+    mint(projectClients[2] ?? '', org, ROLE_PROSPECT, extra);
+
+  it('admits a prospect whose address is verified, and returns that address', async () => {
+    const opts = await prospectOpts();
+    const verdict = verifyClaims(
+      prospectClaims(opts.allowedOrgIds.values().next().value as string, {
+        email: 'prospect@example.test',
+        email_verified: true,
+      }),
+      opts
+    );
+    expect(verdict).toMatchObject({ ok: true, address: 'prospect@example.test' });
+  });
+
+  it('refuses an unverified address, and a claim that says verified as a string', async () => {
+    const opts = await prospectOpts();
+    const org = opts.allowedOrgIds.values().next().value as string;
+    for (const extra of [
+      { email: 'prospect@example.test', email_verified: false },
+      { email: 'prospect@example.test', email_verified: 'true' },
+      { email: 'prospect@example.test' },
+    ]) {
+      expect(verifyClaims(prospectClaims(org, extra), opts)).toEqual({
+        ok: false,
+        reason: 'address is not verified',
+      });
+    }
+  });
+
+  it('gives no address to an application that does not require one', async () => {
+    const opts = await prospectOpts();
+    const org = opts.allowedOrgIds.values().next().value as string;
+    const verdict = verifyClaims(prospectClaims(org, { email: 'x@example.test' }), {
+      ...opts,
+      requireVerifiedAddress: false,
+    });
+    expect(verdict).toEqual({ ok: true, orgId: org, subject: 'user-1' });
   });
 });
