@@ -39,7 +39,7 @@ lease record.
 
 | Stage           | State     | What it holds, or what is missing                                         |
 | --------------- | --------- | ------------------------------------------------------------------------- |
-| `landing`       | pending   | no landing page serves the path yet                                       |
+| `landing`       | built     | a stranger with no cookie is served the start page, which links to the form |
 | `front-door`    | pending   | no form takes a stranger's details yet                                    |
 | `provisioning`  | pending   | the lifecycle worker that runs a claim to a live slot is not built        |
 | `arrival`       | pending   | no single-use arrival link exists yet                                     |
@@ -62,6 +62,7 @@ before it passed, it failed, and every built stage after it was not run.
 | Sabotage                      | What is broken                                                  |
 | ----------------------------- | --------------------------------------------------------------- |
 | `gated-read:wrong-hash`       | the slot's hash on file is not the issued passphrase's          |
+| `landing:landing-not-served`  | the edge's landing route matches a path nobody requests         |
 | `gated-read:exempt-ghost`     | the edge proxies `/ghost/*` straight to a colour, outside gate  |
 | `recycle:hash-not-rotated`    | a recycle writes the next lease and keeps the last tenancy hash |
 

@@ -17,6 +17,25 @@ from .runner import Checks, StageDef
 REFUSED_WITHOUT_COOKIE = ("/", "/ghost/", "/ghost/api/admin/", "/ghost/api/admin/settings/", "/rss/")
 
 
+# The public page a stranger starts from. It is the one path a visitor with no
+# cookie is served, and it links on to the front door (the form is not built).
+LANDING_PATH = "/start"
+FRONT_DOOR_PATH = "/front-door"
+
+
+def landing(edge: Edge, checks: Checks) -> None:
+    """A stranger with no cookie is served the landing page, and its link goes on to the front door."""
+    reply = edge.request("GET", LANDING_PATH)
+    checks.equal(f"GET {LANDING_PATH} with no cookie", 200, reply.status)
+    checks.true(
+        "the landing page is HTML",
+        any(v.startswith("text/html") for v in reply.headers.get("content-type", ())),
+    )
+    checks.true("the landing page carries its headline", "HEADLINE_TEXT" in reply.body)
+    checks.true("the landing page links to the front door", f"href='{FRONT_DOOR_PATH}'" in reply.body)
+    checks.true("the landing page shows none of the slot", "colour-" not in reply.body)
+
+
 def gated_read(edge: Edge, checks: Checks) -> None:
     """A stranger is refused, a wrong passphrase gets nothing, the right one reads the slot."""
     for path in REFUSED_WITHOUT_COOKIE:
@@ -83,7 +102,7 @@ def recycle(edge: Edge, checks: Checks) -> None:
 
 
 STAGES: tuple[StageDef[Edge], ...] = (
-    StageDef("landing", "The landing page a stranger starts from", None, "no landing page serves the path yet"),
+    StageDef("landing", "The landing page a stranger starts from", landing),
     StageDef("front-door", "The form a stranger fills in", None, "no form takes a stranger's details yet"),
     StageDef(
         "provisioning",

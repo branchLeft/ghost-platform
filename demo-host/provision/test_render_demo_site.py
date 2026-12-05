@@ -85,12 +85,31 @@ class GateTests(unittest.TestCase):
         for slot in ("0", "1"):
             section = slot_section(text, slot)
             handles = [line.strip() for line in section if line.strip().startswith("handle")]
-            self.assertEqual(handles, ["handle @federationPaths {", "handle @gateOwn {", "handle {"])
+            self.assertEqual(handles, ["handle @federationPaths {", "handle @landing {", "handle @gateOwn {", "handle {"])
             catch_all = "\n".join(section).split("\t\thandle {\n", 1)[1]
             self.assertLess(catch_all.index("forward_auth"), catch_all.index(f"import slot{slot}-upstream"))
             self.assertLess(catch_all.index("forward_auth"), catch_all.index("respond"))
         forward_auths = [line for line in text.splitlines() if line.strip().startswith("forward_auth ")]
         self.assertEqual(len(forward_auths), 2)
+
+    def test_the_start_page_is_the_only_route_before_the_gate(self):
+        section = slot_section(two_slots(), "0")
+        before_catch_all = "\n".join(section).split("\t\thandle {\n", 1)[0]
+        landing = before_catch_all.split("\t\thandle @landing {", 1)[1].split("\t\t}", 1)[0]
+        self.assertNotIn("forward_auth", landing)
+        self.assertIn("respond ", landing)
+        matcher = before_catch_all.split("@landing {", 1)[1].split("}", 1)[0]
+        self.assertEqual(
+            [line.strip() for line in matcher.strip().splitlines()],
+            ["method GET HEAD", f"path {rds.LANDING_PATH}"],
+        )
+        self.assertEqual(rds.LANDING_PATH, "/start")
+
+    def test_the_start_page_is_quoted_safely_in_the_caddyfile(self):
+        for character in ('"', "\\", "{", "}"):
+            with self.subTest(character=character):
+                self.assertNotIn(character, rds.LANDING_HTML)
+        self.assertIn(f"href='{rds.FRONT_DOOR_PATH}'", rds.LANDING_HTML)
 
     def test_only_the_gates_own_paths_skip_forward_auth(self):
         own = block().split("handle @gateOwn {", 1)[1].split("}", 1)[0]
@@ -228,7 +247,9 @@ class MembersUploadTests(unittest.TestCase):
         self.assertGreater(len(rds.MEMBERS_UPLOAD_PATH_GLOBS), 1)
 
     def test_get_is_not_matched(self):
-        text = block()
+        # The start page is the one route that matches GET and HEAD; the upload
+        # refusal's own matchers must not.
+        text = block().replace("method GET HEAD", "")
         self.assertNotIn("method GET", text)
         self.assertNotIn("method HEAD", text)
 
@@ -333,7 +354,7 @@ class UploadGuardTests(unittest.TestCase):
     def test_the_guard_adds_no_handler(self):
         for slot in ("0", "1"):
             handles = [line.strip() for line in slot_section(self.text, slot) if line.strip().startswith("handle")]
-            self.assertEqual(handles, ["handle @federationPaths {", "handle @gateOwn {", "handle {"])
+            self.assertEqual(handles, ["handle @federationPaths {", "handle @landing {", "handle @gateOwn {", "handle {"])
 
     def test_the_print_flag_prints_the_guard_alone(self):
         out = io.StringIO()

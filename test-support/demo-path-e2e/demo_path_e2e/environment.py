@@ -32,6 +32,7 @@ from pathlib import Path
 from types import TracebackType
 
 from .edge import Recycled, Reply
+from .stages import LANDING_PATH
 from .sabotage import Fault
 from .visitor import Visitor
 
@@ -71,6 +72,14 @@ def exempt_ghost(caddyfile: str) -> str:
         "\t\thandle /ghost/* {\n\t\t\treverse_proxy 127.0.0.1:9300\n\t\t}\n" + marker,
         1,
     )
+
+
+def unserve_landing(caddyfile: str) -> str:
+    """The edge with the landing route matching a path nobody requests: the start page falls to the gate."""
+    marker = f"@landing path {LANDING_PATH}\n"
+    if caddyfile.count(marker) != 1:
+        raise RuntimeError("the rendered Caddyfile has no single landing route to break")
+    return caddyfile.replace(marker, "@landing path /no-such-page\n", 1)
 
 
 class StartError(RuntimeError):
@@ -210,6 +219,8 @@ class Environment:
         caddyfile = self._render_edge()
         if self._fault is Fault.EXEMPT_GHOST:
             caddyfile = exempt_ghost(caddyfile)
+        if self._fault is Fault.LANDING_NOT_SERVED:
+            caddyfile = unserve_landing(caddyfile)
         self._write("Caddyfile", caddyfile)
 
         proof = self._repo / "scripts" / "demo-edge-proof"
