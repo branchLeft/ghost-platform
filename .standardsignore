@@ -1,2 +1,3 @@
 widgets/dist/*	CMT-3	# vendored third-party bytes pinned by sha384
 adapters/scanning-storage/src/pdq-ts/*	CMT-3	# vendored third-party bytes pinned by sha256 in PIN.json
+services/broker/test/live/fixtures/systemd-boot/Dockerfile	CON-4	# systemd runs as PID 1 inside a test-only fixture, so it must be root; the fixture is never deployed
