@@ -19,8 +19,8 @@ importers:
         version: 3.278.0(typescript@6.0.3)
     devDependencies:
       '@branchleft/tsconfig':
-        specifier: ^0.9.0
-        version: 0.9.0
+        specifier: ^0.9.1
+        version: 0.9.1
       '@types/node':
         specifier: ^26
         version: 26.6.11
@@ -38,8 +38,8 @@ packages:
     peerDependencies:
       '@pulumi/hcloud': 1.41.0
 
-  '@branchleft/tsconfig@0.9.0':
-    resolution: {integrity: sha512-zfbBcBLvRD2meCNelk83zQKBiqdoArZKZlCOwA7jiSypltEZKq42dNdxJfn/XkO2M2n5V/edp9K+1UXJLVOB3Q==, tarball: https://npm.pkg.github.com/download/@branchleft/tsconfig/0.9.0/61c5ed033103987aec2bd65d0fe2d1597a268978}
+  '@branchleft/tsconfig@0.9.1':
+    resolution: {integrity: sha512-nxQQTwpgCjOFza7tOBRTFvQz4sVciOa3sccLguhS/Nn4Pru5Zq23LpRARe7voOw3qzCRto6z3aEtKxGsSf5LvQ==, tarball: https://npm.pkg.github.com/download/@branchleft/tsconfig/0.9.1/59c5cbfac03347cd6c8c31b14a2892f5cef6d0a5}
 
   '@grpc/grpc-js@1.14.7':
     resolution: {integrity: sha512-W4W/fcBMGRVtG6dW2c7cw2mnpS3hvbBd+oQXjh2iYFTZDk1JJmcNqkM5KSaPubQpamlUUurrlb7G1s9NJeERmQ==}
@@ -881,7 +881,7 @@ snapshots:
       - ts-node
       - typescript
 
-  '@branchleft/tsconfig@0.9.0': {}
+  '@branchleft/tsconfig@0.9.1': {}
 
   '@grpc/grpc-js@1.14.7':
     dependencies:
