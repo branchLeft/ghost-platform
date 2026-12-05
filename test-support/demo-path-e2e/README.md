@@ -47,7 +47,7 @@ lease record.
 | `gated-read`    | built     | a stranger is refused everywhere; the right passphrase reads the slot     |
 | `extension`     | pending   | no extension request exists yet                                           |
 | `expiry`        | pending   | no reaper drives expiry yet                                               |
-| `recycle`       | built     | the next tenancy gets the slot; the last one's cookie and passphrase fail |
+| `recycle`       | built     | the next tenancy gets the slot; the last one's cookie and passphrase fail, and no slot residue or unsent mail of it remains |
 
 A pending stage is listed in every report, so a green run is a green slice and
 never the whole path. `run --require-complete` fails while any stage is pending;
@@ -65,6 +65,17 @@ before it passed, it failed, and every built stage after it was not run.
 | `landing:landing-not-served`  | the edge's landing route matches a path nobody requests         |
 | `gated-read:exempt-ghost`     | the edge proxies `/ghost/*` straight to a colour, outside gate  |
 | `recycle:hash-not-rotated`    | a recycle writes the next lease and keeps the last tenancy hash |
+| `recycle:residue`             | a recycle leaves one file of the previous tenancy in a colour's volume |
+| `recycle:mail-kept`           | a recycle does not purge the outgoing lease's unsent mail |
+
+The recycle's residue and mail checks are stand-ins at the seam, not the
+production effects. The environment plants the first tenancy's footprint (a site
+in each colour's volume, one unsent message for its lease) because the stand-in
+colours write nothing, and the recycle clears it. The real wipe is the broker's
+`branchleft-slot reset` and the real purge is `mailgun-shim`'s `purge-lease`;
+neither runs here. Not built: the hostname check. The environment has one
+hostname for the slot, so an old hostname that must answer nothing cannot be told
+apart from the next tenancy's; it needs a second hostname per tenancy.
 
 `test_registry.py` fails unless every built stage has a sabotage and every
 sabotage names a built stage, so a stage cannot be added without its control.

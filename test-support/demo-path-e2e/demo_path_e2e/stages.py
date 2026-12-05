@@ -75,6 +75,10 @@ def recycle(edge: Edge, checks: Checks) -> None:
         edge.request("GET", "/", cookie=old_cookie).status,
     )
     old_passphrase = edge.passphrase
+    old_lease = edge.lease
+    # The checks below are only worth something if the outgoing tenancy left things to clear.
+    checks.true("the outgoing tenancy left a footprint in the slot", len(edge.slot_residue()) > 0)
+    checks.true("the outgoing lease has unsent mail queued", len(edge.queued_mail(old_lease)) > 0)
 
     handed = edge.recycle()
     checks.true("the slot has a new passphrase", handed.passphrase != old_passphrase)
@@ -98,6 +102,16 @@ def recycle(edge: Edge, checks: Checks) -> None:
         "the incoming tenancy reads the slot",
         200,
         edge.request("GET", "/", cookie=arrived.cookie()).status,
+    )
+    checks.equal(
+        "the slot directory and both colours are empty after the recycle",
+        (),
+        edge.slot_residue(),
+    )
+    checks.equal(
+        "no unsent mail is queued for the outgoing lease after the recycle",
+        (),
+        edge.queued_mail(old_lease),
     )
 
 

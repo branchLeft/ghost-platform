@@ -47,6 +47,8 @@ SLOT = "0"
 # Lease records are ULIDs; these two are the first tenancy's and the next one's.
 LEASE_FIRST = "01J9F4Q7ZC3M8V2K6X0R5T1B9D"
 LEASE_NEXT = "01J9F4Q7ZC3M8V2K6X0R5T1B9E"
+# The slot directory's two colour volumes, relative to it.
+COLOUR_VOLUMES = ("colour-a", "colour-b")
 
 # The global options a local run needs and production does not: a local
 # certificate authority, and no installing it into any trust store.
@@ -165,7 +167,50 @@ class Environment:
         self._write("config/slots.json", json.dumps(slots))
         self._write(f"leases/{SLOT}.json", json.dumps({"slot": SLOT, "lease": lease, "hashId": hash_id}))
 
+    # The slot directory and its colours' volumes, and the lease's mail spool. The stand-in
+    # colours write no data and no mail, so the first tenancy's footprint is planted here;
+    # the recycle clears it at the same seam the broker's reset does.
+
+    def _slot_dir(self) -> Path:
+        return self._work / "slot"
+
+    def _spool_dir(self, lease: str) -> Path:
+        return self._work / "spool" / lease
+
+    def _empty_slot(self) -> None:
+        shutil.rmtree(self._slot_dir(), ignore_errors=True)
+        for volume in COLOUR_VOLUMES:
+            (self._slot_dir() / volume).mkdir(parents=True, mode=0o755)
+
+    def _plant_tenancy(self) -> None:
+        """The first tenancy's footprint: a site in each colour's volume and one unsent message for its lease."""
+        self._empty_slot()
+        for volume in COLOUR_VOLUMES:
+            data = self._slot_dir() / volume / "data"
+            data.mkdir(parents=True, mode=0o755)
+            (data / "ghost.db").write_text("the previous tenancy's site")
+        spool = self._spool_dir(self._lease)
+        spool.mkdir(parents=True, mode=0o755)
+        (spool / "unsent.json").write_text(json.dumps({"lease": self._lease, "state": "unsent"}))
+
+    def slot_residue(self) -> tuple[str, ...]:
+        root = self._slot_dir()
+        found: list[str] = []
+        for path in sorted(root.rglob("*")):
+            relative = path.relative_to(root).as_posix()
+            if relative in COLOUR_VOLUMES:
+                continue
+            found.append(relative)
+        return tuple(found)
+
+    def queued_mail(self, lease: str) -> tuple[str, ...]:
+        spool = self._spool_dir(lease)
+        if not spool.is_dir():
+            return ()
+        return tuple(sorted(entry.name for entry in spool.iterdir()))
+
     def recycle(self) -> Recycled:
+        old_lease = self._lease
         old_phc = self._issued_hash
         passphrase = secrets.token_urlsafe(18)
         if self._fault is Fault.HASH_NOT_ROTATED:
@@ -177,6 +222,14 @@ class Environment:
             self._issued_hash = phc
         self._passphrase = passphrase
         self._lease = LEASE_NEXT
+        self._empty_slot()
+        if self._fault is Fault.RESIDUE:
+            # The wipe that misses one file: a site left in a colour's volume.
+            left = self._slot_dir() / COLOUR_VOLUMES[1] / "data"
+            left.mkdir(parents=True, mode=0o755)
+            (left / "ghost.db").write_text("left behind")
+        if self._fault is not Fault.MAIL_KEPT:
+            shutil.rmtree(self._spool_dir(old_lease), ignore_errors=True)
         return Recycled(passphrase, LEASE_NEXT)
 
     def __enter__(self) -> Environment:
@@ -206,6 +259,7 @@ class Environment:
         (self._work / "config").mkdir(mode=0o755)
         (self._work / "leases").mkdir(mode=0o755)
         (self._work / "drain").mkdir(mode=0o755)
+        self._plant_tenancy()
         key = self._work / "config" / "key"
         key.write_bytes(os.urandom(32))
         os.chmod(key, 0o644)

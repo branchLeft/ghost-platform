@@ -35,6 +35,24 @@ class StagesAgainstAFakeEdge(unittest.TestCase):
         self.assertEqual(Outcome.PASSED, got["gated-read"])
         self.assertEqual(Outcome.FAILED, got["recycle"])
 
+    def test_a_recycle_that_leaves_residue_is_red_at_recycle_only(self) -> None:
+        got = outcomes(FakeEdge(residue_kept=True))
+        self.assertEqual(Outcome.PASSED, got["gated-read"])
+        self.assertEqual(Outcome.FAILED, got["recycle"])
+
+    def test_a_recycle_that_keeps_mail_is_red_at_recycle_only(self) -> None:
+        got = outcomes(FakeEdge(mail_kept=True))
+        self.assertEqual(Outcome.PASSED, got["gated-read"])
+        self.assertEqual(Outcome.FAILED, got["recycle"])
+
+    def test_residue_and_mail_failures_name_what_was_left(self) -> None:
+        residue = run_stages(STAGES, FakeEdge(residue_kept=True))
+        mail = run_stages(STAGES, FakeEdge(mail_kept=True))
+        residue_detail = next(r for r in residue.results if r.stage_id == "recycle").detail
+        mail_detail = next(r for r in mail.results if r.stage_id == "recycle").detail
+        self.assertIn("colour-b/data/ghost.db", residue_detail)
+        self.assertIn("unsent.json", mail_detail)
+
     def test_the_failure_names_what_was_seen(self) -> None:
         report = run_stages(STAGES, FakeEdge(keep_hash_on_recycle=True))
         failed = next(r for r in report.results if r.outcome is Outcome.FAILED)

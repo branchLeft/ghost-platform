@@ -18,6 +18,8 @@ class FakeEdge:
         exempt_ghost: bool = False,
         keep_hash_on_recycle: bool = False,
         landing_not_served: bool = False,
+        residue_kept: bool = False,
+        mail_kept: bool = False,
     ) -> None:
         self._issued = "first-passphrase"
         self._lease = "LEASE-1"
@@ -26,6 +28,16 @@ class FakeEdge:
         self._keep_hash = keep_hash_on_recycle
         self._generation = 1
         self._landing_served = not landing_not_served
+        self._residue_kept = residue_kept
+        self._mail_kept = mail_kept
+        self._footprint: tuple[str, ...] = ("colour-a/data/ghost.db", "colour-b/data/ghost.db")
+        self._mail: dict[str, tuple[str, ...]] = {"LEASE-1": ("unsent.json",)}
+
+    def slot_residue(self) -> tuple[str, ...]:
+        return self._footprint
+
+    def queued_mail(self, lease: str) -> tuple[str, ...]:
+        return self._mail.get(lease, ())
 
     @property
     def passphrase(self) -> str:
@@ -36,11 +48,15 @@ class FakeEdge:
         return self._lease
 
     def recycle(self) -> Recycled:
+        outgoing = self._lease
         self._generation += 1
         self._issued = f"passphrase-{self._generation}"
         self._lease = f"LEASE-{self._generation}"
         if not self._keep_hash:
             self._on_file = self._issued
+        self._footprint = ("colour-b/data/ghost.db",) if self._residue_kept else ()
+        if not self._mail_kept:
+            self._mail.pop(outgoing, None)
         return Recycled(self._issued, self._lease)
 
     def request(
