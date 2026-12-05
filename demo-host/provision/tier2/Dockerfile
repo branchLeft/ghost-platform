@@ -53,3 +53,8 @@ RUN caddy-tier2 list-modules | grep -qx 'dns.providers.challtestsrv' \
     && python3 --version
 
 USER 65532:65532
+
+# A proof image with no server of its own: it is healthy while every program
+# the proof runs still starts and reports its version.
+HEALTHCHECK --interval=60s --timeout=10s --start-period=5s --retries=3 \
+    CMD caddy-tier2 version && pebble -version && python3 --version

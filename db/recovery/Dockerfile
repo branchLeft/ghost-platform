@@ -75,4 +75,15 @@ COPY --from=age-build /out/age /out/age-keygen /usr/local/bin/
 # A toolbox image: nothing to serve, no default command that does anything
 # on its own. The runbook and the drill both invoke `mysql`/`mysqldump`/
 # `mysqlbinlog`/`age` inside it directly.
+#
+# Numeric and not root: nothing here needs root at run time. A command that
+# reads or writes a bind-mounted directory passes --user "$(id -u):$(id -g)",
+# as db/RUNBOOK-db.md does, so what it writes belongs to the operator.
+USER 10001:10001
+
+# With no server to ask, the check is that every program the image exists to
+# carry still starts and reports its version.
+HEALTHCHECK --interval=60s --timeout=10s --start-period=5s --retries=3 \
+    CMD mysql --version && mysqldump --version && mysqlbinlog --version && age --version
+
 CMD ["bash"]

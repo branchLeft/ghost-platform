@@ -44,4 +44,13 @@ RUN set -eux; \
     done; \
     mysqld --version | grep -F 'Ver 8.0.46-37'
 
-USER mysql
+# Numeric, so the user is checkable without reading the image's /etc/passwd:
+# 1001 is the base image's mysql user, the same one as before.
+USER 1001:1001
+
+# The server answers a ping on its own socket whether or not the caller may log
+# in, so this needs no credential and checks that mysqld is up and accepting.
+# The database host's compose file sets its own check, with the root password,
+# and that one replaces this.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
+    CMD ["mysqladmin", "ping", "--silent"]

@@ -57,11 +57,20 @@ RUN pnpm prune --prod && rm -rf src
 # inherits that ownership rather than root's.
 RUN mkdir -p /state && chown node:node /state
 
-USER node
+# Numeric, so the user is checkable without reading the image's /etc/passwd:
+# 1000 is the base image's node user, which owns /state above.
+USER 1000:1000
 
 # The webhook listener and the drain listener. Both bind to the addresses in
 # WEBHOOK_HOST and WEBHOOK_DRAIN_HOST, which the operator sets to private
 # addresses; neither is meant to be published on a wider network than that.
 EXPOSE 8080 8081
+
+# One authenticated read of the drain listener's /stats, using the same host,
+# port and token file the service was started with: it fails if the process
+# is not serving, or cannot read its queue to answer. The shell form is
+# deliberate, so the runtime environment is expanded when the check runs.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD wget -q -O /dev/null --header "Authorization: Bearer $(cat "$WEBHOOK_DRAIN_TOKEN_FILE")" "http://$WEBHOOK_DRAIN_HOST:$WEBHOOK_DRAIN_PORT/stats"
 
 CMD ["node", "dist/server.js"]

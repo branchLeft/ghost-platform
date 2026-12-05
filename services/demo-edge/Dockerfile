@@ -20,3 +20,9 @@ RUN apk add --no-cache zlib=1.4-r0
 
 # Its own RUN so the build fails when the module is missing from the binary.
 RUN caddy list-modules | grep -qx 'dns.providers.hetzner'
+
+# Caddy listens on its HTTP port whatever the Caddyfile serves, so a connection
+# to it shows the process is up and accepting. The admin endpoint is no use
+# here: the rendered Caddyfile turns it off.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["nc", "-z", "127.0.0.1", "80"]

@@ -9,3 +9,16 @@ COPY csp/proof/Caddyfile /etc/caddy/Caddyfile
 # Empty by default; csp-regression-gate.sh mounts the real guard over it.
 RUN : > /etc/caddy/upload-guard.caddy
 COPY widgets/dist/ /srv/bl-assets/
+
+# The image runs as a numeric, non-root user. The listener is :8080, so no
+# privileged port is needed, and the base image's file capability for binding
+# one is removed: with it left on, the binary cannot start for a process that
+# has no capabilities. /data and /config are the base image's volumes, and the
+# runtime user owns them so Caddy's saved configuration can be written.
+RUN setcap -r /usr/bin/caddy && chown 10001:10001 /data /config
+USER 10001:10001
+
+# One request to a vendored bundle through this container's own listener: it
+# fails if Caddy is not serving or the bundles did not land.
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/bl-assets/LICENSE"]

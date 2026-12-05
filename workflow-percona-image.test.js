@@ -54,8 +54,10 @@ export function dockerfileProblems(source, mirroredDigests) {
   }
 
   const users = [...text.matchAll(/^USER (.+)$/gm)].map((m) => m[1].trim());
-  if (users.length !== 2 || users[0] !== 'root' || users[1] !== 'mysql') {
-    found.push(`USER must be root for the change and mysql after it, found: ${users.join(', ')}`);
+  if (users.length !== 2 || users[0] !== 'root' || users[1] !== '1001:1001') {
+    found.push(
+      `USER must be root for the change and the base image's mysql uid, 1001:1001, after it, found: ${users.join(', ')}`
+    );
   }
 
   if (!/^ENV PERCONA_TELEMETRY_DISABLE=1$/m.test(text)) {
@@ -95,8 +97,11 @@ export function dockerfileProblems(source, mirroredDigests) {
   if (/\b(curl|wget)\b|^ADD /m.test(text)) {
     found.push('the image fetches something other than the pinned base and UBI packages');
   }
-  if (/^(CMD|ENTRYPOINT|EXPOSE|VOLUME|HEALTHCHECK)\b/m.test(text)) {
+  if (/^(CMD|ENTRYPOINT|EXPOSE|VOLUME)\b/m.test(text)) {
     found.push('the image changes the base entrypoint contract');
+  }
+  if (!/^HEALTHCHECK\s+(?!NONE\b)/m.test(text)) {
+    found.push('the image declares no HEALTHCHECK');
   }
   return found;
 }
@@ -213,7 +218,8 @@ test('the Dockerfile checker reports each way the image can drift', () => {
       swap(dockerfile, 'ARG IMAGE_REGISTRY\n', 'ARG IMAGE_REGISTRY\nARG EXTRA=1\n'),
       'the only build argument',
     ],
-    [swap(dockerfile, '\nUSER mysql\n', '\nUSER root\n'), 'USER must be root'],
+    [swap(dockerfile, '\nUSER 1001:1001\n', '\nUSER root\n'), 'USER must be root'],
+    [swap(dockerfile, '\nHEALTHCHECK --', '\nHEALTHCHECK NONE --'), 'declares no HEALTHCHECK'],
     [
       swap(dockerfile, 'ENV PERCONA_TELEMETRY_DISABLE=1', 'ENV PERCONA_TELEMETRY_DISABLE=0'),
       'telemetry is not turned off',
