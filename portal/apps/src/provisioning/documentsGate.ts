@@ -1,10 +1,10 @@
-import { ACCEPTABLE_KINDS, OwnerDb } from 'ghost-platform-portal-data/owner';
+import { ACCEPTABLE_KINDS, DocumentsReaderDb } from 'ghost-platform-portal-data/documents-reader';
 import type { DocumentsGate } from 'ghost-platform-provisioning-controller/documents-gate';
 import { readText, type FileReader } from '../shell/config.js';
 import { createPortalPool } from '../shell/pool.js';
 
-/** The only part of the owner's data layer the gate reads. */
-export type AcceptanceReader = Pick<OwnerDb, 'pendingAcceptances'>;
+/** The only part of the documents reader's data layer the gate reads. */
+export type AcceptanceReader = Pick<DocumentsReaderDb, 'pendingAcceptances'>;
 
 /** The reading of acceptance failed to answer in a kind a promotion can name. */
 export class UnnamedDocumentError extends Error {
@@ -59,8 +59,9 @@ const UNCONFIGURED: DocumentsGate = {
 
 /**
  * The entry the provisioning service loads (`PROVISIONING_DOCUMENTS_GATE_MODULE`):
- * the gate over the owner role's reading of the portal database, from the
- * connection file `PROVISIONING_DATABASE_URL_FILE` names. The connection string
+ * the gate over the documents reader role's reading of the portal database,
+ * from the connection file `PROVISIONING_DATABASE_URL_FILE` names, which holds
+ * the documents reader login's URL and never the owner's. The connection string
  * is read from the file and never from the environment, a log or an error.
  * With `PROVISIONING_DATABASE_URL_FILE` unset the gate is still made, and
  * refuses every promotion by name, so a deployment that has not been given the
@@ -80,5 +81,5 @@ export function createDocumentsGate(
     connectionString,
     onError: (line) => void process.stderr.write(`${line}\n`),
   });
-  return documentsGateOver(new OwnerDb(pool));
+  return documentsGateOver(new DocumentsReaderDb(pool));
 }

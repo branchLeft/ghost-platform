@@ -333,6 +333,22 @@ The controller's database adapter (reading the register and the approvals
 through its existing ports) is built separately; the file adapters stay usable
 until it lands.
 
+**The documents reader role.** `portal_documents_reader` is a sixth role with
+one login: the provisioning service's documents gate, which asks whether a
+tenant has accepted the documents in force before an approval is let through
+(`DocumentsReaderDb.pendingAcceptances`). It holds `SELECT` and nothing else:
+the published document versions (they hold no tenant's data), and on the
+acceptances three columns only, `tenant_id`, `kind` and `version`, never who
+accepted or when. A `documents_reader_read` policy lets it past row-level
+policies on the acceptances, where every other role stays confined to its own
+tenant. It cannot read the register, the accounts or any other table, and
+cannot write. No other login can assume the role, and the documents reader
+login can assume no other, so the gate cannot be run on the owner login:
+`OwnerDb` enters `portal_owner`, which the reader's login cannot. The grant is
+pinned by the provisioning manifest, and `test/documentsReaderRole.test.ts`
+reads what the server says the role holds, apart from the manifest: it is red
+with any extra grant (the sabotage cases there) and green as shipped.
+
 ## Versioned documents and acceptance
 
 `document_version` has no row-level policy: it holds no tenant's data, and a
@@ -805,6 +821,7 @@ the variable itself is refused.
 | `PORTAL_PROVISIONER_PASSWORD_FILE` | password for the provisioner login (printable ASCII)                          |
 | `PORTAL_PROSPECT_PASSWORD_FILE`    | optional: password for the prospect login (printable ASCII); see below        |
 | `PORTAL_CONTROLLER_PASSWORD_FILE`  | password for the controller login (printable ASCII)                           |
+| `PORTAL_DOCUMENTS_READER_PASSWORD_FILE` | optional: password for the documents reader login (printable ASCII); see below |
 | `PORTAL_MIGRATOR_PASSWORD_FILE`    | password for the migrator login (printable ASCII)                             |
 | `PORTAL_MIGRATOR_URL_FILE`         | `--migrate-only` only: the migrator login's connection URL, password included |
 | `PORTAL_DATABASE_NAME`             | optional, default `portal`                                                    |
@@ -813,13 +830,16 @@ the variable itself is refused.
 | `PORTAL_PROVISIONER_LOGIN`         | optional, default `portal_provisioner_login`                                  |
 | `PORTAL_PROSPECT_LOGIN`            | optional, default `portal_prospect_login`                                     |
 | `PORTAL_CONTROLLER_LOGIN`          | optional, default `portal_controller_login`                                   |
+| `PORTAL_DOCUMENTS_READER_LOGIN`    | optional, default `portal_documents_reader_login`                             |
 | `PORTAL_MIGRATOR_LOGIN`            | optional, default `portal_migrator_login`                                     |
 
-The six logins must differ. A full run needs the tenant, owner, provisioner,
+The seven logins must differ. A full run needs the tenant, owner, provisioner,
 controller and migrator password files: a run without one is refused rather than
-provisioning the others alone. The prospect password file is the one optional
-file, because the front door that will use the prospect login is not built yet
-and nothing holds its password. Without the file, a run that creates the login
+provisioning the others alone. The prospect and documents reader password files
+are the optional ones: the front door that will use the prospect login is not
+built yet and nothing holds its password, and the documents reader login's
+password is made and kept by the delivery (the principals mode below), so no
+typed secret is asked for it. Without the file, a run that creates the login
 gives it a random password made in memory, used for that run's probes and
 written nowhere, so no one holds it; a run that finds the login already there
 leaves its password as it is, probes the other databases with a wrong one and
@@ -830,7 +850,7 @@ it: the full run creates the role and login, gives them what the manifest grants
 on what is already there, and applies the pending migrations.
 
 The command creates what is absent, checks everything, and repairs nothing.
-`provision/manifest.ts` is the closed manifest: the five roles and six logins
+`provision/manifest.ts` is the closed manifest: the six roles and seven logins
 with their exact attributes (all `NOINHERIT`; the apps always `SET LOCAL
 ROLE`), one membership per login but the migrator's, and every grant, each
 justified by a call site. No role may `DELETE`, the owner role may not
@@ -931,13 +951,14 @@ node dist/provision/provisionMain.js --add-principals
 ```
 
 For a database provisioned by an older image that lacks principals this image's
-manifest names (the provisioner, prospect or controller role and login), with no
+manifest names (the provisioner, prospect, controller or documents reader role and login), with no
 password to hand for the logins that exist. Reads `PORTAL_ADMIN_URL_FILE` and
 `PORTAL_MIGRATOR_URL_FILE` (and the optional name variables). It reads no
-password file but three optional ones, `PORTAL_PROVISIONER_PASSWORD_FILE`,
-`PORTAL_PROSPECT_PASSWORD_FILE` and `PORTAL_CONTROLLER_PASSWORD_FILE`, the
-passwords to create those logins with. A database provisioned before the
-controller role existed needs this run before `--migrate-only`: the migrations
+password file but four optional ones, `PORTAL_PROVISIONER_PASSWORD_FILE`,
+`PORTAL_PROSPECT_PASSWORD_FILE`, `PORTAL_CONTROLLER_PASSWORD_FILE` and
+`PORTAL_DOCUMENTS_READER_PASSWORD_FILE`, the passwords to create those logins
+with. A database provisioned before the controller or documents reader role
+existed needs this run before `--migrate-only`: the migrations
 name the role in their policies, and `--migrate-only` refuses while it is absent.
 It does three things:
 
