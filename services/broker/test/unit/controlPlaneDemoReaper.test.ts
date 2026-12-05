@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import type { ResetReply } from '../../src/controlPlaneDemoBroker.js';
-import { sweepOnce, type ExpiredTerm, type ReaperStore } from '../../src/controlPlaneDemoReaper.js';
+import {
+  slotOfBinding,
+  sweepOnce,
+  type ExpiredTerm,
+  type ReaperStore,
+} from '../../src/controlPlaneDemoReaper.js';
 
 /** A store that holds the given expired terms and records every write in order. */
-function fakeStore(terms: ExpiredTerm[], hostnames: Record<string, string | null> = {}) {
+function fakeStore(
+  terms: ExpiredTerm[],
+  hostnames: Record<string, string | null> = {},
+  bindings: Map<string, number> = new Map(terms.map((t) => [t.demoId, 2]))
+) {
   const writes: string[] = [];
   const retired = new Set<string>();
   const state = new Map(terms.map((t) => [t.demoId, t.state]));
@@ -28,8 +37,15 @@ function fakeStore(terms: ExpiredTerm[], hostnames: Record<string, string | null
       }
       retired.add(label);
     },
+    async boundSlot(demoId) {
+      return bindings.get(demoId);
+    },
+    async unbindSlot(demoId) {
+      writes.push(`unbind:${demoId}`);
+      bindings.delete(demoId);
+    },
   };
-  return { store, writes, state };
+  return { store, writes, state, bindings };
 }
 
 function fakeBroker(reply: ResetReply) {
@@ -65,7 +81,7 @@ describe('the demo reaper sweep', () => {
     });
     expect(report.outcomes.get('d1')).toBe('purged');
     expect(slots).toEqual([SLOT]);
-    expect(writes).toEqual(['EXPIRING:d1', 'retire:abc', 'PURGED:d1']);
+    expect(writes).toEqual(['EXPIRING:d1', 'retire:abc', 'PURGED:d1', 'unbind:d1']);
     expect(pings).toBe(1);
   });
 
@@ -145,7 +161,7 @@ describe('the demo reaper sweep', () => {
       log: () => {},
     });
     expect(report.outcomes.get('d1')).toBe('purged');
-    expect(writes).toEqual(['retire:abc', 'PURGED:d1']);
+    expect(writes).toEqual(['retire:abc', 'PURGED:d1', 'unbind:d1']);
   });
 
   it('a failed sweep query does not ping the dead-man signal', async () => {
@@ -158,6 +174,10 @@ describe('the demo reaper sweep', () => {
         return null;
       },
       async retireHostname() {},
+      async boundSlot() {
+        return undefined;
+      },
+      async unbindSlot() {},
     };
     let pings = 0;
     await expect(
@@ -172,5 +192,37 @@ describe('the demo reaper sweep', () => {
       })
     ).rejects.toThrow('database unreachable');
     expect(pings).toBe(0);
+  });
+});
+
+describe('the reaper reads the slot binding', () => {
+  it('a demo with no binding is never reset: the store-backed slotOf answers undefined', async () => {
+    const { store, writes, bindings } = fakeStore([EXPIRED], {}, new Map());
+    const { slots, broker } = fakeBroker('free');
+    const report = await sweepOnce({
+      store,
+      broker,
+      slotOf: slotOfBinding(store),
+      ping: async () => {},
+      log: () => {},
+    });
+    expect(bindings.size).toBe(0);
+    expect(report.outcomes.get('d1')).toBe('slot-unknown');
+    expect(slots).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  it('a demo with a binding is reset on exactly the bound slot', async () => {
+    const { store } = fakeStore([EXPIRED], {}, new Map([['d1', 4]]));
+    const { slots, broker } = fakeBroker('free');
+    const report = await sweepOnce({
+      store,
+      broker,
+      slotOf: slotOfBinding(store),
+      ping: async () => {},
+      log: () => {},
+    });
+    expect(report.outcomes.get('d1')).toBe('purged');
+    expect(slots).toEqual(['4']);
   });
 });

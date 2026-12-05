@@ -15,7 +15,7 @@ import { signRequest } from './signing.js';
 /** What `/reconcile` said, as far as the worker needs it. */
 export type ReconcileReply =
   /** 200: the slot is `running` this descriptor, on this colour. */
-  | { readonly kind: 'running'; readonly colour: Colour }
+  | { readonly kind: 'running'; readonly slot: string; readonly colour: Colour }
   /** 503: the broker's own reset-and-retry-once is spent and the slot is left `error`. */
   | { readonly kind: 'failed' }
   /**
@@ -169,8 +169,13 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
       if (response === undefined) return { kind: 'unanswered' };
       const body = await readJson(response);
       if (response.status === 200) {
-        if (isRecord(body) && body['phase'] === 'running' && isColour(body['colour'])) {
-          return { kind: 'running', colour: body['colour'] };
+        if (
+          isRecord(body) &&
+          body['phase'] === 'running' &&
+          typeof body['slot'] === 'string' &&
+          isColour(body['colour'])
+        ) {
+          return { kind: 'running', slot: body['slot'], colour: body['colour'] };
         }
         // A 200 that is not the documented answer is not a success.
         return { kind: 'refused', status: 200 };

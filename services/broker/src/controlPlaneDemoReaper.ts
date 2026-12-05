@@ -42,6 +42,23 @@ export interface ReaperStore {
   transition(demoId: string, to: 'EXPIRING' | 'PURGED'): Promise<unknown>;
   hostname(demoId: string): Promise<string | null>;
   retireHostname(label: string): Promise<void>;
+  /** The slot a demo's binding names; undefined when none was recorded. */
+  boundSlot(demoId: string): Promise<number | undefined>;
+  /** Deletes a demo's binding. The database allows it only once the demo is PURGED. */
+  unbindSlot(demoId: string): Promise<void>;
+}
+
+/**
+ * The production `slotOf`: the slot the demo's binding names. A demo with no
+ * binding answers undefined, and the reaper then sends no reset for it.
+ */
+export function slotOfBinding(
+  store: Pick<ReaperStore, 'boundSlot'>
+): (demoId: string) => Promise<SlotName | undefined> {
+  return async (demoId) => {
+    const slot = await store.boundSlot(demoId);
+    return slot === undefined ? undefined : (String(slot) as SlotName);
+  };
 }
 
 export interface ReaperDeps {
@@ -92,6 +109,7 @@ async function reapOne(deps: ReaperDeps, term: ExpiredTerm): Promise<ReapOutcome
       }
     }
     await store.transition(term.demoId, 'PURGED');
+    await store.unbindSlot(term.demoId);
     log(`reap demo ${term.demoId} slot ${slot}: purged`);
     return 'purged';
   } catch (error) {

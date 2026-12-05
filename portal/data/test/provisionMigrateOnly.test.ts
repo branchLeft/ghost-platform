@@ -205,6 +205,7 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0023_tenant_provisioning_facts_and_approval',
       'applied migration 0024_register_facts_history_and_approval_append_only',
       'applied migration 0025_tenant_history_erasure',
+      'applied migration 0026_demo_slot_binding',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',
       'portal database migrated',

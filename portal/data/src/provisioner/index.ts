@@ -3,6 +3,7 @@ import type { PgColumn } from 'drizzle-orm/pg-core';
 import type { Pool } from 'pg';
 import { connect, enterRole, type PortalDb, type Tx } from '../db.js';
 import {
+  demoSlotBindingInsert,
   demoStateEventInsert,
   hostnameRegisterInsert,
   hostnameRetirementInsert,
@@ -44,7 +45,7 @@ import {
 } from '../demoReads.js';
 import type { DemoRequestView } from '../demoRequest.js';
 import { deriveExtensionView, type DemoExtensionView } from '../demoExtension.js';
-import { demoExtensionRequest, demoRequest, demoStateEvent } from '../schema.js';
+import { demoExtensionRequest, demoRequest, demoSlotBinding, demoStateEvent } from '../schema.js';
 
 export * from '../demoLifecycle.js';
 
@@ -322,6 +323,55 @@ export class ProvisionerDb {
         throw error;
       }
     });
+  }
+
+  /**
+   * Records the slot a reconciled demo holds, once. A second write of the same
+   * slot (a retry that reconciles the same slot again) changes nothing; a write
+   * of a different slot for a demo already bound is refused and throws.
+   */
+  async bindSlot(demoId: string, slot: number): Promise<void> {
+    await this.run(async (tx) => {
+      await tx
+        .insert(demoSlotBindingInsert)
+        .values({ demoId, slot })
+        .onConflictDoNothing({ target: demoSlotBindingInsert.demoId });
+      const bound = await tx
+        .select({ slot: demoSlotBinding.slot })
+        .from(demoSlotBinding)
+        .where(eq(demoSlotBinding.demoId, demoId));
+      if (bound[0]?.slot !== slot) {
+        throw new Error(`demo ${demoId} is bound to a different slot`);
+      }
+    });
+  }
+
+  /** The slot a demo holds, from its binding; undefined when none was recorded. */
+  boundSlot(demoId: string): Promise<number | undefined> {
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({ slot: demoSlotBinding.slot })
+        .from(demoSlotBinding)
+        .where(eq(demoSlotBinding.demoId, demoId));
+      return rows[0]?.slot;
+    });
+  }
+
+  /**
+   * Deletes a demo's slot binding, and only once the demo is PURGED: the
+   * database refuses the delete for any demo whose latest recorded event is not
+   * PURGED, so the binding outlives the demo's slot in every other case.
+   */
+  async unbindSlot(demoId: string): Promise<void> {
+    await this.run((tx) =>
+      tx.execute(sql`
+        DELETE FROM portal.demo_slot_binding
+         WHERE demo_id = ${demoId}
+           AND EXISTS (
+             SELECT 1 FROM portal.demo_state_event AS e
+              WHERE e.demo_id = ${demoId} AND e.to_state = 'PURGED'
+           )`)
+    );
   }
 
   /** The demo's current state and term: its latest row; undefined when it was never begun. */

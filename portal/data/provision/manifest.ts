@@ -173,6 +173,7 @@ export const STATUS_COLUMNS = {
 const QUEUE = '0013_moderation_item';
 const TENANT_BILLING = '0014_tenant_billing';
 const DEMO_EXTENSION = '0016_demo_extension_request';
+const DEMO_SLOT = '0026_demo_slot_binding';
 const TENANT_ERASURE = '0015_tenant_erasure_request';
 const PROFESSIONAL_ENQUIRY = '0017_professional_enquiry';
 const ACCOUNT = '0019_account_entity';
@@ -631,6 +632,20 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'ownerRole', privileges: ['SELECT'] },
       ],
     },
+    // ProvisionerDb.bindSlot inserts the slot a reconciled demo holds, once, by
+    // column (bound_at is the database's). The reaper reads it, through the same
+    // role, and deletes a row only after its demo is PURGED. Nothing else may
+    // update or delete it.
+    {
+      kind: 'table',
+      identity: 'portal.demo_slot_binding',
+      since: DEMO_SLOT,
+      grants: [
+        { grantee: 'provisionerRole', privileges: ['SELECT'] },
+        { grantee: 'provisionerRole', privileges: ['INSERT'], columns: ['demo_id', 'slot'] },
+        { grantee: 'provisionerRole', privileges: ['DELETE'] },
+      ],
+    },
     // ProspectDb.submit inserts. ProspectDb.ownRequest reads once the status
     // migration has given the front door SELECT on the three columns a status
     // page shows, and the table's row policy shows it only the row whose
@@ -713,6 +728,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   // Off until the status migration turns it on: a server held back verifies.
   'portal.demo_request': { enabled: true, forced: false, enabledFrom: STATUS_READ },
   'portal.demo_extension_request': { enabled: true, forced: false },
+  'portal.demo_slot_binding': { enabled: false, forced: false },
   'drizzle.__drizzle_migrations': { enabled: false, forced: false },
 };
 
@@ -1777,6 +1793,21 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_extension_request_pkey PRIMARY KEY (demo_id)',
       'index portal.demo_extension_request_pkey CREATE UNIQUE INDEX demo_extension_request_pkey ON ' +
         'portal.demo_extension_request USING btree (demo_id)',
+    ],
+  },
+  'portal.demo_slot_binding': {
+    since: DEMO_SLOT,
+    lines: [
+      `column bound_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column slot integer notnull=true ${PLAIN}`,
+      'default bound_at now()',
+      'constraint demo_slot_binding_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) ' +
+        'REFERENCES portal.demo_request(demo_id)',
+      'constraint demo_slot_binding_pkey PRIMARY KEY (demo_id)',
+      'constraint demo_slot_binding_slot_range CHECK (((slot >= 0) AND (slot <= 5)))',
+      'index portal.demo_slot_binding_pkey CREATE UNIQUE INDEX demo_slot_binding_pkey ON ' +
+        'portal.demo_slot_binding USING btree (demo_id)',
     ],
   },
 };

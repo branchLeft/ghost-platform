@@ -244,7 +244,7 @@ describe('provisioning control cases: source-mutation sabotage', () => {
       ['GREEN', real, 'LIVE'],
     ] as const) {
       const broker = scripted({
-        reconcile: [{ kind: 'failed' }, { kind: 'running', colour: 'a' }],
+        reconcile: [{ kind: 'failed' }, { kind: 'running', slot: SLOT, colour: 'a' }],
         reset: ['locked', 'free'],
       });
       const clock = virtualClock();

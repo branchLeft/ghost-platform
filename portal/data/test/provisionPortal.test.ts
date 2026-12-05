@@ -115,6 +115,7 @@ describe('the provisioning lifecycle', () => {
       'applied migration 0023_tenant_provisioning_facts_and_approval',
       'applied migration 0024_register_facts_history_and_approval_append_only',
       'applied migration 0025_tenant_history_erasure',
+      'applied migration 0026_demo_slot_binding',
       // The post-check ran as the migrator, which cannot read everything: it
       // names, per mechanism, what it did not observe.
       expect.stringMatching(new RegExp(`^not observed as ${MIGRATOR}, M01: `)),
@@ -450,7 +451,7 @@ describe('the provisioning lifecycle', () => {
     const before = await stateSnapshot();
     const result = await run();
     expect(result.code).toBe(1);
-    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 27 \(f00d\)/);
+    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 28 \(f00d\)/);
     expect(await stateSnapshot()).toEqual(before);
   });
 
