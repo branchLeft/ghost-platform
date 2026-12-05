@@ -116,7 +116,18 @@ same image and run the same way
 report of `portal/host/branchleft-health-collect.py`, the native program that
 fetches each tenant colour's drain-sidecar `GET /metrics` (a container on ops1
 has no route to a host): for each tenant, the text of each colour, or `null`
-where one could not be read. For each tenant that is registered under the
+where one could not be read.
+
+The tenants it reads are the portal's own record, not a list anyone keeps. Before
+the fetch, the same program runs `docker exec <console> node
+dist/collector/healthTargetsMain.js` (`src/collector/healthTargetsMain.ts`), which
+prints one line of JSON naming each real tenant that has a name, a host and a
+slot in the register (`OwnerDb.listPlacedTenants`): the name, the host and the
+slot, and nothing else. It reads with the console's own database URL file, like
+the collector's write, so no credential, route or port is added. The program
+turns host and slot into the sidecar addresses (see
+`portal/host/branchleft-health-collect.md`), so a tenant the portal places is read
+on the next run with no step, and one it stops placing is not read. For each tenant that is registered under the
 report's slug it calls `OwnerDb.recordReading`, which keeps only the undrained
 colour's version and match.
 

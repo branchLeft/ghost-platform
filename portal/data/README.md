@@ -131,7 +131,9 @@ scrape, no undrained colour or two the reading is `unknown` (`src/reading.ts`).
 `OwnerDb.listHealth()` is the console's cross-tenant read. The collector that
 writes the readings is `portal/apps/src/collector/healthMain.ts`, fed by the
 native program in `portal/host/branchleft-health-collect.py` (see
-`portal/apps/README.md`). It writes `unknown`, with no scrape at all, for a
+`portal/apps/README.md`). The tenants the program reads are the register's own
+placement: `OwnerDb.listPlacedTenants()` returns the name, host and slot of each
+real tenant that has all three, and nothing else. It writes `unknown`, with no scrape at all, for a
 tenant when any of its colours could not be read. The grants on `portal.health_reading`
 (tenant `SELECT`, owner `SELECT, INSERT, UPDATE`) are in the manifest,
 `provision/manifest.ts`.

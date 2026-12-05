@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, lte, sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import {
   TenantNotBillableError,
@@ -500,6 +500,40 @@ export class OwnerDb {
         .orderBy(asc(tenantRegister.createdAt), asc(tenantRegister.tenantId));
       return rows.flatMap((row) =>
         row.tenantName === null ? [] : [{ slug: row.tenantName, tenantId: row.tenantId }]
+      );
+    });
+  }
+
+  /**
+   * Where each real tenant that has a name runs: its name, host and slot, and
+   * nothing else. This is the health collector's whole read of the register,
+   * so what it can learn is as narrow as the three columns here: no id, no
+   * organisation, no setting. A tenant with no name (a demo slot, tenant
+   * zero), no host or no slot is left out, so a tenant placed nowhere is not
+   * read and one whose placement is cleared stops being read on the next run.
+   */
+  async listPlacedTenants(): Promise<Array<{ slug: string; host: string; slot: number }>> {
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({
+          tenantName: tenantRegister.tenantName,
+          host: tenantRegister.host,
+          slot: tenantRegister.slot,
+        })
+        .from(tenantRegister)
+        .where(
+          and(
+            eq(tenantRegister.kind, 'REAL'),
+            isNotNull(tenantRegister.tenantName),
+            isNotNull(tenantRegister.host),
+            isNotNull(tenantRegister.slot)
+          )
+        )
+        .orderBy(asc(tenantRegister.host), asc(tenantRegister.slot));
+      return rows.flatMap((row) =>
+        row.tenantName === null || row.host === null || row.slot === null
+          ? []
+          : [{ slug: row.tenantName, host: row.host, slot: row.slot }]
       );
     });
   }
