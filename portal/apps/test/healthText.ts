@@ -22,6 +22,35 @@ export const DRAINED = ['# TYPE drain_sidecar_drained gauge', 'drain_sidecar_dra
   '\n'
 );
 
+/**
+ * A colour's `GET /metrics` as the drain sidecar prints it, comments and all, and as the host
+ * program relays it through the slot's health router, unchanged. The version is a placeholder.
+ */
+export const RELAYED_MISMATCHED = [
+  "# HELP drain_sidecar_drained Whether this colour's drain flag is set (1) or clear (0).",
+  '# TYPE drain_sidecar_drained gauge',
+  'drain_sidecar_drained 0',
+  "# HELP drain_sidecar_ghost_version_info Ghost's own reported version for this colour. Present only for the undrained colour -- see LLD-8 \u00a709.",
+  '# TYPE drain_sidecar_ghost_version_info gauge',
+  'drain_sidecar_ghost_version_info{version="6.54.0"} 1',
+  "# HELP drain_sidecar_version_match Whether this colour's reported version matches the descriptor's intended version.",
+  '# TYPE drain_sidecar_version_match gauge',
+  'drain_sidecar_version_match 0',
+  '',
+].join('\n');
+
+export const RELAYED_MATCHING = RELAYED_MISMATCHED.replace(
+  'drain_sidecar_ghost_version_info{version="6.54.0"} 1',
+  'drain_sidecar_ghost_version_info{version="6.55.0"} 1'
+).replace('drain_sidecar_version_match 0', 'drain_sidecar_version_match 1');
+
+export const RELAYED_DRAINED = [
+  "# HELP drain_sidecar_drained Whether this colour's drain flag is set (1) or clear (0).",
+  '# TYPE drain_sidecar_drained gauge',
+  'drain_sidecar_drained 1',
+  '',
+].join('\n');
+
 export const NOT_A_SCRAPE = '<html>502 Bad Gateway</html>';
 
 export const ONE = '92000000-0000-4000-8000-000000000001';

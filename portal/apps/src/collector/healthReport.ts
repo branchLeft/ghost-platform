@@ -8,10 +8,11 @@ import { COLOUR_STATES, type ColourState } from 'ghost-platform-portal-data/owne
  *   {"tenants":[{"tenant":"<slug>","scrapes":["<text>", null]}]}
  *   {"tenants":[{"tenant":"<slug>","colours":["serving","not-serving", null]}]}
  *
- * A tenant carries one or the other: the text of each colour's `/metrics`, or
- * what each colour's health check (`/healthz` through the slot's health router)
- * said, which has no version in it. Either way `null` is a colour that could not
- * be read.
+ * A tenant carries one or the other: the text of each colour's `/metrics` (relayed
+ * by the slot's health router, and carrying the version), or what each colour's
+ * health check (`/healthz` through the same router) said, which has no version in
+ * it. The host program sends the texts when it read both and the states when it
+ * could not. Either way `null` is a colour that could not be read.
  *
  * A sidecar's text carries no tenant name (the sidecar does not know one), so
  * the slug here is the portal's own placement record, read by the host program,
