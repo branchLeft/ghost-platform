@@ -336,6 +336,12 @@ describe('the tenant portal surface', () => {
     expect((await browser.request('/', { method: 'POST' })).status).toBe(405);
   });
 
+  it('refuses an unparseable request target with 400 and keeps serving', async () => {
+    const browser = new Browser(app.origin);
+    expect((await browser.request('//[')).status).toBe(400);
+    expect((await browser.request('/healthz')).body).toBe('ok');
+  });
+
   it('sends security headers and renders placeholder strings only', async () => {
     const browser = new Browser(app.origin);
     await signIn(browser, tenantToken(ORG_A));
