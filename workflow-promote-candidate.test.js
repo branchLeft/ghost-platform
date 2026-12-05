@@ -114,7 +114,10 @@ test('no input expression sits inside a shell script; inputs arrive through env'
 });
 
 test('every action is pinned to a full commit sha', () => {
-  const uses = [...text.matchAll(/^\s*uses: (\S+)(?: #.*)?$/gm)].map((m) => m[1]);
+  // The one local composite that pins pnpm and setup-node once is the only unpinned `uses`.
+  const uses = [...text.matchAll(/^\s*uses: (\S+)(?: #.*)?$/gm)]
+    .map((m) => m[1])
+    .filter((u) => u !== './.github/actions/setup-pnpm-node');
   assert.ok(uses.length > 0);
   for (const u of uses) assert.match(u, /@[0-9a-f]{40}$/, `${u} is not pinned to a sha`);
 });

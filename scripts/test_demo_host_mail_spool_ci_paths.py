@@ -169,9 +169,9 @@ def derive_inputs(root: Path, workflow_text: str) -> Dict[str, str]:
         for m in re.finditer(rf"(?m)^\s+{key}:\s*(\S+)", workflow_text):
             add(m.group(1).strip("'\""), why)
     for block in step_blocks(workflow_text):
-        if "pnpm/action-setup@" in block:
-            m = re.search(r"(?m)^\s+package_json_file:\s*(\S+)", block)
-            add(m.group(1) if m else "package.json", "pnpm/action-setup reads the pnpm version from it")
+        if "pnpm/action-setup@" in block or "./.github/actions/setup-pnpm-node" in block:
+            m = re.search(r"(?m)^\s+package[_-]json[_-]file:\s*(\S+)", block)
+            add(m.group(1) if m else "package.json", "pnpm setup reads the pnpm version from it")
 
     # Scripts the workflow runs, and what they read.
     queue: List[str] = []

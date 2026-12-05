@@ -163,13 +163,14 @@ jobs:
       - name: Storage guard regression test (blocked vs. permitted configs)
         run: ./scripts/test-storage-guard.sh ghost-platform:ci
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node for the break-glass image test
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Set up pnpm and Node
+        uses: ./.github/actions/setup-pnpm-node
         with:
           node-version-file: adapters/sso/.nvmrc
+          cache-dependency-path: ''
+          registry-url: ''
+          scope: ''
+          cache: ''
 
       # Real Ghost, real adapter manager, real session middleware: the adapter
       # is proven wired in the built image, not only correct in isolation.

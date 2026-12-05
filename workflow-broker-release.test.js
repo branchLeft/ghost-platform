@@ -133,8 +133,11 @@ test('the release carries the tarball, its digest and its attestation, and never
 });
 
 test('every action is pinned to a full commit sha with a version comment', () => {
-  const uses = [...release.matchAll(/^\s*(?:- )?uses: (\S.*)$/gm)].map((m) => m[1]);
-  assert.ok(uses.length >= 6);
+  // The one local composite that pins pnpm and setup-node once is the only unpinned `uses`.
+  const uses = [...release.matchAll(/^\s*(?:- )?uses: (\S.*)$/gm)]
+    .map((m) => m[1])
+    .filter((line) => line !== './.github/actions/setup-pnpm-node');
+  assert.ok(uses.length >= 5);
   for (const line of uses) {
     assert.match(line, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, `pinned: ${line}`);
   }

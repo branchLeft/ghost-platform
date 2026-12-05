@@ -68,20 +68,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Set up pnpm and Node
+        uses: ./.github/actions/setup-pnpm-node
         with:
           node-version-file: services/broker/.nvmrc
+          cache-dependency-path: services/broker/pnpm-lock.yaml
           registry-url: https://npm.pkg.github.com
           scope: '@branchleft'
           # No pnpm cache on a tag run, which signs. An empty `cache` is the
           # no-cache path, and '' is falsy in an expression, so the cache
           # name is the right-hand side of the `&&`, not the left.
           cache: ${{ github.ref_type != 'tag' && 'pnpm' || '' }}
-          cache-dependency-path: services/broker/pnpm-lock.yaml
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
