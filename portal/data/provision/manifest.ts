@@ -184,6 +184,7 @@ const HISTORY_TRIGGER = '0022_tenant_register_history_trigger';
 const FACTS = '0023_tenant_provisioning_facts_and_approval';
 /** The history function with the new fields, and the approvals' append-only triggers. */
 const FACTS_TRIGGERS = '0024_register_facts_history_and_approval_append_only';
+const ERASURE_HISTORY = '0025_tenant_history_erasure';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -298,6 +299,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
       identity: 'portal.refuse_approval_change()',
       since: FACTS_TRIGGERS,
       grants: [],
+    },
+    // The erasure step's one exception to the history's append-only rule. Only the
+    // owner role may call it; PUBLIC's default EXECUTE is revoked when it is created.
+    {
+      kind: 'function',
+      identity: 'portal.erase_tenant_history(pg_catalog.uuid)',
+      since: ERASURE_HISTORY,
+      grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
     },
     {
       kind: 'schema',
@@ -755,6 +764,13 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=9e8819991a111147654bad26c134757d1ae983dc41db0be1b3ccc7f165f8e7c4 lang=plpgsql ' +
       'volatile=v secdef=false leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.erase_tenant_history(pg_catalog.uuid)': {
+    since: ERASURE_HISTORY,
+    definer: true,
+    fingerprint:
+      'src=d73a1489b4134c8042fd2881fff68df788b7783d51dd563bc1fd931671f51179 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {
     since: STATUS_READ,
@@ -1285,7 +1301,17 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'index portal.tenant_history_tenant_time CREATE INDEX tenant_history_tenant_time ' +
         'ON portal.tenant_history USING btree (tenant_id, changed_at)',
     ],
-    // The field list grew with the register's facts for the controller.
+    // Migration 0025: the erasure flag, and a value check that also admits an erased row.
+    added: [
+      {
+        since: ERASURE_HISTORY,
+        lines: [
+          `column values_erased boolean notnull=true ${PLAIN}`,
+          'default values_erased false',
+        ],
+      },
+    ],
+    // The field list grew with the register's facts (0023); the value check admits an erased row (0025).
     revised: [
       {
         since: FACTS,
@@ -1297,6 +1323,14 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
             "'host'::text, 'slot'::text, 'app_host_port'::text, 'app_host_uid'::text, 'state_folder'::text, " +
             "'media_folder'::text, 'media_bucket'::text, 'image_digest'::text, 'mail_enabled'::text, " +
             "'backups_enabled'::text, 'media_mode'::text])))",
+        ],
+      },
+      {
+        since: ERASURE_HISTORY,
+        replaces: 'constraint tenant_history_value_changed CHECK',
+        lines: [
+          'constraint tenant_history_value_changed CHECK (((old_value IS DISTINCT FROM ' +
+            'new_value) OR values_erased))',
         ],
       },
     ],

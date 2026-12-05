@@ -263,9 +263,27 @@ tenant cannot change its own tier, limits, mail identity or placement. The owner
 role holds `SELECT` on the history and `UPDATE` on the settings and placement
 columns; no role may insert, update or delete a history row. Because the tenant's
 federation change must still be recorded, the trigger function runs with its
-owner's rights. It is the one such function in the database: its `search_path` is
-fixed, it names everything by schema, no role may call it, and the provisioning
-command pins its definition (M09) and refuses any other (M10).
+owner's rights. Those are the two functions in the database that run with their
+owner's rights. Each has a fixed `search_path`, names everything by schema, and is
+pinned by the provisioning command's definition check (M09) and its refusal of any
+other such function (M10). No role may call the trigger function; the erasure
+function below is called by the owner role alone.
+
+**Erasure.** When a tenant's erasure reaches `key_destroyed`,
+`OwnerDb.recordKeyDestroyed` calls `portal.erase_tenant_history(uuid)` in the same
+transaction. The function is the one exception to the append-only rule: it nulls
+the old and new value of the tenant's `mail_domain` and `host` rows, and `changed_by`
+on every row of that tenant. Each row it touches is marked `values_erased`, which is
+the only way a row may hold equal values. The rows themselves stay, with their
+field, `changed_at` and `changed_by_login`, as the audit trail. The erasure is one
+step of the erasure path, not a deletion: the register keeps the tenant row, and
+the other settings values (tier, limits, `mail_dkim_selector`, `federation_enabled`,
+`ring`, `slot`) keep theirs. A repeat record erases nothing, and a tenant that never
+asked is not touched: the function refuses any tenant whose erasure has not
+reached `key_destroyed`. Only the owner role may call the function (`EXECUTE`, pinned
+as M19); the tenant role has none. `test/tenantHistoryErasure.test.ts` holds the
+real-server tests, and `test/tenantHistoryBackfill.test.ts` seeds a register at
+migration 0020, migrates it, and erases a backfilled tenant.
 
 `OwnerDb` has `setTier`, `setLimits`, `setMailIdentity` and `setPlacement` (each
 takes who made the change), `settingsOf` and `historyOf(tenantId)`, the console's
