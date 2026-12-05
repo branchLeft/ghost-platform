@@ -15,6 +15,7 @@ import {
   DbRegisterReader,
   PortalDatabaseError,
   PortalDbReader,
+  countReadableApprovals,
 } from './dbReaders.js';
 import { FileApprovalLedger, FileRegisterReader } from './fileReaders.js';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
@@ -73,6 +74,24 @@ const lineConsole = (write: (line: string) => void): ConsoleReporter => ({
   },
 });
 
+/**
+ * Prints, once per pass, how many approvals the controller role can read: the number, or a fixed
+ * token when the count cannot be read. Never a row, an id or the database's error text, and never
+ * a reason to stop the run.
+ */
+async function reportReadableApprovals(
+  reader: PortalDbReader,
+  write: (line: string) => void
+): Promise<void> {
+  let value: number | 'unreadable';
+  try {
+    value = await countReadableApprovals(reader);
+  } catch {
+    value = 'unreadable';
+  }
+  write(JSON.stringify({ readable_approvals: value }));
+}
+
 function describe(e: unknown): string {
   const name = e instanceof Error ? e.name : 'Error';
   const message = e instanceof Error ? e.message : String(e);
@@ -121,6 +140,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       database = await (io.openDatabase ?? openPortalPool)(config.database);
       const reader = new PortalDbReader(database.pool);
       reads = { approvals: new DbApprovalLedger(reader), register: new DbRegisterReader(reader) };
+      await reportReadableApprovals(reader, io.stderr);
     } else {
       reads = {
         approvals: new FileApprovalLedger(config.approvalsFile as string),

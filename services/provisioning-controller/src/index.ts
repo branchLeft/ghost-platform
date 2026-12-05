@@ -62,6 +62,7 @@ export { FileApprovalLedger, FileRegisterReader } from './fileReaders.js';
 export {
   CONTROLLER_ROLE,
   DbApprovalLedger,
+  countReadableApprovals,
   DbRegisterReader,
   PortalDatabaseError,
   PortalDbReader,

@@ -236,3 +236,19 @@ export class DbRegisterReader implements TenantRegisterReader {
     return row === undefined ? undefined : asEntry(row);
   }
 }
+
+/**
+ * How many approval rows the controller role can read, as one number. The statement counts and
+ * reads back nothing else, so no row, id or tenant can reach a caller through it. A reply that is
+ * not one whole count is refused.
+ */
+export async function countReadableApprovals(reader: PortalDbReader): Promise<number> {
+  const rows = await reader.read((query) =>
+    query('SELECT count(*)::int AS n FROM portal.approval')
+  );
+  const n = rows.length === 1 ? rows[0]?.['n'] : undefined;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) {
+    throw unexpected('the approval count');
+  }
+  return n;
+}
