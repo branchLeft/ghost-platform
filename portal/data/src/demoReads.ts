@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, getTableColumns, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { Tx } from './db.js';
 import {
   deriveEventView,
@@ -164,4 +164,26 @@ export async function expiredTermRows(tx: Tx): Promise<ExpiredTermRow[]> {
       )
     );
   return rows.map((row) => ({ demoId: row.demoId, state: row.toState as DemoState }));
+}
+
+/**
+ * The demo's latest row, when that row is in a slot-holding state (LIVE,
+ * EXTENDED or EXPIRING) and its term end is at or before the database's clock
+ * now; undefined otherwise. Read in the caller's transaction, so a write that
+ * follows it in the same transaction decides on the row it read.
+ */
+export async function dueSlotHolder(tx: Tx, demoId: string): Promise<DemoEventView | undefined> {
+  const [row] = await tx
+    .select({
+      ...getTableColumns(demoStateEvent),
+      due: sql<boolean>`${demoStateEvent.leaseEndsAt} <= now()`,
+    })
+    .from(demoStateEvent)
+    .where(eq(demoStateEvent.demoId, demoId))
+    .orderBy(desc(demoStateEvent.sequence))
+    .limit(1);
+  if (row === undefined || row.due !== true) return undefined;
+  if (!['LIVE', 'EXTENDED', 'EXPIRING'].includes(row.toState)) return undefined;
+  const { due: _due, ...event } = row;
+  return deriveEventView(event);
 }

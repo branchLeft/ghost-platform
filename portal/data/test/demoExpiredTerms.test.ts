@@ -76,4 +76,37 @@ describe('the demos whose term has passed', () => {
     const found = await provisioner.expiredTerms();
     expect(found.map((row) => row.demoId)).not.toContain(expired);
   });
+
+  it('expireIfDue moves a passed-term LIVE demo to EXPIRING', async () => {
+    const expired = await liveWithTermStartedDaysAgo(8);
+    expect(await provisioner.expireIfDue(expired)).toBe(true);
+    expect((await provisioner.currentState(expired))?.toState).toBe('EXPIRING');
+  });
+
+  it('expireIfDue refuses a demo extended after the list was read, and writes nothing', async () => {
+    const expired = await liveWithTermStartedDaysAgo(8);
+    const listed = await provisioner.expiredTerms();
+    expect(listed.map((row) => row.demoId)).toContain(expired);
+    await provisioner.extend(expired);
+    const before = (await provisioner.history(expired)).length;
+    expect(await provisioner.expireIfDue(expired)).toBe(false);
+    expect(await provisioner.history(expired)).toHaveLength(before);
+    expect((await provisioner.currentState(expired))?.toState).toBe('EXTENDED');
+  });
+
+  it('exclusive lets one sweep run at a time and releases the guard afterwards', async () => {
+    const work = () => new Promise<string>((resolve) => setTimeout(() => resolve('ran'), 100));
+    const [first, second] = await Promise.all([
+      provisioner.exclusive(work),
+      provisioner.exclusive(work),
+    ]);
+    expect([first, second].filter((r) => r === undefined)).toHaveLength(1);
+    expect(await provisioner.exclusive(async () => 'again')).toBe('again');
+  });
+
+  it('expireIfDue refuses a demo still in its term', async () => {
+    const inTerm = await liveInTerm();
+    expect(await provisioner.expireIfDue(inTerm)).toBe(false);
+    expect((await provisioner.currentState(inTerm))?.toState).toBe('LIVE');
+  });
 });

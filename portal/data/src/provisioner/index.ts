@@ -35,6 +35,7 @@ import {
 import {
   countDemosIn,
   countFailedHoldingSlot,
+  dueSlotHolder,
   eventsOf,
   expiredTermRows,
   hostnameOf,
@@ -56,6 +57,14 @@ export * from '../demoLifecycle.js';
  */
 const ADMISSION_LOCK_KEY = 4_172_906_385;
 
+/**
+ * The advisory lock one demo-reaper sweep holds for its whole run, so that two
+ * overlapping sweeps cannot both send a reset for the same slot. Session-level,
+ * held on a connection the sweep keeps for its duration. Distinct from the
+ * admission lock.
+ */
+const REAPER_SWEEP_LOCK_KEY = 4_172_906_386;
+
 /** The two columns of a term: what is written to them, as SQL the database evaluates. */
 interface Term {
   issuedAt: SQL;
@@ -75,7 +84,7 @@ export class ProvisionerDb {
 
   /** `newLabel` is the seam for a test; by default a label comes from the random source. */
   constructor(
-    pool: Pool,
+    private readonly pool: Pool,
     private readonly newLabel: () => string = generateLabel
   ) {
     this.db = connect(pool);
@@ -176,6 +185,61 @@ export class ProvisionerDb {
    */
   expiredTerms(): Promise<ExpiredTermRow[]> {
     return this.run((tx) => expiredTermRows(tx));
+  }
+
+  /**
+   * Moves a demo to EXPIRING if, in one transaction and on the row it reads,
+   * it still holds a slot and its term has passed. Resolves true when the demo
+   * is EXPIRING afterwards (already, or moved now) and false, writing nothing,
+   * when it was extended, promoted, purged, is in term or was never begun. A
+   * concurrent write to the same demo makes the append fail on its unique
+   * sequence, which is also reported as false.
+   */
+  async expireIfDue(demoId: string): Promise<boolean> {
+    try {
+      return await this.run(async (tx) => {
+        const latest = await dueSlotHolder(tx, demoId);
+        if (latest === undefined) return false;
+        if (latest.toState === 'EXPIRING') return true;
+        assertTransitionAllowed({ state: latest.toState, origin: latest.fromState }, 'EXPIRING');
+        await this.append(tx, latest, 'EXPIRING', carried(tx, latest), 0);
+        return true;
+      });
+    } catch (error) {
+      if (error instanceof ConcurrentTransitionError) return false;
+      throw error;
+    }
+  }
+
+  /**
+   * Runs `work` only if no other sweep holds the reaper's advisory lock, and
+   * holds the lock until `work` settles. Resolves undefined without running
+   * `work` when the lock is held elsewhere. The lock is session-level on one
+   * pooled connection, released before that connection goes back to the pool;
+   * a connection whose release fails is discarded, which drops the lock.
+   */
+  async exclusive<T>(work: () => Promise<T>): Promise<T | undefined> {
+    const client = await this.pool.connect();
+    let healthy = true;
+    try {
+      const { rows } = await client.query<{ got: boolean }>(
+        'select pg_try_advisory_lock($1) as got',
+        [REAPER_SWEEP_LOCK_KEY]
+      );
+      if (rows[0]?.got !== true) return undefined;
+      try {
+        return await work();
+      } finally {
+        await client.query('select pg_advisory_unlock($1)', [REAPER_SWEEP_LOCK_KEY]).catch(() => {
+          healthy = false;
+        });
+      }
+    } catch (error) {
+      healthy = false;
+      throw error;
+    } finally {
+      client.release(healthy ? undefined : true);
+    }
   }
 
   /**
