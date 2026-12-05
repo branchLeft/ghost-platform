@@ -97,19 +97,6 @@ describe('createSlotWrapper', () => {
     ]);
   });
 
-  it('invokes purge-lease with the literal verb and the lease id as two separate argv elements', async () => {
-    await wrapper.purgeLease('01J9F4Q7ZC3M8V2K6X0R5T1B9D');
-    expect(await readLoggedInvocations(logPath)).toEqual([
-      ['purge-lease', '01J9F4Q7ZC3M8V2K6X0R5T1B9D'],
-    ]);
-  });
-
-  it('refuses a purge whose lease id is not a ULID, and runs nothing', async () => {
-    await expect(wrapper.purgeLease('0 reset')).rejects.toThrow(/not a lease id/);
-    await expect(wrapper.purgeLease('../../etc')).rejects.toThrow(/not a lease id/);
-    expect(await readLoggedInvocations(logPath)).toEqual([]);
-  });
-
   it("resolves load with the wrapper process's own stdout, unlike start/stop/reset", async () => {
     process.env.FAKE_WRAPPER_LOAD_OUTPUT = `Loaded image ID: sha256:${'1'.repeat(64)}\n`;
     const stdout = await wrapper.load('/var/lib/branchleft-broker/image-tmp/image.tar');

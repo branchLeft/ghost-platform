@@ -9,16 +9,18 @@ import {
   type Slug,
 } from '@branchleft/ghost-platform-render-core';
 import type { BrokerDeps } from '../../src/app.js';
-import { wrapperRecycleEffects } from '../../src/recycle.js';
 import { slotDir } from '../../src/slotPorts.js';
 import { readSlotState, recoverCrashedSlots, writeSlotState } from '../../src/stateStore.js';
 import { descriptorForSlot } from '../helpers/fixtures.js';
 import { startTestBroker, type TestBroker } from '../helpers/testBroker.js';
 
 // The recycle: after `/reset` the previous occupant's slot directory, gate
-// cookie, unsent mail and hostname are gone before the slot is `free`, so the
-// next lease starts from nothing. Each residue below is a control: its
-// assertion goes red when the matching step of `handleReset` is removed.
+// cookie and unsent mail are gone before the slot is `free`, so the next lease
+// starts from nothing. The mail is purged by the wrapper's own `reset` on demo1
+// (occupancy key minted and purged by the host; proved in
+// demo-host/provision/test_branchleft_slot.py), so the broker names no lease.
+// Each residue below is a control: its assertion goes red when the matching
+// step of `handleReset` is removed.
 
 const ZONE = 'demo-domain.example.test';
 
@@ -37,21 +39,21 @@ function lease(slot: SlotName, sub: string, hash: string) {
 }
 
 /**
- * The spool the recycle purges, standing in for `mailgun-shim`'s store: one
- * message per (lease, id), unsent. `purgeUnsentMail` removes exactly the
- * messages of the lease it is given, as the shim's `purgeLease` does
- * (`storeLeasePurge.test.ts` proves that against SQLite).
+ * The spool, standing in for `mailgun-shim`'s store on demo1: one message per
+ * (slot, id), unsent. The wrapper's `reset` removes exactly the messages of
+ * the slot it is given, as the host's occupancy purge does (the host side is
+ * proved in `test_branchleft_slot.py`). The broker passes the slot and nothing
+ * else: `resetCalls` records what it passed.
  */
 class FakeSpool {
-  readonly messages: { lease: string; id: string }[] = [];
-  readonly purged: string[] = [];
-  submit(leaseId: string, id: string): void {
-    this.messages.push({ lease: leaseId, id });
+  readonly messages: { slot: string; id: string }[] = [];
+  readonly resetCalls: unknown[][] = [];
+  submit(slot: string, id: string): void {
+    this.messages.push({ slot, id });
   }
-  async purge(leaseId: string): Promise<void> {
-    this.purged.push(leaseId);
+  purgeSlot(slot: string): void {
     for (let i = this.messages.length - 1; i >= 0; i -= 1) {
-      if (this.messages[i]!.lease === leaseId) this.messages.splice(i, 1);
+      if (this.messages[i]!.slot === slot) this.messages.splice(i, 1);
     }
   }
 }
@@ -61,38 +63,33 @@ interface Rig {
   readonly spool: FakeSpool;
   readonly events: string[];
   readonly slotDirBase: string;
-  readonly knobs: { failPurge: boolean; failWrapperReset: boolean };
+  readonly knobs: { failWrapperReset: boolean };
 }
 
 async function startRig(options: { wipeSlotDirectory?: boolean } = {}): Promise<Rig> {
   const spool = new FakeSpool();
   const events: string[] = [];
-  const knobs = { failPurge: false, failWrapperReset: false };
+  const knobs = { failWrapperReset: false };
   let slotDirBase = '';
   const broker = await startTestBroker({
     wrapDeps(deps: BrokerDeps): BrokerDeps {
       slotDirBase = deps.slotDirBase;
-      // The production adapter, fed the wrapper's purge verb as a double: the
-      // double is what the spool stands in for on demo1.
-      const recycle = wrapperRecycleEffects({
-        async purgeLease(leaseId) {
-          events.push('purge-mail');
-          if (knobs.failPurge) throw new Error('spool unreachable');
-          await spool.purge(leaseId);
-        },
-      });
       return {
         ...deps,
-        recycle,
         wrapper: {
           ...deps.wrapper,
-          // The real wrapper empties the slot directory (demo-host/provision
-          // `branchleft_slot.py`, proved in test_recycle_residue.py); this
-          // stand-in does the same so the residue check can see it.
-          async reset(slot) {
+          // The real wrapper empties the slot directory and purges the
+          // occupant's mail and credential (demo-host/provision
+          // `branchleft_slot.py`, proved in test_recycle_residue.py and
+          // test_branchleft_slot.py); this stand-in does the same so the
+          // residue check can see it.
+          async reset(...args: [SlotName]) {
+            const [slot] = args;
             events.push('wrapper-reset');
+            spool.resetCalls.push([...args]);
             if (knobs.failWrapperReset) throw new Error('wrapper failed');
             await deps.wrapper.reset(slot);
+            spool.purgeSlot(slot);
             if (options.wipeSlotDirectory ?? true) {
               await rm(slotDir(slotDirBase, slot), { recursive: true, force: true });
             }
@@ -145,9 +142,9 @@ async function residueOf(
   const dir = slotDir(rig.slotDirBase, previous.slot);
   const left = await readdir(dir).catch(() => [] as string[]);
   if (left.length > 0) found.push(`data: slot directory still holds ${left.join(', ')}`);
-  // Unsent mail submitted under the old lease.
-  const mail = spool.messages.filter((m) => m.lease === previous.lease);
-  if (mail.length > 0) found.push(`mail: ${mail.length} unsent message(s) of the old lease`);
+  // Unsent mail the slot's occupant queued.
+  const mail = spool.messages.filter((m) => m.slot === previous.slot);
+  if (mail.length > 0) found.push(`mail: ${mail.length} unsent message(s) of the old occupant`);
   // The hostname: the gate no longer answers for it. Its retirement in the
   // register is the caller's step on ops1 (the reaper), not the broker's.
   if ((await slotsFileHosts(broker)).includes(previous.host)) {
@@ -179,12 +176,12 @@ describe('the recycle: /reset leaves no residue of the previous occupant', () =>
   it('sees the residue before the reset, and none after it', async () => {
     rig = await startRig();
     const a = await occupy('aaaa-first', hashOf('one'));
-    rig.spool.submit(a.lease, 'half-finished-newsletter');
+    rig.spool.submit(a.slot, 'half-finished-newsletter');
 
     expect(await residueOf(rig, a)).toEqual([
       'cookie: the old lease record still stands',
       expect.stringContaining('data: slot directory still holds'),
-      'mail: 1 unsent message(s) of the old lease',
+      'mail: 1 unsent message(s) of the old occupant',
       'hostname: the gate still answers for it',
     ]);
 
@@ -193,31 +190,32 @@ describe('the recycle: /reset leaves no residue of the previous occupant', () =>
     expect(await res.json()).toEqual({ slot: '0', phase: 'free' });
 
     expect(await residueOf(rig, a)).toEqual([]);
-    expect((await readSlotState(rig.broker.stateDir, '0' as SlotName)).retiring).toBeUndefined();
   });
 
-  it("purges the recycled lease's mail and not another slot's", async () => {
+  it("purges the recycled slot's mail and not another slot's, naming no lease to the wrapper", async () => {
     rig = await startRig();
-    const a = await occupy('aaaa-first', hashOf('one'));
-    const b = await occupy('bbbb-other', hashOf('two'), '1' as SlotName);
-    rig.spool.submit(a.lease, 'a-1');
-    rig.spool.submit(b.lease, 'b-1');
-    rig.spool.submit(b.lease, 'b-2');
+    await occupy('aaaa-first', hashOf('one'));
+    await occupy('bbbb-other', hashOf('two'), '1' as SlotName);
+    rig.spool.submit('0', 'a-1');
+    rig.spool.submit('1', 'b-1');
+    rig.spool.submit('1', 'b-2');
+    rig.spool.resetCalls.length = 0;
 
     await rig.broker.signedFetch('POST', '/reset', { slot: '0' });
 
     expect(rig.spool.messages.map((m) => m.id)).toEqual(['b-1', 'b-2']);
-    expect(rig.spool.purged).toEqual([a.lease]);
+    // The wrapper's `reset` got the slot and nothing else: no lease id.
+    expect(rig.spool.resetCalls).toEqual([['0']]);
   });
 
-  it('wipes the slot, then purges the mail, in that order', async () => {
+  it('runs the wrapper reset once and nothing after it before free', async () => {
     rig = await startRig();
     await occupy('aaaa-first', hashOf('one'));
     rig.events.length = 0;
 
     await rig.broker.signedFetch('POST', '/reset', { slot: '0' });
 
-    expect(rig.events).toEqual(['wrapper-reset', 'purge-mail']);
+    expect(rig.events).toEqual(['wrapper-reset']);
   });
 
   it('the next lease starts clean: a new lease id and a gate hash the old cookie cannot match', async () => {
@@ -239,7 +237,7 @@ describe('the recycle: /reset leaves no residue of the previous occupant', () =>
     expect((await residueOf(rig, a)).filter((line) => !line.startsWith('data:'))).toEqual([]);
   });
 
-  it('a slot that held no lease has nothing to purge or retire and still ends free', async () => {
+  it('a slot that held no lease still resets through the wrapper and ends free', async () => {
     rig = await startRig();
 
     const res = await rig.broker.signedFetch('POST', '/reset', { slot: '3' });
@@ -249,11 +247,11 @@ describe('the recycle: /reset leaves no residue of the previous occupant', () =>
   });
 
   describe('a failure part-way never ends free, and the retry finishes the job', () => {
-    it('a mail purge that fails: access is already revoked, the slot is error, the retry purges the same lease', async () => {
+    it('a wrapper reset that fails: access is already revoked, the slot is error, the retry finishes', async () => {
       rig = await startRig();
       const a = await occupy('aaaa-first', hashOf('one'));
-      rig.spool.submit(a.lease, 'half-finished-newsletter');
-      rig.knobs.failPurge = true;
+      rig.spool.submit(a.slot, 'half-finished-newsletter');
+      rig.knobs.failWrapperReset = true;
 
       const failed = await rig.broker.signedFetch('POST', '/reset', { slot: '0' });
 
@@ -262,23 +260,20 @@ describe('the recycle: /reset leaves no residue of the previous occupant', () =>
       expect(await readLease(rig.broker, '0')).toBeNull();
       expect(await slotsFileHosts(rig.broker)).toEqual([]);
       expect(rig.spool.messages).toHaveLength(1);
-      const state = await readSlotState(rig.broker.stateDir, '0' as SlotName);
-      expect(state.phase).toBe('error');
-      expect(state.retiring).toEqual({ lease: a.lease });
+      expect((await readSlotState(rig.broker.stateDir, '0' as SlotName)).phase).toBe('error');
 
-      rig.knobs.failPurge = false;
+      rig.knobs.failWrapperReset = false;
       const retried = await rig.broker.signedFetch('POST', '/reset', { slot: '0' });
 
       expect(retried.status).toBe(200);
       expect(await residueOf(rig, a)).toEqual([]);
-      expect((await readSlotState(rig.broker.stateDir, '0' as SlotName)).retiring).toBeUndefined();
     });
 
-    it('sabotage: a purge that keeps failing ends error, and the slot is not re-leased', async () => {
+    it('sabotage: a reset that keeps failing ends error, and the slot is not re-leased', async () => {
       rig = await startRig();
       const a = await occupy('aaaa-first', hashOf('one'));
-      rig.spool.submit(a.lease, 'half-finished-newsletter');
-      rig.knobs.failPurge = true;
+      rig.spool.submit(a.slot, 'half-finished-newsletter');
+      rig.knobs.failWrapperReset = true;
 
       const failed = await rig.broker.signedFetch('POST', '/reset', { slot: '0' });
       expect(failed.status).toBe(503);
@@ -295,35 +290,12 @@ describe('the recycle: /reset leaves no residue of the previous occupant', () =>
       expect(rig.spool.messages).toHaveLength(1);
     });
 
-    it('a wrapper that fails runs no purge: the slot is not yet empty', async () => {
+    it('a broker that died mid-reset comes back in error, and the next reset finishes it', async () => {
       rig = await startRig();
       const a = await occupy('aaaa-first', hashOf('one'));
-      rig.knobs.failWrapperReset = true;
-      rig.events.length = 0;
-
-      const failed = await rig.broker.signedFetch('POST', '/reset', { slot: '0' });
-
-      expect(failed.status).toBe(503);
-      expect(rig.events).toEqual(['wrapper-reset']);
-      expect((await readSlotState(rig.broker.stateDir, '0' as SlotName)).retiring).toEqual({
-        lease: a.lease,
-      });
-
-      rig.knobs.failWrapperReset = false;
-      expect((await rig.broker.signedFetch('POST', '/reset', { slot: '0' })).status).toBe(200);
-      expect(await residueOf(rig, a)).toEqual([]);
-    });
-
-    it('a broker that died mid-reset comes back with the clean-up still pending, and the next reset finishes it', async () => {
-      rig = await startRig();
-      const a = await occupy('aaaa-first', hashOf('one'));
-      rig.spool.submit(a.lease, 'half-finished-newsletter');
-      // The process died after the lease record was read and the state said
-      // `resetting`, before the lease, the wipe or the effects ran.
-      await writeSlotState(rig.broker.stateDir, '0' as SlotName, {
-        phase: 'resetting',
-        retiring: { lease: a.lease },
-      });
+      rig.spool.submit(a.slot, 'half-finished-newsletter');
+      // The process died after the state said `resetting`, before the wrapper ran.
+      await writeSlotState(rig.broker.stateDir, '0' as SlotName, { phase: 'resetting' });
 
       await recoverCrashedSlots(
         rig.broker.stateDir,
@@ -338,103 +310,58 @@ describe('the recycle: /reset leaves no residue of the previous occupant', () =>
         }
       );
       expect(await readLease(rig.broker, '0')).toBeNull();
-      const recovered = await readSlotState(rig.broker.stateDir, '0' as SlotName);
-      expect(recovered.phase).toBe('error');
-      expect(recovered.retiring).toEqual({ lease: a.lease });
+      expect((await readSlotState(rig.broker.stateDir, '0' as SlotName)).phase).toBe('error');
 
       expect((await rig.broker.signedFetch('POST', '/reset', { slot: '0' })).status).toBe(200);
       expect(await residueOf(rig, a)).toEqual([]);
     });
 
-    it('a lease record that cannot be read refuses the recycle with access untouched, not a guess', async () => {
+    it('a lease record that cannot be read does not hold the reset: the wrapper purges by occupancy, not by lease', async () => {
       rig = await startRig();
-      await occupy('aaaa-first', hashOf('one'));
+      const a = await occupy('aaaa-first', hashOf('one'));
+      rig.spool.submit(a.slot, 'half-finished-newsletter');
       await writeFile(join(rig.broker.leaseDir, '0.json'), '{not json');
-      rig.events.length = 0;
 
       const res = await rig.broker.signedFetch('POST', '/reset', { slot: '0' });
 
-      expect(res.status).toBe(503);
-      expect(rig.events).toEqual([]);
-      await expect(stat(join(rig.broker.leaseDir, '0.json'))).resolves.toBeTruthy();
-      expect((await readSlotState(rig.broker.stateDir, '0' as SlotName)).phase).toBe('error');
+      expect(res.status).toBe(200);
+      expect(rig.spool.messages).toEqual([]);
+      await expect(stat(join(rig.broker.leaseDir, '0.json'))).rejects.toThrow();
     });
   });
 
   describe('a slot that is frozen, detached and then reset is recycled like any other', () => {
-    it('purges the old lease: the freeze keeps what the lease record held', async () => {
+    it('purges the occupant: the freeze keeps nothing the host does not hold', async () => {
       rig = await startRig();
       const a = await occupy('aaaa-first', hashOf('one'));
-      rig.spool.submit(a.lease, 'queued-before-the-freeze');
+      rig.spool.submit(a.slot, 'queued-before-the-freeze');
 
       const frozen = await rig.broker.signedFetch('POST', '/freeze', { slot: '0' });
       expect(frozen.status).toBe(200);
       expect(await readLease(rig.broker, '0')).toBeNull();
-      const detached = await readSlotState(rig.broker.stateDir, '0' as SlotName);
-      expect(detached.evidence).toBe('detached');
-      expect(detached.retiring).toEqual({ lease: a.lease });
+      expect((await readSlotState(rig.broker.stateDir, '0' as SlotName)).evidence).toBe('detached');
 
       const res = await rig.broker.signedFetch('POST', '/reset', { slot: '0' });
 
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ slot: '0', phase: 'free' });
-      expect(rig.spool.purged).toEqual([a.lease]);
       expect(await residueOf(rig, a)).toEqual([]);
     });
 
-    it('a frozen slot whose effects fail ends error, not free, and the retry finishes it', async () => {
+    it('a frozen slot whose reset fails ends error, not free, and the retry finishes it', async () => {
       rig = await startRig();
       const a = await occupy('aaaa-first', hashOf('one'));
       await rig.broker.signedFetch('POST', '/freeze', { slot: '0' });
-      rig.knobs.failPurge = true;
+      rig.knobs.failWrapperReset = true;
 
       const failed = await rig.broker.signedFetch('POST', '/reset', { slot: '0' });
 
       expect(failed.status).toBe(503);
-      expect((await readSlotState(rig.broker.stateDir, '0' as SlotName)).retiring).toEqual({
-        lease: a.lease,
-      });
 
-      rig.knobs.failPurge = false;
+      rig.knobs.failWrapperReset = false;
       expect((await rig.broker.signedFetch('POST', '/reset', { slot: '0' })).status).toBe(200);
       expect(await residueOf(rig, a)).toEqual([]);
     });
-
-    it('a lease record that cannot be read stops the freeze before access is cut, frozen and retryable', async () => {
-      rig = await startRig();
-      await occupy('aaaa-first', hashOf('one'));
-      await writeFile(join(rig.broker.leaseDir, '0.json'), '{not json');
-
-      const res = await rig.broker.signedFetch('POST', '/freeze', { slot: '0' });
-
-      expect(res.status).toBe(503);
-      await expect(stat(join(rig.broker.leaseDir, '0.json'))).resolves.toBeTruthy();
-      expect(await readSlotState(rig.broker.stateDir, '0' as SlotName)).toMatchObject({
-        phase: 'detaching',
-        evidence: 'frozen',
-      });
-      expect((await rig.broker.signedFetch('POST', '/reset', { slot: '0' })).status).toBe(409);
-    });
-  });
-
-  it('the production adapter purges by lease id through the wrapper and rejects when the purge fails', async () => {
-    const calls: string[] = [];
-    const effects = wrapperRecycleEffects({
-      async purgeLease(lease) {
-        calls.push(lease);
-      },
-    });
-    await effects.purgeUnsentMail('01J9F4Q7ZC3M8V2K6X0R5T1B9D' as LeaseId);
-    expect(calls).toEqual(['01J9F4Q7ZC3M8V2K6X0R5T1B9D']);
-
-    const failing = wrapperRecycleEffects({
-      async purgeLease() {
-        throw new Error('purge refused');
-      },
-    });
-    await expect(failing.purgeUnsentMail('01J9F4Q7ZC3M8V2K6X0R5T1B9D' as LeaseId)).rejects.toThrow(
-      'purge refused'
-    );
   });
 
   it('the residue check itself sees a slot directory the wipe left behind', async () => {

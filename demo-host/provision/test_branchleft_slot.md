@@ -194,3 +194,34 @@ proves the removed, `None` and 60 s timeouts and the stderr rows red.
 A slot never started has no volumes. `reset` of it, run for real against a
 scratch tree, must empty the slot directory, create nothing under the volume
 root and run only `systemctl`.
+
+## The occupancy tests
+
+`FakeSlotOps` keeps two logs: `calls` holds the calls that predate the
+occupancy record, so the exact-order tests for `start` and `reset` stand as they
+were written, and `all_calls` holds every call, the occupancy ones included. The
+record and the key files are held in memory there.
+
+`HostCase` is the scratch host the rest use: the occupancy directory, the colours'
+env directory, the slot directories and the volume root under one temporary
+directory, `OCCUPANCY_OWNER_UID` set to this process's own uid (a test process is
+not root, and a file it makes is genuinely owned by it, so the owner check is
+exercised for real), and every command `RealSlotOps` runs answered by
+`FakeSpool`, which models the shim's `register`, `purge-lease`, `list` and
+`remove` over a table of rows and a queue of mail stamped by lease. The wrong-owner
+case patches the expected uid to another value instead, because a test cannot
+chown to one.
+
+The four sabotages this work answers are each a group of tests, each with rows in
+`sabotage_branchleft_slot.py`: a second start keeps the same key
+(`OccupancyStartDispatchTests`, `OccupancyEndToEndTests`); reset purges only that
+occupancy (`test_reset_purges_only_that_occupancy_and_another_slots_mail_stays`,
+`test_the_purge_names_the_occupancy_id_and_the_slots_own_credential_only`); a record
+with the wrong mode or owner, a link, or a writable directory is refused
+(`OccupancyRecordRefusalTests`); and the credential never appears in a log or
+argv (`CredentialNeverLeaksTests`: `main` is run with output captured, every argv
+the wrapper ran is joined, and `assertNoLogs` is held over the whole call).
+
+The mail identity tests (`MailLocalPartTests`) read a shaped compose file held in
+the test, not the golden file, so the sabotage harness's scratch copy, which sits
+outside the repository and cannot see `render-core`, still proves them.

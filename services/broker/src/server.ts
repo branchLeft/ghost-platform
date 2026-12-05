@@ -14,7 +14,6 @@ import { createHttpHealthChecker } from './healthCheck.js';
 import type { ImageLoader } from './imagePush.js';
 import { createFileRealTrafficChecker, createZeroRealTrafficChecker } from './realTraffic.js';
 import type { Renderer } from './render.js';
-import { wrapperRecycleEffects } from './recycle.js';
 import { applyRequestTimeouts } from './requestTimeouts.js';
 import { createSlotLock } from './slotLock.js';
 import { seamReadiness } from './seamReadiness.js';
@@ -84,12 +83,6 @@ export function buildDeps(
   drainSource: DrainSource,
   imageLoader: ImageLoader
 ): BrokerDeps {
-  const wrapper = createSlotWrapper({
-    command: config.wrapperCommand,
-    prefix: config.wrapperPrefix,
-    timeoutMs: config.wrapperTimeoutMs,
-    detachTimeoutMs: config.wrapperDetachTimeoutMs,
-  });
   return {
     auth: {
       verifyKey: config.verifyKey,
@@ -100,7 +93,12 @@ export function buildDeps(
     },
     slotLiterals: config.slotLiterals,
     zones: config.zones,
-    wrapper,
+    wrapper: createSlotWrapper({
+      command: config.wrapperCommand,
+      prefix: config.wrapperPrefix,
+      timeoutMs: config.wrapperTimeoutMs,
+      detachTimeoutMs: config.wrapperDetachTimeoutMs,
+    }),
     renderer,
     adminApi,
     drainSource,
@@ -110,10 +108,6 @@ export function buildDeps(
       leaseDir: config.leaseDir,
       nowMs: config.nowMs,
     },
-    // The lease's unsent mail is purged on demo1 through the wrapper's
-    // purge-lease verb; a failed purge ends `error`, never `free`: see
-    // recycle.md.
-    recycle: wrapperRecycleEffects(wrapper),
     drainFlags: createDrainFlagStore(config.drainFlagDir),
     imagePush: {
       loader: imageLoader,
