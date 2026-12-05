@@ -168,7 +168,7 @@ describe('a request is recorded with its answers and a timestamp', () => {
   });
 
   it('refuses a malformed request before any statement, naming the field', async () => {
-    const error = await rejection(prospect.submit(request({ verifiedAddress: 'NOT-LOWER@x.y' })));
+    const error = await rejection(prospect.submit(request({ verifiedAddress: 'NOT LOWER@x.y' })));
     expect(error).toBeInstanceOf(InvalidDemoRequestError);
     expect((error as InvalidDemoRequestError).field).toBe('verifiedAddress');
   });

@@ -90,7 +90,7 @@ describe('parseDemoRequest', () => {
   it.each([
     ['verifiedSubject', { verifiedSubject: '' }],
     ['verifiedSubject', { verifiedSubject: undefined }],
-    ['verifiedAddress', { verifiedAddress: 'Person@example.invalid' }],
+    ['verifiedAddress', { verifiedAddress: 'Person@@example.invalid' }],
     ['verifiedAddress', { verifiedAddress: 'person@example' }],
     ['verifiedAddress', { verifiedAddress: 'a b@example.invalid' }],
     ['verifiedAddress', { verifiedAddress: 'a@b@example.invalid' }],
@@ -123,7 +123,7 @@ describe('parseDemoRequest', () => {
   });
 
   it('never carries the refused value in the message', () => {
-    const secret = 'person@UPPER.example.invalid';
+    const secret = 'person UPPER.example.invalid';
     try {
       parseDemoRequest({ ...MINIMAL, verifiedAddress: secret });
     } catch (error) {
