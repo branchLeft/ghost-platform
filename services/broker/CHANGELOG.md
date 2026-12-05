@@ -3,6 +3,25 @@
 All notable changes to the broker release bundle (`broker-vX.Y.Z`, built from
 `services/broker`) are recorded here.
 
+## 0.2.2
+
+**The demo gate can be delivered to a demo host and read what it needs there.**
+
+- **Changed (broker):** a slot's lease record is written `0640`, not `0600`,
+  like the slots file, so the demo gate can read it through the broker's
+  group. A record written by an earlier release stays `0600` until the slot's
+  next lease.
+- **Changed (env template):** `BROKER_TRAFFIC_COUNTER_DIR` names the demo
+  gate's traffic counter, `/var/lib/branchleft/demo-gate/traffic`, so the
+  pre-stop check reads real traffic instead of refusing every stop. The
+  directory must exist before the broker starts (the gate's tmpfiles.d entry
+  makes it); the broker only reads it.
+- **Added (control-plane push CLI, not in the bundle):** `pushDemoGate` and
+  `controlPlaneGatePushCli.ts`, the demo gate's call site for
+  `controlPlaneImagePush`, accepting only `demo-gate-image.yml`'s
+  attestation and printing the bare-name pin line
+  `DEMO_GATE_IMAGE=branchleft/demo-gate@sha256:...`.
+
 ## 0.2.1
 
 **A slow image push is no longer answered 408, and a push can no longer crash the control-plane CLI.**

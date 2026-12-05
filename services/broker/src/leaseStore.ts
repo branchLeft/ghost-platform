@@ -13,6 +13,13 @@ import { removeFileIfPresent, writeFileAtomic } from './atomicFile.js';
 import { generateLeaseId } from './ulid.js';
 import { removeSlotEntry, upsertSlotEntry, type SlotsFileEntry } from './slotsFile.js';
 
+/**
+ * A lease record is group-readable (0640), like the slots file: the demo gate
+ * reads both, running with the broker's group as a supplementary group and
+ * nothing else of the broker's (demo-host/provision/demo_gate.md).
+ */
+export const LEASE_RECORD_MODE = 0o640;
+
 export interface LeaseStoreConfig {
   readonly slotsPath: string;
   readonly leaseDir: string;
@@ -51,7 +58,11 @@ export async function writeLeaseAndHash(
   const kept = options.keepTiedLease ? await tiedLeaseOf(config.leaseDir, slot, hashId) : null;
   const lease = kept ?? generateLeaseId(config.nowMs(), config.randomBytes);
   const record: SlotLeaseRecord = { slot, lease, hashId };
-  await writeFileAtomic(join(config.leaseDir, leaseRecordFileName(slot)), JSON.stringify(record));
+  await writeFileAtomic(
+    join(config.leaseDir, leaseRecordFileName(slot)),
+    JSON.stringify(record),
+    LEASE_RECORD_MODE
+  );
 
   return { lease, hashId };
 }

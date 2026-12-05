@@ -11,7 +11,8 @@
 # repo root) so this Dockerfile can COPY the real `demo-host/provision/`
 # wrapper -- the exact files RUNBOOK-broker-deploy.md's install steps 1-3
 # use, never a copy -- alongside `services/broker`'s own built bundle.
-FROM debian:bookworm-slim
+# standards-allow-next-line CON-4 systemd must be PID 1 as root: the fixture is the real init under proof, run --privileged
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 RUN apt-get update -qq \
  && apt-get install -y -qq systemd sudo python3 curl ca-certificates xz-utils libatomic1 \
@@ -92,13 +93,18 @@ COPY services/broker/test/live/fixtures/systemd-boot/make-verify-key.mjs service
 # `{"slots": []}` shape found by a 500, and the non-empty seed added after a
 # review round found `/reset` on an empty slots file never exercises the
 # real write-rename against the ProtectSystem=strict mount at all).
+# The gate's traffic-counter directory exists before the broker starts, as
+# the gate's tmpfiles.d entry makes it on a real host: the broker only reads
+# it, and under ProtectSystem=strict it could not create it.
 RUN mkdir -p /etc/branchleft /var/lib/branchleft/broker-slots /var/lib/docker/volumes \
  && /opt/branchleft/broker/node/bin/node /opt/branchleft/broker/proof/make-verify-key.mjs /etc/branchleft/broker-verify-key.bin /opt/branchleft/broker/proof/signing-key.bin \
  && chown root:broker /etc/branchleft/broker-verify-key.bin \
  && chmod 0640 /etc/branchleft/broker-verify-key.bin \
  && printf '{"slots": [{"host": "proof-leased.demo.trypublicpress.co.uk", "slot": "0", "gate": {"kind": "passphrase", "argon2idHash": "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA"}}]}' > /var/lib/branchleft/broker-slots/slots.json \
  && chown root:root /var/lib/branchleft && chmod 0755 /var/lib/branchleft \
- && chown -R broker:broker /var/lib/branchleft/broker-slots
+ && chown -R broker:broker /var/lib/branchleft/broker-slots \
+ && mkdir -p /var/lib/branchleft/demo-gate \
+ && install -d -o 1000 -g 1000 -m 0755 /var/lib/branchleft/demo-gate/traffic
 
 # A tenant volume with content in it, laid out as Docker's local driver does
 # (`<volume root>/<name>/_data`): the data volume of slot 0, whose name the
@@ -115,6 +121,12 @@ RUN chown root:root /etc/branchleft/broker.env && chmod 0600 /etc/branchleft/bro
 
 COPY services/broker/systemd/branchleft-broker.service /etc/systemd/system/branchleft-broker.service
 RUN systemctl enable branchleft-broker.service
+
+# The fixture's one service is the broker unit enabled above: healthy means
+# systemd reports it active. This image runs as root on purpose, because
+# systemd has to be PID 1 to be the thing under proof.
+HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=6 \
+    CMD ["systemctl", "is-active", "--quiet", "branchleft-broker.service"]
 
 STOPSIGNAL SIGRTMIN+3
 ENTRYPOINT ["/lib/systemd/systemd"]

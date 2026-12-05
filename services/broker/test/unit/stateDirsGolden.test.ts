@@ -15,6 +15,8 @@ interface GoldenStateDirs {
   readonly brokerSlotsDir: string;
   readonly brokerSlotsFile: string;
   readonly dockerVolumeRoot: string;
+  readonly brokerLeaseDir: string;
+  readonly gateTrafficCounterDir: string;
 }
 
 const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as GoldenStateDirs;
@@ -165,5 +167,37 @@ describe('the Docker volume root, pinned to state-dirs.golden.json', () => {
 
   it('the boot proof creates the volumes directory, so the unit still starts', () => {
     expect(readFileSync(BOOT_DOCKERFILE, 'utf8')).toContain(golden.dockerVolumeRoot);
+  });
+});
+
+/**
+ * The demo gate reads the lease directory and writes the traffic counter the
+ * broker's pre-stop check reads. Both paths are named once in the golden
+ * file; the gate's launcher (demo-host/provision/demo_gate.py) is held to
+ * the same entries by test_demo_gate.py.
+ */
+describe('the paths the demo gate shares, pinned to state-dirs.golden.json', () => {
+  const env = parseEnvFile(join(SYSTEMD_DIR, 'broker.env.example'));
+
+  it('the shipped env template names the golden lease directory', () => {
+    expect(env.get('BROKER_LEASE_DIR')).toBe(golden.brokerLeaseDir);
+  });
+
+  it("the shipped env template wires the pre-stop check to the gate's golden traffic counter", () => {
+    expect(env.get('BROKER_TRAFFIC_COUNTER_DIR')).toBe(golden.gateTrafficCounterDir);
+    const config = loadConfig(Object.fromEntries(env), () => Buffer.alloc(32, 1));
+    expect(config.trafficCounterDir).toBe(golden.gateTrafficCounterDir);
+  });
+
+  it('the unit never makes the traffic counter writable: the broker only reads it', () => {
+    for (const path of readWritePaths()) {
+      expect(
+        golden.gateTrafficCounterDir === path || golden.gateTrafficCounterDir.startsWith(`${path}/`)
+      ).toBe(false);
+    }
+  });
+
+  it('the boot proof creates the traffic counter before the broker starts', () => {
+    expect(readFileSync(BOOT_DOCKERFILE, 'utf8')).toContain(golden.gateTrafficCounterDir);
   });
 });

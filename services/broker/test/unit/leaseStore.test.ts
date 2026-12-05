@@ -1,4 +1,4 @@
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -10,6 +10,7 @@ import {
 import { makeTempDir } from '../../src/atomicFile.js';
 import {
   clearLeaseAndHash,
+  LEASE_RECORD_MODE,
   writeLeaseAndHash,
   type LeaseStoreConfig,
 } from '../../src/leaseStore.js';
@@ -31,6 +32,15 @@ describe('leaseStore', () => {
 
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
+  });
+
+  it('writes the lease record group-readable and no wider (0640), so the demo gate can read it by group', async () => {
+    const slot = '0' as SlotName;
+    await writeLeaseAndHash(config, 'k7m.demo.test', slot, HASH);
+
+    expect(LEASE_RECORD_MODE).toBe(0o640);
+    const mode = (await stat(join(dir, leaseRecordFileName(slot)))).mode & 0o777;
+    expect(mode).toBe(0o640);
   });
 
   it('writes a lease record whose hashId is hashIdOf() of the exact hash written to the slots file', async () => {
