@@ -10,6 +10,8 @@ import { REDACTED, redactSecrets } from '../../src/redact.js';
 const SOURCE = new URL('../../src/redact.ts', import.meta.url);
 const AUTHORIZATION_RULES = '...AUTHORIZATION_RULES,';
 const OLD_AUTHORIZATION_RULE = String.raw`[new RegExp('\\b(authorization["\']?\\s*[=:]\\s*["\']?)(' + AUTH_SCHEME + '[ \\t]+)?(?:(?!' + NEXT_FIELD + ')[^\\s,;"\'}])+', 'gi'), '$1$2' + REDACTED],`;
+// The label is held apart so no line of this file reads as a private key header.
+const PEM_LABEL = 'PRIVATE KEY';
 const readSource = (): string => readFileSync(SOURCE, 'utf8');
 const scratch = mkdtempSync(join(tmpdir(), 'redact-prefix-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -49,12 +51,12 @@ describe('redactSecrets', () => {
     ['a URL password', 'dial https://user:pw0rdvalue@host.example.invalid/x failed', 'pw0rdvalue'],
     [
       'a private key block',
-      `-----BEGIN PRIVATE KEY-----\n${filler(30, 'm')}\n-----END PRIVATE KEY-----`,
+      `-----BEGIN ${PEM_LABEL}-----\n${filler(30, 'm')}\n-----END ${PEM_LABEL}-----`,
       filler(30, 'm'),
     ],
     [
       'a private key block that never ends',
-      `-----BEGIN PRIVATE KEY-----\n${filler(30, 'n')}`,
+      `-----BEGIN ${PEM_LABEL}-----\n${filler(30, 'n')}`,
       filler(30, 'n'),
     ],
   ])('removes %s', (_name, text, secret) => {

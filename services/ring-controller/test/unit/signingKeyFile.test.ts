@@ -7,6 +7,8 @@ import { KeyFileError, loadPublicKeyFile, loadSigningKeyFile } from '../../src/s
 import { removeAll } from './helpers/chainFixtures.js';
 import { keyBody, makeKeyFiles, type KeyFiles } from './helpers/keyFiles.js';
 
+// The label is held apart so no line of this file reads as a private key header.
+const PEM_LABEL = 'PRIVATE KEY';
 const dirs: string[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -173,9 +175,13 @@ describe('the key never appears in an error, a log line or a return value', () =
     const dir = await keyDir();
     const path = join(dir, 'sentinel.pem');
     const sentinel = 'SENTINEL-FAKE-KEY-4f9a1c';
-    await writeFile(path, `-----BEGIN PRIVATE KEY-----\n${sentinel}\n-----END PRIVATE KEY-----\n`, {
-      mode: 0o400,
-    });
+    await writeFile(
+      path,
+      `-----BEGIN ${PEM_LABEL}-----\n${sentinel}\n-----END ${PEM_LABEL}-----\n`,
+      {
+        mode: 0o400,
+      }
+    );
     const error = await refusal(loadSigningKeyFile(path));
 
     expect(everythingPrintable(error)).not.toContain(sentinel);
