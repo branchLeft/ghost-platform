@@ -10,5 +10,7 @@
   "brokerSlotsDirOwner": "broker",
   "brokerSlotsDirMode": "0755",
   "brokerSlotsFile": "/var/lib/branchleft/broker-slots/slots.json",
-  "dockerVolumeRoot": "/var/lib/docker/volumes"
+  "dockerVolumeRoot": "/var/lib/docker/volumes",
+  "brokerLeaseDir": "/var/lib/branchleft-broker/lease",
+  "gateTrafficCounterDir": "/var/lib/branchleft/demo-gate/traffic"
 }
