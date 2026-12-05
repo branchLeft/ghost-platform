@@ -3,11 +3,16 @@ import { describe, expect, it, vi } from 'vitest';
 // Every module that starts a container, a database, a sign-in server, a mail
 // double or an application process is replaced by one that counts its calls
 // and throws. A live rig that reaches any of them fails here.
-const started = vi.hoisted(() => ({ containers: [] as string[] }));
-const forbidden = (what: string) => (): never => {
-  started.containers.push(what);
-  throw new Error(`live mode started ${what}`);
-};
+const { started, forbidden } = vi.hoisted(() => {
+  const record = { containers: [] as string[] };
+  return {
+    started: record,
+    forbidden: (what: string) => (): never => {
+      record.containers.push(what);
+      throw new Error(`live mode started ${what}`);
+    },
+  };
+});
 
 vi.mock('../../data/test/helpers.js', () => ({
   createFixture: forbidden('postgres'),
