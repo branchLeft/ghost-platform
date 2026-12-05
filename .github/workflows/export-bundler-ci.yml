@@ -1,9 +1,8 @@
 name: Export bundler CI
 
-# Type-checks and unit-tests the export bundler (services/export-bundler/).
-# The real-Ghost proof of its lifecycle is scripts/test-export-bundler.sh,
-# run locally (it needs a Docker daemon and the platform image, neither of
-# which this job builds) -- its record lives in the story's PR body.
+# Type-checks and unit-tests the export bundler (services/export-bundler/),
+# then runs its real-Ghost lifecycle proof, scripts/test-export-bundler.sh,
+# against the platform image this workflow builds.
 
 on:
   push:
@@ -11,6 +10,8 @@ on:
     paths:
       - '.github/actions/setup-pnpm-node/**'
       - 'services/export-bundler/**'
+      - 'scripts/test-export-bundler.sh'
+      - 'Dockerfile'
       - 'db/RUNBOOK-db.md'
       - '.github/workflows/export-bundler-ci.yml'
   # A pull request starts this only when its diff touches something the job
@@ -21,6 +22,8 @@ on:
     paths:
       - '.github/actions/setup-pnpm-node/**'
       - 'services/export-bundler/**'
+      - 'scripts/test-export-bundler.sh'
+      - 'Dockerfile'
       - 'db/RUNBOOK-db.md'
       - '.github/workflows/export-bundler-ci.yml'
   # A weekly run of the whole tree is the backstop for a read the path lists
@@ -87,3 +90,50 @@ jobs:
 
       - name: Test
         run: pnpm run coverage
+
+  # The real-Ghost lifecycle proof. It needs the Docker daemon, the pinned age
+  # and the platform image, so it builds the image from the repository root and
+  # runs the script with the runner's own Node (the bundler's dist/cli.js).
+  live-proof:
+    name: Export bundler live proof (real Ghost)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm and Node
+        uses: ./.github/actions/setup-pnpm-node
+        with:
+          node-version-file: services/export-bundler/.nvmrc
+          cache-dependency-path: services/export-bundler/pnpm-lock.yaml
+
+      - name: Install age (pinned)
+        working-directory: /tmp
+        run: |
+          set -e
+          AGE_VERSION=v1.3.1
+          AGE_TARBALL=age-${AGE_VERSION}-linux-amd64.tar.gz
+          AGE_SHA256=bdc69c09cbdd6cf8b1f333d372a1f58247b3a33146406333e30c0f26e8f51377
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$AGE_TARBALL" \
+            "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/${AGE_TARBALL}"
+          echo "${AGE_SHA256}  ${AGE_TARBALL}" | sha256sum -c -
+          tar -xzf "$AGE_TARBALL"
+          sudo install -m 0755 age/age age/age-keygen /usr/local/bin/
+          age --version
+
+      - name: Build the bundler
+        working-directory: services/export-bundler
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the platform image
+        run: docker build -t ghost-platform:local .
+
+      - name: Run the live proof
+        run: |
+          NODE_BIN_DIR="$(dirname "$(command -v node)")" ./scripts/test-export-bundler.sh ghost-platform:local
