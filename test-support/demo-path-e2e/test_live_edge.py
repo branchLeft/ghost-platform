@@ -109,9 +109,14 @@ class LiveEdgeTests(unittest.TestCase):
         self.assertEqual(("gated-read",), report.failed)
         self.assertEqual(Outcome.PASSED, report.results[0].outcome)
 
-    def test_recycle_is_not_driven_live(self) -> None:
+    def test_recycle_and_the_slot_are_not_driven_live(self) -> None:
+        edge = LiveEdge("http://127.0.0.1:9", "p", "l")
         with self.assertRaises(LiveRecycleError):
-            LiveEdge("http://127.0.0.1:9", "p", "l").recycle()
+            edge.recycle()
+        with self.assertRaises(LiveRecycleError):
+            edge.slot_residue()
+        with self.assertRaises(LiveRecycleError):
+            edge.queued_mail("l")
 
     def test_the_base_url_is_an_origin_only(self) -> None:
         for bad in ("ftp://host", "host-without-scheme", "https://", "https://h/path", "https://h?q=1"):

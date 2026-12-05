@@ -89,7 +89,7 @@ def login(edge: Edge, passphrase: str, landing: str = "/ghost/") -> Reply:
 
 
 class LiveRecycleError(RuntimeError):
-    """A live run cannot recycle a slot: the broker hands a slot to its next tenancy, not the run."""
+    """A live run cannot recycle a slot, or see its files and mail: the broker owns those, not the run."""
 
 
 class LiveEdge:
@@ -157,3 +157,9 @@ class LiveEdge:
 
     def recycle(self) -> Recycled:
         raise LiveRecycleError("a live run cannot recycle the slot: the broker hands a slot to its next tenancy")
+
+    def slot_residue(self) -> tuple[str, ...]:
+        raise LiveRecycleError("a live run cannot see the slot's disk: the broker owns the slot's files")
+
+    def queued_mail(self, lease: str) -> tuple[str, ...]:
+        raise LiveRecycleError("a live run cannot see the mail queue: the broker owns the spool")
