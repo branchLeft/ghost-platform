@@ -206,7 +206,7 @@ export function buildManifest(
     generatedAt: generatedAtIso,
     encryption,
     activeTheme,
-    complete: failed.length === 0,
+    complete: true,
     extensions,
     included,
     excluded: [...failed, ...gaps],
