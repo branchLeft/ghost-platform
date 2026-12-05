@@ -309,7 +309,13 @@ export function createShell<S>(options: ShellOptions<S>): Handler {
 
   return async (request, response) => {
     const method = request.method ?? 'GET';
-    const path = new URL(request.url ?? '/', options.publicOrigin).pathname;
+    let path: string;
+    try {
+      path = new URL(request.url ?? '/', options.publicOrigin).pathname;
+    } catch {
+      // A request target that does not parse (e.g. `//[`) is refused, not thrown: a throw here escapes the server callback and ends the process.
+      return text(response, 400, 'BAD_REQUEST');
+    }
     const callbackPath = new URL(options.redirectUri).pathname;
     const routes: Record<string, { method: string; run: () => void | Promise<void> }> = {
       '/healthz': { method: 'GET', run: () => text(response, 200, 'ok') },

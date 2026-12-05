@@ -94,6 +94,12 @@ afterAll(async () => {
 const ownerToken = (): string => mint({ org: OWNER_ORG, client: CLIENT_CONSOLE, role: 'owner' });
 
 describe('the owner console', () => {
+  it('refuses an unparseable request target with 400 and keeps serving', async () => {
+    const browser = new Browser(app.origin);
+    expect((await browser.request('//[')).status).toBe(400);
+    expect((await browser.request('/healthz')).body).toBe('ok');
+  });
+
   it('shows the owner every registered tenant', async () => {
     const browser = new Browser(app.origin);
     expect((await browser.finish(issuer.issue(ownerToken()))).status).toBe(302);
