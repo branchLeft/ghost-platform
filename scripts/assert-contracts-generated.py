@@ -41,6 +41,29 @@ HEADER = (
     "// Speckify output, committed as generated and never edited by hand.\n"
 )
 
+# The JSDoc block @hey-api/openapi-ts writes above `CreateClientConfig` in
+# `client.gen.ts` and `client/types.gen.ts`. On `client.gen.ts`, a file of seven
+# code lines, its eight comment lines are most of the file's comments, and CMT-4
+# (comment lines outnumbering code lines) flags it in both generated trees. It is
+# removed here, from the generator's output, so a regeneration stays clean and no
+# committed file is edited by hand.
+CLIENT_CONFIG_DOC = (
+    "/**\n"
+    " * The `createClientConfig()` function will be called on client initialization\n"
+    " * and the returned object will become the client's initial configuration.\n"
+    " *\n"
+    " * You may want to initialize your client this way instead of calling\n"
+    " * `setConfig()`. This is useful for example if you're using Next.js\n"
+    " * to ensure your client always has the correct values.\n"
+    " */\n"
+).encode("utf-8")
+
+
+def committed_form(generated: bytes) -> bytes:
+    """What the committed copy of one generated file is: the header, then the
+    generator's bytes with `CLIENT_CONFIG_DOC` taken out (once, where present)."""
+    return HEADER.encode("utf-8") + generated.replace(CLIENT_CONFIG_DOC, b"", 1)
+
 
 def _files(root: pathlib.Path) -> dict[str, bytes]:
     return {
@@ -51,10 +74,8 @@ def _files(root: pathlib.Path) -> dict[str, bytes]:
 
 
 def differences(source: pathlib.Path, committed: pathlib.Path) -> list[str]:
-    """Every way `committed` disagrees with HEADER + each file of `source`."""
-    expected = {
-        name: HEADER.encode("utf-8") + data for name, data in _files(source).items()
-    }
+    """Every way `committed` disagrees with the committed form of each file of `source`."""
+    expected = {name: committed_form(data) for name, data in _files(source).items()}
     actual = _files(committed) if committed.is_dir() else {}
     problems: list[str] = []
     for name in sorted(expected.keys() - actual.keys()):
@@ -74,7 +95,7 @@ def write(source: pathlib.Path, committed: pathlib.Path) -> None:
     for name, data in _files(source).items():
         target = committed / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(HEADER.encode("utf-8") + data)
+        target.write_bytes(committed_form(data))
 
 
 def configured_contracts(config_text: str) -> list[str]:
@@ -144,6 +165,16 @@ def self_test() -> int:
         checks.append(("a file without the header is reported", any("server.ts" in p for p in found)))
 
         checks.append(("the empty committed directory is reported as all missing", len(differences(source, root / "absent")) == 2))
+
+        # The client config block: written without it, and a copy that keeps it is reported.
+        (source / "client.gen.ts").write_bytes(b"import a;\n\n" + CLIENT_CONFIG_DOC + b"export const client = 1;\n")
+        write(source, committed)
+        written = (committed / "client.gen.ts").read_bytes()
+        checks.append(("the client config block is left out of the committed file", b"createClientConfig" not in written))
+        checks.append(("the rest of the file is kept", written.endswith(b"import a;\n\nexport const client = 1;\n")))
+        checks.append(("a freshly written tree with the block removed has no differences", differences(source, committed) == []))
+        (committed / "client.gen.ts").write_bytes(HEADER.encode("utf-8") + (source / "client.gen.ts").read_bytes())
+        checks.append(("a committed copy that keeps the block is reported", any("client.gen.ts" in p for p in differences(source, committed))))
 
     config = (
         "# comment\n"
