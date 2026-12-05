@@ -20,7 +20,7 @@ const workflow = readFileSync(
 /** The multi-architecture index of node:26.13.1-alpine that the base-image scan was run against. */
 const BASE =
   'node:26.13.1-alpine@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c';
-const RELEASE_SHA = 'c6eb228a21574bbb754642a4aff70d1817f3e078';
+const RELEASE_SHA = '97d842affb6ca6a556cc727d1a56dcac15db76af';
 
 const withoutComments = (text: string): string =>
   text
@@ -172,7 +172,7 @@ describe('the publish workflow', () => {
     expect(text).not.toMatch(/:latest/);
   });
 
-  it('scans the pushed digest, then attests only a scanned one, both at the v1.3.3 release', () => {
+  it('scans the pushed digest, then attests only a scanned one, both at the v1.3.4 release', () => {
     expect(all.scan).toMatch(/needs: push/);
     expect(all.scan).toContain(
       `uses: branchLeft/github-workflows/.github/workflows/image-scan.yml@${RELEASE_SHA}`

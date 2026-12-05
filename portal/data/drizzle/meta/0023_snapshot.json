@@ -1,5 +1,5 @@
 {
-  "id": "94ab5ba5-ff42-4368-9191-fe3667d43399",
+  "id": "36569aae-da39-4ca1-b439-9979828a657d",
   "prevId": "a22cc16b-708a-4768-bc4b-e182979f66d2",
   "version": "7",
   "dialect": "postgresql",
@@ -51,6 +51,111 @@
       "checkConstraints": {},
       "isRLSEnabled": true
     },
+    "portal.approval": {
+      "name": "approval",
+      "schema": "portal",
+      "columns": {
+        "approval_id": {
+          "name": "approval_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "approved_at": {
+          "name": "approved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scopes": {
+          "name": "scopes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "clock_timestamp()"
+        },
+        "recorded_by_login": {
+          "name": "recorded_by_login",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "session_user"
+        }
+      },
+      "indexes": {
+        "approval_tenant_time": {
+          "name": "approval_tenant_time",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "approved_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "approval_tenant_id_tenant_register_tenant_id_fk": {
+          "name": "approval_tenant_id_tenant_register_tenant_id_fk",
+          "tableFrom": "approval",
+          "tableTo": "tenant_register",
+          "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["tenant_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "tenant_isolation": {
+          "name": "tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["portal_tenant"],
+          "using": "\"portal\".\"approval\".\"tenant_id\" = public.bound_tenant()",
+          "withCheck": "\"portal\".\"approval\".\"tenant_id\" = public.bound_tenant()"
+        },
+        "controller_read": {
+          "name": "controller_read",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["portal_controller"],
+          "using": "true"
+        }
+      },
+      "checkConstraints": {
+        "approval_scopes_shape": {
+          "name": "approval_scopes_shape",
+          "value": "cardinality(\"portal\".\"approval\".\"scopes\") BETWEEN 1 AND 3 AND \"portal\".\"approval\".\"scopes\" <@ ARRAY['setup', 'web-address', 'first-deploy', 'departure']::text[] AND NOT (\"portal\".\"approval\".\"scopes\" @> ARRAY['departure']::text[] AND cardinality(\"portal\".\"approval\".\"scopes\") > 1)"
+        }
+      },
+      "isRLSEnabled": true
+    },
     "portal.connected_domain": {
       "name": "connected_domain",
       "schema": "portal",
@@ -97,6 +202,13 @@
           "to": ["portal_tenant"],
           "using": "\"portal\".\"connected_domain\".\"tenant_id\" = public.bound_tenant()",
           "withCheck": "\"portal\".\"connected_domain\".\"tenant_id\" = public.bound_tenant()"
+        },
+        "controller_read": {
+          "name": "controller_read",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["portal_controller"],
+          "using": "true"
         }
       },
       "checkConstraints": {
@@ -1530,13 +1642,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "values_erased": {
-          "name": "values_erased",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         }
       },
       "indexes": {
@@ -1589,7 +1694,7 @@
       "checkConstraints": {
         "tenant_history_field_known": {
           "name": "tenant_history_field_known",
-          "value": "\"portal\".\"tenant_history\".\"field\" IN ('tier', 'limit_storage_mb', 'limit_monthly_mail', 'limit_memory_mb', 'mail_domain', 'mail_dkim_selector', 'federation_enabled', 'ring', 'host', 'slot')"
+          "value": "\"portal\".\"tenant_history\".\"field\" IN ('tier', 'limit_storage_mb', 'limit_monthly_mail', 'limit_memory_mb', 'mail_domain', 'mail_dkim_selector', 'federation_enabled', 'ring', 'host', 'slot', 'app_host_port', 'app_host_uid', 'state_folder', 'media_folder', 'media_bucket', 'image_digest', 'mail_enabled', 'backups_enabled', 'media_mode')"
         },
         "tenant_history_changed_by_length": {
           "name": "tenant_history_changed_by_length",
@@ -1597,7 +1702,7 @@
         },
         "tenant_history_value_changed": {
           "name": "tenant_history_value_changed",
-          "value": "(\"portal\".\"tenant_history\".\"old_value\" IS DISTINCT FROM \"portal\".\"tenant_history\".\"new_value\") OR \"portal\".\"tenant_history\".\"values_erased\""
+          "value": "\"portal\".\"tenant_history\".\"old_value\" IS DISTINCT FROM \"portal\".\"tenant_history\".\"new_value\""
         }
       },
       "isRLSEnabled": true
@@ -1715,6 +1820,63 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": false
+        },
+        "app_host_port": {
+          "name": "app_host_port",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "app_host_uid": {
+          "name": "app_host_uid",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "state_folder": {
+          "name": "state_folder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "media_folder": {
+          "name": "media_folder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "media_bucket": {
+          "name": "media_bucket",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "image_digest": {
+          "name": "image_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mail_enabled": {
+          "name": "mail_enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "backups_enabled": {
+          "name": "backups_enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "media_mode": {
+          "name": "media_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'gateway'"
         }
       },
       "indexes": {},
@@ -1742,6 +1904,26 @@
           "nullsNotDistinct": false,
           "columns": ["host", "slot"]
         },
+        "tenant_register_state_folder_unique": {
+          "name": "tenant_register_state_folder_unique",
+          "nullsNotDistinct": false,
+          "columns": ["state_folder"]
+        },
+        "tenant_register_media_folder_unique": {
+          "name": "tenant_register_media_folder_unique",
+          "nullsNotDistinct": false,
+          "columns": ["media_folder"]
+        },
+        "tenant_register_host_port_unique": {
+          "name": "tenant_register_host_port_unique",
+          "nullsNotDistinct": false,
+          "columns": ["host", "app_host_port"]
+        },
+        "tenant_register_host_uid_unique": {
+          "name": "tenant_register_host_uid_unique",
+          "nullsNotDistinct": false,
+          "columns": ["host", "app_host_uid"]
+        },
         "tenant_register_tenant_name_unique": {
           "name": "tenant_register_tenant_name_unique",
           "nullsNotDistinct": false,
@@ -1763,6 +1945,13 @@
           "for": "SELECT",
           "to": ["portal_tenant"],
           "using": "\"portal\".\"tenant_register\".\"zitadel_org_id\" = public.bound_organisation()"
+        },
+        "controller_read": {
+          "name": "controller_read",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["portal_controller"],
+          "using": "true"
         }
       },
       "checkConstraints": {
@@ -1805,6 +1994,38 @@
         "tenant_register_placement_shape": {
           "name": "tenant_register_placement_shape",
           "value": "(\"portal\".\"tenant_register\".\"host\" IS NULL) = (\"portal\".\"tenant_register\".\"slot\" IS NULL) AND \"portal\".\"tenant_register\".\"host\" ~ '^[a-z][a-z0-9-]{0,61}[a-z0-9]$' AND \"portal\".\"tenant_register\".\"slot\" >= 0"
+        },
+        "tenant_register_app_host_port_range": {
+          "name": "tenant_register_app_host_port_range",
+          "value": "\"portal\".\"tenant_register\".\"app_host_port\" BETWEEN 1024 AND 65535"
+        },
+        "tenant_register_app_host_uid_range": {
+          "name": "tenant_register_app_host_uid_range",
+          "value": "\"portal\".\"tenant_register\".\"app_host_uid\" BETWEEN 1000 AND 2147483647"
+        },
+        "tenant_register_state_folder_shape": {
+          "name": "tenant_register_state_folder_shape",
+          "value": "\"portal\".\"tenant_register\".\"state_folder\" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'"
+        },
+        "tenant_register_media_folder_shape": {
+          "name": "tenant_register_media_folder_shape",
+          "value": "\"portal\".\"tenant_register\".\"media_folder\" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'"
+        },
+        "tenant_register_media_bucket_shape": {
+          "name": "tenant_register_media_bucket_shape",
+          "value": "\"portal\".\"tenant_register\".\"media_bucket\" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'"
+        },
+        "tenant_register_image_digest_shape": {
+          "name": "tenant_register_image_digest_shape",
+          "value": "\"portal\".\"tenant_register\".\"image_digest\" ~ '^sha256:[0-9a-f]{64}$'"
+        },
+        "tenant_register_media_mode_known": {
+          "name": "tenant_register_media_mode_known",
+          "value": "\"portal\".\"tenant_register\".\"media_mode\" IN ('gateway', 's3')"
+        },
+        "tenant_register_state_folder_not_derived": {
+          "name": "tenant_register_state_folder_not_derived",
+          "value": "lower(\"portal\".\"tenant_register\".\"state_folder\") <> lower(\"portal\".\"tenant_register\".\"tenant_id\"::text) AND lower(\"portal\".\"tenant_register\".\"state_folder\") <> lower(\"portal\".\"tenant_register\".\"media_folder\")"
         },
         "tenant_register_tenant_name_shape": {
           "name": "tenant_register_tenant_name_shape",

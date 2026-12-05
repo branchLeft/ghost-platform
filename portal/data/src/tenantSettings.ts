@@ -49,6 +49,16 @@ export const HISTORY_FIELDS = [
   'ring',
   'host',
   'slot',
+  // The register's facts for the provisioning controller (`provisioningFacts.ts`).
+  'app_host_port',
+  'app_host_uid',
+  'state_folder',
+  'media_folder',
+  'media_bucket',
+  'image_digest',
+  'mail_enabled',
+  'backups_enabled',
+  'media_mode',
 ] as const;
 export type HistoryField = (typeof HISTORY_FIELDS)[number];
 

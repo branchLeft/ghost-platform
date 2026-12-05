@@ -9,7 +9,7 @@ import { TENANT_A, TENANT_B, dropDatabase, testPool } from './helpers.js';
 // state a live register is in, and then migrates it the rest of the way.
 const DATABASE = 'portal_backfill_0020';
 const LAST_BEFORE = '0020_demo_one_open_claim';
-const ROLES = ['portal_tenant', 'portal_prospect', 'portal_provisioner'];
+const ROLES = ['portal_tenant', 'portal_prospect', 'portal_provisioner', 'portal_controller'];
 
 let bootstrap: pg.Pool;
 let pool: pg.Pool;
@@ -78,14 +78,29 @@ describe('a register seeded at migration 0020 is backfilled and then erasable', 
     for (const tenantId of [TENANT_A, TENANT_B]) {
       const rows = (
         await pool.query(
-          'SELECT field, new_value, changed_by, values_erased FROM portal.tenant_history WHERE tenant_id = $1',
+          'SELECT field, new_value, changed_by, values_erased FROM portal.tenant_history WHERE tenant_id = $1 ORDER BY field',
           [tenantId]
         )
       ).rows;
       expect(rows).toEqual([
+        // Migration 0024 backfilled the three fields that carry a default.
+        {
+          field: 'backups_enabled',
+          new_value: 'true',
+          changed_by: 'migration',
+          values_erased: false,
+        },
+        // Migration 0022 backfilled the federation setting.
         {
           field: 'federation_enabled',
           new_value: 'false',
+          changed_by: 'migration',
+          values_erased: false,
+        },
+        { field: 'mail_enabled', new_value: 'true', changed_by: 'migration', values_erased: false },
+        {
+          field: 'media_mode',
+          new_value: 'gateway',
           changed_by: 'migration',
           values_erased: false,
         },
@@ -115,8 +130,8 @@ describe('a register seeded at migration 0020 is backfilled and then erasable', 
     const [erased] = (
       await pool.query('SELECT portal.erase_tenant_history($1::uuid) AS n', [TENANT_A])
     ).rows as { n: number }[];
-    // Every row of the tenant: the backfilled federation row and the two mail rows.
-    expect(erased!.n).toBe(3);
+    // Every row of the tenant: the four backfilled rows and the two mail rows.
+    expect(erased!.n).toBe(6);
 
     const text = JSON.stringify(
       (

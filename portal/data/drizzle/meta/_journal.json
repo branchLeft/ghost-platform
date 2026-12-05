@@ -166,8 +166,22 @@
     {
       "idx": 23,
       "version": "7",
+      "when": 1796398472942,
+      "tag": "0023_tenant_provisioning_facts_and_approval",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796398479296,
+      "tag": "0024_register_facts_history_and_approval_append_only",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
       "when": 1796405749060,
-      "tag": "0023_tenant_history_erasure",
+      "tag": "0025_tenant_history_erasure",
       "breakpoints": true
     }
   ]

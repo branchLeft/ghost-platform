@@ -58,6 +58,14 @@ async function added(tenantId: string, change: () => Promise<unknown>) {
   return (await stored(tenantId)).slice(before);
 }
 
+/** What a tenant's row holds from the start: the federation switch is off and the three controller switches carry their defaults. */
+const STARTING_PAIRS = [
+  ['federation_enabled', null, 'false'],
+  ['mail_enabled', null, 'true'],
+  ['backups_enabled', null, 'true'],
+  ['media_mode', null, 'gateway'],
+].sort();
+
 const pairs = (
   rows: readonly { field: string; oldValue: string | null; newValue: string | null }[]
 ) => rows.map((r) => [r.field, r.oldValue, r.newValue]);
@@ -74,7 +82,7 @@ describe('the register holds settings and placement', () => {
       placement: { ring: null, host: null, slot: null },
     });
     // Only a field that holds a value is recorded from unset: the federation switch is off, not unset.
-    expect(pairs(await stored(TENANT_A))).toEqual([['federation_enabled', null, 'false']]);
+    expect(pairs(await stored(TENANT_A)).sort()).toEqual(STARTING_PAIRS);
     expect(await owner.settingsOf(UNKNOWN)).toBeNull();
   });
 
@@ -111,6 +119,37 @@ describe('the register holds settings and placement', () => {
         ['ring', null, 'entry'],
         ['host', null, 'app-t1'],
         ['slot', null, '3'],
+      ].sort()
+    );
+
+    const factsRows = await added(TENANT_A, () =>
+      owner.setProvisioningFacts(
+        TENANT_A,
+        {
+          appHostPort: 3101,
+          appHostUid: 20003,
+          stateFolder: 'Kq3vTt9sZpX1',
+          mediaFolder: 'Lw8mHn2bYcR5',
+          mediaBucket: 'media-bucket-1',
+          imageDigest: `sha256:${'a'.repeat(64)}`,
+          mailEnabled: false,
+          backupsEnabled: false,
+          mediaMode: 's3',
+        },
+        'rob'
+      )
+    );
+    expect(pairs(factsRows).sort()).toEqual(
+      [
+        ['app_host_port', null, '3101'],
+        ['app_host_uid', null, '20003'],
+        ['state_folder', null, 'Kq3vTt9sZpX1'],
+        ['media_folder', null, 'Lw8mHn2bYcR5'],
+        ['media_bucket', null, 'media-bucket-1'],
+        ['image_digest', null, `sha256:${'a'.repeat(64)}`],
+        ['mail_enabled', 'true', 'false'],
+        ['backups_enabled', 'true', 'false'],
+        ['media_mode', 'gateway', 's3'],
       ].sort()
     );
 
@@ -188,7 +227,7 @@ describe('every change path writes the history', () => {
         tenantName: 'tenant-c',
       })
     );
-    expect(pairs(rows)).toEqual([['federation_enabled', null, 'false']]);
+    expect(pairs(rows).sort()).toEqual(STARTING_PAIRS);
     expect(rows[0]).toMatchObject({ changedBy: 'registration', changedByLogin: OWNER_LOGIN });
   });
 
@@ -230,7 +269,7 @@ describe('every change path writes the history', () => {
 
   it('every field the history names has a path that writes it', async () => {
     const seen = new Set((await stored(TENANT_A)).map((r) => r.field));
-    // The federation, tier, limit, mail and placement rows above together name each field.
+    // The federation, tier, limit, mail, placement and controller-fact rows above together name each field.
     expect([...seen].sort()).toEqual([...HISTORY_FIELDS].sort());
   });
 
@@ -335,13 +374,9 @@ describe('the owner role reads history and cannot write it', () => {
     expect(history.length).toBeGreaterThan(5);
     const times = history.map((h) => h.changedAt.getTime());
     expect(times).toEqual([...times].sort((a, b) => a - b));
-    expect(history[0]).toMatchObject({
-      field: 'federation_enabled',
-      oldValue: null,
-      newValue: 'false',
-    });
+    expect(history[0]).toMatchObject({ oldValue: null });
     expect(history.map((h) => h.field)).toContain('tier');
-    expect(await owner.historyOf(TENANT_B)).toHaveLength(1);
+    expect(await owner.historyOf(TENANT_B)).toHaveLength(STARTING_PAIRS.length);
     expect(await owner.historyOf(UNKNOWN)).toEqual([]);
   });
 });

@@ -14,6 +14,7 @@ import {
   MIGRATOR_PW,
   OWNER,
   PROSPECT,
+  CONTROLLER,
   PROV_DB,
   PROVISIONER,
   TENANT,
@@ -42,6 +43,7 @@ const ENV = {
   PORTAL_OWNER_LOGIN: OWNER,
   PORTAL_PROVISIONER_LOGIN: PROVISIONER,
   PORTAL_PROSPECT_LOGIN: PROSPECT,
+  PORTAL_CONTROLLER_LOGIN: CONTROLLER,
   PORTAL_MIGRATOR_LOGIN: MIGRATOR,
 };
 
@@ -131,6 +133,7 @@ describe('--add-principals without a server', () => {
     expect(config.ownerPassword).toBe('');
     expect(config.provisionerPassword).toBe('');
     expect(config.prospectPassword).toBe('');
+    expect(config.controllerPassword).toBe('');
   });
 
   it('reads a password file for the provisioner and prospect logins when one is named, and no other', () => {
@@ -239,6 +242,7 @@ describe('--add-principals on a real server', () => {
     ownerPassword: '',
     provisionerPassword: '',
     prospectPassword: '',
+    controllerPassword: '',
   });
 
   async function migrateOnly(): Promise<number> {
@@ -378,6 +382,50 @@ describe('--add-principals on a real server', () => {
     expect(await stateSnapshot()).toEqual(state);
   });
 
+  it('creates the controller principal on a server provisioned before it existed, then grants it what the migrations name', async () => {
+    const older = await run({ migrations: readMigrations().slice(0, 4) });
+    expect(older.err).toEqual([]);
+    expect(older.code).toBe(0);
+    // The server as it was before the controller: no role, no login, nothing granted to it.
+    await admin(PROV_DB, 'DROP OWNED BY portal_controller');
+    await admin(
+      'postgres',
+      `REVOKE CONNECT ON DATABASE ${PROV_DB} FROM ${CONTROLLER}`,
+      `DROP ROLE ${CONTROLLER}`,
+      'DROP ROLE portal_controller'
+    );
+    expect(await exists('portal_controller', CONTROLLER)).toBe(0);
+    const result = await addPrincipals();
+    expect(result.err).toEqual([]);
+    expect(result.code).toBe(0);
+    expect(result.out).toEqual(
+      expect.arrayContaining([
+        `created portal_controller, ${CONTROLLER}`,
+        `${CONTROLLER} created with a password no one holds`,
+        'post-check passed: the server matches the manifest',
+        'portal principals complete',
+      ])
+    );
+    expect(await exists('portal_controller', CONTROLLER)).toBe(2);
+    // The migrations ran after the role existed, so its policies and column grants are in place.
+    const [held] = await admin(
+      PROV_DB,
+      `SELECT has_column_privilege('portal_controller', 'portal.tenant_register', 'app_host_port', 'SELECT') AS plan,
+              has_column_privilege('portal_controller', 'portal.tenant_register', 'zitadel_org_id', 'SELECT') AS org,
+              has_table_privilege('portal_controller', 'portal.approval', 'SELECT') AS approvals,
+              has_table_privilege('portal_controller', 'portal.approval', 'UPDATE') AS update`
+    );
+    expect(held!.rows[0]).toEqual({ plan: true, org: false, approvals: true, update: false });
+    const [policies] = await admin(
+      PROV_DB,
+      "SELECT count(*)::int AS n FROM pg_policies WHERE policyname = 'controller_read'"
+    );
+    expect(policies!.rows[0].n).toBe(3);
+    // A second run finds nothing to do.
+    const second = await addPrincipals();
+    expect(second.out).toEqual(['no principal is absent', 'portal principals complete']);
+  });
+
   it('is a no-op on a server that lacks nothing, even one with migrations pending', async () => {
     const older = await run({ migrations: readMigrations().slice(0, 4) });
     expect(older.code).toBe(0);
@@ -443,6 +491,7 @@ describe('--add-principals on a real server', () => {
           ownerPassword: '',
           provisionerPassword: '',
           prospectPassword: '',
+          controllerPassword: '',
         },
         () => undefined,
         { migrations: [...all.slice(0, 4), rogue] }

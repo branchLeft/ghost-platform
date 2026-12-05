@@ -5,8 +5,8 @@
 `test/tenant-zero/blog.descriptor.json` is the live blog written as the
 document the render core accepts: a `TenantStackDescriptor` (no owner address,
 no secret), read from disk as JSON and passed to `validateTenantStack()` with
-the blog's own repository as the claimant, because its slug is in the tenant
-name register. The test renders the seven artefacts from it and pins each to
+the blog's own tenant record, because its slug is in the tenant name
+register. The test renders the seven artefacts from it and pins each to
 `test/golden/tenant-zero.*`.
 
 Every plain value in the blog's stack configuration (`Pulumi.blog.yaml` in its

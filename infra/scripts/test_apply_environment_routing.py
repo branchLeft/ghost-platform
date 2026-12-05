@@ -20,7 +20,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 # The reviewer App's integration id, as `app.id` on the live rule object.
 REVIEWER_APP_ID = 5090756
-SPEND_GATE_SHA = "c6eb228a21574bbb754642a4aff70d1817f3e078"
+SPEND_GATE_SHA = "97d842affb6ca6a556cc727d1a56dcac15db76af"
 SPEND_GATE_USES = re.compile(r"uses: branchLeft/github-workflows/\.github/actions/spend-gate@([0-9a-f]{40}) #")
 
 FREE = "production-free"

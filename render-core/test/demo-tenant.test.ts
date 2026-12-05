@@ -21,6 +21,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { FieldValidationError, validateSlug } from '../src/brand.js';
+import type { Slug } from '../src/brand.js';
 import type { TenantStackDescriptor } from '../src/descriptor.js';
 import { mediaBucketName } from '../src/media.js';
 import {
@@ -44,7 +45,10 @@ const IMAGE =
   'ghcr.io/branchleft/ghost-tenant@sha256:8c9f2dc488c03454609e6573674f10f27ca162a440ff3f5910eaab48bafd9f3d';
 const DB_T1_ADDRESS = '10.20.1.200';
 const APP_HOST_IP = '10.20.1.201';
-const CLAIMANT: SlugClaimant = { kind: 'tenant', repo: 'branchLeft/ghost-tenant-demo-tenant' };
+const CLAIMANT: SlugClaimant = {
+  kind: 'tenant',
+  record: { tenantId: '00000000-0000-4000-8000-0000000000d3', slug: SLUG as Slug },
+};
 
 /** The platform's zones as the broker and the odask service name them; the caller's to supply in production. */
 const ZONES: ZoneConfig = {

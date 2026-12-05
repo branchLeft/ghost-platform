@@ -2,6 +2,16 @@
 
 All notable changes to `@branchleft/ghost-platform-render-core` are recorded here.
 
+## 0.12.0
+
+- **Breaking, for a caller of `validate()` or `validateTenantStack()`:** a tenant is named by its record in
+  the portal database, `options.tenantRecord` (`{ tenantId, slug }`, type `TenantRecord`), never by a
+  repository. `options.claimantRepo` is removed and refused if passed. `SlugClaimant`'s tenant variant
+  carries `record` in place of `repo`, and the registered-name and tenant-zero checks match on the
+  record's slug. When a record is given, the descriptor's slug must be the record's. A new
+  `validateTenantRecord` checks a record's shape. Rendered output is unchanged: tenant zero's goldens
+  are byte-identical. See `src/naming.md#the-tenant-record`.
+
 ## 0.11.0
 
 - **Breaking, for a reader of `ghost-settings.json`:** `footerCredit` is now a list of `segments`

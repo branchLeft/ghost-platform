@@ -116,6 +116,18 @@ portal/data/test/registerWrites.test.ts
 # writes the grants must refuse. Every statement is the thing being proven.
 portal/data/test/tenantSettingsHistory.test.ts
 
+# Test of the approvals ledger: as an administrator it drops the append-only
+# triggers and grants UPDATE, DELETE and TRUNCATE inside rolled-back transactions
+# to prove each change is then refused, and as each portal role it attempts the
+# writes the grants must refuse. Every statement is the thing being proven.
+portal/data/test/approvalLedger.test.ts
+
+# Test of the controller role's boundary: as an administrator it gives the role
+# one extra grant inside a rolled-back transaction to prove the grant check goes
+# red, and as the controller login it attempts every read and write the grants
+# must refuse. Every statement is the thing being proven.
+portal/data/test/controllerRole.test.ts
+
 # Test of the erasure step's one exception to the history's append-only rule: as
 # each portal role it attempts the updates and deletes the grants must refuse, and
 # it switches role inside a rolled-back transaction to prove the function's refusal.

@@ -8,7 +8,12 @@ import { RESIDUAL_WINDOW } from 'ghost-platform-portal-data/owner';
 import type { Signed } from '../shell/app.js';
 import { renderResidualWindow } from '../shell/erasureHtml.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
-import { ProvisioningError, type ProvisioningOptions } from './requestsScreen.js';
+import {
+  ProvisioningError,
+  recordApprovalOf,
+  type ProvisioningOptions,
+  type RecordApproval,
+} from './requestsScreen.js';
 
 type Page = (bound: true, identity: Signed) => Promise<string>;
 type Action = (bound: true, identity: Signed, form: URLSearchParams) => Promise<string>;
@@ -53,7 +58,8 @@ function label(prefix: string, value: string): string {
 export function createDeparturesScreen(
   provisioning: ProvisioningOptions | undefined,
   ownerOrgId: string,
-  registeredTenants: () => Promise<readonly string[]>
+  registeredTenants: () => Promise<readonly string[]>,
+  recordApproval?: RecordApproval
 ): DeparturesScreen {
   if (provisioning === undefined) return NONE;
 
@@ -75,7 +81,10 @@ export function createDeparturesScreen(
   async function approve(tenantId: string): Promise<string> {
     if (!UUID.test(tenantId)) return DEPARTURE_NOT_FOUND_PATH;
     const result = await approveDeparture({ ...call(), path: { tenant: tenantId } });
-    if (result.data !== undefined) return DEPARTURES_PATH;
+    if (result.data !== undefined) {
+      await recordApprovalOf(recordApproval, result.data.approval);
+      return DEPARTURES_PATH;
+    }
     // A network failure leaves no response at all.
     const status = (result.response as Response | undefined)?.status;
     if (status === 404) return DEPARTURE_NOT_FOUND_PATH;

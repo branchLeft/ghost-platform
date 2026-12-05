@@ -14,6 +14,8 @@ import {
 } from '../provision/provisionPortal.js';
 import { dropDatabase, testPool, testUrl } from './helpers.js';
 import {
+  CONTROLLER,
+  CONTROLLER_PW,
   MIGRATOR,
   MIGRATOR_PW,
   OWNER,
@@ -85,7 +87,7 @@ describe('the provisioning lifecycle', () => {
     expect(result.code).toBe(0);
     expect(result.out).toEqual([
       'pre-check passed: no difference from the manifest',
-      `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${MIGRATOR}`,
+      `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${MIGRATOR}`,
       `created database ${PROV_DB}`,
       'applied migration 0000_binding_functions',
       'applied migration 0001_tenant_register',
@@ -110,7 +112,9 @@ describe('the provisioning lifecycle', () => {
       'applied migration 0020_demo_one_open_claim',
       'applied migration 0021_tenant_settings_placement_history',
       'applied migration 0022_tenant_register_history_trigger',
-      'applied migration 0023_tenant_history_erasure',
+      'applied migration 0023_tenant_provisioning_facts_and_approval',
+      'applied migration 0024_register_facts_history_and_approval_append_only',
+      'applied migration 0025_tenant_history_erasure',
       // The post-check ran as the migrator, which cannot read everything: it
       // names, per mechanism, what it did not observe.
       expect.stringMatching(new RegExp(`^not observed as ${MIGRATOR}, M01: `)),
@@ -276,6 +280,7 @@ describe('the provisioning lifecycle', () => {
         owner: 'rotated-owner-1',
         provisioner: 'rotated-prov-1',
         prospect: 'rotated-prospect-1',
+        controller: 'rotated-controller-1',
         migrator: 'rotated-migrator-1',
       }
     );
@@ -287,7 +292,7 @@ describe('the provisioning lifecycle', () => {
     const strip = (lines: string[]): string[] =>
       lines.filter(
         (line) =>
-          ![TENANT, OWNER, PROVISIONER, PROSPECT, MIGRATOR].some((login) =>
+          ![TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, MIGRATOR].some((login) =>
             line.startsWith(`${login} `)
           )
       );
@@ -295,6 +300,8 @@ describe('the provisioning lifecycle', () => {
     expect(after).not.toEqual(before);
     await connectAs(TENANT, 'rotated-tenant-1');
     await expect(connectAs(TENANT, TENANT_PW)).rejects.toThrow();
+    await connectAs(CONTROLLER, 'rotated-controller-1');
+    await expect(connectAs(CONTROLLER, CONTROLLER_PW)).rejects.toThrow();
     await connectAs(MIGRATOR, 'rotated-migrator-1');
     await expect(connectAs(MIGRATOR, MIGRATOR_PW)).rejects.toThrow();
   });
@@ -339,7 +346,7 @@ describe('the provisioning lifecycle', () => {
     const strip = (lines: string[]): string[] =>
       lines.filter(
         (line) =>
-          ![TENANT, OWNER, PROVISIONER, PROSPECT, MIGRATOR].some((login) =>
+          ![TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, MIGRATOR].some((login) =>
             line.startsWith(`${login} `)
           )
       );
@@ -443,7 +450,7 @@ describe('the provisioning lifecycle', () => {
     const before = await stateSnapshot();
     const result = await run();
     expect(result.code).toBe(1);
-    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 25 \(f00d\)/);
+    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 27 \(f00d\)/);
     expect(await stateSnapshot()).toEqual(before);
   });
 
@@ -462,8 +469,8 @@ describe('the provisioning lifecycle', () => {
     );
     const major = await serverMajor();
     expect(result.err.at(-1)).toBe(
-      'provision failed: refused: 10 difference(s) from the manifest; already done by this run: ' +
-        `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${MIGRATOR}; ` +
+      'provision failed: refused: 12 difference(s) from the manifest; already done by this run: ' +
+        `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${MIGRATOR}; ` +
         `created database ${PROV_DB} (empty)` +
         (major < 15 ? `; handed schema public of ${PROV_DB} to ${MIGRATOR}` : '')
     );
@@ -676,7 +683,8 @@ describe("the replay of drizzle's migrator", () => {
       'CREATE ROLE portal_tenant NOLOGIN',
       'CREATE ROLE portal_owner NOLOGIN',
       'CREATE ROLE portal_provisioner NOLOGIN',
-      'CREATE ROLE portal_prospect NOLOGIN'
+      'CREATE ROLE portal_prospect NOLOGIN',
+      'CREATE ROLE portal_controller NOLOGIN'
     );
   }, 60000);
 
@@ -746,6 +754,7 @@ describe('the compiled command', () => {
       PORTAL_OWNER_PASSWORD_FILE: ownerPassword,
       PORTAL_PROVISIONER_PASSWORD_FILE: provisionerPassword,
       PORTAL_PROSPECT_PASSWORD_FILE: prospectPassword,
+      PORTAL_CONTROLLER_PASSWORD_FILE: 'controller-pw',
       PORTAL_MIGRATOR_PASSWORD_FILE: MIGRATOR_PW,
     })) {
       env[name] = join(dir, name);
@@ -761,6 +770,7 @@ describe('the compiled command', () => {
           PORTAL_OWNER_LOGIN: OWNER,
           PORTAL_PROVISIONER_LOGIN: PROVISIONER,
           PORTAL_PROSPECT_LOGIN: PROSPECT,
+          PORTAL_CONTROLLER_LOGIN: CONTROLLER,
           PORTAL_MIGRATOR_LOGIN: MIGRATOR,
         },
         encoding: 'utf8',
