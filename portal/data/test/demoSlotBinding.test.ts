@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { count, eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ProvisionerDb } from '../src/provisioner/index.js';
-import { demoRequest } from '../src/schema.js';
+import { demoRequest, demoSlotBinding, demoStateEvent, tenantHistory } from '../src/schema.js';
 import { createFixture, type Fixture } from './helpers.js';
 
 // The slot binding the reaper reads: written by the provisioner, read through
@@ -43,20 +45,21 @@ async function provisioningDemo(): Promise<string> {
 }
 
 async function bindingRows(demoId: string): Promise<number> {
-  const result = await fx.admin.query<{ n: string }>(
-    'SELECT count(*)::text AS n FROM portal.demo_slot_binding WHERE demo_id = $1',
-    [demoId]
-  );
-  return Number(result.rows[0]!.n);
+  const [row] = await fx.adminDb
+    .select({ n: count() })
+    .from(demoSlotBinding)
+    .where(eq(demoSlotBinding.demoId, demoId));
+  return Number(row?.n ?? 0);
 }
 
-/** The SQLSTATE a provisioner statement is refused with, or 'ok' when it ran. */
-async function provisionerOutcome(text: string): Promise<string> {
+/** The SQLSTATE the database refused a statement with, or 'ok' when it ran. */
+async function outcomeOf(work: () => Promise<unknown>): Promise<string> {
   try {
-    await fx.provisioner.query(text);
+    await work();
     return 'ok';
   } catch (error) {
-    return (error as { code?: string }).code ?? 'unknown';
+    const cause = (error as { cause?: { code?: string } }).cause;
+    return cause?.code ?? (error as { code?: string }).code ?? 'unknown';
   }
 }
 
@@ -101,23 +104,29 @@ describe('the binding is deleted only after the demo is PURGED', () => {
 });
 
 describe('the provisioner role holds only what the manifest grants', () => {
-  it('cannot update a binding, insert a column it was not given, or delete a row of another table', async () => {
+  it('cannot update a binding, insert a column it was not given, or delete or read another table', async () => {
     const demoId = await provisioningDemo();
     await provisioner.bindSlot(demoId, 2);
+    const asProvisioner = drizzle(fx.provisioner);
     expect(
-      await provisionerOutcome(
-        `UPDATE portal.demo_slot_binding SET slot = 5 WHERE demo_id = '${demoId}'`
+      await outcomeOf(() =>
+        asProvisioner
+          .update(demoSlotBinding)
+          .set({ slot: 5 })
+          .where(eq(demoSlotBinding.demoId, demoId))
       )
     ).toBe(INSUFFICIENT_PRIVILEGE);
     expect(
-      await provisionerOutcome(
-        `INSERT INTO portal.demo_slot_binding (demo_id, slot, bound_at) VALUES ('${randomUUID()}', 0, now())`
+      await outcomeOf(() =>
+        asProvisioner
+          .insert(demoSlotBinding)
+          .values({ demoId: randomUUID(), slot: 0, boundAt: new Date() })
       )
     ).toBe(INSUFFICIENT_PRIVILEGE);
-    expect(await provisionerOutcome(`DELETE FROM portal.demo_state_event`)).toBe(
+    expect(await outcomeOf(() => asProvisioner.delete(demoStateEvent))).toBe(
       INSUFFICIENT_PRIVILEGE
     );
-    expect(await provisionerOutcome(`SELECT 1 FROM portal.tenant_history LIMIT 1`)).toBe(
+    expect(await outcomeOf(() => asProvisioner.select().from(tenantHistory).limit(1))).toBe(
       INSUFFICIENT_PRIVILEGE
     );
   });

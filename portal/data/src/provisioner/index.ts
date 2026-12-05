@@ -1,4 +1,16 @@
-import { and, asc, count, desc, eq, getTableColumns, gt, lt, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  exists,
+  getTableColumns,
+  gt,
+  lt,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import type { Pool } from 'pg';
 import { connect, enterRole, type PortalDb, type Tx } from '../db.js';
@@ -364,13 +376,17 @@ export class ProvisionerDb {
    */
   async unbindSlot(demoId: string): Promise<void> {
     await this.run((tx) =>
-      tx.execute(sql`
-        DELETE FROM portal.demo_slot_binding
-         WHERE demo_id = ${demoId}
-           AND EXISTS (
-             SELECT 1 FROM portal.demo_state_event AS e
-              WHERE e.demo_id = ${demoId} AND e.to_state = 'PURGED'
-           )`)
+      tx.delete(demoSlotBinding).where(
+        and(
+          eq(demoSlotBinding.demoId, demoId),
+          exists(
+            tx
+              .select({ one: sql`1` })
+              .from(demoStateEvent)
+              .where(and(eq(demoStateEvent.demoId, demoId), eq(demoStateEvent.toState, 'PURGED')))
+          )
+        )
+      )
     );
   }
 
