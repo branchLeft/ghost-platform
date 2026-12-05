@@ -223,6 +223,41 @@ class SidecarImagePinDriftGuardTests(unittest.TestCase):
         self.assertEqual(bs.SIDECAR_IMAGE_ENV_OWNER_UID, 0)
 
 
+class GateImagePinDriftGuardTests(unittest.TestCase):
+    """The gate's name, pin file and variable are copies in this
+    installed-alone wrapper; each is held to the files that own them."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def _broker_source(self) -> str:
+        return (self.ROOT / "services/broker/src/controlPlaneGatePush.ts").read_text(
+            encoding="utf-8"
+        )
+
+    def test_the_gate_image_name_is_the_broker_s_repository_path_without_its_registry(self):
+        found = re.search(r"export const GATE_IMAGE_REF = '([^']+)';", self._broker_source())
+        self.assertIsNotNone(found)
+        registry, _, path = found.group(1).partition("/")
+        self.assertIn(".", registry)
+        self.assertEqual(bs.GATE_IMAGE_NAME, path)
+        self.assertIn(f"GATE_IMAGE_HOST_NAME = '{bs.GATE_IMAGE_NAME}'", self._broker_source())
+
+    def test_the_pin_variable_is_the_one_the_broker_prints(self):
+        self.assertIn(f"GATE_IMAGE_VARIABLE = '{bs.GATE_IMAGE_VARIABLE}'", self._broker_source())
+
+    def test_the_name_path_and_variable_are_the_ones_the_gate_launcher_reads(self):
+        import demo_gate
+
+        self.assertEqual(bs.GATE_IMAGE_NAME, demo_gate.GATE_IMAGE_NAME)
+        self.assertEqual(bs.GATE_IMAGE_ENV_PATH, demo_gate.IMAGE_ENV_PATH)
+        self.assertEqual(bs.GATE_IMAGE_VARIABLE, demo_gate.IMAGE_VARIABLE)
+
+    def test_the_gate_and_the_sidecar_are_different_names_and_files(self):
+        self.assertNotEqual(bs.GATE_IMAGE_NAME, bs.SIDECAR_IMAGE_NAME)
+        self.assertNotEqual(bs.GATE_IMAGE_ENV_PATH, bs.SIDECAR_IMAGE_ENV_PATH)
+        self.assertNotEqual(bs.GATE_IMAGE_VARIABLE, bs.SIDECAR_IMAGE_VARIABLE)
+
+
 class SpoolImagePinDriftGuardTests(unittest.TestCase):
     """The spool's name and Compose file are copies in this installed-alone
     wrapper; each is held to the file in this repository that owns it."""
@@ -2279,6 +2314,7 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
         self._pin_patch = mock.patch.multiple(
             "branchleft_slot",
             SIDECAR_IMAGE_ENV_PATH=self._path("demo-sidecar.image.env"),
+            GATE_IMAGE_ENV_PATH=self._path("demo-gate.image.env"),
             SIDECAR_IMAGE_ENV_OWNER_UID=self._own_uid,
         )
         self._pin_patch.start()
@@ -2710,6 +2746,114 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
             self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
         finally:
             signal.alarm(0)
+
+    # The demo gate loads unnamed too, and is named from its own pin file by
+    # the sidecar's rules. Reasons:
+    # branchleft_slot.md#a-loaded-image-is-tagged-by-the-reference-the-host-pins.
+    def _write_gate_pin(self, text: str, mode: int = 0o644) -> None:
+        path = self._path("demo-gate.image.env")
+        with open(path, "w", encoding="ascii") as handle:
+            handle.write(text)
+        os.chmod(path, mode)
+
+    def _gate_pin_line(self, image_id: str | None = None, name: str | None = None) -> str:
+        return (
+            f"{bs.GATE_IMAGE_VARIABLE}="
+            f"{name or bs.GATE_IMAGE_NAME}@{image_id or self.LOADED_ID}\n"
+        )
+
+    @_NEEDS_TIMEOUT
+    def test_the_image_the_host_pins_as_the_gate_is_tagged_with_the_gate_name(self):
+        self._write_gate_pin(self._gate_pin_line())
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.GATE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_the_gate_pin_file_without_a_trailing_newline_is_read(self):
+        self._write_gate_pin(self._gate_pin_line().rstrip("\n"))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.GATE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_an_image_that_is_not_the_pinned_gate_is_tagged_with_the_slot_name(self):
+        self._write_gate_pin(self._gate_pin_line("sha256:" + "cd" * 32))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_a_gate_pin_never_names_the_pinned_sidecar_or_another_image(self):
+        # Gate pinned to one digest, sidecar to the loaded one: the loaded
+        # image is the sidecar, never the gate.
+        self._write_gate_pin(self._gate_pin_line("sha256:" + "cd" * 32))
+        self._write_pin(self._pin_line())
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SIDECAR_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_the_sidecar_pin_wins_over_the_gate_pin_for_the_same_digest(self):
+        self._write_gate_pin(self._gate_pin_line())
+        self._write_pin(self._pin_line())
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SIDECAR_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_a_gate_pin_that_is_not_the_gates_own_exact_line_is_not_believed(self):
+        other = self._gate_pin_line("sha256:" + "cd" * 32)
+        for bad in (
+            self._gate_pin_line(name="ghcr.io/branchleft/demo-gate"),
+            self._gate_pin_line(name=bs.SIDECAR_IMAGE_NAME),
+            self._gate_pin_line(name="branchleft/demo-gate-arrival"),
+            self._pin_line(),
+            self._gate_pin_line() + other,
+            self._gate_pin_line() + "EXTRA=1\n",
+            self._gate_pin_line().upper(),
+            f"{bs.GATE_IMAGE_VARIABLE}={bs.GATE_IMAGE_NAME}:latest\n",
+            f"{bs.GATE_IMAGE_VARIABLE}={bs.GATE_IMAGE_NAME}@sha256:abc\n",
+            f" {self._gate_pin_line()}",
+            "",
+        ):
+            with self.subTest(bad=bad):
+                self._write_gate_pin(bad)
+                self.assertEqual(
+                    self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)]
+                )
+                os.remove(self._calls_file())
+
+    @_NEEDS_TIMEOUT
+    def test_a_gate_pin_file_not_owned_by_root_is_not_believed(self):
+        self._write_gate_pin(self._gate_pin_line())
+
+        with mock.patch.object(bs, "SIDECAR_IMAGE_ENV_OWNER_UID", self._own_uid + 1):
+            self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_a_group_or_world_writable_gate_pin_file_is_not_believed(self):
+        for mode in (0o664, 0o646, 0o666):
+            with self.subTest(mode=oct(mode)):
+                self._write_gate_pin(self._gate_pin_line(), mode)
+                self.assertEqual(
+                    self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)]
+                )
+                os.remove(self._calls_file())
+
+    @_NEEDS_TIMEOUT
+    def test_a_symlinked_gate_pin_file_is_not_followed(self):
+        target = self._path("real-gate.env")
+        with open(target, "w", encoding="ascii") as handle:
+            handle.write(self._gate_pin_line())
+        os.chmod(target, 0o644)
+        os.symlink(target, self._path("demo-gate.image.env"))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_loading_the_gate_restarts_nothing(self):
+        self._write_gate_pin(self._gate_pin_line())
+        self._write_spool_compose()
+        self._write_fake_systemctl()
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.GATE_IMAGE_NAME)])
+        self.assertEqual(self._systemctl_calls(), [])
 
     # The spool image. The host's Compose file (root-owned, delivered with the
     # signed commit) pins it by digest; a loaded image with that id is named
