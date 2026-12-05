@@ -834,9 +834,15 @@ else
     fail "the manifest does not state the encryption:"
     cat "$SIDECAR"
 fi
-archive_mode="$(stat -f '%Lp' "$ARCHIVE" 2>/dev/null || stat -c '%a' "$ARCHIVE")"
-sidecar_mode="$(stat -f '%Lp' "$SIDECAR" 2>/dev/null || stat -c '%a' "$SIDECAR")"
-dest_mode="$(stat -f '%Lp' "$DEST_DIR" 2>/dev/null || stat -c '%a' "$DEST_DIR")"
+# GNU stat first: on Linux, `stat -f` succeeds and prints filesystem info, so
+# BSD-first would never reach the fallback. BSD (macOS) has no `-c`, so it
+# fails there and the second form answers.
+file_mode() {
+    stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
+}
+archive_mode="$(file_mode "$ARCHIVE")"
+sidecar_mode="$(file_mode "$SIDECAR")"
+dest_mode="$(file_mode "$DEST_DIR")"
 if [ "$archive_mode" = "600" ] && [ "$sidecar_mode" = "600" ] && [ "$dest_mode" = "700" ]; then
     echo "PASS: archive 0600, manifest 0600, destination directory 0700"
 else
