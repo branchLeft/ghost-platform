@@ -125,6 +125,42 @@ from anywhere that can reach the sign-in service.
 The owner's procedure, and how the credential is stored and rotated, is in
 `ghost-platform-docs`, `owner-console-recovery-runbook.md`.
 
+## Journey test user
+
+The live portal journey signs in as one seeded human. An optional
+`journeyTestUser` block in the configuration declares it, in the owner
+organisation:
+
+```json
+{
+  "journeyTestUser": {
+    "username": "<stable-username>",
+    "givenName": "<GIVEN>",
+    "familyName": "<FAMILY>",
+    "email": "<local>@<domain>"
+  }
+}
+```
+
+- **The password is generated on the host.** The run that creates the user
+  generates a random password, writes it to the file
+  `ZITADEL_JOURNEY_PASSWORD_FILE` names (created mode 0400, before the user
+  exists), and sets it on the user in the one request that creates it. No log
+  line, output or error carries it.
+- **A second run changes nothing.** An existing user with the same details is
+  `unchanged`, and the file is not touched. Rotating the password is a deliberate
+  act (remove the user and its file), never a side effect.
+- **Drift stops the run.** A user with a different email, name or state, a
+  non-human object of that name, or a user whose password file is missing is
+  reported as drift, as for every other object.
+- **The variable must match the configuration:** set when there is a
+  `journeyTestUser` block, unset when there is not.
+
+```bash
+ZITADEL_JOURNEY_PASSWORD_FILE=/var/lib/branchleft/control-plane/journey/test-password \
+  ZITADEL_URL=... ZITADEL_TOKEN_FILE=... node dist/cli.js config.json outputs.json
+```
+
 ## Outbound mail
 
 The sign-in service sends every verification code, initialisation code,

@@ -6,6 +6,7 @@ import { managementClient } from './management.js';
 import { reconcile } from './reconcile.js';
 import { withRegisterTenants } from './register.js';
 import { readSmtpPassword } from './smtp.js';
+import { fileJourneyPasswordStore } from './journey.js';
 
 /** Usage: `node dist/cli.js <config.json> [outputs.json]`.
  *
@@ -15,6 +16,10 @@ import { readSmtpPassword } from './smtp.js';
  * an `smtp` block, `ZITADEL_SMTP_PASSWORD_FILE` names the file holding the
  * mail password, read the same way; with no `smtp` block that variable must be
  * unset, so a password is never silently ignored.
+ *
+ * When the configuration declares `journeyTestUser`, `ZITADEL_JOURNEY_PASSWORD_FILE`
+ * names the root-only file the generated password is written to on the run that
+ * creates the user; without that declaration the variable must be unset.
  *
  * `--register=<file>` takes the tenant list from an export of the tenant
  * register (see `register.ts`) instead of the configuration, which must then
@@ -67,6 +72,18 @@ async function main(argv: readonly string[]): Promise<number> {
     );
     return 2;
   }
+  const journeyPath = process.env['ZITADEL_JOURNEY_PASSWORD_FILE'];
+  if (
+    (config.journeyTestUser !== undefined) !==
+    (journeyPath !== undefined && journeyPath !== '')
+  ) {
+    process.stderr.write(
+      config.journeyTestUser !== undefined
+        ? 'the configuration declares journeyTestUser: set ZITADEL_JOURNEY_PASSWORD_FILE to the file its password is written to\n'
+        : 'ZITADEL_JOURNEY_PASSWORD_FILE is set but the configuration declares no journeyTestUser\n'
+    );
+    return 2;
+  }
   const client = managementClient({
     baseUrl: url,
     token: () => readFileSync(tokenFile, 'utf8').trim(),
@@ -80,7 +97,10 @@ async function main(argv: readonly string[]): Promise<number> {
         ? { console: devConsole, portal: devPortal }
         : undefined
     ),
-    smtpPasswordFile ? { smtpPassword: readSmtpPassword(smtpPasswordFile) } : {}
+    {
+      ...(smtpPasswordFile ? { smtpPassword: readSmtpPassword(smtpPasswordFile) } : {}),
+      ...(journeyPath ? { journeyPasswordStore: fileJourneyPasswordStore(journeyPath) } : {}),
+    }
   );
   for (const action of result.actions) {
     const detail = action.detail ? ` (${action.detail})` : '';

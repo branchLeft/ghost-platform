@@ -47,6 +47,15 @@ export interface DesiredGrant {
   readonly roleKeys: readonly string[];
 }
 
+/** The journey test user, always in the owner organisation. */
+export interface DesiredJourneyUser {
+  readonly username: string;
+  readonly givenName: string;
+  readonly familyName: string;
+  readonly email: string;
+  readonly orgName: string;
+}
+
 export interface DesiredState {
   readonly ownerOrgName: string;
   readonly tenantOrgs: readonly DesiredTenantOrg[];
@@ -56,6 +65,8 @@ export interface DesiredState {
   readonly grants: readonly DesiredGrant[];
   /** The instance's mail provider; absent when the configuration names none. */
   readonly smtp?: SmtpConfig;
+  /** The journey's sign-in user; absent when the configuration declares none. */
+  readonly journeyTestUser?: DesiredJourneyUser;
 }
 
 /** The one sign-in return path. The reconciler registers it and both
@@ -218,6 +229,9 @@ export function desiredState(config: IdentityConfig, localDev?: LocalDevOrigins)
       roleKeys: [ROLE_TENANT_ADMIN],
     })),
     ...(config.smtp ? { smtp: config.smtp } : {}),
+    ...(config.journeyTestUser
+      ? { journeyTestUser: { ...config.journeyTestUser, orgName: OWNER_ORG_NAME } }
+      : {}),
   };
   assertInvariants(state);
   return state;
