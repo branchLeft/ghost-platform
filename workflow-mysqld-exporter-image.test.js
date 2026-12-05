@@ -30,7 +30,7 @@ const COMPRESS_FLOOR = [1, 20, 2];
 const UPSTREAM = {
   entrypoint: '[ "/bin/mysqld_exporter" ]',
   port: '9104',
-  user: 'nobody',
+  user: '65534:65534',
   binary: '/bin/mysqld_exporter',
 };
 
@@ -324,7 +324,7 @@ test('the Dockerfile checker reports each way the build can loosen', () => {
       'entrypoint differs',
     ],
     [swap(real, 'EXPOSE 9104', 'EXPOSE 9105'), 'exposed port differs'],
-    [swap(real, 'USER nobody', 'USER root'), 'unprivileged user'],
+    [swap(real, 'USER 65534:65534', 'USER root'), 'unprivileged user'],
     [
       swap(real, 'RUN apk del --no-cache apk-tools', 'RUN apk upgrade --no-cache'),
       'installs or upgrades',

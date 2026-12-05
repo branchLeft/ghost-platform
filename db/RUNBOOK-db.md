@@ -602,9 +602,9 @@ changes (a first deploy, or a real rebuild), alongside the escrow entry.
    scratch host or container, with the working directory holding the
    downloaded objects and the retrieved key bind-mounted in):
    ```bash
-   docker run --rm -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
+   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
      age -d -i age-private-key.txt -o dump.sql "dumps/<server-uuid>/db1-<timestamp>.sql.age"
-   docker run --rm -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
+   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
      age -d -i age-private-key.txt -o mysql-bin.NNNNNN "binlogs/<server-uuid>/db1-mysql-bin.NNNNNN.age"
    ```
 4. Load the dump through the recovery image's own `mysql` -- `MYSQL_PWD`
@@ -612,7 +612,7 @@ changes (a first deploy, or a real rebuild), alongside the escrow entry.
    same reason step 3's admin bootstrap above uses it:
    ```bash
    read -rs MYSQL_PWD; export MYSQL_PWD
-   docker run --rm -i -e MYSQL_PWD -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
+   docker run --rm -i --user "$(id -u):$(id -g)" -e MYSQL_PWD -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
      mysql --host <scratch-host> -uroot < dump.sql
    unset MYSQL_PWD
    ```
@@ -662,10 +662,10 @@ changes (a first deploy, or a real rebuild), alongside the escrow entry.
    and read the first lists against the second. A name in the first and not
    the second is either dropped later in the binlogs (check) or lost:
    ```bash
-   docker run --rm -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
+   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
      mysqlbinlog --base64-output=DECODE-ROWS mysql-bin.NNNNNN [mysql-bin.NNNNNN+1 ...] \
      | grep -oE '^CREATE (DATABASE|SCHEMA) (IF NOT EXISTS )?`?[A-Za-z0-9_$]+' | sort -u
-   docker run --rm -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
+   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
      mysqlbinlog --base64-output=DECODE-ROWS mysql-bin.NNNNNN [mysql-bin.NNNNNN+1 ...] \
      | grep -oE "^CREATE USER (IF NOT EXISTS )?'[^']+'@'[^']+'" | sort -u
    read -rs MYSQL_PWD; export MYSQL_PWD
@@ -761,10 +761,10 @@ disk -- and every un-shipped binlog on it -- is gone.
    happen to be on the scratch host, which is exactly the toolchain this
    image exists to replace:
    ```bash
-   docker run --rm -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
+   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
      age -d -i age-private-key.txt -o dump.sql "dumps/<server-uuid>/db1-<latest-timestamp>.sql.age"
    read -rs MYSQL_PWD; export MYSQL_PWD
-   docker run --rm -i -e MYSQL_PWD -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
+   docker run --rm -i --user "$(id -u):$(id -g)" -e MYSQL_PWD -v "$PWD:/work" -w /work "$RECOVERY_IMAGE" \
      mysql --host <scratch-host> -uroot < dump.sql
    unset MYSQL_PWD
    ```

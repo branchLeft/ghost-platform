@@ -71,7 +71,7 @@ jobs:
       - name: Version and user
         run: |
           docker run --rm mysqld-exporter:ci --version 2>&1 | grep -q '^mysqld_exporter, version 0\.21\.0 '
-          test "$(docker image inspect --format '{{.Config.User}}' mysqld-exporter:ci)" = nobody
+          test "$(docker image inspect --format '{{.Config.User}}' mysqld-exporter:ci)" = 65534:65534
 
       # No MySQL is reachable here, so the exporter reports mysql_up 0. What
       # this proves is that it starts, serves /metrics, and that wget and

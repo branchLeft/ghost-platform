@@ -110,5 +110,15 @@ COPY --from=build /out/licenses /licenses
 # The same port, user and entrypoint as the upstream image, so the compose
 # command that configures it does not change.
 EXPOSE 9104
-USER nobody
+# Numeric, so the user is checkable without reading the image's /etc/passwd:
+# 65534 is Alpine's nobody, the user the upstream image runs as.
+USER 65534:65534
+
+# The exporter answers /metrics on the default listener whether or not it can
+# reach the database, so this checks that the process is serving. The db1
+# stack's compose file sets its own, stronger check (mysql_up 1) against the
+# address it binds, and that one replaces this.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9104/metrics"]
+
 ENTRYPOINT [ "/bin/mysqld_exporter" ]

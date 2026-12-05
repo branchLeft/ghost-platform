@@ -20,3 +20,16 @@ RUN apk add --no-cache zlib=1.4-r0
 
 # Its own RUN so the build fails when the module is missing from the binary.
 RUN caddy list-modules | grep -qx 'dns.providers.hetzner'
+
+# Runs as 65532, not root. The COPY above dropped the base binary's file
+# capability, so it is set again: it lets this user bind 80 and 443. The user
+# owns /data and /config, where Caddy keeps certificates. README.md has the flags.
+RUN setcap cap_net_bind_service=+ep /usr/bin/caddy \
+ && chown -R 65532:65532 /data /config
+USER 65532:65532
+
+# Caddy listens on its HTTP port whatever the Caddyfile serves, so a connection
+# to it shows the process is up and accepting. The admin endpoint is no use
+# here: the rendered Caddyfile turns it off.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["nc", "-z", "127.0.0.1", "80"]

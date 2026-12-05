@@ -340,7 +340,7 @@ import shared_objectstorage as s3
 sys.stdout.buffer.write(s3.get_object(endpoint='localhost:$S3_PORT', region='us-east-1', access_key='$S3_KEY',
     secret_key='$S3_SECRET', bucket='drill-primary', key='$1'))"
 }
-s3get "$REAL_KEY" | docker run --rm -i --log-driver none --network none -v "$WORK/identities:/ids:ro" "$RECOVERY_IMAGE" \
+s3get "$REAL_KEY" | docker run --rm -i --log-driver none --network none --user "$(id -u):$(id -g)" -v "$WORK/identities:/ids:ro" "$RECOVERY_IMAGE" \
     age --decrypt -i "/ids/$TENANT.key" | grep '^-- branchleft-backup-manifest v1 ' >"$WORK/manifest-only.sql"
 [ -s "$WORK/manifest-only.sql" ] || { echo "FAILED: the real backup carries no manifest line" >&2; exit 1; }
 docker run --rm -i --network none "$RECOVERY_IMAGE" age -r "$RECIPIENT" <"$WORK/manifest-only.sql" >"$WORK/defaults.sql.age"

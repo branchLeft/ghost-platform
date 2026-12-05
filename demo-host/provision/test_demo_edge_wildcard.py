@@ -20,6 +20,7 @@ import pathlib
 import re
 import subprocess
 import tempfile
+import time
 import unittest
 from dataclasses import dataclass
 from typing import Callable, Iterator, Mapping, Protocol, Sequence, Union
@@ -45,6 +46,20 @@ CADDY_BINARY_ENV = "DEMO_EDGE_CADDY_BIN"
 DOCKER_PROBE_SECONDS = 30
 IMAGE_BUILD_SECONDS = 600
 CADDY_RUN_SECONDS = 120
+IMAGE_USER_ID = "65532"
+LISTEN_WAIT_SECONDS = 30
+NO_LISTEN_WAIT_SECONDS = 8
+LISTEN_CADDYFILE = """{
+\tadmin off
+\tauto_https off
+}
+:80 {
+\trespond "ok"
+}
+:443 {
+\trespond "ok"
+}
+"""
 
 # A slot host may appear in the adapted config only as an entry of a route's
 # host matcher, however deeply subroutes nest that route.
@@ -506,6 +521,54 @@ class RunnerChoiceTests(unittest.TestCase):
         self.assertIsNone(self.choose({"CI": ""}, False))
 
 
+def run_image(
+    image: str, arguments: Sequence[str], mount: pathlib.Path | None = None, *, root: bool = False, writable: bool = False
+) -> subprocess.CompletedProcess[str]:
+    """`docker run --rm` of the image with no network, `mount` at /work (read-only
+    unless `writable`), as the image's own user unless `root`."""
+    command = ["docker", "run", "--rm", "--network", "none"]
+    if root:
+        command += ["--user", "root", "--entrypoint", arguments[0]]
+        arguments = arguments[1:]
+    if mount is not None:
+        command += ["-v", f"{mount}:/work" + ("" if writable else ":ro")]
+    return subprocess.run([*command, image, *arguments], capture_output=True, text=True, timeout=CADDY_RUN_SECONDS, check=False)
+
+
+def listening_ports(container: str, ports: Sequence[int], seconds: int) -> list[int]:
+    """The ports an `nc -z` inside the running container reaches before `seconds`
+    run out; stops early once every port answers."""
+    reached: set[int] = set()
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and len(reached) < len(ports):
+        for port in ports:
+            probe = subprocess.run(
+                ["docker", "exec", container, "nc", "-z", "127.0.0.1", str(port)],
+                capture_output=True, timeout=DOCKER_PROBE_SECONDS, check=False,
+            )
+            if probe.returncode == 0:
+                reached.add(port)
+        time.sleep(0.5)
+    return sorted(reached)
+
+
+def caddy_listening(image: str, workdir: pathlib.Path, ports: Sequence[int], seconds: int, extra: Sequence[str] = ()) -> list[int]:
+    """Starts `caddy run` on the Caddyfile in `workdir` and returns the ports it
+    reached inside `seconds`, removing the container."""
+    name = f"demo-edge-listen-{os.getpid()}-{time.monotonic_ns()}"
+    started = subprocess.run(
+        ["docker", "run", "--detach", "--name", name, "--network", "none", "-v", f"{workdir}:/work:ro", *extra,
+         image, "caddy", "run", "--config", "/work/Caddyfile", "--adapter", "caddyfile"],
+        capture_output=True, text=True, timeout=CADDY_RUN_SECONDS, check=False,
+    )
+    try:
+        if started.returncode != 0:
+            return []
+        return listening_ports(name, ports, seconds)
+    finally:
+        subprocess.run(["docker", "rm", "--force", name], capture_output=True, timeout=CADDY_RUN_SECONDS, check=False)
+
+
 class RealCaddyCase(unittest.TestCase):
     runner: CaddyRunner
 
@@ -558,6 +621,56 @@ class DemoEdgeImageTests(RealCaddyCase):
         with tempfile.TemporaryDirectory() as name:
             listing = run_caddy(self.runner, pathlib.Path(name), ["list-modules"])
         self.assertTrue(module_is_listed(listing.stdout, HETZNER_MODULE))
+
+    def docker_image(self) -> str:
+        if not isinstance(self.runner, DockerRunner):
+            self.skipTest(f"{CADDY_BINARY_ENV} runs a local binary, not the image built from the Dockerfile")
+        return self.runner.image
+
+    def test_the_demo_edge_image_runs_as_a_numeric_non_root_user(self):
+        image = self.docker_image()
+        for flag in ("-u", "-g"):
+            self.assertEqual(run_image(image, ["id", flag]).stdout.strip(), IMAGE_USER_ID)
+
+    def test_the_non_root_caddy_listens_on_80_and_443(self):
+        image = self.docker_image()
+        with tempfile.TemporaryDirectory() as name:
+            workdir = pathlib.Path(name)
+            workdir.chmod(0o755)
+            (workdir / "Caddyfile").write_text(LISTEN_CADDYFILE, encoding="utf-8")
+            (workdir / "Caddyfile").chmod(0o644)
+            self.assertEqual(caddy_listening(image, workdir, [80, 443], LISTEN_WAIT_SECONDS), [80, 443])
+
+    def test_without_the_bind_capability_the_non_root_caddy_does_not_listen(self):
+        image = self.docker_image()
+        with tempfile.TemporaryDirectory() as name:
+            workdir = pathlib.Path(name)
+            workdir.chmod(0o755)
+            (workdir / "Caddyfile").write_text(LISTEN_CADDYFILE, encoding="utf-8")
+            (workdir / "Caddyfile").chmod(0o644)
+            reached = caddy_listening(image, workdir, [80, 443], NO_LISTEN_WAIT_SECONDS, ["--cap-drop", "NET_BIND_SERVICE"])
+        self.assertEqual(reached, [])
+
+    def test_a_token_file_group_readable_by_the_image_group_is_readable_and_a_root_only_one_is_not(self):
+        image = self.docker_image()
+        with tempfile.TemporaryDirectory() as name:
+            workdir = pathlib.Path(name)
+            workdir.chmod(0o755)
+            (workdir / "dns-token").write_text(FAKE_TOKEN, encoding="utf-8")
+
+            def hand_over(owner: str, mode: str) -> None:
+                done = run_image(image, ["sh", "-c", f"chown {owner} /work/dns-token && chmod {mode} /work/dns-token"],
+                                 workdir, root=True, writable=True)
+                self.assertEqual(done.returncode, 0, done.stderr)
+
+            hand_over(f"root:{IMAGE_USER_ID}", "0640")
+            read = run_image(image, ["cat", "/work/dns-token"], workdir)
+            self.assertEqual((read.returncode, read.stdout), (0, FAKE_TOKEN), read.stderr)
+
+            hand_over("root:root", "0600")
+            denied = run_image(image, ["cat", "/work/dns-token"], workdir)
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertNotIn(FAKE_TOKEN, denied.stdout)
 
 
 if __name__ == "__main__":

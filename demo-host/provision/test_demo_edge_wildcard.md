@@ -35,6 +35,22 @@ Caddyfile that carries the token as a literal. `AdaptedChecksTests` and
 `ProviderChecksTests` run on hand-built JSON with no Caddy, so the walk
 itself is tested even where the real-Caddy tests skip.
 
+## The image runs as 65532, not root
+
+`validate` passes with the token file missing or unreadable, so four more
+`DemoEdgeImageTests` hold the image to the non-root arrangement the host uses:
+
+- `id -u` and `id -g` in the image are both 65532.
+- Caddy, run as that user with a Caddyfile serving `:80` and `:443`, accepts a
+  connection on both ports. The ports are bound through the file capability the
+  `Dockerfile` sets on the binary.
+- The same run with `--cap-drop NET_BIND_SERVICE` reaches neither port, so the
+  capability is what the test depends on. (The kernel refuses to start a binary
+  whose file capability the container cannot hold.)
+- A token file owned `root:65532` with mode `0640` is readable as the image
+  user, and the same file owned `root:root` with mode `0600` (the old host
+  arrangement) is not. That is why the host's token file is made group-readable.
+
 ## How the tests reach Caddy
 
 - **Docker (CI, and any machine with a daemon).** `docker build` of
