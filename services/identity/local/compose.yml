@@ -10,6 +10,19 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${PROOF_DB_PASSWORD:?set by prove.sh}
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/postgresql
+    cap_drop: [ALL]
+    # The image starts as root, chowns the data directory to postgres and
+    # steps down to that user: CHOWN, DAC_OVERRIDE and FOWNER for the chown,
+    # SETUID and SETGID for the step-down. Nothing else is needed.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 100
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U postgres -d postgres']
       interval: 3s
@@ -17,8 +30,16 @@ services:
       retries: 30
 
   zitadel:
-    image: ghcr.io/zitadel/zitadel@sha256:90a3045b80a2b5b395e1e770302076906af3a5911225af7c464b4f3bd00d0a1b
+    image: ghcr.io/zitadel/zitadel:v4.19.4@sha256:90a3045b80a2b5b395e1e770302076906af3a5911225af7c464b4f3bd00d0a1b
     command: start-from-init --masterkeyFromEnv --tlsMode disabled
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 512m
+    cpus: 2.0
+    pids_limit: 100
     depends_on:
       db:
         condition: service_healthy
@@ -60,6 +81,14 @@ services:
   sink:
     image: node:26.5.0-bookworm-slim@sha256:2d49d876e96237d76de412761cf05dbfe5aee325cc4406a4d41d5824c5bb8beb
     network_mode: 'service:zitadel'
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 64m
+    cpus: 0.5
+    pids_limit: 32
     depends_on:
       - zitadel
     volumes:

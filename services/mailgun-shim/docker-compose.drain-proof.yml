@@ -27,8 +27,16 @@ services:
   # chown) does that once before `shim` ever starts. It never runs again
   # after the volume already has the right owner.
   init-shim-data:
-    image: node:26.5.0-bookworm-slim
+    image: node:26.5.0-bookworm-slim@sha256:2d49d876e96237d76de412761cf05dbfe5aee325cc4406a4d41d5824c5bb8beb
     user: root
+    read_only: true
+    cap_drop: [ALL]
+    # Root with no capability cannot chown; CHOWN is the one this step is for.
+    cap_add: [CHOWN]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 32m
+    cpus: 0.25
+    pids_limit: 16
     volumes:
       - shim_data:/data
     command: ['chown', '1000:1000', '/data']
@@ -38,6 +46,14 @@ services:
       context: .
       secrets:
         - node_auth_token
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
     networks:
       - shim_net
     volumes:
@@ -77,7 +93,15 @@ services:
       retries: 15
 
   collector:
-    image: node:26.5.0-bookworm-slim
+    image: node:26.5.0-bookworm-slim@sha256:2d49d876e96237d76de412761cf05dbfe5aee325cc4406a4d41d5824c5bb8beb
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 32m
+    cpus: 0.25
+    pids_limit: 16
     networks:
       - shim_net
       - delivery_net
@@ -96,7 +120,15 @@ services:
         condition: service_started
 
   delivery-stub:
-    image: node:26.5.0-bookworm-slim
+    image: node:26.5.0-bookworm-slim@sha256:2d49d876e96237d76de412761cf05dbfe5aee325cc4406a4d41d5824c5bb8beb
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 64m
+    cpus: 0.5
+    pids_limit: 32
     networks:
       - delivery_net
     volumes:
