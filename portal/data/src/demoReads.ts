@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { Tx } from './db.js';
 import {
   deriveEventView,
@@ -130,4 +130,38 @@ export async function countFailedHoldingSlot(tx: Tx): Promise<number> {
     .leftJoin(hostnameRetirement, eq(hostnameRetirement.label, hostnameRegister.label))
     .where(and(eq(latest.toState, 'FAILED'), isNull(hostnameRetirement.label)));
   return row?.total ?? 0;
+}
+
+/** A demo whose term has passed while it still holds a slot. */
+export interface ExpiredTermRow {
+  readonly demoId: string;
+  readonly state: DemoState;
+}
+
+/**
+ * The demos in LIVE, EXTENDED or EXPIRING whose term end is at or before the
+ * database's clock now, read in the caller's transaction. The term end is the
+ * latest event's `lease_ends_at`, which the database's CHECK keeps set for
+ * every slot-holding state.
+ */
+export async function expiredTermRows(tx: Tx): Promise<ExpiredTermRow[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+      leaseEndsAt: demoStateEvent.leaseEndsAt,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const rows = await tx
+    .select({ demoId: latest.demoId, toState: latest.toState })
+    .from(latest)
+    .where(
+      and(
+        inArray(latest.toState, ['LIVE', 'EXTENDED', 'EXPIRING']),
+        lte(latest.leaseEndsAt, sql`now()`)
+      )
+    );
+  return rows.map((row) => ({ demoId: row.demoId, state: row.toState as DemoState }));
 }
