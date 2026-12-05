@@ -7,12 +7,14 @@ import { seedDocumentSet } from './steps/documents.js';
 import {
   ACCEPTED_JOURNEY,
   DOCUMENT_SET_WALK,
+  EXPLAINER_WALK,
   JOURNEY,
   MODERATION_SETTINGS_WALK,
   OWNER_PUBLISHES_DOCUMENT_WALK,
   PROFESSIONAL_JOURNEY,
   REFUSED_JOURNEY,
   SUPPORT_TICKET_WALK,
+  visitorExplainer,
   WITHOUT_APPROVE,
 } from './steps/index.js';
 import { targetFromEnv } from './target.js';
@@ -55,6 +57,7 @@ async function journeyContext(): Promise<JourneyContext> {
       tenant: await (await newContext()).newPage(),
       realTenant: await (await newContext()).newPage(),
       owner: await (await newContext()).newPage(),
+      visitor: await (await newContext()).newPage(),
     },
     portalOrigin: rig.portalOrigin,
     consoleOrigin: rig.consoleOrigin,
@@ -182,6 +185,30 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
     const context = await journeyContext();
     const results = await walk(DOCUMENT_SET_WALK, context, `${OUT}/document-set`);
     expect(results.map((r) => r.id)).toEqual(DOCUMENT_SET_WALK.map((s) => s.id));
+  });
+
+  it('the explainer and the FAQ: a paying tenant reads both from its home, a demo slot and a signed-out visitor are refused', async () => {
+    const context = await journeyContext();
+    const results = await walk(EXPLAINER_WALK, context, `${OUT}/explainer`);
+    expect(results.map((r) => r.id)).toEqual(EXPLAINER_WALK.map((s) => s.id));
+    for (const { screenshot } of results) {
+      expect(readFileSync(screenshot).subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
+    }
+  });
+
+  it('control: a signed-out visitor handed a signed-in tenant page is shown the explainer, so the refusal assertion fails', async () => {
+    const context = await journeyContext();
+    // The control stands in for the route made public: the visitor's page is a
+    // signed-in real tenant's, which the portal would serve the explainer to.
+    const asPublic = { ...context, pages: { ...context.pages, visitor: context.pages.realTenant } };
+    const steps = EXPLAINER_WALK.slice(0, 2).concat(visitorExplainer);
+    const failure = await walk(steps, asPublic, `${OUT}/control-explainer-public`).catch(
+      (e: unknown) => e
+    );
+    expect(failure).toBeInstanceOf(StepFailure);
+    expect((failure as StepFailure).stepId).toBe('visitor-explainer');
+    expect((failure as StepFailure).problems).toContain('missing TEST_IDP_SIGN_IN');
+    expect((failure as StepFailure).problems).toContain('shows EXPLAINER_TITLE');
   });
 
   it('the owner publishes a document version in the console and the tenant portal shows it', async () => {

@@ -135,7 +135,12 @@ beforeAll(async () => {
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const tenant = await context.newPage();
   pages = {
-    pages: { tenant, owner: await context.newPage(), realTenant: await context.newPage() },
+    pages: {
+      tenant,
+      owner: await context.newPage(),
+      realTenant: await context.newPage(),
+      visitor: await context.newPage(),
+    },
     portalOrigin: app.origin,
     consoleOrigin: app.origin,
     idpOrigin: ISSUER,
