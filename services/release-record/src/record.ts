@@ -30,7 +30,7 @@ export interface ReleaseRecord {
 export type Checked<T> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly detail: string };
 
-const VERSION = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
+export const VERSION = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
 const IMAGE_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const ACCEPTED_AT = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
@@ -38,11 +38,11 @@ const MAX_IMAGES = 16;
 const MAX_URL_LENGTH = 2048;
 const RECORD_KEYS = ['acceptedAt', 'ghostVersion', 'images', 'releaseNotesUrl', 'schema'];
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function checkImages(value: unknown): Checked<Record<string, string>> {
+export function checkImages(value: unknown): Checked<Record<string, string>> {
   if (!isPlainObject(value)) return { ok: false, detail: 'images must be an object' };
   const names = Object.keys(value);
   if (names.length === 0 || names.length > MAX_IMAGES) {
@@ -61,7 +61,7 @@ function checkImages(value: unknown): Checked<Record<string, string>> {
   return { ok: true, value: images };
 }
 
-function checkUrl(value: unknown): Checked<string> {
+export function checkUrl(value: unknown): Checked<string> {
   if (typeof value !== 'string' || value.length === 0 || value.length > MAX_URL_LENGTH) {
     return { ok: false, detail: 'releaseNotesUrl must be a link of up to 2048 characters' };
   }

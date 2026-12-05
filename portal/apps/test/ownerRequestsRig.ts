@@ -73,6 +73,8 @@ export interface RigOptions {
   readonly documents?: DocumentsGate;
   /** The database refuses every approval write, as it does for a tenant that is not registered. */
   readonly recordFails?: boolean;
+  /** Replaces the approval writer, e.g. with the real owner role's, or one that fails once. */
+  readonly recordApproval?: (approval: Rig['recorded'][number]) => Promise<unknown>;
 }
 
 /** The request ids the mock hands out, in order, so a test can name them. */
@@ -148,6 +150,8 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
         listErasureRequests: () => Promise.resolve([]),
         waitingCount: () => Promise.resolve(0),
         recordApproval: (approval: Rig['recorded'][number]) => {
+          // A test's own writer, such as the real owner role's, in place of the recording stub.
+          if (options.recordApproval !== undefined) return options.recordApproval(approval);
           if (options.recordFails === true)
             return Promise.reject(new Error('refused by the table'));
           recorded.push(approval);

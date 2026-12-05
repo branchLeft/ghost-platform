@@ -128,6 +128,24 @@ portal/data/test/approvalLedger.test.ts
 # must refuse. Every statement is the thing being proven.
 portal/data/test/controllerRole.test.ts
 
+# The provisioning controller's reader of the portal database: the fixed, read-only
+# statements it runs as `portal_controller` (column-limited SELECT) and nothing else. It
+# cannot use the portal's ORM schema, which lives in portal/data and is not published, and a
+# second copy of that schema in the controller would be a second place to drift; the lists
+# that must agree are held equal by a test that reads both sources. It is an operator-run
+# service that never takes a value into a statement, not the portal's application code.
+services/provisioning-controller/src/dbReaders.ts
+
+# Its unit tests: a fake pool answering by statement text, and the statements the adapter is
+# expected to send (and never to send).
+services/provisioning-controller/test/support/fakePool.ts
+services/provisioning-controller/test/unit/dbReaders.test.ts
+
+# The adapter against the real portal database, as the controller's login: the reads it must
+# make, and every read and write the role must refuse (including through a copy of the adapter
+# with its role drop removed, which must go red). Every statement is the thing being proven.
+portal/apps/test/controllerDb.test.ts
+
 # Test of the erasure step's one exception to the history's append-only rule: as
 # each portal role it attempts the updates and deletes the grants must refuse, and
 # it switches role inside a rolled-back transaction to prove the function's refusal.

@@ -3,14 +3,18 @@ import { type CommandSpec } from './commandHost.js';
 import type { RetryPolicy } from './executePorts.js';
 import { ENTRY_POINTS, type EntryPoint } from './plan.js';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
+import { parseDatabaseConfig, type DatabaseConfig } from './dbConfig.js';
 import { parseDbEntry, parseSshEntry, type ParsedDbEntry } from './sshEntryConfig.js';
 import type { SshEntryConfig } from './sshEntryTransport.js';
 
 /** What one deployment decides: where the files are and which program serves each entry point. */
 export interface RunConfig {
   readonly stateFile: string;
-  readonly approvalsFile: string;
-  readonly registerFile: string;
+  /** The recorded approvals and the register as files: present exactly when `source` is `file` (the default). */
+  readonly approvalsFile?: string;
+  readonly registerFile?: string;
+  /** The portal database they are read from instead: present exactly when `source` is `database`. */
+  readonly database?: DatabaseConfig;
   readonly hosts: Readonly<Partial<Record<EntryPoint, CommandSpec>>>;
   /** Absent unless the deployment names it: how the app host's forced command is reached over ssh. */
   readonly sshEntry?: SshEntryConfig;
@@ -33,6 +37,8 @@ const TOP_KEYS = [
   'stateFile',
   'approvalsFile',
   'registerFile',
+  'source',
+  'database',
   'hosts',
   'sshEntry',
   'dbEntry',
@@ -87,8 +93,30 @@ export function parseRunConfig(value: unknown): RunConfig {
   const unknown = Object.keys(value).filter((k) => !TOP_KEYS.includes(k));
   if (unknown.length > 0) problems.push(`unknown keys: ${unknown.join(', ')}`);
 
-  for (const field of ['stateFile', 'approvalsFile', 'registerFile'] as const) {
-    if (!isAbsolutePath(value[field])) problems.push(`${field} is not an absolute path`);
+  // Where the approvals and the register are read from. The default is the files, so a
+  // configuration that says nothing about it reads what it always read; the database is a
+  // setting that is switched on, and with it the two files are refused, so there is never a
+  // question of which of the two the controller trusted.
+  const source = value['source'] ?? 'file';
+  if (source !== 'file' && source !== 'database') {
+    problems.push('source is not "file" or "database"');
+  }
+  if (!isAbsolutePath(value['stateFile'])) problems.push('stateFile is not an absolute path');
+  let database: DatabaseConfig | undefined;
+  if (source === 'database') {
+    for (const field of ['approvalsFile', 'registerFile'] as const) {
+      if (value[field] !== undefined) {
+        problems.push(`${field} is not used when source is "database"`);
+      }
+    }
+    database = parseDatabaseConfig(value['database'], problems);
+  } else {
+    for (const field of ['approvalsFile', 'registerFile'] as const) {
+      if (!isAbsolutePath(value[field])) problems.push(`${field} is not an absolute path`);
+    }
+    if (value['database'] !== undefined) {
+      problems.push('database is only used when source is "database"');
+    }
   }
 
   const hosts: Partial<Record<EntryPoint, CommandSpec>> = {};
@@ -147,8 +175,11 @@ export function parseRunConfig(value: unknown): RunConfig {
   if (problems.length > 0) throw new RunConfigError(problems);
   return {
     stateFile: value['stateFile'] as string,
-    approvalsFile: value['approvalsFile'] as string,
-    registerFile: value['registerFile'] as string,
+    ...(source === 'file' && {
+      approvalsFile: value['approvalsFile'] as string,
+      registerFile: value['registerFile'] as string,
+    }),
+    ...(database !== undefined && { database }),
     hosts,
     ...(ssh !== undefined && { sshEntry: ssh.transport, tenantEntryFiles: ssh.files }),
     ...(db !== undefined && { dbEntry: db }),

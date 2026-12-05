@@ -59,7 +59,18 @@ export { ControllerHost } from './controllerHost.js';
 export { parseRunConfig, RunConfigError } from './runConfig.js';
 export type { RunConfig } from './runConfig.js';
 export { FileApprovalLedger, FileRegisterReader } from './fileReaders.js';
-export { readTrustedJson, TrustedFileError } from './trustedFile.js';
+export {
+  CONTROLLER_ROLE,
+  DbApprovalLedger,
+  DbRegisterReader,
+  PortalDatabaseError,
+  PortalDbReader,
+  slotNameOf,
+} from './dbReaders.js';
+export type { SqlPool, SqlResult, SqlSession } from './dbReaders.js';
+export { openPortalPool, parseDatabaseConfig } from './dbConfig.js';
+export type { DatabaseConfig, DatabaseTls, OpenedPool } from './dbConfig.js';
+export { readTrustedJson, readTrustedText, TrustedFileError } from './trustedFile.js';
 export type {
   EntryPoint,
   NotApplicableReason,

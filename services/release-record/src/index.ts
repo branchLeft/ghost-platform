@@ -16,3 +16,14 @@ export {
   signRecord,
 } from './envelope.ts';
 export type { ReadOptions, ReadResult, RefusalReason } from './envelope.ts';
+export {
+  HOLD_FORMAT,
+  HOLD_PREFIX,
+  HOLD_SCHEMA,
+  checkHold,
+  encodeHoldPayload,
+  holdObjectKey,
+  readConsentHold,
+  signHold,
+} from './hold.ts';
+export type { HoldReadOptions, HoldReadResult, ReleaseHold } from './hold.ts';

@@ -6,7 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { generateKeyPairSync } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import { runCli } from '../src/cli.ts';
-import { RECORD_KEY, TENANT_DIGEST, newKeyPair, payloadOf, tamperPayload } from './helpers.ts';
+import {
+  HOLD_KEY,
+  RECORD_KEY,
+  TENANT_DIGEST,
+  newKeyPair,
+  payloadOf,
+  tamperPayload,
+} from './helpers.ts';
 
 const keys = newKeyPair();
 const privatePem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -229,5 +236,138 @@ describe('the command line, run by Node itself on its type stripping', () => {
       }
     );
     expect(refused.status).toBe(2);
+  });
+});
+
+const HOLD_ARGS = (outDir: string): string[] => [
+  'sign-hold',
+  '--ghost-version',
+  'v6.66.0',
+  '--from-version',
+  'v6.65.0',
+  '--image',
+  `ghost-tenant=${TENANT_DIGEST}`,
+  '--release-notes-url',
+  'https://github.com/TryGhost/Ghost/releases/tag/v6.66.0',
+  '--held-at',
+  '2026-12-03T10:15:00Z',
+  '--out-dir',
+  outDir,
+];
+
+describe('the command line, for a consent hold', () => {
+  it('signs a hold into a file named for its object under the holds folder, then verifies it', () => {
+    const dir = join(root, 'hold-ok');
+    const signedRun = run(HOLD_ARGS(dir), { RELEASE_RECORD_SIGNING_KEY: privatePem });
+    expect(signedRun.code).toBe(0);
+    expect(signedRun.out).toEqual([
+      `object-key=${HOLD_KEY}`,
+      `file=${join(dir, HOLD_KEY.split('/').pop() as string)}`,
+    ]);
+    const file = signedRun.out[1]?.slice('file='.length) as string;
+    const verified = run(['verify-hold', '--file', file, '--object-key', HOLD_KEY], {
+      RELEASE_RECORD_PUBLIC_KEYS: publicPem,
+    });
+    expect(verified.code).toBe(0);
+    expect(JSON.parse(verified.out[0] as string)).toMatchObject({
+      schema: 'release-consent-hold/v1',
+      fromVersion: 'v6.65.0',
+    });
+  });
+
+  it('a hold is not accepted by verify, and a release is not accepted by verify-hold', () => {
+    const holdFile = (
+      run(HOLD_ARGS(join(root, 'hold-cross')), { RELEASE_RECORD_SIGNING_KEY: privatePem })
+        .out[1] as string
+    ).slice('file='.length);
+    const releaseFile = (
+      run(SIGN_ARGS(join(root, 'release-cross')), { RELEASE_RECORD_SIGNING_KEY: privatePem })
+        .out[1] as string
+    ).slice('file='.length);
+    const env = { RELEASE_RECORD_PUBLIC_KEYS: publicPem };
+    const asRelease = run(['verify', '--file', holdFile, '--object-key', HOLD_KEY], env);
+    expect(asRelease.code).toBe(2);
+    expect(asRelease.err[0]).toMatch(/unknown-format/);
+    const asHold = run(['verify-hold', '--file', releaseFile, '--object-key', RECORD_KEY], env);
+    expect(asHold.code).toBe(2);
+    expect(asHold.err[0]).toMatch(/unknown-format/);
+  });
+
+  it('refuses a tampered hold with exit 2', () => {
+    const dir = join(root, 'hold-tamper');
+    const file = (
+      run(HOLD_ARGS(dir), { RELEASE_RECORD_SIGNING_KEY: privatePem }).out[1] as string
+    ).slice('file='.length);
+    writeFileSync(
+      file,
+      tamperPayload(readFileSync(file, 'utf8'), (p) => p.replace('v6.65.0', 'v6.64.0'))
+    );
+    const verified = run(['verify-hold', '--file', file, '--object-key', HOLD_KEY], {
+      RELEASE_RECORD_PUBLIC_KEYS: publicPem,
+    });
+    expect(verified.code).toBe(2);
+    expect(verified.err[0]).toMatch(/refused \(bad-signature\)/);
+  });
+
+  it('refuses to sign an invalid hold, or one that is missing its from-version', () => {
+    const noFrom = HOLD_ARGS(join(root, 'hold-nofrom')).filter(
+      (a, i, all) => a !== '--from-version' && all[i - 1] !== '--from-version'
+    );
+    const result = run(noFrom, { RELEASE_RECORD_SIGNING_KEY: privatePem });
+    expect(result.code).toBe(1);
+    expect(result.err.join('\n')).toMatch(/fromVersion/);
+  });
+
+  it('keeps each kind to its own options', () => {
+    const env = { RELEASE_RECORD_SIGNING_KEY: privatePem };
+    const holdWithAccepted = [
+      ...HOLD_ARGS(join(root, 'hold-foreign')),
+      '--accepted-at',
+      '2026-12-03T10:15:00Z',
+    ];
+    expect(run(holdWithAccepted, env).code).toBe(1);
+    const releaseWithFrom = [
+      ...SIGN_ARGS(join(root, 'release-foreign')),
+      '--from-version',
+      'v6.65.0',
+    ];
+    expect(run(releaseWithFrom, env).code).toBe(1);
+    const releaseWithHeld = [
+      ...SIGN_ARGS(join(root, 'release-foreign2')),
+      '--held-at',
+      '2026-12-03T10:15:00Z',
+    ];
+    expect(run(releaseWithHeld, env).code).toBe(1);
+  });
+
+  it('stamps the time itself when none is given', () => {
+    const args = HOLD_ARGS(join(root, 'hold-clock')).filter(
+      (a, i, all) => a !== '--held-at' && all[i - 1] !== '--held-at'
+    );
+    const result = run(args, { RELEASE_RECORD_SIGNING_KEY: privatePem });
+    expect(result.code).toBe(0);
+    const file = result.out[1]?.slice('file='.length) as string;
+    expect(JSON.parse(payloadOf(readFileSync(file, 'utf8'))).heldAt).toMatch(
+      /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$/
+    );
+  });
+
+  it('signs and verifies a hold with nothing installed but Node', () => {
+    const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.ts');
+    const signedRun = spawnSync(process.execPath, [cli, ...HOLD_ARGS(join(root, 'hold-node'))], {
+      encoding: 'utf8',
+      env: { PATH: process.env['PATH'] ?? '', RELEASE_RECORD_SIGNING_KEY: privatePem },
+    });
+    expect(signedRun.status).toBe(0);
+    const file = signedRun.stdout.split('\n')[1]?.slice('file='.length) as string;
+    const verified = spawnSync(
+      process.execPath,
+      [cli, 'verify-hold', '--file', file, '--object-key', HOLD_KEY],
+      {
+        encoding: 'utf8',
+        env: { PATH: process.env['PATH'] ?? '', RELEASE_RECORD_PUBLIC_KEYS: publicPem },
+      }
+    );
+    expect(verified.status).toBe(0);
   });
 });

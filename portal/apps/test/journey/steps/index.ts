@@ -1,6 +1,23 @@
 import type { JourneyStep } from '../walk.js';
 import { approvalQueue, approved, consoleSignIn } from './console.js';
+import {
+  consoleHome,
+  documentAccepted,
+  documentsShown,
+  homeAwaitsAcceptance,
+  ownerDocumentsForm,
+  ownerPublished,
+  tenantSeesPublished,
+} from './documents.js';
+import {
+  moderationForDemo,
+  moderationForRealTenant,
+  moderationSaved,
+  realHome,
+  realSignInPage,
+} from './moderation.js';
 import { signInPage, tenantHome } from './signIn.js';
+import { supportForm, supportSent } from './support.js';
 import { askForEssentials, essentialsRequested, essentialsSite, seeMyDemo } from './tenant.js';
 
 /**
@@ -29,5 +46,43 @@ export const WITHOUT_APPROVE: readonly JourneyStep[] = JOURNEY.filter(
 );
 
 export { PROFESSIONAL_JOURNEY } from './professional.js';
+
+/** The moderation settings page: a real tenant's, with a save, then a demo slot's. */
+export const MODERATION_SETTINGS_WALK: readonly JourneyStep[] = [
+  realSignInPage,
+  realHome,
+  moderationForRealTenant,
+  moderationSaved,
+  signInPage,
+  tenantHome,
+  moderationForDemo,
+];
+
+/** A support ticket raised from the tenant's home, to the email that carries its context. */
+export const SUPPORT_TICKET_WALK: readonly JourneyStep[] = [
+  signInPage,
+  tenantHome,
+  supportForm,
+  supportSent,
+];
+
+/** The seeded document set as a tenant sees it, and the tenant's acceptance. Seed with `seedDocumentSet` first. */
+export const DOCUMENT_SET_WALK: readonly JourneyStep[] = [
+  signInPage,
+  homeAwaitsAcceptance,
+  documentsShown,
+  documentAccepted,
+];
+
+/** The owner publishes a version in the console and the tenant's documents page shows it. */
+export const OWNER_PUBLISHES_DOCUMENT_WALK: readonly JourneyStep[] = [
+  consoleSignIn,
+  consoleHome,
+  ownerDocumentsForm,
+  ownerPublished,
+  signInPage,
+  tenantHome,
+  tenantSeesPublished,
+];
 
 export { ACCEPTED_JOURNEY, REFUSED_JOURNEY } from './documents.js';

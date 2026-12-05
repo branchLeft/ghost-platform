@@ -22,11 +22,13 @@
     "service": "node dist/src/service/main.js"
   },
   "dependencies": {
+    "pg": "^8.23.1",
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "@branchleft/tsconfig": "^0.3.1",
     "@types/node": "^26.0.0",
+    "@types/pg": "^8.23.1",
     "@vitest/coverage-v8": "4.1.11",
     "typescript": "^5.9.0",
     "vitest": "^4.1.11",
