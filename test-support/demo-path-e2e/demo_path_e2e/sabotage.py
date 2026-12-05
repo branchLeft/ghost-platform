@@ -25,6 +25,12 @@ class Fault(StrEnum):
     RESIDUE = "residue"
     # A recycle that does not purge the outgoing lease's unsent mail: the queued message stays behind.
     MAIL_KEPT = "mail-kept"
+    # The spent arrival link's record does not outlive its admission, so the same link is admitted again.
+    TOKEN_REUSABLE = "token-reusable"
+    # The emailed arrival link carries the passphrase as a query parameter.
+    PASSPHRASE_IN_URL = "passphrase-in-url"
+    # The mail path is down, yet the readiness proof is written anyway: the page says ready.
+    MAIL_BROKEN = "mail-broken"
 
 
 @dataclass(frozen=True)
@@ -45,6 +51,9 @@ SABOTAGES: tuple[Sabotage, ...] = (
     Sabotage("recycle", Fault.HASH_NOT_ROTATED, "a recycle keeps the previous tenancy's hash"),
     Sabotage("recycle", Fault.RESIDUE, "a recycle leaves one file of the previous tenancy in a colour's volume"),
     Sabotage("recycle", Fault.MAIL_KEPT, "a recycle does not purge the outgoing lease's unsent mail"),
+    Sabotage("arrival", Fault.TOKEN_REUSABLE, "the spent link's record is dropped, so the link is admitted again"),
+    Sabotage("arrival", Fault.PASSPHRASE_IN_URL, "the emailed arrival link carries the passphrase"),
+    Sabotage("arrival", Fault.MAIL_BROKEN, "the mail path is down but the readiness proof is still written"),
 )
 
 
