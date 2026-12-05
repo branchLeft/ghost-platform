@@ -20,3 +20,20 @@ The control case (load-bearing): a test double with the lock removed --
 read-then-write instead of one conditional UPDATE -- and both colours
 claim it. That is the exposure Ghost's own mechanism exists to prevent: a
 reader receiving the newsletter twice.
+
+## Why the MySQL claim stamps a colour
+
+`ROW_COUNT()` on MySQL reports rows *changed*, not rows *matched* (SQLite's
+`changes()` counts matched rows). With the guard removed, the second colour's
+`SET status = 'submitting'` rewrites the value already stored, changes
+nothing, and reports 0, so the total stayed 1 and the MySQL check stayed
+green without the guard. Each colour therefore also writes its own name to
+`claimed_by`: an unguarded second write changes the row and counts 1, and
+the check also requires that the stored winner is the one colour that counted
+1. The guard is not redundant on InnoDB: the table has no unique constraint
+beyond the primary key, and nothing but the `status IN ('pending', 'failed')`
+condition refuses the second claim.
+
+To see the red, drop the guard from both engines' real claim in a scratch
+copy of the script; the SQLite and MySQL real checks both fail with
+`claimed=2`.

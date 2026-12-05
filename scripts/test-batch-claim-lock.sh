@@ -164,7 +164,7 @@ mysql_exec() {
 mysql_setup() {
     mysql_exec "
         DROP TABLE IF EXISTS email_batches;
-        CREATE TABLE email_batches (id INT PRIMARY KEY, status VARCHAR(32) NOT NULL) ENGINE=InnoDB;
+        CREATE TABLE email_batches (id INT PRIMARY KEY, status VARCHAR(32) NOT NULL, claimed_by VARCHAR(8) NULL) ENGINE=InnoDB;
         INSERT INTO email_batches (id, status) VALUES (1, 'pending');
     " >/dev/null
 }
@@ -174,11 +174,19 @@ mysql_setup() {
 # (not SQLite's whole-database serialisation) is the *different* mechanism
 # LLD-3 §06 says makes this worth asserting on both engines rather than
 # reasoning about once.
+#
+# Each colour also stamps itself in `claimed_by`. ROW_COUNT() on MySQL counts
+# rows *changed*, not rows matched: with the guard gone, the second colour's
+# `status = 'submitting'` rewrites the value already there, changes nothing,
+# and reports 0 -- so the total stays 1 and the sabotage cannot turn this
+# check red. Writing a value that differs per colour makes an unguarded
+# second write a real change (1), so removing the guard shows two claims.
 mysql_real_claim() {
     out="$1"
+    colour="$2"
     docker exec "$MYSQL_NAME" mysql -uroot -p"$MYSQL_PW" -N -B scratch_email_batches -e "
         START TRANSACTION;
-        UPDATE email_batches SET status = 'submitting' WHERE id = 1 AND status IN ('pending', 'failed');
+        UPDATE email_batches SET status = 'submitting', claimed_by = '$colour' WHERE id = 1 AND status IN ('pending', 'failed');
         SELECT ROW_COUNT();
         COMMIT;
     " > "$out" 2>&1
@@ -198,17 +206,26 @@ mysql_sabotaged_claim() {
 
 echo "--- MySQL: the real claim, raced by two colours ---"
 mysql_setup
-mysql_real_claim "$WORKDIR/mysql-real-a" &
+mysql_real_claim "$WORKDIR/mysql-real-a" a &
 PID_A=$!
-mysql_real_claim "$WORKDIR/mysql-real-b" &
+mysql_real_claim "$WORKDIR/mysql-real-b" b &
 PID_B=$!
 wait "$PID_A" "$PID_B"
 MYSQL_CLAIMED=$(( $(tail -1 "$WORKDIR/mysql-real-a") + $(tail -1 "$WORKDIR/mysql-real-b") ))
 MYSQL_FINAL_STATUS=$(mysql_exec "SELECT status FROM email_batches WHERE id = 1;")
-if [ "$MYSQL_CLAIMED" = "1" ] && [ "$MYSQL_FINAL_STATUS" = "submitting" ]; then
-    echo "PASS: exactly one colour claimed the batch (ROW_COUNT()=$MYSQL_CLAIMED total), final status \"$MYSQL_FINAL_STATUS\""
+MYSQL_WINNER=$(mysql_exec "SELECT COALESCE(claimed_by, '') FROM email_batches WHERE id = 1;")
+MYSQL_A=$(tail -1 "$WORKDIR/mysql-real-a")
+MYSQL_B=$(tail -1 "$WORKDIR/mysql-real-b")
+# The winner's own count is 1 and the loser's is 0, and the stored winner is
+# the colour that counted 1: a second claim cannot hide behind a 0 count.
+MYSQL_WINNER_OK=false
+case "$MYSQL_A$MYSQL_B$MYSQL_WINNER" in
+    10a | 01b) MYSQL_WINNER_OK=true ;;
+esac
+if [ "$MYSQL_CLAIMED" = "1" ] && [ "$MYSQL_FINAL_STATUS" = "submitting" ] && [ "$MYSQL_WINNER_OK" = "true" ]; then
+    echo "PASS: exactly one colour claimed the batch (ROW_COUNT()=$MYSQL_CLAIMED total, winner \"$MYSQL_WINNER\"), final status \"$MYSQL_FINAL_STATUS\""
 else
-    echo "FAIL: expected exactly one claim and status \"submitting\", got claimed=$MYSQL_CLAIMED status=\"$MYSQL_FINAL_STATUS\""
+    echo "FAIL: expected exactly one claim and status \"submitting\", got claimed=$MYSQL_CLAIMED (a=$MYSQL_A b=$MYSQL_B) winner=\"$MYSQL_WINNER\" status=\"$MYSQL_FINAL_STATUS\""
     FAILURES=$((FAILURES + 1))
 fi
 echo
