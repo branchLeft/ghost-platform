@@ -540,6 +540,51 @@ def check_the_units(_mod: types.ModuleType) -> None:
     ensure("WantedBy=timers.target" in timer, "the timer is enabled on the timers target")
 
 
+def service_directives(service_text: str) -> dict[str, list[str]]:
+    """The [Service] section's settings by name, each name's values in order; comments and blanks dropped."""
+    found: dict[str, list[str]] = {}
+    in_service = False
+    for raw in service_text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            in_service = line == "[Service]"
+            continue
+        if in_service:
+            name, _, value = line.partition("=")
+            found.setdefault(name.strip(), []).append(value.strip())
+    return found
+
+
+def check_the_service_is_hardened_and_keeps_the_docker_socket(_mod: types.ModuleType, service_text: str | None = None) -> None:
+    given = service_directives(SERVICE.read_text() if service_text is None else service_text)
+
+    def one(name: str) -> str | None:
+        values = given.get(name, [])
+        ensure(len(values) <= 1, f"{name} is set more than once: {values}")
+        return values[0] if values else None
+
+    for name in (
+        "PrivateDevices", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs",
+        "ProtectControlGroups", "LockPersonality", "RestrictNamespaces", "NoNewPrivileges",
+    ):
+        ensure(one(name) == "yes", f"{name}=yes is set, got {one(name)!r}")
+    ensure(one("ProtectSystem") == "strict", "the whole file system is read-only")
+    # The program writes no file, so no path is writable. A write it later needs is added here on purpose.
+    ensure("ReadWritePaths" not in given and "BindPaths" not in given, "no path is writable and none is bound in")
+    # An empty home, not a hidden one: the docker client reads ~/.docker/config.json and warns on "permission denied".
+    ensure(one("ProtectHome") == "tmpfs", f"the home directories are empty, got {one('ProtectHome')!r}")
+    ensure(one("CapabilityBoundingSet") == "", f"the capability bounding set is empty, got {one('CapabilityBoundingSet')!r}")
+    families = (one("RestrictAddressFamilies") or "").split()
+    ensure(sorted(families) == ["AF_INET", "AF_INET6", "AF_UNIX"], f"only unix, IPv4 and IPv6 sockets are allowed, got {families}")
+    ensure(one("SystemCallFilter") == "@system-service", f"the system call filter is @system-service, got {one('SystemCallFilter')!r}")
+    # What the program needs and the hardening must leave: the Docker socket and the network to each tenant host.
+    ensure(one("PrivateNetwork") in (None, "no"), "the network is not private: each tenant host's router is asked over it")
+    ensure(one("InaccessiblePaths") is None and one("TemporaryFileSystem") is None, "no path the Docker socket is under is hidden")
+    ensure(one("User") is None and one("DynamicUser") is None, "it runs as root, as the Docker socket needs")
+
+
 CHECKS: dict[str, Callable[[types.ModuleType], None]] = {
     "hands_over": check_asks_each_colour_of_the_placed_tenants_and_hands_one_report_to_the_collector,
     "placement_is_the_tenants": check_the_tenants_are_the_placement_of_each_run,
@@ -555,6 +600,7 @@ CHECKS: dict[str, Callable[[types.ModuleType], None]] = {
     "settings": check_no_tenant_can_be_typed_and_only_private_hosts_are_taken,
     "offsets": check_the_port_offsets_are_the_tenant_entry_claim,
     "units": check_the_units,
+    "hardening": check_the_service_is_hardened_and_keeps_the_docker_socket,
 }
 
 
@@ -710,6 +756,56 @@ class Sabotage(unittest.TestCase):
 
     def test_a_program_that_runs_the_placement_without_checking_its_exit_is_red(self) -> None:
         self.assert_red(self.broken("    if done.returncode != 0:\n        # The step's own line", "    if False:\n        # The step's own line"), "placement_contract")
+
+
+class ServiceSabotage(unittest.TestCase):
+    """The real service unit, broken in one named place, must turn the hardening check red."""
+
+    text: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = SERVICE.read_text()
+        cls.module = load(PROGRAM, "health_collect_for_service")
+
+    def assert_red(self, target: str, replacement: str) -> None:
+        found = self.text.count(target)
+        self.assertEqual(found, 1, f"the sabotage target must occur exactly once, found {found}: {target!r}")
+        with self.assertRaises(AssertionError):
+            check_the_service_is_hardened_and_keeps_the_docker_socket(self.module, self.text.replace(target, replacement))
+
+    def test_the_real_unit_passes(self) -> None:
+        check_the_service_is_hardened_and_keeps_the_docker_socket(self.module, self.text)
+
+    def test_a_unit_with_a_writable_file_system_is_red(self) -> None:
+        self.assert_red("ProtectSystem=strict\n", "ProtectSystem=full\n")
+        self.assert_red("ProtectSystem=strict\n", "ProtectSystem=strict\nReadWritePaths=/var/lib\n")
+
+    def test_a_unit_that_can_see_the_homes_is_red(self) -> None:
+        self.assert_red("ProtectHome=tmpfs\n", "")
+        self.assert_red("ProtectHome=tmpfs\n", "ProtectHome=read-only\n")
+
+    def test_a_unit_that_keeps_a_capability_is_red(self) -> None:
+        self.assert_red("CapabilityBoundingSet=\n", "CapabilityBoundingSet=CAP_DAC_OVERRIDE\n")
+        self.assert_red("CapabilityBoundingSet=\n", "")
+
+    def test_a_unit_that_opens_other_socket_families_is_red(self) -> None:
+        self.assert_red("AF_UNIX AF_INET AF_INET6", "AF_UNIX AF_INET AF_INET6 AF_NETLINK")
+        self.assert_red("AF_UNIX AF_INET AF_INET6", "AF_INET AF_INET6")
+
+    def test_a_unit_that_cannot_reach_the_docker_socket_or_the_network_is_red(self) -> None:
+        self.assert_red("PrivateDevices=yes\n", "PrivateDevices=yes\nPrivateNetwork=yes\n")
+        self.assert_red("PrivateDevices=yes\n", "PrivateDevices=yes\nInaccessiblePaths=/run\n")
+        self.assert_red("PrivateDevices=yes\n", "PrivateDevices=yes\nUser=nobody\n")
+
+    def test_a_unit_that_drops_one_protection_is_red(self) -> None:
+        for name in (
+            "PrivateDevices", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs",
+            "ProtectControlGroups", "LockPersonality", "RestrictNamespaces",
+        ):
+            with self.subTest(directive=name):
+                self.assert_red(f"{name}=yes\n", "")
+        self.assert_red("SystemCallFilter=@system-service\n", "")
 
 
 if __name__ == "__main__":

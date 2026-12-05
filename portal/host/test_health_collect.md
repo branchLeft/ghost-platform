@@ -50,6 +50,14 @@ placement step with a placement the test chooses. Run with
   the claim line.
 - The two systemd units: a oneshot that runs the program with no argument and
   names no tenant, a 60 second timer that does not replay a missed run.
+- The service's hardening: the file system read-only with no writable path, empty
+  home directories (so the docker client finds no config rather than being
+  refused it), private devices, the kernel tunables, modules, log and control
+  groups protected, only unix, IPv4 and IPv6 sockets, an empty capability bounding
+  set, no personality change or namespaces, and the `@system-service` call filter;
+  and what must stay open for the program: the network and the Docker socket (no
+  private network, no hidden path, still root). The real unit is broken in each
+  place in turn and the check goes red.
 - Sabotage: the real source is broken in one named place and the matching check
   must go red (an unread colour left out of the report, a tenant that could not
   be read skipped, nothing handed over, success reported with an unread colour,
