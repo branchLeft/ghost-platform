@@ -240,8 +240,9 @@ describe('runCli: the approvals and the register come from the portal database w
   };
 
   /** What the portal database holds for one approved tenant, answered by statement. */
-  const portal = (): FakePool =>
+  const portal = (count: Record<string, unknown>[] | Error = [{ n: 0 }]): FakePool =>
     new FakePool((text) => {
+      if (text.includes('count(')) return count;
       if (text.includes('portal.approval')) {
         return [
           {
@@ -355,5 +356,42 @@ describe('runCli: the approvals and the register come from the portal database w
     });
     expect(outcome.code).toBe(EXIT.usage);
     expect(outcome.stderr.join('')).toContain('approvalsFile is not used');
+  });
+
+  it('prints the count of approvals the controller role can read, once per pass, as the only line about them', async () => {
+    const pool = portal([{ n: 2 }]);
+    const outcome = await runWith(await databaseConfig(), APPROVAL_ID, opening(pool));
+    expect(outcome.code).toBe(EXIT.complete);
+    expect(outcome.stderr.filter((l) => l.includes('readable_approvals'))).toEqual([
+      '{"readable_approvals":2}',
+    ]);
+    expect(pool.log.filter((s) => s.includes('count('))).toHaveLength(1);
+  });
+
+  it('prints no row content with the count: a row that carries an id or a tenant fails this test', async () => {
+    // Sabotage case: the count is answered with a whole approval row beside `n`. Only the number may
+    // reach the output, so the exact line is the check, and a printer that echoed the row would fail it.
+    const pool = portal([{ n: 1, approval_id: APPROVAL_ID, tenant_id: TENANT }]);
+    const outcome = await runWith(await databaseConfig(), APPROVAL_ID, opening(pool));
+    const line = outcome.stderr.find((l) => l.includes('readable_approvals'));
+    expect(line).toBe('{"readable_approvals":1}');
+    expect(line).not.toContain(APPROVAL_ID);
+    expect(line).not.toContain(TENANT);
+  });
+
+  it('prints a fixed token, not the error text, when the count cannot be read, and the run goes on', async () => {
+    const pool = portal(databaseError('42501', 'permission denied for table approval at 10.9.8.7'));
+    const outcome = await runWith(await databaseConfig(), APPROVAL_ID, opening(pool));
+    expect(outcome.code).toBe(EXIT.complete);
+    expect(outcome.stderr.join('')).toContain('{"readable_approvals":"unreadable"}');
+    expect(outcome.stderr.join('')).not.toContain('10.9.8.7');
+    expect(outcome.stderr.join('')).not.toContain('42501');
+  });
+
+  it('prints no count for a configuration that does not name the database', async () => {
+    const outcome = await runWith(await work.deployment(), APPROVAL.approvalId, async () => {
+      throw new Error('the database was opened');
+    });
+    expect(outcome.stderr.join('')).not.toContain('readable_approvals');
   });
 });
