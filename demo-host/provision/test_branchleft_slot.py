@@ -303,6 +303,9 @@ class FakeSlotOps:
     def load_image(self, path: str) -> None:
         self.calls.append(("load_image", path))
 
+    def purge_lease(self, slot: str, lease: str) -> None:
+        self.calls.append(("purge_lease", slot, lease))
+
     def read_content_volume_name(self, slot_dir: str) -> str | None:
         self.calls.append(("read_content_volume_name", slot_dir))
         return self.content_volume
@@ -3196,6 +3199,93 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
         finally:
             wrapper.kill()
             wrapper.wait(timeout=5)
+
+
+VALID_LEASE = "01J9F4Q7ZC3M8V2K6X0R5T1B9D"
+
+
+class PurgeLeaseTests(unittest.TestCase):
+    """`purge-lease <slot> <lease-id>`: the one validation point is
+    `parse_invocation`. Each refusal below is also a sabotage target in
+    `sabotage_branchleft_slot.py`."""
+
+    def test_accepts_a_valid_slot_and_a_lease_id_in_the_broker_form(self):
+        self.assertEqual(
+            bs.parse_invocation([bs.PURGE_LEASE, "3", VALID_LEASE]),
+            bs.PurgeLeaseInvocation(slot="3", lease=VALID_LEASE),
+        )
+
+    def test_refuses_a_slot_outside_the_enumerated_table(self):
+        for bad in ("7", "-1", "00", " 0", "a", "/etc/passwd"):
+            with self.subTest(slot=bad):
+                with self.assertRaises(bs.InvalidInvocation):
+                    bs.parse_invocation([bs.PURGE_LEASE, bad, VALID_LEASE])
+
+    def test_refuses_a_malformed_lease_id(self):
+        bad_ids = [
+            VALID_LEASE.lower(),  # not uppercase: broker compares byte for byte
+            VALID_LEASE[:-1],  # 25 characters
+            VALID_LEASE + "A",  # 27 characters
+            "8" + VALID_LEASE[1:],  # first character above 7 (128-bit overflow)
+            "I" + VALID_LEASE[1:],  # Crockford excludes I, L, O, U
+            VALID_LEASE + "\n",  # a bare `$` would accept this
+            "",
+        ]
+        for bad in bad_ids:
+            with self.subTest(lease=bad):
+                with self.assertRaises(bs.InvalidInvocation):
+                    bs.parse_invocation([bs.PURGE_LEASE, "0", bad])
+
+    def test_refuses_shell_metacharacters_in_the_lease_id(self):
+        for bad in ("; rm -rf /", "$(id)", "`id`", "a|b", "../../etc", VALID_LEASE + " 0 reset"):
+            with self.subTest(lease=bad):
+                with self.assertRaises(bs.InvalidInvocation):
+                    bs.parse_invocation([bs.PURGE_LEASE, "0", bad])
+
+    def test_refuses_an_extra_argument(self):
+        with self.assertRaises(bs.InvalidInvocation):
+            bs.parse_invocation([bs.PURGE_LEASE, "0", VALID_LEASE, "extra"])
+
+    def test_refuses_the_verb_and_slot_collapsed_into_one_argument(self):
+        with self.assertRaises(bs.InvalidInvocation):
+            bs.parse_invocation([f"{bs.PURGE_LEASE} 0", VALID_LEASE])
+
+    def test_refuses_the_verb_without_a_lease_id(self):
+        with self.assertRaises(bs.InvalidInvocation):
+            bs.parse_invocation([bs.PURGE_LEASE, "0"])
+
+    def test_perform_dispatches_the_purge_to_the_ops_with_the_validated_pair(self):
+        ops = FakeSlotOps()
+        bs.perform(bs.PurgeLeaseInvocation(slot="2", lease=VALID_LEASE), ops)
+        self.assertEqual(ops.calls, [("purge_lease", "2", VALID_LEASE)])
+
+    def test_real_purge_runs_the_shim_cli_in_the_spool_as_an_argv_list_with_no_shell(self):
+        with mock.patch("branchleft_slot.subprocess.run") as run:
+            bs.RealSlotOps().purge_lease("2", VALID_LEASE)
+        run.assert_called_once()
+        args, kwargs = run.call_args
+        self.assertEqual(
+            args[0],
+            [
+                "docker",
+                "compose",
+                "-f",
+                bs.SPOOL_COMPOSE_PATH,
+                "exec",
+                "-T",
+                bs.SPOOL_SERVICE,
+                "node",
+                "dist/cli.js",
+                "purge-lease",
+                VALID_LEASE,
+            ],
+        )
+        self.assertNotIn("shell", kwargs)
+        self.assertTrue(kwargs["check"])
+
+    def test_the_lease_pattern_is_the_one_the_broker_issues(self):
+        # render-core/src/lease.ts: LEASE_ID_PATTERN = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/
+        self.assertEqual(bs.LEASE_ID_PATTERN.pattern, "[0-7][0-9A-HJKMNP-TV-Z]{25}")
 
 
 if __name__ == "__main__":

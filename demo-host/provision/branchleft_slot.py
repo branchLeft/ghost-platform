@@ -62,6 +62,19 @@ IMAGE_STAGING_DIR = "/var/lib/branchleft-broker/image-tmp"
 IMAGE_STAGING_FILENAME = "image.tar"
 IMAGE_LOAD_PATH = f"{IMAGE_STAGING_DIR}/{IMAGE_STAGING_FILENAME}"
 
+# `purge-lease <slot> <lease-id>`: mailgun-shim's own `purge-lease` CLI, run
+# inside the spool container on this host, deletes the lease's unsent mail.
+# The lease id is exactly the form the broker issues (`render-core`'s
+# `LEASE_ID_PATTERN` in `render-core/src/lease.ts`: 26 uppercase Crockford
+# base32 characters, the first at most 7). Mirrored here as the slot table
+# is, and pinned to the same string by a drift guard in
+# `test_branchleft_slot.py`. Matched with `fullmatch`, never a bare `$`,
+# which would accept a trailing newline.
+PURGE_LEASE = "purge-lease"
+LEASE_ID_PATTERN = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
+SPOOL_SERVICE = "mail-spool"
+SPOOL_PURGE_TIMEOUT_SECONDS = 60
+
 # Root-side bounds `RealSlotOps.load_image` enforces itself, whether or not
 # the broker's own `BROKER_IMAGE_MAX_BYTES` and wrapper timeout caught
 # anything: a compromised broker skips its checks, so this process cannot
@@ -633,7 +646,13 @@ class LoadInvocation:
     """
 
 
-Invocation = Union[ResetInvocation, ColourInvocation, LoadInvocation]
+@dataclass(frozen=True)
+class PurgeLeaseInvocation:
+    slot: str
+    lease: str
+
+
+Invocation = Union[ResetInvocation, ColourInvocation, LoadInvocation, PurgeLeaseInvocation]
 
 
 def parse_invocation(argv: Sequence[str]) -> Invocation:
@@ -645,6 +664,14 @@ def parse_invocation(argv: Sequence[str]) -> Invocation:
     why that absence is the property under test, and how the `load` verb's
     single-literal argument gets the identical scrutiny.
     """
+    if len(argv) == 3 and argv[0] == PURGE_LEASE:
+        _, slot, lease = argv
+        if slot in SLOT_NAMES and LEASE_ID_PATTERN.fullmatch(lease) is not None:
+            return PurgeLeaseInvocation(slot=slot, lease=lease)
+        raise InvalidInvocation(
+            f"refused: {list(argv)!r} is not the enumerated purge-lease form "
+            f"({PURGE_LEASE!r} <enumerated slot> <26-character lease id>)"
+        )
     if len(argv) == 2:
         first, second = argv
         if first == LOAD:
@@ -686,6 +713,7 @@ class SlotOps(Protocol):
     def remove_file_if_present(self, path: str) -> None: ...
     def recreate_empty_dir(self, path: str) -> None: ...
     def load_image(self, path: str) -> None: ...
+    def purge_lease(self, slot: str, lease: str) -> None: ...
 
 
 def _stream_checked_bytes_into_docker_load(fd: int, expected_bytes: int) -> bytes:
@@ -1054,6 +1082,32 @@ class RealSlotOps:
     def systemctl(self, action: str, unit: str) -> None:
         subprocess.run(["systemctl", action, unit], check=True)
 
+    def purge_lease(self, slot: str, lease: str) -> None:
+        """Runs mailgun-shim's own `purge-lease` inside the spool container.
+        List-form argv, never a shell; `lease` is already matched against
+        `LEASE_ID_PATTERN` by `parse_invocation`. `slot` is validated there too
+        and names no path or container here: the spool is one container shared
+        by every slot.
+        """
+        subprocess.run(
+            [
+                "docker",
+                "compose",
+                "-f",
+                SPOOL_COMPOSE_PATH,
+                "exec",
+                "-T",
+                SPOOL_SERVICE,
+                "node",
+                "dist/cli.js",
+                PURGE_LEASE,
+                lease,
+            ],
+            check=True,
+            stdin=subprocess.DEVNULL,
+            timeout=SPOOL_PURGE_TIMEOUT_SECONDS,
+        )
+
     def unit_is_stopped(self, unit: str) -> bool:
         """True when systemd has no such unit loaded, or it is inactive.
         Reads two fixed properties with `systemctl show`; a property that
@@ -1339,6 +1393,12 @@ def _stop_colour_for_reset(ops: SlotOps, unit: str) -> None:
 
 
 def perform(invocation: Invocation, ops: SlotOps) -> None:
+    if isinstance(invocation, PurgeLeaseInvocation):
+        # The spool is shared by every slot and purging one lease touches
+        # only that lease's rows, so there is no slot lock to take. A failure
+        # raises: the broker's reset then ends `error`, never `free`.
+        ops.purge_lease(invocation.slot, invocation.lease)
+        return
     if isinstance(invocation, LoadInvocation):
         # Not slot-scoped, so it never takes `_acquire_slot_lock` -- there is
         # no slot name to lock on, and the image being loaded is shared

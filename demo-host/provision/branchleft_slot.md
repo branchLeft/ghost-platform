@@ -595,3 +595,24 @@ check, not the size cap or the timeout, is the content control (see "What
 load pins, precisely" above). Whether sudo relays a signal from the broker
 through to this wrapper on a real host has **not been verified**; the timeout
 above does not depend on that relay.
+
+## The purge-lease verb
+
+`purge-lease <slot> <lease-id>` is the broker's reset step that removes the
+lease's unsent mail (`services/broker/src/wrapper.ts`, `purgeLease`). It is the
+only verb with three arguments that is not a colour verb, so `parse_invocation`
+checks it first, by its own literal, before the colour and reset shapes.
+
+The slot must be in `SLOT_NAMES`. The lease id must fully match
+`LEASE_ID_PATTERN`, the form `render-core` issues (26 uppercase Crockford
+characters, the first at most 7). Anything else, including an extra argument or
+shell metacharacters, is refused before anything runs.
+
+The purge runs mailgun-shim's own `purge-lease` CLI inside the spool container,
+through `docker compose -f SPOOL_COMPOSE_PATH exec -T mail-spool node dist/cli.js
+purge-lease <lease-id>`. The argv is a list, never a shell string. A non-zero exit
+raises, so the broker's reset ends `error`, not `free`.
+
+The sudoers grant that lets the broker run this verb is a separate shared-infra
+change and is not in this file. Until it lands, sudo refuses the call and the
+reset ends `error`.

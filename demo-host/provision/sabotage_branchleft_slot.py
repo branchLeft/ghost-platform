@@ -216,6 +216,21 @@ SABOTAGES = [
     ("the gate pin is read without the root-owned file checks",
      '    text = _read_root_owned_text(path, _SIDECAR_IMAGE_ENV_READ_BYTES)\n    if text is None:\n        return None\n    match = _GATE_PIN_LINE',
      '    try:\n        text = open(path, encoding="utf-8").read()\n    except OSError:\n        return None\n    match = _GATE_PIN_LINE'),
+    ("purge-lease: the slot is not checked against the enumerated table",
+     'if slot in SLOT_NAMES and LEASE_ID_PATTERN.fullmatch(lease) is not None:',
+     'if LEASE_ID_PATTERN.fullmatch(lease) is not None:'),
+    ("purge-lease: the lease id is not checked against the broker's form",
+     'if slot in SLOT_NAMES and LEASE_ID_PATTERN.fullmatch(lease) is not None:',
+     'if slot in SLOT_NAMES:'),
+    ("purge-lease: the lease id is matched with a bare $, which takes a trailing newline",
+     'if slot in SLOT_NAMES and LEASE_ID_PATTERN.fullmatch(lease) is not None:',
+     'if slot in SLOT_NAMES and re.match(r"[0-7][0-9A-HJKMNP-TV-Z]{25}$", lease) is not None:'),
+    ("purge-lease: an extra argument is taken and ignored",
+     'if len(argv) == 3 and argv[0] == PURGE_LEASE:\n        _, slot, lease = argv',
+     'if len(argv) >= 3 and argv[0] == PURGE_LEASE:\n        _, slot, lease = argv[0], argv[1], argv[2]'),
+    ("purge-lease: the spool command runs through a shell",
+     '                PURGE_LEASE,\n                lease,\n            ],\n            check=True,',
+     '                PURGE_LEASE,\n                lease,\n            ],\n            check=True, shell=True,'),
 ]
 
 
