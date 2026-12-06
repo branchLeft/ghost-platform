@@ -34,6 +34,7 @@ export {
   isListed,
   type CuratedChoice,
 } from '../curatedLists.js';
+export { isReservedTestAddress } from '../reservedTestAddress.js';
 export {
   DemoExtensionExistsError,
   InvalidDemoExtensionError,

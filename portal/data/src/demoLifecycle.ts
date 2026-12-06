@@ -15,6 +15,7 @@ export {
   LEASE_DAYS,
   NEXT_STATES,
   SLOT_COUNT,
+  TEST_ADDRESS_FREE_SLOTS,
   SLOT_HOLDING_STATES,
   TERMINAL_STATES,
   isAllowedTransition,
@@ -148,9 +149,15 @@ export class ExtensionRefusedError extends Error {
  * one-based, so the first in line is 1.
  */
 export interface Admission {
+  /** The event recorded; for a held-back request, the unchanged VERIFIED row. */
   event: DemoEventView;
-  state: 'CLAIMED' | 'WAITING';
-  /** Where the request stands on the waiting list; null when it was given a slot. */
+  /**
+   * CLAIMED or WAITING for a prospect. HELD_BACK is only ever given to a
+   * reserved test address: its request stays VERIFIED, is not queued and is
+   * decided again on a later pass.
+   */
+  state: 'CLAIMED' | 'WAITING' | 'HELD_BACK';
+  /** Where the request stands on the waiting list; null when it was given a slot or held back. */
   queuePosition: number | null;
 }
 
