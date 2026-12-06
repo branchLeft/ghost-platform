@@ -129,16 +129,37 @@ export class DemoExistsError extends Error {
 export class ExtensionRefusedError extends Error {
   constructor(
     readonly demoId: string,
-    readonly reason: 'state' | 'spent' | 'consent'
+    readonly reason: 'state' | 'spent' | 'consent' | 'ended'
   ) {
     super(
       reason === 'state'
         ? `demo ${demoId} can be extended only while LIVE or EXPIRING`
         : reason === 'spent'
           ? `demo ${demoId} has used its one self-service extension`
-          : `demo ${demoId} has no recorded extension request with consent`
+          : reason === 'ended'
+            ? `demo ${demoId} has a recorded request to end it, so it is not extended`
+            : `demo ${demoId} has no recorded extension request with consent`
     );
     this.name = 'ExtensionRefusedError';
+  }
+}
+
+/**
+ * An end the rules do not give: the demo is not LIVE or EXTENDED (so it holds
+ * no slot to give up early, or is already ending), or the prospect's request to
+ * end it is not on record.
+ */
+export class EndRefusedError extends Error {
+  constructor(
+    readonly demoId: string,
+    readonly reason: 'state' | 'request'
+  ) {
+    super(
+      reason === 'state'
+        ? `demo ${demoId} can be ended on request only while LIVE or EXTENDED`
+        : `demo ${demoId} has no recorded request to end it`
+    );
+    this.name = 'EndRefusedError';
   }
 }
 
@@ -261,6 +282,16 @@ export function assertExtensionAllowed(
 ): void {
   if (state !== 'LIVE' && state !== 'EXPIRING') throw new ExtensionRefusedError(demoId, 'state');
   if (extensionsTaken > 0) throw new ExtensionRefusedError(demoId, 'spent');
+}
+
+/**
+ * Refuses an end on request outside LIVE or EXTENDED. A demo already EXPIRING
+ * is on its way out and a PROMOTING one is not the prospect's to end here.
+ *
+ * @throws EndRefusedError
+ */
+export function assertEndAllowed(demoId: string, state: DemoState): void {
+  if (state !== 'LIVE' && state !== 'EXTENDED') throw new EndRefusedError(demoId, 'state');
 }
 
 /**

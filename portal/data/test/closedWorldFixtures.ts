@@ -560,6 +560,32 @@ export const MORE_EXTRAS: readonly Tamper[] = [
     expect: /extra M20: policy extension_insert on portal.demo_extension_request/,
   },
   {
+    id: 'M06',
+    title: 'SELECT on the end requests given to the front door role',
+    apply: [[P, 'GRANT SELECT ON portal.demo_end_request TO portal_prospect']],
+    undo: [[P, 'REVOKE SELECT ON portal.demo_end_request FROM portal_prospect']],
+    expect: /extra M06: SELECT on table portal.demo_end_request to portal_prospect/,
+  },
+  {
+    id: 'M06',
+    title: 'DELETE on the end requests given to the lifecycle role',
+    apply: [[P, 'GRANT DELETE ON portal.demo_end_request TO portal_provisioner']],
+    undo: [[P, 'REVOKE DELETE ON portal.demo_end_request FROM portal_provisioner']],
+    expect: /extra M06: DELETE on table portal.demo_end_request to portal_provisioner/,
+  },
+  {
+    id: 'M20',
+    title: 'the end insert policy opened to every demo',
+    apply: [[P, 'ALTER POLICY end_insert ON portal.demo_end_request WITH CHECK (true)']],
+    undo: [
+      [
+        P,
+        'ALTER POLICY end_insert ON portal.demo_end_request WITH CHECK (EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = demo_end_request.demo_id))',
+      ],
+    ],
+    expect: /extra M20: policy end_insert on portal.demo_end_request/,
+  },
+  {
     id: 'M21',
     title: 'the consent-wording check dropped from the extension requests',
     apply: [

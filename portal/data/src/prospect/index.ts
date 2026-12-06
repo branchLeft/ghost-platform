@@ -18,7 +18,8 @@ import {
   parseDemoExtension,
   type DemoExtensionInput,
 } from '../demoExtension.js';
-import { demoExtensionRequest, demoRequest } from '../schema.js';
+import { NoDemoToEndError } from '../demoEnd.js';
+import { demoEndRequest, demoExtensionRequest, demoRequest } from '../schema.js';
 
 export {
   DemoRequestExistsError,
@@ -40,6 +41,7 @@ export {
   NoDemoToExtendError,
   type DemoExtensionInput,
 } from '../demoExtension.js';
+export { NoDemoToEndError } from '../demoEnd.js';
 
 /**
  * The front door's path: a separate entry point on purpose, used by the
@@ -160,6 +162,34 @@ export class ProspectDb {
         }
         throw error;
       }
+      return { demoId: own.demoId };
+    });
+  }
+
+  /**
+   * Records the signed-in address's request to end its own demo now, and
+   * returns the demo's id. The demo is found through the address's own request
+   * under the row policy, and the table's insert policy admits the row only for
+   * that demo, so no other address's demo can be ended from here. Asking twice
+   * is the same as asking once. The time is the database's. This records the
+   * prospect's say-so and nothing more: the lifecycle worker ends the demo, and
+   * the reaper resets the slot.
+   *
+   * @throws InvalidDemoRequestError when the address is not one the table could hold
+   * @throws NoDemoToEndError
+   */
+  async requestEnd(verifiedAddress: string): Promise<{ demoId: string }> {
+    const address = parseVerifiedAddress(verifiedAddress);
+    return this.run(async (tx) => {
+      await bind(tx, 'portal.prospect_address', address);
+      // The newest row is the open claim (see ownRequest).
+      const [own] = await tx
+        .select({ demoId: demoRequest.demoId })
+        .from(demoRequest)
+        .orderBy(desc(demoRequest.submittedAt), desc(demoRequest.demoId))
+        .limit(1);
+      if (own === undefined) throw new NoDemoToEndError();
+      await tx.insert(demoEndRequest).values({ demoId: own.demoId }).onConflictDoNothing();
       return { demoId: own.demoId };
     });
   }

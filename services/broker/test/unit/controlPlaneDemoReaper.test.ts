@@ -10,13 +10,28 @@ const SLOT_HOLDING = new Set(['LIVE', 'EXTENDED', 'EXPIRING']);
  * `due` is the set of demos whose term has passed by the database's clock; a
  * test moves a demo out of it to model an extension that landed in between.
  */
-function fakeStore(terms: ExpiredTerm[], hostnames: Record<string, string | null> = {}) {
+function fakeStore(
+  terms: ExpiredTerm[],
+  hostnames: Record<string, string | null> = {},
+  ended: string[] = []
+) {
   const writes: string[] = [];
+  const asked = new Set(ended);
   const retired = new Set<string>();
   const state = new Map(terms.map((t) => [t.demoId, t.state]));
   const due = new Set(terms.map((t) => t.demoId));
   let sweeping = false;
   const store: ReaperStore = {
+    async endRequested() {
+      return [...asked].filter((id) => ['LIVE', 'EXTENDED'].includes(state.get(id) ?? ''));
+    },
+    async endAtRequest(demoId) {
+      if (!asked.has(demoId))
+        throw Object.assign(new Error('no request'), { name: 'EndRefusedError' });
+      writes.push(`END:${demoId}`);
+      state.set(demoId, 'EXPIRING');
+      due.add(demoId);
+    },
     async expiredTerms() {
       return terms
         .filter((t) => due.has(t.demoId) && SLOT_HOLDING.has(state.get(t.demoId) ?? ''))
@@ -95,6 +110,63 @@ describe('the demo reaper sweep', () => {
     expect(slots).toEqual([SLOT]);
     expect(writes).toEqual(['EXPIRING:d1', 'retire:abc', 'PURGED:d1']);
     expect(pings).toBe(1);
+  });
+
+  it('a demo the prospect asked to end is ended, reset and recorded PURGED in the same sweep', async () => {
+    // Its term is in the future: not offered as expired until the end moves it.
+    const inTerm: ExpiredTerm = { demoId: 'd9', state: 'LIVE' };
+    const { store, writes, due } = fakeStore([inTerm], {}, ['d9']);
+    due.delete('d9');
+    const { slots, broker } = fakeBroker('free');
+    const report = await sweepOnce({
+      store,
+      broker,
+      slotOf: async () => SLOT,
+      ping: async () => {},
+      log: () => {},
+    });
+    expect(report.outcomes.get('d9')).toBe('purged');
+    expect(slots).toEqual([SLOT]);
+    expect(writes).toEqual(['END:d9', 'retire:abc', 'PURGED:d9']);
+  });
+
+  it('a demo nobody asked to end, still in term, is left alone: no end, no reset', async () => {
+    const inTerm: ExpiredTerm = { demoId: 'd8', state: 'LIVE' };
+    const { store, writes, due } = fakeStore([inTerm]);
+    due.delete('d8');
+    const { slots, broker } = fakeBroker('free');
+    const report = await sweepOnce({
+      store,
+      broker,
+      slotOf: async () => SLOT,
+      ping: async () => {},
+      log: () => {},
+    });
+    expect(report.outcomes.size).toBe(0);
+    expect(slots).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  it('an end the store refuses is logged and does not stop the others or the sweep', async () => {
+    const { store, writes } = fakeStore([EXPIRED], {}, ['d1', 'ghost']);
+    const { broker } = fakeBroker('free');
+    const logs: string[] = [];
+    const ended = store.endAtRequest;
+    store.endAtRequest = async (demoId) => {
+      if (demoId === 'd1') throw Object.assign(new Error('nope'), { name: 'EndRefusedError' });
+      return ended.call(store, demoId);
+    };
+    store.endRequested = async () => ['d1', 'ghost'];
+    const report = await sweepOnce({
+      store,
+      broker,
+      slotOf: async () => SLOT,
+      ping: async () => {},
+      log: (line) => logs.push(line),
+    });
+    expect(logs.some((line) => line.includes('d1') && line.includes('EndRefusedError'))).toBe(true);
+    expect(report.outcomes.get('d1')).toBe('purged');
+    expect(writes).toContain('PURGED:d1');
   });
 
   it('a lease in term is untouched: it is not offered to the reaper, so nothing is written', async () => {
@@ -225,6 +297,10 @@ describe('the demo reaper sweep', () => {
 
   it('a failed sweep query does not ping the dead-man signal', async () => {
     const store: ReaperStore = {
+      async endRequested() {
+        return [];
+      },
+      async endAtRequest() {},
       async expiredTerms() {
         throw new Error('database unreachable');
       },

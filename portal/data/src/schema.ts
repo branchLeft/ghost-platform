@@ -1140,6 +1140,41 @@ export const demoExtensionRequest = portal
   )
   .enableRLS();
 
+/**
+ * The prospect's request to end their own demo now. One row per demo for all
+ * time: the demo's end is once. The row carries only the database's time of
+ * the request. It is the consent the lifecycle worker looks for before it
+ * moves a term to now, so the worker never ends a demo on its own say-so.
+ * The front door files it only for the demo whose own request holds the
+ * address its transaction bound (the same policy shape as the extension
+ * request), and the lifecycle worker reads it.
+ */
+export const demoEndRequest = portal
+  .table(
+    'demo_end_request',
+    {
+      demoId: uuid('demo_id')
+        .primaryKey()
+        .references(() => demoRequest.demoId),
+      requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      pgPolicy('end_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalProspect,
+        withCheck: sql`EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = ${table.demoId})`,
+      }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
+
 /** What a queue item is about; the content itself is never stored. */
 export const SUBJECT_KINDS = ['comment', 'post'] as const;
 export type SubjectKind = (typeof SUBJECT_KINDS)[number];

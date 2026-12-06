@@ -459,6 +459,7 @@ describe('--add-principals on a real server', () => {
         `created portal_documents_reader, ${DOCUMENTS_READER}`,
         `${DOCUMENTS_READER} created with the password it was given`,
         'applied migration 0026_documents_reader_policy',
+        'applied migration 0027_demo_end_request',
         'post-check passed: the server matches the manifest',
         'portal principals complete',
       ])

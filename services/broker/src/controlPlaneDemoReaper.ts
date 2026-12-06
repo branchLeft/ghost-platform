@@ -19,6 +19,18 @@ export interface ExpiredTerm {
  * `expiredTerms` answers by the database's clock; the reaper never passes a time.
  */
 export interface ReaperStore {
+  /**
+   * The demos a prospect has asked to end that still hold a slot they can give
+   * up early (LIVE or EXTENDED). Answered by the database's own record of the
+   * prospect's request; the reaper never ends a demo that is not on this list.
+   */
+  endRequested(): Promise<readonly string[]>;
+  /**
+   * Ends one such demo at the prospect's request: the store refuses unless the
+   * request is on record, and moves the term's end to now, which makes the
+   * demo an expired term for this same sweep.
+   */
+  endAtRequest(demoId: string): Promise<unknown>;
   expiredTerms(): Promise<readonly ExpiredTerm[]>;
   /**
    * Moves the demo to EXPIRING if, re-checked in the same transaction as the
@@ -97,8 +109,26 @@ async function reapOne(deps: ReaperDeps, term: ExpiredTerm): Promise<ReapOutcome
   }
 }
 
+/**
+ * Ends every demo a prospect asked to end, so the expiry step below finds it
+ * with its term passed. A demo that cannot be ended now (it moved on, or the
+ * store refused) is logged and left for the next sweep; one demo never stops
+ * the others. Reason codes only.
+ */
+async function endRequestedDemos(deps: ReaperDeps): Promise<void> {
+  for (const demoId of await deps.store.endRequested()) {
+    try {
+      await deps.store.endAtRequest(demoId);
+      deps.log(`reap demo ${demoId}: ended at the prospect's request`);
+    } catch (error) {
+      deps.log(`reap demo ${demoId}: end request not applied (${(error as Error).name})`);
+    }
+  }
+}
+
 /** One sweep's body, run only while it holds the store's guard. */
 async function runSweep(deps: ReaperDeps): Promise<SweepReport> {
+  await endRequestedDemos(deps);
   const terms = await deps.store.expiredTerms();
   const outcomes = new Map<string, ReapOutcome>();
   for (const term of terms) {
