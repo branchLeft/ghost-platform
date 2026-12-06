@@ -201,6 +201,8 @@ const ERASURE_HISTORY = '0025_tenant_history_erasure';
 /** The documents gate's row policy on the acceptances. */
 export const DOCUMENTS_READER_MIGRATION = '0026_documents_reader_policy';
 const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
+/** The prospect's request to end their own demo now. */
+const DEMO_END = '0027_demo_end_request';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -713,6 +715,19 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['SELECT'] },
       ],
     },
+    // ProspectDb.requestEnd inserts, and the table's row policy admits the
+    // insert only for the demo whose request holds the address the transaction
+    // bound. ProvisionerDb.endRequested and endAtRequest read. No role updates
+    // or deletes a request, so a recorded end cannot be taken back or altered.
+    {
+      kind: 'table',
+      identity: 'portal.demo_end_request',
+      since: DEMO_END,
+      grants: [
+        { grantee: 'prospectRole', privileges: ['INSERT'] },
+        { grantee: 'provisionerRole', privileges: ['SELECT'] },
+      ],
+    },
   ];
 }
 
@@ -752,6 +767,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   // Off until the status migration turns it on: a server held back verifies.
   'portal.demo_request': { enabled: true, forced: false, enabledFrom: STATUS_READ },
   'portal.demo_extension_request': { enabled: true, forced: false },
+  'portal.demo_end_request': { enabled: true, forced: false },
   'drizzle.__drizzle_migrations': { enabled: false, forced: false },
 };
 
@@ -1117,6 +1133,26 @@ export const POLICIES: readonly PolicyEntry[] = [
     'portal.demo_extension_request',
     'provisioner_read',
     DEMO_EXTENSION,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  // The front door files an end request only for the demo whose request holds
+  // the address its transaction bound; the lifecycle worker reads.
+  policy(
+    'portal.demo_end_request',
+    'end_insert',
+    DEMO_END,
+    'a',
+    'null',
+    '(EXISTS ( SELECT 1\n   FROM portal.demo_request\n  WHERE (demo_request.demo_id = demo_end_request.demo_id)))',
+    'prospectRole'
+  ),
+  policy(
+    'portal.demo_end_request',
+    'provisioner_read',
+    DEMO_END,
     'r',
     'true',
     'null',
@@ -1828,6 +1864,19 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_extension_request_pkey PRIMARY KEY (demo_id)',
       'index portal.demo_extension_request_pkey CREATE UNIQUE INDEX demo_extension_request_pkey ON ' +
         'portal.demo_extension_request USING btree (demo_id)',
+    ],
+  },
+  'portal.demo_end_request': {
+    since: DEMO_END,
+    lines: [
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column requested_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default requested_at now()',
+      'constraint demo_end_request_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) ' +
+        'REFERENCES portal.demo_request(demo_id)',
+      'constraint demo_end_request_pkey PRIMARY KEY (demo_id)',
+      'index portal.demo_end_request_pkey CREATE UNIQUE INDEX demo_end_request_pkey ON ' +
+        'portal.demo_end_request USING btree (demo_id)',
     ],
   },
 };

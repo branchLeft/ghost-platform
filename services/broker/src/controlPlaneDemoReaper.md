@@ -3,7 +3,11 @@
 The control-plane demo reaper (LLD-12 section 03, the lease's end; design in
 ghost-platform-docs 19-try-it-now-design/12a). One sweep finds every demo
 whose term has passed while it still holds a slot, and for each one, in
-order:
+order. Before that, one step ends the demos whose prospect asked to end them
+(the front door's "end my demo now"): the store moves each one's term to now,
+refusing unless the prospect's request is on record, so the demo is an expired
+term for this same sweep and takes the path below like any other. A demo that
+cannot be ended is logged and left for the next sweep.
 
 1. moves the demo to EXPIRING, but only if, in the store's own transaction,
    it still holds a slot and its term has still passed (a demo extended or

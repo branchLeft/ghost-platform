@@ -14,6 +14,7 @@ import {
   DemoExistsError,
   DemoHostnameExistsError,
   EXTENSION_DAYS,
+  EndRefusedError,
   ExtensionRefusedError,
   HostnameAllocationRefusedError,
   HostnameRetiredError,
@@ -24,6 +25,7 @@ import {
   TEST_ADDRESS_FREE_SLOTS,
   UnknownDemoError,
   UnknownHostnameError,
+  assertEndAllowed,
   assertExtensionAllowed,
   assertTransitionAllowed,
   deriveEventView,
@@ -37,6 +39,8 @@ import {
   countDemosIn,
   countFailedHoldingSlot,
   dueSlotHolder,
+  endRequestExists,
+  endRequestedDemoIds,
   eventsOf,
   expiredTermRows,
   hostnameOf,
@@ -336,7 +340,48 @@ export class ProvisionerDb {
     if (asked === undefined || asked.consentWording.length === 0) {
       throw new ExtensionRefusedError(demoId, 'consent');
     }
+    // A demo the prospect asked to end is not given more time: ending is a
+    // decision the prospect made, and an extension must not undo it.
+    if (await this.run((tx) => endRequestExists(tx, demoId))) {
+      throw new ExtensionRefusedError(demoId, 'ended');
+    }
     return this.extend(demoId);
+  }
+
+  /**
+   * The demos a prospect has asked to end that still hold a slot they can give
+   * up early (LIVE or EXTENDED), oldest request first. Read only: each is
+   * decided in its own step, through `endAtRequest`.
+   */
+  endRequested(): Promise<string[]> {
+    return this.run((tx) => endRequestedDemoIds(tx));
+  }
+
+  /**
+   * Ends a demo at the prospect's request: LIVE or EXTENDED to EXPIRING, with
+   * the end of the term moved to the database's clock now and the term's issue
+   * time carried on. The term only ever moves earlier: a term already past its
+   * end keeps that end. It refuses unless the prospect's request to end the
+   * demo is on record, so the worker never ends a demo on its own say-so. The
+   * reaper's ordinary sweep then finds the term passed and resets the slot, the
+   * same path that ends every demo.
+   *
+   * @throws UnknownDemoError
+   * @throws EndRefusedError
+   * @throws ConcurrentTransitionError
+   */
+  async endAtRequest(demoId: string): Promise<DemoEventView> {
+    return this.run(async (tx) => {
+      const latest = await this.latestOrThrow(tx, demoId);
+      if (!(await endRequestExists(tx, demoId))) throw new EndRefusedError(demoId, 'request');
+      assertEndAllowed(demoId, latest.toState);
+      const term = carried(tx, latest);
+      const now: Term = {
+        issuedAt: term.issuedAt,
+        endsAt: sql`least(now(), ${term.endsAt})`,
+      };
+      return this.append(tx, latest, 'EXPIRING', now, 0);
+    });
   }
 
   /** The prospect's extension request for the demo; undefined when there is none. */

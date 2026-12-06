@@ -21,6 +21,7 @@ interface Reply {
 let server: Server;
 let origin: string;
 let submitted: DemoRequestInput[];
+let ended: string[];
 let session: () => Promise<typeof SIGNED_IN | undefined>;
 let handler: (
   req: import('node:http').IncomingMessage,
@@ -40,6 +41,10 @@ function options(
         return Promise.resolve({ demoId: 'demo-id' });
       },
       ownRequest: () => Promise.resolve(undefined),
+      requestEnd: (address) => {
+        ended.push(address);
+        return Promise.resolve({ demoId: 'demo-id' });
+      },
     },
     choices: {
       themes: [],
@@ -81,6 +86,7 @@ const postForm = (headers: Record<string, string> = {}, body = FORM) =>
 
 beforeAll(async () => {
   submitted = [];
+  ended = [];
   session = () => Promise.resolve(SIGNED_IN);
   handler = (req, res) => {
     throw new Error(`not started: ${String(req.url)} ${String(res.statusCode)}`);
@@ -121,6 +127,44 @@ describe('the origin check on every post', () => {
   it('does not check the origin of a get', async () => {
     const reply = await send('GET', '/');
     expect(reply.status).toBe(200);
+  });
+});
+
+describe('the end route through the server', () => {
+  const postEnd = (headers: Record<string, string> = {}) =>
+    send('POST', '/end', { 'content-type': 'application/x-www-form-urlencoded', ...headers });
+
+  it('refuses a cross-origin post to /end with 403 and records nothing', async () => {
+    ended = [];
+    expect((await postEnd({ origin: 'https://evil.example' })).status).toBe(403);
+    expect((await postEnd()).status).toBe(403);
+    expect(ended).toEqual([]);
+  });
+
+  it('records the signed-in address own end on a same-origin post and says it is done', async () => {
+    ended = [];
+    const reply = await postEnd({ origin });
+    expect(reply.status).toBe(200);
+    expect(reply.body).toContain('END_DEMO_DONE');
+    expect(ended).toEqual([SIGNED_IN.address]);
+  });
+
+  it('answers 401 and records nothing when nobody is signed in', async () => {
+    ended = [];
+    const before = session;
+    session = () => Promise.resolve(undefined);
+    try {
+      expect((await postEnd({ origin })).status).toBe(401);
+      expect(ended).toEqual([]);
+    } finally {
+      session = before;
+    }
+  });
+
+  it('shows the confirmation on a get', async () => {
+    const reply = await send('GET', '/end');
+    expect(reply.status).toBe(200);
+    expect(reply.body).toContain('END_DEMO_CONFIRM');
   });
 });
 

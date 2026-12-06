@@ -697,6 +697,38 @@ outside LIVE or EXPIRING refused; the front door refused another address's demo
 and an unbound insert; the front door's read, update and delete and the
 worker's update and delete refused with `42501`.
 
+## The demo end request
+
+A prospect may end their own demo now and hand the slot back. The request is
+`portal.demo_end_request` (migration `0027_demo_end_request`): the demo it is
+about and the database's time, nothing else. It is keyed on the demo id, so it is
+one row per demo for all time, and asking twice is the same as asking once.
+
+**Who writes and reads it.** `portal_prospect` can `INSERT`
+(`ProspectDb.requestEnd`), under the same insert policy shape as the extension
+request: the row is admitted only for the demo whose own request holds the address
+the transaction bound, so a prospect cannot end another address's demo and, with
+nothing bound, cannot end any. `portal_provisioner` can `SELECT`
+(`ProvisionerDb.endRequested`). No role reads it as the front door, updates it or
+deletes it.
+
+**The end.** `ProvisionerDb.endAtRequest(demoId)` refuses unless the request is on
+record (`EndRefusedError`, reason `request`) and unless the demo is LIVE or
+EXTENDED (reason `state`). It then appends EXPIRING with the term's issue time
+carried on and its end set to the database's clock now (`least(now(), end)`, so a
+term already past keeps its end and an end is never moved later). The reaper's
+ordinary sweep then finds the term passed and sends the signed `/reset`, so a
+slot is freed by the path that ends every demo: nothing here resets a slot and no
+identity is treated differently. A demo the prospect asked to end is not extended
+(`ExtensionRefusedError`, reason `ended`).
+
+Control cases (`test/demoEnd.test.ts`): the request recorded for the address's own
+demo, twice as one row, refused for an unknown address; the worker's EXPIRING row
+with the issue time carried and the end at the record time; a past end kept; no
+request or a state outside LIVE and EXTENDED refused with nothing written; the
+front door refused another address's demo, an unbound insert, and any read, update
+or delete; the worker refused an insert or delete.
+
 ## Tenant erasure requests
 
 `portal.tenant_erasure_request` is a tenant's own request to erase its whole

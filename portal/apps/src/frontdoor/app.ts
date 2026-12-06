@@ -2,11 +2,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { renderPage } from '../shell/html.js';
 import { handleDemoRequest, type DemoRequestPorts } from './demoRequestRoute.js';
 import type { DemoRequestChoices } from './demoRequestPage.js';
+import { handleEnd, type EndPorts } from './endRoute.js';
 import { handleProvision, type ProvisionPorts } from './provisionRoute.js';
 import type { LogoCheckOptions } from './logoCheck.js';
 
 /**
- * The front door's HTTP surface: three paths, one origin check on every post,
+ * The front door's HTTP surface: four paths, one origin check on every post,
  * and the security headers every portal page carries. It holds no storage
  * and no socket of its own: the routes take their ports from the entry point,
  * and the signed-in address comes from `session`, which is the one seam the
@@ -23,7 +24,7 @@ export interface FrontDoorOptions {
   readonly publicOrigin: string;
   /** Reads the signed-in session from a request; undefined is signed out. A throw is a 503. */
   readonly session: (request: IncomingMessage) => Promise<FrontDoorSession | undefined>;
-  readonly demo: DemoRequestPorts & ProvisionPorts;
+  readonly demo: DemoRequestPorts & ProvisionPorts & EndPorts;
   readonly choices: DemoRequestChoices;
   readonly logo: LogoCheckOptions;
   /** Receives one line per swallowed error: the step and the error's name only. */
@@ -81,7 +82,8 @@ export function createFrontDoor(options: FrontDoorOptions) {
     const method = request.method ?? 'GET';
     const isForm = path === '/' || path === '/request';
     const isProvision = path === '/provision';
-    if (!isForm && !isProvision) return send(response, 404, 'NOT_FOUND');
+    const isEnd = path === '/end';
+    if (!isForm && !isProvision && !isEnd) return send(response, 404, 'NOT_FOUND');
     if (method === 'POST' && request.headers.origin !== options.publicOrigin) {
       return send(response, 403, 'FORBIDDEN');
     }
@@ -101,20 +103,22 @@ export function createFrontDoor(options: FrontDoorOptions) {
         if (form === undefined) return send(response, 413, 'TOO_LARGE');
         fields = Object.fromEntries(form.entries());
       }
-      const result = isProvision
-        ? await handleProvision(
-            { method, verifiedAddress: session?.address },
-            { ports: options.demo }
-          )
-        : await handleDemoRequest(
-            {
-              method,
-              verifiedSubject: session?.subject,
-              verifiedAddress: session?.address,
-              fields,
-            },
-            { ports: options.demo, choices: options.choices, logo: options.logo }
-          );
+      const result = isEnd
+        ? await handleEnd({ method, verifiedAddress: session?.address }, { ports: options.demo })
+        : isProvision
+          ? await handleProvision(
+              { method, verifiedAddress: session?.address },
+              { ports: options.demo }
+            )
+          : await handleDemoRequest(
+              {
+                method,
+                verifiedSubject: session?.subject,
+                verifiedAddress: session?.address,
+                fields,
+              },
+              { ports: options.demo, choices: options.choices, logo: options.logo }
+            );
       return send(
         response,
         result.status,
