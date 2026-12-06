@@ -1,8 +1,9 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   CALLBACK_PATH,
   ROLE_OWNER,
@@ -28,6 +29,7 @@ import { startTestIdp, type TestIdp } from '../idpServer.js';
 import { generateTestCertificate } from '../selfSignedCert.js';
 import { startSmtpHarness, type SmtpHarness } from '../supportSmtpServer.js';
 import { freePort, startApp, waitUntilServing, type AppSpec, type Running } from './processes.js';
+import { MUTANT_DIR } from '../sourceSabotage.js';
 import { demoRequest } from '../../../data/src/schema.js';
 import type { Target } from './target.js';
 
@@ -109,9 +111,41 @@ export interface LiveRig extends LiveOrigins {
   close(): Promise<void>;
 }
 
+/**
+ * One line of the front door's built code, changed for a control case. `from`
+ * must occur exactly once in the file; `to` replaces it.
+ */
+export interface FrontDoorSabotage {
+  /** A file under `dist/frontdoor`, as the build names it, for example `provisionRoute.js`. */
+  readonly file: string;
+  readonly from: string;
+  readonly to: string;
+}
+
 export interface ContainerRigOptions {
   readonly allowPlaceholderCopy?: boolean;
   readonly publishedDocuments?: boolean;
+  /** Runs the front door from a copy of the built checkout with this change. A checkout target only. */
+  readonly frontdoorSabotage?: FrontDoorSabotage;
+}
+
+/** portal/apps, the folder whose `dist/` a checkout target runs. */
+const APPS_DIR = fileURLToPath(new URL('../../', import.meta.url));
+
+/**
+ * A copy of the built checkout, one front-door file changed, in a folder under
+ * portal/apps so the copy's bare imports still resolve to its node_modules.
+ */
+function sabotagedDist(sabotage: FrontDoorSabotage): { root: string; remove: () => void } {
+  const root = join(MUTANT_DIR, `journey-${randomBytes(6).toString('hex')}`);
+  cpSync(join(APPS_DIR, 'dist'), join(root, 'dist'), { recursive: true });
+  const path = join(root, 'dist', 'frontdoor', sabotage.file);
+  const source = readFileSync(path, 'utf8');
+  if (source.split(sabotage.from).length !== 2) {
+    throw new Error(`sabotage: ${sabotage.from} does not occur exactly once in ${sabotage.file}`);
+  }
+  writeFileSync(path, source.replace(sabotage.from, sabotage.to));
+  return { root, remove: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 export interface LiveRigOptions {
@@ -190,6 +224,9 @@ async function startLiveRig(origins: LiveOrigins): Promise<LiveRig> {
 async function startContainerRig(target: Target, options: ContainerRigOptions): Promise<Rig> {
   const adminUrl = process.env['PORTAL_TEST_DATABASE_URL'];
   if (adminUrl === undefined) throw new Error('PORTAL_TEST_DATABASE_URL is not set');
+  if (options.frontdoorSabotage !== undefined && target.kind !== 'dist') {
+    throw new Error('a front-door sabotage runs from the built checkout only, not an image');
+  }
   const cleanups: Array<() => Promise<void>> = [];
   const processes: Started[] = [];
   const close = async (): Promise<void> => {
@@ -384,11 +421,17 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
         CONSOLE_PROVISIONING_CREDENTIAL_FILE: ownerCredentialFile,
       },
     };
+    const sabotaged =
+      options.frontdoorSabotage === undefined
+        ? undefined
+        : sabotagedDist(options.frontdoorSabotage);
+    if (sabotaged !== undefined) cleanups.push(() => Promise.resolve(sabotaged.remove()));
     const frontdoor: AppSpec = {
       app: 'frontdoor',
       port: frontdoorPort,
       filesDir: dir,
       mountPoint: IMAGE_MOUNT,
+      ...(sabotaged === undefined ? {} : { distRoot: sabotaged.root }),
       env: {
         FRONTDOOR_PUBLIC_ORIGIN: frontdoorOrigin,
         FRONTDOOR_ISSUER_URL: idp.issuer,

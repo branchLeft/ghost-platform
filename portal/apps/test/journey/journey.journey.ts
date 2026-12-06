@@ -8,6 +8,7 @@ import {
   ACCEPTED_JOURNEY,
   DOCUMENT_SET_WALK,
   EXPLAINER_WALK,
+  FRONTDOOR_WALK,
   JOURNEY,
   MODERATION_SETTINGS_WALK,
   OWNER_PUBLISHES_DOCUMENT_WALK,
@@ -58,9 +59,11 @@ async function journeyContext(): Promise<JourneyContext> {
       realTenant: await (await newContext()).newPage(),
       owner: await (await newContext()).newPage(),
       visitor: await (await newContext()).newPage(),
+      prospect: await (await newContext()).newPage(),
     },
     portalOrigin: rig.portalOrigin,
     consoleOrigin: rig.consoleOrigin,
+    frontdoorOrigin: rig.frontdoorOrigin,
     idpOrigin: rig.idp.issuer,
     demoTenantId: rig.demoTenantId,
     realTenantId: rig.realTenantId,
@@ -266,4 +269,58 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
     );
     expect((failure as StepFailure).problems).toEqual(['shows LANDING_PLACEHOLDER']);
   });
+});
+
+describe('the front door in a browser', () => {
+  it('a signed-out provisioning request is refused; a prospect signs in, submits the form and a record exists; a logo is refused with no record', async () => {
+    const context = await journeyContext();
+    const results = await walk(FRONTDOOR_WALK, context, `${OUT}/front-door`);
+    expect(results.map((r) => r.id)).toEqual(FRONTDOOR_WALK.map((s) => s.id));
+  });
+
+  // Each control runs the built front door with one check taken out. The walk
+  // must stop at the step that checks it, and no other.
+  it.skipIf(target.kind !== 'dist')(
+    'control: with the signed-in check removed from the provisioning route, the refusal step is red and the walk stops there',
+    async () => {
+      await started?.close();
+      started = await startRig(target, {
+        frontdoorSabotage: {
+          file: 'provisionRoute.js',
+          from: 'if (request.verifiedAddress === undefined)',
+          to: 'if (false)',
+        },
+      });
+      const context = await journeyContext();
+      const failure = await walk(
+        FRONTDOOR_WALK,
+        context,
+        `${OUT}/control-front-door-provision`
+      ).catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(StepFailure);
+      expect((failure as StepFailure).stepId).toBe('frontdoor-provision-refused');
+      expect((failure as StepFailure).problems).toContain('missing SIGN_IN_REQUIRED_HEADING');
+    }
+  );
+
+  it.skipIf(target.kind !== 'dist')(
+    'control: with the logo check removed, a logo is recorded: the logo step is red and the walk stops there',
+    async () => {
+      await started?.close();
+      started = await startRig(target, {
+        frontdoorSabotage: {
+          file: 'demoRequestRoute.js',
+          from: 'await checkLogo(answers.logo, deps.logo)',
+          to: "'f'.repeat(64)",
+        },
+      });
+      const context = await journeyContext();
+      const failure = await walk(FRONTDOOR_WALK, context, `${OUT}/control-front-door-logo`).catch(
+        (e: unknown) => e
+      );
+      expect(failure).toBeInstanceOf(StepFailure);
+      expect((failure as StepFailure).stepId).toBe('frontdoor-logo-refused');
+      expect((failure as StepFailure).problems).toContain('missing DEMO_REQUEST_REFUSED_BODY');
+    }
+  );
 });
