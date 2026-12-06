@@ -6,6 +6,7 @@ import {
   PROV_DB,
   PROVISIONER,
   CONTROLLER,
+  DOCUMENTS_READER,
   MIGRATOR,
   OWNER,
   TENANT,
@@ -49,7 +50,7 @@ async function legacyServer(): Promise<void> {
  * the object id the server hands out.
  */
 function withoutVerifiers(lines: string[]): string[] {
-  const logins = [TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, MIGRATOR];
+  const logins = [TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, DOCUMENTS_READER, MIGRATOR];
   return lines
     .filter((line) => !logins.some((login) => line.startsWith(`${login} `)))
     .map((line) => line.replace(/pg_toast_\d+/g, 'pg_toast_N'))
