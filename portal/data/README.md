@@ -538,6 +538,18 @@ take the sixth slot. A demo that is not at `VERIFIED`, or that has no recorded
 request, is refused (`AdmissionRefusedError`) and nothing is written.
 `OwnerDb.waitingCount` is the console's count of demos on the list.
 
+**The reserved test address class.** An address on the reserved `.invalid`
+top-level domain (RFC 2606, RFC 6761; `isReservedTestAddress`, the one definition)
+is the class a live test signs in as. Admission treats it more strictly and never
+more generously: its request is `CLAIMED` only when at least two slots are free
+(`TEST_ADDRESS_FREE_SLOTS`) and nobody is waiting, and otherwise `admit` answers
+`HELD_BACK`: the request is not queued, nothing is written, and it stays
+`VERIFIED` to be decided again on a later pass. The decision sits inside the same
+advisory lock, so it cannot race a prospect, and a prospect's request is decided
+exactly as before. A reserved address can be verified only by seeding on our own
+side, since a verification mail to it is undeliverable by RFC, so the class
+reaches no one else.
+
 Control cases (each is a test that fails if the mechanism is removed): the
 full 14 by 14 matrix of states, through the operation and straight at the
 table; the term read back from the stored row; the extension's before and
@@ -602,7 +614,12 @@ lifecycle worker clears it in the same transaction as a FAILED event, which is
 the only role that may change it: `portal_provisioner` holds `UPDATE` on that
 column alone, and its row policy `provisioner_close_claim` admits only the value
 false. An address whose demo FAILED may therefore request again; any other state
-keeps the claim open. A flag left set after a FAILED fails closed.
+keeps the claim open. A flag left set after a FAILED fails closed. The one other
+case is a demo that was PURGED whose address is in the reserved test class: the
+claim is cleared in the same transaction as the PURGED event, so a repeated live
+test can ask again. Every other address that was PURGED stays refused until the
+owner rules otherwise (the re-demo ruling), and a reserved address whose demo
+ended any other way (KILLED, FROZEN, PROMOTED) keeps its claim open.
 
 **What the table checks.** The address is lower-case with one `@` and a dotted
 domain and at most 254 characters; the name, description, import source and

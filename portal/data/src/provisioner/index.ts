@@ -21,6 +21,7 @@ import {
   LEASE_DAYS,
   SLOT_COUNT,
   SLOT_HOLDING_STATES,
+  TEST_ADDRESS_FREE_SLOTS,
   UnknownDemoError,
   UnknownHostnameError,
   assertExtensionAllowed,
@@ -45,9 +46,11 @@ import {
 } from '../demoReads.js';
 import type { DemoRequestView } from '../demoRequest.js';
 import { deriveExtensionView, type DemoExtensionView } from '../demoExtension.js';
+import { isReservedTestAddress } from '../reservedTestAddress.js';
 import { demoExtensionRequest, demoRequest, demoStateEvent } from '../schema.js';
 
 export * from '../demoLifecycle.js';
+export { isReservedTestAddress } from '../reservedTestAddress.js';
 
 /**
  * The advisory lock every admission takes, so that two requests cannot both
@@ -135,6 +138,14 @@ export class ProvisionerDb {
    * transaction, so concurrent requests are decided one at a time: the
    * seventh can never also be given the sixth slot.
    *
+   * A request from a reserved test address (`isReservedTestAddress`) is
+   * decided under the same lock by a stricter rule: it is CLAIMED only when at
+   * least `TEST_ADDRESS_FREE_SLOTS` slots are free and nobody is waiting, and
+   * otherwise it is HELD_BACK: not queued, not recorded, still VERIFIED, so a
+   * live test can never take a prospect's last free slot or a place in the
+   * queue. The rule only removes capability from the class; a prospect's
+   * request is decided exactly as before.
+   *
    * @throws InvalidDemoIdError
    * @throws UnknownDemoError
    * @throws AdmissionRefusedError
@@ -146,12 +157,19 @@ export class ProvisionerDb {
       await tx.execute(sql`select pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
       const latest = await this.latestOrThrow(tx, id);
       if (latest.toState !== 'VERIFIED') throw new AdmissionRefusedError(id, 'state');
-      if ((await requestOf(tx, id)) === undefined) throw new AdmissionRefusedError(id, 'request');
+      const request = await requestOf(tx, id);
+      if (request === undefined) throw new AdmissionRefusedError(id, 'request');
       // A demo that FAILED with its slot not yet freed still holds it: the
       // worker retires the hostname only once the slot is free.
       const holding =
         (await countDemosIn(tx, SLOT_HOLDING_STATES)) + (await countFailedHoldingSlot(tx));
       const waiting = await countDemosIn(tx, ['WAITING']);
+      if (
+        isReservedTestAddress(request.verifiedAddress) &&
+        (waiting > 0 || SLOT_COUNT - holding < TEST_ADDRESS_FREE_SLOTS)
+      ) {
+        return { event: latest, state: 'HELD_BACK', queuePosition: null };
+      }
       const state = holding < SLOT_COUNT && waiting === 0 ? 'CLAIMED' : 'WAITING';
       const event = await this.append(tx, latest, state, carried(tx, latest), 0);
       return { event, state, queuePosition: state === 'WAITING' ? waiting + 1 : null };
@@ -406,6 +424,12 @@ export class ProvisionerDb {
     return this.run((tx) => requestOf(tx, demoId));
   }
 
+  /** Whether the demo's request holds a reserved test address. */
+  private async isTestDemo(tx: Tx, demoId: string): Promise<boolean> {
+    const request = await requestOf(tx, demoId);
+    return request !== undefined && isReservedTestAddress(request.verifiedAddress);
+  }
+
   private async latestOrThrow(tx: Tx, demoId: string): Promise<DemoEventView> {
     const latest = await latestEvent(tx, demoId);
     if (latest === undefined) throw new UnknownDemoError(demoId);
@@ -434,8 +458,11 @@ export class ProvisionerDb {
         })
         .returning(getTableColumns(demoStateEvent));
       // A FAILED demo releases its address for a new request: the flag
-      // is cleared in the same transaction as the event, and only then.
-      if (to === 'FAILED') {
+      // is cleared in the same transaction as the event, and only then. So
+      // does a PURGED demo whose address is a reserved test address, so a
+      // repeated live test can ask again; any other address that was PURGED
+      // needs the owner (the re-demo ruling).
+      if (to === 'FAILED' || (to === 'PURGED' && (await this.isTestDemo(tx, latest.demoId)))) {
         await tx
           .update(demoRequest)
           .set({ claimOpen: false })
