@@ -138,13 +138,8 @@ export class ProvisionerDb {
    * transaction, so concurrent requests are decided one at a time: the
    * seventh can never also be given the sixth slot.
    *
-   * A request from a reserved test address (`isReservedTestAddress`) is
-   * decided under the same lock by a stricter rule: it is CLAIMED only when at
-   * least `TEST_ADDRESS_FREE_SLOTS` slots are free and nobody is waiting, and
-   * otherwise it is HELD_BACK: not queued, not recorded, still VERIFIED, so a
-   * live test can never take a prospect's last free slot or a place in the
-   * queue. The rule only removes capability from the class; a prospect's
-   * request is decided exactly as before.
+   * A reserved test address is held back (HELD_BACK, still VERIFIED, never
+   * queued) unless `TEST_ADDRESS_FREE_SLOTS` slots are free; see the README.
    *
    * @throws InvalidDemoIdError
    * @throws UnknownDemoError
