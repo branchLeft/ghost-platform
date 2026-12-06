@@ -1,6 +1,5 @@
 /**
- * The test mail sink (ghost-platform-docs 19-try-it-now-design/12a, Question 2,
- * option M1). A reserved test address is one on the `.invalid` top-level domain,
+ * The test mail sink (option M1 of the live-journey mail design). A reserved test address is one on the `.invalid` top-level domain,
  * which RFC 2606 and RFC 6761 say is never delivered. Mail for such an address
  * is held here instead of going to a relay, and the live-journey runner reads
  * it back once, with a token, through `answerSinkRead`.
