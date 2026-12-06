@@ -39,7 +39,7 @@ function request(change: Partial<DemoRequestInput> = {}): DemoRequestInput {
   counter += 1;
   return {
     verifiedSubject: `subject-${counter}`,
-    verifiedAddress: `person-${counter}@example.invalid`,
+    verifiedAddress: `person-${counter}@example.test`,
     publicationName: `PUBLICATION_NAME_${counter}`,
     description: 'DESCRIPTION',
     accentColour: '#112233',

@@ -4,18 +4,20 @@
 // never repairs. A migration that adds an object needs an entry here, or the
 // migration-sync test fails before the migration can reach a server.
 
-/** The eleven principals, by the part each plays. */
+/** The thirteen principals, by the part each plays. */
 export type Principal =
   | 'tenantRole'
   | 'ownerRole'
   | 'provisionerRole'
   | 'prospectRole'
   | 'controllerRole'
+  | 'documentsReaderRole'
   | 'tenantLogin'
   | 'ownerLogin'
   | 'provisionerLogin'
   | 'prospectLogin'
   | 'controllerLogin'
+  | 'documentsReaderLogin'
   | 'migratorLogin';
 export type Grantee = Principal | 'PUBLIC';
 
@@ -24,6 +26,7 @@ export const OWNER_ROLE = 'portal_owner';
 export const PROVISIONER_ROLE = 'portal_provisioner';
 export const PROSPECT_ROLE = 'portal_prospect';
 export const CONTROLLER_ROLE = 'portal_controller';
+export const DOCUMENTS_READER_ROLE = 'portal_documents_reader';
 
 export interface Names {
   tenantRole: string;
@@ -31,11 +34,13 @@ export interface Names {
   provisionerRole: string;
   prospectRole: string;
   controllerRole: string;
+  documentsReaderRole: string;
   tenantLogin: string;
   ownerLogin: string;
   provisionerLogin: string;
   prospectLogin: string;
   controllerLogin: string;
+  documentsReaderLogin: string;
   migratorLogin: string;
 }
 
@@ -45,6 +50,7 @@ export function principalNames(
   provisionerLogin: string,
   prospectLogin: string,
   controllerLogin: string,
+  documentsReaderLogin: string,
   migratorLogin: string
 ): Names {
   return {
@@ -53,11 +59,13 @@ export function principalNames(
     provisionerRole: PROVISIONER_ROLE,
     prospectRole: PROSPECT_ROLE,
     controllerRole: CONTROLLER_ROLE,
+    documentsReaderRole: DOCUMENTS_READER_ROLE,
     tenantLogin,
     ownerLogin,
     provisionerLogin,
     prospectLogin,
     controllerLogin,
+    documentsReaderLogin,
     migratorLogin,
   };
 }
@@ -79,11 +87,15 @@ export const ROLE_ATTRIBUTES: Record<Principal, RoleAttributes> = {
   // The provisioning controller on ops1: reads the register and the owner's
   // approvals, column-limited and by policy, and writes nothing.
   controllerRole: { canLogin: false, bypassRls: false },
+  // The provisioning service's documents gate on ops1: reads the published
+  // documents and which versions each tenant accepted, and writes nothing.
+  documentsReaderRole: { canLogin: false, bypassRls: false },
   tenantLogin: { canLogin: true, bypassRls: false },
   ownerLogin: { canLogin: true, bypassRls: false },
   provisionerLogin: { canLogin: true, bypassRls: false },
   prospectLogin: { canLogin: true, bypassRls: false },
   controllerLogin: { canLogin: true, bypassRls: false },
+  documentsReaderLogin: { canLogin: true, bypassRls: false },
   // Owns the portal database and everything the migrations create, and applies
   // them. A login like the others: no superuser, no BYPASSRLS, no CREATEROLE,
   // no CREATEDB, no REPLICATION, and a member of no role. The database's
@@ -101,6 +113,7 @@ export const MEMBERSHIPS: readonly (readonly [Principal, Principal])[] = [
   ['provisionerLogin', 'provisionerRole'],
   ['prospectLogin', 'prospectRole'],
   ['controllerLogin', 'controllerRole'],
+  ['documentsReaderLogin', 'documentsReaderRole'],
 ];
 
 export type ObjectKind = 'database' | 'schema' | 'table' | 'sequence' | 'function';
@@ -173,7 +186,7 @@ export const STATUS_COLUMNS = {
 const QUEUE = '0013_moderation_item';
 const TENANT_BILLING = '0014_tenant_billing';
 const DEMO_EXTENSION = '0016_demo_extension_request';
-const DEMO_SLOT = '0026_demo_slot_binding';
+const DEMO_SLOT = '0028_demo_slot_binding';
 const TENANT_ERASURE = '0015_tenant_erasure_request';
 const PROFESSIONAL_ENQUIRY = '0017_professional_enquiry';
 const ACCOUNT = '0019_account_entity';
@@ -186,6 +199,11 @@ const FACTS = '0023_tenant_provisioning_facts_and_approval';
 /** The history function with the new fields, and the approvals' append-only triggers. */
 const FACTS_TRIGGERS = '0024_register_facts_history_and_approval_append_only';
 const ERASURE_HISTORY = '0025_tenant_history_erasure';
+/** The documents gate's row policy on the acceptances. */
+export const DOCUMENTS_READER_MIGRATION = '0026_documents_reader_policy';
+const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
+/** The prospect's request to end their own demo now. */
+const DEMO_END = '0027_demo_end_request';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -253,6 +271,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerLogin', privileges: ['CONNECT'] },
         { grantee: 'prospectLogin', privileges: ['CONNECT'] },
         { grantee: 'controllerLogin', privileges: ['CONNECT'] },
+        { grantee: 'documentsReaderLogin', privileges: ['CONNECT'] },
       ],
     },
     publicSchema(major),
@@ -319,6 +338,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['USAGE'] },
         { grantee: 'prospectRole', privileges: ['USAGE'] },
         { grantee: 'controllerRole', privileges: ['USAGE'] },
+        { grantee: 'documentsReaderRole', privileges: ['USAGE'] },
       ],
     },
     // TenantDb.ownRegistration, ownKind and scopeForOrganisation read; OwnerDb
@@ -519,6 +539,13 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'tenantRole', privileges: ['SELECT'] },
         { grantee: 'ownerRole', privileges: ['INSERT', 'SELECT'] },
       ],
+      // The documents gate reads the versions in force. They hold no tenant's data.
+      added: [
+        {
+          since: DOCUMENTS_READER,
+          grants: [{ grantee: 'documentsReaderRole', privileges: ['SELECT'] }],
+        },
+      ],
     },
     // TenantDb.acceptDocument inserts and reads the tenant's own acceptances;
     // the owner reads. Nothing updates or deletes an acceptance.
@@ -529,6 +556,20 @@ export function manifest(major: number, database: string): readonly ManifestObje
       grants: [
         { grantee: 'tenantRole', privileges: ['INSERT', 'SELECT'] },
         { grantee: 'ownerRole', privileges: ['SELECT'] },
+      ],
+      // The documents gate reads which version of which document each tenant accepted, and
+      // not who accepted it or when: three columns, and no more.
+      added: [
+        {
+          since: DOCUMENTS_READER,
+          grants: [
+            {
+              grantee: 'documentsReaderRole',
+              privileges: ['SELECT'],
+              columns: ['tenant_id', 'kind', 'version'],
+            },
+          ],
+        },
       ],
     },
     // TenantDb.moderationSettings reads and saveModerationSettings inserts
@@ -689,6 +730,19 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['SELECT'] },
       ],
     },
+    // ProspectDb.requestEnd inserts, and the table's row policy admits the
+    // insert only for the demo whose request holds the address the transaction
+    // bound. ProvisionerDb.endRequested and endAtRequest read. No role updates
+    // or deletes a request, so a recorded end cannot be taken back or altered.
+    {
+      kind: 'table',
+      identity: 'portal.demo_end_request',
+      since: DEMO_END,
+      grants: [
+        { grantee: 'prospectRole', privileges: ['INSERT'] },
+        { grantee: 'provisionerRole', privileges: ['SELECT'] },
+      ],
+    },
   ];
 }
 
@@ -729,6 +783,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.demo_request': { enabled: true, forced: false, enabledFrom: STATUS_READ },
   'portal.demo_extension_request': { enabled: true, forced: false },
   'portal.demo_slot_binding': { enabled: false, forced: false },
+  'portal.demo_end_request': { enabled: true, forced: false },
   'drizzle.__drizzle_migrations': { enabled: false, forced: false },
 };
 
@@ -851,7 +906,8 @@ export interface PolicyEntry {
   name: string;
   since: string;
   /** The principal the policy is written `TO`; the tenant role unless stated. */
-  role: 'tenantRole' | 'prospectRole' | 'provisionerRole' | 'controllerRole';
+  role:
+    'tenantRole' | 'prospectRole' | 'provisionerRole' | 'controllerRole' | 'documentsReaderRole';
   text: string;
 }
 
@@ -862,6 +918,7 @@ const POLICY_ROLE_NAMES: Record<PolicyEntry['role'], string> = {
   prospectRole: PROSPECT_ROLE,
   provisionerRole: PROVISIONER_ROLE,
   controllerRole: CONTROLLER_ROLE,
+  documentsReaderRole: DOCUMENTS_READER_ROLE,
 };
 
 function policy(
@@ -997,6 +1054,16 @@ export const POLICIES: readonly PolicyEntry[] = [
     `(${BOUND})`,
     `(${BOUND})`
   ),
+  // The documents gate reads every tenant's acceptances, through three columns, and writes none.
+  policy(
+    'portal.document_acceptance',
+    'documents_reader_read',
+    DOCUMENTS_READER,
+    'r',
+    'true',
+    'null',
+    'documentsReaderRole'
+  ),
   policy(
     'portal.moderation_setting',
     'tenant_isolation',
@@ -1082,6 +1149,26 @@ export const POLICIES: readonly PolicyEntry[] = [
     'portal.demo_extension_request',
     'provisioner_read',
     DEMO_EXTENSION,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  // The front door files an end request only for the demo whose request holds
+  // the address its transaction bound; the lifecycle worker reads.
+  policy(
+    'portal.demo_end_request',
+    'end_insert',
+    DEMO_END,
+    'a',
+    'null',
+    '(EXISTS ( SELECT 1\n   FROM portal.demo_request\n  WHERE (demo_request.demo_id = demo_end_request.demo_id)))',
+    'prospectRole'
+  ),
+  policy(
+    'portal.demo_end_request',
+    'provisioner_read',
+    DEMO_END,
     'r',
     'true',
     'null',
@@ -1808,6 +1895,19 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_slot_binding_slot_range CHECK (((slot >= 0) AND (slot <= 5)))',
       'index portal.demo_slot_binding_pkey CREATE UNIQUE INDEX demo_slot_binding_pkey ON ' +
         'portal.demo_slot_binding USING btree (demo_id)',
+    ],
+  },
+  'portal.demo_end_request': {
+    since: DEMO_END,
+    lines: [
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column requested_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default requested_at now()',
+      'constraint demo_end_request_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) ' +
+        'REFERENCES portal.demo_request(demo_id)',
+      'constraint demo_end_request_pkey PRIMARY KEY (demo_id)',
+      'index portal.demo_end_request_pkey CREATE UNIQUE INDEX demo_end_request_pkey ON ' +
+        'portal.demo_end_request USING btree (demo_id)',
     ],
   },
 };

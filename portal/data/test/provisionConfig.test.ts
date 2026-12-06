@@ -37,6 +37,7 @@ const OWNER_PW = 'owner-secret-77ab03';
 const PROVISIONER_PW = 'provisioner-secret-5d19e8';
 const PROSPECT_PW = 'prospect-secret-c41a7d';
 const CONTROLLER_PW = 'controller-secret-8e60b5';
+const DOCUMENTS_READER_PW = 'documents-reader-secret-2d71f4';
 const MIGRATOR_PW = 'migrator-secret-3b8e72';
 const ADMIN_PW = 'admin-secret-c0ffee';
 
@@ -58,6 +59,7 @@ const GOOD = {
   PORTAL_PROVISIONER_PASSWORD_FILE: `${PROVISIONER_PW}\n`,
   PORTAL_PROSPECT_PASSWORD_FILE: `${PROSPECT_PW}\n`,
   PORTAL_CONTROLLER_PASSWORD_FILE: `${CONTROLLER_PW}\n`,
+  PORTAL_DOCUMENTS_READER_PASSWORD_FILE: `${DOCUMENTS_READER_PW}\n`,
   PORTAL_MIGRATOR_PASSWORD_FILE: `${MIGRATOR_PW}\n`,
 };
 
@@ -72,6 +74,7 @@ describe('loadConfig', () => {
     expect(config.provisionerPassword).toBe(PROVISIONER_PW);
     expect(config.prospectPassword).toBe(PROSPECT_PW);
     expect(config.controllerPassword).toBe(CONTROLLER_PW);
+    expect(config.documentsReaderPassword).toBe(DOCUMENTS_READER_PW);
     expect(config.migratorPassword).toBe(MIGRATOR_PW);
     expect(config.migratorLogin).toBe('portal_migrator_login');
     expect(config.database).toBe('portal');
@@ -80,6 +83,7 @@ describe('loadConfig', () => {
     expect(config.provisionerLogin).toBe('portal_provisioner_login');
     expect(config.prospectLogin).toBe('portal_prospect_login');
     expect(config.controllerLogin).toBe('portal_controller_login');
+    expect(config.documentsReaderLogin).toBe('portal_documents_reader_login');
   });
 
   it('takes the database and login names from the environment when given', () => {
@@ -93,6 +97,7 @@ describe('loadConfig', () => {
         PORTAL_PROVISIONER_LOGIN: 'p3',
         PORTAL_PROSPECT_LOGIN: 'q5',
         PORTAL_CONTROLLER_LOGIN: 'c6',
+        PORTAL_DOCUMENTS_READER_LOGIN: 'd7',
         PORTAL_MIGRATOR_LOGIN: 'm4',
       },
       []
@@ -105,8 +110,9 @@ describe('loadConfig', () => {
       config.provisionerLogin,
       config.prospectLogin,
       config.controllerLogin,
+      config.documentsReaderLogin,
       config.migratorLogin,
-    ]).toEqual(['p2', 't2', 'o2', 'p3', 'q5', 'c6', 'm4']);
+    ]).toEqual(['p2', 't2', 'o2', 'p3', 'q5', 'c6', 'd7', 'm4']);
   });
 
   it.each([
@@ -120,6 +126,17 @@ describe('loadConfig', () => {
     const { dir, env } = files(GOOD);
     delete env[name];
     expect(() => loadConfig(env, [])).toThrow(new RegExp(`${name} must name a file`));
+    rmSync(dir, { recursive: true });
+  });
+
+  it('needs no documents reader password file: the delivery keeps that login its own password, so the full run asks for no typed secret', () => {
+    const { dir, env } = files(GOOD);
+    delete env['PORTAL_DOCUMENTS_READER_PASSWORD_FILE'];
+    const config = loadConfig(env, []);
+    expect(config.documentsReaderPassword).toBe('');
+    expect(config.tenantPassword).toBe(TENANT_PW);
+    env['PORTAL_DOCUMENTS_READER_PASSWORD_FILE'] = '';
+    expect(loadConfig(env, []).documentsReaderPassword).toBe('');
     rmSync(dir, { recursive: true });
   });
 
@@ -301,7 +318,15 @@ describe('login passwords never reach the SQL text', () => {
   it('sends a verifier, not the password, when it creates or rotates a login', async () => {
     const seen: string[] = [];
     const fake = { query: (text: string) => Promise.resolve(void seen.push(text)) } as never;
-    const names = principalNames('a_login', 'b_login', 'c_login', 'd_login', 'e_login', 'm_login');
+    const names = principalNames(
+      'a_login',
+      'b_login',
+      'c_login',
+      'd_login',
+      'e_login',
+      'f_login',
+      'm_login'
+    );
     await createPrincipal(fake, names, 'tenantLogin', nasty);
     await rotatePassword(fake, 'b_login', nasty);
     expect(seen.length).toBe(2);
@@ -316,7 +341,15 @@ describe('login passwords never reach the SQL text', () => {
   it('creates a role with no password, the owner role alone with BYPASSRLS, the provisioner and the prospect without', async () => {
     const seen: string[] = [];
     const fake = { query: (text: string) => Promise.resolve(void seen.push(text)) } as never;
-    const names = principalNames('a_login', 'b_login', 'c_login', 'd_login', 'e_login', 'm_login');
+    const names = principalNames(
+      'a_login',
+      'b_login',
+      'c_login',
+      'd_login',
+      'e_login',
+      'f_login',
+      'm_login'
+    );
     await createPrincipal(fake, names, 'tenantRole');
     await createPrincipal(fake, names, 'ownerRole');
     await createPrincipal(fake, names, 'provisionerRole');
@@ -469,9 +502,17 @@ describe('loadConfig names', () => {
 });
 
 describe('the statements the command writes', () => {
-  const names = principalNames('t_login', 'o_login', 'v_login', 'q_login', 'r_login', 'm_login');
+  const names = principalNames(
+    't_login',
+    'o_login',
+    'v_login',
+    'q_login',
+    'r_login',
+    'd_login',
+    'm_login'
+  );
 
-  it('revokes PUBLIC from a new database and grants CONNECT to the five role logins', () => {
+  it('revokes PUBLIC from a new database and grants CONNECT to the six role logins', () => {
     const database = manifest(17, 'portal').find((o) => o.kind === 'database')!;
     expect(grantStatements(database, names, 17)).toEqual([
       'REVOKE ALL ON DATABASE "portal" FROM PUBLIC',
@@ -480,6 +521,7 @@ describe('the statements the command writes', () => {
       'GRANT CONNECT ON DATABASE "portal" TO "v_login"',
       'GRANT CONNECT ON DATABASE "portal" TO "q_login"',
       'GRANT CONNECT ON DATABASE "portal" TO "r_login"',
+      'GRANT CONNECT ON DATABASE "portal" TO "d_login"',
     ]);
   });
 
@@ -620,6 +662,7 @@ describe('the statements the command writes', () => {
       'GRANT DELETE ON TABLE portal.demo_slot_binding TO "portal_provisioner"',
       'GRANT SELECT ON TABLE portal.demo_request TO "portal_provisioner"',
       'GRANT SELECT ON TABLE portal.demo_extension_request TO "portal_provisioner"',
+      'GRANT SELECT ON TABLE portal.demo_end_request TO "portal_provisioner"',
     ]);
     for (const stamp of ['recorded_at', 'allocated_at', 'retired_at']) {
       expect(all.filter((s) => s.includes(stamp))).toEqual([]);
@@ -769,7 +812,15 @@ describe('the migrator login', () => {
   it('is created with the login attributes and no role to inherit', async () => {
     const seen: string[] = [];
     const fake = { query: (text: string) => Promise.resolve(void seen.push(text)) } as never;
-    const names = principalNames('a_login', 'b_login', 'c_login', 'd_login', 'e_login', 'm_login');
+    const names = principalNames(
+      'a_login',
+      'b_login',
+      'c_login',
+      'd_login',
+      'e_login',
+      'f_login',
+      'm_login'
+    );
     await createPrincipal(fake, names, 'migratorLogin', MIGRATOR_PW);
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatch(
@@ -779,7 +830,15 @@ describe('the migrator login', () => {
   });
 
   it('is granted no role and no CONNECT: the database is its own', () => {
-    const names = principalNames('t_login', 'o_login', 'v_login', 'q_login', 'r_login', 'm_login');
+    const names = principalNames(
+      't_login',
+      'o_login',
+      'v_login',
+      'q_login',
+      'r_login',
+      'd_login',
+      'm_login'
+    );
     const all = manifest(14, 'portal').flatMap((o) => grantStatements(o, names, 14));
     expect(all.filter((s) => s.includes('"m_login"'))).toEqual([]);
   });

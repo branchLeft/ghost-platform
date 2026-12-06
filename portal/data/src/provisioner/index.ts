@@ -27,6 +27,7 @@ import {
   DemoExistsError,
   DemoHostnameExistsError,
   EXTENSION_DAYS,
+  EndRefusedError,
   ExtensionRefusedError,
   HostnameAllocationRefusedError,
   HostnameRetiredError,
@@ -34,8 +35,10 @@ import {
   LEASE_DAYS,
   SLOT_COUNT,
   SLOT_HOLDING_STATES,
+  TEST_ADDRESS_FREE_SLOTS,
   UnknownDemoError,
   UnknownHostnameError,
+  assertEndAllowed,
   assertExtensionAllowed,
   assertTransitionAllowed,
   deriveEventView,
@@ -48,6 +51,9 @@ import {
 import {
   countDemosIn,
   countFailedHoldingSlot,
+  dueSlotHolder,
+  endRequestExists,
+  endRequestedDemoIds,
   eventsOf,
   expiredTermRows,
   hostnameOf,
@@ -57,9 +63,11 @@ import {
 } from '../demoReads.js';
 import type { DemoRequestView } from '../demoRequest.js';
 import { deriveExtensionView, type DemoExtensionView } from '../demoExtension.js';
+import { isReservedTestAddress } from '../reservedTestAddress.js';
 import { demoExtensionRequest, demoRequest, demoSlotBinding, demoStateEvent } from '../schema.js';
 
 export * from '../demoLifecycle.js';
+export { isReservedTestAddress } from '../reservedTestAddress.js';
 
 /**
  * The advisory lock every admission takes, so that two requests cannot both
@@ -68,6 +76,14 @@ export * from '../demoLifecycle.js';
  * database and held to the end of the transaction.
  */
 const ADMISSION_LOCK_KEY = 4_172_906_385;
+
+/**
+ * The advisory lock one demo-reaper sweep holds for its whole run, so that two
+ * overlapping sweeps cannot both send a reset for the same slot. Session-level,
+ * held on a connection the sweep keeps for its duration. Distinct from the
+ * admission lock.
+ */
+const REAPER_SWEEP_LOCK_KEY = 4_172_906_386;
 
 /** The two columns of a term: what is written to them, as SQL the database evaluates. */
 interface Term {
@@ -88,7 +104,7 @@ export class ProvisionerDb {
 
   /** `newLabel` is the seam for a test; by default a label comes from the random source. */
   constructor(
-    pool: Pool,
+    private readonly pool: Pool,
     private readonly newLabel: () => string = generateLabel
   ) {
     this.db = connect(pool);
@@ -139,6 +155,9 @@ export class ProvisionerDb {
    * transaction, so concurrent requests are decided one at a time: the
    * seventh can never also be given the sixth slot.
    *
+   * A reserved test address is held back (HELD_BACK, still VERIFIED, never
+   * queued) unless `TEST_ADDRESS_FREE_SLOTS` slots are free; see the README.
+   *
    * @throws InvalidDemoIdError
    * @throws UnknownDemoError
    * @throws AdmissionRefusedError
@@ -150,12 +169,19 @@ export class ProvisionerDb {
       await tx.execute(sql`select pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
       const latest = await this.latestOrThrow(tx, id);
       if (latest.toState !== 'VERIFIED') throw new AdmissionRefusedError(id, 'state');
-      if ((await requestOf(tx, id)) === undefined) throw new AdmissionRefusedError(id, 'request');
+      const request = await requestOf(tx, id);
+      if (request === undefined) throw new AdmissionRefusedError(id, 'request');
       // A demo that FAILED with its slot not yet freed still holds it: the
       // worker retires the hostname only once the slot is free.
       const holding =
         (await countDemosIn(tx, SLOT_HOLDING_STATES)) + (await countFailedHoldingSlot(tx));
       const waiting = await countDemosIn(tx, ['WAITING']);
+      if (
+        isReservedTestAddress(request.verifiedAddress) &&
+        (waiting > 0 || SLOT_COUNT - holding < TEST_ADDRESS_FREE_SLOTS)
+      ) {
+        return { event: latest, state: 'HELD_BACK', queuePosition: null };
+      }
       const state = holding < SLOT_COUNT && waiting === 0 ? 'CLAIMED' : 'WAITING';
       const event = await this.append(tx, latest, state, carried(tx, latest), 0);
       return { event, state, queuePosition: state === 'WAITING' ? waiting + 1 : null };
@@ -189,6 +215,61 @@ export class ProvisionerDb {
    */
   expiredTerms(): Promise<ExpiredTermRow[]> {
     return this.run((tx) => expiredTermRows(tx));
+  }
+
+  /**
+   * Moves a demo to EXPIRING if, in one transaction and on the row it reads,
+   * it still holds a slot and its term has passed. Resolves true when the demo
+   * is EXPIRING afterwards (already, or moved now) and false, writing nothing,
+   * when it was extended, promoted, purged, is in term or was never begun. A
+   * concurrent write to the same demo makes the append fail on its unique
+   * sequence, which is also reported as false.
+   */
+  async expireIfDue(demoId: string): Promise<boolean> {
+    try {
+      return await this.run(async (tx) => {
+        const latest = await dueSlotHolder(tx, demoId);
+        if (latest === undefined) return false;
+        if (latest.toState === 'EXPIRING') return true;
+        assertTransitionAllowed({ state: latest.toState, origin: latest.fromState }, 'EXPIRING');
+        await this.append(tx, latest, 'EXPIRING', carried(tx, latest), 0);
+        return true;
+      });
+    } catch (error) {
+      if (error instanceof ConcurrentTransitionError) return false;
+      throw error;
+    }
+  }
+
+  /**
+   * Runs `work` only if no other sweep holds the reaper's advisory lock, and
+   * holds the lock until `work` settles. Resolves undefined without running
+   * `work` when the lock is held elsewhere. The lock is session-level on one
+   * pooled connection, released before that connection goes back to the pool;
+   * a connection whose release fails is discarded, which drops the lock.
+   */
+  async exclusive<T>(work: () => Promise<T>): Promise<T | undefined> {
+    const client = await this.pool.connect();
+    let healthy = true;
+    try {
+      const { rows } = await client.query<{ got: boolean }>(
+        'select pg_try_advisory_lock($1) as got',
+        [REAPER_SWEEP_LOCK_KEY]
+      );
+      if (rows[0]?.got !== true) return undefined;
+      try {
+        return await work();
+      } finally {
+        await client.query('select pg_advisory_unlock($1)', [REAPER_SWEEP_LOCK_KEY]).catch(() => {
+          healthy = false;
+        });
+      }
+    } catch (error) {
+      healthy = false;
+      throw error;
+    } finally {
+      client.release(healthy ? undefined : true);
+    }
   }
 
   /**
@@ -272,7 +353,48 @@ export class ProvisionerDb {
     if (asked === undefined || asked.consentWording.length === 0) {
       throw new ExtensionRefusedError(demoId, 'consent');
     }
+    // A demo the prospect asked to end is not given more time: ending is a
+    // decision the prospect made, and an extension must not undo it.
+    if (await this.run((tx) => endRequestExists(tx, demoId))) {
+      throw new ExtensionRefusedError(demoId, 'ended');
+    }
     return this.extend(demoId);
+  }
+
+  /**
+   * The demos a prospect has asked to end that still hold a slot they can give
+   * up early (LIVE or EXTENDED), oldest request first. Read only: each is
+   * decided in its own step, through `endAtRequest`.
+   */
+  endRequested(): Promise<string[]> {
+    return this.run((tx) => endRequestedDemoIds(tx));
+  }
+
+  /**
+   * Ends a demo at the prospect's request: LIVE or EXTENDED to EXPIRING, with
+   * the end of the term moved to the database's clock now and the term's issue
+   * time carried on. The term only ever moves earlier: a term already past its
+   * end keeps that end. It refuses unless the prospect's request to end the
+   * demo is on record, so the worker never ends a demo on its own say-so. The
+   * reaper's ordinary sweep then finds the term passed and resets the slot, the
+   * same path that ends every demo.
+   *
+   * @throws UnknownDemoError
+   * @throws EndRefusedError
+   * @throws ConcurrentTransitionError
+   */
+  async endAtRequest(demoId: string): Promise<DemoEventView> {
+    return this.run(async (tx) => {
+      const latest = await this.latestOrThrow(tx, demoId);
+      if (!(await endRequestExists(tx, demoId))) throw new EndRefusedError(demoId, 'request');
+      assertEndAllowed(demoId, latest.toState);
+      const term = carried(tx, latest);
+      const now: Term = {
+        issuedAt: term.issuedAt,
+        endsAt: sql`least(now(), ${term.endsAt})`,
+      };
+      return this.append(tx, latest, 'EXPIRING', now, 0);
+    });
   }
 
   /** The prospect's extension request for the demo; undefined when there is none. */
@@ -408,6 +530,12 @@ export class ProvisionerDb {
     return this.run((tx) => requestOf(tx, demoId));
   }
 
+  /** Whether the demo's request holds a reserved test address. */
+  private async isTestDemo(tx: Tx, demoId: string): Promise<boolean> {
+    const request = await requestOf(tx, demoId);
+    return request !== undefined && isReservedTestAddress(request.verifiedAddress);
+  }
+
   private async latestOrThrow(tx: Tx, demoId: string): Promise<DemoEventView> {
     const latest = await latestEvent(tx, demoId);
     if (latest === undefined) throw new UnknownDemoError(demoId);
@@ -436,8 +564,11 @@ export class ProvisionerDb {
         })
         .returning(getTableColumns(demoStateEvent));
       // A FAILED demo releases its address for a new request: the flag
-      // is cleared in the same transaction as the event, and only then.
-      if (to === 'FAILED') {
+      // is cleared in the same transaction as the event, and only then. So
+      // does a PURGED demo whose address is a reserved test address, so a
+      // repeated live test can ask again; any other address that was PURGED
+      // needs the owner (the re-demo ruling).
+      if (to === 'FAILED' || (to === 'PURGED' && (await this.isTestDemo(tx, latest.demoId)))) {
         await tx
           .update(demoRequest)
           .set({ claimOpen: false })

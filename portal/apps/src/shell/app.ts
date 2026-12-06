@@ -31,6 +31,9 @@ const SECURITY_HEADERS: Readonly<Record<string, string>> = {
 export interface Signed {
   readonly subject: string;
   readonly orgId: string;
+  /** The address the sign-in service verified; present only for an application
+   * that asked for one (the front door) and whose token carries it. */
+  readonly address?: string;
 }
 
 export interface ShellOptions<S> extends OidcClient {
@@ -104,6 +107,14 @@ export interface ShellOptions<S> extends OidcClient {
 
 type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<void>;
 
+/** The shell's handler, and the one read of its session an application may make
+ * outside its own pages: the front door reads the signed-in address from it, as
+ * the console reads its session through `landing`. */
+export interface Shell extends Handler {
+  /** The signed-in identity of this request's session cookie; undefined when signed out. */
+  readonly signedIn: (request: IncomingMessage) => Signed | undefined;
+}
+
 function send(response: ServerResponse, status: number, type: string, body: string, extra = {}) {
   response.writeHead(status, { ...SECURITY_HEADERS, 'content-type': type, ...extra });
   response.end(body);
@@ -117,7 +128,7 @@ const text = (response: ServerResponse, status: number, body: string, extra = {}
  * console each build their own with their own client, verifier and binding;
  * this holds no tenant logic and imports neither storage entry point.
  */
-export function createShell<S>(options: ShellOptions<S>): Handler {
+export function createShell<S>(options: ShellOptions<S>): Shell {
   assertCookiePrefix(options.cookiePrefix);
   const clock = options.clock ?? (() => Math.floor(Date.now() / 1000));
   const fetchImpl = options.fetch ?? fetch;
@@ -173,7 +184,11 @@ export function createShell<S>(options: ShellOptions<S>): Handler {
       return text(response, 400, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
     }
     if (claim === 'full') return text(response, 503, 'UNAVAILABLE', { 'set-cookie': clearLogin });
-    const identity: Signed = { subject: verdict.subject, orgId: verdict.orgId };
+    const identity: Signed = {
+      subject: verdict.subject,
+      orgId: verdict.orgId,
+      ...(verdict.address === undefined ? {} : { address: verdict.address }),
+    };
     let bound: S | null;
     try {
       bound = await options.bind(identity);
@@ -307,9 +322,15 @@ export function createShell<S>(options: ShellOptions<S>): Handler {
     response.end();
   }
 
-  return async (request, response) => {
+  const handler: Handler = async (request, response) => {
     const method = request.method ?? 'GET';
-    const path = new URL(request.url ?? '/', options.publicOrigin).pathname;
+    let path: string;
+    try {
+      path = new URL(request.url ?? '/', options.publicOrigin).pathname;
+    } catch {
+      // A request target that does not parse (e.g. `//[`) is refused, not thrown: a throw here escapes the server callback and ends the process.
+      return text(response, 400, 'BAD_REQUEST');
+    }
     const callbackPath = new URL(options.redirectUri).pathname;
     const routes: Record<string, { method: string; run: () => void | Promise<void> }> = {
       '/healthz': { method: 'GET', run: () => text(response, 200, 'ok') },
@@ -356,6 +377,17 @@ export function createShell<S>(options: ShellOptions<S>): Handler {
       if (!response.headersSent) text(response, 500, 'FAILED');
     }
   };
+  return Object.assign(handler, {
+    signedIn: (request: IncomingMessage): Signed | undefined => {
+      const session = sessions.get(parseCookies(request.headers.cookie).get(sessionName));
+      if (!session) return undefined;
+      return {
+        subject: session.subject,
+        orgId: session.orgId,
+        ...(session.address === undefined ? {} : { address: session.address }),
+      };
+    },
+  });
 }
 
 export { escapeHtml };

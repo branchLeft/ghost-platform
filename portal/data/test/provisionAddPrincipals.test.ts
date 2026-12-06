@@ -15,6 +15,7 @@ import {
   OWNER,
   PROSPECT,
   CONTROLLER,
+  DOCUMENTS_READER,
   PROV_DB,
   PROVISIONER,
   TENANT,
@@ -44,6 +45,7 @@ const ENV = {
   PORTAL_PROVISIONER_LOGIN: PROVISIONER,
   PORTAL_PROSPECT_LOGIN: PROSPECT,
   PORTAL_CONTROLLER_LOGIN: CONTROLLER,
+  PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
   PORTAL_MIGRATOR_LOGIN: MIGRATOR,
 };
 
@@ -134,14 +136,16 @@ describe('--add-principals without a server', () => {
     expect(config.provisionerPassword).toBe('');
     expect(config.prospectPassword).toBe('');
     expect(config.controllerPassword).toBe('');
+    expect(config.documentsReaderPassword).toBe('');
   });
 
-  it('reads a password file for the provisioner and prospect logins when one is named, and no other', () => {
+  it('reads a password file for the provisioner, prospect and documents reader logins when one is named, and no other', () => {
     const files: Record<string, string> = {
       admin: testUrl('postgres'),
       'migrator-url': migratorUrl(),
       'provisioner-pw': 'provisioner-secret-7d3f9a1b5c2e\n',
       'prospect-pw': 'prospect-secret-4b8e2d6f0a13',
+      'reader-pw': 'reader-secret-8c1f5a3e7b92',
     };
     const asked: string[] = [];
     const config = loadConfig(
@@ -149,6 +153,7 @@ describe('--add-principals without a server', () => {
         ...ENV,
         PORTAL_PROVISIONER_PASSWORD_FILE: 'provisioner-pw',
         PORTAL_PROSPECT_PASSWORD_FILE: 'prospect-pw',
+        PORTAL_DOCUMENTS_READER_PASSWORD_FILE: 'reader-pw',
         PORTAL_TENANT_PASSWORD_FILE: 'tenant-pw',
       },
       [],
@@ -161,6 +166,7 @@ describe('--add-principals without a server', () => {
     );
     expect(config.provisionerPassword).toBe('provisioner-secret-7d3f9a1b5c2e');
     expect(config.prospectPassword).toBe('prospect-secret-4b8e2d6f0a13');
+    expect(config.documentsReaderPassword).toBe('reader-secret-8c1f5a3e7b92');
     expect(config.tenantPassword).toBe('');
     expect(asked).not.toContain('tenant-pw');
     // A named file that is empty is refused, naming the variable and not the content.
@@ -243,6 +249,7 @@ describe('--add-principals on a real server', () => {
     provisionerPassword: '',
     prospectPassword: '',
     controllerPassword: '',
+    documentsReaderPassword: '',
   });
 
   async function migrateOnly(): Promise<number> {
@@ -426,6 +433,59 @@ describe('--add-principals on a real server', () => {
     expect(second.out).toEqual(['no principal is absent', 'portal principals complete']);
   });
 
+  it('creates the documents reader on a server provisioned before it existed, with the password it is given, then grants it what the migrations name', async () => {
+    const older = await run({ migrations: readMigrations().slice(0, 4) });
+    expect(older.err).toEqual([]);
+    expect(older.code).toBe(0);
+    // The server as it was before the documents reader: no role, no login, nothing granted to it.
+    await admin(PROV_DB, 'DROP OWNED BY portal_documents_reader');
+    await admin(
+      'postgres',
+      `REVOKE CONNECT ON DATABASE ${PROV_DB} FROM ${DOCUMENTS_READER}`,
+      `DROP ROLE ${DOCUMENTS_READER}`,
+      'DROP ROLE portal_documents_reader'
+    );
+    expect(await exists('portal_documents_reader', DOCUMENTS_READER)).toBe(0);
+    const given = 'given-reader-6e2b9d0f4a71';
+    const result = await addPrincipals(
+      { ...ENV, PORTAL_DOCUMENTS_READER_PASSWORD_FILE: 'reader-pw' },
+      [ADD_PRINCIPALS],
+      { 'reader-pw': `${given}\n` }
+    );
+    expect(result.err).toEqual([]);
+    expect(result.code).toBe(0);
+    expect(result.out).toEqual(
+      expect.arrayContaining([
+        `created portal_documents_reader, ${DOCUMENTS_READER}`,
+        `${DOCUMENTS_READER} created with the password it was given`,
+        'applied migration 0026_documents_reader_policy',
+        'applied migration 0027_demo_end_request',
+        'post-check passed: the server matches the manifest',
+        'portal principals complete',
+      ])
+    );
+    expect([...result.out, ...result.err].join('\n')).not.toContain(given);
+    expect(await exists('portal_documents_reader', DOCUMENTS_READER)).toBe(2);
+    await connectAs(DOCUMENTS_READER, given);
+    // The migration ran after the role existed, so its policy and column grants are in place.
+    const [held] = await admin(
+      PROV_DB,
+      `SELECT has_table_privilege('portal_documents_reader', 'portal.document_version', 'SELECT') AS versions,
+              has_column_privilege('portal_documents_reader', 'portal.document_acceptance', 'version', 'SELECT') AS accepted,
+              has_column_privilege('portal_documents_reader', 'portal.document_acceptance', 'accepted_by', 'SELECT') AS who,
+              has_table_privilege('portal_documents_reader', 'portal.document_version', 'INSERT') AS publish`
+    );
+    expect(held!.rows[0]).toEqual({ versions: true, accepted: true, who: false, publish: false });
+    const [policies] = await admin(
+      PROV_DB,
+      "SELECT count(*)::int AS n FROM pg_policies WHERE policyname = 'documents_reader_read'"
+    );
+    expect(policies!.rows[0].n).toBe(1);
+    // A second run finds nothing to do.
+    const second = await addPrincipals();
+    expect(second.out).toEqual(['no principal is absent', 'portal principals complete']);
+  });
+
   it('is a no-op on a server that lacks nothing, even one with migrations pending', async () => {
     const older = await run({ migrations: readMigrations().slice(0, 4) });
     expect(older.code).toBe(0);
@@ -492,6 +552,7 @@ describe('--add-principals on a real server', () => {
           provisionerPassword: '',
           prospectPassword: '',
           controllerPassword: '',
+          documentsReaderPassword: '',
         },
         () => undefined,
         { migrations: [...all.slice(0, 4), rogue] }

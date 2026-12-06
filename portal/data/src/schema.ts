@@ -71,6 +71,8 @@ export const portalTenant = pgRole('portal_tenant').existing();
 export const portalOwner = pgRole('portal_owner').existing();
 /** The provisioning controller's read-only role; created by provisioning like the others. */
 export const portalController = pgRole('portal_controller').existing();
+/** The provisioning documents gate's read-only role; created by provisioning like the others. */
+export const portalDocumentsReader = pgRole('portal_documents_reader').existing();
 
 export const portal = pgSchema('portal');
 
@@ -721,6 +723,14 @@ export const documentAcceptance = portal
         using: sql`${table.tenantId} = public.bound_tenant()`,
         withCheck: sql`${table.tenantId} = public.bound_tenant()`,
       }),
+      // The provisioning documents gate reads which versions each tenant has
+      // accepted, across tenants, through three columns (never who accepted).
+      pgPolicy('documents_reader_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalDocumentsReader,
+        using: sql`true`,
+      }),
     ]
   )
   .enableRLS();
@@ -1133,6 +1143,41 @@ export const demoExtensionRequest = portal
       // which holds no SELECT on the address column, so it names the demo alone
       // and the request table's own-row policy does the narrowing.
       pgPolicy('extension_insert', {
+        as: 'permissive',
+        for: 'insert',
+        to: portalProspect,
+        withCheck: sql`EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = ${table.demoId})`,
+      }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
+ * The prospect's request to end their own demo now. One row per demo for all
+ * time: the demo's end is once. The row carries only the database's time of
+ * the request. It is the consent the lifecycle worker looks for before it
+ * moves a term to now, so the worker never ends a demo on its own say-so.
+ * The front door files it only for the demo whose own request holds the
+ * address its transaction bound (the same policy shape as the extension
+ * request), and the lifecycle worker reads it.
+ */
+export const demoEndRequest = portal
+  .table(
+    'demo_end_request',
+    {
+      demoId: uuid('demo_id')
+        .primaryKey()
+        .references(() => demoRequest.demoId),
+      requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [
+      pgPolicy('end_insert', {
         as: 'permissive',
         for: 'insert',
         to: portalProspect,

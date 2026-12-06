@@ -5,9 +5,10 @@ import type { Rig } from './rig.js';
 
 /**
  * Who is looking at the screen: the demo tenant's administrator, a real
- * tenant's administrator, the owner, or a visitor who has not signed in.
+ * tenant's administrator, the owner, a visitor who has not signed in, or a
+ * prospect at the front door (signed in through the test provider).
  */
-export type Actor = 'tenant' | 'realTenant' | 'owner' | 'visitor';
+export type Actor = 'tenant' | 'realTenant' | 'owner' | 'visitor' | 'prospect';
 
 /** What a step may use. Grows as screens are added; nothing here is global state. */
 export interface JourneyContext {
@@ -19,6 +20,8 @@ export interface JourneyContext {
   readonly consoleOrigin: string;
   /** The test identity provider's origin. */
   readonly idpOrigin: string;
+  /** The front door's origin, the prospect's application. */
+  readonly frontdoorOrigin: string;
   /** The demo tenant's id, as the portal's home shows it. */
   readonly demoTenantId: string;
   /** The real tenant's id, as the portal's home shows it. */

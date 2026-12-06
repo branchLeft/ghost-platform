@@ -1,5 +1,6 @@
 import {
   CONTROLLER,
+  DOCUMENTS_READER,
   MIGRATOR,
   OTHER_DB,
   OWNER,
@@ -559,6 +560,32 @@ export const MORE_EXTRAS: readonly Tamper[] = [
     expect: /extra M20: policy extension_insert on portal.demo_extension_request/,
   },
   {
+    id: 'M06',
+    title: 'SELECT on the end requests given to the front door role',
+    apply: [[P, 'GRANT SELECT ON portal.demo_end_request TO portal_prospect']],
+    undo: [[P, 'REVOKE SELECT ON portal.demo_end_request FROM portal_prospect']],
+    expect: /extra M06: SELECT on table portal.demo_end_request to portal_prospect/,
+  },
+  {
+    id: 'M06',
+    title: 'DELETE on the end requests given to the lifecycle role',
+    apply: [[P, 'GRANT DELETE ON portal.demo_end_request TO portal_provisioner']],
+    undo: [[P, 'REVOKE DELETE ON portal.demo_end_request FROM portal_provisioner']],
+    expect: /extra M06: DELETE on table portal.demo_end_request to portal_provisioner/,
+  },
+  {
+    id: 'M20',
+    title: 'the end insert policy opened to every demo',
+    apply: [[P, 'ALTER POLICY end_insert ON portal.demo_end_request WITH CHECK (true)']],
+    undo: [
+      [
+        P,
+        'ALTER POLICY end_insert ON portal.demo_end_request WITH CHECK (EXISTS (SELECT 1 FROM portal.demo_request WHERE demo_request.demo_id = demo_end_request.demo_id))',
+      ],
+    ],
+    expect: /extra M20: policy end_insert on portal.demo_end_request/,
+  },
+  {
     id: 'M21',
     title: 'the consent-wording check dropped from the extension requests',
     apply: [
@@ -1065,6 +1092,66 @@ $$`,
     ],
     expect: /missing M21: portal\.approval trigger approval_no_truncate/,
   },
+  // The documents gate's role reads two tables and writes nothing: each extra privilege
+  // below is what the grant test must refuse.
+  {
+    id: 'M06',
+    title: 'INSERT on the document versions given to the documents reader role',
+    apply: [[P, 'GRANT INSERT ON portal.document_version TO portal_documents_reader']],
+    undo: [[P, 'REVOKE INSERT ON portal.document_version FROM portal_documents_reader']],
+    expect: /extra M06: INSERT on table portal.document_version to portal_documents_reader/,
+  },
+  {
+    id: 'M06',
+    title: 'UPDATE on the acceptances given to the documents reader role',
+    apply: [[P, 'GRANT UPDATE ON portal.document_acceptance TO portal_documents_reader']],
+    undo: [[P, 'REVOKE UPDATE ON portal.document_acceptance FROM portal_documents_reader']],
+    expect: /extra M06: UPDATE on table portal.document_acceptance to portal_documents_reader/,
+  },
+  {
+    id: 'M06',
+    title: 'SELECT on the whole acceptances given to the documents reader role',
+    apply: [[P, 'GRANT SELECT ON portal.document_acceptance TO portal_documents_reader']],
+    // A table-level REVOKE takes the column grants with it, so they are given back.
+    undo: [
+      [P, 'REVOKE SELECT ON portal.document_acceptance FROM portal_documents_reader'],
+      [
+        P,
+        'GRANT SELECT (tenant_id, kind, version) ON portal.document_acceptance TO portal_documents_reader',
+      ],
+    ],
+    expect: /extra M06: SELECT on table portal.document_acceptance to portal_documents_reader/,
+  },
+  {
+    id: 'M06',
+    title: 'SELECT on the accounts given to the documents reader role',
+    apply: [[P, 'GRANT SELECT ON portal.account TO portal_documents_reader']],
+    undo: [[P, 'REVOKE SELECT ON portal.account FROM portal_documents_reader']],
+    expect: /extra M06: SELECT on table portal.account to portal_documents_reader/,
+  },
+  {
+    id: 'M07',
+    title: 'SELECT on who accepted given to the documents reader role',
+    apply: [
+      [P, 'GRANT SELECT (accepted_by) ON portal.document_acceptance TO portal_documents_reader'],
+    ],
+    undo: [
+      [P, 'REVOKE SELECT (accepted_by) ON portal.document_acceptance FROM portal_documents_reader'],
+    ],
+    expect: /extra M07: .*accepted_by.*portal_documents_reader/,
+  },
+  {
+    id: 'M20',
+    title: 'a second read policy for the documents reader role on the register',
+    apply: [
+      [
+        P,
+        'CREATE POLICY documents_reader_register ON portal.tenant_register AS PERMISSIVE FOR SELECT TO portal_documents_reader USING (true)',
+      ],
+    ],
+    undo: [[P, 'DROP POLICY documents_reader_register ON portal.tenant_register']],
+    expect: /extra M20: policy documents_reader_register on portal.tenant_register/,
+  },
 ];
 
 /** One per ACL family: a manifest grant taken away. */
@@ -1273,5 +1360,55 @@ export const MISSING: readonly Tamper[] = [
       ],
     ],
     expect: /missing M20: policy controller_read on portal.tenant_register: cmd=r/,
+  },
+  {
+    id: 'M06',
+    title: "the documents reader role's SELECT on the document versions",
+    apply: [[P, 'REVOKE SELECT ON portal.document_version FROM portal_documents_reader']],
+    undo: [[P, 'GRANT SELECT ON portal.document_version TO portal_documents_reader']],
+    expect: /missing M06: SELECT on table portal.document_version to portal_documents_reader/,
+  },
+  {
+    id: 'M07',
+    title: "the documents reader role's SELECT on an acceptance column the gate reads",
+    apply: [
+      [P, 'REVOKE SELECT (version) ON portal.document_acceptance FROM portal_documents_reader'],
+    ],
+    undo: [[P, 'GRANT SELECT (version) ON portal.document_acceptance TO portal_documents_reader']],
+    expect:
+      /missing M07: SELECT on column portal.document_acceptance.version to portal_documents_reader/,
+  },
+  {
+    id: 'M05',
+    title: "the documents reader role's USAGE on schema portal",
+    apply: [[P, 'REVOKE USAGE ON SCHEMA portal FROM portal_documents_reader']],
+    undo: [[P, 'GRANT USAGE ON SCHEMA portal TO portal_documents_reader']],
+    expect: /missing M05: USAGE on schema portal to portal_documents_reader/,
+  },
+  {
+    id: 'M04',
+    title: "the documents reader login's CONNECT",
+    apply: [[PG, `REVOKE CONNECT ON DATABASE ${P} FROM ${DOCUMENTS_READER}`]],
+    undo: [[PG, `GRANT CONNECT ON DATABASE ${P} TO ${DOCUMENTS_READER}`]],
+    expect: new RegExp(`missing M04: CONNECT on database ${P} to ${DOCUMENTS_READER}`),
+  },
+  {
+    id: 'M02',
+    title: "the documents reader login's membership",
+    apply: [[PG, `REVOKE portal_documents_reader FROM ${DOCUMENTS_READER}`]],
+    undo: [[PG, `GRANT portal_documents_reader TO ${DOCUMENTS_READER}`]],
+    expect: new RegExp(`missing M02: ${DOCUMENTS_READER} is a member of portal_documents_reader`),
+  },
+  {
+    id: 'M20',
+    title: "the documents reader's read policy dropped from the acceptances",
+    apply: [[P, 'DROP POLICY documents_reader_read ON portal.document_acceptance']],
+    undo: [
+      [
+        P,
+        'CREATE POLICY documents_reader_read ON portal.document_acceptance AS PERMISSIVE FOR SELECT TO portal_documents_reader USING (true)',
+      ],
+    ],
+    expect: /missing M20: policy documents_reader_read on portal.document_acceptance: cmd=r/,
   },
 ];

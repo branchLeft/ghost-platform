@@ -333,6 +333,22 @@ The controller's database adapter (reading the register and the approvals
 through its existing ports) is built separately; the file adapters stay usable
 until it lands.
 
+**The documents reader role.** `portal_documents_reader` is a sixth role with
+one login: the provisioning service's documents gate, which asks whether a
+tenant has accepted the documents in force before an approval is let through
+(`DocumentsReaderDb.pendingAcceptances`). It holds `SELECT` and nothing else:
+the published document versions (they hold no tenant's data), and on the
+acceptances three columns only, `tenant_id`, `kind` and `version`, never who
+accepted or when. A `documents_reader_read` policy lets it past row-level
+policies on the acceptances, where every other role stays confined to its own
+tenant. It cannot read the register, the accounts or any other table, and
+cannot write. No other login can assume the role, and the documents reader
+login can assume no other, so the gate cannot be run on the owner login:
+`OwnerDb` enters `portal_owner`, which the reader's login cannot. The grant is
+pinned by the provisioning manifest, and `test/documentsReaderRole.test.ts`
+reads what the server says the role holds, apart from the manifest: it is red
+with any extra grant (the sabotage cases there) and green as shipped.
+
 ## Versioned documents and acceptance
 
 `document_version` has no row-level policy: it holds no tenant's data, and a
@@ -522,6 +538,18 @@ take the sixth slot. A demo that is not at `VERIFIED`, or that has no recorded
 request, is refused (`AdmissionRefusedError`) and nothing is written.
 `OwnerDb.waitingCount` is the console's count of demos on the list.
 
+**The reserved test address class.** An address on the reserved `.invalid`
+top-level domain (RFC 2606, RFC 6761; `isReservedTestAddress`, the one definition)
+is the class a live test signs in as. Admission treats it more strictly and never
+more generously: its request is `CLAIMED` only when at least two slots are free
+(`TEST_ADDRESS_FREE_SLOTS`) and nobody is waiting, and otherwise `admit` answers
+`HELD_BACK`: the request is not queued, nothing is written, and it stays
+`VERIFIED` to be decided again on a later pass. The decision sits inside the same
+advisory lock, so it cannot race a prospect, and a prospect's request is decided
+exactly as before. A reserved address can be verified only by seeding on our own
+side, since a verification mail to it is undeliverable by RFC, so the class
+reaches no one else.
+
 Control cases (each is a test that fails if the mechanism is removed): the
 full 14 by 14 matrix of states, through the operation and straight at the
 table; the term read back from the stored row; the extension's before and
@@ -586,7 +614,12 @@ lifecycle worker clears it in the same transaction as a FAILED event, which is
 the only role that may change it: `portal_provisioner` holds `UPDATE` on that
 column alone, and its row policy `provisioner_close_claim` admits only the value
 false. An address whose demo FAILED may therefore request again; any other state
-keeps the claim open. A flag left set after a FAILED fails closed.
+keeps the claim open. A flag left set after a FAILED fails closed. The one other
+case is a demo that was PURGED whose address is in the reserved test class: the
+claim is cleared in the same transaction as the PURGED event, so a repeated live
+test can ask again. Every other address that was PURGED stays refused until the
+owner rules otherwise (the re-demo ruling), and a reserved address whose demo
+ended any other way (KILLED, FROZEN, PROMOTED) keeps its claim open.
 
 **What the table checks.** The address is lower-case with one `@` and a dotted
 domain and at most 254 characters; the name, description, import source and
@@ -663,6 +696,38 @@ grant with no request refused; a second request, a second grant and a grant
 outside LIVE or EXPIRING refused; the front door refused another address's demo
 and an unbound insert; the front door's read, update and delete and the
 worker's update and delete refused with `42501`.
+
+## The demo end request
+
+A prospect may end their own demo now and hand the slot back. The request is
+`portal.demo_end_request` (migration `0027_demo_end_request`): the demo it is
+about and the database's time, nothing else. It is keyed on the demo id, so it is
+one row per demo for all time, and asking twice is the same as asking once.
+
+**Who writes and reads it.** `portal_prospect` can `INSERT`
+(`ProspectDb.requestEnd`), under the same insert policy shape as the extension
+request: the row is admitted only for the demo whose own request holds the address
+the transaction bound, so a prospect cannot end another address's demo and, with
+nothing bound, cannot end any. `portal_provisioner` can `SELECT`
+(`ProvisionerDb.endRequested`). No role reads it as the front door, updates it or
+deletes it.
+
+**The end.** `ProvisionerDb.endAtRequest(demoId)` refuses unless the request is on
+record (`EndRefusedError`, reason `request`) and unless the demo is LIVE or
+EXTENDED (reason `state`). It then appends EXPIRING with the term's issue time
+carried on and its end set to the database's clock now (`least(now(), end)`, so a
+term already past keeps its end and an end is never moved later). The reaper's
+ordinary sweep then finds the term passed and sends the signed `/reset`, so a
+slot is freed by the path that ends every demo: nothing here resets a slot and no
+identity is treated differently. A demo the prospect asked to end is not extended
+(`ExtensionRefusedError`, reason `ended`).
+
+Control cases (`test/demoEnd.test.ts`): the request recorded for the address's own
+demo, twice as one row, refused for an unknown address; the worker's EXPIRING row
+with the issue time carried and the end at the record time; a past end kept; no
+request or a state outside LIVE and EXTENDED refused with nothing written; the
+front door refused another address's demo, an unbound insert, and any read, update
+or delete; the worker refused an insert or delete.
 
 ## Tenant erasure requests
 
@@ -805,6 +870,7 @@ the variable itself is refused.
 | `PORTAL_PROVISIONER_PASSWORD_FILE` | password for the provisioner login (printable ASCII)                          |
 | `PORTAL_PROSPECT_PASSWORD_FILE`    | optional: password for the prospect login (printable ASCII); see below        |
 | `PORTAL_CONTROLLER_PASSWORD_FILE`  | password for the controller login (printable ASCII)                           |
+| `PORTAL_DOCUMENTS_READER_PASSWORD_FILE` | optional: password for the documents reader login (printable ASCII); see below |
 | `PORTAL_MIGRATOR_PASSWORD_FILE`    | password for the migrator login (printable ASCII)                             |
 | `PORTAL_MIGRATOR_URL_FILE`         | `--migrate-only` only: the migrator login's connection URL, password included |
 | `PORTAL_DATABASE_NAME`             | optional, default `portal`                                                    |
@@ -813,13 +879,16 @@ the variable itself is refused.
 | `PORTAL_PROVISIONER_LOGIN`         | optional, default `portal_provisioner_login`                                  |
 | `PORTAL_PROSPECT_LOGIN`            | optional, default `portal_prospect_login`                                     |
 | `PORTAL_CONTROLLER_LOGIN`          | optional, default `portal_controller_login`                                   |
+| `PORTAL_DOCUMENTS_READER_LOGIN`    | optional, default `portal_documents_reader_login`                             |
 | `PORTAL_MIGRATOR_LOGIN`            | optional, default `portal_migrator_login`                                     |
 
-The six logins must differ. A full run needs the tenant, owner, provisioner,
+The seven logins must differ. A full run needs the tenant, owner, provisioner,
 controller and migrator password files: a run without one is refused rather than
-provisioning the others alone. The prospect password file is the one optional
-file, because the front door that will use the prospect login is not built yet
-and nothing holds its password. Without the file, a run that creates the login
+provisioning the others alone. The prospect and documents reader password files
+are the optional ones: the front door that will use the prospect login is not
+built yet and nothing holds its password, and the documents reader login's
+password is made and kept by the delivery (the principals mode below), so no
+typed secret is asked for it. Without the file, a run that creates the login
 gives it a random password made in memory, used for that run's probes and
 written nowhere, so no one holds it; a run that finds the login already there
 leaves its password as it is, probes the other databases with a wrong one and
@@ -830,7 +899,7 @@ it: the full run creates the role and login, gives them what the manifest grants
 on what is already there, and applies the pending migrations.
 
 The command creates what is absent, checks everything, and repairs nothing.
-`provision/manifest.ts` is the closed manifest: the five roles and six logins
+`provision/manifest.ts` is the closed manifest: the six roles and seven logins
 with their exact attributes (all `NOINHERIT`; the apps always `SET LOCAL
 ROLE`), one membership per login but the migrator's, and every grant, each
 justified by a call site. No role may `DELETE`, the owner role may not
@@ -931,13 +1000,14 @@ node dist/provision/provisionMain.js --add-principals
 ```
 
 For a database provisioned by an older image that lacks principals this image's
-manifest names (the provisioner, prospect or controller role and login), with no
+manifest names (the provisioner, prospect, controller or documents reader role and login), with no
 password to hand for the logins that exist. Reads `PORTAL_ADMIN_URL_FILE` and
 `PORTAL_MIGRATOR_URL_FILE` (and the optional name variables). It reads no
-password file but three optional ones, `PORTAL_PROVISIONER_PASSWORD_FILE`,
-`PORTAL_PROSPECT_PASSWORD_FILE` and `PORTAL_CONTROLLER_PASSWORD_FILE`, the
-passwords to create those logins with. A database provisioned before the
-controller role existed needs this run before `--migrate-only`: the migrations
+password file but four optional ones, `PORTAL_PROVISIONER_PASSWORD_FILE`,
+`PORTAL_PROSPECT_PASSWORD_FILE`, `PORTAL_CONTROLLER_PASSWORD_FILE` and
+`PORTAL_DOCUMENTS_READER_PASSWORD_FILE`, the passwords to create those logins
+with. A database provisioned before the controller or documents reader role
+existed needs this run before `--migrate-only`: the migrations
 name the role in their policies, and `--migrate-only` refuses while it is absent.
 It does three things:
 

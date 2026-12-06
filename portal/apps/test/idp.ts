@@ -6,6 +6,7 @@ export const ISSUER = 'https://id.example.test';
 export const PROJECT_ID = 'project-1';
 export const CLIENT_PORTAL = 'client-portal';
 export const CLIENT_CONSOLE = 'client-console';
+export const CLIENT_PROSPECT = 'client-prospect';
 export const OWNER_ORG = 'org-owner';
 export const NOW = 1_800_000_000;
 
@@ -23,6 +24,9 @@ export interface TokenSpec {
   readonly exp?: number;
   /** The `iss` claim; the shared test issuer when absent. An HTTP issuer names its own origin. */
   readonly issuer?: string;
+  /** The address claim and whether the sign-in service verified it; absent, the token carries none. */
+  readonly email?: string;
+  readonly emailVerified?: boolean;
 }
 
 /** A token signed by the test issuer, shaped as Zitadel's access tokens are. */
@@ -31,12 +35,15 @@ export function mint(spec: TokenSpec): string {
   const payload = Buffer.from(
     JSON.stringify({
       iss: spec.issuer ?? ISSUER,
-      aud: [spec.client, CLIENT_PORTAL, CLIENT_CONSOLE],
+      aud: [spec.client, CLIENT_PORTAL, CLIENT_CONSOLE, CLIENT_PROSPECT],
       client_id: spec.client,
       sub: spec.subject ?? 'user-1',
       exp: spec.exp ?? NOW + 7200,
       [CLAIM_RESOURCE_OWNER]: spec.org,
       [CLAIM_PROJECT_ROLES]: { [spec.role]: { [spec.org]: 'domain' } },
+      ...(spec.email === undefined
+        ? {}
+        : { email: spec.email, email_verified: spec.emailVerified === true }),
     })
   ).toString('base64url');
   const signature = createSign('RSA-SHA256').update(`${header}.${payload}`).sign(privateKey);

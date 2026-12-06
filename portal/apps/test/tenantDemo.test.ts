@@ -36,8 +36,10 @@ let lines: string[] = [];
  */
 const portalOn = (origin: string, provisioning: ProvisioningSettings | undefined) => {
   const portal = buildPortal(origin, provisioning);
-  const handler: typeof portal = (request, response) =>
-    ambientRequestUrl.run(request.url ?? '/', () => portal(request, response));
+  const handler = (
+    request: Parameters<typeof portal>[0],
+    response: Parameters<typeof portal>[1]
+  ): Promise<void> => ambientRequestUrl.run(request.url ?? '/', () => portal(request, response));
   return handler;
 };
 

@@ -34,6 +34,13 @@ export const SLOT_HOLDING_STATES: readonly DemoState[] = [
  */
 export const SLOT_COUNT = 6;
 
+/**
+ * How many slots must be free before a request from a reserved test address is
+ * admitted, so a live test can never take a prospect's last free slot. A
+ * prospect's own request needs one.
+ */
+export const TEST_ADDRESS_FREE_SLOTS = 2;
+
 const SAFETY_EXITS: readonly DemoState[] = ['KILLED', 'FROZEN'];
 
 const EXITS: Record<DemoState, readonly DemoState[]> = {

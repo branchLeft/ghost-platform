@@ -9,7 +9,13 @@ import { TENANT_A, TENANT_B, dropDatabase, testPool } from './helpers.js';
 // state a live register is in, and then migrates it the rest of the way.
 const DATABASE = 'portal_backfill_0020';
 const LAST_BEFORE = '0020_demo_one_open_claim';
-const ROLES = ['portal_tenant', 'portal_prospect', 'portal_provisioner', 'portal_controller'];
+const ROLES = [
+  'portal_tenant',
+  'portal_prospect',
+  'portal_provisioner',
+  'portal_controller',
+  'portal_documents_reader',
+];
 
 let bootstrap: pg.Pool;
 let pool: pg.Pool;

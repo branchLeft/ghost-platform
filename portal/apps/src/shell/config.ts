@@ -17,6 +17,9 @@ export interface IdentityOutputs {
   readonly projectId: string;
   readonly tenantOrgIds: readonly string[];
   readonly clientIds: { readonly console: string; readonly portal: string };
+  /** The prospect organisation and client, present once the sign-in service reconciles the prospect application. */
+  readonly prospectOrgId?: string;
+  readonly prospectClientId?: string;
 }
 
 export type FileReader = (path: string) => string;
@@ -47,11 +50,15 @@ export function parseOutputs(raw: string): IdentityOutputs {
   ) {
     throw new ConfigError('outputs file is missing an identifier');
   }
+  const prospectOrgId = record['prospectOrgId'];
+  const prospectClientId = clients['prospect'];
   return {
     ownerOrgId: record['ownerOrgId'],
     projectId: record['projectId'],
     tenantOrgIds: orgIds as string[],
     clientIds: { console: clients['console'], portal: clients['portal'] },
+    ...(nonEmpty(prospectOrgId) ? { prospectOrgId } : {}),
+    ...(nonEmpty(prospectClientId) ? { prospectClientId } : {}),
   };
 }
 

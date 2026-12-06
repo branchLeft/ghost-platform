@@ -1,0 +1,1 @@
+CREATE POLICY "documents_reader_read" ON "portal"."document_acceptance" AS PERMISSIVE FOR SELECT TO "portal_documents_reader" USING (true);

@@ -123,7 +123,7 @@ describe('a prospect reads their own request and no other', () => {
   });
 
   it('refuses an address the table could not hold, naming the field', async () => {
-    const error = await rejection(prospect.ownRequest('Not-Lower@example.invalid'));
+    const error = await rejection(prospect.ownRequest('Not Lower@example.invalid'));
     expect(error).toBeInstanceOf(InvalidDemoRequestError);
     expect((error as InvalidDemoRequestError).field).toBe('verifiedAddress');
   });

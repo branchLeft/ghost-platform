@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, getTableColumns, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { Tx } from './db.js';
 import {
   deriveEventView,
@@ -8,7 +8,13 @@ import {
   type HostnameView,
 } from './demoLifecycle.js';
 import { deriveRequestView, type DemoRequestView } from './demoRequest.js';
-import { demoRequest, demoStateEvent, hostnameRegister, hostnameRetirement } from './schema.js';
+import {
+  demoEndRequest,
+  demoRequest,
+  demoStateEvent,
+  hostnameRegister,
+  hostnameRetirement,
+} from './schema.js';
 
 /** The demo's latest row: its current state and term; undefined when it was never begun. */
 export async function latestEvent(tx: Tx, demoId: string): Promise<DemoEventView | undefined> {
@@ -164,4 +170,59 @@ export async function expiredTermRows(tx: Tx): Promise<ExpiredTermRow[]> {
       )
     );
   return rows.map((row) => ({ demoId: row.demoId, state: row.toState as DemoState }));
+}
+
+/**
+ * The demo's latest row, when that row is in a slot-holding state (LIVE,
+ * EXTENDED or EXPIRING) and its term end is at or before the database's clock
+ * now; undefined otherwise. Read in the caller's transaction, so a write that
+ * follows it in the same transaction decides on the row it read.
+ */
+export async function dueSlotHolder(tx: Tx, demoId: string): Promise<DemoEventView | undefined> {
+  const [row] = await tx
+    .select({
+      ...getTableColumns(demoStateEvent),
+      due: sql<boolean>`${demoStateEvent.leaseEndsAt} <= now()`,
+    })
+    .from(demoStateEvent)
+    .where(eq(demoStateEvent.demoId, demoId))
+    .orderBy(desc(demoStateEvent.sequence))
+    .limit(1);
+  if (row === undefined || row.due !== true) return undefined;
+  if (!['LIVE', 'EXTENDED', 'EXPIRING'].includes(row.toState)) return undefined;
+  const { due: _due, ...event } = row;
+  return deriveEventView(event);
+}
+
+/**
+ * The demos a prospect has asked to end that still hold a slot they can give up
+ * early: the latest row is LIVE or EXTENDED. Oldest request first, so the
+ * worker takes them in the order they were asked for. Read in the caller's
+ * transaction.
+ */
+export async function endRequestedDemoIds(tx: Tx): Promise<string[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const rows = await tx
+    .select({ demoId: latest.demoId })
+    .from(latest)
+    .innerJoin(demoEndRequest, eq(demoEndRequest.demoId, latest.demoId))
+    .where(inArray(latest.toState, ['LIVE', 'EXTENDED']))
+    .orderBy(asc(demoEndRequest.requestedAt), asc(latest.demoId));
+  return rows.map((row) => row.demoId);
+}
+
+/** Whether the prospect has asked to end this demo. */
+export async function endRequestExists(tx: Tx, demoId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ demoId: demoEndRequest.demoId })
+    .from(demoEndRequest)
+    .where(eq(demoEndRequest.demoId, demoId));
+  return row !== undefined;
 }
