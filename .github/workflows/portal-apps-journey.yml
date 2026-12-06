@@ -26,6 +26,9 @@ name: Portal journey
 #   - portal-journey-explainer: a paying tenant's explainer and FAQ from its
 #     home, a demo slot's notice for each, and a signed-out visitor sent to
 #     sign-in for each;
+#   - portal-journey-front-door: a signed-out visitor refused at the provisioning
+#     route, a prospect's sign-in, the demo request form, its record, and a
+#     refused logo (the walk in portal/apps/test/journey/steps/frontdoor.ts);
 #   - portal-journey-controls: the screenshots of the deliberate failures.
 # A feature with no screen in the portal has no walk, and the summary of every
 # run lists the walks it made.
@@ -451,6 +454,15 @@ jobs:
         with:
           name: portal-journey-documents-accepted
           path: journey-screenshots/documents-accepted/*.png
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the screenshots, the front door
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-journey-front-door
+          path: journey-screenshots/front-door/*.png
           if-no-files-found: error
           retention-days: 30
 
