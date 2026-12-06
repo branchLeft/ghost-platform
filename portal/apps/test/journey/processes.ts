@@ -69,6 +69,11 @@ export interface AppSpec {
   readonly env: Readonly<Record<string, string>>;
   /** The host directory holding the files the variables name; mounted read-only into an image. */
   readonly filesDir: string;
+  /**
+   * A checkout target only: the folder holding `dist/`, when it is not this
+   * checkout's own (a control case runs a copy with one line changed).
+   */
+  readonly distRoot?: string;
   /** Where `filesDir` appears inside an image. */
   readonly mountPoint: string;
 }
@@ -84,7 +89,7 @@ export function startApp(target: Target, spec: AppSpec): Running & { exited(): b
   const env = { ...spec.env, PORT: String(spec.port) };
   if (target.kind === 'dist') {
     const child = spawn(process.execPath, [`dist/${spec.app}/main.js`], {
-      cwd: APPS_DIR,
+      cwd: spec.distRoot ?? APPS_DIR,
       env,
       stdio: 'pipe',
     });

@@ -54,6 +54,7 @@ export const WITHOUT_APPROVE: readonly JourneyStep[] = JOURNEY.filter(
 );
 
 export { PROFESSIONAL_JOURNEY } from './professional.js';
+export { FRONTDOOR_WALK } from './frontdoor.js';
 
 /** The moderation settings page: a real tenant's, with a save, then a demo slot's. */
 export const MODERATION_SETTINGS_WALK: readonly JourneyStep[] = [
