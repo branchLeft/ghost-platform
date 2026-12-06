@@ -26,6 +26,7 @@ describe('createTunnelBroker', () => {
     const { tunnel } = await started();
     expect(await tunnel.reconcile(SLOT, descriptorForSlot(SLOT))).toEqual({
       kind: 'running',
+      slot: SLOT,
       colour: 'a',
     });
   });
@@ -198,6 +199,6 @@ describe('createTunnelBroker', () => {
     expect(await tunnel.reconcile(SLOT, descriptorForSlot(SLOT))).toEqual({ kind: 'locked' });
     expect(await tunnel.reset(SLOT)).toBe('locked');
     release();
-    expect(await first).toEqual({ kind: 'running', colour: 'a' });
+    expect(await first).toEqual({ kind: 'running', slot: SLOT, colour: 'a' });
   });
 });

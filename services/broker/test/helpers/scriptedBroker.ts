@@ -1,3 +1,4 @@
+import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import type {
   DemoBroker,
   FreezeReply,
@@ -9,13 +10,15 @@ import type {
 /** A host that answers as scripted: each list is consumed in order, then its last entry repeats. */
 export function scripted(
   replies: {
-    reconcile?: ReconcileReply[];
+    reconcile?: (ReconcileReply | { readonly kind: 'running'; readonly colour: 'a' | 'b' })[];
     status?: (SlotReading | undefined)[];
     reset?: ResetReply[];
     freeze?: FreezeReply[];
   } = {}
 ): DemoBroker & { sent: number; resets: number; freezes: number; order: string[] } {
-  const reconcile = [...(replies.reconcile ?? [{ kind: 'running', colour: 'a' }])];
+  const reconcile = [
+    ...(replies.reconcile ?? [{ kind: 'running' as const, colour: 'a' as const }]),
+  ];
   const status = [...(replies.status ?? [{ phase: 'running', healthy: true }])];
   const reset = [...(replies.reset ?? ['free'])];
   const freeze = [...(replies.freeze ?? ['detached'])];
@@ -25,9 +28,14 @@ export function scripted(
     freezes: 0,
     /** `freeze` and `reset` in the order they were sent. */
     order: [] as string[],
-    async reconcile() {
+    async reconcile(slot: SlotName) {
       broker.sent += 1;
-      return reconcile.length > 1 ? reconcile.shift()! : reconcile[0]!;
+      const reply = reconcile.length > 1 ? reconcile.shift()! : reconcile[0]!;
+      // A running reply echoes the slot the host was sent, as the real broker does.
+      if (reply.kind === 'running' && !('slot' in reply)) {
+        return { ...reply, slot } as ReconcileReply;
+      }
+      return reply as ReconcileReply;
     },
     async status() {
       return status.length > 1 ? status.shift() : status[0];

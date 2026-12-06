@@ -156,7 +156,11 @@ describe('provisionDemo: what the worker does with each answer', () => {
 
   it('a reconcile still running on the host (locked) is sent again after a wait, never read as a refusal, and goes LIVE with no reset', async () => {
     const broker = scripted({
-      reconcile: [{ kind: 'locked' }, { kind: 'locked' }, { kind: 'running', colour: 'a' }],
+      reconcile: [
+        { kind: 'locked' },
+        { kind: 'locked' },
+        { kind: 'running', slot: SLOT, colour: 'a' },
+      ],
     });
     const { result, clock, store } = run(broker);
     const began = clock.nowMs();
@@ -181,7 +185,7 @@ describe('provisionDemo: what the worker does with each answer', () => {
 
   it('a reset met by a lock is tried again after a wait: the retry goes ahead once the slot frees', async () => {
     const broker = scripted({
-      reconcile: [{ kind: 'failed' }, { kind: 'running', colour: 'a' }],
+      reconcile: [{ kind: 'failed' }, { kind: 'running', slot: SLOT, colour: 'a' }],
       reset: ['locked', 'locked', 'free'],
     });
     const { result } = run(broker);

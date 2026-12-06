@@ -53,6 +53,8 @@ export function countingGate(): GateIssuer & { readonly issued: string[] } {
 export interface FakeStore extends LifecycleStore {
   readonly moves: ProvisionState[];
   readonly retired: string[];
+  /** Each slot binding written, in order: the demo and the slot number. */
+  readonly bound: Array<{ demoId: string; slot: number }>;
   state(): string;
   /** Makes the next `retireHostname` fail, as the register refusing a second retirement would. */
   failRetire: boolean;
@@ -64,10 +66,15 @@ export function fakeStore(clockMs: () => number, startState = 'CLAIMED'): FakeSt
   let leaseEndsAt: Date | null = null;
   const moves: ProvisionState[] = [];
   const retired: string[] = [];
+  const bound: Array<{ demoId: string; slot: number }> = [];
   const event = (): StoredEvent => ({ toState: state, leaseEndsAt });
   return {
     moves,
     retired,
+    bound,
+    async bindSlot(demoId, slot) {
+      bound.push({ demoId, slot });
+    },
     failRetire: false,
     state: () => state,
     async currentState() {

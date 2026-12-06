@@ -119,6 +119,7 @@ describe('the provisioning lifecycle', () => {
       'applied migration 0025_tenant_history_erasure',
       'applied migration 0026_documents_reader_policy',
       'applied migration 0027_demo_end_request',
+      'applied migration 0028_demo_slot_binding',
       // The post-check ran as the migrator, which cannot read everything: it
       // names, per mechanism, what it did not observe.
       expect.stringMatching(new RegExp(`^not observed as ${MIGRATOR}, M01: `)),
@@ -517,7 +518,7 @@ describe('the provisioning lifecycle', () => {
     const before = await stateSnapshot();
     const result = await run();
     expect(result.code).toBe(1);
-    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 29 \(f00d\)/);
+    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 30 \(f00d\)/);
     expect(await stateSnapshot()).toEqual(before);
   });
 

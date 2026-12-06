@@ -36,6 +36,8 @@ export interface LifecycleStore {
   allocateHostname(demoId: string): Promise<string>;
   transition(demoId: string, to: ProvisionState): Promise<StoredEvent>;
   retireHostname(label: string): Promise<void>;
+  /** Records the slot a reconciled demo holds. Written once per demo, after a `running` reply that echoes the slot sent. */
+  bindSlot(demoId: string, slot: number): Promise<void>;
 }
 
 /** What the arrival mail is built from. Nothing here is ever logged. */
@@ -160,6 +162,7 @@ type AttemptResult =
  */
 async function attemptOnce(
   deps: ProvisionDeps,
+  demoId: string,
   slot: SlotName,
   label: string,
   ownerEmail: string,
@@ -208,6 +211,17 @@ async function attemptOnce(
   }
   if (reply.kind === 'failed') {
     return { ok: false, reason: 'broker-error', retryable: true, ours: true };
+  }
+  if (reply.kind === 'running') {
+    // The binding is written only when the host echoes the slot we sent. A
+    // mismatch binds nothing, and nothing is reset on that host's account.
+    if (reply.slot !== slot) {
+      deps.log(
+        `provision slot ${slot}: reconcile answered slot ${reply.slot}, binding not written`
+      );
+      return { ok: false, reason: 'refused', retryable: false, ours: false };
+    }
+    await deps.store.bindSlot(demoId, Number(slot));
   }
 
   const verdict = await pollUntilHealthy(deps, slot);
@@ -349,7 +363,7 @@ async function runAttempts(
   progress: { attempts: 1 | 2 }
 ): Promise<ProvisionOutcome> {
   const { store } = deps;
-  let result = await attemptOnce(deps, slot, label, ownerEmail, expiresAt);
+  let result = await attemptOnce(deps, demoId, slot, label, ownerEmail, expiresAt);
   let slotNeedsAttention = false;
 
   if (!result.ok && result.retryable) {
@@ -360,7 +374,7 @@ async function runAttempts(
     );
     if ((await resetSlot(deps, slot)) === 'free') {
       progress.attempts = 2;
-      result = await attemptOnce(deps, slot, label, ownerEmail, expiresAt);
+      result = await attemptOnce(deps, demoId, slot, label, ownerEmail, expiresAt);
     } else {
       result = { ok: false, reason: 'reset-failed', retryable: false, ours: true };
       slotNeedsAttention = true;

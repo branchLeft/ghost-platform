@@ -972,6 +972,24 @@ export const hostnameRetirement = portal.table('hostname_retirement', {
 });
 
 /**
+ * The demo1 slot a demo holds. The provisioner writes it once, after a
+ * reconcile answers `running` with the slot it sent; the reaper reads it to
+ * address `/reset`, and deletes it once the demo is PURGED. A demo with no row
+ * is never reset: the reaper leaves it alone.
+ */
+export const demoSlotBinding = portal.table(
+  'demo_slot_binding',
+  {
+    demoId: uuid('demo_id')
+      .primaryKey()
+      .references(() => demoRequest.demoId),
+    slot: integer('slot').notNull(),
+    boundAt: timestamp('bound_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [check('demo_slot_binding_slot_range', sql`${table.slot} BETWEEN 0 AND 5`)]
+);
+
+/**
  * The role the internet-facing front door writes as: declared as existing like
  * the others. It can insert a request and read its own, and nothing else.
  */

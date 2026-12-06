@@ -197,6 +197,13 @@
       "when": 1796524510285,
       "tag": "0027_demo_end_request",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796540279143,
+      "tag": "0028_demo_slot_binding",
+      "breakpoints": true
     }
   ]
 }
