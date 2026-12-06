@@ -80,6 +80,13 @@ export function createFrontDoor(options: FrontDoorOptions) {
       return send(response, 400, 'BAD_REQUEST');
     }
     const method = request.method ?? 'GET';
+    // The one path that answers a signed-out caller with success: the process is up. It reads no
+    // session and no database, so what probes it learns is that the front door answers, no more.
+    if (path === '/healthz') {
+      return method === 'GET' || method === 'HEAD'
+        ? send(response, 200, 'OK')
+        : send(response, 405, 'METHOD_NOT_ALLOWED');
+    }
     const isForm = path === '/' || path === '/request';
     const isProvision = path === '/provision';
     const isEnd = path === '/end';
