@@ -150,3 +150,94 @@ describe('the sink read gives mail only with the token, to the class, while it i
     ).toEqual({ status: 404 });
   });
 });
+
+describe('the read refuses a non-class address, answers 404 with no token, and deletes on read', () => {
+  it('RED: with the class checks removed from the sink module, a prospect mail is read as 200', async () => {
+    const sabotaged = await importSabotaged<typeof realSink>('testMailSink.ts', (src) =>
+      src
+        .replace("if (!isReservedTestAddress(address)) return 'not-reserved';", '')
+        .replace('if (!isReservedTestAddress(address)) return { status: 404 };', '')
+    );
+    const sink = new sabotaged.TestMailSink(CLOCK);
+    sink.put('prospect@example.com', { subject: 's', text: 'real mail' });
+    const answer = sabotaged.answerSinkRead({
+      sink,
+      expectedToken: TOKEN,
+      presentedToken: TOKEN,
+      address: 'prospect@example.com',
+    });
+    expect(answer.status).toBe(200);
+  });
+
+  it('GREEN: the real sink holds nothing for a prospect, and the read answers 404', () => {
+    const sink = new realSink.TestMailSink(CLOCK);
+    sink.put('prospect@example.com', { subject: 's', text: 'real mail' });
+    expect(
+      realSink.answerSinkRead({
+        sink,
+        expectedToken: TOKEN,
+        presentedToken: TOKEN,
+        address: 'prospect@example.com',
+      })
+    ).toEqual({ status: 404 });
+  });
+
+  it('RED: with the no-token guard weakened to undefined only, an empty token opens the read', async () => {
+    const sabotaged = await importSabotaged<typeof realSink>('testMailSink.ts', (src) =>
+      src.replace(
+        "if (expectedToken === undefined || expectedToken === '') return { status: 404 };",
+        'if (expectedToken === undefined) return { status: 404 };'
+      )
+    );
+    const sink = new sabotaged.TestMailSink(CLOCK);
+    sink.put(TEST_ADDRESS, { subject: 's', text: 't' });
+    const answer = sabotaged.answerSinkRead({
+      sink,
+      expectedToken: '',
+      presentedToken: '',
+      address: TEST_ADDRESS,
+    });
+    expect(answer.status).toBe(200);
+  });
+
+  it('GREEN: with no token configured the real read is 404 and reads nothing', () => {
+    const sink = new realSink.TestMailSink(CLOCK);
+    sink.put(TEST_ADDRESS, { subject: 's', text: 't' });
+    for (const expectedToken of [undefined, '']) {
+      expect(
+        realSink.answerSinkRead({
+          sink,
+          expectedToken,
+          presentedToken: expectedToken,
+          address: TEST_ADDRESS,
+        })
+      ).toEqual({ status: 404 });
+    }
+    expect(sink.take(TEST_ADDRESS)).toHaveLength(1);
+  });
+
+  it('RED: with the delete removed from take, a second take returns the same mail again', async () => {
+    const sabotaged = await importSabotaged<typeof realSink>('testMailSink.ts', (src) =>
+      src.replace('    this.byAddress.delete(key);', '')
+    );
+    const sink = new sabotaged.TestMailSink(CLOCK);
+    sink.put(TEST_ADDRESS, { subject: 's', text: 't' });
+    expect(sink.take(TEST_ADDRESS)).toHaveLength(1);
+    expect(sink.take(TEST_ADDRESS)).toHaveLength(1);
+  });
+
+  it('GREEN: the real take deletes on read, so the second read is 404', () => {
+    const sink = new realSink.TestMailSink(CLOCK);
+    sink.put(TEST_ADDRESS, { subject: 's', text: 't' });
+    expect(sink.take(TEST_ADDRESS)).toHaveLength(1);
+    expect(sink.take(TEST_ADDRESS)).toEqual([]);
+    expect(
+      realSink.answerSinkRead({
+        sink,
+        expectedToken: TOKEN,
+        presentedToken: TOKEN,
+        address: TEST_ADDRESS,
+      })
+    ).toEqual({ status: 404 });
+  });
+});

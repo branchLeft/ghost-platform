@@ -1,12 +1,12 @@
 /**
- * The arrival divert (12a Question 2, option M1). Wraps the arrival sender so
+ * The arrival divert (option M1 of the live-journey mail design). Wraps the arrival sender so
  * that an arrival for a reserved test address is held in the test mail sink and
  * never handed to the relay. Every other arrival goes to the real sender
  * unchanged, so a prospect's arrival behaves exactly as it did before.
  *
  * The owner's due-diligence copy is NOT diverted here. Whether a test run's copy
- * still mails the owner is not decided: OWNER_COPY_ON_TEST_RUN_PLACEHOLDER (12a
- * Question 2, the open ruling). Until it is ruled, controlPlaneDemoOwnerCopy.ts is
+ * still mails the owner is not decided: OWNER_COPY_ON_TEST_RUN_PLACEHOLDER (the
+ * open ruling). Until it is ruled, controlPlaneDemoOwnerCopy.ts is
  * unchanged.
  */
 import type { Arrival } from './controlPlaneDemoProvision.js';
@@ -23,14 +23,18 @@ export interface ArrivalDivertDeps {
   readonly log: (line: string) => void;
 }
 
-/** The text held for a test run: the hostname and passphrase the runner needs to sign in. */
+/**
+ * The text held for a test run. The prose is ALL_CAPS placeholders for the owner to
+ * write; only the fields the runner reads are filled in, as key=value.
+ */
 export function arrivalMailFor(arrival: Arrival): { subject: string; text: string } {
   return {
-    subject: `Demo ${arrival.hostname}: arrival`,
+    subject: 'ARRIVAL_MAIL_SUBJECT_PLACEHOLDER',
     text: [
-      `Demo: ${arrival.hostname}`,
-      `Viewing passphrase: ${arrival.passphrase}`,
-      `Expires: ${arrival.expiresAt.toISOString()}`,
+      'ARRIVAL_MAIL_BODY_PLACEHOLDER',
+      `hostname=${arrival.hostname}`,
+      `passphrase=${arrival.passphrase}`,
+      `expires=${arrival.expiresAt.toISOString()}`,
     ].join('\n'),
   };
 }
