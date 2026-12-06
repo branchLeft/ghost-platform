@@ -202,6 +202,33 @@ describe('the front door refuses what it cannot read', () => {
   });
 });
 
+describe('the health path', () => {
+  it('answers a signed-out caller 200 and never reads the session', async () => {
+    let reads = 0;
+    session = () => {
+      reads += 1;
+      return Promise.resolve(undefined);
+    };
+    try {
+      expect((await send('GET', '/healthz')).status).toBe(200);
+      expect((await send('HEAD', '/healthz')).status).toBe(200);
+      expect(reads).toBe(0);
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+
+  it('answers 405 to any other method, and the form path still answers 401 to nobody', async () => {
+    expect((await send('POST', '/healthz', { origin })).status).toBe(405);
+    session = () => Promise.resolve(undefined);
+    try {
+      expect((await send('GET', '/')).status).toBe(401);
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+});
+
 describe('sabotage: the origin check removed from the front door', () => {
   it('refuses a mutation whose target is not in the module', async () => {
     await expect(
