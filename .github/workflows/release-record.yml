@@ -6,20 +6,21 @@ name: Release record
 # else (the owner's ruling of 28 November 2026, release records in our storage). The
 # record, its signature and the reader are services/release-record/; the bucket
 # and its write-only key are provisioned outside this repository.
-#
+
 # A release is accepted when the promotion attestation that promote-candidate.yml
 # signed onto the tenant image digest verifies, for this Ghost version, on the
 # fast path. A consent route (a hold) writes no record. Fixed code only: no
-# model, no agent and no person in the path. Nothing calls this workflow yet;
-# the promotion trigger will dispatch it once a candidate is attested.
-#
+# model, no agent and no person in the path. It is started by a dispatch with the
+# three inputs and nothing else starts it; whoever dispatches it, this workflow
+# verifies the attestation itself before anything is signed.
+
 # Three jobs, so no job holds both keys and the two that hold one install nothing:
 #   accept   reads packages and the attestation. Holds no secret.
 #   sign     holds the signing key. Cannot reach the bucket.
 #   publish  holds the bucket key, which can only write under release-records/v1/.
 #            Cannot sign. It verifies the record with the public key before it
 #            writes, so a record the reader would refuse never reaches the bucket.
-#
+
 # The secrets and variables live on two environments, each limited to main:
 #   release-record-signing   secret RELEASE_RECORD_SIGNING_KEY
 #   release-record-publish   secrets RELEASE_RECORD_S3_ACCESS_KEY_ID and
@@ -100,6 +101,20 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: services/release-record/.nvmrc
+
+      # The tenant image must be one registry-push.yml built and attested on main.
+      # A tag can be moved by any workflow run that holds packages: write, and the
+      # promotion attestation says only that the gates ran on these bytes, so the
+      # build attestation is checked here, at the boundary, before anything is signed.
+      - name: Verify the tenant image was built on main by registry-push.yml
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for entry in $IMAGES; do
+            case "$entry" in ghost-tenant=*) tenant="${entry#ghost-tenant=}" ;; esac
+          done
+          sh scripts/verify-image-attestation.sh "$IMAGE@$tenant" branchLeft/ghost-platform branchLeft/ghost-platform/.github/workflows/registry-push.yml
 
       # The same verification a host will make: both reads, every identity flag
       # fixed, the wrong signer refused. It prints the route; only the fast path

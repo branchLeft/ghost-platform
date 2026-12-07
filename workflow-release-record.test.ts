@@ -101,6 +101,31 @@ export function problems(workflow: string): string[] {
   ) {
     found.push('accept must verify the promotion attestation against the promote workflow');
   }
+  // The tenant image is one registry-push.yml built on main, checked before the promotion read:
+  // its tag can be moved by any run holding packages: write.
+  const built = accept.search(
+    /^ {10}sh scripts\/verify-image-attestation\.sh "\$IMAGE@\$tenant" branchLeft\/ghost-platform branchLeft\/ghost-platform\/\.github\/workflows\/registry-push\.yml$/m
+  );
+  const promoted = accept.indexOf('node promote/verify-promotion.mjs');
+  if (built === -1 || promoted === -1 || built > promoted) {
+    found.push('accept must verify the tenant image was built on main by registry-push.yml first');
+  }
+  // That step must run every time and must fail the job when it fails: a continue-on-error of any
+  // value or an if: of any kind lets a tenant image nobody built on main through to the signature.
+  const buildStep = accept
+    .split(/^(?= {6}- )/m)
+    .find((s) => s.includes('verify-image-attestation.sh'));
+  if (buildStep !== undefined) {
+    if (/continue-on-error/.test(buildStep)) {
+      found.push('the build attestation step must not set continue-on-error');
+    }
+    if (/^\s*(- )?if\s*:/m.test(buildStep)) {
+      found.push('the build attestation step must not carry an if');
+    }
+  }
+  if (/^ {4}continue-on-error\s*:/m.test(accept)) {
+    found.push('the accept job must not set continue-on-error');
+  }
   if (!/route=fast-path/.test(accept) || !/grep -Fxq/.test(accept)) {
     found.push('accept must require the fast path');
   }
@@ -153,6 +178,60 @@ test('has the three jobs, each needing the one before', () => {
 
 // [what breaks, text to find, its replacement, the problem that must be named]
 const sabotage: ReadonlyArray<readonly [string, string, string, RegExp]> = [
+  [
+    'the accept job takes a tenant image it did not see built on main',
+    '          sh scripts/verify-image-attestation.sh "$IMAGE@$tenant" branchLeft/ghost-platform branchLeft/ghost-platform/.github/workflows/registry-push.yml\n',
+    '',
+    /built on main by registry-push\.yml/,
+  ],
+  [
+    'the accept job takes a build attestation from another workflow',
+    'branchLeft/ghost-platform/.github/workflows/registry-push.yml\n',
+    'branchLeft/ghost-platform/.github/workflows/build.yml\n',
+    /built on main by registry-push\.yml/,
+  ],
+  [
+    'the accept job softens the build check',
+    'workflows/registry-push.yml\n',
+    'workflows/registry-push.yml || true\n',
+    /built on main by registry-push\.yml/,
+  ],
+  [
+    'the build check step may fail without failing the job (continue-on-error: true)',
+    '      - name: Verify the tenant image was built on main by registry-push.yml\n',
+    '      - name: Verify the tenant image was built on main by registry-push.yml\n        continue-on-error: true\n',
+    /continue-on-error/,
+  ],
+  [
+    'a failed build check is waved through by an expression (continue-on-error: an expression)',
+    '      - name: Verify the tenant image was built on main by registry-push.yml\n',
+    '      - name: Verify the tenant image was built on main by registry-push.yml\n        continue-on-error: ${{ failure() || true }}\n',
+    /continue-on-error/,
+  ],
+  [
+    'a failed build check is waved through by a string (continue-on-error: a string)',
+    '      - name: Verify the tenant image was built on main by registry-push.yml\n',
+    '      - name: Verify the tenant image was built on main by registry-push.yml\n        continue-on-error: "true"\n',
+    /continue-on-error/,
+  ],
+  [
+    'the build check step is skipped by a condition (if: false)',
+    '      - name: Verify the tenant image was built on main by registry-push.yml\n',
+    '      - name: Verify the tenant image was built on main by registry-push.yml\n        if: false\n',
+    /must not carry an if/,
+  ],
+  [
+    'the build check step is skipped by an expression (if: an expression)',
+    '      - name: Verify the tenant image was built on main by registry-push.yml\n',
+    '      - name: Verify the tenant image was built on main by registry-push.yml\n        if: ${{ github.event_name != "workflow_dispatch" }}\n',
+    /must not carry an if/,
+  ],
+  [
+    'the accept job may fail without failing the run (continue-on-error at the job)',
+    '    timeout-minutes: 15\n',
+    '    timeout-minutes: 15\n    continue-on-error: true\n',
+    /accept job must not set continue-on-error/,
+  ],
   [
     'a push starts it',
     'on:\n  workflow_dispatch:',
