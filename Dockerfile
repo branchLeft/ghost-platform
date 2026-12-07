@@ -96,6 +96,36 @@ RUN apk add --no-cache patch \
 # (storage__images__adapter=ScanningStorageAdapter and so on).
 COPY --chown=node:node adapters/scanning-storage/src/ /var/lib/ghost/current/core/server/adapters/storage/
 
+# The verdict host end (adapters/scanning-storage/verdict-host/verdict-host.md).
+# Each tenant slot runs it as a sidecar from this same image:
+# `node /opt/branchleft/adapters/scanning-storage/verdict-host/main.js`. It is
+# outside Ghost's adapters directory and outside content, and it is inert
+# until a slot's compose stack starts it. The layout mirrors the repo, because
+# the host end loads two decorator modules as `../src/...`: metrics.js and
+# verdict-socket-frame.js. Nothing else under src/ is loaded at run time.
+COPY --chown=node:node adapters/scanning-storage/verdict-host/ /opt/branchleft/adapters/scanning-storage/verdict-host/
+COPY --chown=node:node adapters/scanning-storage/src/metrics.js adapters/scanning-storage/src/verdict-socket-frame.js /opt/branchleft/adapters/scanning-storage/src/
+COPY services/broker/src/signedRequestScheme.ts services/broker/src/auth.ts services/broker/src/nonceStore.ts services/broker/src/signing.ts /tmp/verdict-host-build/services/broker/src/
+
+# The host end's one generated file, verdict-host/generated/signed-request.cjs:
+# the broker's signed-request check, bundled from the broker's own source (the
+# same `build:shared` step as adapters/scanning-storage/package.json, never a
+# second copy). esbuild is the pinned linux-x64 release from the
+# adapters/scanning-storage lockfile, fetched and checked against its pinned
+# sha512, then run from the extracted package. Both are removed in this layer.
+# The build fails if the bundle does not come out.
+RUN set -eux; \
+    mkdir -p /tmp/esbuild /opt/branchleft/adapters/scanning-storage/verdict-host/generated; \
+    cd /tmp/esbuild; \
+    wget -q -O esbuild.tgz https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.2.tgz; \
+    echo "e314d9af5154992a105b85c85a68addedcd0ad44d933e3773f45d5f3144e298179d177c8ef178ef74fb56d9bcdc3122e7d0f610d0551247e588603d517c03f1d  esbuild.tgz" | sha512sum -c -; \
+    tar -xzf esbuild.tgz; \
+    chmod +x /tmp/esbuild/package/bin/esbuild; \
+    /tmp/esbuild/package/bin/esbuild /tmp/verdict-host-build/services/broker/src/signedRequestScheme.ts --bundle --platform=node --format=cjs --target=node22 --outfile=/opt/branchleft/adapters/scanning-storage/verdict-host/generated/signed-request.cjs --log-level=warning; \
+    test -s /opt/branchleft/adapters/scanning-storage/verdict-host/generated/signed-request.cjs; \
+    chown -R node:node /opt/branchleft; \
+    cd /; rm -rf /tmp/esbuild /tmp/verdict-host-build
+
 # The theme gate (adapters/scanning-storage/ghost-core-overlay/README.md).
 # Ghost writes an uploaded theme with a ThemeStorage it constructs itself, so
 # no storage__* setting can put the decorator in front of it. Guard first,
