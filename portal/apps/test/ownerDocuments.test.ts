@@ -76,6 +76,7 @@ async function tenantDocumentsPage(): Promise<string> {
     client: CLIENT_PORTAL,
     role: 'tenant-admin',
     subject: 'user-a',
+    exp: tenantClock + 7200,
   });
   await browser.finish(issuer.issue(token));
   return (await browser.request('/documents')).body;
