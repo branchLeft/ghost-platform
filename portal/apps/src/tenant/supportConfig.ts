@@ -17,6 +17,8 @@ export const SUPPORT_VARIABLES = {
   passwordFile: 'PORTAL_SUPPORT_SMTP_PASSWORD_FILE',
   sender: 'PORTAL_SUPPORT_SENDER',
   recipient: 'PORTAL_SUPPORT_RECIPIENT',
+  /** Optional. Where Professional enquiries go; unset, they go to the support recipient. */
+  enquiryRecipient: 'PORTAL_ENQUIRY_RECIPIENT',
 } as const;
 
 export interface SupportLoad {
@@ -87,6 +89,9 @@ export function loadSupportSettings(
   const user = address(env[names.user]);
   const sender = address(env[names.sender]);
   const recipient = address(env[names.recipient]);
+  const enquiryValue = env[names.enquiryRecipient];
+  const enquiryRecipient = present(enquiryValue) ? address(enquiryValue) : undefined;
+  if (present(enquiryValue) && enquiryRecipient === undefined) bad.add(names.enquiryRecipient);
   const password = passwordFrom(env, read);
 
   if (host === undefined) bad.add(names.host);
@@ -125,6 +130,7 @@ export function loadSupportSettings(
       }),
       recipient,
       sender,
+      ...(enquiryRecipient === undefined ? {} : { enquiryRecipient }),
     },
     disabledBecause: [],
   };

@@ -23,4 +23,6 @@ export interface SupportSettings {
   readonly recipient: string;
   /** The address tickets are sent from. An injected value, never a literal in source. */
   readonly sender: string;
+  /** Where Professional enquiries go when set; absent, they go to `recipient`. Injected, never a literal. */
+  readonly enquiryRecipient?: string;
 }

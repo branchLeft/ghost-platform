@@ -58,7 +58,11 @@ describe('support settings from the environment', () => {
     expect(loadSupportSettings(env, reads(SECRET)).support).toBeDefined();
   });
 
-  it.each(Object.values(SUPPORT_VARIABLES).filter((name) => !/PORT$|SECURITY$/.test(name)))(
+  it.each(
+    Object.values(SUPPORT_VARIABLES).filter(
+      (name) => !/PORT$|SECURITY$/.test(name) && name !== SUPPORT_VARIABLES.enquiryRecipient
+    )
+  )(
     'is off, and names %s, when it is missing',
     (name) => {
       const env = without(name);

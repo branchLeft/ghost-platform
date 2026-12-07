@@ -31,6 +31,11 @@ export const ENQUIRY_SUBJECT_PREFIX = 'PROFESSIONAL_ENQUIRY';
 /** The screen line in the body, so a reader can tell an enquiry from a support ticket at a glance. */
 export const ENQUIRY_SCREEN = 'PROFESSIONAL';
 
+/** Where an enquiry is mailed: the enquiry recipient when one is set, else the support recipient. */
+export function enquiryRecipientOf(settings: SupportSettings): string {
+  return settings.enquiryRecipient ?? settings.recipient;
+}
+
 /** Counts one sent enquiry for the bound tenant: the owner console's count. */
 export interface EnquiryRecorder {
   recordProfessionalEnquiry(scope: TenantScope): Promise<void>;
@@ -143,7 +148,7 @@ export function createProfessionalRoutes(
   const submitter = new EnquirySubmitter({
     reader,
     mailer: settings.mailer,
-    recipient: settings.recipient,
+    recipient: enquiryRecipientOf(settings),
     sender: settings.sender,
     limiter: new SupportLimiter(clock),
     enquiries,
