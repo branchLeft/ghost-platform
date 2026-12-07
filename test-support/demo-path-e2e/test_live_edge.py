@@ -74,8 +74,10 @@ def _not_the_demo(method: str, path: str, cookie: str, form: Mapping[str, str] |
 
 
 BUILT = tuple(stage for stage in STAGES if stage.run is not None)
-# A visitor drives these; recycle needs the broker, so a live run cannot pass it.
-VISITOR = tuple(stage for stage in BUILT if stage.stage_id != "recycle")
+# A visitor drives these. Arrival needs the broker to mint and mail its link and
+# to prove the mail path, and recycle needs the broker's slot; a live run has
+# neither, so it stops at arrival (red there, by LiveRecycleError).
+VISITOR = tuple(stage for stage in BUILT if stage.stage_id in ("landing", "gated-read"))
 
 
 class LiveEdgeTests(unittest.TestCase):
@@ -86,12 +88,13 @@ class LiveEdgeTests(unittest.TestCase):
         self.assertTrue(report.green, report.to_markdown())
         self.assertEqual([Outcome.PASSED, Outcome.PASSED], [r.outcome for r in report.results])
 
-    def test_a_live_run_is_red_at_recycle_because_the_broker_owns_it(self) -> None:
+    def test_a_live_run_is_red_at_arrival_because_the_broker_owns_the_link(self) -> None:
         fake = FakeEdge()
         with _Stub(_gate_over(fake)) as base:
             report = run_stages(BUILT, LiveEdge(base, fake.passphrase, fake.lease))
-        self.assertEqual(("recycle",), report.failed)
-        self.assertIn("LiveRecycleError", report.results[-1].detail)
+        self.assertEqual(("arrival",), report.failed)
+        self.assertIn("LiveRecycleError", report.results[1].detail)
+        self.assertEqual(Outcome.NOT_RUN, report.results[-1].outcome)
 
     def test_a_wrong_base_url_is_red_at_the_first_stage_and_the_rest_do_not_run(self) -> None:
         fake = FakeEdge()
