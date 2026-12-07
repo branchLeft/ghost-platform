@@ -188,15 +188,28 @@ function isOneInterface(host: string): boolean {
 }
 
 /**
+ * The one wildcard the reader accepts: `0.0.0.0`, and only when the process says it
+ * runs in a container (`SINK_WILDCARD_IN_CONTAINER=yes`, exactly), where the listen
+ * address is the container's own and the exposure is set by the host's publish
+ * address. Every other wildcard spelling is still refused, flag or not.
+ */
+function isContainerWildcard(
+  host: string,
+  env: Readonly<Record<string, string | undefined>>
+): boolean {
+  return host === '0.0.0.0' && env.SINK_WILDCARD_IN_CONTAINER === 'yes';
+}
+
+/**
  * The reader's settings, from its environment. Every one is required and none has a
- * default: the listen address is named, never the wildcard, and a refusal names
- * the variable and never a value.
+ * default: the listen address is named, never the wildcard (bar the one container
+ * opt-in above), and a refusal names the variable and never a value.
  */
 export function parseSinkReaderEnv(
   env: Readonly<Record<string, string | undefined>>
 ): SinkReaderConfig {
   const host = env.SINK_LISTEN_HOST ?? '';
-  if (!isOneInterface(host.trim())) {
+  if (!isOneInterface(host.trim()) && !isContainerWildcard(host.trim(), env)) {
     throw new Error('SINK_LISTEN_HOST must be one IP address, not the wildcard');
   }
   const portText = env.SINK_PORT ?? '';

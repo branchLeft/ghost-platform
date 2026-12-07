@@ -260,7 +260,10 @@ describe('the read process answers only the one route, with the token, within th
 
   it('RED: with the wildcard refusal removed, the reader accepts a listen address of every interface', async () => {
     const sabotaged = await importSabotaged<typeof realServer>('testMailSinkServer.ts', (src) =>
-      src.replace('if (!isOneInterface(host.trim())) {', 'if (false) {')
+      src.replace(
+        'if (!isOneInterface(host.trim()) && !isContainerWildcard(host.trim(), env)) {',
+        'if (false) {'
+      )
     );
     const env = {
       SINK_LISTEN_HOST: '0.0.0.0',
@@ -280,5 +283,57 @@ describe('the read process answers only the one route, with the token, within th
         SINK_TOKEN_FILE: '/var/lib/token',
       })
     ).toThrow('SINK_LISTEN_HOST');
+  });
+});
+
+describe('the reader accepts the wildcard only as 0.0.0.0 with the container flag set to yes', () => {
+  const BASE = {
+    SINK_PORT: '8305',
+    SINK_DIR: '/var/lib/mail-sink',
+    SINK_TOKEN_FILE: '/run/journey/mail-sink-token',
+  };
+  const OPT_IN = "host === '0.0.0.0' && env.SINK_WILDCARD_IN_CONTAINER === 'yes'";
+
+  function listen(host: string, flag: string | undefined): Record<string, string | undefined> {
+    return { ...BASE, SINK_LISTEN_HOST: host, SINK_WILDCARD_IN_CONTAINER: flag };
+  }
+
+  it.each([
+    ['0.0.0.0', undefined],
+    ['0.0.0.0', 'no'],
+  ])(
+    'RED: with the opt-in flag check removed, %s with the flag %j is accepted as a listen address',
+    async (host, flag) => {
+      const sabotaged = await importSabotaged<typeof realServer>('testMailSinkServer.ts', (src) =>
+        src.replace(OPT_IN, "host === '0.0.0.0'")
+      );
+      expect(sabotaged.parseSinkReaderEnv(listen(host, flag)).host).toBe('0.0.0.0');
+    }
+  );
+
+  it.each(['::', '0', '::ffff:0.0.0.0'])(
+    'RED: with the opt-in widened past 0.0.0.0, %s with the flag set to yes is accepted',
+    async (host) => {
+      const sabotaged = await importSabotaged<typeof realServer>('testMailSinkServer.ts', (src) =>
+        src.replace(OPT_IN, "env.SINK_WILDCARD_IN_CONTAINER === 'yes'")
+      );
+      expect(sabotaged.parseSinkReaderEnv(listen(host, 'yes')).host).toBe(host);
+    }
+  );
+
+  it.each([
+    ['::', undefined],
+    ['::', 'yes'],
+    ['0', undefined],
+    ['0', 'yes'],
+    ['0.0.0.0', undefined],
+    ['0.0.0.0', 'no'],
+    ['0.0.0.0', 'YES'],
+  ])('GREEN: the real reader refuses %s with the flag %j', (host, flag) => {
+    expect(() => realServer.parseSinkReaderEnv(listen(host, flag))).toThrow('SINK_LISTEN_HOST');
+  });
+
+  it('GREEN: the real reader accepts 0.0.0.0 only with the flag set to yes', () => {
+    expect(realServer.parseSinkReaderEnv(listen('0.0.0.0', 'yes')).host).toBe('0.0.0.0');
   });
 });
