@@ -214,3 +214,51 @@ describe('the reader names every setting and takes no default', () => {
     expect(() => parseSinkReaderEnv({ ...GOOD, [name]: value })).toThrow(name);
   });
 });
+
+describe('the one container wildcard opt-in', () => {
+  const BASE = {
+    SINK_PORT: '8305',
+    SINK_DIR: '/var/lib/mail-sink',
+    SINK_TOKEN_FILE: '/run/journey/mail-sink-token',
+  };
+
+  it('accepts 0.0.0.0 with SINK_WILDCARD_IN_CONTAINER=yes', () => {
+    expect(
+      parseSinkReaderEnv({
+        ...BASE,
+        SINK_LISTEN_HOST: '0.0.0.0',
+        SINK_WILDCARD_IN_CONTAINER: 'yes',
+      }).host
+    ).toBe('0.0.0.0');
+  });
+
+  it.each([
+    ['0.0.0.0', undefined],
+    ['0.0.0.0', 'no'],
+    ['0.0.0.0', 'YES'],
+    ['0.0.0.0', 'true'],
+    ['0.0.0.0', ''],
+    ['::', undefined],
+    ['::', 'yes'],
+    ['::0', 'yes'],
+    ['::ffff:0.0.0.0', 'yes'],
+    ['0', undefined],
+    ['0', 'yes'],
+    ['0.0.0', 'yes'],
+    ['', 'yes'],
+  ])('refuses SINK_LISTEN_HOST=%j with SINK_WILDCARD_IN_CONTAINER=%j', (host, flag) => {
+    expect(() =>
+      parseSinkReaderEnv({ ...BASE, SINK_LISTEN_HOST: host, SINK_WILDCARD_IN_CONTAINER: flag })
+    ).toThrow('SINK_LISTEN_HOST');
+  });
+
+  it('leaves a single address unchanged whatever the flag says', () => {
+    expect(
+      parseSinkReaderEnv({
+        ...BASE,
+        SINK_LISTEN_HOST: '10.20.1.50',
+        SINK_WILDCARD_IN_CONTAINER: 'no',
+      }).host
+    ).toBe('10.20.1.50');
+  });
+});

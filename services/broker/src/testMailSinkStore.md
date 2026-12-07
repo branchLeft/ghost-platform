@@ -41,7 +41,11 @@ directory and nothing else (no signing key, no database login, no mailer), which
 the read is not mounted in the worker that holds those.
 
 Settings, all required, from the environment: `SINK_LISTEN_HOST` (one address, never the
-wildcard), `SINK_PORT`, `SINK_DIR`, `SINK_TOKEN_FILE` (absolute paths). Logs carry reason
+wildcard), `SINK_PORT`, `SINK_DIR`, `SINK_TOKEN_FILE` (absolute paths). The one exception
+to the wildcard rule is `SINK_LISTEN_HOST=0.0.0.0` together with
+`SINK_WILDCARD_IN_CONTAINER=yes` (exactly `yes`): inside a container the listen address is
+the container's own and the exposure is set by the address the host publishes the port on.
+Every other wildcard (`::`, `0`, empty) is refused with or without the flag. Logs carry reason
 codes only, never a token, an address or a mail.
 
 ## Not here
