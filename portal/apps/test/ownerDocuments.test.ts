@@ -23,6 +23,8 @@ const DAY_MS = 86_400_000;
 let fixture: Fixture;
 let consoleApp: Running;
 let tenantApp: Running;
+// The portal's clock, in seconds. Tests move it to decide what is in force.
+let tenantClock = NOW;
 const issuer = new FakeIssuer();
 
 const post = (
@@ -74,6 +76,7 @@ async function tenantDocumentsPage(): Promise<string> {
     client: CLIENT_PORTAL,
     role: 'tenant-admin',
     subject: 'user-a',
+    exp: tenantClock + 7200,
   });
   await browser.finish(issuer.issue(token));
   return (await browser.request('/documents')).body;
@@ -112,7 +115,7 @@ beforeAll(async () => {
       allowedOrgIds: new Set([ORG_A]),
       db: new TenantDb(fixture.tenant),
       secureCookies: false,
-      clock: () => NOW,
+      clock: () => tenantClock,
       fetch: issuer.fetch,
       fetchKeys: async () => jwks,
     })
@@ -262,8 +265,17 @@ describe('publishing a document from the owner console', () => {
     const outside = new Date(Date.now() + 40 * DAY_MS).toISOString().slice(0, 10);
     expect((await publish(owner, { ...list, effective_date: outside })).status).toBe(303);
     expect(await versionsStored()).toBe(before + 1);
-    const page = await tenantDocumentsPage();
-    expect(page).toContain('TEST_LIST_TITLE');
-    for (const text of ['TEST_PROCESSOR_ONE', 'TEST_PURPOSE_TWO']) expect(page).toContain(text);
+    // The notice runs on the database's clock, the portal on its own. The list
+    // is in force only once the portal's clock reaches its effective date, so
+    // the portal is moved to that instant for this check, and then restored.
+    const effectiveSeconds = Math.floor(Date.parse(`${outside}T00:00:00Z`) / 1000);
+    tenantClock = effectiveSeconds + 3600;
+    try {
+      const page = await tenantDocumentsPage();
+      expect(page).toContain('TEST_LIST_TITLE');
+      for (const text of ['TEST_PROCESSOR_ONE', 'TEST_PURPOSE_TWO']) expect(page).toContain(text);
+    } finally {
+      tenantClock = NOW;
+    }
   });
 });
