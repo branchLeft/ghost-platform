@@ -49,6 +49,7 @@ import {
   type DemoState,
 } from '../demoLifecycle.js';
 import {
+  claimedDemoIdsOldestFirst,
   countDemosIn,
   countFailedHoldingSlot,
   dueSlotHolder,
@@ -489,6 +490,26 @@ export class ProvisionerDb {
         .where(eq(demoSlotBinding.demoId, demoId));
       return rows[0]?.slot;
     });
+  }
+
+  /**
+   * The slot of every row in `demo_slot_binding`, ascending. A binding is
+   * deleted when its demo is PURGED, so a slot listed here is one a demo still
+   * holds or whose reset has not completed. Read only.
+   */
+  boundSlots(): Promise<number[]> {
+    return this.run(async (tx) => {
+      const rows = await tx.select({ slot: demoSlotBinding.slot }).from(demoSlotBinding);
+      return rows.map((row) => row.slot).sort((a, b) => a - b);
+    });
+  }
+
+  /**
+   * The demos whose latest state is CLAIMED, oldest claim first. Read only: the
+   * lifecycle worker provisions each one in its own step.
+   */
+  claimedDemoIds(): Promise<string[]> {
+    return this.run((tx) => claimedDemoIdsOldestFirst(tx));
   }
 
   /**
