@@ -226,3 +226,26 @@ export async function endRequestExists(tx: Tx, demoId: string): Promise<boolean>
     .where(eq(demoEndRequest.demoId, demoId));
   return row !== undefined;
 }
+
+/**
+ * The demos whose latest row is CLAIMED, oldest claim first (by the claiming
+ * row's recorded time, then the demo id), so the worker takes them in the
+ * order they were claimed. Read in the caller's transaction.
+ */
+export async function claimedDemoIdsOldestFirst(tx: Tx): Promise<string[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+      recordedAt: demoStateEvent.recordedAt,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const rows = await tx
+    .select({ demoId: latest.demoId })
+    .from(latest)
+    .where(eq(latest.toState, 'CLAIMED'))
+    .orderBy(asc(latest.recordedAt), asc(latest.demoId));
+  return rows.map((row) => row.demoId);
+}

@@ -1,0 +1,192 @@
+/**
+ * The control-plane demo lifecycle worker's one pass: under the exclusive guard,
+ * sweep demos left in PROVISIONING by a killed process, then provision every
+ * CLAIMED demo, oldest first, each on the lowest candidate slot no binding holds.
+ * Order, failure rules and the heartbeat are in controlPlaneDemoLifecycle.md,
+ * beside this file.
+ */
+import { open, rename, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import type { SlotName } from '@branchleft/ghost-platform-render-core';
+import {
+  DemoNotClaimedError,
+  DemoRecordMissingError,
+  provisionDemo,
+  type LifecycleStore,
+  type ProvisionDeps,
+} from './controlPlaneDemoProvision.js';
+
+/** Provisioning left unfinished for this long (the provision timeout plus a margin) is swept to FAILED. */
+export const DEFAULT_STALE_PROVISIONING_SECONDS = 1800;
+
+/** The heartbeat's file name inside the state directory: the textfile node_exporter reads. */
+export const HEARTBEAT_FILE = 'branchleft_demo_lifecycle.prom';
+
+/**
+ * The part of the portal data layer's `ProvisionerDb` the pass uses, on top of
+ * the provisioning step's `LifecycleStore`. `ProvisionerDb` has these methods
+ * with these shapes, so it is passed in as it is; this package does not depend
+ * on the portal.
+ */
+export interface LifecycleWorkerStore extends LifecycleStore {
+  /** The demos whose latest state is CLAIMED, oldest claim first. */
+  claimedDemoIds(): Promise<readonly string[]>;
+  /** The slot of every binding on record, in any order. */
+  boundSlots(): Promise<readonly number[]>;
+  /** Moves each demo stuck in PROVISIONING for longer than `staleAfterSeconds` to FAILED; returns their ids. */
+  sweepStaleProvisioning(staleAfterSeconds: number): Promise<readonly string[]>;
+  /**
+   * Runs `work` while no other pass does. Resolves undefined, without running
+   * `work`, when another pass holds the guard.
+   */
+  exclusive<T>(work: () => Promise<T>): Promise<T | undefined>;
+}
+
+/** What one completed pass leaves for the monitor to read. */
+export interface Heartbeat {
+  /** When the pass reached its end, in whole seconds since the epoch. */
+  readonly atSeconds: number;
+  /** The demos the pass took to an outcome (LIVE or FAILED). */
+  readonly demosHandled: number;
+}
+
+export interface LifecycleDeps {
+  readonly store: LifecycleWorkerStore;
+  /** The provisioning step's dependencies. Its `sendArrival` is the pass's: this module never builds one. */
+  readonly provision: ProvisionDeps;
+  /** The slots the worker may use, in the order it prefers them. */
+  readonly slots: readonly number[];
+  /** Overrides `DEFAULT_STALE_PROVISIONING_SECONDS`. */
+  readonly staleProvisioningSeconds?: number;
+  readonly nowMs: () => number;
+  /** Writes the heartbeat. Called once, only when the pass reached its end. */
+  readonly writeHeartbeat: (heartbeat: Heartbeat) => Promise<void>;
+  /** Reason codes and counts only: never an address, a passphrase, a hostname or a message. */
+  readonly log: (line: string) => void;
+}
+
+/** A pass that reached its end. */
+export interface CompletedPass {
+  readonly skipped: false;
+  readonly swept: number;
+  readonly live: number;
+  readonly failed: number;
+  /** Demos that were no longer CLAIMED, or had no request or term: left alone. */
+  readonly left: number;
+  /** Demos whose provisioning threw something else: logged by name, the pass went on. */
+  readonly errored: number;
+  /** True when a CLAIMED demo was left for the next pass because every candidate slot was bound. */
+  readonly noFreeSlot: boolean;
+}
+
+/** `skipped: true`: another pass held the guard, so nothing was swept or provisioned and no heartbeat was written. */
+export type PassReport = { readonly skipped: true } | CompletedPass;
+
+/** The error's class name; never its message, which may carry an address or a passphrase. */
+function nameOf(error: unknown): string {
+  return error instanceof Error ? error.name : 'non-error';
+}
+
+/** The lowest candidate slot that no binding holds, or undefined when there is none. */
+export function lowestFreeSlot(
+  candidates: readonly number[],
+  bound: readonly number[]
+): number | undefined {
+  const held = new Set(bound);
+  return [...candidates].sort((a, b) => a - b).find((slot) => !held.has(slot));
+}
+
+/**
+ * One pass. A throw from the guard, the sweep or a store read fails the pass
+ * (it rejects, and no heartbeat is written); a throw from one demo's
+ * provisioning is that demo's, and the pass goes on to the next.
+ */
+export async function runLifecyclePass(deps: LifecycleDeps): Promise<PassReport> {
+  const { store, log } = deps;
+  const staleSeconds = deps.staleProvisioningSeconds ?? DEFAULT_STALE_PROVISIONING_SECONDS;
+
+  const report = await store.exclusive(async (): Promise<CompletedPass> => {
+    const swept = (await store.sweepStaleProvisioning(staleSeconds)).length;
+    if (swept > 0) log(`lifecycle: swept ${swept} stale provisioning`);
+
+    const claimed = await store.claimedDemoIds();
+    let live = 0;
+    let failed = 0;
+    let left = 0;
+    let errored = 0;
+    let noFreeSlot = false;
+
+    for (const demoId of claimed) {
+      // Re-read after every demo: a demo just provisioned has bound its slot.
+      const slot = lowestFreeSlot(deps.slots, await store.boundSlots());
+      if (slot === undefined) {
+        log('lifecycle: no free slot');
+        noFreeSlot = true;
+        break;
+      }
+      try {
+        const outcome = await provisionDemo(deps.provision, demoId, String(slot) as SlotName);
+        if (outcome.state === 'LIVE') live += 1;
+        else failed += 1;
+      } catch (error) {
+        if (error instanceof DemoNotClaimedError || error instanceof DemoRecordMissingError) {
+          log(`lifecycle: demo left alone (${error.name})`);
+          left += 1;
+        } else {
+          log(`lifecycle: demo threw (${nameOf(error)})`);
+          errored += 1;
+        }
+      }
+    }
+    return { skipped: false, swept, live, failed, left, errored, noFreeSlot };
+  });
+
+  if (report === undefined) {
+    log('lifecycle: another pass is running, skipped');
+    return { skipped: true };
+  }
+  log(
+    `lifecycle: pass done, swept ${report.swept}, live ${report.live}, failed ${report.failed}, left ${report.left}, errored ${report.errored}`
+  );
+  await deps.writeHeartbeat({
+    atSeconds: Math.floor(deps.nowMs() / 1000),
+    demosHandled: report.live + report.failed,
+  });
+  return report;
+}
+
+/** The Prometheus textfile body for a heartbeat. */
+export function renderHeartbeat(heartbeat: Heartbeat): string {
+  return [
+    '# HELP branchleft_demo_lifecycle_last_pass_timestamp_seconds When the last completed lifecycle pass finished.',
+    '# TYPE branchleft_demo_lifecycle_last_pass_timestamp_seconds gauge',
+    `branchleft_demo_lifecycle_last_pass_timestamp_seconds ${heartbeat.atSeconds}`,
+    '# HELP branchleft_demo_lifecycle_demos_handled Demos the last completed pass took to LIVE or FAILED.',
+    '# TYPE branchleft_demo_lifecycle_demos_handled gauge',
+    `branchleft_demo_lifecycle_demos_handled ${heartbeat.demosHandled}`,
+    '',
+  ].join('\n');
+}
+
+/**
+ * Writes the heartbeat into `stateDir` atomically: a temp file (its name does
+ * not end in `.prom`, so the exporter never reads it half-written), made 0644
+ * before it holds anything, then renamed over the textfile.
+ */
+export async function writeHeartbeat(stateDir: string, heartbeat: Heartbeat): Promise<void> {
+  const target = join(stateDir, HEARTBEAT_FILE);
+  const temp = join(stateDir, `.${HEARTBEAT_FILE}.${randomBytes(6).toString('hex')}.tmp`);
+  const handle = await open(temp, 'wx', 0o644);
+  try {
+    await handle.chmod(0o644);
+    await handle.writeFile(renderHeartbeat(heartbeat), 'utf8');
+    await handle.sync();
+  } catch (error) {
+    await handle.close();
+    await rm(temp, { force: true });
+    throw error;
+  }
+  await handle.close();
+  await rename(temp, target);
+}
