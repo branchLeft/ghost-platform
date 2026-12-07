@@ -64,7 +64,7 @@ describe('the sink read gives mail only with the token, to the class, while it i
     );
     const sink = new realSink.TestMailSink(CLOCK);
     sink.put(TEST_ADDRESS, { subject: 's', text: 't' });
-    const answer = sabotaged.answerSinkRead({
+    const answer = await sabotaged.answerSinkRead({
       sink,
       expectedToken: TOKEN,
       presentedToken: 'wrong',
@@ -73,11 +73,11 @@ describe('the sink read gives mail only with the token, to the class, while it i
     expect(answer.status).toBe(200);
   });
 
-  it('GREEN: the real read answers 401 to a wrong token and reads nothing', () => {
+  it('GREEN: the real read answers 401 to a wrong token and reads nothing', async () => {
     const sink = new realSink.TestMailSink(CLOCK);
     sink.put(TEST_ADDRESS, { subject: 's', text: 't' });
     expect(
-      realSink.answerSinkRead({
+      await realSink.answerSinkRead({
         sink,
         expectedToken: TOKEN,
         presentedToken: 'wrong',
@@ -96,7 +96,7 @@ describe('the sink read gives mail only with the token, to the class, while it i
     expect(sink.take('prospect@example.com')).toHaveLength(1);
   });
 
-  it('GREEN: the real sink refuses a prospect address and holds nothing for it', () => {
+  it('GREEN: the real sink refuses a prospect address and holds nothing for it', async () => {
     const sink = new realSink.TestMailSink(CLOCK);
     expect(sink.put('prospect@example.com', { subject: 's', text: 'real mail' })).toBe(
       'not-reserved'
@@ -104,11 +104,11 @@ describe('the sink read gives mail only with the token, to the class, while it i
     expect(sink.take('prospect@example.com')).toEqual([]);
   });
 
-  it('GREEN: the real read answers 404 for a non-class address and reads nothing', () => {
+  it('GREEN: the real read answers 404 for a non-class address and reads nothing', async () => {
     const sink = new realSink.TestMailSink(CLOCK);
     sink.put(TEST_ADDRESS, { subject: 's', text: 't' });
     expect(
-      realSink.answerSinkRead({
+      await realSink.answerSinkRead({
         sink,
         expectedToken: TOKEN,
         presentedToken: TOKEN,
@@ -126,7 +126,7 @@ describe('the sink read gives mail only with the token, to the class, while it i
     const sink = new sabotaged.TestMailSink(() => now);
     sink.put(TEST_ADDRESS, { subject: 's', text: 't' });
     now += realSink.SINK_RETENTION_MS;
-    const answer = sabotaged.answerSinkRead({
+    const answer = await sabotaged.answerSinkRead({
       sink,
       expectedToken: TOKEN,
       presentedToken: TOKEN,
@@ -135,13 +135,13 @@ describe('the sink read gives mail only with the token, to the class, while it i
     expect(answer.status).toBe(200);
   });
 
-  it('GREEN: the real read answers 404 for expired mail', () => {
+  it('GREEN: the real read answers 404 for expired mail', async () => {
     let now = CLOCK();
     const sink = new realSink.TestMailSink(() => now);
     sink.put(TEST_ADDRESS, { subject: 's', text: 't' });
     now += realSink.SINK_RETENTION_MS;
     expect(
-      realSink.answerSinkRead({
+      await realSink.answerSinkRead({
         sink,
         expectedToken: TOKEN,
         presentedToken: TOKEN,
@@ -160,7 +160,7 @@ describe('the read refuses a non-class address, answers 404 with no token, and d
     );
     const sink = new sabotaged.TestMailSink(CLOCK);
     sink.put('prospect@example.com', { subject: 's', text: 'real mail' });
-    const answer = sabotaged.answerSinkRead({
+    const answer = await sabotaged.answerSinkRead({
       sink,
       expectedToken: TOKEN,
       presentedToken: TOKEN,
@@ -169,11 +169,11 @@ describe('the read refuses a non-class address, answers 404 with no token, and d
     expect(answer.status).toBe(200);
   });
 
-  it('GREEN: the real sink holds nothing for a prospect, and the read answers 404', () => {
+  it('GREEN: the real sink holds nothing for a prospect, and the read answers 404', async () => {
     const sink = new realSink.TestMailSink(CLOCK);
     sink.put('prospect@example.com', { subject: 's', text: 'real mail' });
     expect(
-      realSink.answerSinkRead({
+      await realSink.answerSinkRead({
         sink,
         expectedToken: TOKEN,
         presentedToken: TOKEN,
@@ -191,7 +191,7 @@ describe('the read refuses a non-class address, answers 404 with no token, and d
     );
     const sink = new sabotaged.TestMailSink(CLOCK);
     sink.put(TEST_ADDRESS, { subject: 's', text: 't' });
-    const answer = sabotaged.answerSinkRead({
+    const answer = await sabotaged.answerSinkRead({
       sink,
       expectedToken: '',
       presentedToken: '',
@@ -200,12 +200,12 @@ describe('the read refuses a non-class address, answers 404 with no token, and d
     expect(answer.status).toBe(200);
   });
 
-  it('GREEN: with no token configured the real read is 404 and reads nothing', () => {
+  it('GREEN: with no token configured the real read is 404 and reads nothing', async () => {
     const sink = new realSink.TestMailSink(CLOCK);
     sink.put(TEST_ADDRESS, { subject: 's', text: 't' });
     for (const expectedToken of [undefined, '']) {
       expect(
-        realSink.answerSinkRead({
+        await realSink.answerSinkRead({
           sink,
           expectedToken,
           presentedToken: expectedToken,
@@ -226,13 +226,13 @@ describe('the read refuses a non-class address, answers 404 with no token, and d
     expect(sink.take(TEST_ADDRESS)).toHaveLength(1);
   });
 
-  it('GREEN: the real take deletes on read, so the second read is 404', () => {
+  it('GREEN: the real take deletes on read, so the second read is 404', async () => {
     const sink = new realSink.TestMailSink(CLOCK);
     sink.put(TEST_ADDRESS, { subject: 's', text: 't' });
     expect(sink.take(TEST_ADDRESS)).toHaveLength(1);
     expect(sink.take(TEST_ADDRESS)).toEqual([]);
     expect(
-      realSink.answerSinkRead({
+      await realSink.answerSinkRead({
         sink,
         expectedToken: TOKEN,
         presentedToken: TOKEN,

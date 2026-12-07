@@ -5,9 +5,11 @@
  * it back once, with a token, through `answerSinkRead`.
  *
  * Nothing in this module sends mail or listens on a port. The divert into it is
- * `testMailDivert.ts`; the route that exposes `answerSinkRead` is mounted on ops1
- * by a later part. Held mail is in memory only: a restart loses it, and the
- * run then fails visibly rather than silently.
+ * `testMailDivert.ts`. The read is served by `testMailSinkServer.ts`, a process
+ * of its own, from a store both it and the sender can reach: `MailSinkStore`.
+ * `TestMailSink` below holds mail in memory only (a restart loses it): it is the
+ * store for tests. `FileMailSink` (`testMailSinkFiles.ts`) is the store the sender
+ * and the reader share on ops1.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 
@@ -51,8 +53,20 @@ interface Entry extends HeldMail {
 
 export type PutResult = 'stored' | 'not-reserved';
 
+/**
+ * Where held test mail lives. The sender puts, the reader takes. A store may
+ * answer at once or later, so the divert and the read await either. Every store
+ * refuses an address outside the reserved class and holds nothing for it.
+ */
+export interface MailSinkStore {
+  /** Holds one mail for a reserved address. Any other address is refused and nothing is held. */
+  put(address: string, mail: SinkMail): PutResult | Promise<PutResult>;
+  /** Returns the unexpired mail for the address and deletes it: a second take returns nothing. */
+  take(address: string): HeldMail[] | Promise<HeldMail[]>;
+}
+
 /** In-memory mail held per reserved address, read-and-delete, one-hour retention. */
-export class TestMailSink {
+export class TestMailSink implements MailSinkStore {
   private readonly byAddress = new Map<string, Entry[]>();
 
   constructor(private readonly nowMs: () => number) {}
@@ -107,17 +121,17 @@ function sameToken(expected: string, presented: string | undefined): boolean {
  * reserved address that the right token asks for, holding unexpired mail, is
  * 200, and that mail is deleted by the read.
  */
-export function answerSinkRead(input: {
-  readonly sink: TestMailSink;
+export async function answerSinkRead(input: {
+  readonly sink: MailSinkStore;
   readonly expectedToken: string | undefined;
   readonly presentedToken: string | undefined;
   readonly address: string;
-}): SinkReadAnswer {
+}): Promise<SinkReadAnswer> {
   const { sink, expectedToken, presentedToken, address } = input;
   if (expectedToken === undefined || expectedToken === '') return { status: 404 };
   if (!sameToken(expectedToken, presentedToken)) return { status: 401 };
   if (!isReservedTestAddress(address)) return { status: 404 };
-  const messages = sink.take(address);
+  const messages = await sink.take(address);
   if (messages.length === 0) return { status: 404 };
   return { status: 200, messages };
 }

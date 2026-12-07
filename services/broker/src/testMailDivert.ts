@@ -10,13 +10,13 @@
  * unchanged.
  */
 import type { Arrival } from './controlPlaneDemoProvision.js';
-import { isReservedTestAddress, type TestMailSink } from './testMailSink.js';
+import { isReservedTestAddress, type MailSinkStore } from './testMailSink.js';
 
 /** Placeholder for the open due-diligence copy ruling on test runs. Not read by any code. */
 export const OWNER_COPY_ON_TEST_RUN_PLACEHOLDER = 'OWNER_COPY_ON_TEST_RUN_PLACEHOLDER';
 
 export interface ArrivalDivertDeps {
-  readonly sink: TestMailSink;
+  readonly sink: MailSinkStore;
   /** The real arrival sender, used for every address outside the reserved class. */
   readonly sendToProspect: (arrival: Arrival) => Promise<void>;
   /** Reason codes only: never an address or a passphrase. */
@@ -49,7 +49,7 @@ export function divertReservedArrival(
 ): (arrival: Arrival) => Promise<void> {
   return async (arrival) => {
     if (isReservedTestAddress(arrival.address)) {
-      const outcome = deps.sink.put(arrival.address, arrivalMailFor(arrival));
+      const outcome = await deps.sink.put(arrival.address, arrivalMailFor(arrival));
       if (outcome !== 'stored') {
         throw new Error('arrival divert: the sink did not hold the test mail');
       }

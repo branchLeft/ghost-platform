@@ -19,6 +19,7 @@ export default defineConfig({
       // scripts/assert-contracts-generated.py guards its content.
       exclude: [
         'src/server.ts',
+        'src/testMailSinkMain.ts',
         'src/controlPlaneGatePushCli.ts',
         'src/controlPlaneSidecarPushCli.ts',
         'src/controlPlaneSlotImagePushCli.ts',
