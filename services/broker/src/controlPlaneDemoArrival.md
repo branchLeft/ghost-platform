@@ -16,10 +16,12 @@ the process on ops1 that runs it. For one arrival, in order:
    no mail dependency and no prospect mail path exists on main: the portal's SMTP
    mailer carries support tickets only. A real prospect's arrival therefore fails
    closed (the attempt ends `mail`) until a real path is passed in.
-3. The owner's copy of the passphrase is sent (`copyPassphraseToOwner`). It is sent
-   for every arrival, test runs included, because whether a test run's copy still
-   mails the owner is not ruled (`OWNER_COPY_ON_TEST_RUN_PLACEHOLDER`), and this
-   changes nothing about it. If it fails, the arrival is not sent.
+3. The owner's copy of the passphrase is sent (`copyPassphraseToOwner`) for every
+   arrival. For a reserved test address the copy goes to the same sink as the
+   arrival and never to the owner's mailbox: on a test run the owner gets no mail
+   (owner ruling, 7 Dec). The sink then holds the copy first and the arrival
+   second. For a prospect the copy goes to the owner's mailbox. If the copy is not
+   held or sent, the arrival is not sent.
 4. The arrival goes through `divertReservedArrival`: a reserved address is held in
    the sink and never handed to the real mailer; every other address goes to the
    real mailer and never to the sink.

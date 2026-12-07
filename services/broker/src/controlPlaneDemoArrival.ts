@@ -15,7 +15,7 @@
 import type { Arrival } from './controlPlaneDemoProvision.js';
 import { copyPassphraseToOwner, type OwnerCopyDeps } from './controlPlaneDemoOwnerCopy.js';
 import { divertReservedArrival } from './testMailDivert.js';
-import { isReservedTestAddress, type TestMailSink } from './testMailSink.js';
+import { isReservedTestAddress, type MailSinkStore } from './testMailSink.js';
 
 export type ArrivalAddressClass = 'reserved' | 'real' | 'refused';
 
@@ -39,8 +39,8 @@ export function classifyArrivalAddress(address: string): ArrivalAddressClass {
 }
 
 export interface SendArrivalDeps {
-  /** Where a reserved test address's arrival is held for the runner to read. */
-  readonly sink: TestMailSink;
+  /** Where a reserved test address's arrival, and its owner copy, is held for the runner to read. */
+  readonly sink: MailSinkStore;
   /** The owner's own copy of the passphrase, sent before any arrival (see controlPlaneDemoOwnerCopy.ts). */
   readonly ownerCopy: OwnerCopyDeps;
   /**
@@ -66,12 +66,41 @@ export class ArrivalRefusedError extends Error {
 }
 
 /**
+ * The owner's copy for one arrival. A reserved test address's copy is held in
+ * the sink beside its arrival and never mailed to the owner: on a test run the
+ * owner gets no mail (owner ruling on test runs, 7 Dec). A prospect's copy goes
+ * to the owner's mailbox as before. The owner address is still validated first.
+ */
+function ownerCopyFor(
+  deps: SendArrivalDeps,
+  arrival: Arrival,
+  kind: ArrivalAddressClass
+): OwnerCopyDeps {
+  if (kind !== 'reserved') return deps.ownerCopy;
+  return {
+    ownerEmail: deps.ownerCopy.ownerEmail,
+    log: deps.ownerCopy.log,
+    mailer: {
+      send: async (mail) => {
+        const outcome = await deps.sink.put(arrival.address, {
+          subject: mail.subject,
+          text: mail.text,
+        });
+        if (outcome !== 'stored') {
+          throw new Error('owner copy: the sink did not hold the test copy');
+        }
+      },
+    },
+  };
+}
+
+/**
  * Builds the `sendArrival` the provisioning step is given. It resolves only
  * once the arrival has gone (to the sink or to the real mailer) and throws when
  * it has not, so the attempt fails rather than reaching LIVE with a passphrase
- * nobody was sent. The owner's copy is sent first for every arrival, test runs
- * included (the due-diligence ruling for test runs is open and this does not
- * change it), and the arrival is refused before the copy when it could not go.
+ * nobody was sent. The owner's copy is sent first for every arrival: for a
+ * reserved test address it goes to the sink with the arrival, for a prospect to
+ * the owner's mailbox. The arrival is refused before the copy when it could not go.
  */
 export function createSendArrival(deps: SendArrivalDeps): (arrival: Arrival) => Promise<void> {
   const refuseReal = async (): Promise<void> => {
@@ -93,7 +122,7 @@ export function createSendArrival(deps: SendArrivalDeps): (arrival: Arrival) => 
       deps.log('arrival: no real mail path configured, nothing sent');
       throw new ArrivalRefusedError('no-real-mailer');
     }
-    await copyPassphraseToOwner(deps.ownerCopy, {
+    await copyPassphraseToOwner(ownerCopyFor(deps, arrival, kind), {
       hostname: arrival.hostname,
       slot: arrival.slot,
       expiresAt: arrival.expiresAt,

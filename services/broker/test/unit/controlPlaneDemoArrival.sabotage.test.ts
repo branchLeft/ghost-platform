@@ -76,15 +76,36 @@ describe('a reserved test address never reaches real mail', () => {
     const { deps, sink, realMail } = rig();
     await sabotaged.createSendArrival(deps)(TEST_ARRIVAL);
     expect(realMail).toEqual([TEST_ARRIVAL]);
-    expect(sink.puts).toEqual([]);
+    // Only the owner's copy reaches the sink; the arrival never does.
+    expect(sink.puts).toEqual([TEST_ARRIVAL.address]);
   });
 
   it('GREEN: with the real module, the sink holds it and the real mailer receives nothing', async () => {
     const { deps, sink, realMail } = rig();
     await real.createSendArrival(deps)(TEST_ARRIVAL);
     expect(realMail).toEqual([]);
-    expect(sink.puts).toEqual([TEST_ARRIVAL.address]);
-    expect(sink.take(TEST_ARRIVAL.address)).toHaveLength(1);
+    expect(sink.puts).toEqual([TEST_ARRIVAL.address, TEST_ARRIVAL.address]);
+    expect(sink.take(TEST_ARRIVAL.address)).toHaveLength(2);
+  });
+});
+
+describe('a reserved test address never reaches the owner mailbox', () => {
+  it('RED: with the owner copy diverted to the owner mailbox, the test run mails the owner', async () => {
+    const sabotaged = await importSabotaged<typeof real>('controlPlaneDemoArrival.ts', (src) =>
+      src.replace(
+        'copyPassphraseToOwner(ownerCopyFor(deps, arrival, kind),',
+        'copyPassphraseToOwner(deps.ownerCopy,'
+      )
+    );
+    const { deps, ownerMail } = rig();
+    await sabotaged.createSendArrival(deps)(TEST_ARRIVAL);
+    expect(ownerMail).toHaveLength(1);
+  });
+
+  it('GREEN: with the real module, the owner is mailed nothing for a test run', async () => {
+    const { deps, ownerMail } = rig();
+    await real.createSendArrival(deps)(TEST_ARRIVAL);
+    expect(ownerMail).toEqual([]);
   });
 });
 

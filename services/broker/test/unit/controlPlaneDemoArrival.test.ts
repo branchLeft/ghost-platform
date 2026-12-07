@@ -7,7 +7,7 @@ import {
   type SendArrivalDeps,
 } from '../../src/controlPlaneDemoArrival.js';
 import type { Arrival } from '../../src/controlPlaneDemoProvision.js';
-import { TestMailSink } from '../../src/testMailSink.js';
+import { TestMailSink, type MailSinkStore, type PutResult } from '../../src/testMailSink.js';
 
 const OWNER = 'owner-review@example.invalid' as EmailAddress;
 const NOW = () => Date.parse('2026-12-07T00:00:00.000Z');
@@ -78,18 +78,27 @@ describe('classifyArrivalAddress', () => {
 });
 
 describe('the production sendArrival', () => {
-  it('holds a reserved test address in the sink, mails it to no real address, and copies the owner first', async () => {
+  it('holds a reserved test address and its owner copy in the sink, and mails the owner nothing', async () => {
     const { send, sink, order, ownerMail, realMail } = rig();
     await send(TEST_ARRIVAL);
     expect(realMail).toEqual([]);
-    expect(order).toEqual(['owner']);
+    expect(order).toEqual([]);
+    expect(ownerMail).toEqual([]);
+    const held = sink.take(TEST_ARRIVAL.address);
+    expect(held).toHaveLength(2);
+    // The owner's copy is held first, then the arrival.
+    expect(held[0]?.text).toContain(`Viewing passphrase: ${BASE.passphrase}`);
+    expect(held[1]?.text).toContain(`hostname=${BASE.hostname}`);
+    expect(held[1]?.text).toContain(`passphrase=${BASE.passphrase}`);
+  });
+
+  it('copies a prospect arrival to the owner first and sends it, with the owner copy still mailed to the owner', async () => {
+    const { send, order, ownerMail } = rig();
+    await send(PROSPECT_ARRIVAL);
     expect(ownerMail).toHaveLength(1);
     expect(ownerMail[0]?.to).toBe(OWNER);
     expect(ownerMail[0]?.text).toContain(BASE.passphrase);
-    const held = sink.take(TEST_ARRIVAL.address);
-    expect(held).toHaveLength(1);
-    expect(held[0]?.text).toContain(`hostname=${BASE.hostname}`);
-    expect(held[0]?.text).toContain(`passphrase=${BASE.passphrase}`);
+    expect(order).toEqual(['owner', 'real']);
   });
 
   it('sends a prospect address to the real mailer after the owner copy, and holds nothing in the sink', async () => {
@@ -117,7 +126,7 @@ describe('the production sendArrival', () => {
   it('still holds a reserved address when no real mail path exists', async () => {
     const { send, sink } = rig({ realMailer: false });
     await send(TEST_ARRIVAL);
-    expect(sink.take(TEST_ARRIVAL.address)).toHaveLength(1);
+    expect(sink.take(TEST_ARRIVAL.address)).toHaveLength(2);
   });
 
   it.each([
@@ -139,12 +148,34 @@ describe('the production sendArrival', () => {
   });
 
   it('does not send the arrival when the owner copy fails: the prospect is never given a passphrase the owner lacks', async () => {
-    for (const arrival of [TEST_ARRIVAL, PROSPECT_ARRIVAL]) {
-      const { send, sink, realMail } = rig({ ownerFails: true });
-      await expect(send(arrival)).rejects.toThrow('owner copy for slot 3 was not sent');
-      expect(realMail).toEqual([]);
-      expect(sink.take(arrival.address)).toEqual([]);
-    }
+    const { send, sink, realMail } = rig({ ownerFails: true });
+    await expect(send(PROSPECT_ARRIVAL)).rejects.toThrow('owner copy for slot 3 was not sent');
+    expect(realMail).toEqual([]);
+    expect(sink.take(PROSPECT_ARRIVAL.address)).toEqual([]);
+  });
+
+  it('does not send a test arrival when its owner copy is not held in the sink', async () => {
+    const sink = new TestMailSink(NOW);
+    const refusingSink: MailSinkStore = {
+      put: async (): Promise<PutResult> => 'not-reserved',
+      take: (address) => sink.take(address),
+    };
+    const realMail: Arrival[] = [];
+    const send = createSendArrival({
+      sink: refusingSink,
+      ownerCopy: {
+        ownerEmail: OWNER,
+        log: () => undefined,
+        mailer: { send: async () => undefined },
+      },
+      sendToProspect: async (arrival) => {
+        realMail.push(arrival);
+      },
+      log: () => undefined,
+    });
+    await expect(send(TEST_ARRIVAL)).rejects.toThrow('owner copy for slot 3 was not sent');
+    expect(realMail).toEqual([]);
+    expect(sink.take(TEST_ARRIVAL.address)).toEqual([]);
   });
 
   it('propagates a real mailer failure, so the attempt fails, and holds nothing', async () => {
