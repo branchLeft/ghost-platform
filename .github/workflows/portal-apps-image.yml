@@ -31,6 +31,7 @@ on:
       - services/identity/**
       - services/request-guard/**
       - services/provisioning-controller/**
+      - services/broker/**
       - .github/workflows/portal-apps-image.yml
   pull_request:
     branches: [main]
@@ -39,6 +40,7 @@ on:
       - services/identity/**
       - services/request-guard/**
       - services/provisioning-controller/**
+      - services/broker/**
       - .github/workflows/portal-apps-image.yml
   workflow_dispatch:
 
@@ -88,7 +90,7 @@ jobs:
       # must stop at its own configuration check, never at a missing module.
       - name: Every entry point reaches its configuration check
         run: |
-          for entry in tenant console collector; do
+          for entry in tenant console collector lifecycle; do
             output="$(docker run --rm portal-apps:ci node "dist/$entry/main.js" 2>&1 || true)"
             printf '%s\n' "$output" | grep -q 'ConfigError' || { echo "::error::$entry entry point did not reach its configuration check: $output"; exit 1; }
           done
