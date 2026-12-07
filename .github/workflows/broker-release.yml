@@ -1,4 +1,5 @@
 name: Broker release
+# Rehearsal comment (do not merge).
 
 # Builds the broker bundle (services/broker, `pnpm run bundle`), packs it into
 # a deterministic tarball, and on a `broker-vX.Y.Z` tag signs it with a GitHub
