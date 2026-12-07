@@ -1,4 +1,4 @@
-name: Ring-controller release bundle
+name: REHEARSAL Ring-controller release bundle
 
 # Builds the ring-controller release bundle the ring_controller_host role (shared-infra)
 # pins by digest, attests it, and publishes it as an asset of the ring-controller release.
@@ -15,10 +15,8 @@ name: Ring-controller release bundle
 # --verify-tag and is never replaced: a published digest is pinned elsewhere.
 
 on:
-  push:
-    tags:
-      - 'ring-controller-v[0-9]+.[0-9]+.[0-9]+'
-  workflow_dispatch:
+  pull_request:
+    branches: [main]
 
 jobs:
   bundle:
@@ -28,9 +26,7 @@ jobs:
     # `packages: read` because the install step pulls `@branchleft/tsconfig` from GitHub
     # Packages. Without it the GITHUB_TOKEN is refused with a 403 (run 46145787295).
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
       packages: read
     defaults:
       run:
@@ -40,6 +36,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: d7396a3b3a5ab2c5e8ef990de830722be6f394f2
           persist-credentials: false
 
       - name: Set up pnpm and Node
@@ -52,8 +49,8 @@ jobs:
           cache: pnpm
 
       - name: Refuse a tag that disagrees with package.json
-        if: github.event_name == 'push'
         run: |
+          GITHUB_REF_NAME=ring-controller-v0.1.2  # rehearsal: stand in for the tag
           PACKAGE_VERSION="$(node -p 'require("./package.json").version')"
           if [ "${GITHUB_REF_NAME}" != "ring-controller-v${PACKAGE_VERSION}" ]; then
             echo "::error::Tag ${GITHUB_REF_NAME} names a different version than package.json (${PACKAGE_VERSION}). Nothing released."
@@ -92,41 +89,24 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/release"
           cp "${RUNNER_TEMP}/bundle-a/${name}" "${RUNNER_TEMP}/bundle-a/${name}.sha256" "${RUNNER_TEMP}/release/"
 
-      - name: Attest the bundle
-        uses: branchLeft/github-workflows/.github/actions/attest-npm-tarball@97d842affb6ca6a556cc727d1a56dcac15db76af # v1.3.4
+      - name: Rehearsal - fetch the attest action's verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          tarball: ${{ runner.temp }}/release/ring-controller-bundle-${{ steps.pack.outputs.version }}.tgz
-          repo: branchLeft/ghost-platform
-          signer-workflow: branchLeft/ghost-platform/.github/workflows/ring-controller-bundle.yml
-          ref: ${{ steps.pack.outputs.ref }}
+          repository: branchLeft/github-workflows
+          ref: 97d842affb6ca6a556cc727d1a56dcac15db76af
+          path: .rehearsal-github-workflows
+          persist-credentials: false
 
-      - name: Publish the release
+      - name: Rehearsal - the attest action's local input check (signs nothing)
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.pack.outputs.version }}
+          TARBALL: ${{ runner.temp }}/release/ring-controller-bundle-${{ steps.pack.outputs.version }}.tgz
+          REF: ${{ steps.pack.outputs.ref }}
         run: |
           set -euo pipefail
-          name="ring-controller-bundle-${VERSION}.tgz"
-          # The shared attest action exposes no bundle path, so the bundle is read back from
-          # the attestation API into its own directory, and must come back as exactly one file.
-          mkdir -p "${RUNNER_TEMP}/attestation"
-          (cd "${RUNNER_TEMP}/attestation" && gh attestation download "${RUNNER_TEMP}/release/${name}" --repo "${GITHUB_REPOSITORY}")
-          # gh writes the bundle as sha256:<digest>.jsonl (colon); accept a hyphen too. With nullglob
-          # an unmatched pattern yields an empty array, so the count test fails instead of passing.
-          shopt -s nullglob
-          bundles=("${RUNNER_TEMP}/attestation"/sha256[:-]*.jsonl)
-          shopt -u nullglob
-          test "${#bundles[@]}" -eq 1
-          cp "${bundles[0]}" "${RUNNER_TEMP}/release/${name}.sigstore.json"
-          # `gh release create` fails if the release exists, so a published bundle is
-          # never replaced. `--verify-tag` fails if the tag is not on the remote, and
-          # `--latest=false` keeps this off the repository's latest release.
-          gh release create "ring-controller-v${VERSION}" \
-            "${RUNNER_TEMP}/release/${name}" \
-            "${RUNNER_TEMP}/release/${name}.sha256" \
-            "${RUNNER_TEMP}/release/${name}.sigstore.json" \
-            --repo "${GITHUB_REPOSITORY}" \
-            --verify-tag \
-            --latest=false \
-            --title "Ring controller ${VERSION}" \
-            --notes "Ring controller bundle ${VERSION}, the file the ring_controller_host role pins by its SHA-256. Verify the attestation with: gh attestation verify ${name} --repo ${GITHUB_REPOSITORY}"
+          verifier="${GITHUB_WORKSPACE}/.rehearsal-github-workflows/.github/actions/verify-package-attestations/verify-package-attestations.py"
+          test -f "${TARBALL}"
+          python3 -I "${verifier}" self-test
+          python3 -I "${verifier}" check-inputs "${TARBALL}" --repo branchLeft/ghost-platform \
+            --signer-workflow branchLeft/ghost-platform/.github/workflows/ring-controller-bundle.yml --ref "${REF}"
+          sha256sum "${TARBALL}"
+          tar -tzf "${TARBALL}"
