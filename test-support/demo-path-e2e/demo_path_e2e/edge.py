@@ -183,3 +183,12 @@ class LiveEdge:
 
     def queued_mail(self, lease: str) -> tuple[str, ...]:
         raise LiveRecycleError("a live run cannot see the mail queue: the broker owns the spool")
+
+    def mint_arrival_link(self) -> str:
+        raise LiveRecycleError("a live run cannot mint the arrival link: the broker mints and mails it")
+
+    def run_mail_probe(self, working: bool) -> None:
+        raise LiveRecycleError("a live run cannot prove the mail path: the broker owns the mail path")
+
+    def scan_edge_log(self, passphrase: str) -> LogScan:
+        raise LiveRecycleError("a live run cannot read the edge access log: the edge host owns it")
