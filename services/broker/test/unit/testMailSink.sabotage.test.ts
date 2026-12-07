@@ -4,6 +4,7 @@
  * harm happens) and then against the real module (GREEN: it does not).
  */
 import { afterAll, describe, expect, it } from 'vitest';
+import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import type { Arrival } from '../../src/controlPlaneDemoProvision.js';
 import * as realDivert from '../../src/testMailDivert.js';
 import * as realSink from '../../src/testMailSink.js';
@@ -18,6 +19,7 @@ const TEST_ADDRESS = 'journey-test@example.invalid';
 const TEST_ARRIVAL: Arrival = {
   address: TEST_ADDRESS,
   hostname: 'k7m-vale-bright.demo-domain.example.test',
+  slot: '1' as SlotName,
   passphrase: 'plum-river-ladder-47',
   expiresAt: new Date('2026-12-13T00:00:00.000Z'),
 };

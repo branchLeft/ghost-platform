@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import type { Arrival } from '../../src/controlPlaneDemoProvision.js';
 import { divertReservedArrival } from '../../src/testMailDivert.js';
 import { TestMailSink } from '../../src/testMailSink.js';
@@ -6,6 +7,7 @@ import { TestMailSink } from '../../src/testMailSink.js';
 const TEST_ARRIVAL: Arrival = {
   address: 'journey-test@example.invalid',
   hostname: 'k7m-vale-bright.demo-domain.example.test',
+  slot: '1' as SlotName,
   passphrase: 'plum-river-ladder-47',
   expiresAt: new Date('2026-12-13T00:00:00.000Z'),
 };

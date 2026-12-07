@@ -90,6 +90,7 @@ describe('provisionDemo against the real broker', () => {
       {
         address: OWNER,
         hostname: outcome.hostname,
+        slot: SLOT,
         passphrase: gate.issued[0],
         expiresAt: outcome.expiresAt,
       },
