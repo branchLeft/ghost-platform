@@ -11,7 +11,7 @@
     "test:unit": "pnpm run build:shared && vitest run",
     "typecheck": "tsc --noEmit",
     "coverage": "pnpm run build:shared && vitest run --coverage",
-    "test:image": "node --test test/image/*.image.test.mjs"
+    "test:image": "node --test test/image/*.image.test.mjs && python3 test/image/verdict_host_image.py"
   },
   "devDependencies": {
     "@tryghost/errors": "3.3.5",
