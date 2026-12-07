@@ -1,0 +1,103 @@
+import { readFileSync } from 'node:fs';
+import { createSendArrival } from 'ghost-platform-broker/demo-arrival';
+import { createTunnelBroker } from 'ghost-platform-broker/demo-broker';
+import { issueDemoGate } from 'ghost-platform-broker/demo-gate';
+import { runLifecyclePass, writeHeartbeat } from 'ghost-platform-broker/lifecycle';
+import { assertOwnerDueDiligenceEmail } from 'ghost-platform-broker/owner-due-diligence';
+import { FileMailSink } from 'ghost-platform-broker/mail-sink-files';
+import { ProvisionerDb } from 'ghost-platform-portal-data/provisioner';
+import { createPortalPool } from '../shell/pool.js';
+import { LifecycleConfigError, loadLifecycleConfig, type LifecycleConfig } from './config.js';
+import { EstateFileError, parseEstate } from './estate.js';
+import { createOwnerMailer } from './ownerMailer.js';
+
+// One pass of the demo lifecycle worker, then exit: a systemd timer runs it again.
+// Exit 0 when the pass reached its end (whatever each demo ended as, or another
+// pass held the guard); 2 when the configuration, the key or the estate is unusable;
+// 1 when the pass itself failed (the database could not be read, the guard or the
+// heartbeat failed). A failed pass writes no heartbeat. Every line carries a name or
+// a code, never a value: not an address, a passphrase, a path, a key or a database URL.
+
+/** The broker's signing key is exactly this many raw bytes. */
+const SIGNING_KEY_BYTES = 32;
+/** The pass's own pacing against the demo host. */
+const POLL_INTERVAL_MS = 2000;
+const PROVISION_TIMEOUT_MS = 300_000;
+const RESEND_LIMIT = 2;
+
+const writeLine = (line: string): void => void process.stderr.write(`${line}\n`);
+
+const nameOf = (error: unknown): string => (error instanceof Error ? error.name : 'non-error');
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+function loadInputs(): {
+  config: LifecycleConfig;
+  key: Buffer;
+  estate: ReturnType<typeof parseEstate>;
+} {
+  const config = loadLifecycleConfig(process.env);
+  const key = readFileSync(config.brokerKeyFile);
+  if (key.length !== SIGNING_KEY_BYTES) throw new Error('the broker signing key is not 32 bytes');
+  return { config, key, estate: parseEstate(readFileSync(config.estateFile, 'utf8')) };
+}
+
+async function main(): Promise<number> {
+  let inputs: ReturnType<typeof loadInputs>;
+  try {
+    inputs = loadInputs();
+  } catch (error) {
+    const names =
+      error instanceof LifecycleConfigError
+        ? error.variables
+        : error instanceof EstateFileError
+          ? error.keys
+          : [];
+    writeLine(JSON.stringify({ event: 'lifecycle_inputs_unusable', error: nameOf(error), names }));
+    return 2;
+  }
+  const { config, key, estate } = inputs;
+
+  const pool = createPortalPool({ connectionString: config.databaseUrl, onError: writeLine });
+  try {
+    const store = new ProvisionerDb(pool);
+    const sendArrival = createSendArrival({
+      sink: new FileMailSink(config.sinkDir, Date.now),
+      ownerCopy: {
+        mailer: createOwnerMailer(config.smtp),
+        ownerEmail: assertOwnerDueDiligenceEmail(config.ownerEmail),
+        log: writeLine,
+      },
+      log: writeLine,
+    });
+    await runLifecyclePass({
+      store,
+      provision: {
+        store,
+        broker: createTunnelBroker({ baseUrl: config.brokerUrl, privateKeyRaw: key }),
+        estate,
+        gate: issueDemoGate,
+        sleep,
+        nowMs: Date.now,
+        pollIntervalMs: POLL_INTERVAL_MS,
+        provisionTimeoutMs: PROVISION_TIMEOUT_MS,
+        resendLimit: RESEND_LIMIT,
+        sendArrival,
+        log: writeLine,
+      },
+      slots: config.slots,
+      nowMs: Date.now,
+      writeHeartbeat: (heartbeat) => writeHeartbeat(config.stateDir, heartbeat),
+      log: writeLine,
+    });
+    return 0;
+  } catch (error) {
+    writeLine(JSON.stringify({ event: 'lifecycle_pass_failed', error: nameOf(error) }));
+    return 1;
+  } finally {
+    await pool.end().catch(() => undefined);
+  }
+}
+
+// An explicit exit: a kept-alive connection to the demo host must not hold the pass open.
+process.exit(await main());
