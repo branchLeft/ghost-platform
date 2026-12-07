@@ -19,8 +19,9 @@ tenant state, and the wrapper never touches it.
 
 The gate cookie, the unsent mail and the hostname's retirement are not on the
 host's filesystem as the wrapper sees them: the broker's `recycle.test.ts`
-checks the lease record and the gate entry, `mailgun-shim`'s
-`storeLeasePurge.test.ts` checks the spool, and `portal/data`'s
+checks the lease record and the gate entry, `test_branchleft_slot.py` checks that
+`reset` purges the occupant's spool mail and credential and the occupancy record
+(branchleft_slot.md, "The occupancy record"), and `portal/data`'s
 `hostnameRegister.test.ts` checks the register.
 
 ## How a find is read

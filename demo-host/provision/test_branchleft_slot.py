@@ -20,6 +20,7 @@ import re
 import shutil
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -287,37 +288,88 @@ class SpoolImagePinDriftGuardTests(unittest.TestCase):
 
 
 class FakeSlotOps:
-    def __init__(self, content_volume: str | None = None) -> None:
+    """Records every call. `calls` holds the calls that predate the occupancy
+    record (volumes, units, wipes), so their exact-order tests stand as written;
+    `all_calls` holds every call, the occupancy ones included, in order. The
+    occupancy record and the colours' key files are held in memory: `occupancy`
+    is the record (None for none), `env_present` the colours that have a key
+    file, `key` the key the stand-in spool prints."""
+
+    KEY = "k" * 43
+
+    def __init__(self, content_volume: str | None = None, occupancy: str | None = None) -> None:
         self.calls: list[tuple[str, ...]] = []
+        self.all_calls: list[tuple[str, ...]] = []
         self.content_volume = content_volume
+        self.occupancy = occupancy
+        self.env_present: set[str] = set()
+        self.local_part: str | None = None
+        self.written_keys: dict[str, str] = {}
+
+    def _record(self, call: tuple[str, ...], *, occupancy_op: bool = False) -> None:
+        self.all_calls.append(call)
+        if not occupancy_op:
+            self.calls.append(call)
 
     def systemctl(self, action: str, unit: str) -> None:
-        self.calls.append(("systemctl", action, unit))
+        self._record(("systemctl", action, unit))
 
     def unit_is_stopped(self, unit: str) -> bool:
         return False
 
     def ensure_slot_volumes(self, slot_dir: str, slot: str) -> None:
-        self.calls.append(("ensure_slot_volumes", slot_dir, slot))
+        self._record(("ensure_slot_volumes", slot_dir, slot))
 
     def load_image(self, path: str) -> None:
-        self.calls.append(("load_image", path))
+        self._record(("load_image", path))
 
     def read_content_volume_name(self, slot_dir: str) -> str | None:
-        self.calls.append(("read_content_volume_name", slot_dir))
+        self._record(("read_content_volume_name", slot_dir))
         return self.content_volume
 
     def remove_volume_contents(self, volume_dir: str) -> None:
-        self.calls.append(("remove_volume_contents", volume_dir))
+        self._record(("remove_volume_contents", volume_dir))
 
     def remove_dir_contents(self, path: str) -> None:
-        self.calls.append(("remove_dir_contents", path))
+        self._record(("remove_dir_contents", path))
 
     def remove_file_if_present(self, path: str) -> None:
-        self.calls.append(("remove_file_if_present", path))
+        self._record(("remove_file_if_present", path))
 
     def recreate_empty_dir(self, path: str) -> None:
-        self.calls.append(("recreate_empty_dir", path))
+        self._record(("recreate_empty_dir", path))
+
+    def read_occupancy(self, slot: str) -> str | None:
+        self._record(("read_occupancy", slot), occupancy_op=True)
+        return self.occupancy
+
+    def write_occupancy(self, slot: str, occupancy_id: str) -> None:
+        self._record(("write_occupancy", slot, occupancy_id), occupancy_op=True)
+        self.occupancy = occupancy_id
+
+    def delete_occupancy(self, slot: str) -> None:
+        self._record(("delete_occupancy", slot), occupancy_op=True)
+        self.occupancy = None
+
+    def mail_local_part(self, slot_dir: str, slot: str) -> str | None:
+        self._record(("mail_local_part", slot_dir, slot), occupancy_op=True)
+        return self.local_part
+
+    def register_mail_credential(self, slot: str, occupancy_id: str, local_part: str | None) -> str:
+        self._record(("register_mail_credential", slot, occupancy_id, str(local_part)), occupancy_op=True)
+        return self.KEY
+
+    def mail_env_present(self, slot: str, colour: str) -> bool:
+        self._record(("mail_env_present", slot, colour), occupancy_op=True)
+        return colour in self.env_present
+
+    def write_mail_env(self, slot: str, colour: str, key: str) -> None:
+        self._record(("write_mail_env", slot, colour), occupancy_op=True)
+        self.env_present.add(colour)
+        self.written_keys[colour] = key
+
+    def purge_occupancy_mail(self, slot: str, occupancy_id: str) -> None:
+        self._record(("purge_occupancy_mail", slot, occupancy_id), occupancy_op=True)
 
 
 class PerformDispatchTests(unittest.TestCase):
@@ -3196,6 +3248,760 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
         finally:
             wrapper.kill()
             wrapper.wait(timeout=5)
+
+
+# --- The occupancy record: the host mints the slot occupant's mail key ---------
+
+OCCUPANCY_ID = re.compile(r"^[0-7][0-9A-HJKMNP-TV-Z]{25}$")
+
+
+class MintedOccupancyIdTests(unittest.TestCase):
+    def test_an_id_is_a_valid_ulid_shaped_lease_id_and_never_repeats(self):
+        ids = {bs._mint_occupancy_id() for _ in range(200)}
+        self.assertEqual(len(ids), 200)
+        for each in ids:
+            self.assertRegex(each, OCCUPANCY_ID)
+            self.assertIsNotNone(bs._OCCUPANCY_ID.fullmatch(each))
+
+    def test_the_id_comes_from_the_secrets_module(self):
+        with mock.patch.object(bs.secrets, "choice", side_effect=lambda chars: chars[0]) as choice:
+            self.assertEqual(bs._mint_occupancy_id(), "0" * 26)
+        self.assertEqual(choice.call_count, 26)
+
+
+class OccupancyStartDispatchTests(unittest.TestCase):
+    """What `start` does about the occupant, against a fake that records it."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        patch = mock.patch.object(bs, "LOCK_DIR", self._tmp.name)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(self._tmp.cleanup)
+
+    def start(self, ops: FakeSlotOps, colour: str, slot: str = "3") -> None:
+        bs.perform(bs.ColourInvocation(slot=slot, colour=colour, verb="start"), ops)
+
+    @staticmethod
+    def names(ops: FakeSlotOps) -> list[str]:
+        return [call[0] for call in ops.all_calls]
+
+    def test_the_first_start_mints_records_registers_and_hands_over_before_the_unit_starts(self):
+        ops = FakeSlotOps()
+        ops.local_part = "demo-3"
+        self.start(ops, "a")
+        self.assertEqual(
+            self.names(ops),
+            [
+                "ensure_slot_volumes",
+                "read_occupancy",
+                "mail_local_part",
+                "write_occupancy",
+                "register_mail_credential",
+                "write_mail_env",
+                "write_mail_env",
+                "systemctl",
+            ],
+        )
+        written = next(call for call in ops.all_calls if call[0] == "write_occupancy")
+        self.assertRegex(written[2], OCCUPANCY_ID)
+        registered = next(call for call in ops.all_calls if call[0] == "register_mail_credential")
+        self.assertEqual(registered, ("register_mail_credential", "3", written[2], "demo-3"))
+        env_colours = [call[2] for call in ops.all_calls if call[0] == "write_mail_env"]
+        self.assertEqual(env_colours, ["a", "b"])
+
+    def test_a_second_start_keeps_the_same_key(self):
+        ops = FakeSlotOps()
+        self.start(ops, "a")
+        first_id = ops.occupancy
+        first_keys = dict(ops.written_keys)
+        ops.all_calls.clear()
+
+        self.start(ops, "b")
+
+        self.assertEqual(ops.occupancy, first_id)
+        self.assertEqual(ops.written_keys, first_keys)
+        for name in ("write_occupancy", "register_mail_credential", "write_mail_env"):
+            self.assertNotIn(name, self.names(ops))
+
+    def test_a_start_of_the_same_colour_again_keeps_it_too(self):
+        ops = FakeSlotOps()
+        self.start(ops, "a")
+        first_id = ops.occupancy
+        ops.all_calls.clear()
+        self.start(ops, "a")
+        self.assertEqual(ops.occupancy, first_id)
+        self.assertNotIn("register_mail_credential", self.names(ops))
+
+    def test_two_new_occupants_get_different_ids(self):
+        first, second = FakeSlotOps(), FakeSlotOps()
+        self.start(first, "a")
+        self.start(second, "a")
+        self.assertNotEqual(first.occupancy, second.occupancy)
+
+    def test_a_record_with_a_key_file_for_one_colour_only_refuses_the_other_colour(self):
+        ops = FakeSlotOps(occupancy="01ARZ3NDEKTSV4RRFFQ69G5FAV")
+        ops.env_present = {"a"}
+        with self.assertRaises(bs.RefusedOccupancy):
+            self.start(ops, "b")
+        self.assertNotIn("systemctl", self.names(ops))
+        self.assertNotIn("register_mail_credential", self.names(ops))
+
+    def test_a_record_with_no_key_file_at_all_registers_again_under_the_same_id(self):
+        # What a first start that failed after writing the record leaves behind:
+        # no unit ever started, so no Ghost holds a key to lose.
+        ops = FakeSlotOps(occupancy="01ARZ3NDEKTSV4RRFFQ69G5FAV")
+        self.start(ops, "a")
+        self.assertNotIn("write_occupancy", self.names(ops))
+        registered = next(call for call in ops.all_calls if call[0] == "register_mail_credential")
+        self.assertEqual(registered[2], "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+        self.assertEqual(ops.env_present, {"a", "b"})
+
+    def test_a_compose_file_that_is_not_the_demos_own_leaves_no_record_and_starts_nothing(self):
+        class Refusing(FakeSlotOps):
+            def mail_local_part(self, slot_dir: str, slot: str) -> str | None:
+                super().mail_local_part(slot_dir, slot)
+                raise bs.RefusedOccupancy("not the demo's own")
+
+        ops = Refusing()
+        with self.assertRaises(bs.RefusedOccupancy):
+            self.start(ops, "a")
+        self.assertNotIn("write_occupancy", self.names(ops))
+        self.assertNotIn("systemctl", self.names(ops))
+        self.assertIsNone(ops.occupancy)
+
+    def test_a_failed_registration_starts_no_unit(self):
+        class Failing(FakeSlotOps):
+            def register_mail_credential(self, slot, occupancy_id, local_part):
+                super().register_mail_credential(slot, occupancy_id, local_part)
+                raise bs.MailSpoolFailed("the spool's register exited 1")
+
+        ops = Failing()
+        with self.assertRaises(bs.MailSpoolFailed):
+            self.start(ops, "a")
+        self.assertNotIn("systemctl", self.names(ops))
+        self.assertNotIn("write_mail_env", self.names(ops))
+
+    def test_a_stop_never_reads_or_changes_the_occupant(self):
+        ops = FakeSlotOps()
+        bs.perform(bs.ColourInvocation(slot="3", colour="a", verb="stop"), ops)
+        self.assertEqual(self.names(ops), ["systemctl"])
+
+
+WIPES = {"remove_volume_contents", "remove_dir_contents", "remove_file_if_present", "recreate_empty_dir"}
+
+
+class OccupancyResetDispatchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        patch = mock.patch.object(bs, "LOCK_DIR", self._tmp.name)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(self._tmp.cleanup)
+
+    @staticmethod
+    def names(ops: FakeSlotOps) -> list[str]:
+        return [call[0] for call in ops.all_calls]
+
+    def test_reset_purges_that_occupancy_then_deletes_the_record_before_any_wipe(self):
+        ops = FakeSlotOps(occupancy="01ARZ3NDEKTSV4RRFFQ69G5FAV")
+        bs.perform(bs.ResetInvocation(slot="4"), ops)
+        names = self.names(ops)
+        self.assertEqual(
+            names[:6],
+            [
+                "systemctl",
+                "systemctl",
+                "read_content_volume_name",
+                "read_occupancy",
+                "purge_occupancy_mail",
+                "delete_occupancy",
+            ],
+        )
+        self.assertIn(("purge_occupancy_mail", "4", "01ARZ3NDEKTSV4RRFFQ69G5FAV"), ops.all_calls)
+        self.assertLess(names.index("delete_occupancy"), names.index("remove_volume_contents"))
+        self.assertIsNone(ops.occupancy)
+
+    def test_reset_of_a_slot_with_no_record_purges_nothing_and_still_wipes(self):
+        ops = FakeSlotOps()
+        bs.perform(bs.ResetInvocation(slot="4"), ops)
+        self.assertNotIn("purge_occupancy_mail", self.names(ops))
+        self.assertNotIn("delete_occupancy", self.names(ops))
+        self.assertIn("recreate_empty_dir", self.names(ops))
+
+    def test_a_purge_that_fails_keeps_the_record_and_wipes_nothing(self):
+        class Failing(FakeSlotOps):
+            def purge_occupancy_mail(self, slot, occupancy_id):
+                super().purge_occupancy_mail(slot, occupancy_id)
+                raise bs.MailSpoolFailed("the spool's purge-lease exited 1")
+
+        ops = Failing(occupancy="01ARZ3NDEKTSV4RRFFQ69G5FAV")
+        with self.assertRaises(bs.MailSpoolFailed):
+            bs.perform(bs.ResetInvocation(slot="4"), ops)
+        self.assertEqual(ops.occupancy, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+        self.assertNotIn("delete_occupancy", self.names(ops))
+        self.assertEqual(WIPES & set(self.names(ops)), set())
+
+    def test_a_bad_record_refuses_the_reset_before_anything_is_wiped(self):
+        class Bad(FakeSlotOps):
+            def read_occupancy(self, slot):
+                super().read_occupancy(slot)
+                raise bs.RefusedOccupancy("refused: mode 0644")
+
+        ops = Bad()
+        with self.assertRaises(bs.RefusedOccupancy):
+            bs.perform(bs.ResetInvocation(slot="4"), ops)
+        self.assertEqual(WIPES & set(self.names(ops)), set())
+        self.assertNotIn("purge_occupancy_mail", self.names(ops))
+
+
+class HostCase(unittest.TestCase):
+    """A scratch host: the occupancy directory, the colours' env directory, the
+    slot directories and the volume root all under one temporary directory, the
+    owner check set to this process's own uid, and every command `RealSlotOps`
+    runs answered by `FakeSpool`."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.etc = self.root / "etc"
+        self.etc.mkdir()
+        self.occupancy_dir = self.root / "state" / "demo-occupancy"
+        for target, value in (
+            ("LOCK_DIR", str(self.root / "lock")),
+            ("ETC_DIR", str(self.etc)),
+            ("SLOT_DIR", str(self.root / "demo-{slot}")),
+            ("OCCUPANCY_DIR", str(self.occupancy_dir)),
+            ("OCCUPANCY_OWNER_UID", os.getuid()),
+            ("DOCKER_VOLUME_ROOT", self.root / "volumes"),
+        ):
+            patcher = mock.patch.object(bs, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.spool = FakeSpool()
+        run = mock.patch("branchleft_slot.subprocess.run", side_effect=self.spool.run)
+        run.start()
+        self.addCleanup(run.stop)
+        self.ops = bs.RealSlotOps()
+
+    def start(self, slot: str, colour: str) -> None:
+        bs.perform(bs.ColourInvocation(slot=slot, colour=colour, verb="start"), self.ops)
+
+    def reset(self, slot: str) -> None:
+        bs.perform(bs.ResetInvocation(slot=slot), self.ops)
+
+    def record_path(self, slot: str) -> Path:
+        return self.occupancy_dir / slot
+
+    def env_path(self, slot: str, colour: str) -> Path:
+        return self.etc / f"demo-{slot}-{colour}.env"
+
+    def key_in(self, slot: str, colour: str) -> str:
+        line = self.env_path(slot, colour).read_text().strip()
+        self.assertTrue(line.startswith(f"{bs.MAIL_KEY_VARIABLE}="))
+        return line.split("=", 1)[1]
+
+
+class FakeSpool:
+    """The shim's CLI behind `subprocess.run`: a table of credential rows and a
+    queue of mail stamped by lease. Anything that is not a `docker compose exec`
+    into the spool (a `systemctl` or `docker volume create`) simply succeeds."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, dict[str, str | None]] = {}
+        self.mail: list[tuple[str, str]] = []
+        self.argvs: list[list[str]] = []
+        self.failing: dict[str, str] = {}
+        self.timing_out: set[str] = set()
+
+    def run(self, argv, **kwargs):
+        self.argvs.append(list(argv))
+        if argv[:2] != ["docker", "compose"] or "exec" not in argv:
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        cli = argv[argv.index("dist/cli.js") + 1 :]
+        command = cli[0]
+        if command in self.timing_out:
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout", 0))
+        if command == "register":
+            return self._register(cli)
+        if command == "purge-lease":
+            lease = cli[1]
+            before = len(self.mail)
+            self.mail = [item for item in self.mail if item[0] != lease]
+            return self._done(argv, 0, f"Purged lease {lease}: {before - len(self.mail)} unsent recipient(s).\n")
+        if command == "list":
+            lines = [f"{domain} (sender domain: {row['sender']}, local part: {row['local'] or 'ANY'})" for domain, row in self.rows.items()]
+            return self._done(argv, 0, "".join(f"{line}\n" for line in lines))
+        if command == "remove":
+            domain = cli[1]
+            if domain not in self.rows:
+                return self._done(argv, 1, "", f"Tenant {domain} is not registered. Nothing was removed.\n")
+            del self.rows[domain]
+            return self._done(argv, 0, f"Removed {domain}.\n")
+        return self._done(argv, 1, "", "Usage\n")
+
+    @staticmethod
+    def _done(argv, code, out="", err=""):
+        return subprocess.CompletedProcess(argv, code, stdout=out, stderr=err)
+
+    def _register(self, cli):
+        domain = cli[1]
+        flags = {cli[i]: cli[i + 1] for i in range(2, len(cli) - 1) if cli[i].startswith("--") and cli[i] != "--rotate"}
+        key = secrets.token_urlsafe(32)
+        if "register" in self.failing:
+            # The shim has printed the key by the time a later step could fail.
+            return self._done(cli, 1, f"API key (shown once):\n{key}\n", self.failing["register"])
+        self.rows[domain] = {
+            "key": key,
+            "lease": flags.get("--lease"),
+            "sender": flags.get("--sender-domain"),
+            "local": flags.get("--sender-local-part"),
+        }
+        return self._done(
+            cli, 0, f"Registered {domain}.\nAPI key (shown once \u2014 it will not be shown again):\n{key}\n"
+        )
+
+    def submit(self, slot_credential_domain: str, text: str) -> None:
+        row = self.rows[slot_credential_domain]
+        self.mail.append((str(row["lease"]), text))
+
+
+import secrets  # noqa: E402  (kept beside the one class that uses it)
+
+
+class OccupancyEndToEndTests(HostCase):
+    """`perform` with `RealSlotOps` on a scratch host: the record, the key
+    files and the spool commands as they are on demo1."""
+
+    def test_the_first_start_records_the_id_registers_it_and_writes_both_key_files_0600(self):
+        self.start("1", "a")
+        record = self.record_path("1")
+        self.assertEqual(stat.S_IMODE(record.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.occupancy_dir.stat().st_mode), 0o700)
+        occupancy = record.read_text().strip()
+        self.assertRegex(occupancy, OCCUPANCY_ID)
+        domain = bs._mail_credential_domain("1")
+        self.assertEqual(self.spool.rows[domain]["lease"], occupancy)
+        self.assertEqual(self.spool.rows[domain]["sender"], bs.DEMO_MAIL_DOMAIN)
+        for colour in bs.COLOURS:
+            self.assertEqual(stat.S_IMODE(self.env_path("1", colour).stat().st_mode), 0o600)
+            self.assertEqual(self.key_in("1", colour), self.spool.rows[domain]["key"])
+
+    def test_a_second_start_keeps_the_same_key(self):
+        self.start("1", "a")
+        occupancy = self.record_path("1").read_text()
+        key = self.key_in("1", "a")
+        registers = [argv for argv in self.spool.argvs if "register" in argv]
+        self.assertEqual(len(registers), 1)
+
+        self.start("1", "b")
+        self.start("1", "a")
+
+        self.assertEqual(self.record_path("1").read_text(), occupancy)
+        self.assertEqual(self.key_in("1", "a"), key)
+        self.assertEqual(self.key_in("1", "b"), key)
+        self.assertEqual(len([argv for argv in self.spool.argvs if "register" in argv]), 1)
+
+    def test_reset_purges_only_that_occupancy_and_another_slots_mail_stays(self):
+        self.start("1", "a")
+        self.start("2", "a")
+        first, second = bs._mail_credential_domain("1"), bs._mail_credential_domain("2")
+        self.spool.submit(first, "one-a")
+        self.spool.submit(first, "one-b")
+        self.spool.submit(second, "two-a")
+        second_record = self.record_path("2").read_text()
+        second_key = self.key_in("2", "a")
+
+        self.reset("1")
+
+        self.assertEqual([text for _, text in self.spool.mail], ["two-a"])
+        self.assertNotIn(first, self.spool.rows)
+        self.assertIn(second, self.spool.rows)
+        self.assertFalse(self.record_path("1").exists())
+        self.assertEqual(self.record_path("2").read_text(), second_record)
+        self.assertEqual(self.key_in("2", "a"), second_key)
+        self.assertFalse(self.env_path("1", "a").exists())
+        self.assertFalse(self.env_path("1", "b").exists())
+
+    def test_the_purge_names_the_occupancy_id_and_the_slots_own_credential_only(self):
+        self.start("1", "a")
+        occupancy = self.record_path("1").read_text().strip()
+        self.spool.argvs.clear()
+        self.reset("1")
+        calls = [argv[argv.index("dist/cli.js") + 1 :] for argv in self.spool.argvs if "dist/cli.js" in argv]
+        domain = bs._mail_credential_domain("1")
+        self.assertEqual(
+            calls,
+            [["purge-lease", occupancy], ["list"], ["remove", domain, "--confirm", domain]],
+        )
+
+    def test_a_reset_then_a_start_is_a_new_occupant_with_a_new_key(self):
+        self.start("1", "a")
+        old_id, old_key = self.record_path("1").read_text(), self.key_in("1", "a")
+        self.reset("1")
+        self.start("1", "a")
+        self.assertNotEqual(self.record_path("1").read_text(), old_id)
+        self.assertNotEqual(self.key_in("1", "a"), old_key)
+
+    def test_a_retry_after_the_credential_went_but_the_record_stayed_finishes_the_job(self):
+        self.start("1", "a")
+        del self.spool.rows[bs._mail_credential_domain("1")]
+        self.reset("1")
+        self.assertFalse(self.record_path("1").exists())
+        removes = [argv for argv in self.spool.argvs if "remove" in argv]
+        self.assertEqual(removes, [])
+
+    def test_a_purge_that_fails_keeps_the_record_so_the_retry_purges_again(self):
+        self.start("1", "a")
+        self.spool.failing_commands = None
+        self.spool.timing_out.add("purge-lease")
+        with self.assertRaises(bs.MailSpoolFailed):
+            self.reset("1")
+        self.assertTrue(self.record_path("1").exists())
+        self.assertTrue(self.env_path("1", "a").exists())
+        self.spool.timing_out.clear()
+        self.reset("1")
+        self.assertFalse(self.record_path("1").exists())
+
+    def test_a_first_start_that_failed_after_its_record_is_registered_again_not_stuck(self):
+        self.spool.failing["register"] = "Refused: x"
+        with self.assertRaises(bs.MailSpoolFailed):
+            self.start("1", "a")
+        self.assertTrue(self.record_path("1").exists())
+        self.assertFalse(self.env_path("1", "a").exists())
+        occupancy = self.record_path("1").read_text()
+        self.spool.failing.clear()
+
+        self.start("1", "a")
+
+        self.assertEqual(self.record_path("1").read_text(), occupancy)
+        self.assertEqual(self.key_in("1", "a"), self.key_in("1", "b"))
+
+    def test_a_start_of_a_slot_with_one_key_file_missing_is_refused(self):
+        self.start("1", "a")
+        self.env_path("1", "b").unlink()
+        with self.assertRaises(bs.RefusedOccupancy):
+            self.start("1", "b")
+
+    def test_the_compose_files_from_address_is_bound_as_the_local_part(self):
+        slot_dir = self.root / "demo-0"
+        slot_dir.mkdir()
+        (slot_dir / "compose.yml").write_text(
+            "services:\n  ghost-a:\n    environment:\n"
+            f"      mail__from: 'demo-1@{bs.DEMO_MAIL_DOMAIN}'\n"
+            f"      bulkEmail__mailgun__domain: '{bs._mail_credential_domain('0')}'\n"
+        )
+        self.start("0", "a")
+        self.assertEqual(self.spool.rows[bs._mail_credential_domain("0")]["local"], "demo-1")
+
+
+_MAIL_COMPOSE = """services:
+  ghost-a:
+    environment:
+      mail__from: 'demo-1@demo-mail.example.test'
+      bulkEmail__mailgun__domain: 'slot-30001.demo-mail.example.test'
+  ghost-b:
+    environment:
+      mail__from: 'demo-1@demo-mail.example.test'
+      bulkEmail__mailgun__domain: 'slot-30001.demo-mail.example.test'
+"""
+
+
+class MailLocalPartTests(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = mock.patch.object(bs, "DEMO_MAIL_DOMAIN", "demo-mail.example.test")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_reads_the_local_part_out_of_the_golden_rendered_compose(self):
+        self.assertEqual(bs._mail_local_part(GOLDEN_COMPOSE.read_text(), "0"), "demo-1")
+
+    def test_reads_the_local_part_out_of_a_shaped_compose(self):
+        self.assertEqual(bs._mail_local_part(_MAIL_COMPOSE, "0"), "demo-1")
+
+    def test_no_mail_keys_name_no_local_part(self):
+        self.assertIsNone(bs._mail_local_part("services:\n  ghost-a:\n    image: x\n", "0"))
+
+    def test_another_slots_credential_domain_is_refused(self):
+        with self.assertRaises(bs.RefusedOccupancy):
+            bs._mail_local_part(_MAIL_COMPOSE, "2")
+
+    def test_another_domain_is_refused(self):
+        text = _MAIL_COMPOSE.replace("slot-30001.demo-mail.example.test", "slot-30001.elsewhere.test")
+        with self.assertRaises(bs.RefusedOccupancy):
+            bs._mail_local_part(text, "0")
+
+    def test_a_from_address_at_another_domain_is_refused(self):
+        text = _MAIL_COMPOSE.replace("demo-1@demo-mail.example.test", "demo-1@elsewhere.test")
+        with self.assertRaises(bs.RefusedOccupancy):
+            bs._mail_local_part(text, "0")
+
+    def test_two_different_from_addresses_are_refused(self):
+        text = _MAIL_COMPOSE.replace("demo-1@", "other@", 1)
+        with self.assertRaises(bs.RefusedOccupancy):
+            bs._mail_local_part(text, "0")
+
+    def test_a_local_part_that_is_not_plain_is_refused(self):
+        for bad in ("a b", "-a", "a-", "a..b/c", "a" * 65):
+            with self.subTest(local=bad):
+                text = _MAIL_COMPOSE.replace("demo-1@", f"{bad}@")
+                with self.assertRaises(bs.RefusedOccupancy):
+                    bs._mail_local_part(text, "0")
+
+
+class OccupancyRecordRefusalTests(HostCase):
+    """A record, its directory or a key file that is not what a root process
+    trusts is refused, never read through."""
+
+    GOOD_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+
+    def put_record(self, mode: int = 0o600, text: str | None = None) -> Path:
+        self.occupancy_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+        path = self.record_path("1")
+        path.unlink(missing_ok=True)
+        path.write_text(self.GOOD_ID + "\n" if text is None else text)
+        os.chmod(path, mode)
+        return path
+
+    def test_a_well_formed_record_is_read(self):
+        self.put_record()
+        self.assertEqual(self.ops.read_occupancy("1"), self.GOOD_ID)
+
+    def test_no_directory_and_no_record_are_none(self):
+        self.assertIsNone(self.ops.read_occupancy("1"))
+        self.occupancy_dir.mkdir(parents=True, mode=0o700)
+        self.assertIsNone(self.ops.read_occupancy("1"))
+
+    def test_a_record_with_the_wrong_mode_is_refused(self):
+        for mode in (0o644, 0o640, 0o660, 0o666, 0o400, 0o700, 0o601):
+            with self.subTest(mode=oct(mode)):
+                self.put_record(mode)
+                with self.assertRaises(bs.RefusedOccupancy):
+                    self.ops.read_occupancy("1")
+
+    def test_a_record_with_the_wrong_owner_is_refused(self):
+        self.put_record()
+        with mock.patch.object(bs, "OCCUPANCY_OWNER_UID", os.getuid() + 1):
+            # The directory is the first thing checked, and it is owned by us.
+            with self.assertRaisesRegex(bs.RefusedOccupancy, "must be owned"):
+                self.ops.read_occupancy("1")
+
+    def test_a_record_with_the_wrong_owner_is_refused_even_in_a_trusted_directory(self):
+        self.put_record()
+        real = bs._open_occupancy_dir
+
+        def trusting(create: bool):
+            with mock.patch.object(bs, "OCCUPANCY_OWNER_UID", os.getuid()):
+                return real(create)
+
+        with mock.patch.object(bs, "_open_occupancy_dir", trusting), mock.patch.object(
+            bs, "OCCUPANCY_OWNER_UID", os.getuid() + 1
+        ):
+            with self.assertRaisesRegex(bs.RefusedOccupancy, "owned by uid"):
+                self.ops.read_occupancy("1")
+
+    def test_a_symlinked_record_is_refused_not_followed(self):
+        self.occupancy_dir.mkdir(parents=True, mode=0o700)
+        target = self.root / "elsewhere"
+        target.write_text(self.GOOD_ID + "\n")
+        os.chmod(target, 0o600)
+        self.record_path("1").symlink_to(target)
+        with self.assertRaises(bs.RefusedOccupancy):
+            self.ops.read_occupancy("1")
+
+    def test_a_symlinked_directory_is_refused(self):
+        real = self.root / "real-dir"
+        real.mkdir(mode=0o700)
+        self.occupancy_dir.parent.mkdir(parents=True)
+        self.occupancy_dir.symlink_to(real)
+        with self.assertRaises(bs.RefusedOccupancy):
+            self.ops.read_occupancy("1")
+
+    def test_a_directory_writable_by_others_is_refused(self):
+        self.put_record()
+        os.chmod(self.occupancy_dir, 0o770)
+        with self.assertRaises(bs.RefusedOccupancy):
+            self.ops.read_occupancy("1")
+
+    def test_a_record_that_is_not_an_id_is_refused(self):
+        for text in ("", "\n", "short\n", "01ARZ3NDEKTSV4RRFFQ69G5FAV extra\n", "01ARZ3NDEKTSV4RRFFQ69G5FAI\n", "a" * 500):
+            with self.subTest(text=text[:30]):
+                self.put_record(text=text)
+                with self.assertRaises(bs.RefusedOccupancy):
+                    self.ops.read_occupancy("1")
+
+    def test_a_record_with_two_links_is_refused(self):
+        path = self.put_record()
+        os.link(path, self.root / "second-name")
+        with self.assertRaises(bs.RefusedOccupancy):
+            self.ops.read_occupancy("1")
+
+    def test_a_fifo_is_refused_without_blocking(self):
+        self.occupancy_dir.mkdir(parents=True, mode=0o700)
+        os.mkfifo(self.record_path("1"), 0o600)
+        with self.assertRaises(bs.RefusedOccupancy):
+            self.ops.read_occupancy("1")
+
+    def test_a_refused_record_stops_a_start_and_a_reset(self):
+        self.put_record(0o644)
+        with self.assertRaises(bs.RefusedOccupancy):
+            self.start("1", "a")
+        with self.assertRaises(bs.RefusedOccupancy):
+            self.reset("1")
+        self.assertEqual(self.spool.argvs and [a for a in self.spool.argvs if "dist/cli.js" in a], [])
+        systemctl_starts = [a for a in self.spool.argvs if a[:2] == ["systemctl", "start"]]
+        self.assertEqual(systemctl_starts, [])
+
+    def test_a_record_is_never_replaced(self):
+        self.ops.write_occupancy("1", self.GOOD_ID)
+        with self.assertRaises(FileExistsError):
+            self.ops.write_occupancy("1", "01ARZ3NDEKTSV4RRFFQ69G5FAW")
+        self.assertEqual(self.ops.read_occupancy("1"), self.GOOD_ID)
+
+    def test_a_key_file_with_the_wrong_mode_or_owner_or_a_link_is_refused(self):
+        path = self.env_path("1", "a")
+        path.write_text(f"{bs.MAIL_KEY_VARIABLE}=x\n")
+        for mode in (0o644, 0o640, 0o666):
+            with self.subTest(mode=oct(mode)):
+                os.chmod(path, mode)
+                with self.assertRaises(bs.RefusedOccupancy):
+                    self.ops.mail_env_present("1", "a")
+        os.chmod(path, 0o600)
+        self.assertTrue(self.ops.mail_env_present("1", "a"))
+        with mock.patch.object(bs, "OCCUPANCY_OWNER_UID", os.getuid() + 1):
+            with self.assertRaises(bs.RefusedOccupancy):
+                self.ops.mail_env_present("1", "a")
+        path.unlink()
+        target = self.root / "elsewhere"
+        target.write_text(f"{bs.MAIL_KEY_VARIABLE}=x\n")
+        os.chmod(target, 0o600)
+        path.symlink_to(target)
+        with self.assertRaises(bs.RefusedOccupancy):
+            self.ops.mail_env_present("1", "a")
+
+    def test_a_key_file_with_no_key_line_is_refused_and_a_missing_one_is_absent(self):
+        self.assertFalse(self.ops.mail_env_present("1", "a"))
+        path = self.env_path("1", "a")
+        path.write_text("SOMETHING_ELSE=1\n")
+        os.chmod(path, 0o600)
+        with self.assertRaises(bs.RefusedOccupancy):
+            self.ops.mail_env_present("1", "a")
+
+    def test_writing_a_key_file_replaces_a_planted_link_rather_than_writing_through_it(self):
+        target = self.root / "victim"
+        target.write_text("untouched\n")
+        self.env_path("1", "a").symlink_to(target)
+        self.ops.write_mail_env("1", "a", "k" * 43)
+        self.assertEqual(target.read_text(), "untouched\n")
+        self.assertFalse(self.env_path("1", "a").is_symlink())
+        self.assertEqual(stat.S_IMODE(self.env_path("1", "a").stat().st_mode), 0o600)
+        self.assertEqual(self.env_path("1", "a").read_text(), f"{bs.MAIL_KEY_VARIABLE}={'k' * 43}\n")
+
+
+class SpoolCliTests(HostCase):
+    def test_every_call_is_an_argv_list_into_the_spool_container_with_no_shell(self):
+        self.start("1", "a")
+        calls = [argv for argv in self.spool.argvs if "dist/cli.js" in argv]
+        self.assertEqual(len(calls), 1)
+        argv = calls[0]
+        self.assertEqual(
+            argv[:10],
+            ["docker", "compose", "-f", bs.SPOOL_COMPOSE_PATH, "--env-file", bs.SPOOL_ENV_PATH, "exec", "-T", "mail-spool", "node"],
+        )
+        for each in self.spool.argvs:
+            self.assertIsInstance(each, list)
+
+    def test_the_run_has_a_timeout_no_stdin_and_no_shell(self):
+        with mock.patch("branchleft_slot.subprocess.run", side_effect=self.spool.run) as run:
+            self.start("1", "a")
+        for call in run.call_args_list:
+            self.assertFalse(call.kwargs.get("shell", False))
+        cli = [c for c in run.call_args_list if "dist/cli.js" in c.args[0]][0]
+        self.assertEqual(cli.kwargs["timeout"], bs._SPOOL_CLI_TIMEOUT_SECONDS)
+        self.assertEqual(cli.kwargs["stdin"], subprocess.DEVNULL)
+
+    def test_a_register_that_fails_raises_and_starts_nothing(self):
+        self.spool.failing["register"] = "Refused: x"
+        with self.assertRaises(bs.MailSpoolFailed):
+            self.start("1", "a")
+        self.assertEqual([a for a in self.spool.argvs if a[:2] == ["systemctl", "start"]], [])
+
+    def test_a_register_that_prints_no_key_raises(self):
+        with mock.patch.object(self.spool, "_register", return_value=subprocess.CompletedProcess([], 0, stdout="Registered x\n", stderr="")):
+            with self.assertRaisesRegex(bs.MailSpoolFailed, "did not print a key"):
+                self.start("1", "a")
+
+    def test_a_call_that_times_out_raises_naming_the_command(self):
+        self.spool.timing_out.add("register")
+        with self.assertRaisesRegex(bs.MailSpoolFailed, "register timed out"):
+            self.start("1", "a")
+
+    def test_register_replaces_a_row_an_earlier_occupancy_left(self):
+        self.spool.rows[bs._mail_credential_domain("1")] = {"key": "old", "lease": "old", "sender": "x", "local": None}
+        self.start("1", "a")
+        register = next(argv for argv in self.spool.argvs if "register" in argv)
+        self.assertIn("--rotate", register)
+        self.assertNotEqual(self.spool.rows[bs._mail_credential_domain("1")]["key"], "old")
+
+
+class CredentialNeverLeaksTests(HostCase):
+    """The key exists in the spool's output, in memory, and in the two 0600 key
+    files, and nowhere else: not in any argv the wrapper runs, not on stdout or
+    stderr, not in a log record, not in an error message."""
+
+    def run_main(self, argv: list[str]) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with self.assertNoLogs(level="DEBUG"):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = bs.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def everything_seen(self, out: str, err: str) -> str:
+        argvs = "\n".join(" ".join(argv) for argv in self.spool.argvs)
+        return "\n".join([argvs, out, err])
+
+    def test_a_start_leaks_the_key_nowhere_but_the_two_key_files(self):
+        code, out, err = self.run_main(["1", "a", "start"])
+        self.assertEqual(code, 0)
+        key = str(self.spool.rows[bs._mail_credential_domain("1")]["key"])
+        self.assertEqual(len(key), 43)
+        self.assertNotIn(key, self.everything_seen(out, err))
+        self.assertEqual(self.key_in("1", "a"), key)
+        self.assertEqual(self.key_in("1", "b"), key)
+
+    def test_a_failed_register_that_printed_the_key_leaks_it_nowhere(self):
+        self.spool.failing["register"] = "Refused: a row holds that address"
+        code, out, err = self.run_main(["1", "a", "start"])
+        self.assertEqual(code, 1)
+        self.assertIn("register exited 1", err)
+        # The fake printed a key on stdout before failing: it must not travel.
+        self.assertNotRegex(self.everything_seen(out, err), r"[A-Za-z0-9_-]{43}")
+        self.assertNotIn("shown once", self.everything_seen(out, err))
+
+    def test_a_key_file_write_that_fails_leaks_nothing_either(self):
+        with mock.patch("branchleft_slot.os.replace", side_effect=OSError(28, "No space left on device")):
+            code, out, err = self.run_main(["1", "a", "start"])
+        self.assertEqual(code, 1)
+        key = str(self.spool.rows[bs._mail_credential_domain("1")]["key"])
+        self.assertNotIn(key, self.everything_seen(out, err))
+
+    def test_a_reset_and_a_purge_leak_nothing(self):
+        self.run_main(["1", "a", "start"])
+        key = str(self.spool.rows[bs._mail_credential_domain("1")]["key"])
+        code, out, err = self.run_main(["1", "reset"])
+        self.assertEqual(code, 0)
+        self.assertNotIn(key, self.everything_seen(out, err))
+
+    def test_the_key_files_are_the_only_files_holding_it(self):
+        self.run_main(["1", "a", "start"])
+        key = str(self.spool.rows[bs._mail_credential_domain("1")]["key"])
+        holders = sorted(
+            str(path.relative_to(self.root))
+            for path in self.root.rglob("*")
+            if path.is_file() and key in path.read_text(errors="ignore")
+        )
+        self.assertEqual(holders, ["etc/demo-1-a.env", "etc/demo-1-b.env"])
 
 
 if __name__ == "__main__":
