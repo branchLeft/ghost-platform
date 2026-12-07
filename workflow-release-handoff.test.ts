@@ -57,7 +57,8 @@ function hygiene(name: string, workflow: string): string[] {
   }
   for (const use of workflow.matchAll(/^\s*uses: (\S+)/gm)) {
     const ref = use[1] ?? '';
-    if (!/@[0-9a-f]{40}$/.test(ref)) found.push(`${name}: ${ref} is not pinned by SHA`);
+    // A local composite action (./.github/actions/...) is pinned by this commit itself.
+    if (!ref.startsWith('./') && !/@[0-9a-f]{40}$/.test(ref)) found.push(`${name}: ${ref} is not pinned by SHA`);
   }
   for (const block of workflow.split(/\n(?= {6}- name:)/)) {
     if (/uses: actions\/checkout@/.test(block) && !/persist-credentials: false/.test(block)) {
