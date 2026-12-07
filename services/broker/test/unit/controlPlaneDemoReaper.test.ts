@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import type { ResetReply } from '../../src/controlPlaneDemoBroker.js';
-import { sweepOnce, type ExpiredTerm, type ReaperStore } from '../../src/controlPlaneDemoReaper.js';
+import {
+  slotOfBinding,
+  sweepOnce,
+  type ExpiredTerm,
+  type ReaperStore,
+} from '../../src/controlPlaneDemoReaper.js';
 
 const SLOT_HOLDING = new Set(['LIVE', 'EXTENDED', 'EXPIRING']);
 
@@ -13,7 +18,8 @@ const SLOT_HOLDING = new Set(['LIVE', 'EXTENDED', 'EXPIRING']);
 function fakeStore(
   terms: ExpiredTerm[],
   hostnames: Record<string, string | null> = {},
-  ended: string[] = []
+  ended: string[] = [],
+  bindings: Map<string, number> = new Map(terms.map((t) => [t.demoId, 2]))
 ) {
   const writes: string[] = [];
   const asked = new Set(ended);
@@ -62,6 +68,13 @@ function fakeStore(
       }
       retired.add(label);
     },
+    async boundSlot(demoId) {
+      return bindings.get(demoId);
+    },
+    async unbindSlot(demoId) {
+      writes.push(`unbind:${demoId}`);
+      bindings.delete(demoId);
+    },
     async exclusive(work) {
       if (sweeping) return undefined;
       sweeping = true;
@@ -72,7 +85,7 @@ function fakeStore(
       }
     },
   };
-  return { store, writes, state, due };
+  return { store, writes, state, due, bindings };
 }
 
 function fakeBroker(reply: ResetReply) {
@@ -108,7 +121,7 @@ describe('the demo reaper sweep', () => {
     });
     expect(report.outcomes.get('d1')).toBe('purged');
     expect(slots).toEqual([SLOT]);
-    expect(writes).toEqual(['EXPIRING:d1', 'retire:abc', 'PURGED:d1']);
+    expect(writes).toEqual(['EXPIRING:d1', 'retire:abc', 'PURGED:d1', 'unbind:d1']);
     expect(pings).toBe(1);
   });
 
@@ -127,7 +140,7 @@ describe('the demo reaper sweep', () => {
     });
     expect(report.outcomes.get('d9')).toBe('purged');
     expect(slots).toEqual([SLOT]);
-    expect(writes).toEqual(['END:d9', 'retire:abc', 'PURGED:d9']);
+    expect(writes).toEqual(['END:d9', 'retire:abc', 'PURGED:d9', 'unbind:d9']);
   });
 
   it('a demo nobody asked to end, still in term, is left alone: no end, no reset', async () => {
@@ -245,7 +258,7 @@ describe('the demo reaper sweep', () => {
       log: () => {},
     });
     expect(report.outcomes.get('d1')).toBe('purged');
-    expect(writes).toEqual(['retire:abc', 'PURGED:d1']);
+    expect(writes).toEqual(['retire:abc', 'PURGED:d1', 'unbind:d1']);
   });
 
   it.each(['EXTENDED', 'PROMOTING'] as const)(
@@ -312,6 +325,10 @@ describe('the demo reaper sweep', () => {
         return null;
       },
       async retireHostname() {},
+      async boundSlot() {
+        return undefined;
+      },
+      async unbindSlot() {},
       async exclusive(work) {
         return work();
       },
@@ -329,5 +346,37 @@ describe('the demo reaper sweep', () => {
       })
     ).rejects.toThrow('database unreachable');
     expect(pings).toBe(0);
+  });
+});
+
+describe('the reaper reads the slot binding', () => {
+  it('a demo with no binding is never reset: the store-backed slotOf answers undefined', async () => {
+    const { store, writes, bindings } = fakeStore([EXPIRED], {}, [], new Map());
+    const { slots, broker } = fakeBroker('free');
+    const report = await sweepOnce({
+      store,
+      broker,
+      slotOf: slotOfBinding(store),
+      ping: async () => {},
+      log: () => {},
+    });
+    expect(bindings.size).toBe(0);
+    expect(report.outcomes.get('d1')).toBe('slot-unknown');
+    expect(slots).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  it('a demo with a binding is reset on exactly the bound slot', async () => {
+    const { store } = fakeStore([EXPIRED], {}, [], new Map([['d1', 4]]));
+    const { slots, broker } = fakeBroker('free');
+    const report = await sweepOnce({
+      store,
+      broker,
+      slotOf: slotOfBinding(store),
+      ping: async () => {},
+      log: () => {},
+    });
+    expect(report.outcomes.get('d1')).toBe('purged');
+    expect(slots).toEqual(['4']);
   });
 });

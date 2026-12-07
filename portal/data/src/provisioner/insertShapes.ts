@@ -34,3 +34,9 @@ export const hostnameRegisterInsert = portal.table('hostname_register', {
 export const hostnameRetirementInsert = portal.table('hostname_retirement', {
   label: text('label').primaryKey(),
 });
+
+/** `portal.demo_slot_binding` as the provisioner may write it: every column but `bound_at`. */
+export const demoSlotBindingInsert = portal.table('demo_slot_binding', {
+  demoId: uuid('demo_id').primaryKey(),
+  slot: integer('slot').notNull(),
+});

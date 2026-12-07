@@ -46,6 +46,10 @@ function store(): { store: Reaper.ReaperStore; writes: string[] } {
       async retireHostname(label) {
         writes.push(`retire:${label}`);
       },
+      async boundSlot() {
+        return 2;
+      },
+      async unbindSlot() {},
       async exclusive(work) {
         return work();
       },
