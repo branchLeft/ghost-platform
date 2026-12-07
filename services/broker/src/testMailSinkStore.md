@@ -13,9 +13,11 @@ lower-cased address: no part of an address reaches a path), one JSON file per ma
 
 - `put` refuses an address outside the reserved class and writes nothing for it. A mail
   is written to a temporary name and renamed into place, so a reader never sees half of
-  one. Expired mail, in any address directory, is removed at the same time.
+  one. Expired mail, in any address directory, is removed at the same time, and so is a
+  claim (see `take`) older than the retention, which a reader that died between its claim
+  and its delete leaves behind.
 - `take` claims each file by renaming it, which only one reader can win, opens it with
-  `O_NOFOLLOW`, accepts a regular file under 64 KiB that parses as one entry (anything
+  `O_NOFOLLOW` and `O_NONBLOCK`, accepts a regular file under 64 KiB that parses as one entry (anything
   else is dropped, never returned), deletes it, and returns the unexpired ones oldest
   first. A mail is returned once.
 - Retention is one hour (`SINK_RETENTION_MS`), the same as the in-memory store.

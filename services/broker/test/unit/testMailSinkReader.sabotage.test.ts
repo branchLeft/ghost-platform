@@ -6,7 +6,7 @@
  */
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeTempDir } from '../../src/atomicFile.js';
@@ -99,7 +99,10 @@ describe('the file store keeps real mail out and takes each mail once', () => {
 
   it('RED: with the symlink refusal removed, a planted link is read as a held mail', async () => {
     const sabotaged = await importSabotaged<typeof realFiles>('testMailSinkFiles.ts', (src) =>
-      src.replace('constants.O_RDONLY | constants.O_NOFOLLOW', 'constants.O_RDONLY')
+      src.replace(
+        'constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK',
+        'constants.O_RDONLY'
+      )
     );
     const sink = new sabotaged.FileMailSink(filesDir(), () => now);
     await plantSymlinkedEntry(sink);
@@ -124,6 +127,46 @@ describe('the file store keeps real mail out and takes each mail once', () => {
     await sink.put(ADDRESS, MAIL);
     expect(await sink.take(ADDRESS)).toHaveLength(1);
     expect(await sink.take(ADDRESS)).toHaveLength(1);
+  });
+
+  async function leaveDeadReadersClaim(sink: Pick<realFiles.FileMailSink, 'put'>): Promise<string> {
+    await sink.put(ADDRESS, MAIL);
+    const [key] = await addressDirs();
+    const left = `${String(now - 5).padStart(13, '0')}-0123456789abcdef.json.taken-${now}-01234567`;
+    await writeFile(join(filesDir(), key ?? '', left), 'a held mail the dead reader claimed');
+    return join(filesDir(), key ?? '', left);
+  }
+
+  it('RED: with the stale-claim sweep removed, a dead reader claim outlives the retention', async () => {
+    const sabotaged = await importSabotaged<typeof realFiles>('testMailSinkFiles.ts', (src) =>
+      src.replace(
+        'if (claimedAt !== undefined && Number(claimedAt) + SINK_RETENTION_MS <= now) {',
+        'if (false) {'
+      )
+    );
+    const sink = new sabotaged.FileMailSink(filesDir(), () => now);
+    const left = await leaveDeadReadersClaim(sink);
+    now += SINK_RETENTION_MS;
+    await sink.put('other@example.invalid', MAIL);
+    expect(
+      await stat(left).then(
+        () => true,
+        () => false
+      )
+    ).toBe(true);
+  });
+
+  it('GREEN: the real store removes a dead reader claim once the retention has passed', async () => {
+    const sink = new realFiles.FileMailSink(filesDir(), () => now);
+    const left = await leaveDeadReadersClaim(sink);
+    now += SINK_RETENTION_MS;
+    await sink.put('other@example.invalid', MAIL);
+    expect(
+      await stat(left).then(
+        () => true,
+        () => false
+      )
+    ).toBe(false);
   });
 
   it('GREEN: the real store takes a mail once', async () => {
@@ -205,7 +248,8 @@ describe('the read process answers only the one route, with the token, within th
     );
     const base = await serve(sabotaged);
     const big = { address: ADDRESS, pad: 'x'.repeat(realServer.MAX_READ_BODY_BYTES * 8) };
-    expect(await post(base, sabotaged.SINK_READ_PATH, TOKEN, big)).not.toBe(413);
+    // Read whole and judged as a body (400: an extra field), where the real route stops at 413.
+    expect(await post(base, sabotaged.SINK_READ_PATH, TOKEN, big)).toBe(400);
   });
 
   it('GREEN: the real route refuses an oversize body with 413', async () => {
@@ -216,7 +260,7 @@ describe('the read process answers only the one route, with the token, within th
 
   it('RED: with the wildcard refusal removed, the reader accepts a listen address of every interface', async () => {
     const sabotaged = await importSabotaged<typeof realServer>('testMailSinkServer.ts', (src) =>
-      src.replace('if (WILDCARD_HOSTS.has(host.trim())) {', 'if (false) {')
+      src.replace('if (!isOneInterface(host.trim())) {', 'if (false) {')
     );
     const env = {
       SINK_LISTEN_HOST: '0.0.0.0',

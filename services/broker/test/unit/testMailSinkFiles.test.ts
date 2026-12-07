@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -154,6 +155,26 @@ describe('the file sink reads only its own regular files', () => {
     );
     const taken = await sink().take(ADDRESS);
     expect(taken.map((m) => m.subject)).toEqual([MAIL.subject]);
+  });
+
+  it('does not hang on a pipe planted under an entry name, and still returns the real mail', async () => {
+    const dir = await plantedDir();
+    execFileSync('mkfifo', [
+      join(dir, `${String(now - 1).padStart(13, '0')}-0123456789abcdef.json`),
+    ]);
+    const taken = await sink().take(ADDRESS);
+    expect(taken.map((m) => m.subject)).toEqual([MAIL.subject]);
+  });
+
+  it('removes a claim left by a reader that died, once it is older than the retention', async () => {
+    const dir = await plantedDir();
+    const left = (at: number) =>
+      `${String(at - 5).padStart(13, '0')}-0123456789abcdef.json.taken-${at}-01234567`;
+    await writeFile(join(dir, left(now - SINK_RETENTION_MS)), 'a held mail');
+    await writeFile(join(dir, left(now - 1000)), 'a claim in progress');
+    await sink().put('other@example.invalid', MAIL);
+    expect(await readdir(dir)).toEqual(expect.arrayContaining([left(now - 1000)]));
+    expect(await readdir(dir)).not.toContain(left(now - SINK_RETENTION_MS));
   });
 
   it('ignores a stray file that is not named like an entry', async () => {

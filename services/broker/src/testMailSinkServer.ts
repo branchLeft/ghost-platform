@@ -15,6 +15,7 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { answerSinkRead, type MailSinkStore } from './testMailSink.js';
@@ -100,6 +101,12 @@ export function createSinkReadHandler(
       send(res, 503);
       return;
     }
+    if (expectedToken === undefined) {
+      // No token: the route is absent for every caller, before any body is read.
+      req.resume();
+      send(res, 404);
+      return;
+    }
     let body: z.infer<typeof READ_BODY>;
     try {
       body = READ_BODY.parse(JSON.parse(await readBody(req)));
@@ -159,7 +166,26 @@ export interface SinkReaderConfig {
   readonly tokenFile: string;
 }
 
-const WILDCARD_HOSTS = new Set(['', '0.0.0.0', '::', '[::]']);
+// The unspecified addresses, as the URL parser spells them: every interface.
+const WILDCARD_V6 = new Set(['[::]', '[::ffff:0:0]']);
+
+/**
+ * True only for one IP literal that is not the unspecified address in any spelling
+ * (`0.0.0.0`, `::`, `::0`, `::ffff:0.0.0.0`). A name, a short form such as `0`, or
+ * a zone-scoped address is refused: the listen address is one named interface.
+ */
+function isOneInterface(host: string): boolean {
+  const kind = isIP(host);
+  if (kind === 4) return !host.split('.').every((part) => Number(part) === 0);
+  if (kind === 6) {
+    try {
+      return !WILDCARD_V6.has(new URL(`http://[${host}]`).hostname);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 /**
  * The reader's settings, from its environment. Every one is required and none has a
@@ -170,8 +196,8 @@ export function parseSinkReaderEnv(
   env: Readonly<Record<string, string | undefined>>
 ): SinkReaderConfig {
   const host = env.SINK_LISTEN_HOST ?? '';
-  if (WILDCARD_HOSTS.has(host.trim())) {
-    throw new Error('SINK_LISTEN_HOST must name one address, not the wildcard');
+  if (!isOneInterface(host.trim())) {
+    throw new Error('SINK_LISTEN_HOST must be one IP address, not the wildcard');
   }
   const portText = env.SINK_PORT ?? '';
   const port = Number(portText);

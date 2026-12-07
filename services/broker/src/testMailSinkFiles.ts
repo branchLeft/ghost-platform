@@ -34,6 +34,8 @@ const FILE_MODE = 0o660;
 const DIR_MODE = 0o770;
 
 const ENTRY_NAME = /^\d{13}-[0-9a-f]{16}\.json$/;
+// An entry a reader has claimed: the entry's name, then the time of the claim.
+const CLAIMED_NAME = /^\d{13}-[0-9a-f]{16}\.json\.taken-(\d+)-[0-9a-f]{8}$/;
 const ENTRY = z
   .object({
     subject: z.string(),
@@ -56,7 +58,8 @@ function isMissing(error: unknown): boolean {
 async function readEntry(path: string): Promise<StoredEntry | undefined> {
   let handle;
   try {
-    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // O_NONBLOCK: a pipe planted under an entry's name must not hold this open.
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch {
     return undefined;
   }
@@ -124,7 +127,7 @@ export class FileMailSink implements MailSinkStore {
     const held: HeldMail[] = [];
     for (const name of names.filter((n) => ENTRY_NAME.test(n)).sort()) {
       const source = join(dir, name);
-      const claimed = `${source}.taken-${randomBytes(4).toString('hex')}`;
+      const claimed = `${source}.taken-${now}-${randomBytes(4).toString('hex')}`;
       try {
         await rename(source, claimed);
       } catch (error) {
@@ -161,9 +164,18 @@ export class FileMailSink implements MailSinkStore {
     for (const key of dirs) {
       const dir = join(this.dir, key);
       const names = await readdir(dir).catch(() => [] as string[]);
-      for (const name of names.filter((n) => ENTRY_NAME.test(n))) {
-        const entry = await readEntry(join(dir, name));
-        if (entry === undefined || entry.expiresAtMs <= now) {
+      for (const name of names) {
+        if (ENTRY_NAME.test(name)) {
+          const entry = await readEntry(join(dir, name));
+          if (entry === undefined || entry.expiresAtMs <= now) {
+            await rm(join(dir, name), { force: true });
+          }
+          continue;
+        }
+        // A claim lasts moments. One that outlived the retention was left by a reader
+        // that died between its claim and its delete, and it still holds the mail.
+        const claimedAt = CLAIMED_NAME.exec(name)?.[1];
+        if (claimedAt !== undefined && Number(claimedAt) + SINK_RETENTION_MS <= now) {
           await rm(join(dir, name), { force: true });
         }
       }

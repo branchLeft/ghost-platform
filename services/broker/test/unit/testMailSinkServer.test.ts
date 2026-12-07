@@ -106,6 +106,8 @@ describe('the sink read route answers only with the token, for a reserved addres
     expect((await read({ address: ADDRESS })).status).toBe(404);
     await writeFile(tokenFile, '\n');
     expect((await read({ address: ADDRESS })).status).toBe(404);
+    // Absent for a body that is not one address too: nothing is parsed, so nothing is told.
+    expect((await read(undefined, undefined, { rawBody: 'not json' })).status).toBe(404);
     await writeFile(tokenFile, TOKEN);
     expect((await read({ address: ADDRESS })).status).toBe(200);
   });
@@ -186,10 +188,20 @@ describe('the reader names every setting and takes no default', () => {
     });
   });
 
+  it.each(['127.0.0.1', '::1', '10.20.1.50'])('accepts the single address %s', (host) => {
+    expect(parseSinkReaderEnv({ ...GOOD, SINK_LISTEN_HOST: host }).host).toBe(host);
+  });
+
   it.each([
     ['SINK_LISTEN_HOST', undefined],
     ['SINK_LISTEN_HOST', '0.0.0.0'],
     ['SINK_LISTEN_HOST', '::'],
+    ['SINK_LISTEN_HOST', '::0'],
+    ['SINK_LISTEN_HOST', '::ffff:0.0.0.0'],
+    ['SINK_LISTEN_HOST', '0'],
+    ['SINK_LISTEN_HOST', '0.0.0'],
+    ['SINK_LISTEN_HOST', 'localhost'],
+    ['SINK_LISTEN_HOST', 'fe80::1%en0'],
     ['SINK_PORT', undefined],
     ['SINK_PORT', '80'],
     ['SINK_PORT', '70000'],
