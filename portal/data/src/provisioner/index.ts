@@ -57,6 +57,7 @@ import {
   endRequestedDemoIds,
   eventsOf,
   expiredTermRows,
+  heldSlotBindings,
   hostnameOf,
   latestEvent,
   requestOf,
@@ -493,15 +494,13 @@ export class ProvisionerDb {
   }
 
   /**
-   * The slot of every row in `demo_slot_binding`, ascending. A binding is
-   * deleted when its demo is PURGED, so a slot listed here is one a demo still
-   * holds or whose reset has not completed. Read only.
+   * The slots a demo still holds, ascending: the binding of a demo in a
+   * slot-holding state, or of a FAILED demo whose hostname is not retired (the
+   * accounting `admit` uses). The binding of a PURGED demo, or of a FAILED demo
+   * whose hostname is retired, is free. Read only.
    */
   boundSlots(): Promise<number[]> {
-    return this.run(async (tx) => {
-      const rows = await tx.select({ slot: demoSlotBinding.slot }).from(demoSlotBinding);
-      return rows.map((row) => row.slot).sort((a, b) => a - b);
-    });
+    return this.run((tx) => heldSlotBindings(tx));
   }
 
   /**

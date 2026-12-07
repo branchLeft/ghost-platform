@@ -513,9 +513,11 @@ refused with `42501`. `ProvisionerDb` therefore inserts through the narrowed
 shapes in `src/provisioner/insertShapes.ts`, which a test holds to the schema
 and to the manifest's column grant. The worker's two read-only questions of what
 to do next are `ProvisionerDb.claimedDemoIds` (the demos whose latest state is
-CLAIMED, oldest claim first) and `ProvisionerDb.boundSlots` (the slot of every row
-in `demo_slot_binding`, ascending; a binding is deleted only at PURGED, so a
-listed slot is one a demo still holds). The manifest's grants take a `columns`
+CLAIMED, oldest claim first) and `ProvisionerDb.boundSlots` (the slots a
+demo still holds, ascending: the binding of a demo in a slot-holding state, or of a
+FAILED demo whose hostname is not yet retired, the same accounting as admission;
+the binding of a PURGED demo, or of a FAILED demo whose hostname is retired, is
+free whether or not the row was deleted). The manifest's grants take a `columns`
 list for this (rendered as `GRANT INSERT (...) ON TABLE ...`, checked by M07). The owner role may only
 `SELECT` them (`OwnerDb.listDemos`, `demoHistory`, `demoHostname`,
 `listHostnames`); the tenant role holds nothing on them. The internet-facing

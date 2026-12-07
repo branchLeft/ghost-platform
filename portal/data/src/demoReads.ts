@@ -1,4 +1,17 @@
-import { and, asc, count, desc, eq, getTableColumns, inArray, isNull, lte, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  or,
+  sql,
+} from 'drizzle-orm';
 import type { Tx } from './db.js';
 import {
   deriveEventView,
@@ -6,11 +19,13 @@ import {
   type DemoState,
   type DemoSummary,
   type HostnameView,
+  SLOT_HOLDING_STATES,
 } from './demoLifecycle.js';
 import { deriveRequestView, type DemoRequestView } from './demoRequest.js';
 import {
   demoEndRequest,
   demoRequest,
+  demoSlotBinding,
   demoStateEvent,
   hostnameRegister,
   hostnameRetirement,
@@ -248,4 +263,39 @@ export async function claimedDemoIdsOldestFirst(tx: Tx): Promise<string[]> {
     .where(eq(latest.toState, 'CLAIMED'))
     .orderBy(asc(latest.recordedAt), asc(latest.demoId));
   return rows.map((row) => row.demoId);
+}
+
+/**
+ * The slots a demo still holds, ascending, by the accounting `admit` uses for
+ * the slots it offers: the binding of a demo whose latest state holds a slot
+ * (`SLOT_HOLDING_STATES`), or of one that is FAILED with its hostname still
+ * unretired (the worker retires it only once the slot is freed). The binding of
+ * a PURGED demo, or of a FAILED demo whose hostname is retired, is free: a
+ * binding is only ever deleted at PURGED, so the row alone does not say. Read in
+ * the caller's transaction.
+ */
+export async function heldSlotBindings(tx: Tx): Promise<number[]> {
+  const latest = tx
+    .selectDistinctOn([demoStateEvent.demoId], {
+      demoId: demoStateEvent.demoId,
+      toState: demoStateEvent.toState,
+    })
+    .from(demoStateEvent)
+    .orderBy(asc(demoStateEvent.demoId), desc(demoStateEvent.sequence))
+    .as('latest');
+  const holding = inArray(latest.toState, [...SLOT_HOLDING_STATES]);
+  const failedStillHolding = and(
+    eq(latest.toState, 'FAILED'),
+    isNotNull(hostnameRegister.label),
+    isNull(hostnameRetirement.retiredAt)
+  );
+  const rows = await tx
+    .select({ slot: demoSlotBinding.slot })
+    .from(demoSlotBinding)
+    .innerJoin(latest, eq(latest.demoId, demoSlotBinding.demoId))
+    .leftJoin(hostnameRegister, eq(hostnameRegister.demoId, demoSlotBinding.demoId))
+    .leftJoin(hostnameRetirement, eq(hostnameRetirement.label, hostnameRegister.label))
+    .where(or(holding, failedStillHolding))
+    .orderBy(asc(demoSlotBinding.slot));
+  return rows.map((row) => row.slot);
 }

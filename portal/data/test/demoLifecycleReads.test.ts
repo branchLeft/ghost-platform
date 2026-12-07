@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ProvisionerDb } from '../src/provisioner/index.js';
 import { demoRequest } from '../src/schema.js';
+import { fourBindings } from './boundSlotsRig.js';
 import { createFixture, type Fixture } from './helpers.js';
 
 // The lifecycle worker's two reads of what to do next: the demos that are
@@ -98,19 +99,43 @@ describe('boundSlots', () => {
     expect(await provisioner.boundSlots()).toEqual([0, 2, 4]);
   });
 
-  it('lists a slot whatever state its demo is in, since only PURGED deletes a binding', async () => {
-    const live = await claimed();
-    const failed = await claimed();
-    await provisioner.bindSlot(live, 1);
-    await provisioner.transition(live, 'PROVISIONING');
-    await provisioner.transition(live, 'LIVE');
-    await provisioner.bindSlot(failed, 3);
-    await provisioner.transition(failed, 'PROVISIONING');
-    await provisioner.transition(failed, 'FAILED');
-    expect(await provisioner.boundSlots()).toEqual([1, 3]);
+  it('lists the slot of a demo in a slot-holding state', async () => {
+    const { holdingSlot } = await fourBindings(fx, provisioner);
+    expect(await provisioner.boundSlots()).toContain(holdingSlot);
   });
 
-  it('drops a slot once its demo is PURGED and the binding is deleted', async () => {
+  it('lists the slot of a FAILED demo whose hostname is not retired: its slot is not known to be free', async () => {
+    const { failedUnretiredSlot } = await fourBindings(fx, provisioner);
+    expect(await provisioner.boundSlots()).toContain(failedUnretiredSlot);
+  });
+
+  it('does not list the slot of a FAILED demo whose hostname is retired: its slot was freed', async () => {
+    const { failedRetiredSlot } = await fourBindings(fx, provisioner);
+    expect(await provisioner.boundSlots()).not.toContain(failedRetiredSlot);
+  });
+
+  it('does not list the slot of a PURGED demo, whether or not its binding was deleted yet', async () => {
+    const { purgedSlot } = await fourBindings(fx, provisioner);
+    expect(await provisioner.boundSlots()).not.toContain(purgedSlot);
+  });
+
+  it('lists exactly the held slots when all four kinds are on record', async () => {
+    const scenario = await fourBindings(fx, provisioner);
+    expect(await provisioner.boundSlots()).toEqual([
+      scenario.holdingSlot,
+      scenario.failedUnretiredSlot,
+    ]);
+  });
+
+  it('does not list the slot of a FAILED demo that never had a hostname', async () => {
+    const demoId = await claimed();
+    await provisioner.bindSlot(demoId, 4);
+    await provisioner.transition(demoId, 'PROVISIONING');
+    await provisioner.transition(demoId, 'FAILED');
+    expect(await provisioner.boundSlots()).toEqual([]);
+  });
+
+  it('drops a slot once its PURGED demo has its binding deleted', async () => {
     const demoId = await claimed();
     await provisioner.bindSlot(demoId, 5);
     for (const to of ['PROVISIONING', 'LIVE', 'EXPIRING', 'PURGED'] as const) {
