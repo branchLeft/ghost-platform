@@ -4,16 +4,12 @@
  * never handed to the relay. Every other arrival goes to the real sender
  * unchanged, so a prospect's arrival behaves exactly as it did before.
  *
- * The owner's due-diligence copy is NOT diverted here. Whether a test run's copy
- * still mails the owner is not decided: OWNER_COPY_ON_TEST_RUN_PLACEHOLDER (the
- * open ruling). Until it is ruled, controlPlaneDemoOwnerCopy.ts is
- * unchanged.
+ * The owner's due-diligence copy is NOT diverted here: it is routed in
+ * controlPlaneDemoArrival.ts. On a test run it goes to the same sink as the
+ * arrival and never to the owner's mailbox (owner ruling, 7 Dec).
  */
 import type { Arrival } from './controlPlaneDemoProvision.js';
 import { isReservedTestAddress, type MailSinkStore } from './testMailSink.js';
-
-/** Placeholder for the open due-diligence copy ruling on test runs. Not read by any code. */
-export const OWNER_COPY_ON_TEST_RUN_PLACEHOLDER = 'OWNER_COPY_ON_TEST_RUN_PLACEHOLDER';
 
 export interface ArrivalDivertDeps {
   readonly sink: MailSinkStore;

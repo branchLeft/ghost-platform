@@ -46,6 +46,8 @@ export interface Arrival {
   readonly address: string;
   /** The demo's hostname label. */
   readonly hostname: string;
+  /** The slot the demo runs on: the owner's copy names it. */
+  readonly slot: SlotName;
   /** The gate's passphrase, once. The mail is the only place it goes. */
   readonly passphrase: string;
   /** The end of the term. */
@@ -230,7 +232,7 @@ async function attemptOnce(
   // The mail goes before LIVE is recorded: the passphrase is held nowhere
   // else, so a LIVE demo whose mail never went would have an unrecoverable gate.
   try {
-    await deps.sendArrival({ address: ownerEmail, hostname: label, passphrase, expiresAt });
+    await deps.sendArrival({ address: ownerEmail, hostname: label, slot, passphrase, expiresAt });
   } catch (error) {
     deps.log(`provision slot ${slot}: arrival mail not sent (${(error as Error).name})`);
     return { ok: false, reason: 'mail', retryable: true, ours: true };

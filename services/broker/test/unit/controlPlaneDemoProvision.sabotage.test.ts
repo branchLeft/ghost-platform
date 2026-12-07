@@ -378,8 +378,8 @@ describe('provisioning control cases: source-mutation sabotage', () => {
 
   it('a mail failure swallowed: the demo goes LIVE with a passphrase nobody was sent; the real module fails the attempt', async () => {
     const mutated = await sabotaged(
-      'await deps.sendArrival({ address: ownerEmail, hostname: label, passphrase, expiresAt });',
-      'await deps\n      .sendArrival({ address: ownerEmail, hostname: label, passphrase, expiresAt })\n      .catch(() => undefined);'
+      'await deps.sendArrival({ address: ownerEmail, hostname: label, slot, passphrase, expiresAt });',
+      'await deps\n      .sendArrival({ address: ownerEmail, hostname: label, slot, passphrase, expiresAt })\n      .catch(() => undefined);'
     );
     for (const [name, module, expectedState] of [
       ['RED', mutated, 'LIVE'],
