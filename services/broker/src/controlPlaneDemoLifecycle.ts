@@ -1,7 +1,7 @@
 /**
  * The control-plane demo lifecycle worker's one pass: under the exclusive guard,
  * sweep demos left in PROVISIONING by a killed process, then provision every
- * CLAIMED demo, oldest first, each on the lowest candidate slot no binding holds.
+ * CLAIMED demo, oldest first, each on the lowest candidate slot no demo holds.
  * Order, failure rules and the heartbeat are in controlPlaneDemoLifecycle.md,
  * beside this file.
  */
@@ -32,7 +32,7 @@ export const HEARTBEAT_FILE = 'branchleft_demo_lifecycle.prom';
 export interface LifecycleWorkerStore extends LifecycleStore {
   /** The demos whose latest state is CLAIMED, oldest claim first. */
   claimedDemoIds(): Promise<readonly string[]>;
-  /** The slot of every binding on record, in any order. */
+  /** The slot of each binding a demo still holds, in any order: not a PURGED demo's, nor a FAILED demo's once its hostname is retired. */
   boundSlots(): Promise<readonly number[]>;
   /** Moves each demo stuck in PROVISIONING for longer than `staleAfterSeconds` to FAILED; returns their ids. */
   sweepStaleProvisioning(staleAfterSeconds: number): Promise<readonly string[]>;
@@ -76,7 +76,7 @@ export interface CompletedPass {
   readonly left: number;
   /** Demos whose provisioning threw something else: logged by name, the pass went on. */
   readonly errored: number;
-  /** True when a CLAIMED demo was left for the next pass because every candidate slot was bound. */
+  /** True when a CLAIMED demo was left for the next pass because every candidate slot was held. */
   readonly noFreeSlot: boolean;
 }
 
@@ -88,7 +88,7 @@ function nameOf(error: unknown): string {
   return error instanceof Error ? error.name : 'non-error';
 }
 
-/** The lowest candidate slot that no binding holds, or undefined when there is none. */
+/** The lowest candidate slot that no demo holds, or undefined when there is none. */
 export function lowestFreeSlot(
   candidates: readonly number[],
   bound: readonly number[]

@@ -38,10 +38,12 @@ step's `ProvisionDeps` as given: it carries `sendArrival`, which this module nev
 builds.
 
 A slot's binding is written when the reconcile answers `running` and is deleted
-only when the demo is PURGED. `boundSlots` therefore lists the slot of a FAILED
-demo whose slot was reset and freed, and the pass never offers that slot again.
-That is the reading of the contract; whether a freed FAILED demo should release
-its binding is a decision for the lifecycle's owner.
+only when the demo is PURGED, so `boundSlots` does not list every binding: it
+lists the slots a demo still holds. That is the binding of a demo in a
+slot-holding state, or of a FAILED demo whose hostname is not yet retired. The
+binding of a PURGED demo, or of a FAILED demo whose hostname is retired (the
+worker retires it once the slot is freed), is free, so a freed slot is offered
+again.
 
 Logs carry reason codes and counts only: never an address, a hostname, a
 passphrase, a demo id or an error message.
