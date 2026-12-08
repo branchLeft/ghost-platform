@@ -126,6 +126,7 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     (".github/workflows/publish-ring-controller.yml", True, "package publish"),
     (".github/workflows/codeql.yml", True, "grants a write permission"),
     (".github/workflows/image-mirror.yml", True, "writes packages"),
+    (".github/workflows/pulumi-drift-check.yml", True, "holds the plan environments' credentials"),
     (".github/workflows/broker-ci.yml", True, "component CI; interim, until secrets move"),
     (".github/workflows/gate-set-ci.yml", True, "CI of a gate; interim, until secrets move"),
     (".github/workflows/a-new-workflow.yml", True, "a new workflow is owned"),
@@ -137,6 +138,8 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     # 2. CODEOWNERS and ruleset payloads.
     # 3. Trust roots.
     ("scripts/digest-line-scope.js", True, "the script behind the digest-only merge gate"),
+    ("scripts/pulumi_drift_verdict.py", True, "decides each stack's drift verdict in credentialed jobs"),
+    ("scripts/pulumi_drift_verdict.md", False, "engineering doc"),
     ("registers/private-tenant-plan.json", True, "owner's approval register"),
     ("LICENSE", True, "legal text"),
     ("render-core/LICENSE", True, "legal text"),

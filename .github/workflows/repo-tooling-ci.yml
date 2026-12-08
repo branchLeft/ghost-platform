@@ -325,6 +325,18 @@ jobs:
       - name: Workflow cron minute test
         run: python3 -m unittest discover -s scripts -p 'test_workflow_cron_minute.py'
 
+      # The nightly Pulumi drift check (pulumi-drift-check.yml): its verdict script is
+      # typed (mypy strict) and tested, and its workflow is pinned to the plan jobs it
+      # copies, with a sabotage test per stack. The pins read the workflows as parsed
+      # YAML, so PyYAML is installed here, pinned and as a binary wheel only, the way
+      # the warm-up job below installs its tools. Neither runs a pulumi command.
+      - name: Pulumi drift check tooling (type check and tests)
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary :all: mypy==2.4.1 PyYAML==6.0.3
+          python3 -m mypy --strict scripts/pulumi_drift_verdict.py scripts/test_pulumi_drift_verdict.py
+          python3 -m unittest discover -s scripts -p 'test_pulumi_drift_verdict.py'
+          python3 -m unittest discover -s scripts -p 'test_pulumi_drift_check_workflow.py'
+
       # Each gate of the demo site block broken in a scratch copy: the suite must
       # go red for every one, and green on the real copy.
       - name: Demo site block sabotage proof

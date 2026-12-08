@@ -60,6 +60,7 @@
 /.github/workflows/image-mirror.yml              @branchLeft/branchleft-admin
 /.github/workflows/major-watcher-run.yml         @branchLeft/branchleft-admin
 /.github/workflows/release-watcher-run.yml       @branchLeft/branchleft-admin
+/.github/workflows/pulumi-drift-check.yml        @branchLeft/branchleft-admin
 /.github/image-mirror/                           @branchLeft/branchleft-admin
 
 # Released again inside the owned directory: engineering documents. No owner.
@@ -73,6 +74,10 @@
 # The script behind the required check Digest-only line scope: it decides which
 # image-digest bumps merge without review.
 /scripts/digest-line-scope.js                    @branchLeft/branchleft-admin
+# The script behind the nightly Pulumi drift check: it runs in jobs that hold the plan
+# environments' credentials and decides each stack's red or green. Its companion document
+# is released like the others.
+/scripts/pulumi_drift_verdict.py                 @branchLeft/branchleft-admin
 # The owner's approval register for paid CI runners: its gate trusts what it says.
 /registers/private-tenant-plan.*                 @branchLeft/branchleft-admin
 # Released again: the register's engineering document.
