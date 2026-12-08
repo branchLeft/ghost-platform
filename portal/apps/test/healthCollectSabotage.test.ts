@@ -122,12 +122,39 @@ describe('sabotage: the counts line says what the readings carry, and nothing el
       log: (line) => redLines.push(line),
     });
     expect(redLines).toContain(
-      'health: health_versions tenants=1 version_match_true=0 version_match_false=0 versions=6.55.0'
+      'health: health_versions tenants=1 version_match_true=0 version_match_false=0 unrecognised=0 versions=6.55.0'
     );
 
     const green = await collect(text, fakeSink().sink);
     expect(green.lines).toContain(
-      'health: health_versions tenants=1 version_match_true=0 version_match_false=1 versions=6.55.0'
+      'health: health_versions tenants=1 version_match_true=0 version_match_false=1 unrecognised=0 versions=6.55.0'
+    );
+  });
+});
+
+describe('sabotage: a label that is not a Ghost version shape is never printed', () => {
+  it('RED: a line that prints every reported label shows the slug, GREEN: the real one counts it as unrecognised', async () => {
+    const module = await brokenCollect(
+      'health-versions-no-shape',
+      'const known = reported.filter((v) => GHOST_VERSION.test(v.version as string));',
+      'const known = reported;'
+    );
+    const scrape = UNDRAINED_MATCHING.replace('6.55.0', 'demo-tenant');
+    const text = report([['placeholder-one', [scrape]]]);
+
+    const redLines: string[] = [];
+    await module.collectHealth({
+      sink: fakeSink().sink,
+      report: text,
+      now: NOW,
+      log: (line) => redLines.push(line),
+    });
+    expect(redLines.join('\n')).toContain('versions=demo-tenant');
+
+    const green = await collect(text, fakeSink().sink);
+    expect(green.lines.join('\n')).not.toContain('demo-tenant');
+    expect(green.lines).toContain(
+      'health: health_versions tenants=0 version_match_true=0 version_match_false=0 unrecognised=1 versions='
     );
   });
 });

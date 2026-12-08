@@ -126,16 +126,22 @@ export async function collectHealth(input: HealthInput): Promise<HealthSummary> 
   return { accepted: true, recorded, unknown, leftOut, failed };
 }
 
+/** A Ghost release version as Ghost reports it (`major.minor.patch`). Anything else is never printed. */
+const GHOST_VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+
 /**
- * One line per run, counts and version strings only: how many readings carry a reported version,
- * how many of those match the intended one or not, and the distinct versions in order.
+ * One line per run, counts and version strings only: how many readings carry a Ghost version, how
+ * many of those match the intended one or not, how many reported something that is not a Ghost
+ * version shape (counted, never printed), and the distinct Ghost versions in order.
  */
 function versionLine(
   versions: ReadonlyArray<{ version: string | null; match: boolean | null }>
 ): string {
   const reported = versions.filter((v) => v.version !== null);
-  const matchTrue = reported.filter((v) => v.match === true).length;
-  const matchFalse = reported.filter((v) => v.match === false).length;
-  const distinct = [...new Set(reported.map((v) => v.version as string))].sort();
-  return `health: health_versions tenants=${reported.length} version_match_true=${matchTrue} version_match_false=${matchFalse} versions=${distinct.join(',')}`;
+  const known = reported;
+  const unrecognised = reported.length - known.length;
+  const matchTrue = known.filter((v) => v.match === true).length;
+  const matchFalse = known.filter((v) => v.match === false).length;
+  const distinct = [...new Set(known.map((v) => v.version as string))].sort();
+  return `health: health_versions tenants=${known.length} version_match_true=${matchTrue} version_match_false=${matchFalse} unrecognised=${unrecognised} versions=${distinct.join(',')}`;
 }

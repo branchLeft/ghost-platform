@@ -127,11 +127,23 @@ describe('the run logs one counts line of the versions its readings carry', () =
       sink
     );
     expect(versionsLine(lines)).toEqual([
-      'health: health_versions tenants=2 version_match_true=1 version_match_false=1 versions=6.55.0',
+      'health: health_versions tenants=2 version_match_true=1 version_match_false=1 unrecognised=0 versions=6.55.0',
     ]);
     expect(lines.indexOf(versionsLine(lines)[0] as string)).toBeLessThan(
       lines.findIndex((line) => line.startsWith('health: run done'))
     );
+  });
+
+  it('never prints a version that is not a Ghost version shape: a slug-shaped or address-shaped label is only counted', async () => {
+    // A scrape can carry any of [0-9A-Za-z.+-]; an address (with an @) is refused before this line.
+    for (const label of ['demo-tenant', 'ops.team+x']) {
+      const scrape = UNDRAINED_MATCHING.replace('6.55.0', label);
+      const { lines } = await collect(report([['placeholder-one', [scrape]]]), fakeSink().sink);
+      expect(versionsLine(lines)).toEqual([
+        'health: health_versions tenants=0 version_match_true=0 version_match_false=0 unrecognised=1 versions=',
+      ]);
+      expect(lines.join('\n')).not.toContain(label);
+    }
   });
 
   it('counts nothing for an unknown reading: no version is read from it', async () => {
@@ -141,7 +153,7 @@ describe('the run logs one counts line of the versions its readings carry', () =
       sink
     );
     expect(versionsLine(lines)).toEqual([
-      'health: health_versions tenants=0 version_match_true=0 version_match_false=0 versions=',
+      'health: health_versions tenants=0 version_match_true=0 version_match_false=0 unrecognised=0 versions=',
     ]);
   });
 });
