@@ -103,10 +103,7 @@ describe('the health collector writes what the sidecars said, and unknown for an
 
   it('never logs a scrape or an id; a version appears only in the one counts line', async () => {
     const { sink } = fakeSink();
-    const { lines } = await collect(
-      report([['placeholder-one', [UNDRAINED_MATCHING, null]]]),
-      sink
-    );
+    const { lines } = await collect(report([['placeholder-one', [UNDRAINED_MATCHING]]]), sink);
     const log = lines.join('\n');
     expect(log).not.toContain(ONE);
     expect(log).not.toContain('drain_sidecar');
