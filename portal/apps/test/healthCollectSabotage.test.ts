@@ -109,8 +109,8 @@ describe('sabotage: the counts line says what the readings carry, and nothing el
   it('RED: a line that counts a mismatch as a match shows the wrong split, GREEN: the real one counts it as a mismatch', async () => {
     const module = await brokenCollect(
       'health-versions-swap',
-      'const matchFalse = reported.filter((v) => v.match === false).length;',
-      'const matchFalse = reported.filter((v) => v.match === true).length;'
+      'const matchFalse = known.filter((v) => v.match === false).length;',
+      'const matchFalse = known.filter((v) => v.match === true).length;'
     );
     const text = report([['placeholder-one', [UNDRAINED_MISMATCHED]]]);
 
