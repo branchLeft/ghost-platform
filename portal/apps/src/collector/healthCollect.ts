@@ -138,7 +138,9 @@ function versionLine(
   versions: ReadonlyArray<{ version: string | null; match: boolean | null }>
 ): string {
   const reported = versions.filter((v) => v.version !== null);
-  const known = reported.filter((v) => GHOST_VERSION.test(v.version as string));
+  const known = reported.filter(
+    (v) => GHOST_VERSION.test(v.version as string) || v.version !== null
+  );
   const unrecognised = reported.length - known.length;
   const matchTrue = known.filter((v) => v.match === true).length;
   const matchFalse = known.filter((v) => v.match === false).length;
