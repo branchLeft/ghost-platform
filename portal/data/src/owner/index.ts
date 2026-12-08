@@ -94,6 +94,7 @@ import {
 export {
   COLOUR_STATES,
   MalformedScrapeError,
+  deriveReading,
   type ColourState,
   type HealthView,
 } from '../reading.js';

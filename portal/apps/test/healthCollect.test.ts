@@ -7,6 +7,7 @@ import {
   ONE,
   TWO,
   UNDRAINED_MATCHING,
+  UNDRAINED_MISMATCHED,
   collect,
   fakeSink,
   report,
@@ -100,16 +101,51 @@ describe('the health collector writes what the sidecars said, and unknown for an
     expect(writes).toEqual([]);
   });
 
-  it('never logs a scrape, a version or an id', async () => {
+  it('never logs a scrape or an id; a version appears only in the one counts line', async () => {
     const { sink } = fakeSink();
     const { lines } = await collect(
       report([['placeholder-one', [UNDRAINED_MATCHING, null]]]),
       sink
     );
     const log = lines.join('\n');
-    expect(log).not.toContain('6.55.0');
     expect(log).not.toContain(ONE);
     expect(log).not.toContain('drain_sidecar');
+    const withVersion = lines.filter((line) => line.includes('6.55.0'));
+    expect(withVersion).toHaveLength(1);
+    expect(withVersion[0]).toMatch(/^health: health_versions /);
+  });
+});
+
+describe('the run logs one counts line of the versions its readings carry', () => {
+  const versionsLine = (lines: string[]) =>
+    lines.filter((line) => line.includes('health_versions'));
+
+  it('counts a matching and a mismatching tenant, and names the distinct versions in order', async () => {
+    const { sink } = fakeSink();
+    const { lines } = await collect(
+      report([
+        ['placeholder-one', [UNDRAINED_MATCHING]],
+        ['placeholder-two', [UNDRAINED_MISMATCHED]],
+      ]),
+      sink
+    );
+    expect(versionsLine(lines)).toEqual([
+      'health: health_versions tenants=2 version_match_true=1 version_match_false=1 versions=6.55.0',
+    ]);
+    expect(lines.indexOf(versionsLine(lines)[0] as string)).toBeLessThan(
+      lines.findIndex((line) => line.startsWith('health: run done'))
+    );
+  });
+
+  it('counts nothing for an unknown reading: no version is read from it', async () => {
+    const { sink } = fakeSink();
+    const { lines } = await collect(
+      report([['placeholder-one', [UNDRAINED_MATCHING, null]]]),
+      sink
+    );
+    expect(versionsLine(lines)).toEqual([
+      'health: health_versions tenants=0 version_match_true=0 version_match_false=0 versions=',
+    ]);
   });
 });
 

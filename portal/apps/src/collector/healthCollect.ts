@@ -1,4 +1,8 @@
-import { MalformedScrapeError, type ColourState } from 'ghost-platform-portal-data/owner';
+import {
+  MalformedScrapeError,
+  deriveReading,
+  type ColourState,
+} from 'ghost-platform-portal-data/owner';
 import { parseHealthReport } from './healthReport.js';
 
 /** The two things the health collector needs of the owner's database layer. */
@@ -58,6 +62,8 @@ export async function collectHealth(input: HealthInput): Promise<HealthSummary> 
   let unknown = 0;
   let leftOut = 0;
   let failed = 0;
+  // The version each scrape-written reading carries (the same derivation the owner layer stores).
+  const versions: Array<{ version: string | null; match: boolean | null }> = [];
 
   for (const reported of parsed.tenants) {
     const { slug } = reported;
@@ -96,6 +102,8 @@ export async function collectHealth(input: HealthInput): Promise<HealthSummary> 
       } else {
         try {
           await input.sink.recordReading(tenantId, texts, input.now);
+          const stored = deriveReading(texts);
+          versions.push({ version: stored.reportedVersion, match: stored.versionMatch });
         } catch (error) {
           // Refused before any write: the text is not the sidecar's.
           if (!(error instanceof MalformedScrapeError)) throw error;
@@ -111,8 +119,23 @@ export async function collectHealth(input: HealthInput): Promise<HealthSummary> 
       input.log(`health: ${slug}: write failed`);
     }
   }
+  input.log(versionLine(versions));
   input.log(
     `health: run done: recorded=${recorded} unknown=${unknown} left_out=${leftOut} failed=${failed}`
   );
   return { accepted: true, recorded, unknown, leftOut, failed };
+}
+
+/**
+ * One line per run, counts and version strings only: how many readings carry a reported version,
+ * how many of those match the intended one or not, and the distinct versions in order.
+ */
+function versionLine(
+  versions: ReadonlyArray<{ version: string | null; match: boolean | null }>
+): string {
+  const reported = versions.filter((v) => v.version !== null);
+  const matchTrue = reported.filter((v) => v.match === true).length;
+  const matchFalse = reported.filter((v) => v.match === false).length;
+  const distinct = [...new Set(reported.map((v) => v.version as string))].sort();
+  return `health: health_versions tenants=${reported.length} version_match_true=${matchTrue} version_match_false=${matchFalse} versions=${distinct.join(',')}`;
 }

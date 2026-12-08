@@ -2,7 +2,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { HealthInput, HealthSummary } from '../src/collector/healthCollect.js';
 import { parseHealthReport } from '../src/collector/healthReport.js';
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
-import { UNDRAINED_MATCHING, collect, fakeSink, report, ONE } from './healthText.js';
+import {
+  NOW,
+  ONE,
+  UNDRAINED_MATCHING,
+  UNDRAINED_MISMATCHED,
+  collect,
+  fakeSink,
+  report,
+} from './healthText.js';
 
 interface CollectModule {
   readonly collectHealth: (input: HealthInput) => Promise<HealthSummary>;
@@ -94,5 +102,32 @@ describe('sabotage: a tenant with an unread colour is never written from the col
     ]);
     expect(module.parseHealthReport(text).kind).toBe('read');
     expect(parseHealthReport(text).kind).toBe('refused');
+  });
+});
+
+describe('sabotage: the counts line says what the readings carry, and nothing else', () => {
+  it('RED: a line that counts a mismatch as a match shows the wrong split, GREEN: the real one counts it as a mismatch', async () => {
+    const module = await brokenCollect(
+      'health-versions-swap',
+      'const matchFalse = reported.filter((v) => v.match === false).length;',
+      'const matchFalse = reported.filter((v) => v.match === true).length;'
+    );
+    const text = report([['placeholder-one', [UNDRAINED_MISMATCHED]]]);
+
+    const redLines: string[] = [];
+    await module.collectHealth({
+      sink: fakeSink().sink,
+      report: text,
+      now: NOW,
+      log: (line) => redLines.push(line),
+    });
+    expect(redLines).toContain(
+      'health: health_versions tenants=1 version_match_true=0 version_match_false=0 versions=6.55.0'
+    );
+
+    const green = await collect(text, fakeSink().sink);
+    expect(green.lines).toContain(
+      'health: health_versions tenants=1 version_match_true=0 version_match_false=1 versions=6.55.0'
+    );
   });
 });
