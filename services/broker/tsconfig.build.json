@@ -3,7 +3,10 @@
   // The shared base sets `noEmit`, because most projects extending it only
   // ever type-check. This is the one config here that has to produce output.
   "compilerOptions": {
-    "noEmit": false
+    "noEmit": false,
+    // portal/apps imports a handful of this package's modules through its
+    // `exports` and type-checks against these declarations.
+    "declaration": true
   },
   "include": ["src/**/*.ts"],
   "exclude": ["test/**/*.ts"]

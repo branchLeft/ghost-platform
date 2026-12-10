@@ -8,3 +8,7 @@
 # The provisioning contract's in-memory mock and its spec test are for CI, not the image.
 services/provisioning-controller/mock
 services/provisioning-controller/contract
+# The broker's release packing, its host units and its contract tests are not part of the image: it carries the broker's built source only.
+services/broker/release
+services/broker/systemd
+services/broker/contract
