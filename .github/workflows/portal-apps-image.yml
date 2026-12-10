@@ -9,8 +9,8 @@ name: Portal applications image
 # output and in its summary. That digest-qualified reference is the only thing a
 # deployment may pin. There is deliberately no `latest` tag.
 #
-# One image, two entry points: the control-plane stack on ops1 runs it twice,
-# once as the tenant portal and once as the owner console, by command.
+# One image, several entry points: the control-plane stack on ops1 runs it as the
+# tenant portal, the owner console and the front door, each by command.
 #
 # The type check and tests of the packages inside it run in
 # portal-apps-ci.yml on the same triggers; this workflow proves the image builds
@@ -88,7 +88,7 @@ jobs:
       # must stop at its own configuration check, never at a missing module.
       - name: Every entry point reaches its configuration check
         run: |
-          for entry in tenant console collector; do
+          for entry in tenant console collector frontdoor; do
             output="$(docker run --rm portal-apps:ci node "dist/$entry/main.js" 2>&1 || true)"
             printf '%s\n' "$output" | grep -q 'ConfigError' || { echo "::error::$entry entry point did not reach its configuration check: $output"; exit 1; }
           done
