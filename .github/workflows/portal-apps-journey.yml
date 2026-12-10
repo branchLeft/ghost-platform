@@ -83,6 +83,7 @@ on:
       - 'services/identity/**'
       - 'services/request-guard/**'
       - 'services/provisioning-controller/**'
+      - 'services/broker/**'
       - 'scripts/verify-image-attestation.sh'
       - '.github/workflows/portal-apps-journey.yml'
   workflow_dispatch:
@@ -275,6 +276,7 @@ jobs:
             services/identity/pnpm-lock.yaml
             services/request-guard/pnpm-lock.yaml
             services/provisioning-controller/pnpm-lock.yaml
+            services/broker/pnpm-lock.yaml
           registry-url: https://npm.pkg.github.com
           scope: '@branchleft'
           cache: pnpm
@@ -319,6 +321,16 @@ jobs:
 
       - name: Build the provisioning controller
         working-directory: services/provisioning-controller
+        run: pnpm run build
+
+      - name: Install the broker's dependencies
+        working-directory: services/broker
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the broker
+        working-directory: services/broker
         run: pnpm run build
 
       - name: Install dependencies

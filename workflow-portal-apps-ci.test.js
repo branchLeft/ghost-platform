@@ -110,10 +110,10 @@ test('no type check, build or test step can read the registry token', () => {
   }
 });
 
-test('five installs carry the token: the four built packages and the applications', () => {
+test('six installs carry the token: the five built packages and the applications', () => {
   const steps = allSteps(real).filter(({ step }) => installs(step));
-  assert.equal(steps.length, 5, 'the workflow has five install steps');
-  assert.equal(steps.filter(({ step }) => mentions(step)).length, 5);
+  assert.equal(steps.length, 6, 'the workflow has six install steps');
+  assert.equal(steps.filter(({ step }) => mentions(step)).length, 6);
 });
 
 test('every checkout does not keep its credential in the repository config', () => {
@@ -265,3 +265,27 @@ for (const trigger of ['push', 'pull_request']) {
     }
   });
 }
+
+// The applications import the broker's built output (the lifecycle worker), so
+// a change to the broker must start this suite, and the suite must build it
+// before it installs the applications.
+for (const trigger of ['push', 'pull_request']) {
+  test(`the ${trigger} trigger runs on a change to the broker`, () => {
+    assert.ok(triggerPaths(realText, trigger).includes('services/broker/**'));
+  });
+}
+
+test('the broker is installed and built before the applications are installed', () => {
+  const steps = allSteps(real).map(({ step }) => step);
+  const at = (predicate) => steps.findIndex(predicate);
+  const installBroker = at((s) => s['working-directory'] === 'services/broker' && installs(s));
+  const buildBroker = at(
+    (s) => s['working-directory'] === 'services/broker' && /\bpnpm\s+run\s+build\b/.test(runOf(s))
+  );
+  const installApps = at((s) => s['working-directory'] === 'portal/apps' && installs(s));
+  assert.ok(
+    installBroker > -1 && buildBroker > installBroker,
+    'the broker is installed, then built'
+  );
+  assert.ok(installApps > buildBroker, 'the applications are installed after the broker is built');
+});
