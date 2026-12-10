@@ -1,0 +1,71 @@
+name: Provisioning no-credential sabotage
+
+# Breaks the provisioning service's refusal of a request that carries no issued
+# credential, one refusal at a time, and requires the named test in
+# services/provisioning-controller/test/unit/serviceAuth.test.ts to go red with
+# each break and green once the file is restored. The driver is
+# services/provisioning-controller/sabotage/no_credential_sabotage.py. A run is
+# red only when that proof does not hold.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/actions/setup-pnpm-node/**'
+      - 'services/provisioning-controller/**'
+      - '.github/workflows/provisioning-auth-sabotage-ci.yml'
+  # A pull request starts this only when its diff touches something the proof
+  # reads: the package, the driver, or this workflow.
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/actions/setup-pnpm-node/**'
+      - 'services/provisioning-controller/**'
+      - '.github/workflows/provisioning-auth-sabotage-ci.yml'
+  # A run on a branch before it reaches main, to see the proof in CI first.
+  workflow_dispatch:
+
+# One run per pull request: a newer push cancels the superseded run. A push
+# to main is its own group and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# `packages: read` because the package takes a dev dependency on
+# `@branchleft/tsconfig`, hosted on GitHub Packages, which answers 401 to an
+# anonymous request even for a public package.
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  sabotage:
+    name: no-credential refusal is proven by sabotage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/provisioning-controller
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm and Node
+        uses: ./.github/actions/setup-pnpm-node
+        with:
+          node-version-file: services/provisioning-controller/.nvmrc
+          cache-dependency-path: services/provisioning-controller/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # The driver's own targets still exist in the code and in the named test.
+      - name: Test the sabotage driver's targets
+        run: python3 -m unittest discover -s sabotage -p 'test_*.py'
+
+      # Red with each refusal removed, then green once restored, in this run.
+      - name: Break each refusal, see the named test fail, restore it, see it pass
+        run: python3 sabotage/no_credential_sabotage.py
