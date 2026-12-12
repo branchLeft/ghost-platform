@@ -1,3 +1,4 @@
+import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   InvalidEstateSettingsError,
@@ -8,6 +9,7 @@ import {
 import { ApprovalConflictError } from '../src/approvals.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { OPAQUE_NAME_PATTERN } from '../src/provisioningFacts.js';
+import { approval, tenantRegister } from '../src/schema.js';
 import { TenantDb, bindTenant } from '../src/tenant/index.js';
 import { TENANT_A, TENANT_B, createFixture, rejection, type Fixture } from './helpers.js';
 
@@ -373,21 +375,17 @@ describe('twenty approvals at once for five places', () => {
     expect(placed.map((p) => p.placement?.slot).sort()).toEqual([1, 2, 3, 4, 5]);
     expect(refused).toHaveLength(15);
     for (const reason of refused) expect(reason).toBeInstanceOf(NoPlacementCapacityError);
-    const onHost = (
-      await fx.admin.query(
-        'SELECT count(*)::int AS n FROM portal.tenant_register WHERE host = $1',
-        [host]
-      )
-    ).rows[0] as { n: number };
-    expect(onHost.n).toBe(5);
+    const [onHost] = await fx.adminDb
+      .select({ n: sql<number>`count(*)::int` })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.host, host));
+    expect(onHost?.n).toBe(5);
     // The ones refused left nothing behind: no approval, no folder.
-    const recorded = (
-      await fx.admin.query(
-        'SELECT count(*)::int AS n FROM portal.approval WHERE tenant_id = ANY($1::uuid[])',
-        [tenants]
-      )
-    ).rows[0] as { n: number };
-    expect(recorded.n).toBe(5);
+    const [recorded] = await fx.adminDb
+      .select({ n: sql<number>`count(*)::int` })
+      .from(approval)
+      .where(inArray(approval.tenantId, tenants));
+    expect(recorded?.n).toBe(5);
   });
 
   it("holds the limit by the lock alone, with the table's unique constraint out of the way", async () => {
@@ -397,8 +395,8 @@ describe('twenty approvals at once for five places', () => {
     const host = freshHost();
     const settings = estate([host], 5);
     const tenants = await Promise.all(Array.from({ length: 20 }, () => newTenant()));
-    await fx.admin.query(
-      'ALTER TABLE portal.tenant_register DROP CONSTRAINT tenant_register_host_slot_unique'
+    await fx.adminDb.execute(
+      sql`ALTER TABLE portal.tenant_register DROP CONSTRAINT tenant_register_host_slot_unique`
     );
     try {
       const outcomes = await Promise.allSettled(
@@ -406,19 +404,20 @@ describe('twenty approvals at once for five places', () => {
       );
       const placed = outcomes.filter((outcome) => outcome.status === 'fulfilled');
       expect(placed).toHaveLength(5);
-      const rows = await fx.admin.query(
-        'SELECT slot FROM portal.tenant_register WHERE host = $1 ORDER BY slot',
-        [host]
-      );
-      expect(rows.rows.map((row: { slot: number }) => row.slot)).toEqual([1, 2, 3, 4, 5]);
+      const rows = await fx.adminDb
+        .select({ slot: tenantRegister.slot })
+        .from(tenantRegister)
+        .where(eq(tenantRegister.host, host))
+        .orderBy(tenantRegister.slot);
+      expect(rows.map((row) => row.slot)).toEqual([1, 2, 3, 4, 5]);
     } finally {
       // Whatever the run did, leave the table as it was found.
-      await fx.admin.query(
-        'UPDATE portal.tenant_register SET host = NULL, slot = NULL WHERE host = $1',
-        [host]
-      );
-      await fx.admin.query(
-        'ALTER TABLE portal.tenant_register ADD CONSTRAINT tenant_register_host_slot_unique UNIQUE (host, slot)'
+      await fx.adminDb
+        .update(tenantRegister)
+        .set({ host: null, slot: null })
+        .where(eq(tenantRegister.host, host));
+      await fx.adminDb.execute(
+        sql`ALTER TABLE portal.tenant_register ADD CONSTRAINT tenant_register_host_slot_unique UNIQUE (host, slot)`
       );
     }
   });

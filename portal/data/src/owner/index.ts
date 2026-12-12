@@ -155,6 +155,7 @@ export {
   InvalidEstateSettingsError,
   NoPlacementCapacityError,
   PER_HOST_LIMIT_MAX,
+  PLACEMENT_LOCK_KEY,
   parseEstateSettings,
   type EstateSettings,
 } from '../estatePlacement.js';
@@ -452,34 +453,15 @@ export class OwnerDb {
 
   /**
    * Records the owner's approval and, in the same transaction, gives a real
-   * tenant that has no place its host, slot and storage names. This is where a
-   * new customer's site gets somewhere to run: the controller reads the
-   * approval and the row together, so nothing else is edited, deployed or
-   * restarted.
+   * tenant that has no place its host, slot and storage names, so the
+   * controller reads the approval and a complete row together.
    *
-   * - One transaction-scoped advisory lock orders every placement, so two
-   *   approvals racing for the last place cannot both take it.
-   * - The host is the first in `estate.hosts` whose occupied rows (a count of
-   *   the register) are under `estate.perHostLimit`. The slot is one above the
-   *   highest number ever recorded for that host in the history, never the
-   *   lowest free one: a slot's name also names its database, escrowed
-   *   passphrase and backup identity, and a reused name would meet the previous
-   *   tenant's leftovers. Capacity and numbering are separate questions.
-   * - Called again with the same approval it returns what is already there and
-   *   writes nothing. A second approval for a tenant that already has a place is
-   *   recorded and moves nothing. An approval recorded earlier and replayed after
-   *   its tenant has left its place does not give the place back; one recorded
-   *   earlier for a tenant that never had a place (before the estate's settings
-   *   existed) does place it.
-   * - With no room on any host it throws `NoPlacementCapacityError`, and the
-   *   transaction ends with nothing allocated and the approval not recorded:
-   *   the caller tries again when a place has opened.
-   * - A departure approval, and the approval of a tenant that is not a real
-   *   tenant (a demo slot), is recorded as `recordApproval` records it and
-   *   places nothing.
-   *
-   * It writes only columns the owner role already holds UPDATE on, and the
-   * history is written by the register's own trigger.
+   * One advisory lock orders every placement. The host is the first listed with
+   * room; the slot is one above the highest ever recorded for it in the history,
+   * never the lowest free. The same approval again returns what is there; with no
+   * room it throws `NoPlacementCapacityError` and records nothing. A departure,
+   * or a demo slot, is recorded and placed nowhere. The rules and their reasons
+   * are in this package's README ("The approval places").
    */
   async approveAndPlace(
     input: {
