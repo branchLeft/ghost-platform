@@ -58,12 +58,15 @@ function parse(ownerFile: string, keyFile: string): Parsed {
  * refused `unauthenticated`, and `onProblem` is told the code once for each
  * change of problem. The stand-ins are random per process and never leave it.
  * `tenants` is the register's current list, which a tenant credential is checked against.
+ * `admits`, when given, is also asked before a credential is accepted for a tenant: a tenant it
+ * says no to has no credential anyone can present, however it was worked out.
  */
 export function fileCredentials(
   ownerFile: string,
   keyFile: string,
   tenants: () => readonly string[],
-  onProblem: (problem: CredentialProblem | undefined) => void
+  onProblem: (problem: CredentialProblem | undefined) => void,
+  admits?: (tenantId: string) => boolean
 ): Credentials {
   const nobody: Keys = {
     owner: randomBytes(32).toString('hex'),
@@ -84,6 +87,8 @@ export function fileCredentials(
       return current().owner;
     },
     tenantOf: (presented) => issuedBy(current().tenantKey, tenants(), presented),
-    belongsTo: (presented, tenantId) => credentialMatches(current().tenantKey, tenantId, presented),
+    belongsTo: (presented, tenantId) =>
+      (admits === undefined || admits(tenantId)) &&
+      credentialMatches(current().tenantKey, tenantId, presented),
   };
 }
