@@ -21,6 +21,11 @@ import {
  * (the table keeps one row per id and refuses the same id with different content), and an
  * approval already recorded costs one statement that changes nothing.
  *
+ * The recorder it is given is the console's own (`approvalRecorder`). With the estate's placement
+ * settings configured, it is the one that also gives a real tenant its host, slot and storage
+ * names in the same transaction, so a lost write heals the placement with the approval, and an
+ * approval that found no free host is simply tried again at the next pass until one opens.
+ *
  * It runs when the owner opens either list and on a timer in the process (`main.ts`), so a lost
  * write heals without the owner having to find it. It only ever writes what the API returned,
  * under the API's own id, through the same recorder the Approve action uses.
