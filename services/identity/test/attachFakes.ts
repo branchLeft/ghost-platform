@@ -105,9 +105,21 @@ export class FakeIdentity extends FakeZitadel implements AttachClient {
     }
   }
 
-  override async createOrg(name: string) {
-    if (this.orgs.has(name)) throw new ZitadelApiError(409, '/management/v1/orgs');
-    const made = await super.createOrg(name);
+  /** Names an organisation that someone else makes in the instant before the next
+   * create of that name lands, so that create loses the race. */
+  loseRaceFor: { name: string; id: string } | null = null;
+  /** The value another run writes over the next note this one writes. */
+  rivalNote: string | null = null;
+
+  override async createOrg(name: string, id?: string) {
+    if (this.loseRaceFor?.name === name) {
+      await super.createOrg(name, this.loseRaceFor.id);
+      this.loseRaceFor = null;
+    }
+    if (this.orgs.has(name) || (id !== undefined && [...this.orgs.values()].includes(id))) {
+      throw new ZitadelApiError(409, '/v2/organizations');
+    }
+    const made = await super.createOrg(name, id);
     this.landed(`createOrg:${name}`);
     return made;
   }
@@ -143,6 +155,10 @@ export class FakeIdentity extends FakeZitadel implements AttachClient {
       : null;
   }
 
+  async usernameTaken(userName: string): Promise<boolean> {
+    return [...this.people.values()].some((person) => person.userName === userName);
+  }
+
   async listHumanUserIds(orgId: string): Promise<readonly string[]> {
     this.listCalls += 1;
     return [...this.people.values()].filter((p) => p.orgId === orgId && p.human).map((p) => p.id);
@@ -170,6 +186,11 @@ export class FakeIdentity extends FakeZitadel implements AttachClient {
     const found = this.people.get(userId);
     if (!found || found.orgId !== orgId) throw new ZitadelApiError(404, '/metadata');
     found.metadata.set(key, value);
+    if (this.rivalNote !== null) {
+      // Another run's write of the same key lands just after ours.
+      found.metadata.set(key, this.rivalNote);
+      this.rivalNote = null;
+    }
     this.writes += 1;
     this.landed(`setMetadata:${key}`);
   }

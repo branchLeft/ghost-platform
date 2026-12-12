@@ -340,7 +340,7 @@ describe('journey test user in reconcile', () => {
   it('an API refusal on user creation names the status and path only, never the password', async () => {
     const calls: { body: string }[] = [];
     const fetch: FetchLike = async (_url, init) => {
-      calls.push({ body: init.body });
+      calls.push({ body: init.body ?? '' });
       return {
         ok: false,
         status: 409,

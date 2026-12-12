@@ -22,12 +22,19 @@ export const USAGE =
 
 /** No variable that would hold a database login may be present: this command
  * holds the identity credential and nothing that reaches the register. Checked by
- * name, so a login handed to it by mistake stops it before it reads anything. */
+ * name and by value (a connection address under any name, or a key=value
+ * connection string), so a login handed to it by mistake stops it before it
+ * reads anything. Only the names are ever reported. */
 const DATABASE_VARIABLE = /(^PG)|DATABASE|POSTGRES|(^|_)DB(_|$)/i;
+const DATABASE_VALUE =
+  /(postgres(ql)?|mysql|mariadb|mongodb(\+srv)?):\/\/|jdbc:|\bdbname\s*=|\bhost\s*=\S+.*\bpassword\s*=/i;
 
 export function databaseVariables(env: Readonly<Record<string, string | undefined>>): string[] {
   return Object.keys(env)
-    .filter((name) => DATABASE_VARIABLE.test(name) && (env[name] ?? '') !== '')
+    .filter((name) => {
+      const value = env[name] ?? '';
+      return value !== '' && (DATABASE_VARIABLE.test(name) || DATABASE_VALUE.test(value));
+    })
     .sort();
 }
 
@@ -49,7 +56,7 @@ export function inviteTemplateProblem(template: string): string | null {
 
 /** The entries of a work list document, or why the document cannot be used at
  * all: not JSON, not exactly `version` 1 and `awaiting`, too many entries, or
- * two entries for one account. A fault in a single entry is not a fault of the
+ * two entries for one account, site name or sign-up key. A fault in a single entry is not a fault of the
  * document: that entry fails alone. */
 export function parseWorkList(text: string): { entries: WorkEntry[] } | { problem: string } {
   let document: unknown;
@@ -70,15 +77,26 @@ export function parseWorkList(text: string): { entries: WorkEntry[] } | { proble
   if (awaiting.length > MAX_ENTRIES) {
     return { problem: `awaiting holds more than ${MAX_ENTRIES} entries` };
   }
-  const seen = new Set<string>();
+  // One account, one site name and one sign-up key each appear once: two
+  // entries that share any of them are two claims on one organisation.
+  const seen = {
+    accountId: new Set<string>(),
+    siteName: new Set<string>(),
+    signupKey: new Set<string>(),
+  };
+  const names = {
+    accountId: 'an account appears twice in the work list',
+    siteName: 'a site name appears twice in the work list',
+    signupKey: 'a sign-up key appears twice in the work list',
+  } as const;
   for (const entry of awaiting as unknown[]) {
-    const id =
-      typeof entry === 'object' && entry !== null
-        ? (entry as Record<string, unknown>)['accountId']
-        : undefined;
-    if (typeof id !== 'string') continue;
-    if (seen.has(id)) return { problem: 'an account appears twice in the work list' };
-    seen.add(id);
+    if (typeof entry !== 'object' || entry === null) continue;
+    for (const field of ['accountId', 'siteName', 'signupKey'] as const) {
+      const value = (entry as Record<string, unknown>)[field];
+      if (typeof value !== 'string') continue;
+      if (seen[field].has(value)) return { problem: names[field] };
+      seen[field].add(value);
+    }
   }
   return { entries: (awaiting as unknown[]).map((value, index) => ({ line: index + 1, value })) };
 }

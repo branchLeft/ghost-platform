@@ -21,7 +21,7 @@ function harness(answer: (call: Call) => { status?: number; body: unknown }) {
       url,
       method: init.method,
       headers: init.headers,
-      body: JSON.parse(init.body) as Record<string, unknown>,
+      body: JSON.parse(init.body ?? 'null') as Record<string, unknown>,
     };
     calls.push(call);
     const { status = 200, body } = answer(call);

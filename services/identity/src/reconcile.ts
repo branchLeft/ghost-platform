@@ -10,7 +10,8 @@ import type { ApplicationKey, DesiredJourneyUser, DesiredState } from './desired
 export type ActionStatus = 'created' | 'updated' | 'unchanged' | 'drift';
 
 export interface Action {
-  readonly kind: 'organisation' | 'project' | 'role' | 'application' | 'grant' | 'smtp' | 'user';
+  readonly kind:
+    'organisation' | 'project' | 'role' | 'application' | 'grant' | 'smtp' | 'user' | 'text';
   readonly name: string;
   readonly status: ActionStatus;
   readonly detail?: string;
@@ -171,6 +172,8 @@ export async function reconcile(
     record(await ensureSmtp(client, desired.smtp, secrets.smtpPassword));
   }
 
+  record(await ensureInviteFooter(client));
+
   if (desired.journeyTestUser && secrets.journeyPasswordStore) {
     record(
       await ensureJourneyUser(
@@ -209,6 +212,19 @@ function sameProvider(existing: ExistingSmtp, smtp: SmtpConfigLike): boolean {
     existing.user === smtp.senderAddress &&
     existing.tls === smtp.tls
   );
+}
+
+/** A blank footer for the invitation mail. Zitadel's default text has none, and
+ * its mail template then logs a "missing translation" warning on every
+ * invitation, with the code and the address in the log line. Supplying the
+ * footer (one space: nothing shows) removes the warning; a footer someone has
+ * written is left as it is. */
+async function ensureInviteFooter(client: ZitadelClient): Promise<Action> {
+  const name = 'invite_user';
+  const current = await client.getInviteText();
+  if (current.footerText !== '') return { kind: 'text', name, status: 'unchanged' };
+  await client.setInviteText({ ...current, footerText: ' ' });
+  return { kind: 'text', name, status: 'created' };
 }
 
 type SmtpConfigLike = NonNullable<DesiredState['smtp']>;

@@ -27,10 +27,10 @@ import { isSignupKey, signupKeyOf } from './signupKey.js';
  * Every refusal is one of `refusalCodes`, with no free text, so nothing a
  * visitor typed can reach an operator's screen or a log. */
 
-/** Remembers, on the visitor, which site this command is making for them. It is
- * written before the organisation is made, so an organisation of that name
- * with this note on the person was made by this command, and one without it was
- * not. The value is the site name alone. */
+/** Remembers, on the visitor, which account and site this command is making a
+ * login for, so one person is never attached to two. The value is the account
+ * id and the site name. It says nothing about who made an organisation: that
+ * is the organisation's own id. */
 export const ATTACH_INTENT_KEY = 'attach-site';
 /** Remembers, on the new login, that its invitation was sent. */
 export const ATTACH_INVITED_KEY = 'attach-invited';
@@ -164,6 +164,13 @@ const ACTIVE = 'USER_STATE_ACTIVE';
 const onlyTenantAdmin = (roleKeys: readonly string[]): boolean =>
   roleKeys.length === 1 && roleKeys[0] === ROLE_TENANT_ADMIN;
 
+/** The id of the organisation an account's site lives in. The command makes the
+ * organisation with this id, and Zitadel refuses a second organisation of the
+ * same id or name, so an organisation of the right name that has another id was
+ * made by someone else, and is never adopted, however it came to exist: a crash
+ * leaves no doubt and a race has exactly one winner. */
+export const organisationIdOf = (accountId: string): string => `acct-${accountId}`;
+
 /** The customer's login name. Zitadel keeps login names unique across the whole
  * instance, not per organisation. */
 export const loginNameOf = (site: string): string => `${site}-admin`;
@@ -181,13 +188,15 @@ async function attachOne(
   if (matches.length > 1) throw new Refusal('AMBIGUOUS_MATCH');
   const personId = matches[0] as string;
 
+  const mark = `${item.accountId}:${item.site}`;
   const intent = await client.getUserMetadata(prospectOrgId, personId, ATTACH_INTENT_KEY);
-  if (intent !== null && intent !== item.site) throw new Refusal('SIGNUP_ALREADY_ATTACHED');
+  if (intent !== null && intent !== mark) throw new Refusal('SIGNUP_ALREADY_ATTACHED');
   const orgName = tenantOrgName(item.site);
+  const orgId = organisationIdOf(item.accountId);
   const existingOrg = await client.findOrg(orgName);
-  // An organisation of this name that this command did not make is someone
-  // else's: it is never adopted and nothing is put in it.
-  if (existingOrg && intent === null) throw new Refusal('ORG_DRIFT');
+  // An organisation of this name that does not carry the id this account fixes
+  // is someone else's: it is never adopted and nothing is put in it.
+  if (existingOrg && existingOrg.id !== orgId) throw new Refusal('ORG_DRIFT');
 
   const username = loginNameOf(item.site);
   const orgGrant = existingOrg
@@ -215,6 +224,9 @@ async function attachOne(
   // a login still to be made, and before anything is written.
   let newUser: InvitableUser | undefined;
   if (!user) {
+    // The login name belongs to the whole instance: a name taken elsewhere is
+    // found now, before anything is made.
+    if (await client.usernameTaken(username)) throw new Refusal('USERNAME_TAKEN');
     const person = await client.getPerson(prospectOrgId, personId);
     if (!person?.isHuman) throw new Refusal('NO_MATCH');
     if (person.email === null || !person.emailVerified) throw new Refusal('ADDRESS_NOT_VERIFIED');
@@ -229,13 +241,30 @@ async function attachOne(
 
   const made: Made[] = [];
   if (intent === null) {
-    await client.setUserMetadata(prospectOrgId, personId, ATTACH_INTENT_KEY, item.site);
+    await client.setUserMetadata(prospectOrgId, personId, ATTACH_INTENT_KEY, mark);
+    // Two runs can write this at once; whichever was written last stands.
+    const written = await client.getUserMetadata(prospectOrgId, personId, ATTACH_INTENT_KEY);
+    if (written !== mark) throw new Refusal('SIGNUP_ALREADY_ATTACHED');
   }
-  const org =
-    existingOrg ??
-    (await ensureOrg(client, orgName, (action) => {
-      if (action.status === 'created') made.push('organisation');
-    }));
+  let org: { id: string } | null = existingOrg;
+  if (org === null) {
+    try {
+      org = await ensureOrg(
+        client,
+        orgName,
+        (action) => {
+          if (action.status === 'created') made.push('organisation');
+        },
+        orgId
+      );
+    } catch (error) {
+      // Another run made it in the instant between our look and our create.
+      if (!(error instanceof ZitadelApiError && error.status === 409)) throw error;
+      org = await client.findOrg(orgName);
+      if (org === null) throw error;
+    }
+  }
+  if (org.id !== orgId) throw new Refusal('ORG_DRIFT');
   let orgGrantId = orgGrant?.id;
   if (orgGrantId === undefined) {
     orgGrantId = (await client.createGrant(ownerOrgId, projectId, org.id, [ROLE_TENANT_ADMIN])).id;

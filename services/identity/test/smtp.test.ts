@@ -345,7 +345,7 @@ describe('the mail provider over the management API', () => {
   function harness(answer: (call: { url: string; method: string; body: unknown }) => unknown) {
     const calls: { url: string; method: string; body: unknown }[] = [];
     const fetch: FetchLike = async (url, init) => {
-      const call = { url, method: init.method, body: JSON.parse(init.body) as unknown };
+      const call = { url, method: init.method, body: JSON.parse(init.body ?? 'null') as unknown };
       calls.push(call);
       return { ok: true, status: 200, json: async () => answer(call) };
     };

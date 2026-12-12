@@ -1,4 +1,12 @@
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -55,5 +63,10 @@ export async function withCuts<T>(cuts: readonly Cut[], entry: string): Promise<
 
 export function removeSabotageCopies(): void {
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
-  rmSync(ROOT, { recursive: true, force: true });
+  try {
+    // Another test file may still be using its own copies: only an empty folder goes.
+    rmdirSync(ROOT);
+  } catch {
+    // Not empty, or already gone.
+  }
 }

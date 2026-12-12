@@ -1,14 +1,6 @@
 #!/usr/bin/env node
-import {
-  closeSync,
-  constants,
-  fsyncSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  writeSync,
-} from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { writeFileAtomic } from './atomicWrite.js';
 import { runAttach } from './attach-run.js';
 import { managementClient } from './management.js';
 
@@ -16,20 +8,6 @@ import { managementClient } from './management.js';
  * `IDENTITY_RESULTS_FILE` naming the two files. See `attach-run.ts`.
  * `ZITADEL_URL` names the instance; the credential is read from the file
  * `ZITADEL_TOKEN_FILE` names, never from argv or the environment. */
-function writeFileAtomic(path: string, text: string): void {
-  // A temporary file in the same directory, made new and closed to other users,
-  // written and synced, then renamed over the target: a reader never sees half.
-  const temporary = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`);
-  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
-  try {
-    writeSync(fd, text);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  renameSync(temporary, path);
-}
-
 runAttach({
   argv: process.argv.slice(2),
   env: process.env,

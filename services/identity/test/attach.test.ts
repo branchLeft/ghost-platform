@@ -297,7 +297,9 @@ describe('a crash heals on the next run, with nothing doubled', () => {
   it('records what it is about to do before it does it', async () => {
     fake.crashAfter = 'createOrg';
     await run();
-    expect(fake.people.get(SUBJECT)?.metadata.get(ATTACH_INTENT_KEY)).toBe(SITE);
+    expect(fake.people.get(SUBJECT)?.metadata.get(ATTACH_INTENT_KEY)).toBe(
+      `${accountFor(SITE)}:${SITE}`
+    );
     expect(fake.ops.indexOf(`setMetadata:${ATTACH_INTENT_KEY}`)).toBeLessThan(
       fake.ops.findIndex((o) => o.startsWith('createOrg'))
     );

@@ -157,7 +157,8 @@ subject, as the sign-up function stores it after `pending:`, `src/signupKey.ts`)
 ```
 
 **Output**, `IDENTITY_RESULTS_FILE`, written whole (a temporary file beside it,
-synced, renamed; mode 0600), one entry per account in list order, only after
+synced, renamed; mode 0600; the temporary name is new on every run, so a file a
+killed run left never blocks the next), one entry per account in list order, only after
 every entry has been tried:
 
 ```json
@@ -173,34 +174,46 @@ there. A failure is one of these fixed codes and carries no free text:
 `SIGNUP_ALREADY_ATTACHED` (that person already has another site), `ORG_DRIFT`,
 `GRANT_DRIFT`, `USER_DRIFT`, `USERNAME_TAKEN`, `IDENTITY_SERVICE_ERROR`,
 `INTERNAL_ERROR`. Exit status 0 when every entry is attached, 1 when any failed,
-2 when it would not start (bad JSON, `version` not 1, a duplicate account id, more
-than 100 entries, a variable missing): then no results file is written. A failed
+2 when it would not start (bad JSON, `version` not 1, an account id, site name or
+sign-up key that appears twice, more than 100 entries, a variable missing): then no results file is written. A failed
 entry never stops the rest, and no output holds an address, a subject or a key. An
 entry with no usable account id has nowhere to be filed and gets no result (counted
 on stderr, exit 1).
 
 - **No database login.** It holds the identity credential only, read from a file,
   and refuses to start if any variable naming a database (`PG*`, `*DATABASE*`,
-  `*POSTGRES*`, `*_DB_*`) is set.
+  `*POSTGRES*`, `*_DB_*`) is set, or any variable, under any name, holds a database
+  connection address or string (`postgres://`, `jdbc:`, `host=... password=...`).
+  Only the variable's name is ever printed.
 - **Finding the person.** It lists the prospect organisation's human users, all
   pages, hashes each id and matches the whole key. None, or more than one, is a
   refusal and nothing is made. The address comes from the identity service, only
   when a login is still to be made, only if verified, and goes into the new
   login's request body and nowhere else.
-- **Safe to repeat.** Each step looks before it makes. Before it makes the
-  organisation it writes the site name on the visitor's own user (metadata
-  `attach-site`): an existing organisation of that name without that note was not
-  made by this command and is refused as `ORG_DRIFT`, never adopted. The invitation
-  is sent after the grants and noted on the new login (`attach-invited`); a run
-  that finds the login without the note sends it, so a crash before the invitation
-  is healed, and a crash in the instant between sending and noting it mails the
-  customer once more.
+- **Safe to repeat.** Each step looks before it makes. The organisation is made
+  with an id its account fixes (`acct-<account id>`); Zitadel refuses a second
+  organisation of the same name or id, so an organisation of that name with any
+  other id was made by someone else and is refused as `ORG_DRIFT`, never adopted,
+  however it came to exist (a crash, a race, a second account naming the same
+  site). One person is attached to one account and site: that is noted on the
+  visitor's own user (metadata `attach-site`, the account id and the site name),
+  and a second account naming the same person is `SIGNUP_ALREADY_ATTACHED`. The
+  invitation is sent after the grants and noted on the new login
+  (`attach-invited`); a run that finds the login without the note sends it, so a
+  crash before the invitation is healed, and a crash in the instant between
+  sending and noting it mails the customer once more.
 - **The login name** is `<site>-admin`. Zitadel keeps login names unique across the
   whole instance, so someone who registers that name first makes it `USERNAME_TAKEN`
-  until it is removed. No address is accepted as a login name here.
+  until it is removed; it is looked for, across every organisation, before anything
+  is made. No address is accepted as a login name here.
 - **The invitation link** goes to Zitadel's own page unless
   `ZITADEL_INVITE_URL_TEMPLATE` names the sign-in service's page for accepting an
   invitation (https, with `{{.Code}}` and `{{.UserID}}`).
+- **The invitation mail has a footer.** Zitadel's default invitation text has none,
+  and its mail template then logs a "missing translation" warning on every
+  invitation whose fields include the code and the address. The reconciler
+  (`text invite_user`) therefore sets a blank footer on the english text when it has
+  none, and leaves a footer someone wrote alone.
 
 **What the customer sees.** The visitor already has a login in the prospect
 organisation, and a Zitadel user cannot move organisations, so this makes a second

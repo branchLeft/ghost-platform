@@ -150,7 +150,8 @@ describe('sabotage: an organisation this command did not make is never adopted',
   it('with the refusal cut out, a login and a grant are put into someone else’s organisation', async () => {
     const theirs = (await fake.createOrg(tenantOrgName(SITE))).id;
     const module = await sabotaged(
-      cut("if (existingOrg && intent === null) throw new Refusal('ORG_DRIFT');", '')
+      cut("if (existingOrg && existingOrg.id !== orgId) throw new Refusal('ORG_DRIFT');", ''),
+      cut("if (org.id !== orgId) throw new Refusal('ORG_DRIFT');", '')
     );
     expect(await one(module)).toMatchObject({ ok: true });
     expect(fake.usersIn(theirs)).toHaveLength(1);
@@ -170,7 +171,7 @@ describe('sabotage: a person is attached to one site', () => {
     await one(committed, SUBJECT, 'firstsite');
     const module = await sabotaged(
       cut(
-        "if (intent !== null && intent !== item.site) throw new Refusal('SIGNUP_ALREADY_ATTACHED');",
+        "if (intent !== null && intent !== mark) throw new Refusal('SIGNUP_ALREADY_ATTACHED');",
         ''
       )
     );
@@ -277,23 +278,6 @@ describe('sabotage: each step looks before it makes, so a crash heals', () => {
       )
     );
     expect(await healsAfter(module, 'createUserGrant')).toMatchObject({ ok: false });
-  });
-
-  it('without writing down what it is about to make, a crash after the organisation is refused as drift for ever', async () => {
-    expect(await healsAfter(committed, 'createOrg')).toMatchObject({ ok: true });
-    const fresh = new FakeIdentity();
-    await fresh.seedInstance();
-    fresh.addProspect(SUBJECT, { email: CANARY });
-    const module = await sabotaged(
-      cut(
-        'if (intent === null) {\n    await client.setUserMetadata(prospectOrgId, personId, ATTACH_INTENT_KEY, item.site);\n  }',
-        ''
-      )
-    );
-    fresh.crashAfter = 'createOrg';
-    await module.attachAll(fresh, [line(SITE, SUBJECT)]);
-    const [again] = await module.attachAll(fresh, [line(SITE, SUBJECT)]);
-    expect(again).toMatchObject({ ok: false, code: 'ORG_DRIFT' });
   });
 
   it('is a crash the stand-in really raises', () => {
@@ -478,6 +462,36 @@ describe('sabotage: the command holds no database login', () => {
   });
 });
 
+describe('sabotage: a database address is refused under any name', () => {
+  const start = async (module: RunModule) =>
+    module.runAttach({
+      argv: [],
+      env: {
+        ZITADEL_URL: 'http://z.test',
+        ZITADEL_TOKEN_FILE: '/t',
+        IDENTITY_AWAITING_FILE: '/a',
+        IDENTITY_RESULTS_FILE: '/r',
+        REGISTER_URL: 'postgres://u:p@h/d',
+      },
+      readText: (path) => (path === '/a' ? '{"version":1,"awaiting":[]}' : 'T'),
+      writeFileAtomic: () => undefined,
+      stderr: () => undefined,
+      client: () => fake,
+    });
+
+  it('holds as committed', async () => {
+    expect(await start(committedRun)).toBe(2);
+  });
+
+  it('with the value check cut out, only the name is judged and it starts', async () => {
+    const module = await withCuts<RunModule>(
+      [{ file: 'attach-run.ts', from: ' || DATABASE_VALUE.test(value)', to: '' }],
+      'attach-run.ts'
+    );
+    expect(await start(module)).toBe(0);
+  });
+});
+
 describe('sabotage: a result carries the organisation id or a fixed code and nothing else', () => {
   const failed = [
     { line: 1, accountId: accountFor('a'), site: 'a', ok: false, code: 'NO_MATCH' },
@@ -506,22 +520,38 @@ describe('sabotage: a result carries the organisation id or a fixed code and not
   });
 });
 
-describe('sabotage: a work list with an account twice is refused whole', () => {
-  const twice = JSON.stringify({
-    version: 1,
-    awaiting: [{ accountId: accountFor('a') }, { accountId: accountFor('a') }],
+describe('sabotage: a work list with an account, a site or a key twice is refused whole', () => {
+  const entryFor = (account: string, site: string, key: string) => ({
+    accountId: accountFor(account),
+    siteName: site,
+    signupKey: key,
+  });
+  const a = 'a'.repeat(64);
+  const b = 'b'.repeat(64);
+  const doubled = (name: string, awaiting: object[]) =>
+    [name, JSON.stringify({ version: 1, awaiting })] as const;
+  const cases = [
+    doubled('account', [entryFor('x', 'one', a), entryFor('x', 'two', b)]),
+    doubled('site name', [entryFor('x', 'one', a), entryFor('y', 'one', b)]),
+    doubled('sign-up key', [entryFor('x', 'one', a), entryFor('y', 'two', a)]),
+  ];
+
+  it.each(cases)('holds as committed: a %s twice', (_name, text) => {
+    expect(committedRun.parseWorkList(text)).toHaveProperty('problem');
   });
 
-  it('holds as committed', () => {
-    expect(committedRun.parseWorkList(twice)).toHaveProperty('problem');
-  });
-
-  it('with the check cut out, two results would be filed under one account', async () => {
+  it.each(cases)('with the check cut out, a %s twice goes through', async (_name, text) => {
     const module = await withCuts<RunModule>(
-      [{ file: 'attach-run.ts', from: 'if (seen.has(id)) return', to: 'if (false) return' }],
+      [
+        {
+          file: 'attach-run.ts',
+          from: 'if (seen[field].has(value)) return { problem: names[field] };',
+          to: '',
+        },
+      ],
       'attach-run.ts'
     );
-    expect(module.parseWorkList(twice)).toHaveProperty('entries');
+    expect(module.parseWorkList(text)).toHaveProperty('entries');
   });
 });
 
@@ -532,7 +562,9 @@ describe('sabotage: the user list is read to its last page', () => {
       baseUrl: 'http://z.test',
       token: () => 'T',
       fetch: async (_url, init) => {
-        const query = (JSON.parse(init.body) as { query: { offset: string; limit: number } }).query;
+        const query = (
+          JSON.parse(init.body ?? 'null') as { query: { offset: string; limit: number } }
+        ).query;
         const offset = Number(query.offset);
         return {
           ok: true,
@@ -594,5 +626,92 @@ describe('sabotage of this very test: the cut helper refuses a cut that matches 
     await expect(sabotaged(cut('text that is not in the file', ''))).rejects.toThrow(
       /exactly one place/
     );
+  });
+});
+
+describe('sabotage: an organisation belongs to the account that made it', () => {
+  const SECOND = '700000000000000002';
+  const forAccount = (account: string, subject: string) => ({
+    line: 1,
+    value: { accountId: accountFor(account), siteName: SITE, signupKey: signupKeyOf(subject) },
+  });
+  const mine = () => forAccount('acct-a', SUBJECT);
+  const rival = () => forAccount('acct-b', SECOND);
+
+  beforeEach(() => {
+    fake.addProspect(SECOND);
+  });
+
+  it('holds as committed: the loser of a race is refused and puts nothing in the winner’s organisation', async () => {
+    const winners = committed.organisationIdOf(accountFor('acct-a'));
+    fake.loseRaceFor = { name: tenantOrgName(SITE), id: winners };
+    const [result] = await committed.attachAll(fake, [rival()]);
+    expect(result).toMatchObject({ ok: false, code: 'ORG_DRIFT' });
+    expect(fake.usersIn(winners)).toHaveLength(0);
+  });
+
+  it('with the id check cut out, the loser of a race is told the winner’s organisation is theirs', async () => {
+    const winners = committed.organisationIdOf(accountFor('acct-a'));
+    fake.loseRaceFor = { name: tenantOrgName(SITE), id: winners };
+    const module = await sabotaged(
+      cut("if (existingOrg && existingOrg.id !== orgId) throw new Refusal('ORG_DRIFT');", ''),
+      cut("if (org.id !== orgId) throw new Refusal('ORG_DRIFT');", '')
+    );
+    const [result] = await module.attachAll(fake, [rival()]);
+    expect(result).toMatchObject({ ok: true, organisationId: winners });
+    expect(fake.usersIn(winners)).toHaveLength(1);
+  });
+
+  it('with the account left out of the note and the id checks cut out, a second account gets the first one’s organisation', async () => {
+    const module = await sabotaged(
+      cut('const mark = `${item.accountId}:${item.site}`;', 'const mark = item.site;'),
+      cut("if (existingOrg && existingOrg.id !== orgId) throw new Refusal('ORG_DRIFT');", ''),
+      cut("if (org.id !== orgId) throw new Refusal('ORG_DRIFT');", '')
+    );
+    await module.attachAll(fake, [mine()]);
+    const [result] = await module.attachAll(fake, [forAccount('acct-b', SUBJECT)]);
+    expect(result).toMatchObject({ ok: true });
+    expect(fake.orgs.get(tenantOrgName(SITE))).toBe(
+      committed.organisationIdOf(accountFor('acct-a'))
+    );
+  });
+
+  it('with the note read back cut out, two runs that write at once both go on', async () => {
+    fake.rivalNote = `${accountFor('acct-z')}:${SITE}`;
+    const [held] = await committed.attachAll(fake, [mine()]);
+    expect(held).toMatchObject({ ok: false, code: 'SIGNUP_ALREADY_ATTACHED' });
+    expect(fake.orgs.has(tenantOrgName(SITE))).toBe(false);
+    fake.people.get(SUBJECT)?.metadata.clear();
+    fake.rivalNote = `${accountFor('acct-z')}:${SITE}`;
+    const module = await sabotaged(
+      cut("if (written !== mark) throw new Refusal('SIGNUP_ALREADY_ATTACHED');", '')
+    );
+    const [result] = await module.attachAll(fake, [mine()]);
+    expect(result).toMatchObject({ ok: true });
+  });
+});
+
+describe('sabotage: the login name is checked before anything is made', () => {
+  const squat = () => {
+    fake.addProspect('squatter');
+    fake.people.get('squatter')!.userName = `${SITE}-admin`;
+  };
+
+  it('holds as committed: nothing is written', async () => {
+    squat();
+    fake.ops = [];
+    expect(await one(committed)).toMatchObject({ ok: false, code: 'USERNAME_TAKEN' });
+    expect(fake.ops).toEqual([]);
+  });
+
+  it('with the check cut out, an organisation and a note are made before it fails', async () => {
+    squat();
+    fake.ops = [];
+    const module = await sabotaged(
+      cut("if (await client.usernameTaken(username)) throw new Refusal('USERNAME_TAKEN');", '')
+    );
+    expect(await one(module)).toMatchObject({ ok: false, code: 'USERNAME_TAKEN' });
+    expect(fake.ops.length).toBeGreaterThan(0);
+    expect(fake.orgs.has(tenantOrgName(SITE))).toBe(true);
   });
 });

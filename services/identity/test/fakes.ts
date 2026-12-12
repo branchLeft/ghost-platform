@@ -3,6 +3,7 @@ import type {
   ExistingGrant,
   ExistingSmtp,
   ExistingUser,
+  InviteText,
   ZitadelClient,
 } from '../src/client.js';
 import type { SmtpConfig } from '../src/config.js';
@@ -34,9 +35,8 @@ export class FakeZitadel implements ZitadelClient {
     const id = this.orgs.get(name);
     return id ? { id } : null;
   }
-  async createOrg(name: string) {
+  async createOrg(name: string, id: string = this.next('org')) {
     this.writes += 1;
-    const id = this.next('org');
     this.orgs.set(name, id);
     return { id };
   }
@@ -109,6 +109,23 @@ export class FakeZitadel implements ZitadelClient {
   /** Behaves as Zitadel v4.19.4 does: a provider's password is fixed when it is
    * created, one provider is active at a time, and the password is never read
    * back. */
+  /** Zitadel's own default invitation text, which has no footer. */
+  inviteText: InviteText = {
+    title: 'Invitation to {{.ApplicationName}}',
+    preHeader: 'Invitation to {{.ApplicationName}}',
+    subject: 'Invitation to {{.ApplicationName}}',
+    greeting: 'Hello {{.DisplayName}},',
+    text: 'Your user has been invited.',
+    buttonText: 'Accept invite',
+    footerText: '',
+  };
+  async getInviteText() {
+    return { ...this.inviteText };
+  }
+  async setInviteText(text: InviteText) {
+    this.writes += 1;
+    this.inviteText = { ...text };
+  }
   async listSmtp() {
     return [...this.smtp.values()].map(({ password: _password, ...rest }) => rest);
   }

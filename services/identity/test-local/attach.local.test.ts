@@ -1,10 +1,11 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { attachAll, ATTACH_INTENT_KEY, loginNameOf } from '../src/attach.js';
+import { attachAll, ATTACH_INTENT_KEY, loginNameOf, organisationIdOf } from '../src/attach.js';
+import { writeFileAtomic } from '../src/atomicWrite.js';
 import type { AttachResult } from '../src/attach.js';
 import { runAttach } from '../src/attach-run.js';
 import type { AttachClient } from '../src/client.js';
@@ -114,6 +115,16 @@ async function plainVisitor(
   );
   return { id: made['userId'] as string, email };
 }
+
+const zitadelContainer = process.env['PROOF_ZITADEL_CONTAINER'] ?? 'identity-proof-zitadel-1';
+const humanUsers = async (orgId: string): Promise<unknown[]> =>
+  (
+    (await api(
+      '/management/v1/users/_search',
+      { queries: [{ typeQuery: { type: 'TYPE_HUMAN' } }] },
+      orgId
+    )) as { result?: unknown[] }
+  ).result ?? [];
 
 const accountFor = (site: string): string =>
   `00000000-0000-4000-8000-${createHash('sha1').update(site).digest('hex').slice(0, 12)}`;
@@ -247,7 +258,7 @@ describe('attaching a customer on a real Zitadel', () => {
     // The visitor's own login is left as it was, with the note of what was made for them.
     expect(
       await client.getUserMetadata(outputs.prospectOrgId, person.userId, ATTACH_INTENT_KEY)
-    ).toBe('bluebell');
+    ).toBe(`${accountFor('bluebell')}:bluebell`);
   });
 
   it('copied a verified address, and the invitation went to it once', async () => {
@@ -349,6 +360,88 @@ describe('attaching a customer on a real Zitadel', () => {
     const [result] = await attachAll(client, lines(item('daffodil', other.id)));
     expect(result).toMatchObject({ ok: false, code: 'USERNAME_TAKEN' });
     expect(mailTo(other.email)).toHaveLength(0);
+    // Found before anything was made: no organisation, and no note on the visitor.
+    expect(await client.findOrg(tenantOrgName('daffodil'))).toBeNull();
+    expect(
+      await client.getUserMetadata(outputs.prospectOrgId, other.id, ATTACH_INTENT_KEY)
+    ).toBeNull();
+  });
+
+  it('makes the organisation with the id its account fixes', async () => {
+    if (!first.ok) throw new Error('not attached');
+    expect(first.organisationId).toBe(organisationIdOf(accountFor('bluebell')));
+  });
+
+  it('gives a second account that names the same site and the same person nothing', async () => {
+    const [result] = await attachAll(
+      client,
+      lines({ ...item('bluebell', person.userId), accountId: accountFor('someone-else') })
+    );
+    expect(result).toMatchObject({ ok: false, code: 'SIGNUP_ALREADY_ATTACHED' });
+    if (!first.ok) throw new Error('not attached');
+    expect(await humanUsers(first.organisationId)).toHaveLength(1);
+  });
+
+  it('gives a second account that names the same site and another person nothing', async () => {
+    const other = await plainVisitor(true);
+    const [result] = await attachAll(
+      client,
+      lines({ ...item('bluebell', other.id), accountId: accountFor('another') })
+    );
+    expect(result).toMatchObject({ ok: false, code: 'ORG_DRIFT' });
+    if (!first.ok) throw new Error('not attached');
+    expect(await humanUsers(first.organisationId)).toHaveLength(1);
+    expect(mailTo(other.email)).toHaveLength(0);
+  });
+
+  it('lets exactly one of two runs that race to make the same site win it', async () => {
+    const mine = await plainVisitor(true);
+    const theirs = await plainVisitor(true);
+    const runs = await Promise.all([
+      attachAll(client, lines({ ...item('race', mine.id), accountId: accountFor('racer-a') })),
+      attachAll(client, lines({ ...item('race', theirs.id), accountId: accountFor('racer-b') })),
+    ]);
+    const outcomes = runs.map(([r]) => r as AttachResult);
+    expect(outcomes.filter((r) => r.ok)).toHaveLength(1);
+    const winner = outcomes.find((r) => r.ok);
+    const loser = outcomes.find((r) => !r.ok);
+    expect(loser).toMatchObject({ ok: false });
+    if (!winner?.ok) throw new Error('nobody won');
+    expect([
+      'ORG_DRIFT',
+      'SIGNUP_ALREADY_ATTACHED',
+      'IDENTITY_SERVICE_ERROR',
+      'USERNAME_TAKEN',
+    ]).toContain(loser && !loser.ok ? loser.code : '');
+    const org = await client.findOrg(tenantOrgName('race'));
+    expect(org?.id).toBe(winner.organisationId);
+    expect(await humanUsers(winner.organisationId)).toHaveLength(1);
+    const winnerAddress = winner.accountId === accountFor('racer-a') ? mine.email : theirs.email;
+    const loserAddress = winnerAddress === mine.email ? theirs.email : mine.email;
+    await until('the invitation', 45000, () => mailTo(winnerAddress)[0]);
+    await sleep(2000);
+    expect(mailTo(winnerAddress)).toHaveLength(1);
+    expect(mailTo(loserAddress)).toHaveLength(0);
+  }, 120000);
+
+  it('never takes an organisation someone made in the gap after a crash for the one it was making', async () => {
+    const who = await plainVisitor(true);
+    const [crashed] = await attachAll(dyingAfter('setUserMetadata'), lines(item('gappy', who.id)));
+    expect(crashed).toMatchObject({ ok: false });
+    const theirs = await client.createOrg(tenantOrgName('gappy'));
+    const [again] = await attachAll(client, lines(item('gappy', who.id)));
+    expect(again).toMatchObject({ ok: false, code: 'ORG_DRIFT' });
+    expect(await client.findUser(theirs.id, loginNameOf('gappy'))).toBeNull();
+    expect(await client.findGrant(outputs.ownerOrgId, outputs.projectId, theirs.id)).toBeNull();
+    expect(mailTo(who.email)).toHaveLength(0);
+  });
+
+  it('leaves Zitadel logging no missing translation, which would carry the code and the address', () => {
+    const logs = spawnSync('docker', ['logs', zitadelContainer], { encoding: 'utf8' });
+    const lines_ = `${logs.stdout}${logs.stderr}`
+      .split('\n')
+      .filter((l) => l.includes('missing translation') && l.includes('InviteUser'));
+    expect(lines_).toEqual([]);
   });
 
   for (const op of [
@@ -392,6 +485,7 @@ describe('attaching a customer on a real Zitadel', () => {
     const who = await plainVisitor(true);
     const screen: string[] = [];
     const written = new Map<string, string>();
+    const outDir = mkdtempSync(join(tmpdir(), 'proof-results-'));
     const credential = readFileSync(tokenFile, 'utf8').trim();
     const code = await runAttach({
       argv: [],
@@ -407,11 +501,14 @@ describe('attaching a customer on a real Zitadel', () => {
           : readFileSync(path, 'utf8'),
       writeFileAtomic: (path, text) => {
         written.set(path, text);
+        writeFileAtomic(join(outDir, 'results.json'), text);
       },
       stderr: (t) => screen.push(t),
       client: (options) => managementClient({ ...options, fetch: (t, i) => fetch(t, i) }),
     });
     expect(code).toBe(0);
+    expect(readFileSync(join(outDir, 'results.json'), 'utf8')).toBe(written.get('/results.json'));
+    expect(statSync(join(outDir, 'results.json')).mode & 0o777).toBe(0o600);
     const results = JSON.parse(written.get('/results.json') ?? '') as {
       results: { accountId: string; outcome: string; organisationId: string }[];
     };

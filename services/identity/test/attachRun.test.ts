@@ -158,6 +158,15 @@ describe('a work list that cannot be used at all makes no results file', () => {
       }),
     ],
     [
+      'one site name twice',
+      list(entry('bluebell', SUBJECT), {
+        ...entry('other', SUBJECT),
+        siteName: 'bluebell',
+        signupKey: signupKeyOf('another'),
+      }),
+    ],
+    ['one sign-up key twice', list(entry('bluebell', SUBJECT), { ...entry('other', SUBJECT) })],
+    [
       'one account twice',
       list(entry('bluebell', SUBJECT), {
         ...entry('other', SUBJECT),
@@ -228,6 +237,27 @@ describe('it holds no database login', () => {
     expect(r.reads).toEqual([]);
     expect(r.fake.listCalls).toBe(0);
     expect(r.written.size).toBe(0);
+  });
+
+  it.each([
+    ['REGISTER_URL', 'postgres://portal:s3cret@db.internal/portal'],
+    ['SOMETHING', 'postgresql://u@h/d'],
+    ['LOGIN', 'jdbc:postgresql://h/d?password=p'],
+    ['DSN', 'host=db.internal dbname=portal user=portal password=s3cret'],
+  ])('refuses to start when %s holds a database address, by its value', async (name, value) => {
+    const r = await rig(list(entry('bluebell', SUBJECT)), { [name]: value });
+    expect(await runAttach(r.io)).toBe(2);
+    expect(r.err.join('')).toContain(name);
+    expect(r.err.join('')).not.toContain(value);
+    expect(r.err.join('')).not.toContain('s3cret');
+    expect(r.reads).toEqual([]);
+    expect(r.written.size).toBe(0);
+  });
+
+  it('lets a value that only mentions the word through', () => {
+    expect(
+      databaseVariables({ NOTE: 'postgres is a database', ZITADEL_URL: 'https://id.example.test' })
+    ).toEqual([]);
   });
 
   it('ignores an empty variable and variables that only look alike', () => {

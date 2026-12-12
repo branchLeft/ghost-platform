@@ -12,7 +12,7 @@ import type { DesiredApplication } from './desired.js';
 
 export type FetchLike = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal }
+  init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal }
 ) => Promise<{
   ok: boolean;
   status: number;
@@ -96,6 +96,8 @@ function asStringArray(value: unknown): string[] {
     : [];
 }
 
+const INVITE_TEXT_PATH = '/admin/v1/text/message/invite_user/en';
+
 function results(body: Json, path: string): Json[] {
   const list = body['result'];
   // An empty search may omit the key entirely; anything else must be a list.
@@ -145,7 +147,12 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
     if (orgId !== undefined) headers['x-zitadel-orgid'] = orgId;
     const signal = AbortSignal.timeout(timeoutMs);
     const response = await untilAnswered(signal, path, timeoutMs, () =>
-      options.fetch(`${base}${path}`, { method, headers, body: JSON.stringify(body), signal })
+      options.fetch(`${base}${path}`, {
+        method,
+        headers,
+        body: method === 'GET' ? undefined : JSON.stringify(body),
+        signal,
+      })
     );
     if (!response.ok) throw new ZitadelApiError(response.status, path);
     const parsed = asRecord(await untilAnswered(signal, path, timeoutMs, () => response.json()));
@@ -170,7 +177,11 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
       const entry = await findByName(path, name);
       return entry ? { id: requireString(entry, 'id', path) } : null;
     },
-    async createOrg(name) {
+    async createOrg(name, id) {
+      if (id !== undefined) {
+        const path = '/v2/organizations';
+        return { id: requireString(await call(path, { name, orgId: id }), 'organizationId', path) };
+      }
       const path = '/management/v1/orgs';
       return { id: requireString(await call(path, { name }), 'id', path) };
     },
@@ -265,6 +276,24 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
       const path = `/management/v1/projects/${encodeURIComponent(projectId)}/grants`;
       const body = await call(path, { grantedOrgId, roleKeys }, ownerOrgId);
       return { id: requireString(body, 'grantId', path) };
+    },
+    async getInviteText() {
+      const path = INVITE_TEXT_PATH;
+      const text = asRecord((await call(path, undefined, undefined, 'GET'))['customText']);
+      if (!text) throw new ZitadelShapeError(path, 'customText');
+      const field = (key: string): string => (typeof text[key] === 'string' ? text[key] : '');
+      return {
+        title: field('title'),
+        preHeader: field('preHeader'),
+        subject: field('subject'),
+        greeting: field('greeting'),
+        text: field('text'),
+        buttonText: field('buttonText'),
+        footerText: field('footerText'),
+      };
+    },
+    async setInviteText(text) {
+      await call(INVITE_TEXT_PATH, text, undefined, 'PUT');
     },
     async listSmtp() {
       const path = '/admin/v1/smtp/_search';
@@ -425,6 +454,13 @@ export function managementClient(options: ManagementOptions): ZitadelClient & At
         { value: Buffer.from(value, 'utf8').toString('base64') },
         orgId
       );
+    },
+    async usernameTaken(userName) {
+      const path = '/v2/users';
+      const found = await call(path, {
+        queries: [{ userNameQuery: { userName, method: 'TEXT_QUERY_METHOD_EQUALS' } }],
+      });
+      return results(found, path).length > 0;
     },
     async createInvitableUser(orgId, user) {
       const path = '/v2/users/human';

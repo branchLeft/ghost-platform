@@ -38,12 +38,27 @@ export interface ExistingUser {
   readonly familyName: string;
 }
 
+/** The text of the invitation mail, in english. Zitadel's own default carries no
+ * footer, and its mail template then logs a missing translation (with the code
+ * and the address among the log's fields) every time an invitation is sent. */
+export interface InviteText {
+  readonly title: string;
+  readonly preHeader: string;
+  readonly subject: string;
+  readonly greeting: string;
+  readonly text: string;
+  readonly buttonText: string;
+  readonly footerText: string;
+}
+
 /** What the reconciler needs from Zitadel, and no more. Every read is by
  * name or by owning organisation, never by a position in a list, and nothing
  * here deletes: removing a tenant's organisation is a decision for a person. */
 export interface ZitadelClient {
   findOrg(name: string): Promise<{ id: string } | null>;
-  createOrg(name: string): Promise<{ id: string }>;
+  /** Makes the organisation. With `id`, it is made with that id, so whoever chose
+   * the id can tell the organisation is theirs; a name or id already taken is a 409. */
+  createOrg(name: string, id?: string): Promise<{ id: string }>;
   findProject(ownerOrgId: string, name: string): Promise<{ id: string } | null>;
   createProject(ownerOrgId: string, name: string): Promise<{ id: string }>;
   listRoleKeys(ownerOrgId: string, projectId: string): Promise<readonly string[]>;
@@ -75,6 +90,8 @@ export interface ZitadelClient {
     roleKeys: readonly string[]
   ): Promise<{ id: string }>;
   listSmtp(): Promise<readonly ExistingSmtp[]>;
+  getInviteText(): Promise<InviteText>;
+  setInviteText(text: InviteText): Promise<void>;
   /** Creates an inactive provider. `host` is `name:port`; the account name is
    * the sender address. */
   createSmtp(smtp: SmtpConfig, password: string, description: string): Promise<{ id: string }>;
@@ -134,6 +151,9 @@ export interface AttachClient extends Pick<
   | 'createGrant'
   | 'findUser'
 > {
+  /** True when any organisation holds a user of this name: Zitadel keeps user
+   * names unique across the whole instance. */
+  usernameTaken(userName: string): Promise<boolean>;
   /** Every human user's id in the organisation, all pages. */
   listHumanUserIds(orgId: string): Promise<readonly string[]>;
   getPerson(orgId: string, userId: string): Promise<PersonContact | null>;
