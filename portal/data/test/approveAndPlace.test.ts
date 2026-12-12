@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   InvalidEstateSettingsError,
   NoPlacementCapacityError,
+  TenantReturnRefusedError,
   parseEstateSettings,
   type EstateSettings,
 } from '../src/estatePlacement.js';
@@ -235,14 +236,61 @@ describe('an approval replayed later', () => {
     expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
   });
 
-  it('places a tenant that left and is approved again under a new approval', async () => {
+  it('refuses a place to a tenant that left, whatever the new approval', async () => {
     const host = freshHost();
     const settings = estate([host]);
     const tenantId = await newTenant();
     await owner.approveAndPlace(approvalFor(tenantId), settings);
     await clear(tenantId);
-    const again = await owner.approveAndPlace(approvalFor(tenantId), settings);
-    expect(again.placement).toEqual({ ring: 'entry', host, slot: 2 });
+    const returning = approvalFor(tenantId);
+    const refused = await rejection(owner.approveAndPlace(returning, settings));
+    expect(refused).toBeInstanceOf(TenantReturnRefusedError);
+    expect(refused).not.toBeInstanceOf(NoPlacementCapacityError);
+    // Nothing was recorded or allocated: the refusal ends the transaction.
+    expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
+    expect((await owner.settingsOf(tenantId))?.placement.host).toBeNull();
+  });
+
+  it('refuses a place to a tenant whose departure is recorded and whose place was then cleared', async () => {
+    const host = freshHost();
+    const settings = estate([host]);
+    const tenantId = await newTenant();
+    await owner.approveAndPlace(approvalFor(tenantId), settings);
+    await owner.approveAndPlace(approvalFor(tenantId, ['departure']), settings);
+    await clear(tenantId);
+    const refused = await rejection(owner.approveAndPlace(approvalFor(tenantId), settings));
+    expect(refused).toBeInstanceOf(TenantReturnRefusedError);
+    expect(await owner.approvalsOf(tenantId)).toHaveLength(2);
+    expect((await owner.settingsOf(tenantId))?.placement.host).toBeNull();
+  });
+
+  it('refuses a new onboarding approval for a tenant whose departure is recorded and whose place is not cleared yet', async () => {
+    const host = freshHost();
+    const settings = estate([host]);
+    const tenantId = await newTenant();
+    const first = await owner.approveAndPlace(approvalFor(tenantId), settings);
+    await owner.approveAndPlace(approvalFor(tenantId, ['departure']), settings);
+    const refused = await rejection(owner.approveAndPlace(approvalFor(tenantId), settings));
+    expect(refused).toBeInstanceOf(TenantReturnRefusedError);
+    // Its place is untouched and the refused approval is not on record.
+    expect((await owner.settingsOf(tenantId))?.placement).toEqual(first.placement);
+    expect(await owner.approvalsOf(tenantId)).toHaveLength(2);
+  });
+
+  it('still places a customer approved while the estate was full, once a place opens', async () => {
+    const host = freshHost();
+    const settings = estate([host], 1);
+    const occupant = await newTenant();
+    await owner.approveAndPlace(approvalFor(occupant), settings);
+    const waiting = await newTenant();
+    const approval = approvalFor(waiting);
+    const full = await rejection(owner.approveAndPlace(approval, settings));
+    expect(full).toBeInstanceOf(NoPlacementCapacityError);
+    expect(full).not.toBeInstanceOf(TenantReturnRefusedError);
+    // The occupant leaves; the same approval, tried again, is placed. It was never placed before.
+    await clear(occupant);
+    const placed = await owner.approveAndPlace(approval, settings);
+    expect(placed.placement).toEqual({ ring: 'entry', host, slot: 2 });
   });
 });
 

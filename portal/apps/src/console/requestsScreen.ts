@@ -1,4 +1,8 @@
-import { ACCEPTABLE_KINDS, type EstateSettings } from 'ghost-platform-portal-data/owner';
+import {
+  ACCEPTABLE_KINDS,
+  TenantReturnRefusedError,
+  type EstateSettings,
+} from 'ghost-platform-portal-data/owner';
 import {
   approvePromotionRequest,
   listPromotionRequests,
@@ -88,7 +92,9 @@ export async function recordApprovalOf(
       approvedAt: approval.approved_at,
       scopes: approval.scopes,
     });
-  } catch {
+  } catch (error) {
+    // A tenant that has left is refused for good: the reconcile must not retry it.
+    if (error instanceof TenantReturnRefusedError) throw new ProvisioningError(RETURN_REFUSED);
     throw new ProvisioningError('record-approval');
   }
 }
@@ -101,6 +107,9 @@ export interface RequestsScreen {
   readonly pages: Readonly<Record<string, Page>>;
   readonly actions: Readonly<Record<string, Action>>;
 }
+
+/** The step name of an approval refused because its tenant has left: never retried. */
+export const RETURN_REFUSED = 'return-refused';
 
 /** What the shell logs when a call fails: the name, never the message. */
 export class ProvisioningError extends Error {

@@ -331,9 +331,10 @@ counts for the host when its tenant was ever on it, or when the erasure step has
 since nulled that tenant's host (the number then counts for every host: it can
 skip a number, never reissue one). Customers start at 1; slot 0 is the estate's
 own. Called again with the same approval it returns what is there and writes
-nothing; an approval already recorded and replayed does not give a place back to
-a tenant that has left it; with no room it throws `NoPlacementCapacityError` and
-nothing is allocated or recorded. A departure, and a demo slot, are recorded and
+nothing; with no room it throws `NoPlacementCapacityError` and nothing is
+allocated or recorded (retry when a place opens). A return is not designed and
+is refused: a tenant that once held a host, or whose departure is recorded, gets
+no place (`TenantReturnRefusedError`, never retried). A departure, and a demo slot, are recorded and
 placed nowhere. The port and uid are not set: the app host's claim is their
 authority. It uses only the owner role's existing grants.
 

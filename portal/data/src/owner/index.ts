@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, arrayContains, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import {
   TenantNotBillableError,
@@ -69,6 +69,7 @@ import {
 import {
   NoPlacementCapacityError,
   PLACEMENT_LOCK_KEY,
+  TenantReturnRefusedError,
   parseEstateSettings,
   type EstateSettings,
 } from '../estatePlacement.js';
@@ -156,6 +157,7 @@ export {
   NoPlacementCapacityError,
   PER_HOST_LIMIT_MAX,
   PLACEMENT_LOCK_KEY,
+  TenantReturnRefusedError,
   parseEstateSettings,
   type EstateSettings,
 } from '../estatePlacement.js';
@@ -492,11 +494,14 @@ export class OwnerDb {
           .for('update');
         if (row === undefined) throw new SettingTenantNotRegisteredError();
         if (row.kind !== 'REAL') return { approval: recorded, placement: null, facts: null };
+        // A tenant that has left, or whose departure is recorded, gets no place whatever the
+        // approval: a replay of one already recorded changes nothing, and a new one is refused
+        // and not recorded. A return is not designed.
+        if (await hasLeft(tx, row)) {
+          if (inserted) throw new TenantReturnRefusedError();
+          return placedView(recorded, row);
+        }
         if (row.host !== null) return placedView(recorded, row);
-        // An approval recorded before and replayed (the reconcile runs again after a restart)
-        // must not give a place back to a tenant that has since left it. Only an approval this
-        // call recorded, or a tenant that never had a place, is placed.
-        if (!inserted && (await everPlaced(tx, row.tenantId))) return placedView(recorded, row);
 
         const chosen = await choosePlace(tx, settings);
         if (chosen === undefined) throw new NoPlacementCapacityError();
@@ -1053,14 +1058,25 @@ async function recordApprovalIn(
   return { approval: have, inserted: added.length > 0 };
 }
 
-/** Whether the history shows the tenant ever held a host: a tenant that left one is not placed again by a replay. */
-async function everPlaced(tx: Tx, tenantId: string): Promise<boolean> {
-  const [row] = await tx
+/**
+ * Whether the tenant has left: its departure approval is recorded, or it holds
+ * no host now but the history shows it once did. A tenant approved while the
+ * estate was full has neither, so it is still placed when a place opens.
+ */
+async function hasLeft(tx: Tx, row: typeof tenantRegister.$inferSelect): Promise<boolean> {
+  const [departing] = await tx
+    .select({ approvalId: approval.approvalId })
+    .from(approval)
+    .where(and(eq(approval.tenantId, row.tenantId), arrayContains(approval.scopes, ['departure'])))
+    .limit(1);
+  if (departing !== undefined) return true;
+  if (row.host !== null) return false;
+  const [held] = await tx
     .select({ historyId: tenantHistory.historyId })
     .from(tenantHistory)
-    .where(and(eq(tenantHistory.tenantId, tenantId), eq(tenantHistory.field, 'host')))
+    .where(and(eq(tenantHistory.tenantId, row.tenantId), eq(tenantHistory.field, 'host')))
     .limit(1);
-  return row !== undefined;
+  return held !== undefined;
 }
 
 /** An approval, and where its tenant runs and what the controller plans it from. */
