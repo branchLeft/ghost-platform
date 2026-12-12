@@ -2,7 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { access, chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermanentStepError } from '../../src/errors.js';
 import {
   hopConfigProblems,
@@ -85,10 +86,30 @@ async function pidSeen(): Promise<number> {
   return Number((await readFile(join(dir, 'pid'), 'utf8')).trim());
 }
 
+/** Waits, on real time and up to a bound, until the fake client has written its pid: its first act. */
+async function childPid(): Promise<number> {
+  for (let waited = 0; waited < 30_000; waited += 5) {
+    const text = await readFile(join(dir, 'pid'), 'utf8').catch(() => '');
+    if (text.endsWith('\n')) return Number(text.trim());
+    await sleep(5);
+  }
+  throw new Error('the fake ssh client never started');
+}
+
+/** Waits, on real time and up to a bound, until the process has gone; true when it has. */
+async function gone(pid: number): Promise<boolean> {
+  for (let waited = 0; waited < 10_000; waited += 5) {
+    if (!alive(pid)) return true;
+    await sleep(5);
+  }
+  return false;
+}
+
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'pc-ssh-'));
 });
 afterEach(async () => {
+  vi.useRealTimers(); // a test that fails while its timers are faked must not leak them
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -324,21 +345,28 @@ describe('the standard input and the child', () => {
 
 describe('the timeout and the output bound', () => {
   it('kills the child when the call takes too long, with a retryable error', async () => {
-    await fakeSsh('exec sleep 30');
-    const started = Date.now();
-    const error: unknown = await transport({ timeoutMs: 300 })
-      .send('status', 'acme-blog')
-      .then(
-        () => undefined,
-        (e: unknown) => e
-      );
-    expect(Date.now() - started).toBeLessThan(5000);
-    expect(error).toBeInstanceOf(SshTransportError);
-    expect(error).not.toBeInstanceOf(PermanentStepError);
-    expect((error as SshTransportError).failure).toBe('timeout');
-    const pid = await pidSeen();
-    await new Promise((r) => setTimeout(r, 200));
-    expect(alive(pid)).toBe(false);
+    // Only the transport's timer is faked, and only the test fires it: the timeout cannot race the
+    // fake client's start on a busy machine. The client is confirmed running before the clock moves.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await fakeSsh('exec sleep 30');
+      const call = transport({ timeoutMs: 300 })
+        .send('status', 'acme-blog')
+        .then(
+          () => undefined,
+          (e: unknown) => e
+        );
+      const pid = await childPid();
+      expect(alive(pid)).toBe(true);
+      vi.advanceTimersByTime(300);
+      const error: unknown = await call;
+      expect(error).toBeInstanceOf(SshTransportError);
+      expect(error).not.toBeInstanceOf(PermanentStepError);
+      expect((error as SshTransportError).failure).toBe('timeout');
+      expect(await gone(pid)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('refuses output over the bound and kills the child, even one that never stops', async () => {
