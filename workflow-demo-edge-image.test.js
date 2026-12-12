@@ -166,6 +166,16 @@ test('the real Dockerfile pins are coherent', () => {
   assert.deepEqual(pinProblems(DOCKERFILE), []);
 });
 
+// The base image's OpenSSL and BusyBox lag the Alpine release that fixes the
+// findings the scan reports on them, so the runtime stage upgrades exactly those
+// packages. A line that drops one of them lets the scan fail on the next build.
+test('the runtime stage upgrades the OpenSSL and BusyBox packages the base leaves behind', () => {
+  const upgrade = /^RUN apk upgrade --no-cache (.+)$/m.exec(DOCKERFILE);
+  assert.ok(upgrade, 'the Dockerfile has no apk upgrade line');
+  const packages = upgrade[1].trim().split(/\s+/).sort();
+  assert.deepEqual(packages, ['busybox', 'busybox-binsh', 'libcrypto3', 'libssl3', 'ssl_client']);
+});
+
 test('the real Dockerfile pins agree with what the built binary reported', () => {
   assert.deepEqual(compareReports(readPins(DOCKERFILE), OBSERVED), []);
 });

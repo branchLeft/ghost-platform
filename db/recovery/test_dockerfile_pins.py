@@ -25,6 +25,8 @@ AGE_TAG = "v1.3.2"
 AGE_COMMIT = "b74dce4cdbe35b5e5f66c06d9612b72f89028758"
 # The zlib1g version that clears the base's zlib finding.
 ZLIB_FIXED = "1:1.3.dfsg+really1.3.1-1+deb13u1"
+# The glibc version that clears the glibc findings that have a fix.
+LIBC_FIXED = "2.41-12+deb13u6"
 
 FROM_RE = re.compile(r"^FROM\s+(\S+)", re.MULTILINE)
 DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}\b")
@@ -57,6 +59,19 @@ class DockerfilePinTests(unittest.TestCase):
 
     def test_zlib_is_pinned_to_the_fixed_version(self) -> None:
         self.assertIn(f"zlib1g={ZLIB_FIXED}", self.text)
+
+    def test_glibc_is_pinned_to_the_fixed_version(self) -> None:
+        for package in ("libc6", "libc-bin"):
+            self.assertIn(f"{package}={LIBC_FIXED}", self.text)
+
+    def test_python_is_purged_in_the_run_that_uses_it(self) -> None:
+        run = re.search(r"RUN python3 /opt/branchleft/install_host_prereqs\.py(?:[^\n]*\\\n)*[^\n]*", self.text)
+        self.assertIsNotNone(run, "no RUN that executes install_host_prereqs.py")
+        purge = re.search(r"apt-get purge[^\n]*", run.group(0))
+        self.assertIsNotNone(purge, "that RUN does not purge anything")
+        self.assertIn("--auto-remove", purge.group(0))
+        for package in ("python3", "python3-minimal"):
+            self.assertRegex(purge.group(0), rf"\b{package}\b")
 
     def test_debian_age_is_purged(self) -> None:
         self.assertRegex(self.text, r"apt-get purge[^\n]*\bage\b")

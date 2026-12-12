@@ -7,6 +7,7 @@ import {
   PortalDbReader,
   slotNameOf,
 } from '../../src/index.js';
+import { readRegisterRows } from '../../src/dbReaders.js';
 import { invalidFields } from '../../src/validate.js';
 import { databaseError, FakePool } from '../support/fakePool.js';
 
@@ -260,5 +261,42 @@ describe('slotNameOf', () => {
     expect(slotNameOf('app1', 0)).toBe('app1-0');
     expect(slotNameOf(null, null)).toBe('');
     expect(slotNameOf('app1', null)).toBe('');
+  });
+});
+
+describe('the register read the provisioning API admits tenants from', () => {
+  it('is one fixed read-only statement as the controller role, with no value in it', async () => {
+    const pool = new FakePool(() => [{ tenant_id: TENANT, kind: 'REAL', host: null, slot: null }]);
+    const rows = await readRegisterRows(new PortalDbReader(pool), 10_000);
+    expect(rows).toHaveLength(1);
+    expect(pool.log).toEqual([
+      'BEGIN READ ONLY',
+      `SET LOCAL ROLE ${CONTROLLER_ROLE}`,
+      expect.stringMatching(
+        /^SELECT r\.tenant_id, r\.kind, r\.host, r\.slot FROM portal\.tenant_register r\s+ORDER BY r\.tenant_id LIMIT 10001$/
+      ),
+      'COMMIT',
+    ]);
+    expect(pool.values).toEqual([undefined]);
+    expect(pool.log.join(' ')).not.toMatch(/\b(INSERT|UPDATE|DELETE|TRUNCATE|GRANT|ALTER|DROP)\b/);
+    expect(pool.released).toEqual([undefined]);
+  });
+
+  it('refuses a limit that is not a positive whole number, before any statement', async () => {
+    const pool = new FakePool(() => []);
+    for (const limit of [0, -1, 1.5, Number.NaN]) {
+      await expect(readRegisterRows(new PortalDbReader(pool), limit)).rejects.toBeInstanceOf(
+        PortalDatabaseError
+      );
+    }
+    expect(pool.log).toEqual([]);
+  });
+
+  it('carries only a code when the database fails', async () => {
+    const pool = new FakePool(() => databaseError('08006', 'host db.example.test is down'));
+    const error = await readRegisterRows(new PortalDbReader(pool), 5).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PortalDatabaseError);
+    expect((error as Error).message).not.toContain('db.example.test');
+    expect(pool.log.at(-1)).toBe('ROLLBACK');
   });
 });
