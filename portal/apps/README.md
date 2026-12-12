@@ -664,7 +664,7 @@ approval would place a customer who has not paid or has no way to sign in.
 
 **Approval checks.** With the placement settings the console holds the database's
 two rules for a real tenant (paid; a real or well-formed pending identity
-organisation, `portal/data/README.md`, "The approval checks payment and
+organisation whose account holds its key, `portal/data/README.md`, "The approval checks payment and
 sign-in") and runs them before it calls the provisioning API, so the API's ledger
 never holds an approval the database refused. The queue then shows, for each
 waiting request, payment, sign-in and place in fixed words (`PAYMENT_*`,

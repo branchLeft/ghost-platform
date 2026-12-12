@@ -1,4 +1,5 @@
 import type { PaymentState } from './billing.js';
+import { isPendingOrganisation } from './signup.js';
 
 /**
  * What must be true of a real tenant before the owner's approval is recorded: it
@@ -23,14 +24,6 @@ export class TenantSignInNotReadyError extends Error {
   }
 }
 
-/** A placeholder organisation: `pending:` and the 64 lower-case hex digits of a SHA-256. */
-const PENDING_ORGANISATION = /^pending:[0-9a-f]{64}$/;
-
-/** Whether the value is a well-formed placeholder for an organisation not made yet. */
-export function isPendingOrganisation(value: string): boolean {
-  return PENDING_ORGANISATION.test(value);
-}
-
 /**
  * A real identity-provider id has no colon: the marks (`pending:`, `none:`) all
  * do, and so does any malformed spelling of one, which is therefore not real.
@@ -41,9 +34,9 @@ const REAL_ORGANISATION = /^[^\s:]{1,200}$/;
 export type SignInState =
   /** A real organisation exists. */
   | 'ready'
-  /** A well-formed placeholder: the sign-in job makes the organisation after approval. */
+  /** A well-formed placeholder whose account holds its key: the sign-in job makes the organisation after approval. */
   | 'after-approval'
-  /** Neither: no customer could be let in, so the approval is refused. */
+  /** Neither, or a placeholder with no matching key, which can never be given an organisation: refused. */
   | 'refused'
   /** The estate's own demo-tenant, which no login reaches: left alone. */
   | 'exempt';
@@ -53,6 +46,8 @@ export interface CheckedTenant {
   readonly tenantName: string | null;
   readonly zitadelOrgId: string;
   readonly slot: number | null;
+  /** The key the tenant's account holds for its sign-up; null when it holds none. */
+  readonly signupKey: string | null;
 }
 
 const DEMO_TENANT = { name: 'demo-tenant', organisation: 'none:demo-tenant', slot: 0 } as const;
@@ -69,7 +64,12 @@ export function isDemoTenantSlotZero(tenant: CheckedTenant): boolean {
 export function signInOf(tenant: CheckedTenant): SignInState {
   if (isDemoTenantSlotZero(tenant)) return 'exempt';
   if (REAL_ORGANISATION.test(tenant.zitadelOrgId)) return 'ready';
-  return isPendingOrganisation(tenant.zitadelOrgId) ? 'after-approval' : 'refused';
+  // The sign-in job finds the sign-up by the key its account holds, so a placeholder the
+  // account does not vouch for can never be matched to anyone.
+  return isPendingOrganisation(tenant.zitadelOrgId) &&
+    tenant.zitadelOrgId === `pending:${tenant.signupKey ?? ''}`
+    ? 'after-approval'
+    : 'refused';
 }
 
 /** The rules the approval is held to, in the order they are reported. */

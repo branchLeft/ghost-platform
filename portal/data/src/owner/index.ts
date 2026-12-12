@@ -74,7 +74,13 @@ import {
   parseEstateSettings,
   type EstateSettings,
 } from '../estatePlacement.js';
-import { assertApprovable, failedChecks, signInOf, type SignInState } from '../approvalChecks.js';
+import {
+  assertApprovable,
+  failedChecks,
+  signInOf,
+  type CheckedTenant,
+  type SignInState,
+} from '../approvalChecks.js';
 import { mintMediaFolder } from '../mediaFolder.js';
 import { approvalInsert } from './insertShapes.js';
 import {
@@ -162,7 +168,6 @@ export {
 export {
   TenantNotPaidError,
   TenantSignInNotReadyError,
-  isPendingOrganisation,
   type SignInState,
 } from '../approvalChecks.js';
 export {
@@ -539,7 +544,7 @@ export class OwnerDb {
         // give. A replay for a tenant already placed changes nothing and is never refused: a
         // tenant that went overdue after its approval must not unrecord it.
         if (inserted || row.host === null) {
-          assertApprovable(row, await paymentOf(tx, row.tenantId));
+          assertApprovable(await checkedOf(tx, row), await paymentOf(tx, row.tenantId));
         }
         if (row.host !== null) return placedView(recorded, row);
 
@@ -598,17 +603,18 @@ export class OwnerDb {
     return this.run(async (tx) => {
       const [row] = await tx.select().from(tenantRegister).where(eq(tenantRegister.tenantId, id));
       if (row === undefined) return null;
+      const checked = await checkedOf(tx, row);
       const [billing] = await tx.select().from(tenantBilling).where(eq(tenantBilling.tenantId, id));
       const view = billing === undefined ? null : deriveBillingView(billing);
       const payment = view?.paymentState ?? null;
       const base = {
         payment: payment ?? 'unpaid',
         billingReference: view?.billingReference ?? null,
-        signIn: signInOf(row),
+        signIn: signInOf(checked),
       } as const;
       if (row.kind !== 'REAL') return { ...base, place: 'placed', blockers: [] };
       if (await hasLeft(tx, row)) return { ...base, place: 'placed', blockers: ['returned'] };
-      const blockers: ApprovalBlocker[] = failedChecks(row, payment);
+      const blockers: ApprovalBlocker[] = failedChecks(checked, payment);
       let place: ApprovalReadiness['place'] = 'placed';
       if (row.host === null) {
         place = (await choosePlace(tx, settings)) === undefined ? 'full' : 'free';
@@ -1167,6 +1173,20 @@ async function recordApprovalIn(
  * no host now but the history shows it once did. A tenant approved while the
  * estate was full has neither, so it is still placed when a place opens.
  */
+/** What the checks read of a register row: its facts, and the key its account holds. */
+async function checkedOf(tx: Tx, row: typeof tenantRegister.$inferSelect): Promise<CheckedTenant> {
+  const [held] = await tx
+    .select({ signupKey: account.signupKey })
+    .from(account)
+    .where(eq(account.accountId, row.accountId));
+  return {
+    tenantName: row.tenantName,
+    zitadelOrgId: row.zitadelOrgId,
+    slot: row.slot,
+    signupKey: held?.signupKey ?? null,
+  };
+}
+
 /** The tenant's payment state, or null when it has no billing record: that is unpaid. */
 async function paymentOf(tx: Tx, tenantId: string): Promise<PaymentState | null> {
   const [billing] = await tx

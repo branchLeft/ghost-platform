@@ -1,14 +1,16 @@
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   TenantNotPaidError,
   TenantSignInNotReadyError,
   failedChecks,
-  isPendingOrganisation,
   signInOf,
 } from '../src/approvalChecks.js';
+import { isPendingOrganisation } from '../src/signup.js';
 import type { EstateSettings } from '../src/estatePlacement.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { TenantNotBillableError } from '../src/billing.js';
+import { account } from '../src/schema.js';
 import { createFixture, TENANT_B, type Fixture } from './helpers.js';
 
 // What the owner's approval needs of a real tenant before it is recorded: it has paid, and its
@@ -17,7 +19,8 @@ import { createFixture, TENANT_B, type Fixture } from './helpers.js';
 
 const DIGEST = `sha256:${'e'.repeat(64)}`;
 const ONBOARDING = ['setup', 'web-address', 'first-deploy'];
-const PENDING = `pending:${'ab'.repeat(32)}`;
+const KEY = 'ab'.repeat(32);
+const PENDING = `pending:${KEY}`;
 
 let fx: Fixture;
 let owner: OwnerDb;
@@ -58,6 +61,22 @@ async function newTenant(organisation?: string): Promise<string> {
   return tenantId;
 }
 
+/** A real tenant whose organisation is a placeholder; its account holds `key`, by default the placeholder's own. */
+async function newPendingTenant(key?: string | null): Promise<string> {
+  counter += 1;
+  const hex = String(counter).padStart(64, '0');
+  const organisation = `pending:${hex}`;
+  const tenantId = await newTenant(organisation);
+  const held = key === undefined ? hex : key;
+  if (held !== null) {
+    await fx.adminDb
+      .update(account)
+      .set({ signupKey: held })
+      .where(eq(account.identityOrgId, organisation));
+  }
+  return tenantId;
+}
+
 const approvalFor = (tenantId: string, scopes: readonly string[] = ONBOARDING) => {
   counter += 1;
   return {
@@ -77,17 +96,22 @@ describe('the rules, as pure functions', () => {
   const tenant = (
     zitadelOrgId: string,
     tenantName: string | null = 'site',
-    slot: number | null = null
+    slot: number | null = null,
+    signupKey: string | null = null
   ) => ({
     zitadelOrgId,
     tenantName,
     slot,
+    signupKey,
   });
 
   it('reads an organisation as real, pending, exempt or refused', () => {
     expect(signInOf(tenant('org-12'))).toBe('ready');
     expect(signInOf(tenant('291834756102'))).toBe('ready');
-    expect(signInOf(tenant(PENDING))).toBe('after-approval');
+    expect(signInOf(tenant(PENDING, 'site', null, KEY))).toBe('after-approval');
+    // A placeholder its account does not vouch for can never be matched to anyone.
+    expect(signInOf(tenant(PENDING))).toBe('refused');
+    expect(signInOf(tenant(PENDING, 'site', null, 'cd'.repeat(32)))).toBe('refused');
     for (const refused of [
       'none:site',
       'None:site',
@@ -212,8 +236,7 @@ describe('payment', () => {
 
 describe('the identity organisation', () => {
   it('places a tenant whose organisation is a well-formed placeholder', async () => {
-    counter += 1;
-    const tenantId = await newTenant(`pending:${String(counter).padStart(64, '0')}`);
+    const tenantId = await newPendingTenant();
     await owner.markPaid(tenantId, 'INV-5');
     const result = await owner.approveAndPlace(approvalFor(tenantId), estate());
     expect(result.placement?.slot).toBe(1);
@@ -235,6 +258,22 @@ describe('the identity organisation', () => {
       TenantSignInNotReadyError
     );
     await nothingHappened(tenantId);
+  });
+
+  it.each([
+    ['holds no key', () => null],
+    ['holds another sign-up key', () => 'cd'.repeat(32)],
+  ])('refuses a placeholder whose account %s, even when paid', async (_why, key) => {
+    const tenantId = await newPendingTenant(key());
+    await owner.markPaid(tenantId, 'INV-14');
+    await expect(owner.approveAndPlace(approvalFor(tenantId), estate())).rejects.toBeInstanceOf(
+      TenantSignInNotReadyError
+    );
+    await nothingHappened(tenantId);
+    expect(await owner.approvalReadinessOf(tenantId, estate())).toMatchObject({
+      signIn: 'refused',
+      blockers: ['sign-in-not-ready'],
+    });
   });
 
   it('names payment before the organisation when both fail', async () => {
@@ -263,7 +302,7 @@ describe('the identity organisation', () => {
 
 describe('what the owner sees before approving', () => {
   it('says unpaid, what the sign-in is and whether there is room, and lists what blocks', async () => {
-    const tenantId = await newTenant(`pending:${String(counter).padStart(64, '0')}`);
+    const tenantId = await newPendingTenant();
     const settings = estate();
     expect(await owner.approvalReadinessOf(tenantId, settings)).toEqual({
       payment: 'unpaid',

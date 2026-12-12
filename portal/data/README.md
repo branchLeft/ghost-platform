@@ -388,7 +388,10 @@ approval for a real tenant, `approveAndPlace` holds two rules (`approvalChecks.t
 the one place that decides them). The tenant has paid: no billing record means
 unpaid, and `unpaid` and `overdue` are refused (`TenantNotPaidError`). Its identity
 organisation is a real id (no colon) or a well-formed `pending:` placeholder (the
-`pending:` mark and 64 lower-case hex digits); `none:` and anything else is refused
+`pending:` mark and 64 lower-case hex digits, `isPendingOrganisation`) whose
+account holds the same digits as its `signup_key`, since the sign-in job finds the
+sign-up by that key and a placeholder without it can never be given an organisation;
+`none:` and anything else is refused
 (`TenantSignInNotReadyError`), except the estate's own demo-tenant at slot 0 under
 `none:demo-tenant`, which needs neither. Payment is named first when both fail.
 A refusal records nothing and places nothing, and a tenant that pays or is given an
