@@ -2,6 +2,7 @@ import type { ExistingSmtp, ZitadelClient } from './client.js';
 import { assertInvariants, ROLE_PROSPECT } from './desired.js';
 import { ConfigError } from './errors.js';
 import { generateJourneyPassword } from './journey.js';
+import { ensureOrg } from './organisation.js';
 import type { JourneyPasswordStore } from './journey.js';
 import { isManaged, smtpDescription } from './smtp.js';
 import type { ApplicationKey, DesiredJourneyUser, DesiredState } from './desired.js';
@@ -198,21 +199,6 @@ export async function reconcile(
     },
     drift: actions.some((action) => action.status === 'drift'),
   };
-}
-
-async function ensureOrg(
-  client: ZitadelClient,
-  name: string,
-  record: (action: Action) => void
-): Promise<{ id: string }> {
-  const existing = await client.findOrg(name);
-  if (existing) {
-    record({ kind: 'organisation', name, status: 'unchanged' });
-    return existing;
-  }
-  const created = await client.createOrg(name);
-  record({ kind: 'organisation', name, status: 'created' });
-  return created;
 }
 
 function sameProvider(existing: ExistingSmtp, smtp: SmtpConfigLike): boolean {

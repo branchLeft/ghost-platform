@@ -11,7 +11,12 @@ type Json = Record<string, unknown>;
 
 const adminToken = (): string => readFileSync(tokenFile, 'utf8').trim();
 
-async function api(path: string, body: unknown, orgId?: string, bearer?: string): Promise<Json> {
+export async function api(
+  path: string,
+  body: unknown,
+  orgId?: string,
+  bearer?: string
+): Promise<Json> {
   const response = await fetch(`${url}${path}`, {
     method: 'POST',
     headers: {

@@ -21,6 +21,7 @@ const config = validateConfig({
   hostnames: {
     console: 'console.proof.test',
     portal: 'portal.proof.test',
+    frontdoor: 'front.proof.test',
     identity: 'id.proof.test',
   },
   tenants: [
@@ -95,9 +96,13 @@ describe('reconciling a real Zitadel', () => {
   it('creates two tenant organisations, and a second run changes nothing', async () => {
     const first = await reconcile(client, desiredState(config));
     expect(first.drift).toBe(false);
+    // The owner's and prospects' organisations may already exist: another proof
+    // in this directory reconciles the same instance first.
     expect(
-      first.actions.filter((a) => a.kind === 'organisation' && a.status === 'created')
-    ).toHaveLength(2 + 1);
+      first.actions.filter(
+        (a) => a.kind === 'organisation' && a.status === 'created' && a.name.startsWith('tenant-')
+      )
+    ).toHaveLength(2);
 
     const second = await reconcile(client, desiredState(config));
     expect(second.actions.every((a) => a.status === 'unchanged')).toBe(true);

@@ -1,8 +1,11 @@
 import type {
+  AttachClient,
   ExistingApplication,
   ExistingGrant,
   ExistingSmtp,
   ExistingUser,
+  ExistingUserGrant,
+  PersonContact,
   ZitadelClient,
 } from './client.js';
 import type { DesiredApplication } from './desired.js';
@@ -17,6 +20,10 @@ export type FetchLike = (
 }>;
 
 const DEFAULT_TIMEOUT_MS = 30000;
+/** Users asked for at a time when listing an organisation's users. */
+export const USER_PAGE_SIZE = 100;
+/** More users than this in one organisation is not a list a person made: stop. */
+const MAX_LISTED_USERS = 1_000_000;
 const MAX_TIMER_MS = 2147483647;
 
 export interface ManagementOptions {
@@ -125,7 +132,7 @@ async function untilAnswered<T>(
   }
 }
 
-export function managementClient(options: ManagementOptions): ZitadelClient {
+export function managementClient(options: ManagementOptions): ZitadelClient & AttachClient {
   const base = options.baseUrl.endsWith('/') ? options.baseUrl.slice(0, -1) : options.baseUrl;
   const timeoutMs = timeoutOf(options.timeoutMs);
 
@@ -255,11 +262,9 @@ export function managementClient(options: ManagementOptions): ZitadelClient {
       };
     },
     async createGrant(ownerOrgId, projectId, grantedOrgId, roleKeys) {
-      await call(
-        `/management/v1/projects/${encodeURIComponent(projectId)}/grants`,
-        { grantedOrgId, roleKeys },
-        ownerOrgId
-      );
+      const path = `/management/v1/projects/${encodeURIComponent(projectId)}/grants`;
+      const body = await call(path, { grantedOrgId, roleKeys }, ownerOrgId);
+      return { id: requireString(body, 'grantId', path) };
     },
     async listSmtp() {
       const path = '/admin/v1/smtp/_search';
@@ -335,6 +340,134 @@ export function managementClient(options: ManagementOptions): ZitadelClient {
         ownerOrgId
       );
       return { id: requireString(body, 'userId', path) };
+    },
+
+    async listHumanUserIds(orgId): Promise<readonly string[]> {
+      const path = '/management/v1/users/_search';
+      const ids: string[] = [];
+      const seen = new Set<string>();
+      for (let offset = 0; ;) {
+        const body = await call(
+          path,
+          {
+            query: {
+              offset: String(offset),
+              limit: USER_PAGE_SIZE,
+              asc: true,
+              // Oldest first, so a user who signs up while this runs lands on a
+              // page not yet read and never shifts one that was.
+              sortingColumn: 'USER_FIELD_NAME_CREATION_DATE',
+            },
+            queries: [{ typeQuery: { type: 'TYPE_HUMAN' } }],
+          },
+          orgId
+        );
+        const page = results(body, path);
+        if (page.length === 0) break;
+        let fresh = 0;
+        for (const entry of page) {
+          const id = requireString(entry, 'id', path);
+          if (!seen.has(id)) {
+            seen.add(id);
+            ids.push(id);
+            fresh += 1;
+          }
+        }
+        // A server that ignores the offset would answer the first page for ever.
+        if (fresh === 0 || ids.length > MAX_LISTED_USERS) {
+          throw new ZitadelShapeError(path, 'a page of users not seen before');
+        }
+        offset += page.length;
+        const total = Number(asRecord(body['details'])?.['totalResult']);
+        if (Number.isFinite(total) && offset >= total) break;
+      }
+      return ids;
+    },
+    async getPerson(orgId, userId): Promise<PersonContact | null> {
+      const path = '/management/v1/users/_search';
+      const matches = results(
+        await call(path, { queries: [{ inUserIdsQuery: { userIds: [userId] } }] }, orgId),
+        path
+      ).filter((entry) => entry['id'] === userId);
+      if (matches.length > 1) throw new ZitadelShapeError(path, 'one user for the id');
+      const entry = matches[0];
+      if (!entry) return null;
+      const human = asRecord(entry['human']);
+      const profile = asRecord(human?.['profile']);
+      const email = asRecord(human?.['email']);
+      return {
+        isHuman: human !== null,
+        state: typeof entry['state'] === 'string' ? entry['state'] : '',
+        email: typeof email?.['email'] === 'string' ? email['email'] : null,
+        emailVerified: email?.['isEmailVerified'] === true,
+        givenName: typeof profile?.['firstName'] === 'string' ? profile['firstName'] : '',
+        familyName: typeof profile?.['lastName'] === 'string' ? profile['lastName'] : '',
+      };
+    },
+    async getUserMetadata(orgId, userId, key) {
+      const path = `/management/v1/users/${encodeURIComponent(userId)}/metadata/_search`;
+      const matches = results(
+        await call(
+          path,
+          { queries: [{ keyQuery: { key, method: 'TEXT_QUERY_METHOD_EQUALS' } }] },
+          orgId
+        ),
+        path
+      ).filter((entry) => entry['key'] === key);
+      if (matches.length > 1) throw new ZitadelShapeError(path, `one value for ${key}`);
+      const entry = matches[0];
+      if (!entry) return null;
+      return Buffer.from(requireString(entry, 'value', path), 'base64').toString('utf8');
+    },
+    async setUserMetadata(orgId, userId, key, value) {
+      await call(
+        `/management/v1/users/${encodeURIComponent(userId)}/metadata/${encodeURIComponent(key)}`,
+        { value: Buffer.from(value, 'utf8').toString('base64') },
+        orgId
+      );
+    },
+    async createInvitableUser(orgId, user) {
+      const path = '/v2/users/human';
+      const body = await call(path, {
+        organization: { orgId },
+        username: user.username,
+        profile: { givenName: user.givenName, familyName: user.familyName },
+        // The address was verified when the visitor signed up; no password is
+        // set, so the invitation is the only way in.
+        email: { email: user.email, isVerified: true },
+      });
+      return { id: requireString(body, 'userId', path) };
+    },
+    async sendInvite(userId, urlTemplate) {
+      await call(`/v2/users/${encodeURIComponent(userId)}/invite_code`, {
+        sendCode: urlTemplate === undefined ? {} : { urlTemplate },
+      });
+    },
+    async findUserGrant(orgId, userId, projectId): Promise<ExistingUserGrant | null> {
+      const path = '/management/v1/users/grants/_search';
+      const matches = results(
+        await call(
+          path,
+          { queries: [{ userIdQuery: { userId } }, { projectIdQuery: { projectId } }] },
+          orgId
+        ),
+        path
+      ).filter((entry) => entry['userId'] === userId && entry['projectId'] === projectId);
+      if (matches.length > 1) throw new ZitadelShapeError(path, 'one grant for the user');
+      const entry = matches[0];
+      if (!entry) return null;
+      return {
+        id: requireString(entry, 'id', path),
+        projectGrantId: typeof entry['projectGrantId'] === 'string' ? entry['projectGrantId'] : '',
+        roleKeys: asStringArray(entry['roleKeys']),
+      };
+    },
+    async createUserGrant(orgId, userId, projectId, projectGrantId, roleKeys) {
+      await call(
+        `/management/v1/users/${encodeURIComponent(userId)}/grants`,
+        { projectId, projectGrantId, roleKeys },
+        orgId
+      );
     },
   };
 }

@@ -73,7 +73,7 @@ export interface ZitadelClient {
     projectId: string,
     grantedOrgId: string,
     roleKeys: readonly string[]
-  ): Promise<void>;
+  ): Promise<{ id: string }>;
   listSmtp(): Promise<readonly ExistingSmtp[]>;
   /** Creates an inactive provider. `host` is `name:port`; the account name is
    * the sender address. */
@@ -89,4 +89,70 @@ export interface ZitadelClient {
     user: DesiredJourneyUser,
     password: string
   ): Promise<{ id: string }>;
+}
+
+/** A person as the identity service holds them. The address is here so the one
+ * command that makes the customer's login can copy it into that login; nothing
+ * else may read, print or store it. */
+export interface PersonContact {
+  readonly isHuman: boolean;
+  readonly state: string;
+  readonly email: string | null;
+  readonly emailVerified: boolean;
+  readonly givenName: string;
+  readonly familyName: string;
+}
+
+/** A role a user holds on a project, as Zitadel reports it. The user's own
+ * details are deliberately not carried. */
+export interface ExistingUserGrant {
+  readonly id: string;
+  readonly projectGrantId: string;
+  readonly roleKeys: readonly string[];
+}
+
+/** A login made for a customer. The address is verified already (it was
+ * verified at sign-up), and no password is set: the customer sets one from the
+ * invitation. */
+export interface InvitableUser {
+  readonly username: string;
+  readonly givenName: string;
+  readonly familyName: string;
+  readonly email: string;
+}
+
+/** What the `attach` command needs: the reconciler's own organisation, project
+ * and grant calls, and the reads and writes on people. It holds no call that
+ * deletes or changes an existing user. */
+export interface AttachClient extends Pick<
+  ZitadelClient,
+  | 'findOrg'
+  | 'createOrg'
+  | 'findProject'
+  | 'listRoleKeys'
+  | 'findGrant'
+  | 'createGrant'
+  | 'findUser'
+> {
+  /** Every human user's id in the organisation, all pages. */
+  listHumanUserIds(orgId: string): Promise<readonly string[]>;
+  getPerson(orgId: string, userId: string): Promise<PersonContact | null>;
+  getUserMetadata(orgId: string, userId: string, key: string): Promise<string | null>;
+  setUserMetadata(orgId: string, userId: string, key: string, value: string): Promise<void>;
+  createInvitableUser(orgId: string, user: InvitableUser): Promise<{ id: string }>;
+  /** Sends the invitation mail. `urlTemplate` may use `{{.Code}}`, `{{.UserID}}`
+   * and `{{.OrgID}}`. */
+  sendInvite(userId: string, urlTemplate?: string): Promise<void>;
+  findUserGrant(
+    orgId: string,
+    userId: string,
+    projectId: string
+  ): Promise<ExistingUserGrant | null>;
+  createUserGrant(
+    orgId: string,
+    userId: string,
+    projectId: string,
+    projectGrantId: string,
+    roleKeys: readonly string[]
+  ): Promise<void>;
 }

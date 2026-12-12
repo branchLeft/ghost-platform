@@ -132,6 +132,91 @@ from anywhere that can reach the sign-in service.
 The owner's procedure, and how the credential is stored and rotated, is in
 `ghost-platform-docs`, `owner-console-recovery-runbook.md`.
 
+## Attaching a customer's login
+
+`attach` turns a sign-up into somewhere to sign in: for each item it finds or
+makes the organisation `tenant-<site>`, its `tenant-admin` project grant, one
+login inside it for the person who signed up, that login's own `tenant-admin`
+grant, and sends them the invitation. It reports the organisation id for each
+item, for a separate program to record. It never reads or writes the tenant
+register, and it never uses `--register`.
+
+```bash
+ZITADEL_URL=https://<identity hostname> ZITADEL_TOKEN_FILE=/path/to/token \
+  IDENTITY_AWAITING_FILE=/path/to/awaiting.json IDENTITY_RESULTS_FILE=/path/to/results.json \
+  [ZITADEL_INVITE_URL_TEMPLATE='https://<identity hostname>/...{{.Code}}...{{.UserID}}...'] \
+  node dist/attach-cli.js
+```
+
+**Input**, `IDENTITY_AWAITING_FILE`, one JSON document, at most 100 entries, each
+exactly these three fields and no others (the key is the SHA-256 of the visitor's
+subject, as the sign-up function stores it after `pending:`, `src/signupKey.ts`):
+
+```json
+{"version":1,"awaiting":[{"accountId":"<uuid, lower-case>","siteName":"<site name>","signupKey":"<64 lower-case hex>"}]}
+```
+
+**Output**, `IDENTITY_RESULTS_FILE`, written whole (a temporary file beside it,
+synced, renamed; mode 0600), one entry per account in list order, only after
+every entry has been tried:
+
+```json
+{"version":1,"results":[
+  {"accountId":"<uuid>","outcome":"attached","organisationId":"<id>"},
+  {"accountId":"<uuid>","outcome":"failed","code":"NO_MATCH"}]}
+```
+
+`organisationId` is the organisation's id, whether this run made it or found it
+there. A failure is one of these fixed codes and carries no free text:
+`INVALID_ITEM`, `INSTANCE_NOT_READY` (the reconciler has not run), `NO_MATCH`,
+`AMBIGUOUS_MATCH`, `ADDRESS_NOT_VERIFIED`, `PERSON_NOT_ACTIVE`,
+`SIGNUP_ALREADY_ATTACHED` (that person already has another site), `ORG_DRIFT`,
+`GRANT_DRIFT`, `USER_DRIFT`, `USERNAME_TAKEN`, `IDENTITY_SERVICE_ERROR`,
+`INTERNAL_ERROR`. Exit status 0 when every entry is attached, 1 when any failed,
+2 when it would not start (bad JSON, `version` not 1, a duplicate account id, more
+than 100 entries, a variable missing): then no results file is written. A failed
+entry never stops the rest, and no output holds an address, a subject or a key. An
+entry with no usable account id has nowhere to be filed and gets no result (counted
+on stderr, exit 1).
+
+- **No database login.** It holds the identity credential only, read from a file,
+  and refuses to start if any variable naming a database (`PG*`, `*DATABASE*`,
+  `*POSTGRES*`, `*_DB_*`) is set.
+- **Finding the person.** It lists the prospect organisation's human users, all
+  pages, hashes each id and matches the whole key. None, or more than one, is a
+  refusal and nothing is made. The address comes from the identity service, only
+  when a login is still to be made, only if verified, and goes into the new
+  login's request body and nowhere else.
+- **Safe to repeat.** Each step looks before it makes. Before it makes the
+  organisation it writes the site name on the visitor's own user (metadata
+  `attach-site`): an existing organisation of that name without that note was not
+  made by this command and is refused as `ORG_DRIFT`, never adopted. The invitation
+  is sent after the grants and noted on the new login (`attach-invited`); a run
+  that finds the login without the note sends it, so a crash before the invitation
+  is healed, and a crash in the instant between sending and noting it mails the
+  customer once more.
+- **The login name** is `<site>-admin`. Zitadel keeps login names unique across the
+  whole instance, so someone who registers that name first makes it `USERNAME_TAKEN`
+  until it is removed. No address is accepted as a login name here.
+- **The invitation link** goes to Zitadel's own page unless
+  `ZITADEL_INVITE_URL_TEMPLATE` names the sign-in service's page for accepting an
+  invitation (https, with `{{.Code}}` and `{{.UserID}}`).
+
+**What the customer sees.** The visitor already has a login in the prospect
+organisation, and a Zitadel user cannot move organisations, so this makes a second
+login, in their own organisation, with the same verified address. They get one
+invitation email, follow it to set a password, and sign in to the portal as that
+login. Their sign-up login is not a way into the portal. They now hold two
+passwords for the same address.
+
+**Registration policy.** Zitadel's default login policy has self-registration on
+for every organisation (read on v4.19.4). Pinning it (off at the instance default,
+on only in `branchleft-prospects`) is not done here: it is a read-modify-write of
+the whole instance policy through the admin API plus a custom policy for the
+prospect organisation, both accepted by v4.19.4, and whether the sign-in page then
+shows or hides registration cannot be checked without the sign-in service's own
+pages.
+
 ## Journey test user
 
 The live portal journey signs in as one seeded human. An optional

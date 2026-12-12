@@ -82,7 +82,9 @@ export class FakeZitadel implements ZitadelClient {
     roleKeys: readonly string[]
   ) {
     this.writes += 1;
-    this.grants.set(grantedOrgId, { id: this.next('grant'), roleKeys });
+    const id = this.next('grant');
+    this.grants.set(grantedOrgId, { id, roleKeys });
+    return { id };
   }
 
   async findUser(_owner: string, userName: string) {
