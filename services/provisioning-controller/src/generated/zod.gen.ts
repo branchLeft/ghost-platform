@@ -77,7 +77,6 @@ export const zDepartureStep = z.enum([
     'remove-app-host-slot',
     'withdraw-mail-dns',
     'revoke-media-credential',
-    'revoke-state-credential',
     'erase-media',
     'purge-media-cache',
     'drop-database',

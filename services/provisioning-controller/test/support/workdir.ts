@@ -53,9 +53,10 @@ export class Workdir {
       approvalsFile: this.path('approvals.json'),
       registerFile: this.path('register.json'),
       hosts: Object.fromEntries(
-        ['controller', 'db-host', 'app-host', 'storage-gateway', 'source-host', 'edge', 'dns'].map(
-          (name) => [name, spec]
-        )
+        ['controller', 'db-host', 'app-host', 'storage-gateway', 'edge', 'dns'].map((name) => [
+          name,
+          spec,
+        ])
       ),
       retry: { maxAttempts: 2, baseDelayMs: 1, maxDelayMs: 2 },
       ...overrides,

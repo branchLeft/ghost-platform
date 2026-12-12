@@ -174,7 +174,6 @@ describe('executeDeparture: a normal run', () => {
     expect(result.notApplicable.map((k) => k.split('/')[1])).toEqual([
       'withdraw-mail-dns',
       'revoke-media-credential',
-      'revoke-state-credential',
       'erase-media',
       'purge-media-cache',
       'erase-backup-identity',

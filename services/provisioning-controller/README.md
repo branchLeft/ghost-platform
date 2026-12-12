@@ -20,9 +20,9 @@ executes nothing and writes nothing.
   stops the run before the edge is asked to publish anything.
 - **Steps that do not apply.** A step the register makes empty is planned in its place with a typed
   `notApplicable` reason, which is also one of its `inputs`, so its `inputDigest` is its own. The
-  register's facts are: no hostnames (`push-first-commit`, `publish-mail-dns`, `publish-hostnames`
-  are `no-hostnames`); `mail: false` (`publish-mail-dns` is `mail-off`); `mediaMode: "s3"` (both
-  storage-gateway mints are `s3-media`, and the media step names the placeholder secrets it stands
+  register's facts are: no hostnames (`publish-mail-dns` and `publish-hostnames` are
+  `no-hostnames`); `mail: false` (`publish-mail-dns` is `mail-off`); `mediaMode: "s3"` (the
+  storage-gateway media mint is `s3-media`, and it names the placeholder secrets it stands
   in for in `inputs.placeholders`, never a value); `backups: false` (`enrol-backups` is
   `backups-off`). `mail`, `mediaMode` and `backups` default to the applicable choice when absent, so
   a register that says nothing plans every step as before. An empty hostname list is a private slot,
@@ -230,8 +230,7 @@ something must still write those files on the controller host, and, for a paying
 owners file's relay (the provisioning API writes `owners.json` on approval; copying it into the
 controller's inputs directory is not built); `publish-hostnames` still takes
 its port from the register, not from the claim (`claimOf` is the way a
-deployment's edge step reads the host's number); `confirm-register-assignment` and `escrow-stack-passphrase` go through the fallback, having
-no program of their own. The host needs the owner script and node installed before the `owner` verb
+deployment's edge step reads the host's number); `confirm-register-assignment` goes through the fallback, having no program of its own. The host needs the owner script and node installed before the `owner` verb
 works; until a role does, the step is recorded failed as `program-missing`.
 
 ### The slot key and the first deploy

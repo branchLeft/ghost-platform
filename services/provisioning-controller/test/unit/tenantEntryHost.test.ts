@@ -509,10 +509,10 @@ describe('TenantEntryHost: what stops the run', () => {
     const seen: string[] = [];
     const fallback: HostEntryPoint = { run: async (r) => void seen.push(r.id) };
     const adapter = new TenantEntryHost({ transport: entry, inputs: new FakeInputs(), fallback });
-    for (const id of ['first-deploy', 'push-first-commit', 'enrol-backups'] as const) {
+    for (const id of ['first-deploy', 'publish-hostnames', 'enrol-backups'] as const) {
       await adapter.run(request(id));
     }
-    expect(seen).toEqual(['first-deploy', 'push-first-commit', 'enrol-backups']);
+    expect(seen).toEqual(['first-deploy', 'publish-hostnames', 'enrol-backups']);
     expect(entry.sent).toEqual([]);
   });
 });

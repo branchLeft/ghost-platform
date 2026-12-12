@@ -111,7 +111,7 @@ export type DepartureProgressType = 'run-started' | 'step-started' | 'step-compl
 /**
  * One step of a departure, as `DepartureStepId` in the controller's plan.
  */
-export type DepartureStep = 'take-final-export' | 'withdraw-hostnames' | 'remove-app-host-slot' | 'withdraw-mail-dns' | 'revoke-media-credential' | 'revoke-state-credential' | 'erase-media' | 'purge-media-cache' | 'drop-database' | 'erase-backup-identity' | 'close-portal-organisation';
+export type DepartureStep = 'take-final-export' | 'withdraw-hostnames' | 'remove-app-host-slot' | 'withdraw-mail-dns' | 'revoke-media-credential' | 'erase-media' | 'purge-media-cache' | 'drop-database' | 'erase-backup-identity' | 'close-portal-organisation';
 
 export type ErrorBody = {
     code: ErrorCode;
