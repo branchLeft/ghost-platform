@@ -1,5 +1,5 @@
 {
-  "id": "0b00feba-de96-4c84-b13f-ff9e217369e2",
+  "id": "760f8c78-deb8-400a-81fd-446db4f788bf",
   "prevId": "f32e3b8a-37ca-4fba-b6be-1551b40df547",
   "version": "7",
   "dialect": "postgresql",
@@ -27,6 +27,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "signup_key": {
+          "name": "signup_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -35,8 +41,13 @@
       "uniqueConstraints": {
         "account_identity_org_id_unique": {
           "name": "account_identity_org_id_unique",
-          "columns": ["identity_org_id"],
-          "nullsNotDistinct": false
+          "nullsNotDistinct": false,
+          "columns": ["identity_org_id"]
+        },
+        "account_signup_key_unique": {
+          "name": "account_signup_key_unique",
+          "nullsNotDistinct": false,
+          "columns": ["signup_key"]
         }
       },
       "policies": {
@@ -48,7 +59,12 @@
           "using": "\"portal\".\"account\".\"account_id\" = (SELECT \"portal\".\"tenant_register\".\"account_id\" FROM \"portal\".\"tenant_register\" WHERE \"portal\".\"tenant_register\".\"tenant_id\" = public.bound_tenant())"
         }
       },
-      "checkConstraints": {},
+      "checkConstraints": {
+        "account_signup_key_shape": {
+          "name": "account_signup_key_shape",
+          "value": "\"portal\".\"account\".\"signup_key\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
       "isRLSEnabled": true
     },
     "portal.approval": {
@@ -112,21 +128,21 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "approval_tenant_id_tenant_register_tenant_id_fk": {
           "name": "approval_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "approval",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -184,12 +200,12 @@
         "connected_domain_tenant_id_tenant_register_tenant_id_fk": {
           "name": "connected_domain_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "connected_domain",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -253,12 +269,12 @@
         "custom_domain_request_tenant_id_tenant_register_tenant_id_fk": {
           "name": "custom_domain_request_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "custom_domain_request",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -313,12 +329,12 @@
         "demo_end_request_demo_id_demo_request_demo_id_fk": {
           "name": "demo_end_request_demo_id_demo_request_demo_id_fk",
           "tableFrom": "demo_end_request",
-          "columnsFrom": ["demo_id"],
           "tableTo": "demo_request",
           "schemaTo": "portal",
+          "columnsFrom": ["demo_id"],
           "columnsTo": ["demo_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -401,12 +417,12 @@
         "demo_extension_request_demo_id_demo_request_demo_id_fk": {
           "name": "demo_extension_request_demo_id_demo_request_demo_id_fk",
           "tableFrom": "demo_extension_request",
-          "columnsFrom": ["demo_id"],
           "tableTo": "demo_request",
           "schemaTo": "portal",
+          "columnsFrom": ["demo_id"],
           "columnsTo": ["demo_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -562,10 +578,10 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"portal\".\"demo_request\".\"claim_open\"",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -634,6 +650,54 @@
       },
       "isRLSEnabled": true
     },
+    "portal.demo_slot_binding": {
+      "name": "demo_slot_binding",
+      "schema": "portal",
+      "columns": {
+        "demo_id": {
+          "name": "demo_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "slot": {
+          "name": "slot",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bound_at": {
+          "name": "bound_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "demo_slot_binding_demo_id_demo_request_demo_id_fk": {
+          "name": "demo_slot_binding_demo_id_demo_request_demo_id_fk",
+          "tableFrom": "demo_slot_binding",
+          "tableTo": "demo_request",
+          "schemaTo": "portal",
+          "columnsFrom": ["demo_id"],
+          "columnsTo": ["demo_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "demo_slot_binding_slot_range": {
+          "name": "demo_slot_binding_slot_range",
+          "value": "\"portal\".\"demo_slot_binding\".\"slot\" BETWEEN 0 AND 5"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "portal.demo_state_event": {
       "name": "demo_state_event",
       "schema": "portal",
@@ -700,12 +764,12 @@
         "demo_state_event_continues_previous_fk": {
           "name": "demo_state_event_continues_previous_fk",
           "tableFrom": "demo_state_event",
-          "columnsFrom": ["demo_id", "previous_sequence", "from_state"],
           "tableTo": "demo_state_event",
           "schemaTo": "portal",
+          "columnsFrom": ["demo_id", "previous_sequence", "from_state"],
           "columnsTo": ["demo_id", "sequence", "to_state"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -717,8 +781,8 @@
       "uniqueConstraints": {
         "demo_state_event_demo_sequence_state_unique": {
           "name": "demo_state_event_demo_sequence_state_unique",
-          "columns": ["demo_id", "sequence", "to_state"],
-          "nullsNotDistinct": false
+          "nullsNotDistinct": false,
+          "columns": ["demo_id", "sequence", "to_state"]
         }
       },
       "policies": {},
@@ -794,22 +858,22 @@
         "document_acceptance_tenant_id_tenant_register_tenant_id_fk": {
           "name": "document_acceptance_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "document_acceptance",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "document_acceptance_kind_version_document_version_kind_version_fk": {
           "name": "document_acceptance_kind_version_document_version_kind_version_fk",
           "tableFrom": "document_acceptance",
-          "columnsFrom": ["kind", "version"],
           "tableTo": "document_version",
           "schemaTo": "portal",
+          "columnsFrom": ["kind", "version"],
           "columnsTo": ["kind", "version"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -980,12 +1044,12 @@
         "health_reading_tenant_id_tenant_register_tenant_id_fk": {
           "name": "health_reading_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "health_reading",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1038,8 +1102,8 @@
       "uniqueConstraints": {
         "hostname_register_demo_id_unique": {
           "name": "hostname_register_demo_id_unique",
-          "columns": ["demo_id"],
-          "nullsNotDistinct": false
+          "nullsNotDistinct": false,
+          "columns": ["demo_id"]
         }
       },
       "policies": {},
@@ -1074,12 +1138,12 @@
         "hostname_retirement_label_hostname_register_label_fk": {
           "name": "hostname_retirement_label_hostname_register_label_fk",
           "tableFrom": "hostname_retirement",
-          "columnsFrom": ["label"],
           "tableTo": "hostname_register",
           "schemaTo": "portal",
+          "columnsFrom": ["label"],
           "columnsTo": ["label"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1153,20 +1217,20 @@
         "moderation_item_tenant_id_tenant_register_tenant_id_fk": {
           "name": "moderation_item_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "moderation_item",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "moderation_item_subject_unique": {
           "name": "moderation_item_subject_unique",
-          "columns": ["tenant_id", "subject_kind", "subject_id"],
-          "nullsNotDistinct": false
+          "nullsNotDistinct": false,
+          "columns": ["tenant_id", "subject_kind", "subject_id"]
         }
       },
       "policies": {
@@ -1245,12 +1309,12 @@
         "moderation_setting_tenant_id_tenant_register_tenant_id_fk": {
           "name": "moderation_setting_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "moderation_setting",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1312,12 +1376,12 @@
         "professional_enquiry_tenant_id_tenant_register_tenant_id_fk": {
           "name": "professional_enquiry_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "professional_enquiry",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1381,12 +1445,12 @@
         "support_access_reading_tenant_id_tenant_register_tenant_id_fk": {
           "name": "support_access_reading_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "support_access_reading",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1457,22 +1521,22 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"portal\".\"support_access_request\".\"status\" = 'open'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "support_access_request_tenant_id_tenant_register_tenant_id_fk": {
           "name": "support_access_request_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "support_access_request",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1537,12 +1601,12 @@
         "tenant_billing_tenant_id_tenant_register_tenant_id_fk": {
           "name": "tenant_billing_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "tenant_billing",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1609,12 +1673,12 @@
         "tenant_erasure_request_tenant_id_tenant_register_tenant_id_fk": {
           "name": "tenant_erasure_request_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "tenant_erasure_request",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1728,21 +1792,21 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "tenant_history_tenant_id_tenant_register_tenant_id_fk": {
           "name": "tenant_history_tenant_id_tenant_register_tenant_id_fk",
           "tableFrom": "tenant_history",
-          "columnsFrom": ["tenant_id"],
           "tableTo": "tenant_register",
           "schemaTo": "portal",
+          "columnsFrom": ["tenant_id"],
           "columnsTo": ["tenant_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1950,50 +2014,50 @@
         "tenant_register_account_id_account_account_id_fk": {
           "name": "tenant_register_account_id_account_account_id_fk",
           "tableFrom": "tenant_register",
-          "columnsFrom": ["account_id"],
           "tableTo": "account",
           "schemaTo": "portal",
+          "columnsFrom": ["account_id"],
           "columnsTo": ["account_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "tenant_register_zitadel_org_id_unique": {
           "name": "tenant_register_zitadel_org_id_unique",
-          "columns": ["zitadel_org_id"],
-          "nullsNotDistinct": false
+          "nullsNotDistinct": false,
+          "columns": ["zitadel_org_id"]
         },
         "tenant_register_host_slot_unique": {
           "name": "tenant_register_host_slot_unique",
-          "columns": ["host", "slot"],
-          "nullsNotDistinct": false
+          "nullsNotDistinct": false,
+          "columns": ["host", "slot"]
         },
         "tenant_register_state_folder_unique": {
           "name": "tenant_register_state_folder_unique",
-          "columns": ["state_folder"],
-          "nullsNotDistinct": false
+          "nullsNotDistinct": false,
+          "columns": ["state_folder"]
         },
         "tenant_register_media_folder_unique": {
           "name": "tenant_register_media_folder_unique",
-          "columns": ["media_folder"],
-          "nullsNotDistinct": false
+          "nullsNotDistinct": false,
+          "columns": ["media_folder"]
         },
         "tenant_register_host_port_unique": {
           "name": "tenant_register_host_port_unique",
-          "columns": ["host", "app_host_port"],
-          "nullsNotDistinct": false
+          "nullsNotDistinct": false,
+          "columns": ["host", "app_host_port"]
         },
         "tenant_register_host_uid_unique": {
           "name": "tenant_register_host_uid_unique",
-          "columns": ["host", "app_host_uid"],
-          "nullsNotDistinct": false
+          "nullsNotDistinct": false,
+          "columns": ["host", "app_host_uid"]
         },
         "tenant_register_tenant_name_unique": {
           "name": "tenant_register_tenant_name_unique",
-          "columns": ["tenant_name"],
-          "nullsNotDistinct": false
+          "nullsNotDistinct": false,
+          "columns": ["tenant_name"]
         }
       },
       "policies": {
@@ -2099,64 +2163,16 @@
         }
       },
       "isRLSEnabled": true
-    },
-    "portal.demo_slot_binding": {
-      "name": "demo_slot_binding",
-      "schema": "portal",
-      "columns": {
-        "demo_id": {
-          "name": "demo_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "slot": {
-          "name": "slot",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "bound_at": {
-          "name": "bound_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "demo_slot_binding_demo_id_demo_request_demo_id_fk": {
-          "name": "demo_slot_binding_demo_id_demo_request_demo_id_fk",
-          "tableFrom": "demo_slot_binding",
-          "columnsFrom": ["demo_id"],
-          "tableTo": "demo_request",
-          "schemaTo": "portal",
-          "columnsTo": ["demo_id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "demo_slot_binding_slot_range": {
-          "name": "demo_slot_binding_slot_range",
-          "value": "\"portal\".\"demo_slot_binding\".\"slot\" BETWEEN 0 AND 5"
-        }
-      },
-      "isRLSEnabled": false
     }
   },
   "enums": {},
   "schemas": {
     "portal": "portal"
   },
-  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
+  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},

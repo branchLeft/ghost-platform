@@ -28,7 +28,7 @@ const LOOKALIKE_RAISE = `    RAISE EXCEPTION 'the sign-up name is too like a nam
 const LOCK = "PERFORM pg_advisory_xact_lock(hashtextextended('portal.accept_signup', 0));";
 const REPEAT = "RETURN 'repeat';";
 const LABEL = "PERFORM set_config('portal.changed_by', 'signup', true);";
-const ORG = "v_org := 'pending:' || encode(sha256(convert_to(p_subject, 'UTF8')), 'hex');";
+const ORG = "v_org := 'pending:' || v_key;";
 
 let fx: Fixture;
 let prospect: ProspectDb;

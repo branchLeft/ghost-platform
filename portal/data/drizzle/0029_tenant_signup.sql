@@ -1,3 +1,6 @@
+ALTER TABLE "portal"."account" ADD COLUMN "signup_key" text;--> statement-breakpoint
+ALTER TABLE "portal"."account" ADD CONSTRAINT "account_signup_key_unique" UNIQUE("signup_key");--> statement-breakpoint
+ALTER TABLE "portal"."account" ADD CONSTRAINT "account_signup_key_shape" CHECK ("portal"."account"."signup_key" ~ '^[0-9a-f]{64}$');--> statement-breakpoint
 -- A sign-up makes the customer's record and reserves its site name, in one step
 -- the database decides. The visitor-facing role is given no table: the only way
 -- for it to start a tenant is to call portal.accept_signup, which takes the
@@ -14,9 +17,13 @@
 -- keep their name for good.
 --
 -- The identity organisation does not exist yet when a visitor signs up. The row
--- holds a placeholder, 'pending:' and the SHA-256 of the subject, which no
--- identity-provider organisation id can equal. It is also the key that makes a
--- repeat of the same sign-up one row and holds each identity to one open sign-up.
+-- holds a placeholder, 'pending:' and the SHA-256 of the subject (lower-case hex),
+-- which no identity-provider organisation id can equal. The same digest is kept as
+-- account.signup_key, and that column, not the placeholder, is what makes a repeat of
+-- the same sign-up one row and holds each identity to one open sign-up: a later job
+-- replaces the placeholder with the real organisation id, and the key stays. Nothing
+-- else of the visitor is stored: no address and no plain subject. Tenant erasure
+-- nulls the key (erase_tenant_history, below).
 
 -- Two names are look-alikes when this gives them the same text: case and hyphens
 -- do not count, a zero reads as an o, a one or an i as an l, rn as m and vv as w.
@@ -59,8 +66,8 @@ DECLARE
   -- Unapproved sign-ups held at once. The approval API stops answering above 10,000
   -- register rows, so strangers must not be able to fill the register.
   signup_cap constant integer := 500;
+  v_key text;
   v_org text;
-  v_existing text;
   v_account uuid;
   v_skeleton text;
   v_unapproved integer;
@@ -77,12 +84,16 @@ BEGIN
   -- One sign-up at a time, so the look-alike check sees every name already won.
   PERFORM pg_advisory_xact_lock(hashtextextended('portal.accept_signup', 0));
 
-  v_org := 'pending:' || encode(sha256(convert_to(p_subject, 'UTF8')), 'hex');
-  SELECT r.tenant_name INTO v_existing
-    FROM portal.tenant_register AS r
-   WHERE r.zitadel_org_id = v_org;
+  v_key := encode(sha256(convert_to(p_subject, 'UTF8')), 'hex');
+  v_org := 'pending:' || v_key;
+  SELECT a.account_id INTO v_account
+    FROM portal.account AS a
+   WHERE a.signup_key = v_key;
   IF FOUND THEN
-    IF v_existing = p_name THEN
+    IF EXISTS (
+      SELECT 1 FROM portal.tenant_register AS r
+       WHERE r.account_id = v_account AND r.tenant_name = p_name
+    ) THEN
       RETURN 'repeat';
     END IF;
     RAISE EXCEPTION 'this identity already has an open sign-up'
@@ -126,7 +137,8 @@ BEGIN
 
   -- The label the history keeps is this function's own, whatever the caller bound.
   PERFORM set_config('portal.changed_by', 'signup', true);
-  INSERT INTO portal.account (identity_org_id) VALUES (v_org) RETURNING account_id INTO v_account;
+  INSERT INTO portal.account (identity_org_id, signup_key) VALUES (v_org, v_key)
+  RETURNING account_id INTO v_account;
   INSERT INTO portal.tenant_register (tenant_id, zitadel_org_id, kind, tenant_name, account_id)
   VALUES (gen_random_uuid(), v_org, 'REAL', p_name, v_account);
   RETURN 'created';
@@ -134,3 +146,59 @@ END
 $$;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION portal.accept_signup(text, text) FROM PUBLIC;
+--> statement-breakpoint
+-- Tenant erasure also removes what ties the tenant to the identity that signed up. This
+-- replaces migration 0025's function whole, with the same guard and the same history
+-- step, and adds two more. The account's signup_key is nulled, unless another tenant of
+-- the account has not yet reached key_destroyed; and a 'pending:' placeholder
+-- organisation, which carries the same digest, is overwritten on the tenant's register
+-- row and (when the key is nulled) on its account, so the digest is left in no row. It
+-- runs with its owner's rights, a fixed search_path and every object named by schema.
+-- The return value still counts history rows only.
+CREATE OR REPLACE FUNCTION portal.erase_tenant_history(p_tenant_id uuid) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  touched integer;
+  v_account uuid;
+BEGIN
+  -- Only a tenant whose erasure has reached key_destroyed may be erased: the
+  -- owner role cannot use this to rewrite any other tenant's history.
+  IF NOT EXISTS (
+    SELECT 1 FROM portal.tenant_erasure_request AS r
+     WHERE r.tenant_id = p_tenant_id AND r.status = 'key_destroyed'
+  ) THEN
+    RAISE EXCEPTION 'the tenant''s erasure has not reached key_destroyed'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  UPDATE portal.tenant_history AS h
+     SET old_value = CASE WHEN h.field IN ('mail_domain', 'host') THEN NULL ELSE h.old_value END,
+         new_value = CASE WHEN h.field IN ('mail_domain', 'host') THEN NULL ELSE h.new_value END,
+         changed_by = NULL,
+         values_erased = h.values_erased OR h.field IN ('mail_domain', 'host')
+   WHERE h.tenant_id = p_tenant_id
+     AND (h.changed_by IS NOT NULL OR h.field IN ('mail_domain', 'host'));
+  GET DIAGNOSTICS touched = ROW_COUNT;
+
+  UPDATE portal.tenant_register AS t
+     SET zitadel_org_id = 'erased:' || t.tenant_id::text
+   WHERE t.tenant_id = p_tenant_id AND left(t.zitadel_org_id, 8) = 'pending:';
+  SELECT t.account_id INTO v_account FROM portal.tenant_register AS t WHERE t.tenant_id = p_tenant_id;
+  IF v_account IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM portal.tenant_register AS o
+     WHERE o.account_id = v_account AND o.tenant_id <> p_tenant_id
+       AND NOT EXISTS (
+         SELECT 1 FROM portal.tenant_erasure_request AS e
+          WHERE e.tenant_id = o.tenant_id AND e.status = 'key_destroyed'
+       )
+  ) THEN
+    UPDATE portal.account AS a
+       SET signup_key = NULL,
+           identity_org_id = CASE WHEN left(a.identity_org_id, 8) = 'pending:'
+                                  THEN 'erased:' || a.account_id::text ELSE a.identity_org_id END
+     WHERE a.account_id = v_account;
+  END IF;
+  RETURN touched;
+END
+$$;

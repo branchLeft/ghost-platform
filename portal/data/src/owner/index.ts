@@ -136,6 +136,12 @@ import { TenantNotRegisteredError, type TenantRegistration } from '../tenant/ses
 
 export { InvalidTenantNameError, TenantNameTakenError } from '../tenantName.js';
 export {
+  PENDING_ORGANISATION_PREFIX,
+  isPendingOrganisation,
+  pendingOrganisationFor,
+  signupKeyFor,
+} from '../signup.js';
+export {
   ALL_APPROVAL_SCOPES,
   ApprovalConflictError,
   InvalidApprovalError,

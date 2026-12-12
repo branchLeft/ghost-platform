@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { UNIQUE_VIOLATION, readDatabaseError } from './databaseError.js';
 import { InvalidTenantNameError, TenantNameTakenError, normaliseTenantName } from './tenantName.js';
 
@@ -8,6 +9,30 @@ export { InvalidTenantNameError, TenantNameTakenError };
 /** The stored form of the name a visitor chose, or `InvalidTenantNameError`. */
 export function parseSignupName(value: unknown): string {
   return normaliseTenantName(value);
+}
+
+/** The prefix of an identity organisation that does not exist yet: a sign-up the owner has not approved and placed. */
+export const PENDING_ORGANISATION_PREFIX = 'pending:';
+
+/** The key of a sign-up: the SHA-256 of the verified subject's UTF-8 bytes, 64 lower-case hex characters. */
+export function signupKeyFor(subject: string): string {
+  return createHash('sha256').update(subject, 'utf8').digest('hex');
+}
+
+/**
+ * The placeholder `portal.accept_signup` stores as the identity organisation: `pending:` and the
+ * subject's signup key. Another program recomputes it to match a visitor to a sign-up, so the exact
+ * format is pinned by a test against the database function's own output.
+ */
+export function pendingOrganisationFor(subject: string): string {
+  return `${PENDING_ORGANISATION_PREFIX}${signupKeyFor(subject)}`;
+}
+
+const PENDING_ORGANISATION = /^pending:[0-9a-f]{64}$/;
+
+/** True for exactly the placeholder's format, and for no real organisation id. */
+export function isPendingOrganisation(value: unknown): value is string {
+  return typeof value === 'string' && PENDING_ORGANISATION.test(value);
 }
 
 /** What a sign-up came to: a new record, or the same sign-up arriving again. */

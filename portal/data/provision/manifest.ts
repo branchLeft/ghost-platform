@@ -860,6 +860,14 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=d73a1489b4134c8042fd2881fff68df788b7783d51dd563bc1fd931671f51179 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: TENANT_SIGNUP,
+        fingerprint:
+          'src=6c0278a1e473843a724357438e7f1d7762d3626603ea82c9e622df0fe358d139 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   'portal.name_skeleton(pg_catalog.text)': {
     since: TENANT_SIGNUP,
@@ -871,7 +879,7 @@ export const FUNCTIONS: Record<
     since: TENANT_SIGNUP,
     definer: true,
     fingerprint:
-      'src=c33a6c206c619b0d2f20fc66f03ca620aecd95b20a2bf383ece7b9f185493fbe lang=plpgsql ' +
+      'src=f2a930953026a2a360bd86d071640e87f996b5a23da9d54d0586615d0edb3eec lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {
@@ -1483,6 +1491,18 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         'ON portal.account USING btree (account_id)',
       'index portal.account_identity_org_id_unique CREATE UNIQUE INDEX ' +
         'account_identity_org_id_unique ON portal.account USING btree (identity_org_id)',
+    ],
+    added: [
+      {
+        since: TENANT_SIGNUP,
+        lines: [
+          `column signup_key text notnull=false ${PLAIN}`,
+          "constraint account_signup_key_shape CHECK ((signup_key ~ '^[0-9a-f]{64}$'::text))",
+          'constraint account_signup_key_unique UNIQUE (signup_key)',
+          'index portal.account_signup_key_unique CREATE UNIQUE INDEX account_signup_key_unique ' +
+            'ON portal.account USING btree (signup_key)',
+        ],
+      },
     ],
   },
   'portal.health_reading': {

@@ -254,8 +254,16 @@ export const account = portal
       accountId: uuid('account_id').primaryKey().defaultRandom(),
       identityOrgId: text('identity_org_id').notNull().unique(),
       createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+      // What ties a sign-up to the identity that made it: the SHA-256 of the sign-in
+      // subject, lower-case hex, the same digest the `pending:` placeholder carries.
+      // Unique, so each identity holds one open sign-up even after a later job replaces
+      // the placeholder with the real organisation id. Null for an account no sign-up
+      // made, and null again once the tenant's erasure reaches key_destroyed.
+      signupKey: text('signup_key'),
     },
     (table) => [
+      unique('account_signup_key_unique').on(table.signupKey),
+      check('account_signup_key_shape', sql`${table.signupKey} ~ '^[0-9a-f]{64}$'`),
       pgPolicy('tenant_account', {
         as: 'permissive',
         for: 'select',

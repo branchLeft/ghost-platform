@@ -112,10 +112,18 @@ and the register row. The front door's role is given no table: the function take
 session's subject and the visitor's name and nothing else, so a place, a tier, a
 limit or an identity organisation cannot be sent. The row is a `REAL` tenant with the
 name, no place and no tier. Its identity organisation is the placeholder `pending:`
-and the SHA-256 of the subject, which no identity-provider organisation can equal; it
-is also the key that makes the same sign-up again one row (`repeat`) and holds each
-identity to one open sign-up (`SignupAlreadyOpenError`). The record keeps no address
-and no subject, only that one-way key.
+and the SHA-256 of the subject (64 lower-case hex characters), which no
+identity-provider organisation can equal. The same digest is kept as
+`account.signup_key` (unique, null for an account no sign-up made). The key, not the
+placeholder, makes the same sign-up again one row (`repeat`) and holds each identity to
+one open sign-up (`SignupAlreadyOpenError`), so that still holds after a later job
+replaces the placeholder with the real organisation id. `signupKeyFor`,
+`pendingOrganisationFor` and `isPendingOrganisation` (exported from `prospect` and
+`owner`) build and recognise the placeholder for a program that recomputes it; a test
+pins its exact format. The record keeps no address and no plain subject, only that
+one-way key. Tenant erasure (`erase_tenant_history`, run by `recordKeyDestroyed`) nulls
+the key and overwrites a `pending:` placeholder, unless another tenant of the account has
+not yet been erased.
 
 The function refuses, leaving no row and naming no name, a name that is not the stored
 shape (`signup_name_shape`; plain ASCII only, so a letter from another script or the
@@ -127,11 +135,18 @@ or reserved name once case, hyphens and look-alike characters are set aside
 (`signup_name_lookalike`: `0` as `o`, `1` and `i` as `l`, `rn` as `m`, `vv` as `w`;
 `portal.name_skeleton`). Sign-ups run one at a time under an advisory lock, so
 look-alike spellings sent together give one winner. No role can delete a register row, so
-the name of an abandoned sign-up or of a tenant that left is never given back.
+the name of an abandoned sign-up or of a tenant that left is never given back; nothing
+expires an abandoned sign-up (undecided). At most 500 sign-ups wait unapproved: past
+that the function refuses a new one (`signup_capacity`, with a `signup_capacity`
+warning line in the server log to alert on) and still answers a repeat, so strangers
+cannot fill the register the approval API reads (it stops answering above 10,000 rows).
+The reserved names are read by a test from `infra/hosts/projects.ts`, the placement
+rings, the tiers and the products, which fails when one is not reserved.
 
 Nobody holds EXECUTE on `portal.accept_signup` in the manifest: giving it to
-`portal_prospect` is a separate, owner-merged change. The organisation is attached,
-and the place allocated, by later steps; nothing here creates either.
+`portal_prospect` is one manifest line in its own small change (an agent merge, no
+CODEOWNERS path). The organisation is attached, and the place allocated, by later steps;
+nothing here creates either.
 
 ### Raw SQL
 

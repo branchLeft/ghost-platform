@@ -58,6 +58,10 @@ export {
   TenantNameLookalikeError,
   TenantNameReservedError,
   type SignupOutcome,
+  PENDING_ORGANISATION_PREFIX,
+  isPendingOrganisation,
+  pendingOrganisationFor,
+  signupKeyFor,
 } from '../signup.js';
 
 /**
