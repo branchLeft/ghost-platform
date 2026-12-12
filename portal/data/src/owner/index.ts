@@ -179,6 +179,10 @@ export {
   type PaymentState,
 } from '../billing.js';
 export { TenantNotRegisteredError } from '../tenant/session.js';
+export { InvalidTenantIdError, parseTenantId } from '../tenantId.js';
+export { parseTenantKind } from '../tenantKind.js';
+export { normaliseTenantName } from '../tenantName.js';
+export { parsePlacement } from '../tenantSettings.js';
 export {
   DemoHasNoTierError,
   HISTORY_FIELDS,
@@ -201,6 +205,12 @@ export {
 export interface NewTenantRegistration extends TenantRegistration {
   /** Absent for a demo slot, which has no customer name. */
   tenantName?: string;
+}
+
+/** A register row's identity: who the tenant is, as `registerTenant` wrote it. */
+export interface RegisteredTenant extends TenantRegistration {
+  /** The normalised name, or null for a tenant registered without one. */
+  readonly tenantName: string | null;
 }
 
 /**
@@ -576,6 +586,26 @@ export class OwnerDb {
         .where(eq(tenantHistory.tenantId, id))
         .orderBy(asc(tenantHistory.changedAt), asc(tenantHistory.historyId));
       return rows.map(deriveHistoryEntry);
+    });
+  }
+
+  /**
+   * One tenant's identity as the register holds it; null when it is not
+   * registered. It reads the row `registerTenant` wrote, so a caller can tell a
+   * repeated registration from a conflicting one.
+   */
+  async registrationOf(tenantId: string): Promise<RegisteredTenant | null> {
+    const id = parseTenantId(tenantId);
+    return this.run(async (tx) => {
+      const [row] = await tx.select().from(tenantRegister).where(eq(tenantRegister.tenantId, id));
+      return row
+        ? {
+            tenantId: row.tenantId,
+            zitadelOrgId: row.zitadelOrgId,
+            kind: parseTenantKind(row.kind),
+            tenantName: row.tenantName,
+          }
+        : null;
     });
   }
 
