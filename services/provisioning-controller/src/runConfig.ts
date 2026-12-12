@@ -4,7 +4,13 @@ import type { RetryPolicy } from './executePorts.js';
 import { ENTRY_POINTS, type EntryPoint } from './plan.js';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { parseDatabaseConfig, type DatabaseConfig } from './dbConfig.js';
-import { parseDbEntry, parseSshEntry, type ParsedDbEntry } from './sshEntryConfig.js';
+import {
+  parseDbEntry,
+  parseEdgeEntry,
+  parseSshEntry,
+  type ParsedDbEntry,
+  type ParsedEdgeEntry,
+} from './sshEntryConfig.js';
 import type { SshEntryConfig } from './sshEntryTransport.js';
 
 /** What one deployment decides: where the files are and which program serves each entry point. */
@@ -22,6 +28,8 @@ export interface RunConfig {
   readonly tenantEntryFiles?: TenantEntryFiles;
   /** The tenant database host and the hand-over directory; present exactly when `sshEntry` is. */
   readonly dbEntry?: ParsedDbEntry;
+  /** The tenant edge's entry program and the platform zone; needs `sshEntry`, and absent unless named. */
+  readonly edgeEntry?: ParsedEdgeEntry;
   readonly retry?: RetryPolicy;
   readonly reportTimeoutMs?: number;
 }
@@ -42,6 +50,7 @@ const TOP_KEYS = [
   'hosts',
   'sshEntry',
   'dbEntry',
+  'edgeEntry',
   'retry',
   'reportTimeoutMs',
 ];
@@ -149,6 +158,15 @@ export function parseRunConfig(value: unknown): RunConfig {
       ? parseDbEntry(rawDb, ssh.transport, problems)
       : undefined;
 
+  const rawEdge = value['edgeEntry'];
+  if (value['sshEntry'] === undefined && rawEdge !== undefined) {
+    problems.push('edgeEntry needs sshEntry');
+  }
+  const edge =
+    ssh !== undefined && rawEdge !== undefined
+      ? parseEdgeEntry(rawEdge, ssh.transport, problems)
+      : undefined;
+
   let retry: RetryPolicy | undefined;
   const rawRetry = value['retry'];
   if (rawRetry !== undefined) {
@@ -183,6 +201,7 @@ export function parseRunConfig(value: unknown): RunConfig {
     hosts,
     ...(ssh !== undefined && { sshEntry: ssh.transport, tenantEntryFiles: ssh.files }),
     ...(db !== undefined && { dbEntry: db }),
+    ...(edge !== undefined && { edgeEntry: edge }),
     ...(retry !== undefined && { retry }),
     ...(reportTimeoutMs !== undefined && { reportTimeoutMs: reportTimeoutMs as number }),
   };
