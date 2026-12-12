@@ -336,7 +336,6 @@ describe('the two applications built on the shell', () => {
       createTenantPortal({
         ...common,
         publicOrigin: origin,
-        allowedOrgIds: new Set(['org-x']),
         db: {} as TenantDb,
         ...(limited ? { trustedProxies: parseTrustedProxies(EDGE) } : {}),
       }),

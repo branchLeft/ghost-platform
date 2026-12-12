@@ -10,7 +10,7 @@ path.
 | Entry point | `src/tenant/main.ts` | `src/console/main.ts` |
 | Hostname | its own (`PORTAL_PUBLIC_ORIGIN`) | its own (`CONSOLE_PUBLIC_ORIGIN`) |
 | Sign-in client | the portal client only | the console client only |
-| Role and organisations | `tenant-admin`, the reconciled tenant organisations | `owner`, the owner organisation alone |
+| Role and organisations | `tenant-admin`, the organisations the register holds a row for, asked at each sign-in | `owner`, the owner organisation alone |
 | Storage | `portal-data/tenant` (`TenantDb`) | `portal-data/owner` (`OwnerDb`) |
 
 Every visible string is an ALL_CAPS placeholder; real copy needs the owner's

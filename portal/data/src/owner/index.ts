@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, arrayContains, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import {
   TenantNotBillableError,
@@ -77,6 +77,7 @@ import {
 import {
   NoPlacementCapacityError,
   PLACEMENT_LOCK_KEY,
+  TenantReturnRefusedError,
   parseEstateSettings,
   type EstateSettings,
 } from '../estatePlacement.js';
@@ -179,6 +180,8 @@ export {
   InvalidEstateSettingsError,
   NoPlacementCapacityError,
   PER_HOST_LIMIT_MAX,
+  PLACEMENT_LOCK_KEY,
+  TenantReturnRefusedError,
   parseEstateSettings,
   type EstateSettings,
 } from '../estatePlacement.js';
@@ -522,34 +525,15 @@ export class OwnerDb {
 
   /**
    * Records the owner's approval and, in the same transaction, gives a real
-   * tenant that has no place its host, slot and storage names. This is where a
-   * new customer's site gets somewhere to run: the controller reads the
-   * approval and the row together, so nothing else is edited, deployed or
-   * restarted.
+   * tenant that has no place its host, slot and storage names, so the
+   * controller reads the approval and a complete row together.
    *
-   * - One transaction-scoped advisory lock orders every placement, so two
-   *   approvals racing for the last place cannot both take it.
-   * - The host is the first in `estate.hosts` whose occupied rows (a count of
-   *   the register) are under `estate.perHostLimit`. The slot is one above the
-   *   highest number ever recorded for that host in the history, never the
-   *   lowest free one: a slot's name also names its database, escrowed
-   *   passphrase and backup identity, and a reused name would meet the previous
-   *   tenant's leftovers. Capacity and numbering are separate questions.
-   * - Called again with the same approval it returns what is already there and
-   *   writes nothing. A second approval for a tenant that already has a place is
-   *   recorded and moves nothing. An approval recorded earlier and replayed after
-   *   its tenant has left its place does not give the place back; one recorded
-   *   earlier for a tenant that never had a place (before the estate's settings
-   *   existed) does place it.
-   * - With no room on any host it throws `NoPlacementCapacityError`, and the
-   *   transaction ends with nothing allocated and the approval not recorded:
-   *   the caller tries again when a place has opened.
-   * - A departure approval, and the approval of a tenant that is not a real
-   *   tenant (a demo slot), is recorded as `recordApproval` records it and
-   *   places nothing.
-   *
-   * It writes only columns the owner role already holds UPDATE on, and the
-   * history is written by the register's own trigger.
+   * One advisory lock orders every placement. The host is the first listed with
+   * room; the slot is one above the highest ever recorded for it in the history,
+   * never the lowest free. The same approval again returns what is there; with no
+   * room it throws `NoPlacementCapacityError` and records nothing. A departure,
+   * or a demo slot, is recorded and placed nowhere. The rules and their reasons
+   * are in this package's README ("The approval places").
    */
   async approveAndPlace(
     input: {
@@ -580,11 +564,14 @@ export class OwnerDb {
           .for('update');
         if (row === undefined) throw new SettingTenantNotRegisteredError();
         if (row.kind !== 'REAL') return { approval: recorded, placement: null, facts: null };
+        // A tenant that has left, or whose departure is recorded, gets no place whatever the
+        // approval: a replay of one already recorded changes nothing, and a new one is refused
+        // and not recorded. A return is not designed.
+        if (await hasLeft(tx, row)) {
+          if (inserted) throw new TenantReturnRefusedError();
+          return placedView(recorded, row);
+        }
         if (row.host !== null) return placedView(recorded, row);
-        // An approval recorded before and replayed (the reconcile runs again after a restart)
-        // must not give a place back to a tenant that has since left it. Only an approval this
-        // call recorded, or a tenant that never had a place, is placed.
-        if (!inserted && (await everPlaced(tx, row.tenantId))) return placedView(recorded, row);
 
         const chosen = await choosePlace(tx, settings);
         if (chosen === undefined) throw new NoPlacementCapacityError();
@@ -1141,14 +1128,25 @@ async function recordApprovalIn(
   return { approval: have, inserted: added.length > 0 };
 }
 
-/** Whether the history shows the tenant ever held a host: a tenant that left one is not placed again by a replay. */
-async function everPlaced(tx: Tx, tenantId: string): Promise<boolean> {
-  const [row] = await tx
+/**
+ * Whether the tenant has left: its departure approval is recorded, or it holds
+ * no host now but the history shows it once did. A tenant approved while the
+ * estate was full has neither, so it is still placed when a place opens.
+ */
+async function hasLeft(tx: Tx, row: typeof tenantRegister.$inferSelect): Promise<boolean> {
+  const [departing] = await tx
+    .select({ approvalId: approval.approvalId })
+    .from(approval)
+    .where(and(eq(approval.tenantId, row.tenantId), arrayContains(approval.scopes, ['departure'])))
+    .limit(1);
+  if (departing !== undefined) return true;
+  if (row.host !== null) return false;
+  const [held] = await tx
     .select({ historyId: tenantHistory.historyId })
     .from(tenantHistory)
-    .where(and(eq(tenantHistory.tenantId, tenantId), eq(tenantHistory.field, 'host')))
+    .where(and(eq(tenantHistory.tenantId, row.tenantId), eq(tenantHistory.field, 'host')))
     .limit(1);
-  return row !== undefined;
+  return held !== undefined;
 }
 
 /** An approval, and where its tenant runs and what the controller plans it from. */

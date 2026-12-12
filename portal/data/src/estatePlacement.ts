@@ -49,6 +49,19 @@ export class NoPlacementCapacityError extends Error {
   }
 }
 
+/**
+ * The tenant has been placed before (or its departure is recorded), so it is
+ * given no place and the approval is not recorded. A return is not designed.
+ * Unlike `NoPlacementCapacityError` it never clears by waiting: retrying is
+ * pointless, so a caller must not.
+ */
+export class TenantReturnRefusedError extends Error {
+  constructor() {
+    super('a tenant that has left is not placed again');
+    this.name = 'TenantReturnRefusedError';
+  }
+}
+
 const KNOWN_KEYS = ['hosts', 'perHostLimit', 'mediaBucket', 'imageDigest', 'mediaMode'] as const;
 
 /**

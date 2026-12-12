@@ -23,7 +23,6 @@ const portalOn = (origin: string, db: TenantDb) =>
     clientId: CLIENT_PORTAL,
     projectId: PROJECT_ID,
     publicOrigin: origin,
-    allowedOrgIds: new Set([ORG_A, ORG_B]),
     db,
     secureCookies: false,
     clock: () => NOW,

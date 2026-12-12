@@ -1,3 +1,5 @@
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   CLAIM_RECORDER_LABEL,
@@ -275,13 +277,24 @@ describe('a claim that is not the shape the host’s allocator makes', () => {
 
 /** Holds the placement lock in a transaction of its own until `release` is called. */
 async function holdPlacementLock(): Promise<{ release: () => Promise<void> }> {
-  const client = await fx.owner.connect();
-  await client.query('BEGIN');
-  await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [PLACEMENT_LOCK_KEY]);
+  let letGo!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    letGo = resolve;
+  });
+  let taken!: () => void;
+  const held = new Promise<void>((resolve) => {
+    taken = resolve;
+  });
+  const transaction = drizzle(fx.owner).transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${PLACEMENT_LOCK_KEY}::bigint)`);
+    taken();
+    await gate;
+  });
+  await held;
   return {
     release: async () => {
-      await client.query('COMMIT');
-      client.release();
+      letGo();
+      await transaction;
     },
   };
 }
@@ -374,8 +387,8 @@ describe('a recorder stopped halfway', () => {
     expect(await pending(recording)).toBe(true);
 
     // The recorder's own session is killed while it waits: the process died mid-run.
-    const killed = await fx.admin.query(
-      `SELECT pg_terminate_backend(pid) AS ok FROM pg_stat_activity
+    const killed = await drizzle(fx.admin).execute(
+      sql`SELECT pg_terminate_backend(pid) AS ok FROM pg_stat_activity
         WHERE datname = current_database() AND wait_event_type = 'Lock' AND state = 'active'
           AND query LIKE '%pg_advisory_xact_lock%' AND pid <> pg_backend_pid()`
     );

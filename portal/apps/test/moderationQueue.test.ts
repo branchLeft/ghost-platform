@@ -64,7 +64,6 @@ const portalOn = (
     clientId: CLIENT_PORTAL,
     projectId: PROJECT_ID,
     publicOrigin: origin,
-    allowedOrgIds: new Set([ORG_A, ORG_B]),
     db: options.kind === 'REAL' ? realKind(store) : store,
     secureCookies: false,
     clock: () => NOW,
