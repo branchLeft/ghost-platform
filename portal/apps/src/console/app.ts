@@ -13,6 +13,7 @@ import { renderSupportQueue } from '../shell/supportAccessHtml.js';
 import { createShell, type Signed } from '../shell/app.js';
 import { createApprovalReconciler } from './approvalReconcile.js';
 import { createDeparturesScreen, DEPARTURES_PATH } from './departuresScreen.js';
+import { createBillingScreen } from './billingScreen.js';
 import { createDocumentsScreen } from './documentsScreen.js';
 import { createRequestsScreen, QUEUE_PATH, type ProvisioningOptions } from './requestsScreen.js';
 import { createTicketsScreen } from './ticketsScreen.js';
@@ -75,6 +76,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     (approval) => options.db.recordApproval(approval)
   );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
+  const billing = createBillingScreen(options.db, options.ownerOrgId);
   // An approval the API accepted but the database write lost is written again when the owner
   // opens either list (and on the timer in main.ts): see approvalReconcile.ts.
   const reconciler =
@@ -120,12 +122,14 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...tickets.nav,
       ...departures.nav,
       ...documents.nav,
+      ...billing.nav,
     ],
     pages: {
       ...reconciling(requests.pages, [QUEUE_PATH]),
       ...tickets.pages,
       ...reconciling(departures.pages, [DEPARTURES_PATH]),
       ...documents.pages,
+      ...billing.pages,
     },
     formLimits: documents.formLimits,
     signOutLabel: 'SIGN_OUT',
@@ -155,6 +159,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...tickets.actions,
       ...departures.actions,
       ...documents.actions,
+      ...billing.actions,
       // The only thing the queue can do: mark one tenant's open request dealt
       // with. It writes the status and nothing else, and deletes nothing.
       '/support-requests/dealt-with': async (_bound, _identity, form) => {
