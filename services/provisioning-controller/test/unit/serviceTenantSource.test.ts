@@ -78,6 +78,7 @@ class Register extends FakePool {
 const JSON_HEADER = { 'content-type': 'application/json' };
 const t = (credential: string): Record<string, string> => ({ 'x-tenant-credential': credential });
 const o = (): Record<string, string> => ({ 'x-owner-credential': OWNER_CREDENTIAL });
+const o2 = (value: string): Record<string, string> => ({ 'x-owner-credential': value });
 const ASK = JSON.stringify({ tier: 'essentials' });
 // A synthetic address: the console sends the verified sign-up address with an Essentials approve.
 const ADDRESS = 'someone.private@example.test';
@@ -337,19 +338,40 @@ describe('a register that cannot answer refuses, and records nothing', () => {
 });
 
 describe('what the service says and reads', () => {
-  it('reads as the controller role, in a read-only transaction, with one fixed statement', async () => {
+  it('reads the register once for a call a tenant or the owner could have made', async () => {
     await startOn([placed(CUSTOMER)]);
     await raw(running.baseUrl, 'GET', `/tenants/${CUSTOMER}`, { headers: t(CUSTOMER_CREDENTIAL) });
-    expect(register.log.slice(0, 4)).toEqual([
-      'BEGIN READ ONLY',
-      'SET LOCAL ROLE portal_controller',
-      expect.stringContaining('FROM portal.tenant_register'),
-      'COMMIT',
-    ]);
-    for (const text of register.log) {
-      expect(text).not.toMatch(/\b(INSERT|UPDATE|DELETE|TRUNCATE|GRANT|CREATE|ALTER|DROP)\b/i);
+    expect(register.reads).toBe(1);
+    await raw(running.baseUrl, 'GET', '/promotion-requests', { headers: o() });
+    expect(register.reads).toBe(2);
+  });
+
+  it('does not read the register for a header that can be no credential, and answers as before', async () => {
+    await startOn([placed(CUSTOMER)]);
+    for (const headers of [t('junk'), o2('junk'), t('x'.repeat(64)), t('A'.repeat(64))]) {
+      const answer = await raw(running.baseUrl, 'GET', `/tenants/${CUSTOMER}`, { headers });
+      expect([answer.status, answer.json]).toEqual([401, { code: 'unauthenticated' }]);
     }
-    expect(register.values.every((v) => v === undefined || v.length === 0)).toBe(true);
+    const owner = await raw(running.baseUrl, 'GET', '/promotion-requests', { headers: o2('junk') });
+    expect(owner.status).toBe(401);
+    expect(register.reads).toBe(0);
+  });
+
+  it('still reads for a value shaped like a tenant credential, which only the register can place', async () => {
+    await startOn([placed(CUSTOMER), placed(TENANT_A, 0)]);
+    const guess = await raw(running.baseUrl, 'GET', `/tenants/${CUSTOMER}`, {
+      headers: t('0'.repeat(64)),
+    });
+    expect([guess.status, register.reads]).toEqual([401, 1]);
+    // A real credential for another served tenant is still told apart: 403, not 401.
+    const other = await raw(running.baseUrl, 'GET', `/tenants/${CUSTOMER}`, {
+      headers: t(TENANT_A_CREDENTIAL),
+    });
+    expect([other.status, register.reads]).toEqual([403, 2]);
+    const wrongKind = await raw(running.baseUrl, 'GET', '/promotion-requests', {
+      headers: t(TENANT_A_CREDENTIAL),
+    });
+    expect(wrongKind.status).toBe(403);
   });
 
   it('puts no address, tenant id or database text in any problem code, error or answer', async () => {

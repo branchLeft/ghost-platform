@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
-import type { PortalDbReader } from '../dbReaders.js';
+import { openPortalPool, type OpenedPool } from '../dbConfig.js';
+import { readRegisterRows, PortalDbReader } from '../dbReaders.js';
+import { ServiceConfigError, type RegisterDatabaseConfig } from './config.js';
 
 /**
  * Where the provisioning API's tenants come from when they are not a file: the
  * portal database's register. It is read as the controller role, SELECT only, and
  * only for the four columns that say which tenants exist, what kind they are and
- * whether they have a place. Nothing here writes, and no statement is built from
- * a value.
+ * whether they have a place. The statement is in `dbReaders.ts`, with the controller's
+ * other reads. Nothing here writes, and no statement is built from a value.
  *
  * Every read is of the register as it is now. Nothing is kept between calls, so a
  * customer added after the service started is served at its next call and one
@@ -74,11 +76,6 @@ export function isServed(row: RegisterRow | undefined, departureApproved: boolea
 /** The most tenants one read accepts. Beyond it the register is refused, not truncated. */
 export const MAX_TENANTS = 10_000;
 
-const QUERY = `SELECT r.tenant_id, r.kind, r.host, r.slot
-  FROM portal.tenant_register r
- ORDER BY r.tenant_id
- LIMIT ${String(MAX_TENANTS + 1)}`;
-
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function asRow(raw: Record<string, unknown>): RegisterRow {
@@ -108,11 +105,9 @@ export class DatabaseTenantSource implements TenantSource {
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new TenantSourceError('timeout')), this.options.timeoutMs);
     });
-    const read = this.reader
-      .read((query) => query(QUERY))
-      .catch((cause: unknown) => {
-        throw cause instanceof TenantSourceError ? cause : new TenantSourceError('unreachable');
-      });
+    const read = readRegisterRows(this.reader, MAX_TENANTS).catch((cause: unknown) => {
+      throw cause instanceof TenantSourceError ? cause : new TenantSourceError('unreachable');
+    });
     let rows: readonly Record<string, unknown>[];
     try {
       rows = await Promise.race([read, timeout]);
@@ -128,4 +123,30 @@ export class DatabaseTenantSource implements TenantSource {
     }
     return new RegisterSnapshot(parsed);
   }
+}
+
+/**
+ * Opens the database source from its settings. Whatever stops it (a password file the trusted-file
+ * checks refuse, one that is empty, a driver that will not load) is one `ServiceConfigError`, the
+ * same refusal to start as any other bad setting, and says only that it could not be opened:
+ * never a path's text, a password or the database's words. There is no other source to fall to.
+ */
+export async function openDatabaseTenantSource(
+  config: RegisterDatabaseConfig,
+  open: typeof openPortalPool = openPortalPool
+): Promise<{ readonly source: DatabaseTenantSource; readonly pool: OpenedPool }> {
+  let pool: OpenedPool;
+  try {
+    pool = await open(config.database);
+  } catch {
+    throw new ServiceConfigError(
+      'the register database settings cannot be used: it was not opened'
+    );
+  }
+  return {
+    source: new DatabaseTenantSource(new PortalDbReader(pool.pool), {
+      timeoutMs: config.timeoutMs,
+    }),
+    pool,
+  };
 }

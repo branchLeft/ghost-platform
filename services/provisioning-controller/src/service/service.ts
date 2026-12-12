@@ -56,11 +56,20 @@ export interface ServiceOptions {
   readonly onError?: (error: unknown) => void;
 }
 
-/** Whether the call carries a credential in either header, whoever it is for. */
-function presentsCredential(request: IncomingMessage): boolean {
+/** What a tenant's credential looks like: the 64 lower-case hex digits of an HMAC-SHA256. */
+const TENANT_CREDENTIAL_SHAPE = /^[0-9a-f]{64}$/;
+
+/**
+ * Whether a call carries something that could be a credential: a value in either header that is
+ * the owner's credential, or has the shape of a tenant's. Anything else matches no credential
+ * whatever the register says, so the call is answered 401 as it would be after a read, and the
+ * register is not read for it. A value of the right shape is read for, because only the register
+ * can say whether it was issued to a tenant (403) or to nobody (401).
+ */
+function mightBeCredential(request: IncomingMessage, owner: string): boolean {
   return ['x-owner-credential', 'x-tenant-credential'].some((name) => {
     const value = request.headers[name];
-    return typeof value === 'string' && value !== '';
+    return typeof value === 'string' && (value === owner || TENANT_CREDENTIAL_SHAPE.test(value));
   });
 }
 
@@ -264,7 +273,7 @@ export function createService(options: ServiceOptions): Service {
     }
     // A call with no credential is refused (401) before anything about a tenant is looked at, so
     // it does not cost the database a read.
-    if (source === undefined || !presentsCredential(request)) {
+    if (source === undefined || !mightBeCredential(request, credentials.owner)) {
       contract(request, response);
       return;
     }

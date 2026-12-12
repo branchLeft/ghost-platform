@@ -1,4 +1,8 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { openPortalPool } from '../../src/dbConfig.js';
 import { PortalDbReader } from '../../src/dbReaders.js';
 import { ServiceConfigError, readServiceConfig } from '../../src/service/config.js';
 import { createService } from '../../src/service/service.js';
@@ -7,6 +11,7 @@ import {
   MAX_TENANTS,
   TenantSourceError,
   isServed,
+  openDatabaseTenantSource,
 } from '../../src/service/tenantSource.js';
 import { NO_DOCUMENTS_PENDING } from '../../mock/noDocumentsGate.js';
 import { FakePool, databaseError } from '../support/fakePool.js';
@@ -189,5 +194,70 @@ describe('who is served', () => {
     ['a customer that has left', row('REAL', false), true, false],
   ])('%s', (_name, one, departing, served) => {
     expect(isServed(one, departing)).toBe(served);
+  });
+});
+
+describe('a database source that cannot be opened ends the start the way any bad setting does', () => {
+  const settings = (passwordFile: string) => ({
+    host: 'db.example.test',
+    port: 5432,
+    name: 'portal',
+    user: 'a_login',
+    passwordFile,
+    tls: {},
+  });
+  const dir = mkdtempSync(join(tmpdir(), 'register-db-'));
+  const file = (name: string, mode: number, text = 'a-password\n'): string => {
+    const path = join(dir, name);
+    writeFileSync(path, text);
+    chmodSync(path, mode);
+    return path;
+  };
+
+  it.each([
+    ['readable by others', file('open', 0o644)],
+    ['writable by others', file('writable', 0o620)],
+    ['missing', join(dir, 'missing')],
+    ['empty', file('empty', 0o600, '')],
+  ])(
+    'refuses a password file that is %s as a ServiceConfigError, naming no path or password',
+    async (_name, path) => {
+      const error = await openDatabaseTenantSource({
+        database: settings(path),
+        timeoutMs: 1000,
+      }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ServiceConfigError);
+      expect((error as Error).message).not.toMatch(/register-db-|a-password/);
+    }
+  );
+
+  it('opens with a usable file, and uses the pool it was given', async () => {
+    const path = file('good', 0o600);
+    let closed = false;
+    const opened = await openDatabaseTenantSource(
+      { database: settings(path), timeoutMs: 1000 },
+      (config) =>
+        openPortalPool(config, {
+          loadDriver: () =>
+            Promise.resolve({
+              Pool: class {
+                connect(): Promise<unknown> {
+                  return Promise.resolve({});
+                }
+                end(): Promise<void> {
+                  closed = true;
+                  return Promise.resolve();
+                }
+                on(): unknown {
+                  return undefined;
+                }
+              },
+            }),
+        })
+    );
+    expect(opened.source).toBeInstanceOf(DatabaseTenantSource);
+    await opened.pool.close();
+    expect(closed).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
   });
 });
