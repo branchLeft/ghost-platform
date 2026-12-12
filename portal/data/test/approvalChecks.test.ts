@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  TenantNameMissingError,
   TenantNotPaidError,
   TenantSignInNotReadyError,
   failedChecks,
@@ -49,14 +50,14 @@ function estate(): EstateSettings {
 }
 
 /** A real tenant, not paid, with the organisation given; returns its id. */
-async function newTenant(organisation?: string): Promise<string> {
+async function newTenant(organisation?: string, named = true): Promise<string> {
   counter += 1;
   const tenantId = uuidOf('cccccccc', counter);
   await owner.registerTenant({
     tenantId,
     zitadelOrgId: organisation ?? `org-${String(counter)}`,
     kind: 'REAL',
-    tenantName: `check-${String(counter)}`,
+    ...(named ? { tenantName: `check-${String(counter)}` } : {}),
   });
   return tenantId;
 }
@@ -140,6 +141,15 @@ describe('the rules, as pure functions', () => {
     ]) {
       expect(failedChecks(near, 'paid')).toEqual(['sign-in-not-ready']);
     }
+  });
+
+  it('refuses a tenant with no name, after payment and before sign-in', () => {
+    expect(failedChecks(tenant('org-1', null), 'paid')).toEqual(['name-missing']);
+    expect(failedChecks(tenant('none:x', null), null)).toEqual([
+      'not-paid',
+      'name-missing',
+      'sign-in-not-ready',
+    ]);
   });
 
   it('names payment first, and treats no billing record as unpaid', () => {
@@ -231,6 +241,75 @@ describe('payment', () => {
     const result = await owner.approveAndPlace(approvalFor(TENANT_B), estate());
     expect(result.placement).toBeNull();
     expect(await owner.approvalsOf(TENANT_B)).toHaveLength(1);
+  });
+});
+
+describe('the tenant has a name', () => {
+  it('refuses a paid tenant with a real organisation and no name, and records nothing', async () => {
+    const tenantId = await newTenant(undefined, false);
+    await owner.markPaid(tenantId, 'INV-15');
+    await expect(owner.approveAndPlace(approvalFor(tenantId), estate())).rejects.toBeInstanceOf(
+      TenantNameMissingError
+    );
+    await nothingHappened(tenantId);
+    expect(await owner.approvalReadinessOf(tenantId, estate())).toMatchObject({
+      blockers: ['name-missing'],
+    });
+  });
+});
+
+describe('with no estate settings: the file decides only whether a place is given', () => {
+  it('refuses an unpaid tenant, and records nothing', async () => {
+    const tenantId = await newTenant();
+    await expect(owner.approveAndPlace(approvalFor(tenantId))).rejects.toBeInstanceOf(
+      TenantNotPaidError
+    );
+    await nothingHappened(tenantId);
+  });
+
+  it('refuses an unusable organisation and a missing name, and records nothing', async () => {
+    counter += 1;
+    const bad = await newTenant(`none:site-${String(counter)}`);
+    await owner.markPaid(bad, 'INV-16');
+    await expect(owner.approveAndPlace(approvalFor(bad))).rejects.toBeInstanceOf(
+      TenantSignInNotReadyError
+    );
+    const nameless = await newTenant(undefined, false);
+    await owner.markPaid(nameless, 'INV-17');
+    await expect(owner.approveAndPlace(approvalFor(nameless))).rejects.toBeInstanceOf(
+      TenantNameMissingError
+    );
+    await nothingHappened(bad);
+    await nothingHappened(nameless);
+  });
+
+  it('records a paid tenant and places it nowhere, repeating it as the same record', async () => {
+    const tenantId = await newTenant();
+    await owner.markPaid(tenantId, 'INV-18');
+    const approval = approvalFor(tenantId);
+    const first = await owner.approveAndPlace(approval);
+    expect(first.placement?.host).toBeNull();
+    expect(await owner.approveAndPlace(approval)).toEqual(first);
+    expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
+    expect((await owner.settingsOf(tenantId))?.placement.host).toBeNull();
+  });
+
+  it('says nothing is allocated, and still lists what blocks', async () => {
+    const tenantId = await newTenant();
+    expect(await owner.approvalReadinessOf(tenantId)).toMatchObject({
+      payment: 'unpaid',
+      place: 'not-allocated',
+      blockers: ['not-paid'],
+    });
+  });
+
+  it('still records a departure and a demo slot', async () => {
+    const tenantId = await newTenant();
+    await owner.approveAndPlace(approvalFor(tenantId, ['departure']));
+    expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
+    const before = (await owner.approvalsOf(TENANT_B)).length;
+    await owner.approveAndPlace(approvalFor(TENANT_B));
+    expect(await owner.approvalsOf(TENANT_B)).toHaveLength(before + 1);
   });
 });
 

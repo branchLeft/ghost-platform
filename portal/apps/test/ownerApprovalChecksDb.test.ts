@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
-import { createFixture, TENANT_A, type Fixture } from '../../data/test/helpers.js';
+import { createFixture, nameTenant, TENANT_A, type Fixture } from '../../data/test/helpers.js';
 import { requestId, startRig, TENANT_ONE, TENANT_THREE, type Rig } from './ownerRequestsRig.js';
 
 // The console against the real owner role and the real tables: an unpaid customer is not
@@ -22,6 +22,7 @@ let rig: Rig | undefined;
 beforeEach(async () => {
   fx = await createFixture();
   owner = new OwnerDb(fx.owner);
+  await nameTenant(fx, TENANT_A, 'first-site');
 }, 60000);
 afterEach(async () => {
   await rig?.close();

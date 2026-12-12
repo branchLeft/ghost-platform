@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { TenantNotPaidError, type ApprovalReadiness } from 'ghost-platform-portal-data/owner';
 import { createApprovalReconciler } from '../src/console/approvalReconcile.js';
-import { createRequestsScreen } from '../src/console/requestsScreen.js';
+import { createOwnerConsole } from '../src/console/app.js';
+import { approvalRecorder, createRequestsScreen } from '../src/console/requestsScreen.js';
 import {
   OWNER_CREDENTIAL,
   READY,
@@ -12,13 +13,17 @@ import {
   type Rig,
 } from './ownerRequestsRig.js';
 import { OWNER_ORG } from './idp.js';
-import { clearMutants, importSabotaged, REQUESTS } from './sourceSabotage.js';
+import { clearMutants, CONSOLE, importSabotaged, REQUESTS } from './sourceSabotage.js';
 
 // Each rule the approval checks add, broken on purpose: the test is red against the broken copy
 // of the module and green against the real one.
 
 interface RequestsModule {
   readonly createRequestsScreen: typeof createRequestsScreen;
+  readonly approvalRecorder: typeof approvalRecorder;
+}
+interface ConsoleModule {
+  readonly createOwnerConsole: typeof createOwnerConsole;
 }
 interface ReconcileModule {
   readonly createApprovalReconciler: typeof createApprovalReconciler;
@@ -272,5 +277,65 @@ describe('sabotage: an approval the database holds back is waiting, not failed',
     rig = undefined;
     const green = await holdsBack(createRequestsScreen, createApprovalReconciler);
     expect(green.pass).toEqual({ seen: 1, recorded: 0, failed: 0, waiting: { 'not-paid': 1 } });
+  });
+});
+
+describe('sabotage: the rules hold with no estate settings', () => {
+  const tryApproving = async (
+    build: typeof createOwnerConsole
+  ): Promise<{ readonly approveCalls: number; readonly location: string | null }> => {
+    // No estate; the tenant is unpaid as far as the database's own look is concerned.
+    rig = await startRig({ build, readiness: () => Promise.resolve(UNPAID) });
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    const reply = await rig.post(await rig.ownerBrowser(), '/requests/approve', {
+      request_id: requestId(1),
+    });
+    return { approveCalls: rig.approveCalls.length, location: reply.location };
+  };
+
+  it('RED: with the checks tied to the file an unpaid tenant reaches the API; GREEN: it is stopped first', async () => {
+    const broken = await importSabotaged<ConsoleModule>(
+      'console-checks-only-with-estate',
+      'const checks = {',
+      'const checks = estate === undefined ? undefined : {',
+      CONSOLE
+    );
+    expect(await tryApproving(broken.createOwnerConsole)).toEqual({
+      approveCalls: 1,
+      location: '/requests',
+    });
+    await rig?.close();
+    rig = undefined;
+    expect(await tryApproving(createOwnerConsole)).toEqual({
+      approveCalls: 0,
+      location: '/requests/blocked/not-paid',
+    });
+  });
+
+  it('RED: a recorder that only records when there is no file lets an unpaid tenant in; GREEN: the checked write refuses it', async () => {
+    const copy = await broken(
+      'requests-recorder-plain-without-file',
+      'return (approval) => db.approveAndPlace(approval, estate);',
+      'return (approval) =>\n    estate === undefined ? Promise.resolve(approval) : db.approveAndPlace(approval, estate);'
+    );
+    const write = async (make: typeof approvalRecorder): Promise<string> => {
+      const record = make(
+        { approveAndPlace: () => Promise.reject(new TenantNotPaidError()) },
+        undefined
+      );
+      try {
+        await record({
+          approvalId: requestId(1),
+          tenantId: TENANT_ONE,
+          approvedAt: '2026-12-12T10:00:00.000Z',
+          scopes: ['setup'],
+        });
+        return 'recorded';
+      } catch (error) {
+        return error instanceof Error ? error.name : 'threw';
+      }
+    };
+    expect(await write(copy.approvalRecorder)).toBe('recorded');
+    expect(await write(approvalRecorder)).toBe('TenantNotPaidError');
   });
 });

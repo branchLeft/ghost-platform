@@ -166,6 +166,7 @@ export {
   type RecordedApproval,
 } from '../approvals.js';
 export {
+  TenantNameMissingError,
   TenantNotPaidError,
   TenantSignInNotReadyError,
   type SignInState,
@@ -237,6 +238,7 @@ export interface ApprovedAndPlaced {
 export type ApprovalBlocker =
   | 'not-paid'
   | 'sign-in-not-ready'
+  | 'name-missing'
   | 'no-free-place'
   /** The tenant has left; a return is not designed. */
   | 'returned';
@@ -247,8 +249,11 @@ export interface ApprovalReadiness {
   readonly payment: PaymentState;
   readonly billingReference: string | null;
   readonly signIn: SignInState;
-  /** `placed` already has a host; `free` and `full` say whether the estate can give one. */
-  readonly place: 'placed' | 'free' | 'full';
+  /**
+   * `placed` already has a host; `free` and `full` say whether the estate can give one;
+   * `not-allocated` means the console has no estate settings, so the approval gives none.
+   */
+  readonly place: 'placed' | 'free' | 'full' | 'not-allocated';
   /** Empty when the approval would go through. */
   readonly blockers: readonly ApprovalBlocker[];
 }
@@ -495,7 +500,10 @@ export class OwnerDb {
   /**
    * Records the owner's approval and, in the same transaction, gives a real
    * tenant that has no place its host, slot and storage names, so the
-   * controller reads the approval and a complete row together.
+   * controller reads the approval and a complete row together. Every approval
+   * of a real tenant is held to the payment, name and sign-in rules; the
+   * estate's settings decide only whether a place is allocated, so with none
+   * the approval is checked and recorded and placed nowhere.
    *
    * One advisory lock orders every placement. The host is the first listed with
    * room; the slot is one above the highest ever recorded for it in the history,
@@ -511,10 +519,10 @@ export class OwnerDb {
       approvedAt: Date | string;
       scopes: readonly string[];
     },
-    estate: EstateSettings
+    estate?: EstateSettings
   ): Promise<ApprovedAndPlaced> {
     const wanted = parseApproval(input);
-    const settings = parseEstateSettings(estate);
+    const settings = estate === undefined ? undefined : parseEstateSettings(estate);
     const departing = wanted.scopes.includes('departure');
     try {
       return await this.run(async (tx) => {
@@ -536,7 +544,7 @@ export class OwnerDb {
         // A tenant that has left, or whose departure is recorded, gets no place whatever the
         // approval: a replay of one already recorded changes nothing, and a new one is refused
         // and not recorded. A return is not designed.
-        if (await hasLeft(tx, row)) {
+        if (settings !== undefined && (await hasLeft(tx, row))) {
           if (inserted) throw new TenantReturnRefusedError();
           return placedView(recorded, row);
         }
@@ -546,7 +554,7 @@ export class OwnerDb {
         if (inserted || row.host === null) {
           assertApprovable(await checkedOf(tx, row), await paymentOf(tx, row.tenantId));
         }
-        if (row.host !== null) return placedView(recorded, row);
+        if (row.host !== null || settings === undefined) return placedView(recorded, row);
 
         const chosen = await choosePlace(tx, settings);
         if (chosen === undefined) throw new NoPlacementCapacityError();
@@ -596,10 +604,10 @@ export class OwnerDb {
    */
   async approvalReadinessOf(
     tenantId: string,
-    estate: EstateSettings
+    estate?: EstateSettings
   ): Promise<ApprovalReadiness | null> {
     const id = parseTenantId(tenantId);
-    const settings = parseEstateSettings(estate);
+    const settings = estate === undefined ? undefined : parseEstateSettings(estate);
     return this.run(async (tx) => {
       const [row] = await tx.select().from(tenantRegister).where(eq(tenantRegister.tenantId, id));
       if (row === undefined) return null;
@@ -613,10 +621,13 @@ export class OwnerDb {
         signIn: signInOf(checked),
       } as const;
       if (row.kind !== 'REAL') return { ...base, place: 'placed', blockers: [] };
-      if (await hasLeft(tx, row)) return { ...base, place: 'placed', blockers: ['returned'] };
+      if (settings !== undefined && (await hasLeft(tx, row))) {
+        return { ...base, place: 'placed', blockers: ['returned'] };
+      }
       const blockers: ApprovalBlocker[] = failedChecks(checked, payment);
-      let place: ApprovalReadiness['place'] = 'placed';
-      if (row.host === null) {
+      // With no estate settings nothing is allocated, so there is no capacity to read.
+      let place: ApprovalReadiness['place'] = settings === undefined ? 'not-allocated' : 'placed';
+      if (settings !== undefined && row.host === null) {
         place = (await choosePlace(tx, settings)) === undefined ? 'full' : 'free';
         if (place === 'full') blockers.push('no-free-place');
       }
@@ -1168,11 +1179,6 @@ async function recordApprovalIn(
   return { approval: have, inserted: added.length > 0 };
 }
 
-/**
- * Whether the tenant has left: its departure approval is recorded, or it holds
- * no host now but the history shows it once did. A tenant approved while the
- * estate was full has neither, so it is still placed when a place opens.
- */
 /** What the checks read of a register row: its facts, and the key its account holds. */
 async function checkedOf(tx: Tx, row: typeof tenantRegister.$inferSelect): Promise<CheckedTenant> {
   const [held] = await tx
@@ -1196,6 +1202,11 @@ async function paymentOf(tx: Tx, tenantId: string): Promise<PaymentState | null>
   return billing === undefined ? null : parsePaymentState(billing.state);
 }
 
+/**
+ * Whether the tenant has left: its departure approval is recorded, or it holds
+ * no host now but the history shows it once did. A tenant approved while the
+ * estate was full has neither, so it is still placed when a place opens.
+ */
 async function hasLeft(tx: Tx, row: typeof tenantRegister.$inferSelect): Promise<boolean> {
   const [departing] = await tx
     .select({ approvalId: approval.approvalId })

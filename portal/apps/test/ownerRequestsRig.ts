@@ -83,10 +83,10 @@ export interface RigOptions {
   readonly readiness?: (tenantId: string) => Promise<ApprovalReadiness | null>;
   /** Replaces the console's mark-paid write, e.g. with the real owner role's; recorded either way. */
   readonly markPaid?: (tenantId: string, reference: string) => Promise<unknown>;
-  /** The writer used when `estate` is given, e.g. the real owner role's `approveAndPlace`. */
+  /** The writer, e.g. the real owner role's `approveAndPlace`; it gets the estate, or undefined. */
   readonly approveAndPlace?: (
     approval: Rig['recorded'][number],
-    estate: EstateSettings
+    estate: EstateSettings | undefined
   ) => Promise<unknown>;
 }
 
@@ -172,17 +172,17 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
         countProfessionalEnquiries: () => Promise.resolve(0),
         listErasureRequests: () => Promise.resolve([]),
         waitingCount: () => Promise.resolve(0),
-        recordApproval: (approval: Rig['recorded'][number]) => {
+        // Every approval goes through the checked write; with no estate it only records.
+        approveAndPlace: (
+          approval: Rig['recorded'][number],
+          estate: EstateSettings | undefined
+        ) => {
+          if (options.approveAndPlace !== undefined)
+            return options.approveAndPlace(approval, estate);
           // A test's own writer, such as the real owner role's, in place of the recording stub.
           if (options.recordApproval !== undefined) return options.recordApproval(approval);
           if (options.recordFails === true)
             return Promise.reject(new Error('refused by the table'));
-          recorded.push(approval);
-          return Promise.resolve(approval);
-        },
-        approveAndPlace: (approval: Rig['recorded'][number], estate: EstateSettings) => {
-          if (options.approveAndPlace !== undefined)
-            return options.approveAndPlace(approval, estate);
           recorded.push(approval);
           return Promise.resolve(approval);
         },

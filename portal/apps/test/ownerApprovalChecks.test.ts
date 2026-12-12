@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   NoPlacementCapacityError,
+  TenantNameMissingError,
   TenantNotPaidError,
   TenantReturnRefusedError,
   TenantSignInNotReadyError,
@@ -136,19 +137,32 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
     expect(page).toContain(button('APPROVE', true));
   });
 
-  it('adds nothing when the console has no estate: the queue is as it was', async () => {
-    rig = await startRig({ registered: [TENANT_ONE] });
+  it('shows the rules with no estate settings too, and says nothing is allocated', async () => {
+    rig = await startRig({
+      registered: [TENANT_ONE],
+      readiness: () => Promise.resolve({ ...UNPAID, place: 'not-allocated' }),
+    });
     rig.mock.store.createRequest(TENANT_ONE, 'essentials');
     const page = (await (await rig.ownerBrowser()).request('/requests')).body;
-    expect(page).toContain(button('APPROVE', false));
-    expect(page).not.toContain('REQUEST_PAYMENT');
-    expect(page).not.toContain('PAYMENT_');
+    expect(page).toContain(button('APPROVE', true));
+    expect(page).toContain('PAYMENT_UNPAID');
+    expect(page).toContain('PLACE_NOT_ALLOCATED');
+    expect(page).toContain('APPROVE_BLOCKED_NOT_PAID');
+  });
+
+  it('says a tenant with no name is the reason', async () => {
+    const r = await start({ ...READY, blockers: ['name-missing'] });
+    const page = (await (await r.ownerBrowser()).request('/requests')).body;
+    expect(page).toContain('APPROVE_BLOCKED_NO_NAME');
+    expect(page).toContain(button('APPROVE', true));
+    expect(page).not.toContain('MARK_PAID_AND_APPROVE');
   });
 });
 
 describe('the rules run before the provisioning API is asked', () => {
   it.each([
     ['not-paid', { ...UNPAID }],
+    ['name-missing', { ...READY, blockers: ['name-missing'] }],
     ['sign-in-not-ready', { ...READY, signIn: 'refused', blockers: ['sign-in-not-ready'] }],
     ['no-free-place', { ...READY, place: 'full', blockers: ['no-free-place'] }],
     ['returned', { ...READY, blockers: ['returned'] }],
@@ -246,12 +260,13 @@ describe('the one click that takes the reference, marks paid and approves', () =
     expect(r.approveCalls).toHaveLength(1);
   });
 
-  it('is refused where there are no rules to mark paid in', async () => {
-    rig = await startRig({ registered: [TENANT_ONE] });
+  it('marks paid with no estate settings too', async () => {
+    rig = await startRig({ registered: [TENANT_ONE], readiness: () => Promise.resolve(UNPAID) });
     rig.mock.store.createRequest(TENANT_ONE, 'essentials');
     const reply = await pay(rig, { reference: 'INV-2026-0042' });
-    expect(reply.location).toBe('/requests/not-approvable');
-    expect(rig.approveCalls).toEqual([]);
+    expect(reply.location).toBe('/requests');
+    expect(rig.paid).toHaveLength(1);
+    expect(rig.approveCalls).toHaveLength(1);
   });
 });
 
@@ -281,6 +296,12 @@ describe('the API has the approval and the database holds it back', () => {
     ));
   it('says the customer has not paid and that the approval is tried again', () =>
     lands(new TenantNotPaidError(), '/requests/waiting/not-paid', 'APPROVAL_WAITING_NOT_PAID'));
+  it('says the tenant has no name and that the approval is tried again', () =>
+    lands(
+      new TenantNameMissingError(),
+      '/requests/waiting/name-missing',
+      'APPROVAL_WAITING_NO_NAME'
+    ));
   it('says the sign-in is not in order and that the approval is tried again', () =>
     lands(
       new TenantSignInNotReadyError(),
@@ -310,6 +331,7 @@ describe('the reconcile and an approval that is waiting', () => {
 
   it.each([
     ['not-paid', () => new TenantNotPaidError()],
+    ['name-missing', () => new TenantNameMissingError()],
     ['sign-in-not-ready', () => new TenantSignInNotReadyError()],
     ['no-free-place', () => new NoPlacementCapacityError()],
   ] as const)(

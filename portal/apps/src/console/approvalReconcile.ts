@@ -24,14 +24,13 @@ import {
  * (the table keeps one row per id and refuses the same id with different content), and an
  * approval already recorded costs one statement that changes nothing.
  *
- * The recorder it is given is the console's own (`approvalRecorder`). With the estate's placement
- * settings configured, it is the one that also gives a real tenant its host, slot and storage
- * names in the same transaction, so a lost write heals the placement with the approval, and an
- * approval that found no free host is simply tried again at the next pass until one opens.
+ * The recorder is the console's own (`approvalRecorder`): it holds every approval to the payment,
+ * name and sign-in rules and, with placement settings, also places the tenant in the same
+ * transaction, so a lost write heals the placement with the approval.
  *
- * An approval the database holds back for now (the tenant has not paid, its sign-in is not in
- * order, or no host has a free place) is waiting, not failed: it is counted under its reason and
- * tried again at every pass, and it never stops the approvals after it from being written.
+ * An approval the database holds back for now (unpaid, no name, sign-in not in order, or no free
+ * host) is waiting, not failed: counted under its reason, tried again at every pass, and it never
+ * stops the approvals after it from being written.
  *
  * It runs when the owner opens either list and on a timer in the process (`main.ts`), so a lost
  * write heals without the owner having to find it. It only ever writes what the API returned,

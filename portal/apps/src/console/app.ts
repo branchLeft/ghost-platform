@@ -28,6 +28,7 @@ import { createTicketsScreen } from './ticketsScreen.js';
 /** The line under a list for approvals the API has and the database is holding back, by reason. */
 const WAITING_NOTICE: Readonly<Record<WaitingStep, string>> = {
   'not-paid': 'APPROVALS_WAITING_NOT_PAID',
+  'name-missing': 'APPROVALS_WAITING_NO_NAME',
   'sign-in-not-ready': 'APPROVALS_WAITING_SIGN_IN',
   'no-free-place': 'APPROVALS_WAITING_NO_FREE_PLACE',
 };
@@ -82,17 +83,13 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     fetchKeys: options.fetchKeys,
   });
   const recorder = approvalRecorder(options.db, options.estate);
-  // The database's rules (paid, sign-in) are held only where an approval places; the console
-  // asks the same questions before it calls the provisioning API.
+  // The database's rules (paid, named, signed in) hold for every approval, with or without the
+  // estate's settings; the console asks the same questions before it calls the provisioning API.
   const estate = options.estate;
-  const checks =
-    estate === undefined
-      ? undefined
-      : {
-          readinessOf: (tenantId: string) => options.db.approvalReadinessOf(tenantId, estate),
-          markPaid: (tenantId: string, reference: string) =>
-            options.db.markPaid(tenantId, reference),
-        };
+  const checks = {
+    readinessOf: (tenantId: string) => options.db.approvalReadinessOf(tenantId, estate),
+    markPaid: (tenantId: string, reference: string) => options.db.markPaid(tenantId, reference),
+  };
   const requests = createRequestsScreen(
     options.provisioning,
     options.ownerOrgId,

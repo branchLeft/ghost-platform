@@ -384,8 +384,9 @@ placed nowhere. The port and uid are not set: the app host's claim is their
 authority. It uses only the owner role's existing grants.
 
 **The approval checks payment and sign-in.** Before it places or records a new
-approval for a real tenant, `approveAndPlace` holds two rules (`approvalChecks.ts`,
-the one place that decides them). The tenant has paid: no billing record means
+approval for a real tenant, `approveAndPlace` holds three rules (`approvalChecks.ts`,
+the one place that decides them), with or without estate settings: the settings
+decide only whether a place is allocated. The tenant has paid: no billing record means
 unpaid, and `unpaid` and `overdue` are refused (`TenantNotPaidError`). Its identity
 organisation is a real id (no colon) or a well-formed `pending:` placeholder (the
 `pending:` mark and 64 lower-case hex digits, `isPendingOrganisation`) whose
@@ -393,7 +394,8 @@ account holds the same digits as its `signup_key`, since the sign-in job finds t
 sign-up by that key and a placeholder without it can never be given an organisation;
 `none:` and anything else is refused
 (`TenantSignInNotReadyError`), except the estate's own demo-tenant at slot 0 under
-`none:demo-tenant`, which needs neither. Payment is named first when both fail.
+`none:demo-tenant`, which needs neither. A real tenant has a name
+(`TenantNameMissingError`). Payment is named first, then the name, then sign-in.
 A refusal records nothing and places nothing, and a tenant that pays or is given an
 organisation later is approved by the same approval. A replay of an approval already
 recorded for a placed tenant is never refused, so a tenant that went overdue afterwards

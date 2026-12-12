@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { connect, type PortalDb } from '../src/db.js';
 import { migrateSchema } from '../src/migrate.js';
@@ -57,6 +58,14 @@ export async function newAccount(db: PortalDb, identityOrgId: string): Promise<s
     .returning({ accountId: account.accountId });
   if (row === undefined) throw new Error('the account insert returned no row');
   return row.accountId;
+}
+
+/** Gives the fixture's real tenant, which is registered with no name, a name: an approval needs one. */
+export async function nameTenant(fx: Fixture, tenantId: string, name: string): Promise<void> {
+  await fx.adminDb
+    .update(tenantRegister)
+    .set({ tenantName: name })
+    .where(eq(tenantRegister.tenantId, tenantId));
 }
 
 /** The deepest message in an error's cause chain: the database's own, under the ORM's wrapper. */

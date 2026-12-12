@@ -12,7 +12,7 @@ import { OwnerDb } from '../src/owner/index.js';
 import { OPAQUE_NAME_PATTERN } from '../src/provisioningFacts.js';
 import { approval, tenantRegister } from '../src/schema.js';
 import { TenantDb, bindTenant } from '../src/tenant/index.js';
-import { TENANT_A, TENANT_B, createFixture, rejection, type Fixture } from './helpers.js';
+import { TENANT_B, createFixture, rejection, type Fixture } from './helpers.js';
 
 // The approval allocates: one call records the owner's approval and, for a real
 // tenant with no place yet, gives it a host, a slot, its storage names, the
@@ -324,11 +324,11 @@ describe('what is not placed', () => {
     expect(await owner.approvalsOf(unknown)).toEqual([]);
   });
 
-  it('leaves tenant A, a real tenant placed by hand, where it is', async () => {
+  it('leaves a real tenant placed by hand where it is', async () => {
     const host = freshHost();
-    await owner.setPlacement(TENANT_A, { ring: 'entry', host, slot: 7 }, 'test');
-    await owner.markPaid(TENANT_A, 'INV-A');
-    const result = await owner.approveAndPlace(approvalFor(TENANT_A), estate([freshHost()]));
+    const tenantId = await newTenant();
+    await owner.setPlacement(tenantId, { ring: 'entry', host, slot: 7 }, 'test');
+    const result = await owner.approveAndPlace(approvalFor(tenantId), estate([freshHost()]));
     expect(result.placement).toEqual({ ring: 'entry', host, slot: 7 });
     expect(result.facts?.stateFolder).toBeNull();
   });

@@ -16,6 +16,14 @@ export class TenantNotPaidError extends Error {
   }
 }
 
+/** The approval was refused because a real tenant has no name. */
+export class TenantNameMissingError extends Error {
+  constructor() {
+    super('the tenant has no name');
+    this.name = 'TenantNameMissingError';
+  }
+}
+
 /** The approval was refused because the tenant's identity organisation is neither a real id nor a well-formed placeholder. */
 export class TenantSignInNotReadyError extends Error {
   constructor() {
@@ -73,7 +81,7 @@ export function signInOf(tenant: CheckedTenant): SignInState {
 }
 
 /** The rules the approval is held to, in the order they are reported. */
-export type CheckFailure = 'not-paid' | 'sign-in-not-ready';
+export type CheckFailure = 'not-paid' | 'name-missing' | 'sign-in-not-ready';
 
 /**
  * Every rule a real tenant fails. `payment` is null when the tenant has no
@@ -83,6 +91,7 @@ export function failedChecks(tenant: CheckedTenant, payment: PaymentState | null
   if (isDemoTenantSlotZero(tenant)) return [];
   const failed: CheckFailure[] = [];
   if (payment !== 'paid') failed.push('not-paid');
+  if (tenant.tenantName === null) failed.push('name-missing');
   if (signInOf(tenant) === 'refused') failed.push('sign-in-not-ready');
   return failed;
 }
@@ -91,5 +100,6 @@ export function failedChecks(tenant: CheckedTenant, payment: PaymentState | null
 export function assertApprovable(tenant: CheckedTenant, payment: PaymentState | null): void {
   const [first] = failedChecks(tenant, payment);
   if (first === 'not-paid') throw new TenantNotPaidError();
+  if (first === 'name-missing') throw new TenantNameMissingError();
   if (first === 'sign-in-not-ready') throw new TenantSignInNotReadyError();
 }

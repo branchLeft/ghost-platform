@@ -1,6 +1,7 @@
 import {
   ACCEPTABLE_KINDS,
   NoPlacementCapacityError,
+  TenantNameMissingError,
   TenantNotPaidError,
   TenantReturnRefusedError,
   TenantSignInNotReadyError,
@@ -57,35 +58,33 @@ export type RecordApproval = (approval: {
  * What the console reads and writes before it asks the provisioning API to approve: the same
  * rules the database holds (`OwnerDb.approvalReadinessOf`), so an approval the database would
  * refuse is never sent, and the one write that marks a tenant paid (`OwnerDb.markPaid`).
- * Present only with the estate's settings, which is when the database holds those rules.
+ * Always present: the rules hold whether or not the console has estate settings.
  */
 export interface ApprovalChecks {
   readinessOf(tenantId: string): Promise<ApprovalReadiness | null>;
   markPaid(tenantId: string, reference: string): Promise<unknown>;
 }
 
-/** What the console's database writer offers an approval: the plain record, and the record that places. */
+/** What the console's database writer offers an approval: the checked record, which places when given settings. */
 export interface ApprovalWriter {
-  recordApproval: RecordApproval;
   approveAndPlace: (
     approval: Parameters<RecordApproval>[0],
-    estate: EstateSettings
+    estate: EstateSettings | undefined
   ) => Promise<unknown>;
 }
 
 /**
  * The recorder every approval goes through, the Approve action's, the departures
- * list's and the reconcile's alike. With the estate's settings it is
- * `approveAndPlace`: the approval is recorded and a real tenant with no place is
- * given its host, slot and storage names in the same transaction. Without them it
- * is the plain record, as it was before placement existed.
+ * list's and the reconcile's alike. It is always `approveAndPlace`: the approval
+ * is held to the payment, name and sign-in rules and recorded, and with the
+ * estate's settings a real tenant with no place is given its host, slot and
+ * storage names in the same transaction. Without them nothing is allocated.
  */
 export function approvalRecorder(
   db: ApprovalWriter,
   estate: EstateSettings | undefined
 ): RecordApproval {
-  return (approval) =>
-    estate === undefined ? db.recordApproval(approval) : db.approveAndPlace(approval, estate);
+  return (approval) => db.approveAndPlace(approval, estate);
 }
 
 /**
@@ -123,6 +122,7 @@ function stepOf(error: unknown): string {
   if (error instanceof TenantReturnRefusedError) return RETURN_REFUSED;
   if (error instanceof TenantNotPaidError) return NOT_PAID;
   if (error instanceof TenantSignInNotReadyError) return SIGN_IN_NOT_READY;
+  if (error instanceof TenantNameMissingError) return NAME_MISSING;
   if (error instanceof NoPlacementCapacityError) return NO_FREE_PLACE;
   return 'record-approval';
 }
@@ -141,9 +141,10 @@ export const RETURN_REFUSED = 'return-refused';
 /** The step names of an approval the database holds back for now: tried again at every pass. */
 export const NOT_PAID = 'not-paid';
 export const SIGN_IN_NOT_READY = 'sign-in-not-ready';
+export const NAME_MISSING = 'name-missing';
 export const NO_FREE_PLACE = 'no-free-place';
 /** Every step that means "waiting", in the order the queue lists them. */
-export const WAITING_STEPS = [NOT_PAID, SIGN_IN_NOT_READY, NO_FREE_PLACE] as const;
+export const WAITING_STEPS = [NOT_PAID, NAME_MISSING, SIGN_IN_NOT_READY, NO_FREE_PLACE] as const;
 export type WaitingStep = (typeof WAITING_STEPS)[number];
 
 /** Whether a failure is one of the waiting steps. */
@@ -182,6 +183,7 @@ const blockedPath = (blocker: ApprovalBlocker | 'not-registered'): string =>
   `${BLOCKED_PATH}/${blocker}`;
 const BLOCKERS: readonly (ApprovalBlocker | 'not-registered')[] = [
   'not-paid',
+  'name-missing',
   'sign-in-not-ready',
   'no-free-place',
   'returned',
@@ -437,6 +439,7 @@ const PLACE_LABEL: Readonly<Record<ApprovalReadiness['place'], string>> = {
   placed: 'PLACE_PLACED',
   free: 'PLACE_FREE',
   full: 'PLACE_FULL',
+  'not-allocated': 'PLACE_NOT_ALLOCATED',
 };
 
 /** Why Approve is off, in the page's placeholder words, for each rule. */
@@ -444,6 +447,8 @@ function blockedLine(blocker: ApprovalBlocker | 'not-registered'): string {
   switch (blocker) {
     case 'not-paid':
       return 'APPROVE_BLOCKED_NOT_PAID';
+    case 'name-missing':
+      return 'APPROVE_BLOCKED_NO_NAME';
     case 'sign-in-not-ready':
       return 'APPROVE_BLOCKED_SIGN_IN';
     case 'no-free-place':
@@ -460,6 +465,8 @@ function waitingLine(step: WaitingStep): string {
   switch (step) {
     case 'not-paid':
       return 'APPROVAL_WAITING_NOT_PAID';
+    case 'name-missing':
+      return 'APPROVAL_WAITING_NO_NAME';
     case 'sign-in-not-ready':
       return 'APPROVAL_WAITING_SIGN_IN';
     case 'no-free-place':
