@@ -42,8 +42,6 @@ export interface TenantPortalOptions {
   readonly clientId: string;
   readonly projectId: string;
   readonly publicOrigin: string;
-  /** The reconciled tenant organisations; an empty set admits no one. */
-  readonly allowedOrgIds: ReadonlySet<string>;
   readonly db: TenantDb;
   readonly secureCookies: boolean;
   readonly clock?: () => number;
@@ -93,7 +91,10 @@ export function createTenantPortal(options: TenantPortalOptions) {
     issuer: options.issuer,
     clientId: options.clientId,
     requiredRole: ROLE_TENANT_ADMIN,
-    allowedOrgIds: options.allowedOrgIds,
+    // The register decides, at each sign-in: an organisation with no row, or a row
+    // that cannot be signed in to, is refused, and a database failure rejects, which
+    // the verifier turns into a refusal. Nothing is read once at start.
+    allowedOrgIds: async (orgId) => (await options.db.scopeForOrganisation(orgId)) !== null,
     leewaySeconds: 30,
     clock: options.clock,
     fetchKeys: options.fetchKeys,

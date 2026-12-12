@@ -47,8 +47,9 @@ describe('configuration', () => {
       read
     );
     expect(config.clientId).toBe('client-portal');
-    expect([...config.allowedOrgIds].sort()).toEqual(['org-a', 'org-b']);
-    expect(config.allowedOrgIds.has('org-owner')).toBe(false);
+    // The organisations admitted are the register's, asked at each sign-in; the
+    // outputs file's list is not carried into the portal's configuration.
+    expect('allowedOrgIds' in config).toBe(false);
     expect(config.databaseUrl).toBe('postgres://login@db/portal');
     expect(config.secureCookies).toBe(true);
     expect(config.port).toBe(9000);

@@ -47,7 +47,6 @@ export function defineSupportRouteTests(getDb: () => TenantDb, breakRead?: Break
         clientId: CLIENT_PORTAL,
         projectId: PROJECT_ID,
         publicOrigin: origin,
-        allowedOrgIds: new Set([ORG_A, ORG_B]),
         db: getDb(),
         secureCookies: false,
         clock: () => now,
