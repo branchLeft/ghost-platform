@@ -82,9 +82,10 @@ creates anything, and refuses if it cannot read either.
 provisioning job holds no state credential of its own: the storage gateway's
 state instance mints one per tenant, confined to that tenant's own prefix in the
 state bucket (`ghost-platform-docs` page 24), and the provisioning controller's
-`mint-state-credential` step delivers it to the two
-`MINTED_STATE_*` environment secrets of `tenant-provisioning` for one run. That
-delivery is not built yet, so until it is the run stops at "Receive the tenant's
+`mint-state-credential` step, which delivered it to the two
+`MINTED_STATE_*` environment secrets of `tenant-provisioning` for one run, has
+been removed from the controller's plan, so nothing mints or delivers it now.
+Until the old path is removed the run stops at "Receive the tenant's
 own minted state credential" with a loud error, before anything is created.
 `HETZNER_S3_ACCESS_KEY_ID` / `HETZNER_S3_SECRET_ACCESS_KEY` stay
 `infra-hosts-ci.yml`'s repository-level credential for the estate's own state

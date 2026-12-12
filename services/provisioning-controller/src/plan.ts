@@ -7,7 +7,6 @@ export const ENTRY_POINTS = [
   'db-host',
   'app-host',
   'storage-gateway',
-  'source-host',
   'edge',
   'dns',
 ] as const;
@@ -15,15 +14,12 @@ export type EntryPoint = (typeof ENTRY_POINTS)[number];
 
 export const STEP_IDS = [
   'confirm-register-assignment',
-  'escrow-stack-passphrase',
   'create-database',
   'mint-media-credential',
-  'mint-state-credential',
   'render-host-secrets',
   'render-compose-file',
   'register-host-keys',
   'create-app-host-slot',
-  'push-first-commit',
   'publish-mail-dns',
   'first-deploy',
   'create-owner-account',
@@ -44,7 +40,6 @@ export const DEPARTURE_STEP_IDS = [
   'remove-app-host-slot',
   'withdraw-mail-dns',
   'revoke-media-credential',
-  'revoke-state-credential',
   'erase-media',
   'purge-media-cache',
   'drop-database',
@@ -142,13 +137,6 @@ const SPECS: readonly StepSpec[] = [
     inputs: (e) => ({ ...slotOf(e), bucket: e.mediaBucket, folder: e.mediaFolder }),
   },
   {
-    id: 'escrow-stack-passphrase',
-    entryPoint: 'controller',
-    scope: 'setup',
-    dependsOn: ['confirm-register-assignment'],
-    inputs: (e) => ({ secretName: `STACK_PASSPHRASE_${e.appHostSlot}` }),
-  },
-  {
     id: 'create-database',
     entryPoint: 'db-host',
     scope: 'setup',
@@ -165,22 +153,10 @@ const SPECS: readonly StepSpec[] = [
     placeholders: MEDIA_PLACEHOLDER_NAMES,
   },
   {
-    // The tenant's own state credential, from the gateway's state instance,
-    // confined to its own prefix in the state bucket. The bucket is not an
-    // input: the state instance names the one bucket it serves, so a plan
-    // cannot steer a credential at another. Nothing here is a secret value.
-    id: 'mint-state-credential',
-    entryPoint: 'storage-gateway',
-    scope: 'setup',
-    dependsOn: ['confirm-register-assignment'],
-    inputs: (e) => ({ prefix: e.stateFolder }),
-    notApplicable: s3Media,
-  },
-  {
     id: 'render-host-secrets',
     entryPoint: 'app-host',
     scope: 'setup',
-    dependsOn: ['create-database', 'mint-media-credential', 'escrow-stack-passphrase'],
+    dependsOn: ['create-database', 'mint-media-credential'],
     inputs: slotOf,
   },
   {
@@ -208,14 +184,6 @@ const SPECS: readonly StepSpec[] = [
     inputs: slotOf,
   },
   {
-    id: 'push-first-commit',
-    entryPoint: 'source-host',
-    scope: 'setup',
-    dependsOn: ['create-app-host-slot'],
-    inputs: (e) => ({ slot: e.appHostSlot, hostnames: e.hostnames }),
-    notApplicable: noHostnames,
-  },
-  {
     id: 'publish-mail-dns',
     entryPoint: 'dns',
     scope: 'web-address',
@@ -227,7 +195,7 @@ const SPECS: readonly StepSpec[] = [
     id: 'first-deploy',
     entryPoint: 'app-host',
     scope: 'first-deploy',
-    dependsOn: ['push-first-commit', 'publish-mail-dns'],
+    dependsOn: ['create-app-host-slot', 'publish-mail-dns'],
     // The image comes from the register and nowhere else; the adapter refuses a deploy with none.
     inputs: (e) => ({
       ...slotOf(e),

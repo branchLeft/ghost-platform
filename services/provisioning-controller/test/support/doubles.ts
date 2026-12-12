@@ -143,7 +143,6 @@ export class World {
         'db-host': this.host('db-host'),
         'app-host': this.host('app-host'),
         'storage-gateway': this.host('storage-gateway'),
-        'source-host': this.host('source-host'),
         edge: this.host('edge'),
         dns: this.host('dns'),
       },
