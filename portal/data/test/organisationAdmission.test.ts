@@ -3,6 +3,7 @@ import pg from 'pg';
 import { OwnerDb } from '../src/owner/index.js';
 import { NO_SIGN_IN_ORG_PREFIX, TenantDb, bindTenant } from '../src/tenant/index.js';
 import { tenantRegister } from '../src/schema.js';
+import { removeRegisterRow } from './registerRemoval.js';
 import {
   ORG_A,
   ORG_B,
@@ -12,7 +13,6 @@ import {
   newAccount,
   type Fixture,
 } from './helpers.js';
-import { eq, sql } from 'drizzle-orm';
 
 const TENANT_NEW = '44444444-4444-4444-8444-444444444444';
 const ORG_NEW = 'org-added-after-start';
@@ -42,12 +42,7 @@ describe('the organisation the tenant portal admits', () => {
 
   it('stops finding a tenant whose row is removed, with no restart', async () => {
     expect((await db.scopeForOrganisation(ORG_NEW))?.tenantId).toBe(TENANT_NEW);
-    // The register keeps a row's history, so a removal is modelled as the database's
-    // own owner does it: triggers and foreign keys off for this one transaction.
-    await fx.adminDb.transaction(async (tx) => {
-      await tx.execute(sql`SET LOCAL session_replication_role = replica`);
-      await tx.delete(tenantRegister).where(eq(tenantRegister.tenantId, TENANT_NEW));
-    });
+    await removeRegisterRow(fx, TENANT_NEW);
     expect(await db.scopeForOrganisation(ORG_NEW)).toBeNull();
   });
 

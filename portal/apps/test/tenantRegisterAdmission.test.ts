@@ -10,6 +10,7 @@ import {
   TENANT_B,
   type Fixture,
 } from '../../data/test/helpers.js';
+import { removeRegisterRow } from '../../data/test/registerRemoval.js';
 import { createTenantPortal } from '../src/tenant/app.js';
 import { Browser, serve, type Running } from './browser.js';
 import {
@@ -81,17 +82,7 @@ describe('a customer added to the register after the portal started', () => {
     expect(page.status).toBe(200);
     expect(page.body).toContain(TENANT_NEW);
 
-    // The register keeps a row's history, so a removal is modelled as the
-    // database's owner would do it: triggers and keys off for one transaction.
-    const client = await fixture.admin.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query('SET LOCAL session_replication_role = replica');
-      await client.query('DELETE FROM portal.tenant_register WHERE tenant_id = $1', [TENANT_NEW]);
-      await client.query('COMMIT');
-    } finally {
-      client.release();
-    }
+    await removeRegisterRow(fixture, TENANT_NEW);
 
     const removed = new Browser(app.origin);
     expect((await signIn(removed, token(ORG_NEW))).status).toBe(403);
