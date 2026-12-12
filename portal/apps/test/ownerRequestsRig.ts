@@ -1,5 +1,5 @@
 import type { AddressInfo } from 'node:net';
-import type { EstateSettings, OwnerDb } from 'ghost-platform-portal-data/owner';
+import type { ApprovalReadiness, EstateSettings, OwnerDb } from 'ghost-platform-portal-data/owner';
 import type { DocumentsGate } from '../../../services/provisioning-controller/src/service/documentsGate.js';
 import { createMock, type Mock } from '../../../services/provisioning-controller/mock/server.js';
 import { createOwnerConsole } from '../src/console/app.js';
@@ -45,6 +45,8 @@ export interface Rig {
     approvedAt: string;
     scopes: readonly string[];
   }[];
+  /** Every tenant the console marked paid, with the reference it was given, in order. */
+  readonly paid: { tenantId: string; reference: string }[];
   /** A browser signed in to the console as the owner. */
   ownerBrowser(): Promise<Browser>;
   /** A POST with this console's origin, as a form submit from its own page. */
@@ -77,12 +79,25 @@ export interface RigOptions {
   readonly recordApproval?: (approval: Rig['recorded'][number]) => Promise<unknown>;
   /** The estate's placement settings the console is given; left out, it only records approvals. */
   readonly estate?: EstateSettings;
+  /** What the console reads of a tenant before approving, when `estate` is given; ready by default. */
+  readonly readiness?: (tenantId: string) => Promise<ApprovalReadiness | null>;
+  /** Replaces the console's mark-paid write, e.g. with the real owner role's; recorded either way. */
+  readonly markPaid?: (tenantId: string, reference: string) => Promise<unknown>;
   /** The writer used when `estate` is given, e.g. the real owner role's `approveAndPlace`. */
   readonly approveAndPlace?: (
     approval: Rig['recorded'][number],
     estate: EstateSettings
   ) => Promise<unknown>;
 }
+
+/** A tenant that is paid, has a real organisation and has room: nothing stands in the way. */
+export const READY: ApprovalReadiness = {
+  payment: 'paid',
+  billingReference: 'INV-1',
+  signIn: 'ready',
+  place: 'free',
+  blockers: [],
+};
 
 /** The request ids the mock hands out, in order, so a test can name them. */
 export const requestId = (n: number): string =>
@@ -138,6 +153,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
 
   const errors: string[] = [];
   const recorded: Rig['recorded'] = [];
+  const paid: Rig['paid'] = [];
   const issuer = new FakeIssuer();
   const build = options.build ?? createOwnerConsole;
   const console_ = await serve((origin) =>
@@ -169,6 +185,14 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
             return options.approveAndPlace(approval, estate);
           recorded.push(approval);
           return Promise.resolve(approval);
+        },
+        approvalReadinessOf: (tenantId: string) =>
+          options.readiness === undefined ? Promise.resolve(READY) : options.readiness(tenantId),
+        markPaid: (tenantId: string, reference: string) => {
+          paid.push({ tenantId, reference });
+          return options.markPaid === undefined
+            ? Promise.resolve({})
+            : options.markPaid(tenantId, reference);
         },
         demoRequest: (demoId: string) =>
           Promise.resolve(
@@ -204,6 +228,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     departureCalls,
     errors,
     recorded,
+    paid,
     async ownerBrowser() {
       const browser = new Browser(console_.origin);
       const token = mint({ org: OWNER_ORG, client: CLIENT_CONSOLE, role: 'owner' });

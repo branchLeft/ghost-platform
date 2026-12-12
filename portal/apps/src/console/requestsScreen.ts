@@ -1,6 +1,11 @@
 import {
   ACCEPTABLE_KINDS,
+  NoPlacementCapacityError,
+  TenantNotPaidError,
   TenantReturnRefusedError,
+  TenantSignInNotReadyError,
+  type ApprovalBlocker,
+  type ApprovalReadiness,
   type EstateSettings,
 } from 'ghost-platform-portal-data/owner';
 import {
@@ -14,6 +19,7 @@ import {
 } from 'ghost-platform-provisioning-controller/provisioning-api';
 import type { Signed } from '../shell/app.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
+import { referenceIsAcceptable } from './billingScreen.js';
 import { KIND_LABEL } from './documentsScreen.js';
 
 /**
@@ -46,6 +52,17 @@ export type RecordApproval = (approval: {
   readonly approvedAt: string;
   readonly scopes: readonly string[];
 }) => Promise<unknown>;
+
+/**
+ * What the console reads and writes before it asks the provisioning API to approve: the same
+ * rules the database holds (`OwnerDb.approvalReadinessOf`), so an approval the database would
+ * refuse is never sent, and the one write that marks a tenant paid (`OwnerDb.markPaid`).
+ * Present only with the estate's settings, which is when the database holds those rules.
+ */
+export interface ApprovalChecks {
+  readinessOf(tenantId: string): Promise<ApprovalReadiness | null>;
+  markPaid(tenantId: string, reference: string): Promise<unknown>;
+}
 
 /** What the console's database writer offers an approval: the plain record, and the record that places. */
 export interface ApprovalWriter {
@@ -93,10 +110,21 @@ export async function recordApprovalOf(
       scopes: approval.scopes,
     });
   } catch (error) {
-    // A tenant that has left is refused for good: the reconcile must not retry it.
-    if (error instanceof TenantReturnRefusedError) throw new ProvisioningError(RETURN_REFUSED);
-    throw new ProvisioningError('record-approval');
+    throw new ProvisioningError(stepOf(error));
   }
+}
+
+/**
+ * The step an approval's refusal is named by. Three are waiting, not failing: the approval is with
+ * the API, and the database will take it once the tenant has paid, its sign-in is in order or a
+ * place is free, so the reconcile tries again. A tenant that has left is refused for good.
+ */
+function stepOf(error: unknown): string {
+  if (error instanceof TenantReturnRefusedError) return RETURN_REFUSED;
+  if (error instanceof TenantNotPaidError) return NOT_PAID;
+  if (error instanceof TenantSignInNotReadyError) return SIGN_IN_NOT_READY;
+  if (error instanceof NoPlacementCapacityError) return NO_FREE_PLACE;
+  return 'record-approval';
 }
 
 type Page = (bound: true, identity: Signed) => Promise<string>;
@@ -110,6 +138,20 @@ export interface RequestsScreen {
 
 /** The step name of an approval refused because its tenant has left: never retried. */
 export const RETURN_REFUSED = 'return-refused';
+/** The step names of an approval the database holds back for now: tried again at every pass. */
+export const NOT_PAID = 'not-paid';
+export const SIGN_IN_NOT_READY = 'sign-in-not-ready';
+export const NO_FREE_PLACE = 'no-free-place';
+/** Every step that means "waiting", in the order the queue lists them. */
+export const WAITING_STEPS = [NOT_PAID, SIGN_IN_NOT_READY, NO_FREE_PLACE] as const;
+export type WaitingStep = (typeof WAITING_STEPS)[number];
+
+/** Whether a failure is one of the waiting steps. */
+export function waitingStepOf(error: unknown): WaitingStep | undefined {
+  return error instanceof ProvisioningError
+    ? WAITING_STEPS.find((step) => step === error.message)
+    : undefined;
+}
 
 /** What the shell logs when a call fails: the name, never the message. */
 export class ProvisioningError extends Error {
@@ -128,6 +170,23 @@ export const QUEUE_PATH = '/requests';
 export const APPROVE_PATH = '/requests/approve';
 export const NOT_FOUND_PATH = '/requests/not-found';
 export const NOT_APPROVABLE_PATH = '/requests/not-approvable';
+/** Mark paid with the invoice reference, then approve. */
+export const PAY_AND_APPROVE_PATH = '/requests/pay-and-approve';
+export const REFERENCE_REFUSED_PATH = '/requests/reference-refused';
+export const RETURN_REFUSED_PATH = '/requests/return-refused';
+/** Where an approval lands when a rule stops it before the API is asked: nothing was sent. */
+export const BLOCKED_PATH = '/requests/blocked';
+/** Where an approval lands when the API took it and the database is holding it back for now. */
+export const WAITING_PATH = '/requests/waiting';
+const blockedPath = (blocker: ApprovalBlocker | 'not-registered'): string =>
+  `${BLOCKED_PATH}/${blocker}`;
+const BLOCKERS: readonly (ApprovalBlocker | 'not-registered')[] = [
+  'not-paid',
+  'sign-in-not-ready',
+  'no-free-place',
+  'returned',
+  'not-registered',
+];
 /** Where an approval refused for documents the tenant has not accepted lands; the kinds are in the path. */
 export const DOCUMENTS_NOT_ACCEPTED_PATH = '/requests/documents-not-accepted';
 /** Where an approval lands when this deployment cannot yet read acceptance: refused by name, nothing changed. */
@@ -181,7 +240,8 @@ export function createRequestsScreen(
   provisioning: ProvisioningOptions | undefined,
   ownerOrgId: string,
   signupAddressOf: SignupAddressOf,
-  recordApproval?: RecordApproval
+  recordApproval?: RecordApproval,
+  checks?: ApprovalChecks
 ): RequestsScreen {
   if (provisioning === undefined) return NONE;
 
@@ -199,13 +259,41 @@ export function createRequestsScreen(
     return result.data.items;
   }
 
+  /**
+   * Whether a rule stops this tenant's approval now, as the page to send the owner to; undefined
+   * when none does. With a `reference` the payment rule is met by marking the tenant paid, and
+   * only after every other rule has passed, so a refused click changes nothing.
+   */
+  async function stoppedBy(tenantId: string, reference?: string): Promise<string | undefined> {
+    if (checks === undefined) return undefined;
+    const readiness = await checks.readinessOf(tenantId);
+    if (readiness === null) return blockedPath('not-registered');
+    const blockers =
+      reference === undefined
+        ? readiness.blockers
+        : readiness.blockers.filter((blocker) => blocker !== 'not-paid');
+    const [first] = blockers;
+    if (first !== undefined) return blockedPath(first);
+    // One database write, the same values again if the click is repeated.
+    if (reference !== undefined && readiness.blockers.includes('not-paid')) {
+      await checks.markPaid(tenantId, reference);
+    }
+    return undefined;
+  }
+
   /** The path to send the owner to once an approval has been tried. */
-  async function approve(requestId: string): Promise<string> {
+  async function approve(requestId: string, reference?: string): Promise<string> {
     if (!UUID.test(requestId)) return NOT_FOUND_PATH;
     // Only a request still waiting needs the address: one already approved is
     // answered with its original approval, and a professional enquiry is
     // refused by the API whatever it carries.
     const waiting = (await list('pending')).find((request) => request.request_id === requestId);
+    // The same rules the database holds, before the API is asked, so the API's ledger never
+    // holds an approval the database refused. A request already approved is only recorded again.
+    if (waiting?.tier === 'essentials') {
+      const stopped = await stoppedBy(waiting.tenant_id, reference);
+      if (stopped !== undefined) return stopped;
+    }
     let body: { signup_address: string } | undefined;
     if (waiting?.tier === 'essentials') {
       const address = await signupAddressOf(waiting.demo_id);
@@ -218,7 +306,17 @@ export function createRequestsScreen(
       ...(body === undefined ? {} : { body }),
     });
     if (result.data !== undefined) {
-      await recordApprovalOf(recordApproval, result.data.approval);
+      try {
+        await recordApprovalOf(recordApproval, result.data.approval);
+      } catch (error) {
+        // The API has it and the database is holding it back: say so, and that it is retried.
+        const step = waitingStepOf(error);
+        if (step !== undefined) return `${WAITING_PATH}/${step}`;
+        if (error instanceof ProvisioningError && error.message === RETURN_REFUSED) {
+          return RETURN_REFUSED_PATH;
+        }
+        throw error;
+      }
       return QUEUE_PATH;
     }
     // A network failure leaves no response at all.
@@ -241,11 +339,24 @@ export function createRequestsScreen(
 
   const queue: Page = async () => {
     const [pending, approved] = await Promise.all([list('pending'), list('approved')]);
+    const readiness = await Promise.all(
+      pending.map((request) =>
+        checks === undefined || request.tier !== 'essentials'
+          ? Promise.resolve(undefined)
+          : checks.readinessOf(request.tenant_id)
+      )
+    );
+    const columns =
+      checks === undefined
+        ? ''
+        : '<th>REQUEST_PAYMENT</th><th>REQUEST_SIGN_IN</th><th>REQUEST_PLACE</th>';
     const waiting =
       pending.length === 0
         ? '<p>REQUESTS_EMPTY</p>'
-        : `<table><thead><tr><th>REQUEST_ID</th><th>REQUEST_TIER</th><th>REQUEST_MADE_AT</th><th></th></tr></thead><tbody>${pending
-            .map(pendingRow)
+        : `<table><thead><tr><th>REQUEST_ID</th><th>REQUEST_TIER</th><th>REQUEST_MADE_AT</th>${columns}<th></th></tr></thead><tbody>${pending
+            .map((request, index) =>
+              pendingRow(request, checks === undefined ? undefined : (readiness[index] ?? null))
+            )
             .join('')}</tbody></table>`;
     const done =
       approved.length === 0
@@ -277,30 +388,126 @@ export function createRequestsScreen(
     return approve(form.get('request_id') ?? '');
   };
 
+  /** The one click for an unpaid customer: the invoice reference, marked paid, approved. */
+  const payAndApproveAction: Action = async (_bound, identity, form) => {
+    if (identity.orgId !== ownerOrgId) throw new ProvisioningError('not-owner');
+    const reference = form.get('reference') ?? '';
+    // Without the database's rules in this process there is nothing to mark paid in.
+    if (checks === undefined) return NOT_APPROVABLE_PATH;
+    if (reference === '' || !referenceIsAcceptable(reference)) return REFERENCE_REFUSED_PATH;
+    return approve(form.get('request_id') ?? '', reference);
+  };
+
   return {
     nav: [{ label: 'NAV_REQUESTS', href: QUEUE_PATH }],
     pages: {
       [QUEUE_PATH]: queue,
       [NOT_FOUND_PATH]: outcome('REQUEST_NOT_FOUND'),
       [NOT_APPROVABLE_PATH]: outcome('REQUEST_NOT_APPROVABLE'),
+      [REFERENCE_REFUSED_PATH]: outcome('REQUEST_REFERENCE_REFUSED'),
+      [RETURN_REFUSED_PATH]: outcome('APPROVAL_RETURN_REFUSED'),
+      ...Object.fromEntries(
+        BLOCKERS.map((blocker) => [blockedPath(blocker), outcome(blockedLine(blocker))])
+      ),
+      ...Object.fromEntries(
+        WAITING_STEPS.map((step) => [`${WAITING_PATH}/${step}`, outcome(waitingLine(step))])
+      ),
       [DOCUMENTS_GATE_NOT_CONFIGURED_PATH]: outcome('DOCUMENTS_GATE_NOT_CONFIGURED'),
       [DOCUMENTS_NOT_ACCEPTED_PATH]: documentsRefusal([]),
       ...Object.fromEntries(
         kindCombinations().map((kinds) => [documentsRefusalPath(kinds), documentsRefusal(kinds)])
       ),
     },
-    actions: { [APPROVE_PATH]: approveAction },
+    actions: { [APPROVE_PATH]: approveAction, [PAY_AND_APPROVE_PATH]: payAndApproveAction },
   };
 }
 
-function pendingRow(request: PromotionRequest): string {
-  // A professional enquiry is recorded and listed, but the contract refuses to
-  // approve one, so it carries no button.
-  const button =
-    request.tier === 'essentials'
-      ? `<form method="post" action="${APPROVE_PATH}"><input type="hidden" name="request_id" value="${escapeHtml(request.request_id)}"><button type="submit">APPROVE</button></form>`
-      : '';
-  return `<tr><td><code>${escapeHtml(request.request_id)}</code></td><td>${TIER_LABEL[request.tier]}</td><td>${escapeHtml(request.requested_at)}</td><td>${button}</td></tr>`;
+const PAYMENT_LABEL: Readonly<Record<ApprovalReadiness['payment'], string>> = {
+  unpaid: 'PAYMENT_UNPAID',
+  paid: 'PAYMENT_PAID',
+  overdue: 'PAYMENT_OVERDUE',
+};
+const SIGN_IN_LABEL: Readonly<Record<ApprovalReadiness['signIn'], string>> = {
+  ready: 'SIGN_IN_READY',
+  'after-approval': 'SIGN_IN_AFTER_APPROVAL',
+  refused: 'SIGN_IN_REFUSED',
+  exempt: 'SIGN_IN_EXEMPT',
+};
+const PLACE_LABEL: Readonly<Record<ApprovalReadiness['place'], string>> = {
+  placed: 'PLACE_PLACED',
+  free: 'PLACE_FREE',
+  full: 'PLACE_FULL',
+};
+
+/** Why Approve is off, in the page's placeholder words, for each rule. */
+function blockedLine(blocker: ApprovalBlocker | 'not-registered'): string {
+  switch (blocker) {
+    case 'not-paid':
+      return 'APPROVE_BLOCKED_NOT_PAID';
+    case 'sign-in-not-ready':
+      return 'APPROVE_BLOCKED_SIGN_IN';
+    case 'no-free-place':
+      return 'APPROVE_BLOCKED_NO_FREE_PLACE';
+    case 'returned':
+      return 'APPROVE_BLOCKED_RETURNED';
+    case 'not-registered':
+      return 'APPROVE_BLOCKED_NOT_REGISTERED';
+  }
+}
+
+/** What the owner is told when the API has the approval and the database holds it back. */
+function waitingLine(step: WaitingStep): string {
+  switch (step) {
+    case 'not-paid':
+      return 'APPROVAL_WAITING_NOT_PAID';
+    case 'sign-in-not-ready':
+      return 'APPROVAL_WAITING_SIGN_IN';
+    case 'no-free-place':
+      return 'APPROVAL_WAITING_NO_FREE_PLACE';
+  }
+}
+
+/**
+ * One waiting request. `readiness` is undefined when the console has no rules to show; null when
+ * the tenant is not registered. A professional enquiry is recorded and listed, but the contract
+ * refuses to approve one, so it carries no button.
+ */
+function pendingRow(request: PromotionRequest, readiness?: ApprovalReadiness | null): string {
+  const id = escapeHtml(request.request_id);
+  const approveForm = (action: string, extra: string, button: string, disabled: boolean) =>
+    `<form method="post" action="${action}"><input type="hidden" name="request_id" value="${id}">${extra}<button type="submit"${disabled ? ' disabled' : ''}>${button}</button></form>`;
+  let cells = '';
+  let action = '';
+  if (request.tier === 'essentials') {
+    if (readiness === undefined) {
+      action = approveForm(APPROVE_PATH, '', 'APPROVE', false);
+    } else if (readiness === null) {
+      cells = '<td></td><td></td><td></td>';
+      action = `${approveForm(APPROVE_PATH, '', 'APPROVE', true)}<p>${blockedLine('not-registered')}</p>`;
+    } else {
+      cells = `<td>${PAYMENT_LABEL[readiness.payment]}</td><td>${SIGN_IN_LABEL[readiness.signIn]}</td><td>${PLACE_LABEL[readiness.place]}</td>`;
+      const [first] = readiness.blockers;
+      if (first === undefined) {
+        action = approveForm(APPROVE_PATH, '', 'APPROVE', false);
+      } else {
+        const reasons = readiness.blockers.map((b) => `<li>${blockedLine(b)}</li>`).join('');
+        // Only payment stands in the way: the one click takes the reference, marks paid and approves.
+        const onlyPayment = readiness.blockers.every((b) => b === 'not-paid');
+        const pay = onlyPayment
+          ? approveForm(
+              PAY_AND_APPROVE_PATH,
+              `<label>PAY_REFERENCE_LABEL <input type="text" name="reference" required maxlength="64" value="${escapeHtml(readiness.billingReference ?? '')}"></label>`,
+              'MARK_PAID_AND_APPROVE',
+              false
+            )
+          : '';
+        action = `${approveForm(APPROVE_PATH, '', 'APPROVE', true)}<ul>${reasons}</ul>${pay}`;
+      }
+    }
+  } else if (readiness !== undefined) {
+    cells = '<td></td><td></td><td></td>';
+  }
+  return `<tr><td><code>${id}</code></td><td>${TIER_LABEL[request.tier]}</td><td>${escapeHtml(request.requested_at)}</td>${cells}<td>${action}</td></tr>`;
 }
 
 function approvedItem(request: PromotionRequest): string {

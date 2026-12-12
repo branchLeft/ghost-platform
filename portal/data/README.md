@@ -338,6 +338,23 @@ no place (`TenantReturnRefusedError`, never retried). A departure, and a demo sl
 placed nowhere. The port and uid are not set: the app host's claim is their
 authority. It uses only the owner role's existing grants.
 
+**The approval checks payment and sign-in.** Before it places or records a new
+approval for a real tenant, `approveAndPlace` holds two rules (`approvalChecks.ts`,
+the one place that decides them). The tenant has paid: no billing record means
+unpaid, and `unpaid` and `overdue` are refused (`TenantNotPaidError`). Its identity
+organisation is a real id (no colon) or a well-formed `pending:` placeholder (the
+`pending:` mark and 64 lower-case hex digits); `none:` and anything else is refused
+(`TenantSignInNotReadyError`), except the estate's own demo-tenant at slot 0 under
+`none:demo-tenant`, which needs neither. Payment is named first when both fail.
+A refusal records nothing and places nothing, and a tenant that pays or is given an
+organisation later is approved by the same approval. A replay of an approval already
+recorded for a placed tenant is never refused, so a tenant that went overdue afterwards
+keeps its approval. A departure and a demo slot are checked for neither.
+`OwnerDb.approvalReadinessOf(tenant, estate)` reads the same rules, and whether a
+place is free, for the console to show and to check first; the write still decides.
+`OwnerDb.markPaid(tenant, reference)` writes the invoice reference and the paid state
+in one statement, so it is safe to repeat and never leaves one without the other.
+
 **The controller role.** `portal_controller` is a fifth role with one login. It
 holds `SELECT` and nothing else: every row of the register but only the columns
 the controller's plan takes, the tenant's slug (`tenant_name`) among them, and

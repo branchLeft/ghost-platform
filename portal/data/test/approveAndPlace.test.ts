@@ -59,7 +59,7 @@ function estate(hosts: readonly string[], perHostLimit = 5): EstateSettings {
   };
 }
 
-/** A real tenant with a register row and no place; returns its id. */
+/** A real tenant with a register row, a real organisation, paid and with no place; returns its id. */
 async function newTenant(): Promise<string> {
   counter += 1;
   const tenantId = tenantIdOf(counter);
@@ -69,6 +69,7 @@ async function newTenant(): Promise<string> {
     kind: 'REAL',
     tenantName: `site-${String(counter)}`,
   });
+  await owner.markPaid(tenantId, `INV-${String(counter)}`);
   return tenantId;
 }
 
@@ -326,6 +327,7 @@ describe('what is not placed', () => {
   it('leaves tenant A, a real tenant placed by hand, where it is', async () => {
     const host = freshHost();
     await owner.setPlacement(TENANT_A, { ring: 'entry', host, slot: 7 }, 'test');
+    await owner.markPaid(TENANT_A, 'INV-A');
     const result = await owner.approveAndPlace(approvalFor(TENANT_A), estate([freshHost()]));
     expect(result.placement).toEqual({ ring: 'entry', host, slot: 7 });
     expect(result.facts?.stateFolder).toBeNull();

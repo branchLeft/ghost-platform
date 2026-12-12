@@ -42,9 +42,11 @@ const placementOf = async (tenantId: string) => (await owner.settingsOf(tenantId
 
 describe('with the estate settings', () => {
   it('an approval gives the tenant its host, slot and storage names, and records the approval', async () => {
+    await owner.markPaid(TENANT_A, 'INV-A');
     rig = await startRig({
       registered: [TENANT_A],
       estate: ESTATE,
+      readiness: (tenantId) => owner.approvalReadinessOf(tenantId, ESTATE),
       approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
     });
     rig.mock.store.createRequest(TENANT_ONE, 'essentials');
@@ -96,6 +98,9 @@ describe('with the estate settings', () => {
   it('with every host full, the approval is refused, nothing is allocated, and the reconcile places it once a place opens', async () => {
     // The estate's one place is held by another tenant.
     await owner.setPlacement(TENANT_B, { ring: 'demos', host: 'app-t1', slot: 0 }, 'test');
+    await owner.markPaid(TENANT_A, 'INV-A');
+    // The console's own look at the estate says there is room (it can be a moment stale), so the
+    // API takes the approval and the database is what refuses it.
     rig = await startRig({
       registered: [TENANT_A],
       estate: ESTATE,
@@ -104,18 +109,24 @@ describe('with the estate settings', () => {
     rig.mock.store.createRequest(TENANT_ONE, 'essentials');
     const browser = await rig.ownerBrowser();
     const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
-    expect(reply.status).toBe(400);
+    // The owner is told it is waiting for a place and will be tried again, not that it failed.
+    expect(reply.status).toBe(303);
+    expect(reply.location).toBe('/requests/waiting/no-free-place');
+    expect((await browser.request(reply.location ?? '')).body).toContain(
+      'APPROVAL_WAITING_NO_FREE_PLACE'
+    );
     expect(await owner.approvalsOf(TENANT_A)).toEqual([]);
     expect((await placementOf(TENANT_A))?.host).toBeNull();
 
-    // Opening the queue tries again, and the owner is told it is still unrecorded.
+    // Opening the queue tries again, and the owner is told it is still waiting for a place.
     const waiting = await browser.request('/requests');
-    expect(waiting.body).toContain('APPROVALS_NOT_RECORDED 1');
+    expect(waiting.body).toContain('APPROVALS_WAITING_NO_FREE_PLACE 1');
+    expect(waiting.body).not.toContain('APPROVALS_NOT_RECORDED');
     expect((await placementOf(TENANT_A))?.host).toBeNull();
 
     await owner.setPlacement(TENANT_B, { ring: null, host: null, slot: null }, 'test');
     const healed = await browser.request('/requests');
-    expect(healed.body).not.toContain('APPROVALS_NOT_RECORDED');
+    expect(healed.body).not.toContain('APPROVALS_WAITING');
     // Number 0 was held and given up: the next is one above the highest ever, which is 0.
     expect(await placementOf(TENANT_A)).toEqual({ ring: 'entry', host: 'app-t1', slot: 1 });
     expect(await owner.approvalsOf(TENANT_A)).toHaveLength(1);

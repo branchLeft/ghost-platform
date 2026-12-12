@@ -650,8 +650,43 @@ imageDigest   the image a new tenant's first deploy pins, sha256: and 64 hex dig
 mediaMode     optional, gateway (the default) or s3
 ```
 
-When every listed host is full the approval is refused to the owner, nothing is
-allocated or recorded, and the reconcile writes it when a place opens.
+When every listed host is full nothing is allocated or recorded, the owner is
+told the approval is waiting for a place, and the reconcile writes it when one
+opens: raise `perHostLimit` or add a host in the file, and restart the console.
+A place frees when a placed tenant's host and slot are cleared in the register
+(`setPlacement` with nulls); removal is the designed route and is not built, so
+today only a person holding the owner role does it. A freed slot number is never
+reused: the next tenant gets one above the highest ever held.
+
+**Do not set `CONSOLE_PLACEMENT_FILE` on ops1 until the approval checks below
+are deployed.** Setting it turns placement on, and without the checks an
+approval would place a customer who has not paid or has no way to sign in.
+
+**Approval checks.** With the placement settings the console holds the database's
+two rules for a real tenant (paid; a real or well-formed pending identity
+organisation, `portal/data/README.md`, "The approval checks payment and
+sign-in") and runs them before it calls the provisioning API, so the API's ledger
+never holds an approval the database refused. The queue then shows, for each
+waiting request, payment, sign-in and place in fixed words (`PAYMENT_*`,
+`SIGN_IN_*`, `PLACE_*`), and Approve is disabled with each reason beside it
+(`APPROVE_BLOCKED_*`). A request that the API already approved is only recorded
+again. A refusal that arrives after the API took the approval (a place that
+filled meanwhile, a payment marked back) sends the owner to
+`/requests/waiting/<reason>` (`APPROVAL_WAITING_*`: the approval is waiting and is
+tried again every pass with no further click; it names no setting or value) or,
+for a customer who has left, `/requests/return-refused` (`APPROVAL_RETURN_REFUSED`:
+not tried again). The reconcile counts a waiting approval under its reason
+(`waiting`, never `failed`), tries it again at each pass, and goes on to the
+approvals after it; the queue says `APPROVALS_WAITING_*` with the count.
+
+When only payment stands in the way, the row carries one form, a post to
+`/requests/pay-and-approve` with the invoice reference. It checks the reference
+as the billing screen does, then every other rule, and only then marks the
+tenant paid with the reference (one database statement) and goes on as Approve
+does, so the owner acts once and a click that is refused changes nothing. If it
+stops after the payment was written, the same click again writes the same values
+and the API answers with the approval it already holds; the reconcile writes it
+meanwhile.
 
 The tests run against the in-memory provisioning mock served through the
 generated server (`services/provisioning-controller/mock`), with no database:

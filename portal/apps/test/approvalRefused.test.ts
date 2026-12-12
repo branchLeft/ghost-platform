@@ -25,7 +25,7 @@ afterEach(async () => {
 });
 
 /** A console whose writer refuses every approval with `refusal`, counting the calls. */
-async function refusing(refusal: Error): Promise<{ calls: () => number; rig: Rig }> {
+async function refusing(refusal: Error, lands: string): Promise<{ calls: () => number; rig: Rig }> {
   let calls = 0;
   const started = await startRig({
     registered: [TENANT_ONE],
@@ -40,13 +40,18 @@ async function refusing(refusal: Error): Promise<{ calls: () => number; rig: Rig
   const reply = await started.post(await started.ownerBrowser(), '/requests/approve', {
     request_id: requestId(1),
   });
-  expect(reply.status).toBe(400);
+  // The API has the approval; the owner is sent to the page that says what happens next.
+  expect(reply.status).toBe(303);
+  expect(reply.location).toBe(lands);
   return { calls: () => calls, rig: started };
 }
 
 describe('the reconcile and an approval that is refused', () => {
   it('does not try an approval again once its tenant has left, and does not count it failed', async () => {
-    const { calls, rig: started } = await refusing(new TenantReturnRefusedError());
+    const { calls, rig: started } = await refusing(
+      new TenantReturnRefusedError(),
+      '/requests/return-refused'
+    );
     const afterClick = calls();
     const reconciler = createApprovalReconciler(
       { baseUrl: started.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
@@ -57,7 +62,10 @@ describe('the reconcile and an approval that is refused', () => {
   });
 
   it('asks the writer once only, over repeated passes', async () => {
-    const { rig: started } = await refusing(new TenantReturnRefusedError());
+    const { rig: started } = await refusing(
+      new TenantReturnRefusedError(),
+      '/requests/return-refused'
+    );
     let asked = 0;
     const reconciler = createApprovalReconciler(
       { baseUrl: started.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
@@ -73,7 +81,10 @@ describe('the reconcile and an approval that is refused', () => {
   });
 
   it('tries an approval again every pass while the estate is full', async () => {
-    const { rig: started } = await refusing(new NoPlacementCapacityError());
+    const { rig: started } = await refusing(
+      new NoPlacementCapacityError(),
+      '/requests/waiting/no-free-place'
+    );
     let asked = 0;
     const reconciler = createApprovalReconciler(
       { baseUrl: started.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
@@ -82,7 +93,12 @@ describe('the reconcile and an approval that is refused', () => {
         return Promise.reject(new NoPlacementCapacityError());
       }
     );
-    expect(await reconciler.run()).toEqual({ seen: 1, recorded: 0, failed: 1 });
+    expect(await reconciler.run()).toEqual({
+      seen: 1,
+      recorded: 0,
+      failed: 0,
+      waiting: { 'no-free-place': 1 },
+    });
     await reconciler.run();
     expect(asked).toBe(2);
   });

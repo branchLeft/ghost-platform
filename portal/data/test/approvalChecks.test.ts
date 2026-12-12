@@ -1,0 +1,348 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  TenantNotPaidError,
+  TenantSignInNotReadyError,
+  failedChecks,
+  isPendingOrganisation,
+  signInOf,
+} from '../src/approvalChecks.js';
+import type { EstateSettings } from '../src/estatePlacement.js';
+import { OwnerDb } from '../src/owner/index.js';
+import { TenantNotBillableError } from '../src/billing.js';
+import { createFixture, TENANT_B, type Fixture } from './helpers.js';
+
+// What the owner's approval needs of a real tenant before it is recorded: it has paid, and its
+// identity organisation is a real id or a well-formed placeholder. Every refusal records nothing
+// and places nothing.
+
+const DIGEST = `sha256:${'e'.repeat(64)}`;
+const ONBOARDING = ['setup', 'web-address', 'first-deploy'];
+const PENDING = `pending:${'ab'.repeat(32)}`;
+
+let fx: Fixture;
+let owner: OwnerDb;
+let counter = 500;
+
+beforeAll(async () => {
+  fx = await createFixture();
+  owner = new OwnerDb(fx.owner);
+}, 60000);
+afterAll(async () => {
+  await fx.close();
+});
+
+const uuidOf = (prefix: string, n: number): string =>
+  `${prefix}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+function estate(): EstateSettings {
+  counter += 1;
+  return {
+    hosts: [`check-host-${String(counter)}`],
+    perHostLimit: 5,
+    mediaBucket: 'media-bucket-1',
+    imageDigest: DIGEST,
+    mediaMode: 'gateway',
+  };
+}
+
+/** A real tenant, not paid, with the organisation given; returns its id. */
+async function newTenant(organisation?: string): Promise<string> {
+  counter += 1;
+  const tenantId = uuidOf('cccccccc', counter);
+  await owner.registerTenant({
+    tenantId,
+    zitadelOrgId: organisation ?? `org-${String(counter)}`,
+    kind: 'REAL',
+    tenantName: `check-${String(counter)}`,
+  });
+  return tenantId;
+}
+
+const approvalFor = (tenantId: string, scopes: readonly string[] = ONBOARDING) => {
+  counter += 1;
+  return {
+    approvalId: uuidOf('dddddddd', counter),
+    tenantId,
+    approvedAt: '2026-12-12T10:00:00.000Z',
+    scopes,
+  };
+};
+
+const nothingHappened = async (tenantId: string) => {
+  expect(await owner.approvalsOf(tenantId)).toEqual([]);
+  expect((await owner.settingsOf(tenantId))?.placement.host).toBeNull();
+};
+
+describe('the rules, as pure functions', () => {
+  const tenant = (
+    zitadelOrgId: string,
+    tenantName: string | null = 'site',
+    slot: number | null = null
+  ) => ({
+    zitadelOrgId,
+    tenantName,
+    slot,
+  });
+
+  it('reads an organisation as real, pending, exempt or refused', () => {
+    expect(signInOf(tenant('org-12'))).toBe('ready');
+    expect(signInOf(tenant('291834756102'))).toBe('ready');
+    expect(signInOf(tenant(PENDING))).toBe('after-approval');
+    for (const refused of [
+      'none:site',
+      'None:site',
+      'pending:',
+      'pending:abc',
+      `pending:${'AB'.repeat(32)}`,
+      `pending:${'ab'.repeat(31)}`,
+      `Pending:${'ab'.repeat(32)}`,
+      `${PENDING} `,
+      '',
+      ' ',
+      'org 1',
+    ]) {
+      expect(signInOf(tenant(refused)), refused).toBe('refused');
+    }
+    expect(signInOf(tenant('none:demo-tenant', 'demo-tenant', 0))).toBe('exempt');
+  });
+
+  it('exempts the demo-tenant at slot 0 and nothing near it', () => {
+    expect(failedChecks(tenant('none:demo-tenant', 'demo-tenant', 0), null)).toEqual([]);
+    for (const near of [
+      tenant('none:demo-tenant', 'demo-tenant', 1),
+      tenant('none:demo-tenant', 'demo-tenant', null),
+      tenant('none:demo-tenant', 'another', 0),
+      tenant('none:other', 'demo-tenant', 0),
+    ]) {
+      expect(failedChecks(near, 'paid')).toEqual(['sign-in-not-ready']);
+    }
+  });
+
+  it('names payment first, and treats no billing record as unpaid', () => {
+    expect(failedChecks(tenant('none:x'), null)).toEqual(['not-paid', 'sign-in-not-ready']);
+    expect(failedChecks(tenant('org-1'), 'unpaid')).toEqual(['not-paid']);
+    expect(failedChecks(tenant('org-1'), 'overdue')).toEqual(['not-paid']);
+    expect(failedChecks(tenant('org-1'), 'paid')).toEqual([]);
+  });
+
+  it('knows a placeholder only in its exact form', () => {
+    expect(isPendingOrganisation(PENDING)).toBe(true);
+    expect(isPendingOrganisation(PENDING.toUpperCase())).toBe(false);
+    expect(isPendingOrganisation('pending:')).toBe(false);
+  });
+});
+
+describe('payment', () => {
+  it('refuses a tenant with no billing record, and records and places nothing', async () => {
+    const tenantId = await newTenant();
+    await expect(owner.approveAndPlace(approvalFor(tenantId), estate())).rejects.toBeInstanceOf(
+      TenantNotPaidError
+    );
+    await nothingHappened(tenantId);
+  });
+
+  it('refuses unpaid and overdue, and accepts paid', async () => {
+    const tenantId = await newTenant();
+    await owner.setBillingReference(tenantId, 'INV-1');
+    const settings = estate();
+    const approval = approvalFor(tenantId);
+    await expect(owner.approveAndPlace(approval, settings)).rejects.toBeInstanceOf(
+      TenantNotPaidError
+    );
+    await owner.setPaymentState(tenantId, 'overdue');
+    await expect(owner.approveAndPlace(approval, settings)).rejects.toBeInstanceOf(
+      TenantNotPaidError
+    );
+    await nothingHappened(tenantId);
+
+    await owner.setPaymentState(tenantId, 'paid');
+    const result = await owner.approveAndPlace(approval, settings);
+    expect(result.placement?.slot).toBe(1);
+    expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
+  });
+
+  it('does not refuse a replay of an approval already recorded for a placed tenant that later went overdue', async () => {
+    const tenantId = await newTenant();
+    await owner.markPaid(tenantId, 'INV-2');
+    const settings = estate();
+    const approval = approvalFor(tenantId);
+    const placed = await owner.approveAndPlace(approval, settings);
+    await owner.setPaymentState(tenantId, 'overdue');
+    expect(await owner.approveAndPlace(approval, settings)).toEqual(placed);
+    expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
+  });
+
+  it('refuses a new approval for a placed tenant that is no longer paid', async () => {
+    const tenantId = await newTenant();
+    await owner.markPaid(tenantId, 'INV-3');
+    const settings = estate();
+    await owner.approveAndPlace(approvalFor(tenantId), settings);
+    await owner.setPaymentState(tenantId, 'unpaid');
+    await expect(owner.approveAndPlace(approvalFor(tenantId), settings)).rejects.toBeInstanceOf(
+      TenantNotPaidError
+    );
+    expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
+  });
+
+  it('places a tenant whose earlier approval was recorded plainly, only once it has paid', async () => {
+    const tenantId = await newTenant();
+    const approval = approvalFor(tenantId);
+    await owner.recordApproval(approval);
+    const settings = estate();
+    await expect(owner.approveAndPlace(approval, settings)).rejects.toBeInstanceOf(
+      TenantNotPaidError
+    );
+    await owner.markPaid(tenantId, 'INV-4');
+    expect((await owner.approveAndPlace(approval, settings)).placement?.slot).toBe(1);
+  });
+
+  it('records a departure for an unpaid tenant: leaving needs no payment', async () => {
+    const tenantId = await newTenant();
+    const result = await owner.approveAndPlace(approvalFor(tenantId, ['departure']), estate());
+    expect(result.placement).toBeNull();
+    expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
+  });
+
+  it('records a demo slot approval with no payment', async () => {
+    const result = await owner.approveAndPlace(approvalFor(TENANT_B), estate());
+    expect(result.placement).toBeNull();
+    expect(await owner.approvalsOf(TENANT_B)).toHaveLength(1);
+  });
+});
+
+describe('the identity organisation', () => {
+  it('places a tenant whose organisation is a well-formed placeholder', async () => {
+    counter += 1;
+    const tenantId = await newTenant(`pending:${String(counter).padStart(64, '0')}`);
+    await owner.markPaid(tenantId, 'INV-5');
+    const result = await owner.approveAndPlace(approvalFor(tenantId), estate());
+    expect(result.placement?.slot).toBe(1);
+  });
+
+  it.each([
+    ['a no-sign-in mark', () => `none:site-${String(counter)}`],
+    ['a malformed placeholder', () => `pending:${String(counter)}`],
+    [
+      'an upper-case placeholder',
+      () => `pending:${'AB'.repeat(31)}${String(counter).padStart(2, '0')}`,
+    ],
+    ['a mark in the wrong case', () => `None:site-${String(counter)}`],
+  ])('refuses %s, even when paid, and records and places nothing', async (_why, organisation) => {
+    counter += 1;
+    const tenantId = await newTenant(organisation());
+    await owner.markPaid(tenantId, 'INV-6');
+    await expect(owner.approveAndPlace(approvalFor(tenantId), estate())).rejects.toBeInstanceOf(
+      TenantSignInNotReadyError
+    );
+    await nothingHappened(tenantId);
+  });
+
+  it('names payment before the organisation when both fail', async () => {
+    counter += 1;
+    const tenantId = await newTenant(`none:site-${String(counter)}`);
+    await expect(owner.approveAndPlace(approvalFor(tenantId), estate())).rejects.toBeInstanceOf(
+      TenantNotPaidError
+    );
+  });
+
+  it('keeps the demo-tenant at slot 0 working with no payment and a no-sign-in mark', async () => {
+    const tenantId = uuidOf('eeeeeeee', 1);
+    await owner.registerTenant({
+      tenantId,
+      zitadelOrgId: 'none:demo-tenant',
+      kind: 'REAL',
+      tenantName: 'demo-tenant',
+    });
+    const host = `demo-host-${String(counter)}`;
+    await owner.setPlacement(tenantId, { ring: 'entry', host, slot: 0 }, 'test');
+    const result = await owner.approveAndPlace(approvalFor(tenantId), estate());
+    expect(result.placement).toEqual({ ring: 'entry', host, slot: 0 });
+    expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
+  });
+});
+
+describe('what the owner sees before approving', () => {
+  it('says unpaid, what the sign-in is and whether there is room, and lists what blocks', async () => {
+    const tenantId = await newTenant(`pending:${String(counter).padStart(64, '0')}`);
+    const settings = estate();
+    expect(await owner.approvalReadinessOf(tenantId, settings)).toEqual({
+      payment: 'unpaid',
+      billingReference: null,
+      signIn: 'after-approval',
+      place: 'free',
+      blockers: ['not-paid'],
+    });
+    await owner.markPaid(tenantId, 'INV-7');
+    expect(await owner.approvalReadinessOf(tenantId, settings)).toEqual({
+      payment: 'paid',
+      billingReference: 'INV-7',
+      signIn: 'after-approval',
+      place: 'free',
+      blockers: [],
+    });
+  });
+
+  it('lists every rule failed, payment first, and says a full estate is full', async () => {
+    counter += 1;
+    const tenantId = await newTenant(`none:ready-${String(counter)}`);
+    const full: EstateSettings = { ...estate(), perHostLimit: 1 };
+    const filler = await newTenant();
+    await owner.markPaid(filler, 'INV-8');
+    await owner.approveAndPlace(approvalFor(filler), full);
+    expect(await owner.approvalReadinessOf(tenantId, full)).toMatchObject({
+      signIn: 'refused',
+      place: 'full',
+      blockers: ['not-paid', 'sign-in-not-ready', 'no-free-place'],
+    });
+  });
+
+  it('says a placed tenant is placed, and a returning one is blocked as returned', async () => {
+    const placed = await newTenant();
+    await owner.markPaid(placed, 'INV-9');
+    const settings = estate();
+    await owner.approveAndPlace(approvalFor(placed), settings);
+    expect(await owner.approvalReadinessOf(placed, settings)).toMatchObject({
+      place: 'placed',
+      blockers: [],
+    });
+    await owner.approveAndPlace(approvalFor(placed, ['departure']), settings);
+    expect(await owner.approvalReadinessOf(placed, settings)).toMatchObject({
+      blockers: ['returned'],
+    });
+  });
+
+  it('is null for a tenant that is not registered and empty for a demo slot', async () => {
+    expect(await owner.approvalReadinessOf(uuidOf('ffffffff', 1), estate())).toBeNull();
+    expect(await owner.approvalReadinessOf(TENANT_B, estate())).toMatchObject({ blockers: [] });
+  });
+});
+
+describe('marking paid with the reference', () => {
+  it('writes the reference and the state together, and again with the same values', async () => {
+    const tenantId = await newTenant();
+    const first = await owner.markPaid(tenantId, 'INV-10');
+    expect(first).toMatchObject({ billingReference: 'INV-10', paymentState: 'paid' });
+    const again = await owner.markPaid(tenantId, 'INV-10');
+    expect(again).toEqual(first);
+    expect(await owner.billingOf(tenantId)).toEqual(first);
+  });
+
+  it('refuses a reference that is not opaque and leaves no billing record', async () => {
+    const tenantId = await newTenant();
+    await expect(owner.markPaid(tenantId, '4242 4242 4242 4242')).rejects.toThrow();
+    await expect(owner.markPaid(tenantId, 'a b')).rejects.toThrow();
+    expect(await owner.billingOf(tenantId)).toBeNull();
+  });
+
+  it('corrects a reference on a tenant already paid, and keeps when it was paid', async () => {
+    const tenantId = await newTenant();
+    const first = await owner.markPaid(tenantId, 'INV-11');
+    const second = await owner.markPaid(tenantId, 'INV-12');
+    expect(second.billingReference).toBe('INV-12');
+    expect(second.stateChangedAt).toEqual(first.stateChangedAt);
+  });
+
+  it('refuses a demo slot', async () => {
+    await expect(owner.markPaid(TENANT_B, 'INV-13')).rejects.toBeInstanceOf(TenantNotBillableError);
+  });
+});

@@ -6,6 +6,7 @@ import {
   parseBillingReference,
   parsePaymentState,
   type BillingView,
+  type PaymentState,
 } from '../billing.js';
 import { bind, connect, enterRole, type PortalDb, type Tx } from '../db.js';
 import { deriveHealthView } from '../healthView.js';
@@ -73,6 +74,7 @@ import {
   parseEstateSettings,
   type EstateSettings,
 } from '../estatePlacement.js';
+import { assertApprovable, failedChecks, signInOf, type SignInState } from '../approvalChecks.js';
 import { mintMediaFolder } from '../mediaFolder.js';
 import { approvalInsert } from './insertShapes.js';
 import {
@@ -152,6 +154,12 @@ export {
   type RecordedApproval,
 } from '../approvals.js';
 export {
+  TenantNotPaidError,
+  TenantSignInNotReadyError,
+  isPendingOrganisation,
+  type SignInState,
+} from '../approvalChecks.js';
+export {
   HOSTS_MAX,
   InvalidEstateSettingsError,
   NoPlacementCapacityError,
@@ -212,6 +220,26 @@ export interface ApprovedAndPlaced {
   readonly approval: RecordedApproval;
   readonly placement: TenantPlacement | null;
   readonly facts: ProvisioningFacts | null;
+}
+
+/** One reason the owner's approval cannot go through yet. */
+export type ApprovalBlocker =
+  | 'not-paid'
+  | 'sign-in-not-ready'
+  | 'no-free-place'
+  /** The tenant has left; a return is not designed. */
+  | 'returned';
+
+/** Where a real tenant stands before its approval; see `OwnerDb.approvalReadinessOf`. */
+export interface ApprovalReadiness {
+  /** `unpaid` when the tenant has no billing record. */
+  readonly payment: PaymentState;
+  readonly billingReference: string | null;
+  readonly signIn: SignInState;
+  /** `placed` already has a host; `free` and `full` say whether the estate can give one. */
+  readonly place: 'placed' | 'free' | 'full';
+  /** Empty when the approval would go through. */
+  readonly blockers: readonly ApprovalBlocker[];
 }
 
 /** The label a placement made by an approval is recorded under in the history. */
@@ -501,6 +529,12 @@ export class OwnerDb {
           if (inserted) throw new TenantReturnRefusedError();
           return placedView(recorded, row);
         }
+        // Payment and sign-in are held for every approval that is new or that still has a place to
+        // give. A replay for a tenant already placed changes nothing and is never refused: a
+        // tenant that went overdue after its approval must not unrecord it.
+        if (inserted || row.host === null) {
+          assertApprovable(row, await paymentOf(tx, row.tenantId));
+        }
         if (row.host !== null) return placedView(recorded, row);
 
         const chosen = await choosePlace(tx, settings);
@@ -539,6 +573,70 @@ export class OwnerDb {
       }
       throw error;
     }
+  }
+
+  /**
+   * What stands between the owner's Approve and this tenant, for the console to show and to
+   * check before it asks the provisioning API: payment, sign-in and a free place, each worded by
+   * a fixed state, and the list of rules that would refuse the approval now. It is the same rules
+   * `approveAndPlace` holds (`approvalChecks.ts`), read without a lock, so it can be a moment
+   * out of date; the write decides. Null when the tenant is not registered. A demo slot has
+   * nothing to check.
+   */
+  async approvalReadinessOf(
+    tenantId: string,
+    estate: EstateSettings
+  ): Promise<ApprovalReadiness | null> {
+    const id = parseTenantId(tenantId);
+    const settings = parseEstateSettings(estate);
+    return this.run(async (tx) => {
+      const [row] = await tx.select().from(tenantRegister).where(eq(tenantRegister.tenantId, id));
+      if (row === undefined) return null;
+      const [billing] = await tx.select().from(tenantBilling).where(eq(tenantBilling.tenantId, id));
+      const view = billing === undefined ? null : deriveBillingView(billing);
+      const payment = view?.paymentState ?? null;
+      const base = {
+        payment: payment ?? 'unpaid',
+        billingReference: view?.billingReference ?? null,
+        signIn: signInOf(row),
+      } as const;
+      if (row.kind !== 'REAL') return { ...base, place: 'placed', blockers: [] };
+      if (await hasLeft(tx, row)) return { ...base, place: 'placed', blockers: ['returned'] };
+      const blockers: ApprovalBlocker[] = failedChecks(row, payment);
+      let place: ApprovalReadiness['place'] = 'placed';
+      if (row.host === null) {
+        place = (await choosePlace(tx, settings)) === undefined ? 'full' : 'free';
+        if (place === 'full') blockers.push('no-free-place');
+      }
+      return { ...base, place, blockers };
+    });
+  }
+
+  /**
+   * Records the invoice reference and marks the tenant paid in one transaction, for the
+   * console's single "mark paid and approve" action. Safe to repeat: the same call again writes
+   * the same two values. The reference is checked as `setBillingReference` checks it, and a demo
+   * slot or an unregistered tenant is refused as `setPaymentState` refuses it.
+   */
+  async markPaid(tenantId: string, reference: string): Promise<BillingView> {
+    const id = parseTenantId(tenantId);
+    const billingReference = parseBillingReference(reference);
+    return this.run(async (tx) => {
+      await assertBillable(tx, id);
+      const [row] = await tx
+        .insert(tenantBilling)
+        .values({ tenantId: id, billingReference, paymentState: 'paid' })
+        .onConflictDoUpdate({
+          target: tenantBilling.tenantId,
+          set: {
+            billingReference,
+            paymentState: 'paid',
+            stateChangedAt: sql`CASE WHEN ${tenantBilling.paymentState} IS DISTINCT FROM 'paid' THEN now() ELSE ${tenantBilling.stateChangedAt} END`,
+          },
+        })
+        .returning();
+      return deriveBillingView(row!);
+    });
   }
 
   /** One tenant's approvals, oldest first. */
@@ -1063,6 +1161,15 @@ async function recordApprovalIn(
  * no host now but the history shows it once did. A tenant approved while the
  * estate was full has neither, so it is still placed when a place opens.
  */
+/** The tenant's payment state, or null when it has no billing record: that is unpaid. */
+async function paymentOf(tx: Tx, tenantId: string): Promise<PaymentState | null> {
+  const [billing] = await tx
+    .select({ state: tenantBilling.paymentState })
+    .from(tenantBilling)
+    .where(eq(tenantBilling.tenantId, tenantId));
+  return billing === undefined ? null : parsePaymentState(billing.state);
+}
+
 async function hasLeft(tx: Tx, row: typeof tenantRegister.$inferSelect): Promise<boolean> {
   const [departing] = await tx
     .select({ approvalId: approval.approvalId })
