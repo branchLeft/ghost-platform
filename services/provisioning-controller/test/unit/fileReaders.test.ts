@@ -96,12 +96,32 @@ describe('FileApprovalLedger', () => {
   });
 });
 
+/** The register file's own shape: the numbers an earlier run was planned with are `appHostPort` and `appHostUid`. */
+const { legacyPlacement, ...BASE } = ENTRY;
+const FILE_ENTRY = {
+  ...BASE,
+  appHostPort: legacyPlacement?.port,
+  appHostUid: legacyPlacement?.uid,
+};
+
 describe('FileRegisterReader', () => {
   it('reads one tenant and returns undefined for an unknown one', async () => {
-    const file = await work.json('register.json', { entries: [ENTRY] });
+    const file = await work.json('register.json', { entries: [FILE_ENTRY] });
     const reader = new FileRegisterReader(file);
     expect(await reader.read(ENTRY.tenantId)).toEqual(ENTRY);
     expect(await reader.read('OTHER_PLACEHOLDER')).toBeUndefined();
+  });
+
+  it('reads the numbers an earlier run was planned with only as a pair, and none from a file that has neither', async () => {
+    const file = await work.json('register.json', {
+      entries: [
+        { ...BASE, tenantId: 'ONE_PLACEHOLDER', appHostPort: 8101 },
+        { ...BASE, tenantId: 'NONE_PLACEHOLDER' },
+      ],
+    });
+    const reader = new FileRegisterReader(file);
+    expect(await reader.read('ONE_PLACEHOLDER')).not.toHaveProperty('legacyPlacement');
+    expect(await reader.read('NONE_PLACEHOLDER')).not.toHaveProperty('legacyPlacement');
   });
 
   it('carries a slug the entry names, and leaves it out when the entry has none', async () => {
@@ -119,7 +139,7 @@ describe('FileRegisterReader', () => {
   it.each([
     ['no list', {}],
     ['a slug that is a number', { entries: [{ ...ENTRY, slug: 7 }] }],
-    ['a port that is text', { entries: [{ ...ENTRY, appHostPort: '20001' }] }],
+    ['a port that is text', { entries: [{ ...BASE, appHostPort: '20001', appHostUid: 1 }] }],
     [
       'hostnames that are not a list',
       { entries: [{ ...ENTRY, hostnames: 'host.example.invalid' }] },

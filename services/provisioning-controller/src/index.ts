@@ -15,7 +15,21 @@ export {
 export { runCli, EXIT } from './main.js';
 export type { CliIo } from './main.js';
 export { commandHostPorts, HOST_EXIT_PERMANENT } from './commandHost.js';
-export { ENTRY_EXIT, ENTRY_VERBS, TenantEntryHost } from './tenantEntryHost.js';
+export { ENTRY_EXIT, ENTRY_VERBS, StatusClaims, TenantEntryHost } from './tenantEntryHost.js';
+export {
+  MAX_REPORT_TENANTS,
+  PLACEMENT_REPORT_FILE,
+  PLACEMENT_REPORT_VERSION,
+  buildPlacementReport,
+  reportText,
+  writePlacementReport,
+} from './placementReport.js';
+export type {
+  PlacementEntry,
+  PlacementReport,
+  PlacementReportInputs,
+  PlacementReportResult,
+} from './placementReport.js';
 export type {
   EntryClaim,
   EntryReply,
@@ -29,7 +43,11 @@ export type {
   TenantEntryInputs,
 } from './tenantEntryHost.js';
 export type { CommandSpec, Env } from './commandHost.js';
-export { composeHostPorts, SshEntryStartupError } from './composeHostPorts.js';
+export {
+  composeAppHostClaims,
+  composeHostPorts,
+  SshEntryStartupError,
+} from './composeHostPorts.js';
 export { FileTenantEntryInputs, MAX_INPUT_BYTES } from './fileTenantEntryInputs.js';
 export type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 export { FileOwnerAddresses } from './ownerAddresses.js';

@@ -48,8 +48,7 @@ const DEMO: RegisterEntry = {
   stateFolder: 'STATE_FOLDER_PLACEHOLDER',
   mediaBucket: 'branchleft-media-demo-tenant',
   appHostSlot: 'demo-tenant',
-  appHostPort: 8101,
-  appHostUid: 30001,
+  legacyPlacement: { port: 8101, uid: 30001 },
   hostnames: ['demo-tenant.sites.example.invalid'],
 };
 const APPROVAL: RecordedApproval = {

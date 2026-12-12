@@ -74,13 +74,15 @@ afterEach(async () => {
 });
 
 describe('a run recorded before the repository-shaped steps were removed', () => {
-  it('keeps every remaining step at the key and input digest it was recorded under', async () => {
+  it('keeps every remaining step at the key it was recorded under, and at its recorded digest or the prior digest that stands for it', async () => {
     const world = new World();
     const plan = await planOnboarding(APPROVAL.approvalId, world.ports(new FileStateStore(file)));
     for (const [id, digest] of RETAINED) {
       const step = plan.steps.find((s) => s.id === id);
       expect(step?.key, id).toBe(`${ENTRY.tenantId}/${id}`);
-      expect(step?.inputDigest, id).toBe(digest);
+      // A step whose inputs carried the host's port and uid has a new digest now; the one it was
+      // recorded under is the plan's `priorDigest`, which the executor takes as the same step.
+      expect([step?.inputDigest, step?.priorDigest], id).toContain(digest);
     }
     expect(plan.steps.map((s) => s.id)).toEqual(RETAINED.map(([id]) => id));
     expect(plan.steps.map((s) => s.id)).toEqual([...STEP_IDS]);

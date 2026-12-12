@@ -2,10 +2,17 @@ import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { childEnvironment, type Env } from './commandHost.js';
 import {
+  composeAppHostClaims,
   composeHostPorts,
   SshEntryStartupError,
   type HostComposition,
 } from './composeHostPorts.js';
+import {
+  buildPlacementReport,
+  PLACEMENT_REPORT_FILE,
+  reportText,
+  writePlacementReport,
+} from './placementReport.js';
 import { ApprovalRequiredError, ApprovalScopeError } from './errors.js';
 import { executeOnboarding } from './executeOnboarding.js';
 import type { Clock, ConsoleReporter, ExecutePorts, RunOptions } from './executePorts.js';
@@ -105,7 +112,55 @@ function describe(e: unknown): string {
 }
 
 /**
- * The controller's one entry: `--config <file> --approval-id <id>`. The
+ * `--config <file> --report-placement`: writes `placement.json` beside the state file, for each
+ * tenant whose onboarding run is complete, the claim its app host holds (slot, port, uid). It runs
+ * no step and writes nothing to the register: a separate program reads the file. Prints one JSON
+ * line, and exits 0 when the file is as it should be, 1 when a host could not be asked for some
+ * tenant (the file then holds the rest), 3 for a configuration it cannot use, 4 for anything else.
+ */
+async function reportPlacement(configPath: string, io: CliIo): Promise<number> {
+  let database: OpenedPool | undefined;
+  try {
+    const config = parseRunConfig(await readTrustedJson(configPath));
+    let reads: Pick<ExecutePorts, 'approvals' | 'register'>;
+    if (config.database !== undefined) {
+      database = await (io.openDatabase ?? openPortalPool)(config.database);
+      const reader = new PortalDbReader(database.pool);
+      reads = { approvals: new DbApprovalLedger(reader), register: new DbRegisterReader(reader) };
+    } else {
+      reads = {
+        approvals: new FileApprovalLedger(config.approvalsFile as string),
+        register: new FileRegisterReader(config.registerFile as string),
+      };
+    }
+    const claims = await composeAppHostClaims(config, childEnvironment(io.env));
+    const { report, unread } = await buildPlacementReport({
+      state: new FileStateStore(config.stateFile),
+      ...reads,
+      claims,
+    });
+    const written = await writePlacementReport(
+      join(dirname(config.stateFile), PLACEMENT_REPORT_FILE),
+      reportText(report)
+    );
+    io.stdout(JSON.stringify({ placement: { tenants: report.tenants.length, written, unread } }));
+    return unread === 0 ? EXIT.complete : EXIT.stopped;
+  } catch (e) {
+    const bad =
+      e instanceof RunConfigError ||
+      e instanceof TrustedFileError ||
+      e instanceof SshEntryStartupError ||
+      e instanceof PortalDatabaseError;
+    io.stderr(JSON.stringify({ error: bad ? (e as Error).name : 'Error', message: describe(e) }));
+    return bad ? EXIT.usage : EXIT.failed;
+  } finally {
+    await database?.close().catch(() => undefined);
+  }
+}
+
+/**
+ * The controller's one entry: `--config <file> --approval-id <id>`, or `--config <file>
+ * --report-placement` (see `reportPlacement`). The
  * approval id is the only per-run input; everything else comes from the
  * configuration, the recorded approvals, the register and the state file. It
  * runs that one approval to done or to the step that stopped it, prints the
@@ -117,12 +172,22 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   try {
     const { values } = parseArgs({
       args: [...argv],
-      options: { config: { type: 'string' }, 'approval-id': { type: 'string' } },
+      options: {
+        config: { type: 'string' },
+        'approval-id': { type: 'string' },
+        'report-placement': { type: 'boolean' },
+      },
       strict: true,
       allowPositionals: false,
     });
     const config = values['config'];
     const approval = values['approval-id'];
+    if (values['report-placement'] === true) {
+      if (config === undefined || approval !== undefined) {
+        throw new Error('--report-placement takes --config and nothing else');
+      }
+      return await reportPlacement(config, io);
+    }
     if (config === undefined || approval === undefined) {
       throw new Error('both --config and --approval-id are required');
     }

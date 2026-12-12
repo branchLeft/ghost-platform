@@ -1,0 +1,40 @@
+# Hands the provisioning controller's placement report to the portal's recorder: one run of
+# /usr/local/sbin/branchleft-placement-record. It runs as root on ops1, the only user that may use
+# the Docker socket and read the report beside the controller's private state, and holds no
+# credential of its own: the database URL stays inside the console container. See
+# portal/host/branchleft-placement-record.md.
+[Unit]
+Description=Record the placement each finished tenant run reported into the portal
+After=docker.service
+Wants=docker.service
+ConditionPathExists=/var/lib/branchleft/provisioning-controller/placement.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/branchleft-placement-record
+NoNewPrivileges=yes
+PrivateTmp=yes
+# The program writes no file: its output is the journal and the report goes through `docker exec`.
+# It reads the report and the one directory it is in, so the file system is read-only. ProtectHome=tmpfs,
+# not yes: the docker client looks for ~/.docker/config.json, and a hidden home answers "permission
+# denied", which it prints as a warning on every call; an empty home answers "not found", which is silent.
+ProtectSystem=strict
+ProtectHome=tmpfs
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# Unix for the Docker socket and nothing else: the program makes no network connection.
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+TimeoutStartSec=2min

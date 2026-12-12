@@ -152,6 +152,28 @@ What it writes, and what it never does:
   version or an id. The exit status is `0` only when the report was accepted and
   every write was made.
 
+## Recording a finished run's placement
+
+`src/placement/recordMain.ts` is one run of the placement recorder, built into the same image and run
+the same way (`docker exec -i <console> node dist/placement/recordMain.js`). Its input is the
+provisioning controller's placement report on standard input, handed over by a root program on the
+control host (`portal/host/branchleft-placement-record.py`) that has already judged the file's owner,
+type, mode, link count and size. It records each entry with `OwnerDb.recordClaim` and nothing else:
+the port and uid an app host claimed for a tenant, only where the register has none, only for a tenant
+the register already places on that slot. It has no other write.
+
+- The report is data from another machine. It is cut off at 64 KiB before it is parsed, and must be
+  exactly `{"version":1,"tenants":[{"tenantId","slot","port","uid"}]}`: an extra or missing field, a
+  duplicate tenant, a port that is not the first of a block from 40000, a uid outside 30000 to 30999 or
+  a name that is not a plain name refuses the whole report, and nothing is written. No field is used as
+  a path, a command or an address.
+- A claim the register refuses (a different value is already recorded, the slot is not the tenant's, the
+  tenant is not placed) is counted and the next is tried; a failure of the register stops the run and
+  the next run records what is left. A run that refused anything exits 1, so the unit fails where a
+  person sees it.
+- The run log has one line per entry (`recorded`, `unchanged` or `refused CODE`) and one for the run,
+  never an id, a slot name or a number.
+
 ## Erasing a whole site
 
 `/erasure` is the tenant's own request to erase its whole site, and it is not a

@@ -318,6 +318,22 @@ holds `UPDATE`, `DELETE` or `TRUNCATE` on it, and a trigger on each of the three
 refuses them for any role, the table's owner included (`restrict_violation`).
 `OwnerDb.approvalsOf` reads one tenant's approvals, oldest first.
 
+**A claim is recorded.** The app host, not the register, is the authority for a
+tenant's port and uid: it allocates both under its own lock when it first claims
+the slot. `OwnerDb.recordClaim({ tenantId, slotName, port, uid })` writes the
+register's copy once, after the tenant's run has finished. It takes the same
+advisory lock as every placement (`PLACEMENT_LOCK_KEY`) and locks the tenant's
+row, then fills a port or uid that is empty, leaves one that is equal
+(`unchanged`, no write), or throws `ClaimRefused` with a fixed code and writes
+nothing: `VALUE_INVALID` (not the shape the host's allocator makes: ports from
+40000 in blocks of four, uids 30000 to 30999), `TENANT_UNKNOWN`,
+`TENANT_NOT_REAL`, `TENANT_NOT_PLACED`, `SLOT_DIFFERS` (the name is not
+`HOST-SLOT` of the register's placement, or, for slot 0 only, the tenant's own
+name), `PORT_DIFFERS`, `UID_DIFFERS`, `VALUE_TAKEN`. It never changes a recorded
+value, and it sets those two columns and no other, so it cannot create, move or
+remove a placement. Both columns are one statement: a recorder stopped at any
+point leaves both or neither. The history records it as `provisioning-recorder`.
+
 **The approval places.** `OwnerDb.approveAndPlace(approval, estate)` records the
 approval and, for a real tenant with no place, gives it a host, a slot, a state
 folder and media folder (random, opaque), the media bucket, the image digest and

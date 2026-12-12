@@ -72,9 +72,10 @@ describe('with the estate settings', () => {
       appHostSlot: 'app-t1-1',
       mediaBucket: 'media-bucket-1',
       imageDigest: DIGEST,
-      appHostPort: 0,
-      appHostUid: 0,
     });
+    // The plan holds no port or uid: the app host allocates both.
+    expect(entry).not.toHaveProperty('appHostPort');
+    expect(entry).not.toHaveProperty('appHostUid');
     expect(entry?.stateFolder).not.toBe('');
     expect(entry?.mediaFolder).not.toBe('');
   });

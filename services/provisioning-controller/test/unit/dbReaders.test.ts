@@ -26,8 +26,6 @@ const registerRow = (over: Record<string, unknown> = {}): Record<string, unknown
   tenant_id: TENANT,
   host: 'app1',
   slot: 3,
-  app_host_port: 3101,
-  app_host_uid: 20003,
   state_folder: 'Kq3vTt9sZpX1',
   media_folder: 'media-opaque-91',
   media_bucket: 'bucket-opaque-1',
@@ -163,8 +161,6 @@ describe('DbRegisterReader', () => {
       stateFolder: 'Kq3vTt9sZpX1',
       mediaBucket: 'bucket-opaque-1',
       appHostSlot: 'app1-3',
-      appHostPort: 3101,
-      appHostUid: 20003,
       hostnames: ['a.example.invalid'],
       mail: true,
       backups: true,
@@ -202,8 +198,6 @@ describe('DbRegisterReader', () => {
       registerRow({
         host: null,
         slot: null,
-        app_host_port: null,
-        app_host_uid: null,
         state_folder: null,
         media_folder: null,
         media_bucket: null,
@@ -216,8 +210,6 @@ describe('DbRegisterReader', () => {
       'stateFolder',
       'mediaBucket',
       'appHostSlot',
-      'appHostPort',
-      'appHostUid',
     ]);
   });
 
@@ -236,10 +228,16 @@ describe('DbRegisterReader', () => {
     expect(statement).toContain('portal.connected_domain');
   });
 
+  it('does not read the register’s port or uid: the host owns them, and the register holds a copy', async () => {
+    const { pool, register } = registerOver([registerRow()]);
+    const entry = await register.read(TENANT);
+    const statement = pool.log.find((s) => s.includes('tenant_register')) ?? '';
+    expect(statement).not.toMatch(/app_host_port|app_host_uid/);
+    expect(entry).not.toHaveProperty('legacyPlacement');
+  });
+
   it.each([
     ['a tenant that appears twice', [registerRow(), registerRow()]],
-    ['a port that is text', [registerRow({ app_host_port: '3101' })]],
-    ['a uid that is not whole', [registerRow({ app_host_uid: 1.5 })]],
     ['a folder that is a number', [registerRow({ state_folder: 7 })]],
     ['a switch that is text', [registerRow({ mail_enabled: 'yes' })]],
     ['a backups switch that is null', [registerRow({ backups_enabled: null })]],

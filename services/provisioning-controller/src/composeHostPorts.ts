@@ -11,7 +11,8 @@ import type { OwnerAddresses } from './ownerAddresses.js';
 import { SlotDeployHost } from './slotDeployHost.js';
 import type { SlotKeys } from './slotKeys.js';
 import { DB_ENTRY_VERBS, SshEntryTransport, hopConfigProblems } from './sshEntryTransport.js';
-import { TenantEntryHost, type TenantEntryInputs } from './tenantEntryHost.js';
+import { StatusClaims, TenantEntryHost, type TenantEntryInputs } from './tenantEntryHost.js';
+import type { AppHostClaims } from './edgeEntryHost.js';
 
 /**
  * The composition root's choice of host ports. By default every entry point is a configured
@@ -139,4 +140,19 @@ export async function composeHostPorts(
     // slot's own key, then the configured program.
     'app-host': appHost,
   };
+}
+
+/**
+ * The app host's claims, read over the same ssh transport the run uses and checked the same way
+ * (no hop is trusted on its word), and nothing more: no step, secret or key is made ready. For the
+ * placement report, which runs outside any approval.
+ */
+export async function composeAppHostClaims(config: RunConfig, env: Env): Promise<AppHostClaims> {
+  const ssh = config.sshEntry;
+  if (ssh === undefined) {
+    throw new SshEntryStartupError(['no sshEntry: there is no app host to ask for a claim']);
+  }
+  const problems = await hopConfigProblems(ssh, env);
+  if (problems.length > 0) throw new SshEntryStartupError(problems);
+  return new StatusClaims(new SshEntryTransport(ssh, env));
 }

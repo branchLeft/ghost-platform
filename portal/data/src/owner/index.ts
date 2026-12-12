@@ -67,6 +67,14 @@ import {
   type ProvisioningFactsChange,
 } from '../provisioningFacts.js';
 import {
+  CLAIM_RECORDER_LABEL,
+  ClaimRefused,
+  decideClaim,
+  parseClaim,
+  type ClaimInput,
+  type ClaimOutcome,
+} from '../claimRecord.js';
+import {
   NoPlacementCapacityError,
   PLACEMENT_LOCK_KEY,
   parseEstateSettings,
@@ -150,6 +158,22 @@ export {
   type ApprovalScope,
   type RecordedApproval,
 } from '../approvals.js';
+export {
+  CLAIM_PORT_BASE,
+  CLAIM_PORT_BLOCKS,
+  CLAIM_PORT_BLOCK_SIZE,
+  CLAIM_RECORDER_LABEL,
+  CLAIM_REFUSALS,
+  CLAIM_UID_MAX,
+  CLAIM_UID_MIN,
+  ClaimRefused,
+  isClaimPort,
+  isClaimUid,
+  parseClaim,
+  type ClaimInput,
+  type ClaimOutcome,
+  type ClaimRefusal,
+} from '../claimRecord.js';
 export {
   HOSTS_MAX,
   InvalidEstateSettingsError,
@@ -418,6 +442,52 @@ export class OwnerDb {
       if (refused?.constraint === 'tenant_register_state_folder_not_derived') {
         assertStateFolderNotDerived(id, set.stateFolder ?? null, set.mediaFolder ?? null);
         throw new InvalidProvisioningFactError('the state folder');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Records the port and uid an app host claimed for a tenant, once its onboarding run is done. It
+   * fills what is empty and nothing else: a port or uid already equal is left (`unchanged`, no
+   * write), one that differs refuses the whole claim (`ClaimRefused`, no write), and it never
+   * touches the placement (ring, host, slot) or any other column. A tenant with no row, one that is
+   * not real, one with no place yet, or a slot whose name is not the placement's is refused, so a
+   * report cannot create, move or remove a placement.
+   *
+   * It takes the same advisory lock every placement takes (`PLACEMENT_LOCK_KEY`), for the length of
+   * its transaction, so a claim cannot be read against a placement that is being made or changed.
+   * Two recorders at once are ordered by it and by the row lock: the second sees the first's value.
+   * The two columns are one statement, so a recorder stopped at any point leaves both or neither.
+   * The history records the change under `provisioning-recorder`, by the register's own trigger.
+   */
+  async recordClaim(input: ClaimInput): Promise<ClaimOutcome> {
+    const claim = parseClaim(input);
+    try {
+      return await this.run(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(${PLACEMENT_LOCK_KEY}::bigint)`);
+        const [row] = await tx
+          .select()
+          .from(tenantRegister)
+          .where(eq(tenantRegister.tenantId, claim.tenantId))
+          .for('update');
+        if (row === undefined) throw new ClaimRefused('TENANT_UNKNOWN');
+        const write = decideClaim(row, claim);
+        if (Object.keys(write).length === 0) return 'unchanged';
+        await bind(tx, 'portal.changed_by', CLAIM_RECORDER_LABEL);
+        await tx
+          .update(tenantRegister)
+          .set(write)
+          .where(eq(tenantRegister.tenantId, claim.tenantId));
+        return 'recorded';
+      });
+    } catch (error) {
+      const refused = readDatabaseError(error);
+      if (
+        refused?.code === UNIQUE_VIOLATION &&
+        /^tenant_register_host_(port|uid)_unique$/.test(refused.constraint ?? '')
+      ) {
+        throw new ClaimRefused('VALUE_TAKEN');
       }
       throw error;
     }
