@@ -318,6 +318,25 @@ holds `UPDATE`, `DELETE` or `TRUNCATE` on it, and a trigger on each of the three
 refuses them for any role, the table's owner included (`restrict_violation`).
 `OwnerDb.approvalsOf` reads one tenant's approvals, oldest first.
 
+**The approval places.** `OwnerDb.approveAndPlace(approval, estate)` records the
+approval and, for a real tenant with no place, gives it a host, a slot, a state
+folder and media folder (random, opaque), the media bucket, the image digest and
+the media mode, all in one transaction, under one advisory lock that orders every
+placement. The host is the first listed with fewer occupied rows than the limit.
+The slot is one above the highest ever recorded for that host in
+`tenant_history`, never the lowest free: the slot's name also names the tenant's
+database, escrowed passphrase and backup identity, and a reused name would meet
+the previous tenant's leftovers. A history slot row names no host, so a number
+counts for the host when its tenant was ever on it, or when the erasure step has
+since nulled that tenant's host (the number then counts for every host: it can
+skip a number, never reissue one). Customers start at 1; slot 0 is the estate's
+own. Called again with the same approval it returns what is there and writes
+nothing; an approval already recorded and replayed does not give a place back to
+a tenant that has left it; with no room it throws `NoPlacementCapacityError` and
+nothing is allocated or recorded. A departure, and a demo slot, are recorded and
+placed nowhere. The port and uid are not set: the app host's claim is their
+authority. It uses only the owner role's existing grants.
+
 **The controller role.** `portal_controller` is a fifth role with one login. It
 holds `SELECT` and nothing else: every row of the register but only the columns
 the controller's plan takes, the tenant's slug (`tenant_name`) among them, and

@@ -1,5 +1,5 @@
 import type { AddressInfo } from 'node:net';
-import type { OwnerDb } from 'ghost-platform-portal-data/owner';
+import type { EstateSettings, OwnerDb } from 'ghost-platform-portal-data/owner';
 import type { DocumentsGate } from '../../../services/provisioning-controller/src/service/documentsGate.js';
 import { createMock, type Mock } from '../../../services/provisioning-controller/mock/server.js';
 import { createOwnerConsole } from '../src/console/app.js';
@@ -75,6 +75,13 @@ export interface RigOptions {
   readonly recordFails?: boolean;
   /** Replaces the approval writer, e.g. with the real owner role's, or one that fails once. */
   readonly recordApproval?: (approval: Rig['recorded'][number]) => Promise<unknown>;
+  /** The estate's placement settings the console is given; left out, it only records approvals. */
+  readonly estate?: EstateSettings;
+  /** The writer used when `estate` is given, e.g. the real owner role's `approveAndPlace`. */
+  readonly approveAndPlace?: (
+    approval: Rig['recorded'][number],
+    estate: EstateSettings
+  ) => Promise<unknown>;
 }
 
 /** The request ids the mock hands out, in order, so a test can name them. */
@@ -157,6 +164,12 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
           recorded.push(approval);
           return Promise.resolve(approval);
         },
+        approveAndPlace: (approval: Rig['recorded'][number], estate: EstateSettings) => {
+          if (options.approveAndPlace !== undefined)
+            return options.approveAndPlace(approval, estate);
+          recorded.push(approval);
+          return Promise.resolve(approval);
+        },
         demoRequest: (demoId: string) =>
           Promise.resolve(
             (options.demosWithoutRequest ?? []).includes(demoId)
@@ -165,6 +178,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
           ),
       } as unknown as OwnerDb,
       secureCookies: false,
+      ...(options.estate === undefined ? {} : { estate: options.estate }),
       clock: () => NOW,
       fetch: issuer.fetch,
       fetchKeys: async () => jwks,

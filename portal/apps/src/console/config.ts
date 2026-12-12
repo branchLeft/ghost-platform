@@ -1,4 +1,6 @@
 import type { BlockList } from 'node:net';
+import { InvalidEstateSettingsError, parseEstateSettings } from 'ghost-platform-portal-data/owner';
+import type { EstateSettings } from 'ghost-platform-portal-data/owner';
 import {
   parseOrigin,
   ConfigError,
@@ -28,6 +30,40 @@ export interface OwnerConsoleConfig {
    * together; absent, the request queue is not served.
    */
   readonly provisioning?: ProvisioningOptions;
+  /**
+   * Set by `CONSOLE_PLACEMENT_FILE`; absent, an approval is recorded and places
+   * nothing, as it always did.
+   */
+  readonly estate?: EstateSettings;
+}
+
+/**
+ * The estate's placement settings (hosts, per-host limit, media bucket, image
+ * digest), read from the JSON file `CONSOLE_PLACEMENT_FILE` names. Unset or empty
+ * is no settings: the console starts and behaves as it did before they existed.
+ * A file that is set and wrong stops the process at start, naming the setting
+ * and never its value, so a half-configured console never looks configured.
+ */
+export function loadEstate(
+  env: Readonly<Record<string, string | undefined>>,
+  read: FileReader
+): EstateSettings | undefined {
+  const file = env['CONSOLE_PLACEMENT_FILE'];
+  if (file === undefined || file === '') return undefined;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(read(file));
+  } catch {
+    throw new ConfigError('CONSOLE_PLACEMENT_FILE is not readable JSON');
+  }
+  try {
+    return parseEstateSettings(raw);
+  } catch (error) {
+    if (error instanceof InvalidEstateSettingsError) {
+      throw new ConfigError(`CONSOLE_PLACEMENT_FILE: ${error.message}`);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -75,6 +111,7 @@ export function loadConsoleConfig(
   const origin = parseOrigin(env['CONSOLE_PUBLIC_ORIGIN']);
   const trustedProxies = parseTrustedProxyList(env, 'CONSOLE_TRUSTED_PROXIES');
   const provisioning = loadProvisioning(env, read);
+  const estate = loadEstate(env, read);
   return {
     issuer: requireEnv(env, 'CONSOLE_ISSUER_URL'),
     clientId: outputs.clientIds.console,
@@ -86,5 +123,6 @@ export function loadConsoleConfig(
     port: parsePort(env['PORT'], 8081),
     ...(trustedProxies === undefined ? {} : { trustedProxies }),
     ...(provisioning === undefined ? {} : { provisioning }),
+    ...(estate === undefined ? {} : { estate }),
   };
 }

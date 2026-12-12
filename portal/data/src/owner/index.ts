@@ -58,6 +58,7 @@ import {
 } from '../approvals.js';
 import {
   InvalidProvisioningFactError,
+  OPAQUE_NAME_PATTERN,
   ProvisioningFactTakenError,
   assertStateFolderNotDerived,
   parseMediaMode,
@@ -65,6 +66,13 @@ import {
   type ProvisioningFacts,
   type ProvisioningFactsChange,
 } from '../provisioningFacts.js';
+import {
+  NoPlacementCapacityError,
+  PLACEMENT_LOCK_KEY,
+  parseEstateSettings,
+  type EstateSettings,
+} from '../estatePlacement.js';
+import { mintMediaFolder } from '../mediaFolder.js';
 import { approvalInsert } from './insertShapes.js';
 import {
   assertSupportReading,
@@ -143,6 +151,14 @@ export {
   type RecordedApproval,
 } from '../approvals.js';
 export {
+  HOSTS_MAX,
+  InvalidEstateSettingsError,
+  NoPlacementCapacityError,
+  PER_HOST_LIMIT_MAX,
+  parseEstateSettings,
+  type EstateSettings,
+} from '../estatePlacement.js';
+export {
   InvalidProvisioningFactError,
   MEDIA_MODES,
   ProvisioningFactTakenError,
@@ -183,6 +199,20 @@ export interface NewTenantRegistration extends TenantRegistration {
   /** Absent for a demo slot, which has no customer name. */
   tenantName?: string;
 }
+
+/**
+ * What `OwnerDb.approveAndPlace` returns: the approval as recorded and, when the
+ * tenant is placed, where it runs and the facts the controller plans from.
+ * Both are null for an approval that places nothing (a departure, or a demo slot).
+ */
+export interface ApprovedAndPlaced {
+  readonly approval: RecordedApproval;
+  readonly placement: TenantPlacement | null;
+  readonly facts: ProvisioningFacts | null;
+}
+
+/** The label a placement made by an approval is recorded under in the history. */
+export const APPROVAL_PLACEMENT_LABEL = 'approval-placement';
 
 /**
  * The owner console's cross-tenant reads and the register's writes. A
@@ -417,31 +447,111 @@ export class OwnerDb {
     scopes: readonly string[];
   }): Promise<RecordedApproval> {
     const wanted = parseApproval(input);
-    return this.run(async (tx) => {
-      await tx
-        .insert(approvalInsert)
-        .values({
-          approvalId: wanted.approvalId,
-          tenantId: wanted.tenantId,
-          approvedAt: wanted.approvedAt,
-          scopes: [...wanted.scopes],
-        })
-        .onConflictDoNothing({ target: approvalInsert.approvalId });
-      const [row] = await tx
-        .select()
-        .from(approval)
-        .where(eq(approval.approvalId, wanted.approvalId));
-      if (row === undefined) throw new Error('the approval was neither recorded nor found');
-      const have = deriveApproval(row);
-      if (
-        have.tenantId !== wanted.tenantId ||
-        have.approvedAt.getTime() !== wanted.approvedAt.getTime() ||
-        have.scopes.join(',') !== wanted.scopes.join(',')
-      ) {
-        throw new ApprovalConflictError();
+    return this.run(async (tx) => (await recordApprovalIn(tx, wanted)).approval);
+  }
+
+  /**
+   * Records the owner's approval and, in the same transaction, gives a real
+   * tenant that has no place its host, slot and storage names. This is where a
+   * new customer's site gets somewhere to run: the controller reads the
+   * approval and the row together, so nothing else is edited, deployed or
+   * restarted.
+   *
+   * - One transaction-scoped advisory lock orders every placement, so two
+   *   approvals racing for the last place cannot both take it.
+   * - The host is the first in `estate.hosts` whose occupied rows (a count of
+   *   the register) are under `estate.perHostLimit`. The slot is one above the
+   *   highest number ever recorded for that host in the history, never the
+   *   lowest free one: a slot's name also names its database, escrowed
+   *   passphrase and backup identity, and a reused name would meet the previous
+   *   tenant's leftovers. Capacity and numbering are separate questions.
+   * - Called again with the same approval it returns what is already there and
+   *   writes nothing. A second approval for a tenant that already has a place is
+   *   recorded and moves nothing. An approval recorded earlier and replayed after
+   *   its tenant has left its place does not give the place back; one recorded
+   *   earlier for a tenant that never had a place (before the estate's settings
+   *   existed) does place it.
+   * - With no room on any host it throws `NoPlacementCapacityError`, and the
+   *   transaction ends with nothing allocated and the approval not recorded:
+   *   the caller tries again when a place has opened.
+   * - A departure approval, and the approval of a tenant that is not a real
+   *   tenant (a demo slot), is recorded as `recordApproval` records it and
+   *   places nothing.
+   *
+   * It writes only columns the owner role already holds UPDATE on, and the
+   * history is written by the register's own trigger.
+   */
+  async approveAndPlace(
+    input: {
+      approvalId: string;
+      tenantId: string;
+      approvedAt: Date | string;
+      scopes: readonly string[];
+    },
+    estate: EstateSettings
+  ): Promise<ApprovedAndPlaced> {
+    const wanted = parseApproval(input);
+    const settings = parseEstateSettings(estate);
+    const departing = wanted.scopes.includes('departure');
+    try {
+      return await this.run(async (tx) => {
+        if (departing) {
+          const { approval: recorded } = await recordApprovalIn(tx, wanted);
+          return { approval: recorded, placement: null, facts: null };
+        }
+        // Held to the end of the transaction. Taken before anything is read, so
+        // what is counted and numbered below is what the next caller will see.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(${PLACEMENT_LOCK_KEY}::bigint)`);
+        const { approval: recorded, inserted } = await recordApprovalIn(tx, wanted);
+        const [row] = await tx
+          .select()
+          .from(tenantRegister)
+          .where(eq(tenantRegister.tenantId, wanted.tenantId))
+          .for('update');
+        if (row === undefined) throw new SettingTenantNotRegisteredError();
+        if (row.kind !== 'REAL') return { approval: recorded, placement: null, facts: null };
+        if (row.host !== null) return placedView(recorded, row);
+        // An approval recorded before and replayed (the reconcile runs again after a restart)
+        // must not give a place back to a tenant that has since left it. Only an approval this
+        // call recorded, or a tenant that never had a place, is placed.
+        if (!inserted && (await everPlaced(tx, row.tenantId))) return placedView(recorded, row);
+
+        const chosen = await choosePlace(tx, settings);
+        if (chosen === undefined) throw new NoPlacementCapacityError();
+        const stateFolder = mintOpaque((folder) => folder.toLowerCase() !== row.tenantId);
+        const mediaFolder = mintOpaque(
+          (folder) => folder !== stateFolder && folder.toLowerCase() !== row.tenantId
+        );
+        await bind(tx, 'portal.changed_by', APPROVAL_PLACEMENT_LABEL);
+        const [placed] = await tx
+          .update(tenantRegister)
+          .set({
+            ring: row.tier === 'PROFESSIONAL' ? 'professional' : 'entry',
+            host: chosen.host,
+            slot: chosen.slot,
+            stateFolder,
+            mediaFolder,
+            mediaBucket: settings.mediaBucket,
+            imageDigest: settings.imageDigest,
+            mediaMode: settings.mediaMode,
+          })
+          .where(eq(tenantRegister.tenantId, wanted.tenantId))
+          .returning();
+        if (placed === undefined) throw new SettingTenantNotRegisteredError();
+        return placedView(recorded, placed);
+      });
+    } catch (error) {
+      const refused = readDatabaseError(error);
+      if (refused?.code === UNIQUE_VIOLATION) {
+        if (refused.constraint === 'tenant_register_host_slot_unique') {
+          throw new PlacementTakenError();
+        }
+        if (/^tenant_register_(state_folder|media_folder)_unique$/.test(refused.constraint ?? '')) {
+          throw new ProvisioningFactTakenError();
+        }
       }
-      return have;
-    });
+      throw error;
+    }
   }
 
   /** One tenant's approvals, oldest first. */
@@ -927,6 +1037,126 @@ export class OwnerDb {
       return deriveDocumentView(inserted[0]!);
     });
   }
+}
+
+/**
+ * Inserts the approval, or finds the one already recorded under its id, in the
+ * caller's transaction. The same id with a different tenant, time or scopes is
+ * refused with `ApprovalConflictError`.
+ */
+async function recordApprovalIn(
+  tx: Tx,
+  wanted: RecordedApproval
+): Promise<{ approval: RecordedApproval; inserted: boolean }> {
+  const added = await tx
+    .insert(approvalInsert)
+    .values({
+      approvalId: wanted.approvalId,
+      tenantId: wanted.tenantId,
+      approvedAt: wanted.approvedAt,
+      scopes: [...wanted.scopes],
+    })
+    .onConflictDoNothing({ target: approvalInsert.approvalId })
+    .returning({ approvalId: approvalInsert.approvalId });
+  const [row] = await tx.select().from(approval).where(eq(approval.approvalId, wanted.approvalId));
+  if (row === undefined) throw new Error('the approval was neither recorded nor found');
+  const have = deriveApproval(row);
+  if (
+    have.tenantId !== wanted.tenantId ||
+    have.approvedAt.getTime() !== wanted.approvedAt.getTime() ||
+    have.scopes.join(',') !== wanted.scopes.join(',')
+  ) {
+    throw new ApprovalConflictError();
+  }
+  return { approval: have, inserted: added.length > 0 };
+}
+
+/** Whether the history shows the tenant ever held a host: a tenant that left one is not placed again by a replay. */
+async function everPlaced(tx: Tx, tenantId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ historyId: tenantHistory.historyId })
+    .from(tenantHistory)
+    .where(and(eq(tenantHistory.tenantId, tenantId), eq(tenantHistory.field, 'host')))
+    .limit(1);
+  return row !== undefined;
+}
+
+/** An approval, and where its tenant runs and what the controller plans it from. */
+function placedView(
+  recorded: RecordedApproval,
+  row: typeof tenantRegister.$inferSelect
+): ApprovedAndPlaced {
+  return {
+    approval: recorded,
+    placement: deriveSettingsView(row).placement,
+    facts: deriveFactsView(row),
+  };
+}
+
+/**
+ * The first listed host with room and the number its next tenant takes, or
+ * undefined when every host is at its limit. Capacity counts the register's
+ * occupied rows for the host; the number comes from `highestSlotEver`, so the
+ * two never share an answer.
+ */
+async function choosePlace(
+  tx: Tx,
+  settings: EstateSettings
+): Promise<{ host: string; slot: number } | undefined> {
+  for (const host of settings.hosts) {
+    const [counted] = await tx
+      .select({ occupied: sql<number>`count(*)::int` })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.host, host));
+    if ((counted?.occupied ?? 0) >= settings.perHostLimit) continue;
+    return { host, slot: (await highestSlotEver(tx, host)) + 1 };
+  }
+  return undefined;
+}
+
+/**
+ * The highest slot number ever recorded for `host`, or 0 when none was, so the
+ * first customer is 1 and slot 0 stays the estate's own.
+ *
+ * It reads the history, which keeps every number a host ever gave out, and also
+ * the register's current rows. A slot row in the history names no host, so a
+ * number counts for the host when its tenant's history says it was ever on that
+ * host, or when the erasure step has since nulled that tenant's host values (it
+ * keeps the slot values): a tenant whose host can no longer be read counts for
+ * every host. That can skip a number; it can never reissue one.
+ */
+async function highestSlotEver(tx: Tx, host: string): Promise<number> {
+  const result = await tx.execute<{ highest: number }>(sql`
+    SELECT GREATEST(
+      COALESCE((SELECT max(r.slot) FROM portal.tenant_register AS r WHERE r.host = ${host}), 0),
+      COALESCE((
+        SELECT max(s.value::integer)
+          FROM (
+            SELECT h.new_value AS value, h.tenant_id FROM portal.tenant_history AS h WHERE h.field = 'slot'
+            UNION ALL
+            SELECT h.old_value, h.tenant_id FROM portal.tenant_history AS h WHERE h.field = 'slot'
+          ) AS s
+         WHERE s.value IS NOT NULL
+           AND s.tenant_id IN (
+             SELECT h.tenant_id FROM portal.tenant_history AS h
+              WHERE h.field = 'host'
+                AND (h.new_value = ${host} OR h.old_value = ${host} OR h.values_erased)
+           )
+      ), 0)
+    )::integer AS highest`);
+  const highest = result.rows[0]?.highest;
+  if (typeof highest !== 'number') throw new Error('the highest slot was not read');
+  return highest;
+}
+
+/**
+ * An opaque storage name: 128 random bits as base64url, drawn again when it
+ * would start with `-` or `_` (the register's shape rule wants a letter or digit
+ * first) or `acceptable` refuses it.
+ */
+function mintOpaque(acceptable: (folder: string) => boolean): string {
+  const shape = new RegExp(OPAQUE_NAME_PATTERN);
+  return mintMediaFolder((folder) => shape.test(folder) && acceptable(folder));
 }
 
 /** A register row as the console reads its settings and placement. */
