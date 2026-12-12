@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { credentialMatches, issuedBy, type Credentials } from './auth.js';
+import { credentialMatches, issuedBy, same, type Credentials } from './auth.js';
 
 /** A credential shorter than this is refused as not configured: it is guessable. */
 export const MIN_CREDENTIAL_LENGTH = 16;
@@ -47,7 +47,7 @@ function parse(ownerFile: string, keyFile: string): Parsed {
   if (tenantKey.length < MIN_TENANT_KEY_HEX_LENGTH || !TENANT_KEY.test(tenantKey)) {
     return { ok: false, problem: 'tenant-key-malformed' };
   }
-  if (tenantKey === owner) return { ok: false, problem: 'credentials-not-distinct' };
+  if (same(tenantKey, owner)) return { ok: false, problem: 'credentials-not-distinct' };
   return { ok: true, keys: { owner, tenantKey } };
 }
 

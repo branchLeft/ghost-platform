@@ -7,6 +7,7 @@ import {
 } from 'node:http';
 import { statSync } from 'node:fs';
 import { createServer as createContractListener } from '../generated/server.js';
+import { same } from './auth.js';
 import { createHandlers } from './handlers.js';
 import { fileCredentials, type CredentialProblem } from './credentials.js';
 import type { DocumentsGate } from './documentsGate.js';
@@ -66,11 +67,18 @@ const TENANT_CREDENTIAL_SHAPE = /^[0-9a-f]{64}$/;
  * register is not read for it. A value of the right shape is read for, because only the register
  * can say whether it was issued to a tenant (403) or to nobody (401).
  */
-function mightBeCredential(request: IncomingMessage, owner: string): boolean {
-  return ['x-owner-credential', 'x-tenant-credential'].some((name) => {
+export function mightBeCredential(request: IncomingMessage, owner: string): boolean {
+  let possible = false;
+  for (const name of ['x-owner-credential', 'x-tenant-credential']) {
     const value = request.headers[name];
-    return typeof value === 'string' && (value === owner || TENANT_CREDENTIAL_SHAPE.test(value));
-  });
+    if (typeof value !== 'string') continue;
+    // The owner's credential is compared as everywhere else, in constant time, first and for
+    // every header given: the answer never depends on where an earlier value ended the search.
+    const isOwner = same(value, owner);
+    const shaped = TENANT_CREDENTIAL_SHAPE.test(value);
+    possible = possible || isOwner || shaped;
+  }
+  return possible;
 }
 
 export interface Service {
