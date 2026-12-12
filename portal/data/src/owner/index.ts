@@ -1,4 +1,4 @@
-import { and, arrayContains, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, arrayContains, asc, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import {
   TenantNotBillableError,
@@ -74,6 +74,11 @@ import {
   type EstateSettings,
 } from '../estatePlacement.js';
 import { mintMediaFolder } from '../mediaFolder.js';
+import {
+  EntryRefusedError,
+  type RegisterAndPlaceOutcome,
+  type TenantEntry,
+} from '../registerPlacement.js';
 import { approvalInsert } from './insertShapes.js';
 import {
   assertSupportReading,
@@ -85,6 +90,7 @@ import { deriveErasureView, type ErasureRequestView } from '../tenantErasure.js'
 import { CUSTOM_DOMAIN_FQDN_PATTERN } from '../customDomain.js';
 import {
   DemoHasNoTierError,
+  InvalidTenantSettingError,
   PlacementTakenError,
   SettingTenantNotRegisteredError,
   deriveHistoryEntry,
@@ -179,6 +185,12 @@ export {
   type PaymentState,
 } from '../billing.js';
 export { TenantNotRegisteredError } from '../tenant/session.js';
+export {
+  EntryRefusedError,
+  type EntryRefusal,
+  type RegisterAndPlaceOutcome,
+  type TenantEntry,
+} from '../registerPlacement.js';
 export { InvalidTenantIdError, parseTenantId } from '../tenantId.js';
 export { parseTenantKind } from '../tenantKind.js';
 export { normaliseTenantName } from '../tenantName.js';
@@ -291,6 +303,129 @@ export class OwnerDb {
         refused.constraint === 'tenant_register_tenant_name_unique'
       ) {
         throw new TenantNameTakenError();
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Puts one tenant in the register with its placement, in ONE transaction under the placement
+   * advisory lock (`PLACEMENT_LOCK_KEY`), and writes the placement only where none is recorded.
+   * The row and its placement are one insert, so a run that stops part way leaves no row at all,
+   * and no other writer ever sees a registered tenant without the placement this entry gives it.
+   *
+   * A tenant already registered exactly as the entry says and placed there is left alone
+   * (`unchanged`, nothing written). One registered as the entry says with no placement is placed
+   * (`placed`; it only arises for a row some other route wrote). An entry that differs from what
+   * the register holds is refused with `EntryRefusedError` and nothing is changed: the register
+   * is never edited through this method. Two entries for one tenant that arrive together are
+   * ordered by the lock, so the second sees the first's row and is refused, never written over it.
+   * A name, identity organisation, or host and slot another tenant holds is refused by the
+   * register's own unique constraints and rolls the whole transaction back, the row included.
+   *
+   * The lock is `PLACEMENT_LOCK_KEY`, the one `approveAndPlace` takes before it counts a host's
+   * occupied rows, so an allocation and a registration are ordered and cannot both take a host's
+   * last place. Given `perHostLimit` (the estate's, `a demo-tenant's slot 0 included`), a tenant
+   * that would take a place on a host already holding that many others is refused with
+   * `PLACEMENT_FULL`, the same limit the allocation applies; left out, no limit is applied.
+   */
+  async registerAndPlace(
+    entry: TenantEntry,
+    changedBy: string,
+    perHostLimit?: number
+  ): Promise<RegisterAndPlaceOutcome> {
+    const id = parseTenantId(entry.tenantId);
+    const kind = parseTenantKind(entry.kind);
+    const name = normaliseTenantName(entry.name);
+    const author = parseChangedBy(changedBy);
+    const wanted = parsePlacement(entry.placement);
+    if (wanted.ring === null || wanted.host === null || wanted.slot === null) {
+      throw new InvalidTenantSettingError('the placement');
+    }
+    const { ring, host, slot } = wanted;
+    if (perHostLimit !== undefined && (!Number.isSafeInteger(perHostLimit) || perHostLimit < 1)) {
+      throw new InvalidTenantSettingError('the per-host limit');
+    }
+    // Rows other than this tenant's own already on the host: a tenant there takes one place.
+    const roomOn = async (tx: Tx): Promise<void> => {
+      if (perHostLimit === undefined) return;
+      const [counted] = await tx
+        .select({ occupied: sql<number>`count(*)::int` })
+        .from(tenantRegister)
+        .where(and(eq(tenantRegister.host, host), ne(tenantRegister.tenantId, id)));
+      if ((counted?.occupied ?? 0) >= perHostLimit) throw new EntryRefusedError('PLACEMENT_FULL');
+    };
+    try {
+      return await this.run(async (tx): Promise<RegisterAndPlaceOutcome> => {
+        await bind(tx, 'portal.changed_by', author);
+        // The lock `approveAndPlace` takes, so an allocation and this registration are ordered.
+        await tx.execute(sql`select pg_advisory_xact_lock(${PLACEMENT_LOCK_KEY}::bigint)`);
+        const [row] = await tx
+          .select()
+          .from(tenantRegister)
+          .where(eq(tenantRegister.tenantId, id))
+          .for('update');
+        if (row === undefined) {
+          await roomOn(tx);
+          const [created] = await tx
+            .insert(account)
+            .values({ identityOrgId: entry.identityOrgId })
+            .returning({ accountId: account.accountId });
+          if (created === undefined) throw new Error('the account insert returned no row');
+          await tx.insert(tenantRegister).values({
+            tenantId: id,
+            zitadelOrgId: entry.identityOrgId,
+            kind,
+            tenantName: name,
+            accountId: created.accountId,
+            ring,
+            host,
+            slot,
+          });
+          return 'created';
+        }
+        if (
+          row.zitadelOrgId !== entry.identityOrgId ||
+          row.kind !== kind ||
+          row.tenantName !== name
+        ) {
+          throw new EntryRefusedError('ENTRY_DIFFERS');
+        }
+        if (row.ring === ring && row.host === host && row.slot === slot) return 'unchanged';
+        if (row.ring !== null || row.host !== null || row.slot !== null) {
+          throw new EntryRefusedError('PLACEMENT_DIFFERS');
+        }
+        await roomOn(tx);
+        const placed = await tx
+          .update(tenantRegister)
+          .set({ ring, host, slot })
+          .where(
+            and(
+              eq(tenantRegister.tenantId, id),
+              isNull(tenantRegister.ring),
+              isNull(tenantRegister.host),
+              isNull(tenantRegister.slot)
+            )
+          )
+          .returning({ tenantId: tenantRegister.tenantId });
+        if (placed.length !== 1) throw new EntryRefusedError('PLACEMENT_DIFFERS');
+        return 'placed';
+      });
+    } catch (error) {
+      const refused = readDatabaseError(error);
+      if (refused?.code === UNIQUE_VIOLATION) {
+        if (refused.constraint === 'tenant_register_tenant_name_unique') {
+          throw new EntryRefusedError('NAME_TAKEN');
+        }
+        if (
+          refused.constraint === 'account_identity_org_id_unique' ||
+          refused.constraint === 'tenant_register_zitadel_org_id_unique'
+        ) {
+          throw new EntryRefusedError('ORGANISATION_TAKEN');
+        }
+        if (refused.constraint === 'tenant_register_host_slot_unique') {
+          throw new EntryRefusedError('PLACEMENT_TAKEN');
+        }
       }
       throw error;
     }

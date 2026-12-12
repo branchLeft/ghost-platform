@@ -1,5 +1,6 @@
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import { readScrape } from '../collector/readScrape.js';
+import { loadEstate } from '../console/config.js';
 import { readText, requireEnv } from '../shell/config.js';
 import { createPortalPool } from '../shell/pool.js';
 import { MAX_ENTRY_BYTES, runRegister } from './registerEntry.js';
@@ -19,7 +20,10 @@ async function run(): Promise<number> {
   }
   const pool = createPortalPool({ connectionString: databaseUrl, onError: writeLine });
   try {
-    return await runRegister(text, new OwnerDb(pool), writeLine);
+    // The estate's per-host limit, when the console has one: a registration takes a place on its
+    // host like any tenant, so a full host refuses it. With no estate settings, no limit applies.
+    const estate = loadEstate(process.env, readText);
+    return await runRegister(text, new OwnerDb(pool), writeLine, estate?.perHostLimit);
   } finally {
     await pool.end();
   }

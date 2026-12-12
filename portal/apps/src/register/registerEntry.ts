@@ -1,6 +1,5 @@
 import {
-  PlacementTakenError,
-  TenantNameTakenError,
+  EntryRefusedError,
   normaliseTenantName,
   parsePlacement,
   parseTenantId,
@@ -21,8 +20,9 @@ import {
  * Safe to repeat. A tenant already registered exactly as the entry says, and already placed there,
  * is left alone and nothing is written. An entry that differs from what the register holds is
  * refused and nothing is changed: the register is never edited through this program, so it cannot
- * move a running tenant. A run that stopped after the row and before its placement is finished by
- * the next run.
+ * move a running tenant. The row and its placement are written in one transaction, under the
+ * placement lock (`OwnerDb.registerAndPlace`), so a run that stops part way leaves no row, and two
+ * entries for one tenant that run together cannot both write: the second is refused.
  *
  * Every refusal is a fixed code. No name, id or host is echoed: a refusal's text goes to a journal.
  */
@@ -41,6 +41,8 @@ export const REFUSAL_CODES = [
   'PLACEMENT_DIFFERS',
   /** Another tenant holds the host and slot. */
   'PLACEMENT_TAKEN',
+  /** The host already holds as many tenants as the estate allows. */
+  'PLACEMENT_FULL',
 ] as const;
 export type RefusalCode = (typeof REFUSAL_CODES)[number];
 
@@ -119,10 +121,7 @@ export function parseRegisterEntry(text: string): RegisterEntry {
 }
 
 /** The part of the owner role this program uses. */
-export type RegisterWriter = Pick<
-  OwnerDb,
-  'registrationOf' | 'listTenants' | 'registerTenant' | 'settingsOf' | 'setPlacement'
->;
+export type RegisterWriter = Pick<OwnerDb, 'registerAndPlace'>;
 
 /** What one run did to the register. */
 export type RegisterOutcome = 'created' | 'placed' | 'unchanged';
@@ -133,59 +132,25 @@ export const CHANGED_BY = 'register-entry';
 /** Registers and places one tenant; see the module comment. */
 export async function registerEntry(
   owner: RegisterWriter,
-  entry: RegisterEntry
+  entry: RegisterEntry,
+  perHostLimit?: number
 ): Promise<RegisterOutcome> {
-  let created = false;
-  let row = await owner.registrationOf(entry.tenantId);
-  if (row === null) {
-    const holders = await owner.listTenants();
-    if (holders.some((held) => held.zitadelOrgId === entry.identityOrgId)) {
-      throw new RegisterRefused('ORGANISATION_TAKEN');
-    }
-    try {
-      await owner.registerTenant({
-        tenantId: entry.tenantId,
-        zitadelOrgId: entry.identityOrgId,
-        kind: entry.kind,
-        tenantName: entry.name,
-      });
-      created = true;
-    } catch (error) {
-      // A run that raced this one may have written the row: read it again before refusing.
-      row = await owner.registrationOf(entry.tenantId);
-      if (row === null) {
-        if (error instanceof TenantNameTakenError) throw new RegisterRefused('NAME_TAKEN');
-        throw error;
-      }
-    }
-    if (created) row = await owner.registrationOf(entry.tenantId);
-  }
-  if (
-    row === null ||
-    row.zitadelOrgId !== entry.identityOrgId ||
-    row.kind !== entry.kind ||
-    row.tenantName !== entry.name
-  ) {
-    throw new RegisterRefused('ENTRY_DIFFERS');
-  }
-
-  const settings = await owner.settingsOf(entry.tenantId);
-  if (settings === null) throw new Error('the register row vanished');
-  const have = settings.placement;
-  const unplaced = have.ring === null && have.host === null && have.slot === null;
-  const same =
-    have.ring === entry.placement.ring &&
-    have.host === entry.placement.host &&
-    have.slot === entry.placement.slot;
-  if (same) return created ? 'created' : 'unchanged';
-  if (!unplaced) throw new RegisterRefused('PLACEMENT_DIFFERS');
   try {
-    await owner.setPlacement(entry.tenantId, entry.placement, CHANGED_BY);
+    return await owner.registerAndPlace(
+      {
+        tenantId: entry.tenantId,
+        name: entry.name,
+        kind: entry.kind,
+        identityOrgId: entry.identityOrgId,
+        placement: entry.placement,
+      },
+      CHANGED_BY,
+      perHostLimit
+    );
   } catch (error) {
-    if (error instanceof PlacementTakenError) throw new RegisterRefused('PLACEMENT_TAKEN');
+    if (error instanceof EntryRefusedError) throw new RegisterRefused(error.reason);
     throw error;
   }
-  return created ? 'created' : 'placed';
 }
 
 /**
@@ -196,10 +161,11 @@ export async function registerEntry(
 export async function runRegister(
   text: string,
   owner: RegisterWriter,
-  log: (line: string) => void
+  log: (line: string) => void,
+  perHostLimit?: number
 ): Promise<number> {
   try {
-    const outcome = await registerEntry(owner, parseRegisterEntry(text));
+    const outcome = await registerEntry(owner, parseRegisterEntry(text), perHostLimit);
     log(`register: ${outcome}`);
     return 0;
   } catch (error) {
