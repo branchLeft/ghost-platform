@@ -210,6 +210,7 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0026_documents_reader_policy',
       'applied migration 0027_demo_end_request',
       'applied migration 0028_demo_slot_binding',
+      'applied migration 0029_tenant_signup',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',
       'portal database migrated',

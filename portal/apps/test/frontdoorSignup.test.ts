@@ -1,0 +1,269 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  InvalidSignupError,
+  InvalidTenantNameError,
+  SignupAlreadyOpenError,
+  TenantNameLookalikeError,
+  TenantNameReservedError,
+  TenantNameTakenError,
+} from 'ghost-platform-portal-data/prospect';
+import * as signup from '../src/frontdoor/signupRoute.js';
+import { handleSignup, type SignupDeps } from '../src/frontdoor/signupRoute.js';
+import { clearMutants, importSabotaged } from './sourceSabotage.js';
+
+type SignupModule = typeof signup;
+
+const SOURCE = 'frontdoor/signupRoute.ts';
+const SIGNED_OUT_REFUSAL = `  if (verifiedSubject === undefined || verifiedAddress === undefined) {
+    return { status: 401, body: SIGN_IN_REQUIRED };
+  }`;
+const SUBJECT_FROM_SESSION = 'await deps.ports.signUp(verifiedSubject, name);';
+const SUBJECT = 'subject-of-a-visitor';
+const ADDRESS = 'visitor@example.test';
+const SIGNED_IN = { verifiedSubject: SUBJECT, verifiedAddress: ADDRESS };
+
+/** A port that records what it was asked and answers, or refuses with, `outcome`. */
+function deps(outcome: 'created' | 'repeat' | Error = 'created'): SignupDeps & {
+  asked: { subject: string; name: string }[];
+} {
+  const asked: { subject: string; name: string }[] = [];
+  return {
+    asked,
+    ports: {
+      signUp: (subject: string, name: string) => {
+        asked.push({ subject, name });
+        return typeof outcome === 'string' ? Promise.resolve(outcome) : Promise.reject(outcome);
+      },
+    },
+  };
+}
+
+beforeAll(clearMutants);
+afterAll(clearMutants);
+
+describe('the sign-up route', () => {
+  it('refuses nobody signed in with 401 and asks the port nothing', async () => {
+    const half = [
+      { verifiedSubject: undefined, verifiedAddress: undefined },
+      { verifiedSubject: SUBJECT, verifiedAddress: undefined },
+      { verifiedSubject: undefined, verifiedAddress: ADDRESS },
+    ];
+    for (const who of half) {
+      for (const method of ['GET', 'POST']) {
+        const d = deps();
+        const response = await handleSignup({ method, ...who, fields: { name: 'nice-name' } }, d);
+        expect(response.status).toBe(401);
+        expect(d.asked).toEqual([]);
+      }
+    }
+  });
+
+  it('shows a signed-in visitor a form with one input, and records nothing on a GET', async () => {
+    const d = deps();
+    const response = await handleSignup({ method: 'GET', ...SIGNED_IN, fields: {} }, d);
+    expect(response.status).toBe(200);
+    expect(response.body).toContain('action="/signup"');
+    expect(response.body.match(/<input /g)).toHaveLength(1);
+    expect(d.asked).toEqual([]);
+  });
+
+  it('sends the session subject and the name, and says it was received', async () => {
+    const d = deps();
+    const response = await handleSignup(
+      { method: 'POST', ...SIGNED_IN, fields: { name: 'Nice-Name' } },
+      d
+    );
+    expect(response.status).toBe(200);
+    expect(response.body).toContain('SIGNUP_RECEIVED_BODY');
+    expect(d.asked).toEqual([{ subject: SUBJECT, name: 'Nice-Name' }]);
+  });
+
+  it('sends nothing but the name from the form, whatever else it carries', async () => {
+    const d = deps();
+    await handleSignup(
+      {
+        method: 'POST',
+        ...SIGNED_IN,
+        fields: {
+          name: 'nice-name',
+          subject: 'another-subject',
+          host: 'app-t1',
+          slot: '3',
+          tier: 'ESSENTIAL',
+          ring: 'entry',
+          organisation: 'org-a',
+          zitadelOrgId: 'org-a',
+          kind: 'DEMO',
+        },
+      },
+      d
+    );
+    expect(d.asked).toEqual([{ subject: SUBJECT, name: 'nice-name' }]);
+    expect(Object.keys(d.asked[0] ?? {})).toEqual(['subject', 'name']);
+  });
+
+  it('answers a repeat exactly as the first sign-up', async () => {
+    const first = await handleSignup(
+      { method: 'POST', ...SIGNED_IN, fields: { name: 'nice-name' } },
+      deps('created')
+    );
+    const again = await handleSignup(
+      { method: 'POST', ...SIGNED_IN, fields: { name: 'nice-name' } },
+      deps('repeat')
+    );
+    expect(again).toEqual(first);
+  });
+
+  it('answers a missing or empty name with 422 and asks the port nothing', async () => {
+    for (const fields of [{}, { name: '' }, { name: undefined }]) {
+      const d = deps();
+      const response = await handleSignup({ method: 'POST', ...SIGNED_IN, fields }, d);
+      expect(response.status).toBe(422);
+      expect(d.asked).toEqual([]);
+    }
+  });
+
+  it('answers a malformed name with 422 and the form again', async () => {
+    const response = await handleSignup(
+      { method: 'POST', ...SIGNED_IN, fields: { name: 'not a slug' } },
+      deps(new InvalidTenantNameError())
+    );
+    expect(response.status).toBe(422);
+    expect(response.body).toContain('SIGNUP_NAME_INVALID');
+    expect(response.body).not.toContain('not a slug');
+  });
+
+  it('answers a taken, a reserved and a look-alike name with the same page', async () => {
+    const pages = [];
+    for (const refusal of [
+      new TenantNameTakenError(),
+      new TenantNameReservedError(),
+      new TenantNameLookalikeError(),
+    ]) {
+      pages.push(
+        await handleSignup(
+          { method: 'POST', ...SIGNED_IN, fields: { name: 'nice-name' } },
+          deps(refusal)
+        )
+      );
+    }
+    expect(pages[0]?.status).toBe(409);
+    expect(pages[0]?.body).toContain('SIGNUP_NAME_UNAVAILABLE');
+    expect(pages[1]).toEqual(pages[0]);
+    expect(pages[2]).toEqual(pages[0]);
+  });
+
+  it('answers a second name from the same identity with 409', async () => {
+    const response = await handleSignup(
+      { method: 'POST', ...SIGNED_IN, fields: { name: 'nice-name' } },
+      deps(new SignupAlreadyOpenError())
+    );
+    expect(response.status).toBe(409);
+    expect(response.body).toContain('SIGNUP_OPEN_BODY');
+  });
+
+  it('treats an identity the data layer refuses as signed out', async () => {
+    const response = await handleSignup(
+      { method: 'POST', ...SIGNED_IN, fields: { name: 'nice-name' } },
+      deps(new InvalidSignupError())
+    );
+    expect(response.status).toBe(401);
+  });
+
+  it('answers 405 to any other method and asks the port nothing', async () => {
+    const d = deps();
+    const response = await handleSignup(
+      { method: 'PUT', ...SIGNED_IN, fields: { name: 'nice-name' } },
+      d
+    );
+    expect(response.status).toBe(405);
+    expect(d.asked).toEqual([]);
+  });
+
+  it('lets any other port failure through, so the app answers 500 and does not claim it was received', async () => {
+    await expect(
+      handleSignup(
+        { method: 'POST', ...SIGNED_IN, fields: { name: 'nice-name' } },
+        deps(new Error('database down'))
+      )
+    ).rejects.toThrow('database down');
+  });
+
+  it('holds only placeholder copy: every word of every page is an ALL_CAPS token', async () => {
+    const pages = [
+      await handleSignup({ method: 'GET', ...SIGNED_IN, fields: {} }, deps()),
+      await handleSignup({ method: 'POST', ...SIGNED_IN, fields: { name: 'nice-name' } }, deps()),
+      await handleSignup(
+        { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
+        deps(new InvalidTenantNameError())
+      ),
+      await handleSignup(
+        { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
+        deps(new TenantNameTakenError())
+      ),
+      await handleSignup(
+        { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
+        deps(new SignupAlreadyOpenError())
+      ),
+      await handleSignup(
+        { method: 'GET', verifiedSubject: undefined, verifiedAddress: undefined, fields: {} },
+        deps()
+      ),
+    ];
+    for (const page of pages) {
+      // Markup is not copy: drop the tags, and the form's own attribute values with them.
+      const text = page.body.replace(/<[^>]*>/g, ' ');
+      for (const word of text.split(/\s+/).filter((w) => w !== '')) {
+        expect(word).toMatch(/^[A-Z][A-Z0-9_]*$/);
+      }
+    }
+  });
+});
+
+describe('sabotage: the sign-up route', () => {
+  it('refuses a mutation whose target is not in the module', async () => {
+    await expect(
+      importSabotaged<SignupModule>('signup-missing', 'no such text', 'x', SOURCE)
+    ).rejects.toThrow(/exactly once/);
+  });
+
+  it('with the signed-in check removed, nobody signed in reaches the port: the 401 test would be red', async () => {
+    const mutant = await importSabotaged<SignupModule>(
+      'signup-no-check',
+      SIGNED_OUT_REFUSAL,
+      '',
+      SOURCE
+    );
+    const d = deps();
+    const response = await mutant.handleSignup(
+      {
+        method: 'POST',
+        verifiedSubject: undefined,
+        verifiedAddress: undefined,
+        fields: { name: 'nice-name' },
+      },
+      d
+    );
+    expect(response.status).not.toBe(401);
+    expect(d.asked).toHaveLength(1);
+  });
+
+  it('with the subject taken from the form, a visitor can sign up as another identity: the subject test would be red', async () => {
+    const mutant = await importSabotaged<SignupModule>(
+      'signup-form-subject',
+      SUBJECT_FROM_SESSION,
+      "await deps.ports.signUp(request.fields['subject'] ?? verifiedSubject, name);",
+      SOURCE
+    );
+    const d = deps();
+    await mutant.handleSignup(
+      {
+        method: 'POST',
+        ...SIGNED_IN,
+        fields: { name: 'nice-name', subject: 'another-subject' },
+      },
+      d
+    );
+    expect(d.asked).toEqual([{ subject: 'another-subject', name: 'nice-name' }]);
+  });
+});

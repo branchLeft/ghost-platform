@@ -38,6 +38,10 @@ export class TenantNameTakenError extends Error {
  */
 export function normaliseTenantName(value: unknown): string {
   if (typeof value !== 'string') throw new InvalidTenantNameError();
+  // Only plain ASCII is folded. A letter from another script or width, or one that
+  // lower-cases into ASCII (the Kelvin sign), is a look-alike, so it is refused,
+  // never turned into the name it resembles.
+  if (!/^[\x00-\x7f]*$/.test(value)) throw new InvalidTenantNameError();
   const name = value.trim().toLowerCase();
   if (!SLUG.test(name) || !SINGLE_HYPHENS.test(name)) throw new InvalidTenantNameError();
   return name;

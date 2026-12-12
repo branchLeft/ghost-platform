@@ -24,10 +24,12 @@ export function ident(value: string): string {
   return `"${value}"`;
 }
 
-// A function identity is named with no arguments, or with the one argument type
-// the erasure step takes (`pg_catalog.uuid`, as the catalog qualifies it, migration
-// 0025). Nothing else reaches SQL text.
-const QUALIFIED = /^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?(\(\)|\(pg_catalog\.uuid\))?$/;
+// A function identity is named with no arguments, or with the argument types the
+// erasure step (`pg_catalog.uuid`, as the catalog qualifies it, migration 0025) and
+// the sign-up functions (one or two `pg_catalog.text`, migration 0029) take. Nothing
+// else reaches SQL text.
+const QUALIFIED =
+  /^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?(\(\)|\(pg_catalog\.uuid\)|\(pg_catalog\.text(,pg_catalog\.text)?\))?$/;
 
 /** A manifest identity, checked to be plain before it reaches SQL text. */
 function identity(value: string): string {

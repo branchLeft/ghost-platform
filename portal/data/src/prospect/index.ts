@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { desc } from 'drizzle-orm';
+import { desc, sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import { bind, connect, enterRole, type PortalDb, type Tx } from '../db.js';
 import { UNIQUE_VIOLATION, readDatabaseError } from '../databaseError.js';
@@ -19,6 +19,12 @@ import {
   type DemoExtensionInput,
 } from '../demoExtension.js';
 import { NoDemoToEndError } from '../demoEnd.js';
+import {
+  parseSignupName,
+  parseSignupSubject,
+  signupRefusal,
+  type SignupOutcome,
+} from '../signup.js';
 import { demoEndRequest, demoExtensionRequest, demoRequest } from '../schema.js';
 
 export {
@@ -43,6 +49,15 @@ export {
   type DemoExtensionInput,
 } from '../demoExtension.js';
 export { NoDemoToEndError } from '../demoEnd.js';
+export {
+  InvalidSignupError,
+  InvalidTenantNameError,
+  TenantNameTakenError,
+  SignupAlreadyOpenError,
+  TenantNameLookalikeError,
+  TenantNameReservedError,
+  type SignupOutcome,
+} from '../signup.js';
 
 /**
  * The front door's path: a separate entry point on purpose, used by the
@@ -193,5 +208,40 @@ export class ProspectDb {
       await tx.insert(demoEndRequest).values({ demoId: own.demoId }).onConflictDoNothing();
       return { demoId: own.demoId };
     });
+  }
+  /**
+   * Accepts a sign-up: makes the customer's record and reserves its site name,
+   * through the one function the database gives this role (`portal.accept_signup`).
+   * The subject is the identity service's, from the session; the name is the
+   * visitor's, normalised here and held to the same rules by the function. Nothing
+   * else is sent, so nothing else can be set: the record is a real tenant with no
+   * place, no tier and a placeholder for its identity organisation. The same
+   * sign-up again is answered `repeat` and writes nothing. A refusal says which
+   * rule and never carries a name, and leaves no row.
+   *
+   * @throws InvalidTenantNameError
+   * @throws InvalidSignupError
+   * @throws TenantNameTakenError
+   * @throws TenantNameReservedError
+   * @throws TenantNameLookalikeError
+   * @throws SignupAlreadyOpenError
+   */
+  async signUp(verifiedSubject: string, name: string): Promise<SignupOutcome> {
+    const subject = parseSignupSubject(verifiedSubject);
+    const tenantName = parseSignupName(name);
+    try {
+      return await this.run(async (tx) => {
+        const result = await tx.execute(
+          sql`SELECT portal.accept_signup(${subject}, ${tenantName}) AS outcome`
+        );
+        const outcome = result.rows[0]?.['outcome'];
+        if (outcome !== 'created' && outcome !== 'repeat') {
+          throw new Error('the sign-up answered with no outcome');
+        }
+        return outcome;
+      });
+    } catch (error) {
+      throw signupRefusal(error);
+    }
   }
 }

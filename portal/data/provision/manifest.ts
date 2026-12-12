@@ -204,6 +204,8 @@ export const DOCUMENTS_READER_MIGRATION = '0026_documents_reader_policy';
 const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
 /** The prospect's request to end their own demo now. */
 const DEMO_END = '0027_demo_end_request';
+/** A sign-up makes the customer's record and reserves its name. */
+const TENANT_SIGNUP = '0029_tenant_signup';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -327,6 +329,22 @@ export function manifest(major: number, database: string): readonly ManifestObje
       identity: 'portal.erase_tenant_history(pg_catalog.uuid)',
       since: ERASURE_HISTORY,
       grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
+    },
+    // The sign-up's look-alike key; only the function below calls it.
+    {
+      kind: 'function',
+      identity: 'portal.name_skeleton(pg_catalog.text)',
+      since: TENANT_SIGNUP,
+      grants: [],
+    },
+    // The sign-up: makes the register row and its account for a visitor, which the
+    // visitor-facing role holds no privilege to do. Nobody holds EXECUTE on it here;
+    // giving it to the front door's role is a separate change.
+    {
+      kind: 'function',
+      identity: 'portal.accept_signup(pg_catalog.text,pg_catalog.text)',
+      since: TENANT_SIGNUP,
+      grants: [],
     },
     {
       kind: 'schema',
@@ -841,6 +859,19 @@ export const FUNCTIONS: Record<
     definer: true,
     fingerprint:
       'src=d73a1489b4134c8042fd2881fff68df788b7783d51dd563bc1fd931671f51179 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.name_skeleton(pg_catalog.text)': {
+    since: TENANT_SIGNUP,
+    fingerprint:
+      'src=200bd0508f7678edbc47dd10797bdae8b58ee1320cde7514c4a0ffd7b3349ce9 lang=sql ' +
+      'volatile=i secdef=false leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.accept_signup(pg_catalog.text,pg_catalog.text)': {
+    since: TENANT_SIGNUP,
+    definer: true,
+    fingerprint:
+      'src=52a7dd1c4f960d0341f7cd15f871f2f24e8160dfacde42eec8062f81aa5fbd58 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {
