@@ -18,6 +18,8 @@ import {
   CONTROLLER_PW,
   DOCUMENTS_READER,
   DOCUMENTS_READER_PW,
+  IDENTITY_ATTACHER,
+  IDENTITY_ATTACHER_PW,
   MIGRATOR,
   MIGRATOR_PW,
   OWNER,
@@ -89,7 +91,7 @@ describe('the provisioning lifecycle', () => {
     expect(result.code).toBe(0);
     expect(result.out).toEqual([
       'pre-check passed: no difference from the manifest',
-      `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_documents_reader, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${MIGRATOR}`,
+      `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_documents_reader, portal_identity_attacher, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${IDENTITY_ATTACHER}, ${MIGRATOR}`,
       `created database ${PROV_DB}`,
       'applied migration 0000_binding_functions',
       'applied migration 0001_tenant_register',
@@ -121,6 +123,7 @@ describe('the provisioning lifecycle', () => {
       'applied migration 0027_demo_end_request',
       'applied migration 0028_demo_slot_binding',
       'applied migration 0029_tenant_signup',
+      'applied migration 0030_identity_attach',
       // The post-check ran as the migrator, which cannot read everything: it
       // names, per mechanism, what it did not observe.
       expect.stringMatching(new RegExp(`^not observed as ${MIGRATOR}, M01: `)),
@@ -288,6 +291,7 @@ describe('the provisioning lifecycle', () => {
         prospect: 'rotated-prospect-1',
         controller: 'rotated-controller-1',
         documentsReader: 'rotated-reader-1',
+        identityAttacher: 'rotated-attacher-1',
         migrator: 'rotated-migrator-1',
       }
     );
@@ -299,9 +303,16 @@ describe('the provisioning lifecycle', () => {
     const strip = (lines: string[]): string[] =>
       lines.filter(
         (line) =>
-          ![TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, DOCUMENTS_READER, MIGRATOR].some(
-            (login) => line.startsWith(`${login} `)
-          )
+          ![
+            TENANT,
+            OWNER,
+            PROVISIONER,
+            PROSPECT,
+            CONTROLLER,
+            DOCUMENTS_READER,
+            IDENTITY_ATTACHER,
+            MIGRATOR,
+          ].some((login) => line.startsWith(`${login} `))
       );
     expect(strip(after)).toEqual(strip(before));
     expect(after).not.toEqual(before);
@@ -311,6 +322,8 @@ describe('the provisioning lifecycle', () => {
     await expect(connectAs(CONTROLLER, CONTROLLER_PW)).rejects.toThrow();
     await connectAs(DOCUMENTS_READER, 'rotated-reader-1');
     await expect(connectAs(DOCUMENTS_READER, DOCUMENTS_READER_PW)).rejects.toThrow();
+    await connectAs(IDENTITY_ATTACHER, 'rotated-attacher-1');
+    await expect(connectAs(IDENTITY_ATTACHER, IDENTITY_ATTACHER_PW)).rejects.toThrow();
     await connectAs(MIGRATOR, 'rotated-migrator-1');
     await expect(connectAs(MIGRATOR, MIGRATOR_PW)).rejects.toThrow();
   });
@@ -355,9 +368,16 @@ describe('the provisioning lifecycle', () => {
     const strip = (lines: string[]): string[] =>
       lines.filter(
         (line) =>
-          ![TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, DOCUMENTS_READER, MIGRATOR].some(
-            (login) => line.startsWith(`${login} `)
-          )
+          ![
+            TENANT,
+            OWNER,
+            PROVISIONER,
+            PROSPECT,
+            CONTROLLER,
+            DOCUMENTS_READER,
+            IDENTITY_ATTACHER,
+            MIGRATOR,
+          ].some((login) => line.startsWith(`${login} `))
       );
     expect(strip(await stateSnapshot())).toEqual(strip(state));
 
@@ -409,6 +429,66 @@ describe('the provisioning lifecycle', () => {
     expect(third.code).toBe(0);
     expect(await readerVerifier()).not.toBe(made);
     await connectAs(DOCUMENTS_READER, DOCUMENTS_READER_PW);
+  });
+
+  async function attacherVerifier(): Promise<string> {
+    const [result] = await admin(
+      'postgres',
+      `SELECT coalesce(rolpassword, '-') AS v FROM pg_authid WHERE rolname = '${IDENTITY_ATTACHER}'`
+    );
+    return result!.rows[0].v as string;
+  }
+
+  it('needs no identity attacher password file: it creates the login with a password no one holds, leaves it on a second run, and sets it when the file is named', async () => {
+    const first = await run({}, { identityAttacher: null });
+    expect(first.err).toEqual([]);
+    expect(first.code).toBe(0);
+    expect(first.out).toContain(
+      `${IDENTITY_ATTACHER} created with a password no one holds: PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE was not named; the delivery that keeps the login's connection file makes the login itself`
+    );
+    // The run held the password it made, so the boundary test covered the login.
+    expect(first.out).not.toContain(
+      'identity attacher login not smoke-tested: this run holds no password for it'
+    );
+    expect(first.out).toContain('boundary verified');
+    const made = await attacherVerifier();
+    expect(made).toMatch(/^SCRAM-SHA-256\$/);
+    await expect(connectAs(IDENTITY_ATTACHER, IDENTITY_ATTACHER_PW)).rejects.toThrow();
+    await expect(connectAs(IDENTITY_ATTACHER, '')).rejects.toThrow();
+
+    const second = await run({}, { identityAttacher: null });
+    expect(second.err).toEqual([]);
+    expect(second.code).toBe(0);
+    expect(second.out).toContain(
+      `${IDENTITY_ATTACHER} password left as it is: PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE was not named`
+    );
+    expect(second.out).toContain(
+      'identity attacher login not smoke-tested: this run holds no password for it'
+    );
+    expect(await attacherVerifier()).toBe(made);
+
+    const third = await run();
+    expect(third.err).toEqual([]);
+    expect(third.code).toBe(0);
+    expect(await attacherVerifier()).not.toBe(made);
+    await connectAs(IDENTITY_ATTACHER, IDENTITY_ATTACHER_PW);
+  });
+
+  it('never prints the password it makes for a new identity attacher login', async () => {
+    const seen: string[] = [];
+    const result = await run(
+      {
+        attempt: async (_database, login, password) => {
+          if (login === IDENTITY_ATTACHER) seen.push(password);
+          return '28000';
+        },
+      },
+      { identityAttacher: null }
+    );
+    expect(result.code).toBe(0);
+    expect(seen.length).toBeGreaterThan(0);
+    const output = [...result.out, ...result.err].join('\n');
+    for (const password of seen) expect(output).not.toContain(password);
   });
 
   it('never prints the password it makes for a new documents reader login', async () => {
@@ -519,7 +599,7 @@ describe('the provisioning lifecycle', () => {
     const before = await stateSnapshot();
     const result = await run();
     expect(result.code).toBe(1);
-    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 31 \(f00d\)/);
+    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 32 \(f00d\)/);
     expect(await stateSnapshot()).toEqual(before);
   });
 
@@ -538,8 +618,8 @@ describe('the provisioning lifecycle', () => {
     );
     const major = await serverMajor();
     expect(result.err.at(-1)).toBe(
-      'provision failed: refused: 14 difference(s) from the manifest; already done by this run: ' +
-        `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_documents_reader, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${MIGRATOR}; ` +
+      'provision failed: refused: 16 difference(s) from the manifest; already done by this run: ' +
+        `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_documents_reader, portal_identity_attacher, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${IDENTITY_ATTACHER}, ${MIGRATOR}; ` +
         `created database ${PROV_DB} (empty)` +
         (major < 15 ? `; handed schema public of ${PROV_DB} to ${MIGRATOR}` : '')
     );
@@ -813,7 +893,8 @@ describe('the compiled command', () => {
     ownerPassword: string,
     provisionerPassword = 'prov-pw',
     prospectPassword = 'prospect-pw',
-    documentsReaderPassword = 'reader-pw'
+    documentsReaderPassword = 'reader-pw',
+    identityAttacherPassword = 'attacher-pw'
   ) {
     if (!existsSync(dist))
       throw new Error('run `pnpm run build` first: the compiled command is missing');
@@ -827,6 +908,7 @@ describe('the compiled command', () => {
       PORTAL_PROSPECT_PASSWORD_FILE: prospectPassword,
       PORTAL_CONTROLLER_PASSWORD_FILE: 'controller-pw',
       PORTAL_DOCUMENTS_READER_PASSWORD_FILE: documentsReaderPassword,
+      PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE: identityAttacherPassword,
       PORTAL_MIGRATOR_PASSWORD_FILE: MIGRATOR_PW,
     })) {
       env[name] = join(dir, name);
@@ -844,6 +926,7 @@ describe('the compiled command', () => {
           PORTAL_PROSPECT_LOGIN: PROSPECT,
           PORTAL_CONTROLLER_LOGIN: CONTROLLER,
           PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
+          PORTAL_IDENTITY_ATTACHER_LOGIN: IDENTITY_ATTACHER,
           PORTAL_MIGRATOR_LOGIN: MIGRATOR,
         },
         encoding: 'utf8',
@@ -862,7 +945,8 @@ describe('the compiled command', () => {
         `${password}-owner`,
         'prov-pw',
         `${password}-prospect`,
-        `${password}-reader`
+        `${password}-reader`,
+        `${password}-attacher`
       );
       expect(result.stderr).toBe('');
       expect(result.status).toBe(0);
@@ -872,6 +956,7 @@ describe('the compiled command', () => {
       await connectAs(OWNER, `${password}-owner`);
       await connectAs(PROSPECT, `${password}-prospect`);
       await connectAs(DOCUMENTS_READER, `${password}-reader`);
+      await connectAs(IDENTITY_ATTACHER, `${password}-attacher`);
     },
     60000
   );

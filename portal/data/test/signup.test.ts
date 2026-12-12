@@ -483,9 +483,10 @@ describe('a name is never given back', () => {
       `SELECT r.rolname, has_table_privilege(r.rolname, 'portal.tenant_register', 'DELETE') AS may
          FROM pg_roles r
         WHERE r.rolname IN ('portal_owner', 'portal_tenant', 'portal_prospect', 'portal_controller',
-                            'portal_provisioner', 'portal_documents_reader')`
+                            'portal_provisioner', 'portal_documents_reader',
+                            'portal_identity_attacher')`
     );
-    expect(result.rows.length).toBe(6);
+    expect(result.rows.length).toBe(7);
     for (const row of result.rows as { rolname: string; may: boolean }[]) {
       expect(row.may, row.rolname).toBe(false);
     }

@@ -38,6 +38,7 @@ const PROVISIONER_PW = 'provisioner-secret-5d19e8';
 const PROSPECT_PW = 'prospect-secret-c41a7d';
 const CONTROLLER_PW = 'controller-secret-8e60b5';
 const DOCUMENTS_READER_PW = 'documents-reader-secret-2d71f4';
+const IDENTITY_ATTACHER_PW = 'identity-attacher-secret-6a3c90';
 const MIGRATOR_PW = 'migrator-secret-3b8e72';
 const ADMIN_PW = 'admin-secret-c0ffee';
 
@@ -60,6 +61,7 @@ const GOOD = {
   PORTAL_PROSPECT_PASSWORD_FILE: `${PROSPECT_PW}\n`,
   PORTAL_CONTROLLER_PASSWORD_FILE: `${CONTROLLER_PW}\n`,
   PORTAL_DOCUMENTS_READER_PASSWORD_FILE: `${DOCUMENTS_READER_PW}\n`,
+  PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE: `${IDENTITY_ATTACHER_PW}\n`,
   PORTAL_MIGRATOR_PASSWORD_FILE: `${MIGRATOR_PW}\n`,
 };
 
@@ -75,6 +77,7 @@ describe('loadConfig', () => {
     expect(config.prospectPassword).toBe(PROSPECT_PW);
     expect(config.controllerPassword).toBe(CONTROLLER_PW);
     expect(config.documentsReaderPassword).toBe(DOCUMENTS_READER_PW);
+    expect(config.identityAttacherPassword).toBe(IDENTITY_ATTACHER_PW);
     expect(config.migratorPassword).toBe(MIGRATOR_PW);
     expect(config.migratorLogin).toBe('portal_migrator_login');
     expect(config.database).toBe('portal');
@@ -84,6 +87,7 @@ describe('loadConfig', () => {
     expect(config.prospectLogin).toBe('portal_prospect_login');
     expect(config.controllerLogin).toBe('portal_controller_login');
     expect(config.documentsReaderLogin).toBe('portal_documents_reader_login');
+    expect(config.identityAttacherLogin).toBe('portal_identity_attacher_login');
   });
 
   it('takes the database and login names from the environment when given', () => {
@@ -98,6 +102,7 @@ describe('loadConfig', () => {
         PORTAL_PROSPECT_LOGIN: 'q5',
         PORTAL_CONTROLLER_LOGIN: 'c6',
         PORTAL_DOCUMENTS_READER_LOGIN: 'd7',
+        PORTAL_IDENTITY_ATTACHER_LOGIN: 'i8',
         PORTAL_MIGRATOR_LOGIN: 'm4',
       },
       []
@@ -111,8 +116,9 @@ describe('loadConfig', () => {
       config.prospectLogin,
       config.controllerLogin,
       config.documentsReaderLogin,
+      config.identityAttacherLogin,
       config.migratorLogin,
-    ]).toEqual(['p2', 't2', 'o2', 'p3', 'q5', 'c6', 'd7', 'm4']);
+    ]).toEqual(['p2', 't2', 'o2', 'p3', 'q5', 'c6', 'd7', 'i8', 'm4']);
   });
 
   it.each([
@@ -137,6 +143,25 @@ describe('loadConfig', () => {
     expect(config.tenantPassword).toBe(TENANT_PW);
     env['PORTAL_DOCUMENTS_READER_PASSWORD_FILE'] = '';
     expect(loadConfig(env, []).documentsReaderPassword).toBe('');
+    rmSync(dir, { recursive: true });
+  });
+
+  it('needs no identity attacher password file: the delivery keeps that login its own password', () => {
+    const { dir, env } = files(GOOD);
+    delete env['PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE'];
+    const config = loadConfig(env, []);
+    expect(config.identityAttacherPassword).toBe('');
+    expect(config.tenantPassword).toBe(TENANT_PW);
+    env['PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE'] = '';
+    expect(loadConfig(env, []).identityAttacherPassword).toBe('');
+    rmSync(dir, { recursive: true });
+  });
+
+  it('refuses an identity attacher login that is another login', () => {
+    const { dir, env } = files(GOOD);
+    expect(() =>
+      loadConfig({ ...env, PORTAL_IDENTITY_ATTACHER_LOGIN: 'portal_owner_login' }, [])
+    ).toThrow(/must differ/);
     rmSync(dir, { recursive: true });
   });
 
@@ -325,6 +350,7 @@ describe('login passwords never reach the SQL text', () => {
       'd_login',
       'e_login',
       'f_login',
+      'g_login',
       'm_login'
     );
     await createPrincipal(fake, names, 'tenantLogin', nasty);
@@ -348,6 +374,7 @@ describe('login passwords never reach the SQL text', () => {
       'd_login',
       'e_login',
       'f_login',
+      'g_login',
       'm_login'
     );
     await createPrincipal(fake, names, 'tenantRole');
@@ -509,10 +536,11 @@ describe('the statements the command writes', () => {
     'q_login',
     'r_login',
     'd_login',
+    'i_login',
     'm_login'
   );
 
-  it('revokes PUBLIC from a new database and grants CONNECT to the six role logins', () => {
+  it('revokes PUBLIC from a new database and grants CONNECT to the seven role logins', () => {
     const database = manifest(17, 'portal').find((o) => o.kind === 'database')!;
     expect(grantStatements(database, names, 17)).toEqual([
       'REVOKE ALL ON DATABASE "portal" FROM PUBLIC',
@@ -522,6 +550,7 @@ describe('the statements the command writes', () => {
       'GRANT CONNECT ON DATABASE "portal" TO "q_login"',
       'GRANT CONNECT ON DATABASE "portal" TO "r_login"',
       'GRANT CONNECT ON DATABASE "portal" TO "d_login"',
+      'GRANT CONNECT ON DATABASE "portal" TO "i_login"',
     ]);
   });
 
@@ -819,6 +848,7 @@ describe('the migrator login', () => {
       'd_login',
       'e_login',
       'f_login',
+      'g_login',
       'm_login'
     );
     await createPrincipal(fake, names, 'migratorLogin', MIGRATOR_PW);
@@ -837,6 +867,7 @@ describe('the migrator login', () => {
       'q_login',
       'r_login',
       'd_login',
+      'i_login',
       'm_login'
     );
     const all = manifest(14, 'portal').flatMap((o) => grantStatements(o, names, 14));

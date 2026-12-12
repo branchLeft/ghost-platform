@@ -24,6 +24,7 @@ import {
   PROSPECT,
   CONTROLLER,
   DOCUMENTS_READER,
+  IDENTITY_ATTACHER,
   TENANT,
   TENANT_PW,
   MIGRATOR_PW,
@@ -52,6 +53,7 @@ const ENV = {
   PORTAL_PROSPECT_LOGIN: PROSPECT,
   PORTAL_CONTROLLER_LOGIN: CONTROLLER,
   PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
+  PORTAL_IDENTITY_ATTACHER_LOGIN: IDENTITY_ATTACHER,
   PORTAL_MIGRATOR_LOGIN: MIGRATOR,
 };
 
@@ -178,7 +180,7 @@ describe('--migrate-only on a real server', () => {
   it('applies the pending migration with its grants and changes no password or role', async () => {
     await provisionedBeforeDocuments();
     const before = await logins();
-    expect(before).toHaveLength(13);
+    expect(before).toHaveLength(15);
     const result = await migrate();
     expect(result.err).toEqual([]);
     expect(result.code).toBe(0);
@@ -211,6 +213,7 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0027_demo_end_request',
       'applied migration 0028_demo_slot_binding',
       'applied migration 0029_tenant_signup',
+      'applied migration 0030_identity_attach',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',
       'portal database migrated',
@@ -667,6 +670,7 @@ describe('--migrate-only on a real server', () => {
           PORTAL_PROSPECT_LOGIN: PROSPECT,
           PORTAL_CONTROLLER_LOGIN: CONTROLLER,
           PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
+          PORTAL_IDENTITY_ATTACHER_LOGIN: IDENTITY_ATTACHER,
           PORTAL_MIGRATOR_LOGIN: MIGRATOR,
         },
         encoding: 'utf8',
@@ -742,7 +746,16 @@ describe('the migrator login is held to the manifest', () => {
     const checkpoint = checkpointFor(
       major,
       PROV_DB,
-      principalNames(TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, DOCUMENTS_READER, MIGRATOR),
+      principalNames(
+        TENANT,
+        OWNER,
+        PROVISIONER,
+        PROSPECT,
+        CONTROLLER,
+        DOCUMENTS_READER,
+        IDENTITY_ATTACHER,
+        MIGRATOR
+      ),
       readMigrations()
         .slice(0, 3)
         .map((m) => m.tag)

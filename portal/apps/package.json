@@ -13,7 +13,9 @@
     "journey": "vitest run --config vitest.journey.config.ts",
     "coverage": "vitest run --coverage",
     "start:tenant": "node dist/tenant/main.js",
-    "start:console": "node dist/console/main.js"
+    "start:console": "node dist/console/main.js",
+    "start:identity-awaiting": "node dist/identity/awaitingMain.js",
+    "start:identity-record": "node dist/identity/recordMain.js"
   },
   "dependencies": {
     "ghost-platform-identity": "link:../../services/identity",

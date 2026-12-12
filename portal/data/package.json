@@ -11,6 +11,7 @@
     "./owner": "./dist/src/owner/index.js",
     "./provisioner": "./dist/src/provisioner/index.js",
     "./documents-reader": "./dist/src/documentsReader/index.js",
+    "./identity-attacher": "./dist/src/identityAttacher/index.js",
     "./prospect": "./dist/src/prospect/index.js",
     "./migrate": "./dist/src/migrate.js"
   },

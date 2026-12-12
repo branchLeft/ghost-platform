@@ -148,6 +148,30 @@ Nobody holds EXECUTE on `portal.accept_signup` in the manifest: giving it to
 CODEOWNERS path). The organisation is attached, and the place allocated, by later steps;
 nothing here creates either.
 
+### Identity attach
+
+A sign-up holds the placeholder `pending:` and its key until the owner has approved and placed
+the tenant and a later step has made its identity organisation. The database side of that step
+is the role `portal_identity_attacher` (login `portal_identity_attacher_login`, a member of that
+role alone), which holds **no table privilege** and may execute exactly two definer functions
+(migration `0030_identity_attach`):
+
+- `portal.signups_awaiting_organisation()`: at most 100 sign-ups, oldest first, each only its
+  site name, key and account. A sign-up is listed when it is a real tenant with a name, an
+  onboarding approval and a placement, its account and register row both still hold the
+  placeholder made from the account's key, and it has neither a departure approval nor an
+  erasure request.
+- `portal.attach_organisation(account, organisation)`: changes the placeholder to the
+  organisation once, on the account and its register row, and returns the organisation the
+  account holds afterwards. It never replaces a real organisation (the caller reads a different
+  answer as drift), changes nothing for a tenant that departed, asked to be erased, or was never
+  approved and placed (checked at the time of the write, not of the list), and refuses an id
+  that is not a plain organisation id (a colon excludes `pending:`, `none:` and `erased:`), an id
+  any other account or register row holds, and an account that does not exist.
+
+`IdentityAttacherDb` (entry point `identity-attacher`) wraps both. The two programs that use it,
+and the two files between them and the identity command, are in `portal/apps/src/identity`.
+
 ### Raw SQL
 
 Exactly three things are not expressed through Drizzle (`DB-2` approval, owner
@@ -913,29 +937,31 @@ node dist/provision/provisionMain.js   # or: pnpm run provision
 Every input is a file named by an environment variable; a secret in argv or in
 the variable itself is refused.
 
-| Variable                                | Holds                                                                          |
-| --------------------------------------- | ------------------------------------------------------------------------------ |
-| `PORTAL_ADMIN_URL_FILE`                 | administrator connection URL (host and user required)                          |
-| `PORTAL_TENANT_PASSWORD_FILE`           | password for the tenant login (printable ASCII)                                |
-| `PORTAL_OWNER_PASSWORD_FILE`            | password for the owner login (printable ASCII)                                 |
-| `PORTAL_PROVISIONER_PASSWORD_FILE`      | password for the provisioner login (printable ASCII)                           |
-| `PORTAL_PROSPECT_PASSWORD_FILE`         | optional: password for the prospect login (printable ASCII); see below         |
-| `PORTAL_CONTROLLER_PASSWORD_FILE`       | password for the controller login (printable ASCII)                            |
-| `PORTAL_DOCUMENTS_READER_PASSWORD_FILE` | optional: password for the documents reader login (printable ASCII); see below |
-| `PORTAL_MIGRATOR_PASSWORD_FILE`         | password for the migrator login (printable ASCII)                              |
-| `PORTAL_MIGRATOR_URL_FILE`              | `--migrate-only` only: the migrator login's connection URL, password included  |
-| `PORTAL_DATABASE_NAME`                  | optional, default `portal`                                                     |
-| `PORTAL_TENANT_LOGIN`                   | optional, default `portal_tenant_login`                                        |
-| `PORTAL_OWNER_LOGIN`                    | optional, default `portal_owner_login`                                         |
-| `PORTAL_PROVISIONER_LOGIN`              | optional, default `portal_provisioner_login`                                   |
-| `PORTAL_PROSPECT_LOGIN`                 | optional, default `portal_prospect_login`                                      |
-| `PORTAL_CONTROLLER_LOGIN`               | optional, default `portal_controller_login`                                    |
-| `PORTAL_DOCUMENTS_READER_LOGIN`         | optional, default `portal_documents_reader_login`                              |
-| `PORTAL_MIGRATOR_LOGIN`                 | optional, default `portal_migrator_login`                                      |
+| Variable                                 | Holds                                                                           |
+| ---------------------------------------- | ------------------------------------------------------------------------------- |
+| `PORTAL_ADMIN_URL_FILE`                  | administrator connection URL (host and user required)                           |
+| `PORTAL_TENANT_PASSWORD_FILE`            | password for the tenant login (printable ASCII)                                 |
+| `PORTAL_OWNER_PASSWORD_FILE`             | password for the owner login (printable ASCII)                                  |
+| `PORTAL_PROVISIONER_PASSWORD_FILE`       | password for the provisioner login (printable ASCII)                            |
+| `PORTAL_PROSPECT_PASSWORD_FILE`          | optional: password for the prospect login (printable ASCII); see below          |
+| `PORTAL_CONTROLLER_PASSWORD_FILE`        | password for the controller login (printable ASCII)                             |
+| `PORTAL_DOCUMENTS_READER_PASSWORD_FILE`  | optional: password for the documents reader login (printable ASCII); see below  |
+| `PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE` | optional: password for the identity attacher login (printable ASCII); see below |
+| `PORTAL_MIGRATOR_PASSWORD_FILE`          | password for the migrator login (printable ASCII)                               |
+| `PORTAL_MIGRATOR_URL_FILE`               | `--migrate-only` only: the migrator login's connection URL, password included   |
+| `PORTAL_DATABASE_NAME`                   | optional, default `portal`                                                      |
+| `PORTAL_TENANT_LOGIN`                    | optional, default `portal_tenant_login`                                         |
+| `PORTAL_OWNER_LOGIN`                     | optional, default `portal_owner_login`                                          |
+| `PORTAL_PROVISIONER_LOGIN`               | optional, default `portal_provisioner_login`                                    |
+| `PORTAL_PROSPECT_LOGIN`                  | optional, default `portal_prospect_login`                                       |
+| `PORTAL_CONTROLLER_LOGIN`                | optional, default `portal_controller_login`                                     |
+| `PORTAL_DOCUMENTS_READER_LOGIN`          | optional, default `portal_documents_reader_login`                               |
+| `PORTAL_IDENTITY_ATTACHER_LOGIN`         | optional, default `portal_identity_attacher_login`                              |
+| `PORTAL_MIGRATOR_LOGIN`                  | optional, default `portal_migrator_login`                                       |
 
-The seven logins must differ. A full run needs the tenant, owner, provisioner,
+The eight logins must differ. A full run needs the tenant, owner, provisioner,
 controller and migrator password files: a run without one is refused rather than
-provisioning the others alone. The prospect and documents reader password files
+provisioning the others alone. The prospect, documents reader and identity attacher password files
 are the optional ones: the front door that will use the prospect login is not
 built yet and nothing holds its password, and the documents reader login's
 password is made and kept by the delivery (the principals mode below), so no
@@ -950,7 +976,7 @@ it: the full run creates the role and login, gives them what the manifest grants
 on what is already there, and applies the pending migrations.
 
 The command creates what is absent, checks everything, and repairs nothing.
-`provision/manifest.ts` is the closed manifest: the six roles and seven logins
+`provision/manifest.ts` is the closed manifest: the seven roles and eight logins
 with their exact attributes (all `NOINHERIT`; the apps always `SET LOCAL
 ROLE`), one membership per login but the migrator's, and every grant, each
 justified by a call site. No role may `DELETE`, the owner role may not

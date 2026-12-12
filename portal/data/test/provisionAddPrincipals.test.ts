@@ -16,6 +16,7 @@ import {
   PROSPECT,
   CONTROLLER,
   DOCUMENTS_READER,
+  IDENTITY_ATTACHER,
   PROV_DB,
   PROVISIONER,
   TENANT,
@@ -46,6 +47,7 @@ const ENV = {
   PORTAL_PROSPECT_LOGIN: PROSPECT,
   PORTAL_CONTROLLER_LOGIN: CONTROLLER,
   PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
+  PORTAL_IDENTITY_ATTACHER_LOGIN: IDENTITY_ATTACHER,
   PORTAL_MIGRATOR_LOGIN: MIGRATOR,
 };
 
@@ -250,6 +252,7 @@ describe('--add-principals on a real server', () => {
     prospectPassword: '',
     controllerPassword: '',
     documentsReaderPassword: '',
+    identityAttacherPassword: '',
   });
 
   async function migrateOnly(): Promise<number> {
@@ -486,6 +489,54 @@ describe('--add-principals on a real server', () => {
     expect(second.out).toEqual(['no principal is absent', 'portal principals complete']);
   });
 
+  it('creates the identity attacher on a server provisioned before it existed, with the password it is given, then grants it the two functions the migration names', async () => {
+    const older = await run({ migrations: readMigrations().slice(0, 4) });
+    expect(older.err).toEqual([]);
+    expect(older.code).toBe(0);
+    // The server as it was before the identity attacher: no role, no login, nothing granted to it.
+    await admin(PROV_DB, 'DROP OWNED BY portal_identity_attacher');
+    await admin(
+      'postgres',
+      `REVOKE CONNECT ON DATABASE ${PROV_DB} FROM ${IDENTITY_ATTACHER}`,
+      `DROP ROLE ${IDENTITY_ATTACHER}`,
+      'DROP ROLE portal_identity_attacher'
+    );
+    expect(await exists('portal_identity_attacher', IDENTITY_ATTACHER)).toBe(0);
+    const given = 'given-attacher-3d8a1c7e5b04';
+    const result = await addPrincipals(
+      { ...ENV, PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE: 'attacher-pw' },
+      [ADD_PRINCIPALS],
+      { 'attacher-pw': `${given}\n` }
+    );
+    expect(result.err).toEqual([]);
+    expect(result.code).toBe(0);
+    expect(result.out).toEqual(
+      expect.arrayContaining([
+        `created portal_identity_attacher, ${IDENTITY_ATTACHER}`,
+        `${IDENTITY_ATTACHER} created with the password it was given`,
+        'applied migration 0030_identity_attach',
+        'post-check passed: the server matches the manifest',
+        'portal principals complete',
+      ])
+    );
+    expect([...result.out, ...result.err].join('\n')).not.toContain(given);
+    expect(await exists('portal_identity_attacher', IDENTITY_ATTACHER)).toBe(2);
+    await connectAs(IDENTITY_ATTACHER, given);
+    // The migration ran after the role existed, so the two functions are executable by it, and
+    // it holds no table privilege.
+    const [held] = await admin(
+      PROV_DB,
+      `SELECT has_function_privilege('portal_identity_attacher', 'portal.signups_awaiting_organisation()', 'EXECUTE') AS list,
+              has_function_privilege('portal_identity_attacher', 'portal.attach_organisation(uuid, text)', 'EXECUTE') AS attach,
+              has_function_privilege('portal_identity_attacher', 'portal.accept_signup(text, text)', 'EXECUTE') AS signup,
+              has_table_privilege('portal_identity_attacher', 'portal.tenant_register', 'SELECT') AS register`
+    );
+    expect(held!.rows[0]).toEqual({ list: true, attach: true, signup: false, register: false });
+    // A second run finds nothing to do.
+    const second = await addPrincipals();
+    expect(second.out).toEqual(['no principal is absent', 'portal principals complete']);
+  });
+
   it('is a no-op on a server that lacks nothing, even one with migrations pending', async () => {
     const older = await run({ migrations: readMigrations().slice(0, 4) });
     expect(older.code).toBe(0);
@@ -553,6 +604,7 @@ describe('--add-principals on a real server', () => {
           prospectPassword: '',
           controllerPassword: '',
           documentsReaderPassword: '',
+          identityAttacherPassword: '',
         },
         () => undefined,
         { migrations: [...all.slice(0, 4), rogue] }

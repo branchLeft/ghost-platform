@@ -164,6 +164,16 @@ portal/data/test/tenantHistoryBackfill.test.ts
 # statement is the thing being proven.
 portal/data/test/documentsReaderRole.test.ts
 
+# Tests of the identity attacher role's two functions and boundary: as an
+# administrator they seed sign-ups, approvals, placements, departures and erasure
+# requests with raw statements, rewrite each rule of the two definer functions
+# from the migration text to prove its test goes red, and as the attacher login
+# attempt every read and write the grants must refuse. Every statement is the
+# thing being proven, never the ORM.
+portal/data/test/identityAttach.test.ts
+portal/data/test/identityAttachSabotage.test.ts
+portal/data/test/identityAttachLimit.test.ts
+
 # Test of the prospect role's boundary: as an administrator it tampers with
 # the request table's checks and grants inside a rolled-back transaction to
 # prove each control fails closed, and reads the role's catalog facts back.

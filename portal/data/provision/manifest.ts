@@ -12,12 +12,14 @@ export type Principal =
   | 'prospectRole'
   | 'controllerRole'
   | 'documentsReaderRole'
+  | 'identityAttacherRole'
   | 'tenantLogin'
   | 'ownerLogin'
   | 'provisionerLogin'
   | 'prospectLogin'
   | 'controllerLogin'
   | 'documentsReaderLogin'
+  | 'identityAttacherLogin'
   | 'migratorLogin';
 export type Grantee = Principal | 'PUBLIC';
 
@@ -27,6 +29,7 @@ export const PROVISIONER_ROLE = 'portal_provisioner';
 export const PROSPECT_ROLE = 'portal_prospect';
 export const CONTROLLER_ROLE = 'portal_controller';
 export const DOCUMENTS_READER_ROLE = 'portal_documents_reader';
+export const IDENTITY_ATTACHER_ROLE = 'portal_identity_attacher';
 
 export interface Names {
   tenantRole: string;
@@ -35,12 +38,14 @@ export interface Names {
   prospectRole: string;
   controllerRole: string;
   documentsReaderRole: string;
+  identityAttacherRole: string;
   tenantLogin: string;
   ownerLogin: string;
   provisionerLogin: string;
   prospectLogin: string;
   controllerLogin: string;
   documentsReaderLogin: string;
+  identityAttacherLogin: string;
   migratorLogin: string;
 }
 
@@ -51,6 +56,7 @@ export function principalNames(
   prospectLogin: string,
   controllerLogin: string,
   documentsReaderLogin: string,
+  identityAttacherLogin: string,
   migratorLogin: string
 ): Names {
   return {
@@ -60,12 +66,14 @@ export function principalNames(
     prospectRole: PROSPECT_ROLE,
     controllerRole: CONTROLLER_ROLE,
     documentsReaderRole: DOCUMENTS_READER_ROLE,
+    identityAttacherRole: IDENTITY_ATTACHER_ROLE,
     tenantLogin,
     ownerLogin,
     provisionerLogin,
     prospectLogin,
     controllerLogin,
     documentsReaderLogin,
+    identityAttacherLogin,
     migratorLogin,
   };
 }
@@ -90,12 +98,16 @@ export const ROLE_ATTRIBUTES: Record<Principal, RoleAttributes> = {
   // The provisioning service's documents gate on ops1: reads the published
   // documents and which versions each tenant accepted, and writes nothing.
   documentsReaderRole: { canLogin: false, bypassRls: false },
+  // The identity attach step's database side: no table privilege, EXECUTE on two definer
+  // functions that list the sign-ups waiting for an organisation and record the one made.
+  identityAttacherRole: { canLogin: false, bypassRls: false },
   tenantLogin: { canLogin: true, bypassRls: false },
   ownerLogin: { canLogin: true, bypassRls: false },
   provisionerLogin: { canLogin: true, bypassRls: false },
   prospectLogin: { canLogin: true, bypassRls: false },
   controllerLogin: { canLogin: true, bypassRls: false },
   documentsReaderLogin: { canLogin: true, bypassRls: false },
+  identityAttacherLogin: { canLogin: true, bypassRls: false },
   // Owns the portal database and everything the migrations create, and applies
   // them. A login like the others: no superuser, no BYPASSRLS, no CREATEROLE,
   // no CREATEDB, no REPLICATION, and a member of no role. The database's
@@ -114,6 +126,7 @@ export const MEMBERSHIPS: readonly (readonly [Principal, Principal])[] = [
   ['prospectLogin', 'prospectRole'],
   ['controllerLogin', 'controllerRole'],
   ['documentsReaderLogin', 'documentsReaderRole'],
+  ['identityAttacherLogin', 'identityAttacherRole'],
 ];
 
 export type ObjectKind = 'database' | 'schema' | 'table' | 'sequence' | 'function';
@@ -202,6 +215,8 @@ const ERASURE_HISTORY = '0025_tenant_history_erasure';
 /** The documents gate's row policy on the acceptances. */
 export const DOCUMENTS_READER_MIGRATION = '0026_documents_reader_policy';
 const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
+export const IDENTITY_ATTACH_MIGRATION = '0030_identity_attach';
+const IDENTITY_ATTACH = IDENTITY_ATTACH_MIGRATION;
 /** The prospect's request to end their own demo now. */
 const DEMO_END = '0027_demo_end_request';
 /** A sign-up makes the customer's record and reserves its name. */
@@ -274,6 +289,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'prospectLogin', privileges: ['CONNECT'] },
         { grantee: 'controllerLogin', privileges: ['CONNECT'] },
         { grantee: 'documentsReaderLogin', privileges: ['CONNECT'] },
+        { grantee: 'identityAttacherLogin', privileges: ['CONNECT'] },
       ],
     },
     publicSchema(major),
@@ -346,6 +362,21 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: TENANT_SIGNUP,
       grants: [],
     },
+    // The identity attach step: the sign-ups waiting for an organisation, and the recording
+    // of the organisation made for one. Only the attacher role may call them, and that role
+    // holds no table privilege.
+    {
+      kind: 'function',
+      identity: 'portal.signups_awaiting_organisation()',
+      since: IDENTITY_ATTACH,
+      grants: [{ grantee: 'identityAttacherRole', privileges: ['EXECUTE'] }],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.attach_organisation(pg_catalog.uuid,pg_catalog.text)',
+      since: IDENTITY_ATTACH,
+      grants: [{ grantee: 'identityAttacherRole', privileges: ['EXECUTE'] }],
+    },
     {
       kind: 'schema',
       identity: 'portal',
@@ -357,6 +388,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'prospectRole', privileges: ['USAGE'] },
         { grantee: 'controllerRole', privileges: ['USAGE'] },
         { grantee: 'documentsReaderRole', privileges: ['USAGE'] },
+        { grantee: 'identityAttacherRole', privileges: ['USAGE'] },
       ],
     },
     // TenantDb.ownRegistration, ownKind and scopeForOrganisation read; OwnerDb
@@ -880,6 +912,20 @@ export const FUNCTIONS: Record<
     definer: true,
     fingerprint:
       'src=f2a930953026a2a360bd86d071640e87f996b5a23da9d54d0586615d0edb3eec lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.signups_awaiting_organisation()': {
+    since: IDENTITY_ATTACH,
+    definer: true,
+    fingerprint:
+      'src=e1bd3a2fc384122e1a2f61dfbeef529276fafda1d5064051738047133a9a6f2a lang=sql ' +
+      'volatile=s secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.attach_organisation(pg_catalog.uuid,pg_catalog.text)': {
+    since: IDENTITY_ATTACH,
+    definer: true,
+    fingerprint:
+      'src=9fddcae40184191827017b612f18f2d5cfcd855b5851ea55af056b2768fe5bdc lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {

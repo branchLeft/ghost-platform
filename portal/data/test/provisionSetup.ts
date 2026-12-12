@@ -21,6 +21,7 @@ export const PROVISIONER = 'portal_prov_provisioner';
 export const PROSPECT = 'portal_prov_prospect';
 export const CONTROLLER = 'portal_prov_controller';
 export const DOCUMENTS_READER = 'portal_prov_documents_reader';
+export const IDENTITY_ATTACHER = 'portal_prov_identity_attacher';
 export const MIGRATOR = 'portal_prov_migrator';
 export const TENANT_PW = 'tenant-secret-9f2c41';
 export const OWNER_PW = 'owner-secret-77ab03';
@@ -28,6 +29,7 @@ export const PROVISIONER_PW = 'provisioner-secret-5d19e8';
 export const PROSPECT_PW = 'prospect-secret-c41a7d';
 export const CONTROLLER_PW = 'controller-secret-8e60b5';
 export const DOCUMENTS_READER_PW = 'documents-reader-secret-2d71f4';
+export const IDENTITY_ATTACHER_PW = 'identity-attacher-secret-6a3c90';
 export const MIGRATOR_PW = 'migrator-secret-3b8e72';
 
 export function provConfig(): ProvisionConfig {
@@ -47,6 +49,8 @@ export function provConfig(): ProvisionConfig {
     controllerPassword: CONTROLLER_PW,
     documentsReaderLogin: DOCUMENTS_READER,
     documentsReaderPassword: DOCUMENTS_READER_PW,
+    identityAttacherLogin: IDENTITY_ATTACHER,
+    identityAttacherPassword: IDENTITY_ATTACHER_PW,
     migratorLogin: MIGRATOR,
     migratorPassword: MIGRATOR_PW,
   };
@@ -77,6 +81,8 @@ export async function run(
     controller?: string;
     /** `null` names no documents reader password file at all. */
     documentsReader?: string | null;
+    /** `null` names no identity attacher password file at all. */
+    identityAttacher?: string | null;
     migrator?: string;
   } = {}
 ): Promise<Run> {
@@ -92,6 +98,9 @@ export async function run(
   if (passwords.documentsReader !== null) {
     files['documents-reader'] = passwords.documentsReader ?? DOCUMENTS_READER_PW;
   }
+  if (passwords.identityAttacher !== null) {
+    files['identity-attacher'] = passwords.identityAttacher ?? IDENTITY_ATTACHER_PW;
+  }
   const out: string[] = [];
   const err: string[] = [];
   const code = await runProvision(
@@ -104,6 +113,9 @@ export async function run(
       ...(passwords.documentsReader === null
         ? {}
         : { PORTAL_DOCUMENTS_READER_PASSWORD_FILE: 'documents-reader' }),
+      ...(passwords.identityAttacher === null
+        ? {}
+        : { PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE: 'identity-attacher' }),
       ...(passwords.prospect === null ? {} : { PORTAL_PROSPECT_PASSWORD_FILE: 'prospect' }),
       PORTAL_MIGRATOR_PASSWORD_FILE: 'migrator',
       PORTAL_DATABASE_NAME: PROV_DB,
@@ -113,6 +125,7 @@ export async function run(
       PORTAL_PROSPECT_LOGIN: PROSPECT,
       PORTAL_CONTROLLER_LOGIN: CONTROLLER,
       PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
+      PORTAL_IDENTITY_ATTACHER_LOGIN: IDENTITY_ATTACHER,
       PORTAL_MIGRATOR_LOGIN: MIGRATOR,
     },
     [],
@@ -153,6 +166,7 @@ export async function resetServer(): Promise<void> {
       PROSPECT,
       CONTROLLER,
       DOCUMENTS_READER,
+      IDENTITY_ATTACHER,
       MIGRATOR,
       'portal_tenant',
       'portal_owner',
@@ -160,6 +174,7 @@ export async function resetServer(): Promise<void> {
       'portal_prospect',
       'portal_controller',
       'portal_documents_reader',
+      'portal_identity_attacher',
     ]) {
       await pool.query(`DROP ROLE IF EXISTS "${role}"`);
     }
@@ -190,7 +205,16 @@ export async function stateSnapshot(): Promise<string[]> {
     const checkpoint = checkpointFor(
       major,
       PROV_DB,
-      principalNames(TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, DOCUMENTS_READER, MIGRATOR),
+      principalNames(
+        TENANT,
+        OWNER,
+        PROVISIONER,
+        PROSPECT,
+        CONTROLLER,
+        DOCUMENTS_READER,
+        IDENTITY_ATTACHER,
+        MIGRATOR
+      ),
       readMigrations().map((m) => m.tag)
     );
     return await snapshot(client, checkpoint);

@@ -1,6 +1,7 @@
 import {
   CONTROLLER,
   DOCUMENTS_READER,
+  IDENTITY_ATTACHER,
   MIGRATOR,
   OTHER_DB,
   OWNER,
@@ -1410,5 +1411,113 @@ export const MISSING: readonly Tamper[] = [
       ],
     ],
     expect: /missing M20: policy documents_reader_read on portal.document_acceptance: cmd=r/,
+  },
+  // The identity attach role holds no table privilege and executes two functions: each extra
+  // below is what the provisioning check must refuse, each missing one what it must demand.
+  {
+    id: 'M06',
+    title: 'SELECT on the register given to the identity attacher role',
+    apply: [[P, 'GRANT SELECT ON portal.tenant_register TO portal_identity_attacher']],
+    undo: [[P, 'REVOKE SELECT ON portal.tenant_register FROM portal_identity_attacher']],
+    expect: /extra M06: SELECT on table portal.tenant_register to portal_identity_attacher/,
+  },
+  {
+    id: 'M06',
+    title: 'UPDATE on the accounts given to the identity attacher role',
+    apply: [[P, 'GRANT UPDATE ON portal.account TO portal_identity_attacher']],
+    undo: [[P, 'REVOKE UPDATE ON portal.account FROM portal_identity_attacher']],
+    expect: /extra M06: UPDATE on table portal.account to portal_identity_attacher/,
+  },
+  {
+    id: 'M09',
+    title: 'EXECUTE on the sign-up function given to the identity attacher role',
+    apply: [
+      [P, 'GRANT EXECUTE ON FUNCTION portal.accept_signup(text, text) TO portal_identity_attacher'],
+    ],
+    undo: [
+      [
+        P,
+        'REVOKE EXECUTE ON FUNCTION portal.accept_signup(text, text) FROM portal_identity_attacher',
+      ],
+    ],
+    expect:
+      /extra M09: EXECUTE on function portal\.accept_signup\(pg_catalog\.text,pg_catalog\.text\) to portal_identity_attacher/,
+  },
+  {
+    id: 'M09',
+    title: 'EXECUTE on the attach function given to the tenant role',
+    apply: [
+      [P, 'GRANT EXECUTE ON FUNCTION portal.attach_organisation(uuid, text) TO portal_tenant'],
+    ],
+    undo: [
+      [P, 'REVOKE EXECUTE ON FUNCTION portal.attach_organisation(uuid, text) FROM portal_tenant'],
+    ],
+    expect:
+      /extra M09: EXECUTE on function portal\.attach_organisation\(pg_catalog\.uuid,pg_catalog\.text\) to portal_tenant/,
+  },
+  {
+    id: 'M09',
+    title: 'the attach function changed to run with the caller’s rights',
+    apply: [[P, 'ALTER FUNCTION portal.attach_organisation(uuid, text) SECURITY INVOKER']],
+    undo: [[P, 'ALTER FUNCTION portal.attach_organisation(uuid, text) SECURITY DEFINER']],
+    expect:
+      /extra M09: definition of portal\.attach_organisation\(pg_catalog\.uuid,pg_catalog\.text\): .*secdef=false/,
+  },
+  {
+    id: 'M09',
+    title: "the identity attacher role's EXECUTE on the attach function",
+    apply: [
+      [
+        P,
+        'REVOKE EXECUTE ON FUNCTION portal.attach_organisation(uuid, text) FROM portal_identity_attacher',
+      ],
+    ],
+    undo: [
+      [
+        P,
+        'GRANT EXECUTE ON FUNCTION portal.attach_organisation(uuid, text) TO portal_identity_attacher',
+      ],
+    ],
+    expect:
+      /missing M09: EXECUTE on function portal\.attach_organisation\(pg_catalog\.uuid,pg_catalog\.text\) to portal_identity_attacher/,
+  },
+  {
+    id: 'M09',
+    title: "the identity attacher role's EXECUTE on the list function",
+    apply: [
+      [
+        P,
+        'REVOKE EXECUTE ON FUNCTION portal.signups_awaiting_organisation() FROM portal_identity_attacher',
+      ],
+    ],
+    undo: [
+      [
+        P,
+        'GRANT EXECUTE ON FUNCTION portal.signups_awaiting_organisation() TO portal_identity_attacher',
+      ],
+    ],
+    expect:
+      /missing M09: EXECUTE on function portal\.signups_awaiting_organisation\(\) to portal_identity_attacher/,
+  },
+  {
+    id: 'M05',
+    title: "the identity attacher role's USAGE on schema portal",
+    apply: [[P, 'REVOKE USAGE ON SCHEMA portal FROM portal_identity_attacher']],
+    undo: [[P, 'GRANT USAGE ON SCHEMA portal TO portal_identity_attacher']],
+    expect: /missing M05: USAGE on schema portal to portal_identity_attacher/,
+  },
+  {
+    id: 'M04',
+    title: "the identity attacher login's CONNECT",
+    apply: [[PG, `REVOKE CONNECT ON DATABASE ${P} FROM ${IDENTITY_ATTACHER}`]],
+    undo: [[PG, `GRANT CONNECT ON DATABASE ${P} TO ${IDENTITY_ATTACHER}`]],
+    expect: new RegExp(`missing M04: CONNECT on database ${P} to ${IDENTITY_ATTACHER}`),
+  },
+  {
+    id: 'M02',
+    title: "the identity attacher login's membership",
+    apply: [[PG, `REVOKE portal_identity_attacher FROM ${IDENTITY_ATTACHER}`]],
+    undo: [[PG, `GRANT portal_identity_attacher TO ${IDENTITY_ATTACHER}`]],
+    expect: new RegExp(`missing M02: ${IDENTITY_ATTACHER} is a member of portal_identity_attacher`),
   },
 ];

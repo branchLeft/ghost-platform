@@ -25,6 +25,7 @@ import { SUPPORTED_MAJORS } from './catalogSnapshot.js';
 import { hbaProblems, probeOtherDatabases } from './hba.js';
 import {
   DOCUMENTS_READER_MIGRATION,
+  IDENTITY_ATTACH_MIGRATION,
   STATUS_READ,
   manifest,
   principalNames,
@@ -94,6 +95,15 @@ export interface ProvisionConfig {
    * `--migrate-only`.
    */
   documentsReaderPassword: string;
+  /** The identity attach step's login, a member of `portal_identity_attacher` alone. */
+  identityAttacherLogin: string;
+  /**
+   * The identity attacher login's password. Empty when no file was named: a full run then
+   * creates the login with a password no one holds and leaves an existing one as it is, and
+   * the delivery that keeps the login's connection file makes the login itself. Always
+   * empty for `--migrate-only`.
+   */
+  identityAttacherPassword: string;
   /** The login that owns the portal database and applies the migrations. */
   migratorLogin: string;
   migratorPassword: string;
@@ -106,6 +116,7 @@ export const DEFAULT_PROVISIONER_LOGIN = 'portal_provisioner_login';
 export const DEFAULT_PROSPECT_LOGIN = 'portal_prospect_login';
 export const DEFAULT_CONTROLLER_LOGIN = 'portal_controller_login';
 export const DEFAULT_DOCUMENTS_READER_LOGIN = 'portal_documents_reader_login';
+export const DEFAULT_IDENTITY_ATTACHER_LOGIN = 'portal_identity_attacher_login';
 export const DEFAULT_MIGRATOR_LOGIN = 'portal_migrator_login';
 
 type Env = Record<string, string | undefined>;
@@ -167,6 +178,7 @@ export function loadConfig(
     'PORTAL_PROSPECT_PASSWORD',
     'PORTAL_CONTROLLER_PASSWORD',
     'PORTAL_DOCUMENTS_READER_PASSWORD',
+    'PORTAL_IDENTITY_ATTACHER_PASSWORD',
     'PORTAL_MIGRATOR_PASSWORD',
     'PORTAL_MIGRATOR_URL',
   ]) {
@@ -183,6 +195,8 @@ export function loadConfig(
     PORTAL_CONTROLLER_LOGIN: env['PORTAL_CONTROLLER_LOGIN'] ?? DEFAULT_CONTROLLER_LOGIN,
     PORTAL_DOCUMENTS_READER_LOGIN:
       env['PORTAL_DOCUMENTS_READER_LOGIN'] ?? DEFAULT_DOCUMENTS_READER_LOGIN,
+    PORTAL_IDENTITY_ATTACHER_LOGIN:
+      env['PORTAL_IDENTITY_ATTACHER_LOGIN'] ?? DEFAULT_IDENTITY_ATTACHER_LOGIN,
     PORTAL_MIGRATOR_LOGIN: env['PORTAL_MIGRATOR_LOGIN'] ?? DEFAULT_MIGRATOR_LOGIN,
   };
   for (const [name, value] of Object.entries(names)) {
@@ -199,11 +213,12 @@ export function loadConfig(
     names.PORTAL_PROSPECT_LOGIN,
     names.PORTAL_CONTROLLER_LOGIN,
     names.PORTAL_DOCUMENTS_READER_LOGIN,
+    names.PORTAL_IDENTITY_ATTACHER_LOGIN,
     names.PORTAL_MIGRATOR_LOGIN,
   ];
   if (new Set(logins).size !== logins.length) {
     throw new Error(
-      'the tenant, owner, provisioner, prospect, controller, documents reader and migrator logins must differ'
+      'the tenant, owner, provisioner, prospect, controller, documents reader, identity attacher and migrator logins must differ'
     );
   }
   const base = {
@@ -214,6 +229,7 @@ export function loadConfig(
     prospectLogin: names.PORTAL_PROSPECT_LOGIN,
     controllerLogin: names.PORTAL_CONTROLLER_LOGIN,
     documentsReaderLogin: names.PORTAL_DOCUMENTS_READER_LOGIN,
+    identityAttacherLogin: names.PORTAL_IDENTITY_ATTACHER_LOGIN,
     migratorLogin: names.PORTAL_MIGRATOR_LOGIN,
   };
   if (migrateOnly) {
@@ -246,6 +262,7 @@ export function loadConfig(
       prospectPassword: '',
       controllerPassword: '',
       documentsReaderPassword: '',
+      identityAttacherPassword: '',
     };
   }
   if (addPrincipals) {
@@ -256,7 +273,7 @@ export function loadConfig(
       if ((env[name] ?? '') === '') {
         throw new Error(
           `${name} must name a file; --add-principals reads the administrator URL and the ` +
-            'migrator URL and, optionally, a password file for the provisioner, prospect, controller and documents reader logins'
+            'migrator URL and, optionally, a password file for the provisioner, prospect, controller, documents reader and identity attacher logins'
         );
       }
     }
@@ -294,6 +311,7 @@ export function loadConfig(
       prospectPassword: given('PORTAL_PROSPECT_PASSWORD_FILE'),
       controllerPassword: given('PORTAL_CONTROLLER_PASSWORD_FILE'),
       documentsReaderPassword: given('PORTAL_DOCUMENTS_READER_PASSWORD_FILE'),
+      identityAttacherPassword: given('PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE'),
     };
   }
   const adminUrl = secretFile(env, 'PORTAL_ADMIN_URL_FILE', read);
@@ -314,6 +332,11 @@ export function loadConfig(
     (env['PORTAL_DOCUMENTS_READER_PASSWORD_FILE'] ?? '') === ''
       ? ''
       : secretFile(env, 'PORTAL_DOCUMENTS_READER_PASSWORD_FILE', read);
+  // The third optional file, for the same reason.
+  const identityAttacherPassword =
+    (env['PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE'] ?? '') === ''
+      ? ''
+      : secretFile(env, 'PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE', read);
   const migratorPassword = secretFile(env, 'PORTAL_MIGRATOR_PASSWORD_FILE', read);
   for (const password of [
     tenantPassword,
@@ -322,6 +345,7 @@ export function loadConfig(
     controllerPassword,
     ...(prospectPassword === '' ? [] : [prospectPassword]),
     ...(documentsReaderPassword === '' ? [] : [documentsReaderPassword]),
+    ...(identityAttacherPassword === '' ? [] : [identityAttacherPassword]),
     migratorPassword,
   ]) {
     scramVerifier(password);
@@ -336,6 +360,7 @@ export function loadConfig(
     prospectPassword,
     controllerPassword,
     documentsReaderPassword,
+    identityAttacherPassword,
     migratorPassword,
   };
 }
@@ -359,6 +384,7 @@ export function redact(message: string, config: Partial<ProvisionConfig>): strin
     config.prospectPassword,
     config.controllerPassword,
     config.documentsReaderPassword,
+    config.identityAttacherPassword,
     config.migratorPassword,
   ]) {
     if (value !== undefined && value !== '') {
@@ -533,7 +559,8 @@ export async function verifyBoundary(
     ...Object.keys(CONTROLLER_TABLES),
   ],
   readsOwnRow = true,
-  documentsReaderGranted = true
+  documentsReaderGranted = true,
+  identityAttacherGranted = true
 ): Promise<void> {
   const present = tables
     .filter((name) => name in PORTAL_TABLES)
@@ -566,6 +593,12 @@ export async function verifyBoundary(
         'tenant login assumes portal_documents_reader',
         PERMISSION_DENIED,
         (tx) => enterRole(tx, 'portal_documents_reader')
+      );
+      await expectOutcome(
+        pool,
+        'tenant login assumes portal_identity_attacher',
+        PERMISSION_DENIED,
+        (tx) => enterRole(tx, 'portal_identity_attacher')
       );
       await expectOutcome(pool, 'tenant login creates in public', PERMISSION_DENIED, (tx) =>
         tx.execute(sql`CREATE TABLE public.portal_provision_probe (id integer)`)
@@ -614,6 +647,12 @@ export async function verifyBoundary(
         PERMISSION_DENIED,
         (tx) => enterRole(tx, 'portal_documents_reader')
       );
+      await expectOutcome(
+        pool,
+        'owner login assumes portal_identity_attacher',
+        PERMISSION_DENIED,
+        (tx) => enterRole(tx, 'portal_identity_attacher')
+      );
     },
     config.ownerPassword
   );
@@ -649,6 +688,12 @@ export async function verifyBoundary(
         'provisioner login assumes portal_documents_reader',
         PERMISSION_DENIED,
         (tx) => enterRole(tx, 'portal_documents_reader')
+      );
+      await expectOutcome(
+        pool,
+        'provisioner login assumes portal_identity_attacher',
+        PERMISSION_DENIED,
+        (tx) => enterRole(tx, 'portal_identity_attacher')
       );
       for (const name of written) {
         const probe = PROVISIONER_TABLES[name]!;
@@ -687,6 +732,10 @@ export async function verifyBoundary(
   if (config.documentsReaderPassword !== '' && documentsReaderGranted) {
     await verifyDocumentsReaderLogin(config);
   }
+  // And the identity attacher login, on a server whose migrations have made its two functions.
+  if (config.identityAttacherPassword !== '' && identityAttacherGranted) {
+    await verifyIdentityAttacherLogin(config);
+  }
   await verifyMigratorLogin(config);
 }
 
@@ -707,6 +756,7 @@ async function verifyProspectLogin(
         'portal_provisioner',
         'portal_controller',
         'portal_documents_reader',
+        'portal_identity_attacher',
       ] as const) {
         await expectOutcome(pool, `prospect login assumes ${role}`, PERMISSION_DENIED, (tx) =>
           enterRole(tx, role)
@@ -778,6 +828,7 @@ async function verifyControllerLogin(
         'portal_provisioner',
         'portal_prospect',
         'portal_documents_reader',
+        'portal_identity_attacher',
       ] as const) {
         await expectOutcome(pool, `controller login assumes ${role}`, PERMISSION_DENIED, (tx) =>
           enterRole(tx, role)
@@ -834,6 +885,7 @@ async function verifyDocumentsReaderLogin(config: ProvisionConfig): Promise<void
         'portal_provisioner',
         'portal_prospect',
         'portal_controller',
+        'portal_identity_attacher',
       ] as const) {
         await expectOutcome(
           pool,
@@ -880,6 +932,66 @@ async function verifyDocumentsReaderLogin(config: ProvisionConfig): Promise<void
   );
 }
 
+async function verifyIdentityAttacherLogin(config: ProvisionConfig): Promise<void> {
+  await withPool(
+    urlFor(config, config.database, config.identityAttacherLogin),
+    async (pool) => {
+      const asAttacher = (tx: Tx): Promise<void> => enterRole(tx, 'portal_identity_attacher');
+      await expectOutcome(
+        pool,
+        'identity attacher login assumes portal_identity_attacher',
+        'ok',
+        asAttacher
+      );
+      for (const role of [
+        'portal_tenant',
+        'portal_owner',
+        'portal_provisioner',
+        'portal_prospect',
+        'portal_controller',
+        'portal_documents_reader',
+      ] as const) {
+        await expectOutcome(
+          pool,
+          `identity attacher login assumes ${role}`,
+          PERMISSION_DENIED,
+          (tx) => enterRole(tx, role)
+        );
+      }
+      // It may call the list function (a read) and nothing else it is shown: no table at all.
+      await expectOutcome(
+        pool,
+        'identity attacher lists the waiting sign-ups',
+        'ok',
+        async (tx) => {
+          await asAttacher(tx);
+          await tx.execute(sql`SELECT count(*) FROM portal.signups_awaiting_organisation()`);
+        }
+      );
+      for (const [what, statement] of [
+        ['reads the register', sql`SELECT tenant_id FROM portal.tenant_register LIMIT 1`],
+        ['reads the accounts', sql`SELECT account_id FROM portal.account LIMIT 1`],
+        ['reads the approvals', sql`SELECT approval_id FROM portal.approval LIMIT 1`],
+        [
+          'updates the accounts',
+          sql`UPDATE portal.account SET identity_org_id = identity_org_id WHERE false`,
+        ],
+        ['deletes from the register', sql`DELETE FROM portal.tenant_register WHERE false`],
+        [
+          'calls the sign-up function',
+          sql`SELECT portal.accept_signup('probe', 'probe-probe-name')`,
+        ],
+      ] as const) {
+        await expectOutcome(pool, `identity attacher ${what}`, PERMISSION_DENIED, async (tx) => {
+          await asAttacher(tx);
+          await tx.execute(statement);
+        });
+      }
+    },
+    config.identityAttacherPassword
+  );
+}
+
 async function verifyMigratorLogin(config: ProvisionConfig): Promise<void> {
   // The migrator reaches no portal role and, with no superuser and no
   // CREATEROLE, can make no role either.
@@ -893,6 +1005,7 @@ async function verifyMigratorLogin(config: ProvisionConfig): Promise<void> {
         'portal_prospect',
         'portal_controller',
         'portal_documents_reader',
+        'portal_identity_attacher',
       ] as const) {
         await expectOutcome(pool, `migrator login assumes ${role}`, PERMISSION_DENIED, (tx) =>
           enterRole(tx, role)
@@ -1143,12 +1256,14 @@ const PRINCIPALS: readonly Principal[] = [
   'prospectRole',
   'controllerRole',
   'documentsReaderRole',
+  'identityAttacherRole',
   'tenantLogin',
   'ownerLogin',
   'provisionerLogin',
   'prospectLogin',
   'controllerLogin',
   'documentsReaderLogin',
+  'identityAttacherLogin',
   'migratorLogin',
 ];
 /** Every login: each has a password the command sets, and none may reach another database. */
@@ -1159,6 +1274,7 @@ const LOGINS: readonly Principal[] = [
   'prospectLogin',
   'controllerLogin',
   'documentsReaderLogin',
+  'identityAttacherLogin',
   'migratorLogin',
 ];
 /** The logins that connect to the portal database as members of a role. */
@@ -1169,6 +1285,7 @@ const ROLE_LOGINS: readonly Principal[] = [
   'prospectLogin',
   'controllerLogin',
   'documentsReaderLogin',
+  'identityAttacherLogin',
 ];
 /**
  * Serialises runs of this command; any constant would do. PostgreSQL scopes
@@ -1317,6 +1434,7 @@ async function hbaCheck(client: pg.ClientBase, config: ProvisionConfig, names: N
     ['prospectLogin', 'prospectRole'],
     ['controllerLogin', 'controllerRole'],
     ['documentsReaderLogin', 'documentsReaderRole'],
+    ['identityAttacherLogin', 'identityAttacherRole'],
     // The migrator is a member of no role; it reaches itself alone.
     ['migratorLogin', undefined],
   ] as const) {
@@ -1455,6 +1573,7 @@ export async function provisionPortal(
     config.prospectLogin,
     config.controllerLogin,
     config.documentsReaderLogin,
+    config.identityAttacherLogin,
     config.migratorLogin
   );
   const maintenance = poolFor(urlFor(config, maintenanceDatabase(config)));
@@ -1462,6 +1581,7 @@ export async function provisionPortal(
   // The prospect password the boundary test may use: empty when this run holds none.
   let prospectProbe = config.prospectPassword;
   let documentsReaderProbe = config.documentsReaderPassword;
+  let identityAttacherProbe = config.identityAttacherPassword;
   try {
     await lock.query('SELECT pg_advisory_lock($1)', [LOCK_KEY]);
     const server = await lock.query(
@@ -1509,6 +1629,9 @@ export async function provisionPortal(
     // The documents reader login's file is optional too, with the same rule.
     const readerUnset = config.documentsReaderPassword === '';
     const readerKept = readerUnset && !created.has('documentsReaderLogin');
+    // And so is the identity attacher login's.
+    const attacherUnset = config.identityAttacherPassword === '';
+    const attacherKept = attacherUnset && !created.has('identityAttacherLogin');
     const passwords: Record<string, string> = {
       tenantLogin: config.tenantPassword,
       ownerLogin: config.ownerPassword,
@@ -1517,6 +1640,9 @@ export async function provisionPortal(
       documentsReaderLogin: readerUnset
         ? randomBytes(24).toString('base64url')
         : config.documentsReaderPassword,
+      identityAttacherLogin: attacherUnset
+        ? randomBytes(24).toString('base64url')
+        : config.identityAttacherPassword,
       prospectLogin: prospectUnset
         ? randomBytes(24).toString('base64url')
         : config.prospectPassword,
@@ -1529,15 +1655,18 @@ export async function provisionPortal(
         redact(line, {
           prospectPassword: passwords['prospectLogin'],
           documentsReaderPassword: passwords['documentsReaderLogin'],
+          identityAttacherPassword: passwords['identityAttacherLogin'],
         })
       );
     prospectProbe = prospectKept ? '' : passwords['prospectLogin']!;
     documentsReaderProbe = readerKept ? '' : passwords['documentsReaderLogin']!;
+    identityAttacherProbe = attacherKept ? '' : passwords['identityAttacherLogin']!;
     const rotated = LOGINS.filter(
       (p) =>
         !created.has(p) &&
         !(p === 'prospectLogin' && prospectKept) &&
-        !(p === 'documentsReaderLogin' && readerKept)
+        !(p === 'documentsReaderLogin' && readerKept) &&
+        !(p === 'identityAttacherLogin' && attacherKept)
     );
     // On a database that is already provisioned, a principal this run creates
     // holds nothing until it is given what the manifest gives it on what is
@@ -1586,6 +1715,14 @@ export async function provisionPortal(
       );
     }
 
+    if (attacherUnset) {
+      say(
+        created.has('identityAttacherLogin')
+          ? `${names.identityAttacherLogin} created with a password no one holds: PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE was not named; the delivery that keeps the login's connection file makes the login itself`
+          : `${names.identityAttacherLogin} password left as it is: PORTAL_IDENTITY_ATTACHER_PASSWORD_FILE was not named`
+      );
+    }
+
     // 3. The database, outside any transaction, as PostgreSQL requires.
     const done = [
       created.size > 0 ? `created ${[...created].map((p) => names[p]).join(', ')}` : undefined,
@@ -1626,7 +1763,9 @@ export async function provisionPortal(
           // A password this run does not know is probed with a wrong one, as
           // `--migrate-only` does: a rule that admits the login still shows.
           password:
-            (p === 'prospectLogin' && prospectKept) || (p === 'documentsReaderLogin' && readerKept)
+            (p === 'prospectLogin' && prospectKept) ||
+            (p === 'documentsReaderLogin' && readerKept) ||
+            (p === 'identityAttacherLogin' && attacherKept)
               ? PROBE_PASSWORD
               : passwords[p]!,
         })),
@@ -1650,8 +1789,15 @@ export async function provisionPortal(
     log('prospect login not smoke-tested: this run holds no password for it');
   if (documentsReaderProbe === '')
     log('documents reader login not smoke-tested: this run holds no password for it');
+  if (identityAttacherProbe === '')
+    log('identity attacher login not smoke-tested: this run holds no password for it');
   await verifyBoundary(
-    { ...config, prospectPassword: prospectProbe, documentsReaderPassword: documentsReaderProbe },
+    {
+      ...config,
+      prospectPassword: prospectProbe,
+      documentsReaderPassword: documentsReaderProbe,
+      identityAttacherPassword: identityAttacherProbe,
+    },
     [
       ...Object.keys(PORTAL_TABLES),
       ...Object.keys(PROVISIONER_TABLES),
@@ -1661,7 +1807,8 @@ export async function provisionPortal(
       manifest(14, config.database).some((o) => o.identity === name && tags.includes(o.since))
     ),
     tags.includes(STATUS_READ),
-    tags.includes(DOCUMENTS_READER_MIGRATION)
+    tags.includes(DOCUMENTS_READER_MIGRATION),
+    tags.includes(IDENTITY_ATTACH_MIGRATION)
   );
   log('boundary verified');
 }
@@ -1787,6 +1934,7 @@ export async function addMissingPrincipals(
     config.prospectLogin,
     config.controllerLogin,
     config.documentsReaderLogin,
+    config.identityAttacherLogin,
     config.migratorLogin
   );
   const maintenance = poolFor(urlFor(config, maintenanceDatabase(config)));
@@ -1861,6 +2009,7 @@ export async function addMissingPrincipals(
       prospectLogin: config.prospectPassword,
       controllerLogin: config.controllerPassword,
       documentsReaderLogin: config.documentsReaderPassword,
+      identityAttacherLogin: config.identityAttacherPassword,
     };
     const passwords = new Map<Principal, string>(
       LOGINS.filter((p) => created.has(p)).map((p) => [
@@ -1949,6 +2098,7 @@ export async function migratePortal(
     config.prospectLogin,
     config.controllerLogin,
     config.documentsReaderLogin,
+    config.identityAttacherLogin,
     config.migratorLogin
   );
   const url = urlFor(config, config.database, config.migratorLogin);

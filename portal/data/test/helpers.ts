@@ -18,6 +18,7 @@ const PROVISIONER_LOGIN = 'portal_test_provisioner_login';
 const PROSPECT_LOGIN = 'portal_test_prospect_login';
 export const CONTROLLER_LOGIN = 'portal_test_controller_login';
 const DOCUMENTS_READER_LOGIN = 'portal_test_documents_reader_login';
+const IDENTITY_ATTACHER_LOGIN = 'portal_test_identity_attacher_login';
 const MIGRATOR_LOGIN = 'portal_test_migrator_login';
 const DUAL_LOGIN = 'portal_test_dual_login';
 export const LOGIN_PASSWORD = 'test-only-not-a-secret';
@@ -44,6 +45,8 @@ export interface Fixture {
   controller: pg.Pool;
   /** Connected as a login that is a member of `portal_documents_reader` alone. */
   documentsReader: pg.Pool;
+  /** Connected as a login that is a member of `portal_identity_attacher` alone. */
+  identityAttacher: pg.Pool;
   /** A login that holds both roles and can itself bypass row-level policies. */
   dual: pg.Pool;
   close(): Promise<void>;
@@ -133,6 +136,7 @@ export async function createFixture(): Promise<Fixture> {
     PROSPECT_LOGIN,
     CONTROLLER_LOGIN,
     DOCUMENTS_READER_LOGIN,
+    IDENTITY_ATTACHER_LOGIN,
     MIGRATOR_LOGIN,
     DUAL_LOGIN,
   ]) {
@@ -157,6 +161,8 @@ export async function createFixture(): Promise<Fixture> {
     controllerPassword: LOGIN_PASSWORD,
     documentsReaderLogin: DOCUMENTS_READER_LOGIN,
     documentsReaderPassword: LOGIN_PASSWORD,
+    identityAttacherLogin: IDENTITY_ATTACHER_LOGIN,
+    identityAttacherPassword: LOGIN_PASSWORD,
     migratorLogin: MIGRATOR_LOGIN,
     migratorPassword: LOGIN_PASSWORD,
   });
@@ -179,7 +185,7 @@ export async function createFixture(): Promise<Fixture> {
   await admin.query('GRANT SELECT ON portal_test.leaky TO portal_tenant');
   await admin.query('GRANT SELECT ON portal_test.note, portal_test.leaky TO portal_owner');
   await admin.query(
-    `GRANT portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_documents_reader TO "${DUAL_LOGIN}"`
+    `GRANT portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_documents_reader, portal_identity_attacher TO "${DUAL_LOGIN}"`
   );
 
   const adminDb = connect(admin);
@@ -197,6 +203,7 @@ export async function createFixture(): Promise<Fixture> {
   const prospect = testPool(database, PROSPECT_LOGIN, LOGIN_PASSWORD);
   const controller = testPool(database, CONTROLLER_LOGIN, LOGIN_PASSWORD);
   const documentsReader = testPool(database, DOCUMENTS_READER_LOGIN, LOGIN_PASSWORD);
+  const identityAttacher = testPool(database, IDENTITY_ATTACHER_LOGIN, LOGIN_PASSWORD);
   const dual = testPool(database, DUAL_LOGIN, LOGIN_PASSWORD, 1);
   return {
     admin,
@@ -207,6 +214,7 @@ export async function createFixture(): Promise<Fixture> {
     prospect,
     controller,
     documentsReader,
+    identityAttacher,
     dual,
     async close() {
       await Promise.all([
@@ -216,6 +224,7 @@ export async function createFixture(): Promise<Fixture> {
         prospect.end(),
         controller.end(),
         documentsReader.end(),
+        identityAttacher.end(),
         dual.end(),
         admin.end(),
       ]);
@@ -230,6 +239,7 @@ export async function createFixture(): Promise<Fixture> {
         PROSPECT_LOGIN,
         CONTROLLER_LOGIN,
         DOCUMENTS_READER_LOGIN,
+        IDENTITY_ATTACHER_LOGIN,
         MIGRATOR_LOGIN,
         DUAL_LOGIN,
       ]) {

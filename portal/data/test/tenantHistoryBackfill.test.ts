@@ -15,6 +15,7 @@ const ROLES = [
   'portal_provisioner',
   'portal_controller',
   'portal_documents_reader',
+  'portal_identity_attacher',
 ];
 
 let bootstrap: pg.Pool;
