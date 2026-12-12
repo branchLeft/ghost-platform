@@ -35,7 +35,7 @@ bound returns only A's rows.
   security and a `tenant_isolation` policy that is permissive, `FOR ALL`,
   explicitly `TO portal_tenant`, whose `USING` and `WITH CHECK` both render
   (whitespace and quoting aside) to `<schema>.<table>.tenant_id =
-  public.bound_tenant()`. A policy of `true`, another column or function, an
+public.bound_tenant()`. A policy of `true`, another column or function, an
   `OR true`, a missing `WITH CHECK` or a parameter is refused with
   `UnisolatedTableError` naming the table. Other policies on a table are not
   judged here: the provisioning command's live check (M20) pins the deployed
@@ -102,6 +102,51 @@ both win and a statement that skips the code is refused too. The column is
 nullable because a demo slot has no customer name; a null never collides. There
 is no lookup endpoint and no key: nothing outside the owner role can ask whether a
 name is taken. Migration `0008_tenant_name` adds the column.
+
+### Sign-up
+
+A sign-up makes the customer's record and reserves its site name in one step the
+database decides: `ProspectDb.signUp(subject, name)` calls `portal.accept_signup`
+(migration `0029_tenant_signup`), a definer-rights function that writes the account
+and the register row. The front door's role is given no table: the function takes the
+session's subject and the visitor's name and nothing else, so a place, a tier, a
+limit or an identity organisation cannot be sent. The row is a `REAL` tenant with the
+name, no place and no tier. Its identity organisation is the placeholder `pending:`
+and the SHA-256 of the subject (64 lower-case hex characters), which no
+identity-provider organisation can equal. The same digest is kept as
+`account.signup_key` (unique, null for an account no sign-up made). The key, not the
+placeholder, makes the same sign-up again one row (`repeat`) and holds each identity to
+one open sign-up (`SignupAlreadyOpenError`), so that still holds after a later job
+replaces the placeholder with the real organisation id. `signupKeyFor`,
+`pendingOrganisationFor` and `isPendingOrganisation` (exported from `prospect` and
+`owner`) build and recognise the placeholder for a program that recomputes it; a test
+pins its exact format. The record keeps no address and no plain subject, only that
+one-way key. Tenant erasure (`erase_tenant_history`, run by `recordKeyDestroyed`) nulls
+the key and overwrites a `pending:` placeholder, unless another tenant of the account has
+not yet been erased.
+
+The function refuses, leaving no row and naming no name, a name that is not the stored
+shape (`signup_name_shape`; plain ASCII only, so a letter from another script or the
+Kelvin sign is refused and not folded), one the platform keeps (`signup_name_reserved`:
+the public register's infrastructure names, the sign-in service's reserved slugs, the
+platform's host labels and brand names, and anything shaped like a host or slot name),
+one already held (`tenant_register_tenant_name_unique`), and one that reads as a held
+or reserved name once case, hyphens and look-alike characters are set aside
+(`signup_name_lookalike`: `0` as `o`, `1` and `i` as `l`, `rn` as `m`, `vv` as `w`;
+`portal.name_skeleton`). Sign-ups run one at a time under an advisory lock, so
+look-alike spellings sent together give one winner. No role can delete a register row, so
+the name of an abandoned sign-up or of a tenant that left is never given back; nothing
+expires an abandoned sign-up (undecided). At most 500 sign-ups wait unapproved: past
+that the function refuses a new one (`signup_capacity`, with a `signup_capacity`
+warning line in the server log to alert on) and still answers a repeat, so strangers
+cannot fill the register the approval API reads (it stops answering above 10,000 rows).
+The reserved names are read by a test from `infra/hosts/projects.ts`, the placement
+rings, the tiers and the products, which fails when one is not reserved.
+
+Nobody holds EXECUTE on `portal.accept_signup` in the manifest: giving it to
+`portal_prospect` is one manifest line in its own small change (an agent merge, no
+CODEOWNERS path). The organisation is attached, and the place allocated, by later steps;
+nothing here creates either.
 
 ### Raw SQL
 
@@ -638,7 +683,7 @@ it. The `SELECT` privilege is by column, on those three columns alone
 rows: a statement that skips the typed read still sees one row at most, and a
 statement that names any other column, or `*`, is refused with `42501`.
 
-*Why by column.* A session on the front door's connection can set
+_Why by column._ A session on the front door's connection can set
 `portal.prospect_address` to any value, so the row policy alone does not stop a
 compromised front door reading the row of an address it can guess. The column
 grant caps that: the address, the subject, the consent wording and the answers
@@ -905,25 +950,25 @@ node dist/provision/provisionMain.js   # or: pnpm run provision
 Every input is a file named by an environment variable; a secret in argv or in
 the variable itself is refused.
 
-| Variable                           | Holds                                                                         |
-| ---------------------------------- | ----------------------------------------------------------------------------- |
-| `PORTAL_ADMIN_URL_FILE`            | administrator connection URL (host and user required)                         |
-| `PORTAL_TENANT_PASSWORD_FILE`      | password for the tenant login (printable ASCII)                               |
-| `PORTAL_OWNER_PASSWORD_FILE`       | password for the owner login (printable ASCII)                                |
-| `PORTAL_PROVISIONER_PASSWORD_FILE` | password for the provisioner login (printable ASCII)                          |
-| `PORTAL_PROSPECT_PASSWORD_FILE`    | optional: password for the prospect login (printable ASCII); see below        |
-| `PORTAL_CONTROLLER_PASSWORD_FILE`  | password for the controller login (printable ASCII)                           |
+| Variable                                | Holds                                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------ |
+| `PORTAL_ADMIN_URL_FILE`                 | administrator connection URL (host and user required)                          |
+| `PORTAL_TENANT_PASSWORD_FILE`           | password for the tenant login (printable ASCII)                                |
+| `PORTAL_OWNER_PASSWORD_FILE`            | password for the owner login (printable ASCII)                                 |
+| `PORTAL_PROVISIONER_PASSWORD_FILE`      | password for the provisioner login (printable ASCII)                           |
+| `PORTAL_PROSPECT_PASSWORD_FILE`         | optional: password for the prospect login (printable ASCII); see below         |
+| `PORTAL_CONTROLLER_PASSWORD_FILE`       | password for the controller login (printable ASCII)                            |
 | `PORTAL_DOCUMENTS_READER_PASSWORD_FILE` | optional: password for the documents reader login (printable ASCII); see below |
-| `PORTAL_MIGRATOR_PASSWORD_FILE`    | password for the migrator login (printable ASCII)                             |
-| `PORTAL_MIGRATOR_URL_FILE`         | `--migrate-only` only: the migrator login's connection URL, password included |
-| `PORTAL_DATABASE_NAME`             | optional, default `portal`                                                    |
-| `PORTAL_TENANT_LOGIN`              | optional, default `portal_tenant_login`                                       |
-| `PORTAL_OWNER_LOGIN`               | optional, default `portal_owner_login`                                        |
-| `PORTAL_PROVISIONER_LOGIN`         | optional, default `portal_provisioner_login`                                  |
-| `PORTAL_PROSPECT_LOGIN`            | optional, default `portal_prospect_login`                                     |
-| `PORTAL_CONTROLLER_LOGIN`          | optional, default `portal_controller_login`                                   |
-| `PORTAL_DOCUMENTS_READER_LOGIN`    | optional, default `portal_documents_reader_login`                             |
-| `PORTAL_MIGRATOR_LOGIN`            | optional, default `portal_migrator_login`                                     |
+| `PORTAL_MIGRATOR_PASSWORD_FILE`         | password for the migrator login (printable ASCII)                              |
+| `PORTAL_MIGRATOR_URL_FILE`              | `--migrate-only` only: the migrator login's connection URL, password included  |
+| `PORTAL_DATABASE_NAME`                  | optional, default `portal`                                                     |
+| `PORTAL_TENANT_LOGIN`                   | optional, default `portal_tenant_login`                                        |
+| `PORTAL_OWNER_LOGIN`                    | optional, default `portal_owner_login`                                         |
+| `PORTAL_PROVISIONER_LOGIN`              | optional, default `portal_provisioner_login`                                   |
+| `PORTAL_PROSPECT_LOGIN`                 | optional, default `portal_prospect_login`                                      |
+| `PORTAL_CONTROLLER_LOGIN`               | optional, default `portal_controller_login`                                    |
+| `PORTAL_DOCUMENTS_READER_LOGIN`         | optional, default `portal_documents_reader_login`                              |
+| `PORTAL_MIGRATOR_LOGIN`                 | optional, default `portal_migrator_login`                                      |
 
 The seven logins must differ. A full run needs the tenant, owner, provisioner,
 controller and migrator password files: a run without one is refused rather than

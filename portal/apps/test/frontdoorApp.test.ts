@@ -22,6 +22,7 @@ let server: Server;
 let origin: string;
 let submitted: DemoRequestInput[];
 let ended: string[];
+let signedUp: { subject: string; name: string }[];
 let session: () => Promise<typeof SIGNED_IN | undefined>;
 let handler: (
   req: import('node:http').IncomingMessage,
@@ -44,6 +45,10 @@ function options(
       requestEnd: (address) => {
         ended.push(address);
         return Promise.resolve({ demoId: 'demo-id' });
+      },
+      signUp: (subject, name) => {
+        signedUp.push({ subject, name });
+        return Promise.resolve('created');
       },
     },
     choices: {
@@ -87,6 +92,7 @@ const postForm = (headers: Record<string, string> = {}, body = FORM) =>
 beforeAll(async () => {
   submitted = [];
   ended = [];
+  signedUp = [];
   session = () => Promise.resolve(SIGNED_IN);
   handler = (req, res) => {
     throw new Error(`not started: ${String(req.url)} ${String(res.statusCode)}`);
@@ -165,6 +171,49 @@ describe('the end route through the server', () => {
     const reply = await send('GET', '/end');
     expect(reply.status).toBe(200);
     expect(reply.body).toContain('END_DEMO_CONFIRM');
+  });
+});
+
+describe('the sign-up route through the server', () => {
+  const FORM_TYPE = { 'content-type': 'application/x-www-form-urlencoded' };
+  const postSignup = (headers: Record<string, string>, body: string) =>
+    send('POST', '/signup', { ...FORM_TYPE, ...headers }, body);
+
+  it('refuses a cross-origin post and a post with no Origin with 403 and records nothing', async () => {
+    signedUp = [];
+    expect((await postSignup({ origin: 'https://evil.example' }, 'name=nice-name')).status).toBe(
+      403
+    );
+    expect((await postSignup({}, 'name=nice-name')).status).toBe(403);
+    expect(signedUp).toEqual([]);
+  });
+
+  it('passes the session subject and the name, and nothing else a visitor sends', async () => {
+    signedUp = [];
+    const hostile =
+      'name=nice-name&subject=another-subject&host=app-t1&slot=3&tier=ESSENTIAL&ring=entry' +
+      '&organisation=org-a&zitadelOrgId=org-a&tenantId=81000000-0000-4000-8000-000000000001&kind=DEMO';
+    const reply = await postSignup({ origin }, hostile);
+    expect(reply.status).toBe(200);
+    expect(signedUp).toEqual([{ subject: SIGNED_IN.subject, name: 'nice-name' }]);
+  });
+
+  it('answers 401 and records nothing when nobody is signed in', async () => {
+    signedUp = [];
+    const before = session;
+    session = () => Promise.resolve(undefined);
+    try {
+      expect((await postSignup({ origin }, 'name=nice-name')).status).toBe(401);
+      expect(signedUp).toEqual([]);
+    } finally {
+      session = before;
+    }
+  });
+
+  it('shows the form on a get', async () => {
+    const reply = await send('GET', '/signup');
+    expect(reply.status).toBe(200);
+    expect(reply.body).toContain('name="name"');
   });
 });
 

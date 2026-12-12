@@ -204,6 +204,8 @@ export const DOCUMENTS_READER_MIGRATION = '0026_documents_reader_policy';
 const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
 /** The prospect's request to end their own demo now. */
 const DEMO_END = '0027_demo_end_request';
+/** A sign-up makes the customer's record and reserves its name. */
+const TENANT_SIGNUP = '0029_tenant_signup';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -327,6 +329,22 @@ export function manifest(major: number, database: string): readonly ManifestObje
       identity: 'portal.erase_tenant_history(pg_catalog.uuid)',
       since: ERASURE_HISTORY,
       grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
+    },
+    // The sign-up's look-alike key; only the function below calls it.
+    {
+      kind: 'function',
+      identity: 'portal.name_skeleton(pg_catalog.text)',
+      since: TENANT_SIGNUP,
+      grants: [],
+    },
+    // The sign-up: makes the register row and its account for a visitor, which the
+    // visitor-facing role holds no privilege to do. Nobody holds EXECUTE on it here;
+    // giving it to the front door's role is a separate change.
+    {
+      kind: 'function',
+      identity: 'portal.accept_signup(pg_catalog.text,pg_catalog.text)',
+      since: TENANT_SIGNUP,
+      grants: [],
     },
     {
       kind: 'schema',
@@ -841,6 +859,27 @@ export const FUNCTIONS: Record<
     definer: true,
     fingerprint:
       'src=d73a1489b4134c8042fd2881fff68df788b7783d51dd563bc1fd931671f51179 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: TENANT_SIGNUP,
+        fingerprint:
+          'src=6c0278a1e473843a724357438e7f1d7762d3626603ea82c9e622df0fe358d139 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
+  },
+  'portal.name_skeleton(pg_catalog.text)': {
+    since: TENANT_SIGNUP,
+    fingerprint:
+      'src=200bd0508f7678edbc47dd10797bdae8b58ee1320cde7514c4a0ffd7b3349ce9 lang=sql ' +
+      'volatile=i secdef=false leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.accept_signup(pg_catalog.text,pg_catalog.text)': {
+    since: TENANT_SIGNUP,
+    definer: true,
+    fingerprint:
+      'src=f2a930953026a2a360bd86d071640e87f996b5a23da9d54d0586615d0edb3eec lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {
@@ -1452,6 +1491,18 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         'ON portal.account USING btree (account_id)',
       'index portal.account_identity_org_id_unique CREATE UNIQUE INDEX ' +
         'account_identity_org_id_unique ON portal.account USING btree (identity_org_id)',
+    ],
+    added: [
+      {
+        since: TENANT_SIGNUP,
+        lines: [
+          `column signup_key text notnull=false ${PLAIN}`,
+          "constraint account_signup_key_shape CHECK ((signup_key ~ '^[0-9a-f]{64}$'::text))",
+          'constraint account_signup_key_unique UNIQUE (signup_key)',
+          'index portal.account_signup_key_unique CREATE UNIQUE INDEX account_signup_key_unique ' +
+            'ON portal.account USING btree (signup_key)',
+        ],
+      },
     ],
   },
   'portal.health_reading': {
