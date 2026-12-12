@@ -66,10 +66,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # RUN, so a base-image or upstream-package change that breaks the version
 # match fails the build here rather than shipping an unmatched image.
 # The script installs Debian's `age` as part of that; this RUN then purges it,
-# so the image carries only the pinned build below.
+# so the image carries only the pinned build below. It purges Python as well:
+# python3 exists only to run the script above, and nothing the image is used for
+# (mysql, mysqldump, mysqlbinlog, age, and the checks of their versions) runs it,
+# so the image carries no interpreter and none of its libraries.
 COPY db/provision/install_host_prereqs.py /opt/branchleft/install_host_prereqs.py
 RUN python3 /opt/branchleft/install_host_prereqs.py \
-    && apt-get purge -y age \
+    && apt-get purge -y --auto-remove age python3 python3-minimal \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

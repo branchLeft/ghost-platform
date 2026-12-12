@@ -64,6 +64,15 @@ class DockerfilePinTests(unittest.TestCase):
         for package in ("libc6", "libc-bin"):
             self.assertIn(f"{package}={LIBC_FIXED}", self.text)
 
+    def test_python_is_purged_in_the_run_that_uses_it(self) -> None:
+        run = re.search(r"RUN python3 /opt/branchleft/install_host_prereqs\.py(?:[^\n]*\\\n)*[^\n]*", self.text)
+        self.assertIsNotNone(run, "no RUN that executes install_host_prereqs.py")
+        purge = re.search(r"apt-get purge[^\n]*", run.group(0))
+        self.assertIsNotNone(purge, "that RUN does not purge anything")
+        self.assertIn("--auto-remove", purge.group(0))
+        for package in ("python3", "python3-minimal"):
+            self.assertRegex(purge.group(0), rf"\b{package}\b")
+
     def test_debian_age_is_purged(self) -> None:
         self.assertRegex(self.text, r"apt-get purge[^\n]*\bage\b")
 
