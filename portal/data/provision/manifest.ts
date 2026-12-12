@@ -871,7 +871,7 @@ export const FUNCTIONS: Record<
     since: TENANT_SIGNUP,
     definer: true,
     fingerprint:
-      'src=52a7dd1c4f960d0341f7cd15f871f2f24e8160dfacde42eec8062f81aa5fbd58 lang=plpgsql ' +
+      'src=c33a6c206c619b0d2f20fc66f03ca620aecd95b20a2bf383ece7b9f185493fbe lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {

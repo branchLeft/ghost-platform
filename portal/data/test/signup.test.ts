@@ -12,6 +12,7 @@ import {
   TenantNameReservedError,
   TenantNameTakenError,
 } from '../src/prospect/index.js';
+import { PLACEMENT_RINGS, TENANT_TIERS } from '../src/tenantSettings.js';
 import { createFixture, ORG_A, type Fixture } from './helpers.js';
 
 // A sign-up makes the customer's record and reserves its site name, in one step
@@ -272,6 +273,56 @@ describe('a name that is not free is refused and leaves no row', () => {
   it('accepts a name that merely shares a prefix with a held one', async () => {
     await expect(prospect.signUp(subjectOf(), 'placeholder-one-more')).resolves.toBe('created');
   });
+});
+
+describe('the platform names are read from where the repository defines them', () => {
+  // infra/hosts/projects.ts is a pinned copy of the estate's host table: every host and
+  // every Hetzner project. A host added there and not reserved fails here. The inventory's
+  // own file is in shared-infra, so its hyphenless spellings are listed beside it.
+  const projectsSource = readFileSync(
+    new URL('../../../infra/hosts/projects.ts', import.meta.url),
+    'utf8'
+  );
+  const projects = [...projectsSource.matchAll(/project\('([a-z-]+)', \[([^\]]*)\]\)/g)];
+  const hosts = projects.flatMap((m) =>
+    [...(m[2] ?? '').matchAll(/'([a-z0-9-]+)'/g)].map((x) => x[1] ?? '')
+  );
+  const projectNames = projects.map((m) => m[1] ?? '');
+  const inventory = ['edget', 'dbt1', 'appt1', 'micros1', 'edge1', 'db1', 'app1', 'ops1'];
+  const products = ['ghost', 'nextcloud', 'publicpress', 'branchleft'];
+  const sourced = [
+    ...hosts,
+    ...projectNames,
+    ...inventory,
+    ...PLACEMENT_RINGS,
+    ...TENANT_TIERS.map((tier) => tier.toLowerCase()),
+    ...products,
+  ];
+
+  it('reads the sources it claims to', () => {
+    expect(hosts).toEqual(expect.arrayContaining(['edge-t', 'app-t1', 'db-t1', 'mx1', 'ops1']));
+    expect(projectNames).toEqual(expect.arrayContaining(['mail', 'org', 'tenants', 'demos']));
+    expect(PLACEMENT_RINGS.length).toBeGreaterThan(3);
+  });
+
+  it.each([...new Set(sourced)].filter((name) => name.length >= 3))(
+    'refuses %s, without its hyphens, and with a slot number',
+    async (name) => {
+      const registers = await count('tenant_register');
+      for (const spelling of [name, name.replaceAll('-', ''), `${name}-3`, name.toUpperCase()]) {
+        const refusal = await refusedWith(prospect.signUp(subjectOf(), spelling));
+        expect(refusal, spelling).toBeInstanceOf(TenantNameReservedError);
+      }
+      expect(await count('tenant_register')).toBe(registers);
+    }
+  );
+
+  it.each(['edget', 'edge-t', 'slot-0', 'entry', 'professional', 'ghost', 'nextcloud'])(
+    'refuses %s, named in review',
+    async (name) => {
+      await expect(prospect.signUp(subjectOf(), name)).rejects.toThrow(TenantNameReservedError);
+    }
+  );
 });
 
 describe('a malformed name is refused before and by the database', () => {

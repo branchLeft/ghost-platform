@@ -38,20 +38,32 @@ LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  -- The names the platform itself uses: the register's infrastructure names and
-  -- tenant zero, the sign-in service's reserved slugs, the platform's own host
-  -- labels and brand names. A test keeps this in step with the public register.
+  -- The names the platform itself uses: the public register's infrastructure names and
+  -- tenant zero, the sign-in service's reserved slugs, every host the repository names
+  -- (infra/hosts/projects.ts, and the inventory's hyphenless spellings), the Hetzner
+  -- projects, the placement rings and tiers, the products, and the platform's host
+  -- labels and brand names. Hyphens do not count (see name_skeleton), so each reads the
+  -- same with or without one. A test reads every one of those sources and fails when a
+  -- name in it is not reserved here.
   reserved constant text[] := ARRAY[
     'website', 'edge', 'db', 'monitoring', 'nextcloud1', 'mail-spool', 'publicpress-website', 'blog',
     'owner', 'branchleft-owner', 'console', 'portal', 'frontdoor', 'prospects', 'identity', 'admin',
-    'www', 'mail', 'mx1', 'api', 'app', 'apps', 'id', 'sites', 'start', 'status', 'staging',
-    'demo', 'demos', 'demo-tenant', 'support', 'help', 'login', 'static', 'assets', 'cdn', 'smtp',
-    'ns1', 'ns2', 'root', 'test', 'branchleft', 'publicpress', 'trypublicpress'
+    'mx1', 'edge1', 'edge-t', 'ops1', 'app1', 'app-t1', 'db1', 'db-t1', 'demo1', 'micros1',
+    'mail', 'org', 'tenants', 'demos', 'dns', 'backup', 'demo-dns',
+    'slot-0', 'entry', 'professional', 'essential',
+    'ghost', 'nextcloud', 'branchleft', 'publicpress', 'trypublicpress',
+    'www', 'api', 'app', 'apps', 'id', 'sites', 'start', 'status', 'staging',
+    'demo', 'demo-tenant', 'support', 'help', 'login', 'static', 'assets', 'cdn', 'smtp',
+    'ns1', 'ns2', 'root', 'test'
   ];
+  -- Unapproved sign-ups held at once. The approval API stops answering above 10,000
+  -- register rows, so strangers must not be able to fill the register.
+  signup_cap constant integer := 500;
   v_org text;
   v_existing text;
   v_account uuid;
   v_skeleton text;
+  v_unapproved integer;
 BEGIN
   IF p_subject IS NULL OR length(btrim(p_subject)) = 0 OR length(p_subject) > 255 THEN
     RAISE EXCEPTION 'the sign-up has no usable identity'
@@ -77,10 +89,26 @@ BEGIN
       USING ERRCODE = 'unique_violation', CONSTRAINT = 'signup_already_open';
   END IF;
 
+  -- A repeat has been answered; a new sign-up is refused once too many wait for approval.
+  -- The check is under the lock, so racing sign-ups cannot pass it together.
+  SELECT count(*) INTO v_unapproved
+    FROM portal.tenant_register AS r
+   WHERE r.kind = 'REAL' AND r.tenant_name IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM portal.approval AS a WHERE a.tenant_id = r.tenant_id);
+  IF v_unapproved >= signup_cap THEN
+    RAISE WARNING 'portal.accept_signup: signup_capacity reached, % unapproved sign-ups held, no new sign-up accepted', v_unapproved;
+    RAISE EXCEPTION 'too many sign-ups are waiting for approval'
+      USING ERRCODE = 'configuration_limit_exceeded', CONSTRAINT = 'signup_capacity';
+  END IF;
+
   v_skeleton := portal.name_skeleton(p_name);
+  -- Reserved, or a reserved name with a slot number after it (app-t1-3, entry-2), or
+  -- shaped like a host or slot name of a host not yet named anywhere.
   IF p_name = ANY (reserved)
      OR p_name ~ '^(app|db|edge|ops|micros|mx|demo)-?t?[0-9]+(-[0-9]+)?$'
-     OR v_skeleton IN (SELECT portal.name_skeleton(x) FROM unnest(reserved) AS x) THEN
+     OR v_skeleton IN (SELECT portal.name_skeleton(x) FROM unnest(reserved) AS x)
+     OR portal.name_skeleton(regexp_replace(p_name, '-[0-9]+$', ''))
+        IN (SELECT portal.name_skeleton(x) FROM unnest(reserved) AS x) THEN
     RAISE EXCEPTION 'the sign-up name is reserved'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'signup_name_reserved';
   END IF;

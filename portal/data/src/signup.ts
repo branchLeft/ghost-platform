@@ -40,6 +40,14 @@ export class TenantNameLookalikeError extends Error {
   }
 }
 
+/** Too many sign-ups are waiting for approval to take another. Carries nothing of the sign-up. */
+export class SignupCapacityError extends Error {
+  constructor() {
+    super('too many sign-ups are waiting for approval');
+    this.name = 'SignupCapacityError';
+  }
+}
+
 /** This identity already has an open sign-up under another name. Carries no name. */
 export class SignupAlreadyOpenError extends Error {
   constructor() {
@@ -62,6 +70,8 @@ export function signupRefusal(error: unknown): unknown {
       return new TenantNameReservedError();
     case 'signup_name_lookalike':
       return new TenantNameLookalikeError();
+    case 'signup_capacity':
+      return new SignupCapacityError();
     case 'signup_already_open':
       return new SignupAlreadyOpenError();
     case 'signup_subject_known':

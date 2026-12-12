@@ -54,6 +54,7 @@ export {
   InvalidTenantNameError,
   TenantNameTakenError,
   SignupAlreadyOpenError,
+  SignupCapacityError,
   TenantNameLookalikeError,
   TenantNameReservedError,
   type SignupOutcome,
@@ -225,6 +226,7 @@ export class ProspectDb {
    * @throws TenantNameReservedError
    * @throws TenantNameLookalikeError
    * @throws SignupAlreadyOpenError
+   * @throws SignupCapacityError
    */
   async signUp(verifiedSubject: string, name: string): Promise<SignupOutcome> {
     const subject = parseSignupSubject(verifiedSubject);

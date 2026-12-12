@@ -3,6 +3,7 @@ import {
   InvalidSignupError,
   InvalidTenantNameError,
   SignupAlreadyOpenError,
+  SignupCapacityError,
   TenantNameLookalikeError,
   TenantNameReservedError,
   TenantNameTakenError,
@@ -162,6 +163,16 @@ describe('the sign-up route', () => {
     expect(response.body).toContain('SIGNUP_OPEN_BODY');
   });
 
+  it('answers 503 when too many sign-ups are waiting, and says nothing of the name', async () => {
+    const response = await handleSignup(
+      { method: 'POST', ...SIGNED_IN, fields: { name: 'nice-name' } },
+      deps(new SignupCapacityError())
+    );
+    expect(response.status).toBe(503);
+    expect(response.body).toContain('SIGNUP_BUSY_BODY');
+    expect(response.body).not.toContain('nice-name');
+  });
+
   it('treats an identity the data layer refuses as signed out', async () => {
     const response = await handleSignup(
       { method: 'POST', ...SIGNED_IN, fields: { name: 'nice-name' } },
@@ -204,6 +215,10 @@ describe('the sign-up route', () => {
       await handleSignup(
         { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
         deps(new SignupAlreadyOpenError())
+      ),
+      await handleSignup(
+        { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
+        deps(new SignupCapacityError())
       ),
       await handleSignup(
         { method: 'GET', verifiedSubject: undefined, verifiedAddress: undefined, fields: {} },

@@ -97,6 +97,22 @@ describe('sabotage: a reserved name is refused', () => {
   });
 });
 
+describe('sabotage: a host of the estate is reserved', () => {
+  it('holds as committed, with or without the hyphen', async () => {
+    for (const name of ['edge-t', 'edget']) {
+      expect(await refusal(prospect.signUp(subjectOf(), name))).toBeInstanceOf(
+        TenantNameReservedError
+      );
+    }
+  });
+
+  it('with the host left off the list, it is taken in both spellings: the host test would be red', async () => {
+    await mutated("'edge1', 'edge-t', ", "'edge1', ", async () => {
+      expect(await prospect.signUp(subjectOf(), 'edget')).toBe('created');
+    });
+  });
+});
+
 describe('sabotage: a look-alike of a held name is refused', () => {
   it('holds as committed', async () => {
     expect(await refusal(prospect.signUp(subjectOf(), 'sab0tage-held'))).toBeInstanceOf(
