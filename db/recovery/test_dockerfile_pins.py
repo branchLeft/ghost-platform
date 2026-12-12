@@ -25,6 +25,8 @@ AGE_TAG = "v1.3.2"
 AGE_COMMIT = "b74dce4cdbe35b5e5f66c06d9612b72f89028758"
 # The zlib1g version that clears the base's zlib finding.
 ZLIB_FIXED = "1:1.3.dfsg+really1.3.1-1+deb13u1"
+# The glibc version that clears the glibc findings that have a fix.
+LIBC_FIXED = "2.41-12+deb13u6"
 
 FROM_RE = re.compile(r"^FROM\s+(\S+)", re.MULTILINE)
 DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}\b")
@@ -57,6 +59,10 @@ class DockerfilePinTests(unittest.TestCase):
 
     def test_zlib_is_pinned_to_the_fixed_version(self) -> None:
         self.assertIn(f"zlib1g={ZLIB_FIXED}", self.text)
+
+    def test_glibc_is_pinned_to_the_fixed_version(self) -> None:
+        for package in ("libc6", "libc-bin"):
+            self.assertIn(f"{package}={LIBC_FIXED}", self.text)
 
     def test_debian_age_is_purged(self) -> None:
         self.assertRegex(self.text, r"apt-get purge[^\n]*\bage\b")
