@@ -113,7 +113,9 @@ What it writes, and what it never does:
 `src/register/registerMain.ts` is one run of the register entry program, built into the same image and run the
 same way (`docker exec -i <console> node dist/register/registerMain.js`). Its input is one entry as JSON on
 standard input: `tenantId`, `name`, `kind`, `identityOrgId`, `ring`, `host` and `slot`, every one required,
-and no other. It registers the tenant and places it in one call (`OwnerDb.registerAndPlace`), as the
+and no other. `identityOrgId` must be the no-sign-in mark, exactly `none:` in lower case, then a name: this
+program registers only tenants that can never sign in, and refuses any other value (`None:x` included) as
+`ENTRY_INVALID`. It registers the tenant and places it in one call (`OwnerDb.registerAndPlace`), as the
 console's own owner role through the console's database URL file, so no credential, route or grant is added.
 
 Why it exists: nothing else writes the register. A tenant whose entry is a file the provisioning controller

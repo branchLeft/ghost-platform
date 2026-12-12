@@ -11,20 +11,9 @@ import {
 
 /**
  * Puts one tenant in the portal's register, and places it, as the owner role: the program the
- * console container runs once its stack is healthy, with a committed entry on standard input.
- *
- * It exists because nothing else writes the register: the demo tenant's entry is a file the
- * provisioning controller reads, so the register has no row for it, and the approval the owner
- * gave it cannot be recorded (the approval table's foreign key names the register row).
- *
- * Safe to repeat. A tenant already registered exactly as the entry says, and already placed there,
- * is left alone and nothing is written. An entry that differs from what the register holds is
- * refused and nothing is changed: the register is never edited through this program, so it cannot
- * move a running tenant. The row and its placement are written in one transaction, under the
- * placement lock (`OwnerDb.registerAndPlace`), so a run that stops part way leaves no row, and two
- * entries for one tenant that run together cannot both write: the second is refused.
- *
- * Every refusal is a fixed code. No name, id or host is echoed: a refusal's text goes to a journal.
+ * console container runs with a committed entry on standard input. Safe to repeat; an entry that
+ * differs from the register is refused and nothing changes. Every refusal is a fixed code, never a
+ * name, id or host. Rules: `portal/apps/README.md`, "The register entry program".
  */
 
 /** Why an entry was refused. Fixed words only. */
@@ -74,7 +63,19 @@ export interface RegisterEntry {
 /** The most an entry may be: one is a few hundred bytes. */
 export const MAX_ENTRY_BYTES = 4096;
 
-const IDENTITY_ORG = /^[A-Za-z0-9:_.-]{1,128}$/;
+/**
+ * The mark that says an organisation can never sign in. Written the one way the tenant portal reads
+ * it: lower case, exactly. This program registers only tenants that cannot sign in, so any other
+ * spelling (`None:x`) is refused here, where it would otherwise be read as an ordinary
+ * organisation. Import the portal's own constant in its place when its data layer exports it.
+ */
+const NO_SIGN_IN_ORG_PREFIX = 'none:';
+const NO_SIGN_IN_NAME = /^[A-Za-z0-9_.-]{1,120}$/;
+
+const isNoSignInOrg = (value: string): boolean =>
+  value.startsWith(NO_SIGN_IN_ORG_PREFIX) &&
+  NO_SIGN_IN_NAME.test(value.slice(NO_SIGN_IN_ORG_PREFIX.length));
+
 const KEYS = ['tenantId', 'name', 'kind', 'identityOrgId', 'ring', 'host', 'slot'] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -95,7 +96,7 @@ export function parseRegisterEntry(text: string): RegisterEntry {
   if (present.join(',') !== [...KEYS].sort().join(',')) throw new RegisterRefused('ENTRY_INVALID');
   try {
     const identityOrgId = raw['identityOrgId'];
-    if (typeof identityOrgId !== 'string' || !IDENTITY_ORG.test(identityOrgId)) {
+    if (typeof identityOrgId !== 'string' || !isNoSignInOrg(identityOrgId)) {
       throw new RegisterRefused('ENTRY_INVALID');
     }
     const placement = parsePlacement({

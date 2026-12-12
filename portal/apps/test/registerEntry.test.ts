@@ -9,6 +9,8 @@ import {
   testPool,
   type Fixture,
 } from '../../data/test/helpers.js';
+import { endSessionsWaitingOnALock, holdPlacement } from '../../data/test/heldTransaction.js';
+import { account } from '../../data/src/schema.js';
 import {
   CHANGED_BY,
   RegisterRefused,
@@ -224,6 +226,12 @@ describe('an entry that is not exactly an entry is refused before anything is wr
     ['a slot as text', text({ slot: '0' })],
     ['a null host', text({ host: null })],
     ['an organisation with a space', text({ identityOrgId: 'none demo' })],
+    ['a capital letter in the mark', text({ identityOrgId: 'None:demo-tenant' })],
+    ['the mark in capitals', text({ identityOrgId: 'NONE:demo-tenant' })],
+    ['the mark with nothing after it', text({ identityOrgId: 'none:' })],
+    ['an organisation that can sign in', text({ identityOrgId: 'org-demo-tenant' })],
+    ['a space before the mark', text({ identityOrgId: ' none:demo-tenant' })],
+    ['a character after the mark that is no name', text({ identityOrgId: 'none:demo:tenant' })],
     ['an oversized entry', text({ name: 'x'.repeat(5000) })],
   ])('%s', async (_what, body) => {
     const rows = await rowCount();
@@ -279,8 +287,7 @@ describe('the run reports one fixed line, and never what it was given', () => {
   });
 });
 
-const accountCount = async (): Promise<number> =>
-  Number((await fx.admin.query('SELECT count(*) AS n FROM portal.account')).rows[0].n);
+const accountCount = (): Promise<number> => fx.adminDb.$count(account);
 
 /** The first of two entries to settle wins; returns each one's outcome or refusal code. */
 async function together(entries: readonly RegisterEntry[]): Promise<string[]> {
@@ -342,13 +349,12 @@ describe('a run interrupted part way leaves no row', () => {
    * then ends the program's database session while it waits, as a crash or a kill would.
    */
   async function interrupted(): Promise<unknown> {
-    const holder = await fx.admin.connect();
+    const holder = await holdPlacement(fx.adminDb, TENANT_A, {
+      ring: 'entry',
+      host: 'app-t1',
+      slot: 0,
+    });
     try {
-      await holder.query('BEGIN');
-      await holder.query(
-        `UPDATE portal.tenant_register SET ring = 'entry', host = 'app-t1', slot = 0 WHERE tenant_id = $1`,
-        [TENANT_A]
-      );
       // Its own pool, whose clients swallow the error a killed session raises on them.
       const doomed = testPool(FIXTURE_DATABASE, 'portal_test_owner_login', LOGIN_PASSWORD);
       doomed.on('connect', (client) => client.on('error', () => undefined));
@@ -359,11 +365,7 @@ describe('a run interrupted part way leaves no row', () => {
       let killed = 0;
       for (let waited = 0; killed === 0 && waited < 100; waited += 1) {
         await new Promise((resolve) => setTimeout(resolve, 100));
-        const result = await fx.admin.query(
-          `SELECT pg_terminate_backend(pid) AS ended FROM pg_stat_activity
-            WHERE usename = 'portal_test_owner_login' AND wait_event_type = 'Lock'`
-        );
-        killed = result.rows.length;
+        killed = await endSessionsWaitingOnALock(fx.adminDb, 'portal_test_owner_login');
       }
       expect(killed).toBeGreaterThan(0);
       try {
@@ -372,8 +374,7 @@ describe('a run interrupted part way leaves no row', () => {
         await doomed.end().catch(() => undefined);
       }
     } finally {
-      await holder.query('ROLLBACK').catch(() => undefined);
-      holder.release();
+      await holder.end('rollback');
     }
   }
 

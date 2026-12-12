@@ -309,25 +309,11 @@ export class OwnerDb {
   }
 
   /**
-   * Puts one tenant in the register with its placement, in ONE transaction under the placement
-   * advisory lock (`PLACEMENT_LOCK_KEY`), and writes the placement only where none is recorded.
-   * The row and its placement are one insert, so a run that stops part way leaves no row at all,
-   * and no other writer ever sees a registered tenant without the placement this entry gives it.
-   *
-   * A tenant already registered exactly as the entry says and placed there is left alone
-   * (`unchanged`, nothing written). One registered as the entry says with no placement is placed
-   * (`placed`; it only arises for a row some other route wrote). An entry that differs from what
-   * the register holds is refused with `EntryRefusedError` and nothing is changed: the register
-   * is never edited through this method. Two entries for one tenant that arrive together are
-   * ordered by the lock, so the second sees the first's row and is refused, never written over it.
-   * A name, identity organisation, or host and slot another tenant holds is refused by the
-   * register's own unique constraints and rolls the whole transaction back, the row included.
-   *
-   * The lock is `PLACEMENT_LOCK_KEY`, the one `approveAndPlace` takes before it counts a host's
-   * occupied rows, so an allocation and a registration are ordered and cannot both take a host's
-   * last place. Given `perHostLimit` (the estate's, `a demo-tenant's slot 0 included`), a tenant
-   * that would take a place on a host already holding that many others is refused with
-   * `PLACEMENT_FULL`, the same limit the allocation applies; left out, no limit is applied.
+   * Registers one tenant and places it in ONE transaction under `PLACEMENT_LOCK_KEY`, the lock
+   * `approveAndPlace` takes before it counts a host. The placement is written only where none is
+   * recorded; an entry that differs from the register is refused (`EntryRefusedError`), never
+   * written over. Given `perHostLimit`, a full host is refused (`PLACEMENT_FULL`). Rules and codes:
+   * `portal/apps/README.md`, "The register entry program".
    */
   async registerAndPlace(
     entry: TenantEntry,

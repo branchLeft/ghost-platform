@@ -1,8 +1,11 @@
+import { count, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { NoPlacementCapacityError, type EstateSettings } from '../src/estatePlacement.js';
 import { EntryRefusedError, OwnerDb, PLACEMENT_LOCK_KEY } from '../src/owner/index.js';
 import type { TenantEntry } from '../src/registerPlacement.js';
+import { account, tenantRegister } from '../src/schema.js';
 import { TENANT_A, createFixture, type Fixture } from './helpers.js';
+import { holdTransaction, type HeldTransaction } from './heldTransaction.js';
 import { cleanupSabotageTmp, importSabotaged } from './sourceSabotage.js';
 
 // `OwnerDb.registerAndPlace` against the real owner role and the real table: the row and its
@@ -41,13 +44,13 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 /** Holds the placement lock on its own session, as another writer of a placement would. */
 async function holdingTheLock<T>(whileHeld: () => Promise<T>): Promise<T> {
-  const holder = await fx.admin.connect();
+  const held = await holdTransaction(fx.adminDb, async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${PLACEMENT_LOCK_KEY}::bigint)`);
+  });
   try {
-    await holder.query('SELECT pg_advisory_lock($1)', [PLACEMENT_LOCK_KEY]);
     return await whileHeld();
   } finally {
-    await holder.query('SELECT pg_advisory_unlock_all()');
-    holder.release();
+    await held.end('commit');
   }
 }
 
@@ -137,14 +140,13 @@ async function waitingForAPlace(): Promise<{
   };
 }
 
-const occupied = async (host: string): Promise<number> =>
-  Number(
-    (
-      await fx.admin.query('SELECT count(*) AS n FROM portal.tenant_register WHERE host = $1', [
-        host,
-      ])
-    ).rows[0].n
-  );
+const occupied = async (host: string): Promise<number> => {
+  const [row] = await fx.adminDb
+    .select({ n: count() })
+    .from(tenantRegister)
+    .where(eq(tenantRegister.host, host));
+  return row?.n ?? 0;
+};
 
 /**
  * An allocation and a registration, each started while the register is closed to writes, so both
@@ -159,7 +161,6 @@ async function lastPlaceContested(
   await owner.registerAndPlace(occupant, 'test');
   const waiting = await waitingForAPlace();
   const registering = entry({ placement: { ring: 'slot-0', host, slot: 0 } });
-  const closed = await fx.admin.connect();
   const settle = <T>(call: Promise<T>): Promise<string> =>
     call.then(
       (done) => (typeof done === 'string' ? done : 'placed'),
@@ -170,16 +171,19 @@ async function lastPlaceContested(
             ? 'NoPlacementCapacityError'
             : `RAW ${String(error)}`
     );
+  let closed: HeldTransaction | undefined;
   try {
-    await closed.query('BEGIN');
-    await closed.query('LOCK TABLE portal.tenant_register IN SHARE ROW EXCLUSIVE MODE');
+    closed = await holdTransaction(fx.adminDb, async (tx) => {
+      await tx.execute(sql`lock table ${tenantRegister} in share row exclusive mode`);
+    });
     const allocating = settle(owner.approveAndPlace(waiting.approval, ESTATE(host, 2)));
     const registering_ = settle(registrar.registerAndPlace(registering, 'test', 2));
     await sleep(800);
-    await closed.query('COMMIT');
+    await closed.end('commit');
+    closed = undefined;
     return { allocation: await allocating, registration: await registering_ };
   } finally {
-    closed.release();
+    await closed?.end('rollback');
   }
 }
 
@@ -281,11 +285,11 @@ describe('registerAndPlace writes the row and its placement as one', () => {
     const one = entry({ placement: { ring: 'slot-0', host: 'app-held', slot: 4 } });
     await expect(owner.registerAndPlace(one, 'test')).rejects.toThrow('PLACEMENT_TAKEN');
     expect(await owner.registrationOf(one.tenantId)).toBeNull();
-    const accounts = await fx.admin.query(
-      `SELECT 1 FROM portal.account WHERE identity_org_id = $1`,
-      [one.identityOrgId]
-    );
-    expect(accounts.rowCount).toBe(0);
+    const accounts = await fx.adminDb
+      .select({ id: account.accountId })
+      .from(account)
+      .where(eq(account.identityOrgId, one.identityOrgId));
+    expect(accounts).toHaveLength(0);
   });
 
   it('a placement is refused if invalid before any statement runs', async () => {
