@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { TenantDb } from 'ghost-platform-portal-data/tenant';
-import { ORG_A, ORG_B, TENANT_A, TENANT_B } from '../../data/test/helpers.js';
+import { TENANT_A, TENANT_B } from '../../data/test/helpers.js';
 // The mock is a test double and is imported by tests only, from the built package
 // (the portal's CI builds it first); no application module imports it.
 import {
@@ -113,7 +113,6 @@ export function portalOptions(
     clientId: CLIENT_PORTAL,
     projectId: PROJECT_ID,
     publicOrigin: origin,
-    allowedOrgIds: new Set([ORG_A, ORG_B]),
     db,
     secureCookies: false,
     clock: () => NOW,

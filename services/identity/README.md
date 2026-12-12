@@ -94,12 +94,15 @@ reason carrying nothing from the token.
 The claims check requires the sign-in service as issuer, the application's own
 client id in the audience **and as the `client_id` claim**, a live expiry, the
 application's role granted to the user's own organisation, and an organisation
-the application admits: `allowedOrgIds` is required, the owner's organisation for
-the console and the reconciled tenant organisation ids (`outputs.json`) for the
-portal. A role alone never admits, so an owner-organisation user holding
-`tenant-admin` is refused by the portal. A tenant added after the portal started
-is admitted only once the portal is given the refreshed list; an empty list
-admits no one.
+the application admits: `allowedOrgIds` is required. The console gives the owner's
+organisation as a fixed set. The tenant portal gives a function instead, which
+`createTokenVerifier` asks about the token's one organisation, afresh for each
+token and only after the signature, issuer, audience, expiry and role have
+passed; the portal answers from its register, so a tenant added after the portal
+started is admitted with no restart and a removed one is not. Only an answer of
+exactly `true` admits: `false`, any other value, a throw and a rejection all
+refuse. A role alone never admits, so an owner-organisation user holding
+`tenant-admin` is refused by the portal. An empty set admits no one.
 
 Read from a live instance: Zitadel lists _every_ application of the project in
 `aud`, so the audience alone cannot tell the portal's token from the console's;
