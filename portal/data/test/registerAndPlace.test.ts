@@ -298,3 +298,50 @@ describe('registerAndPlace writes the row and its placement as one', () => {
     expect(await owner.registrationOf(bad.tenantId)).toBeNull();
   });
 });
+
+describe('a row that sign-up made is never overwritten', () => {
+  async function signedUp(): Promise<TenantEntry> {
+    const one = entry({ placement: { ring: 'entry', host: 'app-signup', slot: 3 } });
+    await owner.registerTenant({
+      tenantId: one.tenantId,
+      zitadelOrgId: one.identityOrgId,
+      kind: 'REAL',
+      tenantName: one.name,
+    });
+    return one;
+  }
+
+  it('one the approval placed keeps its place against an entry that names another', async () => {
+    const one = await signedUp();
+    const approval = {
+      approvalId: `${one.tenantId.slice(0, 8)}-bbbb-4bbb-8bbb-bbbbbbbbbbbb`,
+      tenantId: one.tenantId,
+      approvedAt: '2026-12-12T10:00:00.000Z',
+      scopes: ['setup', 'web-address', 'first-deploy'],
+    };
+    const placed = await owner.approveAndPlace(approval, ESTATE('app-signup', 4));
+    const before = await owner.settingsOf(one.tenantId);
+    expect(placed.placement).not.toBeNull();
+    await expect(owner.registerAndPlace(one, 'test')).rejects.toThrow('PLACEMENT_DIFFERS');
+    expect(await owner.settingsOf(one.tenantId)).toEqual(before);
+  });
+
+  it('one that has left is not given a place by an entry', async () => {
+    const one = await signedUp();
+    await owner.recordApproval({
+      approvalId: `${one.tenantId.slice(0, 8)}-cccc-4ccc-8ccc-cccccccccccc`,
+      tenantId: one.tenantId,
+      approvedAt: '2026-12-12T11:00:00.000Z',
+      scopes: ['departure'],
+    });
+    await expect(owner.registerAndPlace(one, 'test')).rejects.toThrow('TENANT_LEFT');
+    expect((await owner.settingsOf(one.tenantId))?.placement.host ?? null).toBeNull();
+  });
+
+  it('one that holds a host-less register row with other details is refused, not edited', async () => {
+    const one = await signedUp();
+    const other = { ...one, name: `${one.name}-x` };
+    await expect(owner.registerAndPlace(other, 'test')).rejects.toThrow('ENTRY_DIFFERS');
+    expect((await owner.registrationOf(one.tenantId))?.tenantName).toBe(one.name);
+  });
+});

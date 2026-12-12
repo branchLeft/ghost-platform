@@ -1,3 +1,4 @@
+import { NO_SIGN_IN_ORG_PREFIX } from 'ghost-platform-portal-data/tenant';
 import {
   EntryRefusedError,
   normaliseTenantName,
@@ -32,6 +33,8 @@ export const REFUSAL_CODES = [
   'PLACEMENT_TAKEN',
   /** The host already holds as many tenants as the estate allows. */
   'PLACEMENT_FULL',
+  /** The tenant has left the estate and is not placed again. */
+  'TENANT_LEFT',
 ] as const;
 export type RefusalCode = (typeof REFUSAL_CODES)[number];
 
@@ -64,12 +67,10 @@ export interface RegisterEntry {
 export const MAX_ENTRY_BYTES = 4096;
 
 /**
- * The mark that says an organisation can never sign in. Written the one way the tenant portal reads
- * it: lower case, exactly. This program registers only tenants that cannot sign in, so any other
- * spelling (`None:x`) is refused here, where it would otherwise be read as an ordinary
- * organisation. Import the portal's own constant in its place when its data layer exports it.
+ * This program registers only tenants that can never sign in: the organisation is the portal's
+ * no-sign-in mark, in its exact spelling, then a name. Any other spelling (`None:x`) is refused
+ * here, where it would otherwise be read as an ordinary organisation.
  */
-const NO_SIGN_IN_ORG_PREFIX = 'none:';
 const NO_SIGN_IN_NAME = /^[A-Za-z0-9_.-]{1,120}$/;
 
 const isNoSignInOrg = (value: string): boolean =>

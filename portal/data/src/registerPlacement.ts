@@ -31,7 +31,8 @@ export type EntryRefusal =
   | 'ORGANISATION_TAKEN'
   | 'PLACEMENT_DIFFERS'
   | 'PLACEMENT_TAKEN'
-  | 'PLACEMENT_FULL';
+  | 'PLACEMENT_FULL'
+  | 'TENANT_LEFT';
 
 /** The entry was refused and the register is as it was. */
 export class EntryRefusedError extends Error {

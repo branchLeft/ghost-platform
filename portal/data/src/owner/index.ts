@@ -381,6 +381,8 @@ export class OwnerDb {
         if (row.ring !== null || row.host !== null || row.slot !== null) {
           throw new EntryRefusedError('PLACEMENT_DIFFERS');
         }
+        // A tenant that has left is not placed again, by this route either.
+        if (await hasLeft(tx, row)) throw new EntryRefusedError('TENANT_LEFT');
         await roomOn(tx);
         const placed = await tx
           .update(tenantRegister)

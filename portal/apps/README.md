@@ -136,10 +136,10 @@ itself within a minute after.
   row; with no placement file no limit applies.
 - It never edits the register. An entry that differs from the row (another name, kind, identity
   organisation, host, slot or ring) is refused and nothing is changed, so it cannot move a running tenant.
-  A name, an identity organisation, or a host and slot another tenant holds is refused the same way.
+  A name, an identity organisation, or a host and slot another tenant holds is refused the same way. A tenant that has left (its departure is recorded, or it once held a host and holds none) is not placed again: `TENANT_LEFT`.
 - One line goes to standard error and is one of `register: created`, `placed` or `unchanged`, or `register:
   refused CODE` (`ENTRY_INVALID`, `ENTRY_DIFFERS`, `NAME_TAKEN`, `ORGANISATION_TAKEN`, `PLACEMENT_DIFFERS`,
-  `PLACEMENT_TAKEN`, `PLACEMENT_FULL`), or `register: failed NAME` for anything else. It never carries the entry's values. The
+  `PLACEMENT_TAKEN`, `PLACEMENT_FULL`, `TENANT_LEFT`), or `register: failed NAME` for anything else. It never carries the entry's values. The
   exit status is `0` only when the register holds the entry.
 - It sets no tier, port or uid. A port and uid are the host's claim; the health collector leaves a tenant out
   until one is recorded.
