@@ -126,7 +126,7 @@ const humanUsers = async (orgId: string): Promise<unknown[]> =>
   ).result ?? [];
 
 const accountFor = (site: string): string =>
-  `00000000-0000-4000-8000-${createHash('sha1').update(site).digest('hex').slice(0, 12)}`;
+  `00000000-0000-4000-8000-${createHash('sha256').update(site).digest('hex').slice(0, 12)}`;
 const item = (site: string, subject: string) => ({
   accountId: accountFor(site),
   siteName: site,

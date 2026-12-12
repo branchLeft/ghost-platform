@@ -56,7 +56,7 @@ describe('sabotage: a changed hash rule turns the known answers red', () => {
     ['trimming', ".update(subject, 'utf8')", ".update(subject.trim(), 'utf8')"],
     ['normalising', ".update(subject, 'utf8')", ".update(subject.normalize('NFC'), 'utf8')"],
     ['another encoding', ".update(subject, 'utf8')", ".update(subject, 'utf16le')"],
-    ['another digest', "createHash('sha256')", "createHash('sha1')"],
+    ['another digest', "createHash('sha256')", "createHash('sha512')"],
     ['upper-case hex', ".digest('hex')", ".digest('hex').toUpperCase()"],
     ['a prefix', ".digest('hex')", ".digest('hex').slice(0, 63)"],
   ])('with %s, at least one known answer is wrong', async (_name, from, to) => {

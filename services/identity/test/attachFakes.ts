@@ -262,4 +262,4 @@ export class FakeIdentity extends FakeZitadel implements AttachClient {
 
 /** A stable account id for a site name, in the form the work list carries. */
 export const accountFor = (site: string): string =>
-  `00000000-0000-4000-8000-${createHash('sha1').update(site).digest('hex').slice(0, 12)}`;
+  `00000000-0000-4000-8000-${createHash('sha256').update(site).digest('hex').slice(0, 12)}`;
