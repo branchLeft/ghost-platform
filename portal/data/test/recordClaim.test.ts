@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { CLAIM_RECORDER_LABEL, ClaimRefused, type ClaimRefusal } from '../src/claimRecord.js';
+import {
+  CLAIM_RECORDER_LABEL,
+  ClaimRefused,
+  ESTATE_FIRST_TENANT_NAME,
+  type ClaimRefusal,
+} from '../src/claimRecord.js';
 import { PLACEMENT_LOCK_KEY } from '../src/estatePlacement.js';
 import { OwnerDb } from '../src/owner/index.js';
 import {
@@ -176,20 +181,34 @@ describe('a claim never creates, moves or removes a placement', () => {
     expect(await facts(theirs.tenantId)).toEqual({ port: null, uid: null });
   });
 
-  it('takes a tenant’s own name for slot 0 only: the estate’s first tenant was named before slots were', async () => {
+  it('takes the estate’s first tenant’s own name at slot 0: it was named before slots were', async () => {
     const host = freshHost();
-    const first = await placed(host, 0, `zero-${String(counter + 1)}`);
+    const first = await placed(host, 0, ESTATE_FIRST_TENANT_NAME);
     expect(await owner.recordClaim(claimOf(first.tenantId, first.name, 40000, 30000))).toBe(
       'recorded'
     );
     expect(await owner.recordClaim(claimOf(first.tenantId, `${host}-0`, 40000, 30000))).toBe(
       'unchanged'
     );
+  });
 
+  it('takes no other tenant’s own name, at slot 0 or anywhere else', async () => {
+    const host = freshHost();
+    const notDemo = await placed(host, 0, 'not-the-demo');
+    expect(await refusalOf(owner.recordClaim(claimOf(notDemo.tenantId, notDemo.name)))).toBe(
+      'SLOT_DIFFERS'
+    );
+    expect(await facts(notDemo.tenantId)).toEqual({ port: null, uid: null });
     const customer = await placed(host, 1);
     expect(await refusalOf(owner.recordClaim(claimOf(customer.tenantId, customer.name)))).toBe(
       'SLOT_DIFFERS'
     );
+    // The name is not enough on its own: the first tenant is at slot 0.
+    const hostB = freshHost();
+    const misplaced = await placed(hostB, 2, ESTATE_FIRST_TENANT_NAME + '-2');
+    expect(
+      await refusalOf(owner.recordClaim(claimOf(misplaced.tenantId, ESTATE_FIRST_TENANT_NAME)))
+    ).toBe('SLOT_DIFFERS');
   });
 
   it('leaves host, slot and ring as they were after every outcome', async () => {
@@ -294,20 +313,33 @@ describe('the placement lock', () => {
 
 describe('two recorders at once', () => {
   it('with different ports for one tenant: one wins, the other is refused, and the winner’s value stands', async () => {
+    // Many tenants at once, so that a recorder that reads and then writes without a lock loses a
+    // round to the other within the run, not once in a thousand.
     const host = freshHost();
-    const { tenantId } = await placed(host, 1);
-    const settled = await Promise.allSettled([
-      owner.recordClaim(claimOf(tenantId, `${host}-1`, 40052, 30070)),
-      owner.recordClaim(claimOf(tenantId, `${host}-1`, 40056, 30070)),
-    ]);
-    const won = settled.filter((s) => s.status === 'fulfilled');
-    const lost = settled.filter((s) => s.status === 'rejected');
-    expect(won).toHaveLength(1);
-    expect(lost).toHaveLength(1);
-    expect(((lost[0] as PromiseRejectedResult).reason as ClaimRefused).code).toBe('PORT_DIFFERS');
-    const stored = (await facts(tenantId)).port;
-    expect([40052, 40056]).toContain(stored);
-    expect(stored).toBe(settled[0]?.status === 'fulfilled' ? 40052 : 40056);
+    const tenants = await Promise.all(Array.from({ length: 24 }, (_, i) => placed(host, i + 1)));
+    const rounds = await Promise.all(
+      tenants.map(async ({ tenantId }, i) => {
+        const settled = await Promise.allSettled([
+          owner.recordClaim(
+            claimOf(tenantId, `${host}-${String(i + 1)}`, 40500 + 8 * i, 30500 + i)
+          ),
+          owner.recordClaim(
+            claimOf(tenantId, `${host}-${String(i + 1)}`, 40504 + 8 * i, 30500 + i)
+          ),
+        ]);
+        return { tenantId, settled, first: 40500 + 8 * i, second: 40504 + 8 * i };
+      })
+    );
+    for (const { tenantId, settled, first, second } of rounds) {
+      const won = settled.filter((s) => s.status === 'fulfilled');
+      const lost = settled.filter((s) => s.status === 'rejected');
+      expect(won).toHaveLength(1);
+      expect(lost).toHaveLength(1);
+      expect(((lost[0] as PromiseRejectedResult).reason as ClaimRefused).code).toBe('PORT_DIFFERS');
+      expect((await facts(tenantId)).port).toBe(
+        settled[0]?.status === 'fulfilled' ? first : second
+      );
+    }
   });
 
   it('with the same claim: one records and the other finds it, and the history has one change per column', async () => {

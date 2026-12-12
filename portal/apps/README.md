@@ -167,6 +167,9 @@ the register already places on that slot. It has no other write.
   duplicate tenant, a port that is not the first of a block from 40000, a uid outside 30000 to 30999 or
   a name that is not a plain name refuses the whole report, and nothing is written. No field is used as
   a path, a command or an address.
+- A tenant the register does not hold yet is skipped, not refused (`skipped TENANT_UNKNOWN: not in the
+  register yet`, exit 0): the units run before the first tenant's row exists, and a run that finds it
+  later records it. Nothing else is skipped.
 - A claim the register refuses (a different value is already recorded, the slot is not the tenant's, the
   tenant is not placed) is counted and the next is tried; a failure of the register stops the run and
   the next run records what is left. A run that refused anything exits 1, so the unit fails where a

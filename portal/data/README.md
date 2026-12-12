@@ -328,8 +328,8 @@ row, then fills a port or uid that is empty, leaves one that is equal
 nothing: `VALUE_INVALID` (not the shape the host's allocator makes: ports from
 40000 in blocks of four, uids 30000 to 30999), `TENANT_UNKNOWN`,
 `TENANT_NOT_REAL`, `TENANT_NOT_PLACED`, `SLOT_DIFFERS` (the name is not
-`HOST-SLOT` of the register's placement, or, for slot 0 only, the tenant's own
-name), `PORT_DIFFERS`, `UID_DIFFERS`, `VALUE_TAKEN`. It never changes a recorded
+`HOST-SLOT` of the register's placement, or, for the estate's first tenant only
+(slot 0 and the register name `demo-tenant`), that name), `PORT_DIFFERS`, `UID_DIFFERS`, `VALUE_TAKEN`. It never changes a recorded
 value, and it sets those two columns and no other, so it cannot create, move or
 remove a placement. Both columns are one statement: a recorder stopped at any
 point leaves both or neither. The history records it as `provisioning-recorder`.

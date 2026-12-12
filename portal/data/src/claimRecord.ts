@@ -111,15 +111,22 @@ export interface ClaimRow {
 }
 
 /**
- * The names the register's placement gives a slot on its host: `HOST-SLOT`, and, for slot 0 only,
- * the tenant's own name. Slot 0 is the estate's own and no customer is ever given it; its tenant
- * was onboarded under its own name before slots were named from their placement.
+ * The one tenant onboarded under its own name before slots were named from their placement: the
+ * estate's first (demo) tenant, at slot 0. The host knows its slot by this name.
+ */
+export const ESTATE_FIRST_TENANT_NAME = 'demo-tenant';
+
+/**
+ * The names the register's placement gives a slot on its host: `HOST-SLOT`, and, for the estate's
+ * first tenant alone (slot 0 and that exact register name), the name it was onboarded under. Slot 0
+ * is the estate's own and no customer is ever given it, but the slot is not what is trusted: a
+ * tenant of any other name at slot 0 is known by `HOST-0` only.
  */
 export function slotNamesOf(row: ClaimRow): readonly string[] {
   if (row.host === null || row.slot === null) return [];
   return [
     `${row.host}-${String(row.slot)}`,
-    ...(row.slot === 0 && row.tenantName !== null ? [row.tenantName] : []),
+    ...(row.slot === 0 && row.tenantName === ESTATE_FIRST_TENANT_NAME ? [row.tenantName] : []),
   ];
 }
 

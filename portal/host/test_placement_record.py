@@ -325,10 +325,14 @@ class PlacementRecordTests(unittest.TestCase):
         )
         ensure('User=' not in service or 'User=root' in service, 'the unit does not run as root')
 
-    def test_the_unit_may_use_the_docker_socket_and_nothing_wider(self) -> None:
+    def test_the_unit_reads_the_report_and_uses_the_docker_socket_and_nothing_wider(self) -> None:
         service = SERVICE.read_text()
         ensure('RestrictAddressFamilies=AF_UNIX\n' in service, 'the unit may open network sockets')
-        ensure('CapabilityBoundingSet=\n' in service, 'the unit holds capabilities')
+        # The report is the controller account's file in its 0700 directory: root reads it only with
+        # CAP_DAC_READ_SEARCH, and with an empty set every run fails closed (seen under systemd).
+        # It is the one capability: no write, no change of owner, no signal.
+        caps = re.findall(r'^CapabilityBoundingSet=(.*)$', service, re.MULTILINE)
+        ensure(caps == ['CAP_DAC_READ_SEARCH'], f'the unit holds {caps}, not the one it needs')
         ensure('ProtectSystem=strict' in service, 'the file system is writable')
 
 

@@ -1,4 +1,13 @@
-import { lstat, mkdir, readFile, readdir, symlink, utimes, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   EXIT,
@@ -228,6 +237,27 @@ describe('writePlacementReport', () => {
     expect(await writePlacementReport(file, reportText(report))).toBe(false);
     expect((await lstat(file)).mtimeMs).toBe(before);
     expect(await readdir(work.path('state'))).toEqual(['placement.json']);
+  });
+
+  it('replaces the file by a rename: a reader that had it open still reads the old report whole', async () => {
+    const file = work.path('state/placement.json');
+    await writePlacementReport(file, reportText(report));
+    const inodeBefore = (await lstat(file)).ino;
+    const reader = await open(file, 'r');
+    try {
+      const next: PlacementReport = {
+        version: 1,
+        tenants: [{ tenantId: 'N', slot: 'SN', port: 40008, uid: 30002 }],
+      };
+      expect(await writePlacementReport(file, reportText(next))).toBe(true);
+      // Written in place, the open handle would read the new bytes (or half of them); renamed over,
+      // it holds the old file untouched and the path holds a new one.
+      expect((await reader.readFile('utf8')).toString()).toBe(reportText(report));
+      expect((await lstat(file)).ino).not.toBe(inodeBefore);
+      expect(await readFile(file, 'utf8')).toBe(reportText(next));
+    } finally {
+      await reader.close();
+    }
   });
 
   it('replaces a link at the path with a file, never writing through it', async () => {

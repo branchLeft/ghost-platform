@@ -55,16 +55,29 @@ describe('a placement report written through the owner role', () => {
   });
 
   it('records the estate’s first tenant under its own name, which the report carries as its slot', async () => {
-    const tenantId = await placed('rec-host-b', 0, 'first-tenant');
+    const tenantId = await placed('rec-host-b', 0, 'demo-tenant');
     const result = await record(
-      report([{ tenantId, slot: 'first-tenant', port: 40004, uid: 30001 }])
+      report([{ tenantId, slot: 'demo-tenant', port: 40004, uid: 30001 }])
     );
     expect(result.summary).toMatchObject({ recorded: 1, refused: 0 });
     expect(await owner.listPlacedTenants()).toContainEqual({
-      slug: 'first-tenant',
+      slug: 'demo-tenant',
       host: 'rec-host-b',
       port: 40004,
     });
+  });
+
+  it('leaves a tenant the register does not hold yet as a skip, which does not fail the run', async () => {
+    const unknown = 'dddddddd-0000-4000-8000-0000000000ff';
+    const known = await placed('rec-host-g', 1);
+    const { summary, lines } = await record(
+      report([
+        { tenantId: unknown, slot: 'demo-tenant', port: 40020, uid: 30010 },
+        { tenantId: known, slot: 'rec-host-g-1', port: 40024, uid: 30011 },
+      ])
+    );
+    expect(summary).toMatchObject({ recorded: 1, skipped: 1, refused: 0, failed: 0 });
+    expect(lines).toContain('placement: entry 1 skipped TENANT_UNKNOWN: not in the register yet');
   });
 
   it('refuses a tenant that is not placed, one placed elsewhere and one whose number differs; each changes nothing', async () => {

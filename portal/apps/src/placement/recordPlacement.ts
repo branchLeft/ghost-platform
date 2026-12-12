@@ -93,6 +93,8 @@ export interface RecordSummary {
   readonly accepted: boolean;
   readonly recorded: number;
   readonly unchanged: number;
+  /** The register has no such tenant yet: a quiet no-op, since the next run may find it. */
+  readonly skipped: number;
   readonly refused: number;
   /** The register could not be reached or written: the run stopped there, the rest left for the next. */
   readonly failed: number;
@@ -102,6 +104,7 @@ const NOTHING: RecordSummary = {
   accepted: false,
   recorded: 0,
   unchanged: 0,
+  skipped: 0,
   refused: 0,
   failed: 0,
 };
@@ -129,6 +132,7 @@ export async function recordPlacement(options: {
   }
   let recorded = 0;
   let unchanged = 0;
+  let skipped = 0;
   let refused = 0;
   let failed = 0;
   for (const [index, claim] of claims.entries()) {
@@ -138,6 +142,14 @@ export async function recordPlacement(options: {
       else unchanged += 1;
       log(`placement: entry ${String(index + 1)} ${outcome}`);
     } catch (error) {
+      if (error instanceof ClaimRefused && error.code === 'TENANT_UNKNOWN') {
+        // A finished run for a tenant the register does not hold (yet): not a fault of this run.
+        skipped += 1;
+        log(
+          `placement: entry ${String(index + 1)} skipped TENANT_UNKNOWN: not in the register yet`
+        );
+        continue;
+      }
       if (error instanceof ClaimRefused) {
         refused += 1;
         log(`placement: entry ${String(index + 1)} refused ${error.code}`);
@@ -152,7 +164,7 @@ export async function recordPlacement(options: {
     }
   }
   log(
-    `placement: done recorded=${String(recorded)} unchanged=${String(unchanged)} refused=${String(refused)} failed=${String(failed)}`
+    `placement: done recorded=${String(recorded)} unchanged=${String(unchanged)} skipped=${String(skipped)} refused=${String(refused)} failed=${String(failed)}`
   );
-  return { accepted: true, recorded, unchanged, refused, failed };
+  return { accepted: true, recorded, unchanged, skipped, refused, failed };
 }

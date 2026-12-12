@@ -29,7 +29,10 @@ ProtectClock=yes
 ProtectHostname=yes
 # Unix for the Docker socket and nothing else: the program makes no network connection.
 RestrictAddressFamilies=AF_UNIX
-CapabilityBoundingSet=
+# Root with no capability cannot read a 0600 file in a 0700 directory that belongs to another user
+# (the controller's account), so the one it holds is the right to read and search past those modes.
+# It cannot write, change an owner, signal another user's process or open a privileged port.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 LockPersonality=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes

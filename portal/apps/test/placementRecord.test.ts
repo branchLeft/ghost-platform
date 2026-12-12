@@ -135,12 +135,38 @@ describe('recording a report', () => {
       sink,
       report([entry(), entry({ tenantId: B, slot: 'app-t1-2', port: 40004 })])
     );
-    expect(summary).toEqual({ accepted: true, recorded: 0, unchanged: 1, refused: 1, failed: 0 });
+    expect(summary).toEqual({
+      accepted: true,
+      recorded: 0,
+      unchanged: 1,
+      skipped: 0,
+      refused: 1,
+      failed: 0,
+    });
     const journal = lines.join('\n');
     expect(journal).toContain('refused PORT_DIFFERS');
     for (const secret of [A, B, 'app-t1-1', 'app-t1-2', '40004', '30000']) {
       expect(journal).not.toContain(secret);
     }
+  });
+
+  it('skips a tenant the register does not hold yet, quietly and with a clear line, and goes on', async () => {
+    const sink = new Sink((c) =>
+      c.tenantId === A ? new ClaimRefused('TENANT_UNKNOWN') : 'recorded'
+    );
+    const { summary, lines } = await run(
+      sink,
+      report([entry(), entry({ tenantId: B, slot: 'app-t1-2', port: 40004 })])
+    );
+    expect(summary).toMatchObject({
+      accepted: true,
+      recorded: 1,
+      skipped: 1,
+      refused: 0,
+      failed: 0,
+    });
+    expect(lines.join('\n')).toContain('entry 1 skipped TENANT_UNKNOWN: not in the register yet');
+    expect(lines.join('\n')).toContain('skipped=1 refused=0');
   });
 
   it('goes on after a refusal, and stops at a failure of the register, leaving the rest for the next run', async () => {
@@ -158,7 +184,14 @@ describe('recording a report', () => {
         entry({ tenantId: third, slot: 'app-t1-3' }),
       ])
     );
-    expect(summary).toEqual({ accepted: true, recorded: 0, unchanged: 0, refused: 1, failed: 1 });
+    expect(summary).toEqual({
+      accepted: true,
+      recorded: 0,
+      unchanged: 0,
+      skipped: 0,
+      refused: 1,
+      failed: 1,
+    });
     expect(sink.seen.map((c) => c.tenantId)).toEqual([A, B]);
     expect(lines.join('\n')).not.toContain('10.0.0.1');
   });

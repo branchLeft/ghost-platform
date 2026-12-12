@@ -37,6 +37,13 @@ data, and it is read as data:
    environment value, a path or a command. The recorder's own lines (counts and fixed codes) go to the
    journal.
 
+The unit runs as root with one capability, `CAP_DAC_READ_SEARCH`, and no other: the report is the
+controller account's 0600 file in its 0700 directory, and root with an empty capability set is refused
+by those modes (every run failed closed, seen under systemd before the capability was added). The
+rest of the sandbox was run under real systemd with the program and a stand-in for the Docker client
+that connects to a root-owned 0660 socket: read-only file system, empty home, `AF_UNIX` only and the
+system call filter all allow the run; the path unit starts a run when the report is replaced by a rename.
+
 ## What the recorder may do with it
 
 It fills a port and uid the register holds none for, for a tenant the register already places on that
