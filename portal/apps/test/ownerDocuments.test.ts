@@ -112,7 +112,6 @@ beforeAll(async () => {
       clientId: CLIENT_PORTAL,
       projectId: PROJECT_ID,
       publicOrigin: origin,
-      allowedOrgIds: new Set([ORG_A]),
       db: new TenantDb(fixture.tenant),
       secureCookies: false,
       clock: () => tenantClock,

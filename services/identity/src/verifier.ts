@@ -1,6 +1,6 @@
 import { createPublicKey, verify } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
-import { verifyClaims } from './tokens.js';
+import { CLAIM_RESOURCE_OWNER, verifyClaims } from './tokens.js';
 import type { Claims, Verdict, VerifierOptions } from './tokens.js';
 
 /** The digest each RSA algorithm uses. Nothing else is ever verified: there is
@@ -28,7 +28,17 @@ export interface Jwk extends Json {
   readonly e?: string;
 }
 
-export interface TokenVerifierOptions extends Omit<VerifierOptions, 'now'> {
+/** Whether an organisation is admitted, asked afresh for each token that has passed every other
+ * check. Only an answer that is exactly `true` admits; `false`, any other value, a throw and a
+ * rejection all refuse. */
+export type OrganisationAdmission = (orgId: string) => Promise<boolean>;
+
+export interface TokenVerifierOptions extends Omit<VerifierOptions, 'now' | 'allowedOrgIds'> {
+  /** The organisations whose users may use this application: a fixed set (an empty set admits no
+   * one), or a function that is asked for the one organisation the token carries, so the answer
+   * can change while the process runs. The function is asked only after the signature, issuer,
+   * audience, expiry and role have passed, and never for a token that fails one of them. */
+  readonly allowedOrgIds: ReadonlySet<string> | OrganisationAdmission;
   /** The signing algorithms accepted. Defaults to RS256 only, the instance's
    * own; widening it is a decision, not a default. */
   readonly algorithms?: readonly string[];
@@ -190,7 +200,23 @@ export function createTokenVerifier(options: TokenVerifierOptions): TokenVerifie
 
     const claims = decodeSegment(payloadPart);
     if (!claims) return deny('token is malformed');
-    return verifyClaims(claims as Claims, { ...options, now: clock() });
+    const { allowedOrgIds, ...rest } = options;
+    if (typeof allowedOrgIds !== 'function') {
+      return verifyClaims(claims as Claims, { ...rest, allowedOrgIds, now: clock() });
+    }
+    // Every claim check runs with only the token's own organisation allowed, so the
+    // verdict is ok only when everything but the admission has passed; then the
+    // organisation is asked about, and a throw reaches `verify`'s catch as a refusal.
+    const own = claims[CLAIM_RESOURCE_OWNER];
+    const verdict = verifyClaims(claims as Claims, {
+      ...rest,
+      allowedOrgIds: new Set(typeof own === 'string' && own.length > 0 ? [own] : []),
+      now: clock(),
+    });
+    if (!verdict.ok) return verdict;
+    return (await allowedOrgIds(verdict.orgId)) === true
+      ? verdict
+      : deny('organisation is not permitted here');
   }
 
   return {

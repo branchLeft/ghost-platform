@@ -47,7 +47,6 @@ describe('the registered return address and the one each application sends', () 
         clientId: CLIENT_PORTAL,
         projectId: PROJECT_ID,
         publicOrigin: origin,
-        allowedOrgIds: new Set(['org-x']),
         db: {} as TenantDb,
         secureCookies: false,
       })) as never);
@@ -78,7 +77,6 @@ describe('the registered return address and the one each application sends', () 
         clientId: CLIENT_PORTAL,
         projectId: PROJECT_ID,
         publicOrigin: origin,
-        allowedOrgIds: new Set(['org-x']),
         db: {} as TenantDb,
         secureCookies: false,
       })) as never);
