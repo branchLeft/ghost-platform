@@ -25,6 +25,9 @@ interface AdapterEntryTransport {
   ): Promise<{ readonly code: number; readonly stdout: string; readonly stderr: string }>;
 }
 
+/** The call timeout the timeout test configures; the test advances its fake clock by this, never by a second number. */
+const TIMEOUT_MS = 300;
+
 const HOPS = [
   { user: 'jumper', host: 'edge1.example.test' },
   { user: 'jumper2', host: 'edge-t.example.test', port: 2222 },
@@ -348,23 +351,40 @@ describe('the timeout and the output bound', () => {
     // Only the transport's timer is faked, and only the test fires it: the timeout cannot race the
     // fake client's start on a busy machine. The client is confirmed running before the clock moves.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let pid: number | undefined;
     try {
       await fakeSsh('exec sleep 30');
-      const call = transport({ timeoutMs: 300 })
+      let settled = false;
+      const call = transport({ timeoutMs: TIMEOUT_MS })
         .send('status', 'acme-blog')
         .then(
-          () => undefined,
-          (e: unknown) => e
+          () => {
+            settled = true;
+            return undefined;
+          },
+          (e: unknown) => {
+            settled = true;
+            return e;
+          }
         );
-      const pid = await childPid();
+      pid = await childPid();
       expect(alive(pid)).toBe(true);
-      vi.advanceTimersByTime(300);
+      // Exactly the configured duration: one millisecond short, the call is still open and the client alive.
+      vi.advanceTimersByTime(TIMEOUT_MS - 1);
+      await sleep(0);
+      expect(settled).toBe(false);
+      expect(alive(pid)).toBe(true);
+      // One more millisecond ends it: the client is killed and the call fails as a timeout.
+      vi.advanceTimersByTime(1);
+      await sleep(0);
+      expect(settled).toBe(true);
       const error: unknown = await call;
       expect(error).toBeInstanceOf(SshTransportError);
       expect(error).not.toBeInstanceOf(PermanentStepError);
       expect((error as SshTransportError).failure).toBe('timeout');
       expect(await gone(pid)).toBe(true);
     } finally {
+      if (pid !== undefined && alive(pid)) process.kill(pid, 'SIGKILL');
       vi.useRealTimers();
     }
   });
