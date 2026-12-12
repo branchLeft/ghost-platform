@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,7 +27,6 @@ const tokenFile = process.env['ZITADEL_TOKEN_FILE'] ?? '';
 const stateDir = process.env['PROOF_STATE_DIR'] ?? '';
 const smtpUser = process.env['PROOF_SMTP_USER'] ?? '';
 const smtpPassword = process.env['PROOF_SMTP_PASSWORD'] ?? '';
-const dbContainer = process.env['PROOF_DB_CONTAINER'] ?? 'identity-proof-db-1';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // The same addresses the other local proofs register, so every proof reconciles
@@ -179,8 +178,8 @@ beforeAll(async () => {
   );
 }, 120000);
 
-describe('the key is the database function’s own', () => {
-  it('matches PostgreSQL’s encode(sha256(convert_to(subject, UTF8)), hex) for a real subject', async () => {
+describe('the key is the SHA-256 of the sign-in’s subject', () => {
+  it('is the SHA-256 of a real sign-in’s subject, which is the user’s id', async () => {
     const user = await visitor();
     const signed = await signIn({
       clientId: outputs.clientIds.prospect,
@@ -192,23 +191,11 @@ describe('the key is the database function’s own', () => {
     const subject = signed.claims?.['sub'] as string;
     // The subject the front door would see is the user's id.
     expect(subject).toBe(user.userId);
-    for (const probe of [subject, 'é-subject', ' 1']) {
-      const database = execFileSync(
-        'docker',
-        [
-          'exec',
-          dbContainer,
-          'psql',
-          '-U',
-          'postgres',
-          '-tA',
-          '-c',
-          `SELECT encode(sha256(convert_to('${probe}', 'UTF8')), 'hex')`,
-        ],
-        { encoding: 'utf8' }
-      ).trim();
-      expect(signupKeyOf(probe)).toBe(database);
-    }
+    // The key the database function stores for this subject, from the bytes alone;
+    // the fixed known answers are in test/signupKey.test.ts.
+    expect(signupKeyOf(subject)).toBe(
+      createHash('sha256').update(Buffer.from(subject, 'utf8')).digest('hex')
+    );
   });
 });
 

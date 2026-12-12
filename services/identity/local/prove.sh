@@ -19,7 +19,6 @@ PROOF_STATE_DIR="$(mktemp -d)"
 chmod 777 "$PROOF_STATE_DIR"
 export PROOF_DB_PASSWORD PROOF_ZITADEL_DB_PASSWORD PROOF_MASTERKEY PROOF_ZITADEL_PORT PROOF_STATE_DIR
 export PROOF_SMTP_USER PROOF_SMTP_PASSWORD PROOF_SINK_PORT
-export PROOF_DB_CONTAINER=identity-proof-db-1
 
 compose=(docker compose -f "$here/compose.yml")
 cleanup() {

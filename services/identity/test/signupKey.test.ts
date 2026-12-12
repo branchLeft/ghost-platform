@@ -1,10 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
+import * as committed from '../src/signupKey.js';
 import { isSignupKey, signupKeyOf } from '../src/signupKey.js';
+import { removeSabotageCopies, withCuts } from './sabotage.js';
+import { SIGNUP_KEY_VECTORS } from './signupKeyVectors.js';
+
+afterAll(removeSabotageCopies);
 
 // The key is the sign-up function's own: SHA-256 of the subject's UTF-8 bytes,
 // lower-case hex, with nothing trimmed or folded. The vectors were made with
-// `openssl dgst -sha256`, and the local proof compares the function with
-// PostgreSQL's own `encode(sha256(convert_to(subject, 'UTF8')), 'hex')`.
+// `shasum -a 256` (see `signupKeyVectors.ts`), and the same list holds the
+// database side's own test of the stored placeholder to the same answers.
 describe('signupKeyOf', () => {
   it('is the SHA-256 of the subject, lower-case hex', () => {
     expect(signupKeyOf('403681821151199235')).toBe(
@@ -21,6 +26,47 @@ describe('signupKeyOf', () => {
   it('trims and folds nothing', () => {
     expect(signupKeyOf(' 1')).not.toBe(signupKeyOf('1'));
     expect(signupKeyOf('A')).not.toBe(signupKeyOf('a'));
+  });
+});
+
+describe('the known answers', () => {
+  it.each(SIGNUP_KEY_VECTORS.map((v) => [v.name, v.subject, v.key] as const))(
+    'hashes %s as the database function does',
+    (_name, subject, key) => {
+      expect(signupKeyOf(subject)).toBe(key);
+    }
+  );
+});
+
+describe('sabotage: a changed hash rule turns the known answers red', () => {
+  type Module = typeof committed;
+  const wrong = async (from: string, to: string): Promise<string[]> => {
+    const module = await withCuts<Module>([{ file: 'signupKey.ts', from, to }], 'signupKey.ts');
+    return SIGNUP_KEY_VECTORS.filter((v) => module.signupKeyOf(v.subject) !== v.key).map(
+      (v) => v.name
+    );
+  };
+
+  it('holds as committed', () => {
+    expect(SIGNUP_KEY_VECTORS.filter((v) => signupKeyOf(v.subject) !== v.key)).toEqual([]);
+  });
+
+  it.each([
+    ['folding to lower case', ".update(subject, 'utf8')", ".update(subject.toLowerCase(), 'utf8')"],
+    ['trimming', ".update(subject, 'utf8')", ".update(subject.trim(), 'utf8')"],
+    ['normalising', ".update(subject, 'utf8')", ".update(subject.normalize('NFC'), 'utf8')"],
+    ['another encoding', ".update(subject, 'utf8')", ".update(subject, 'utf16le')"],
+    ['another digest', "createHash('sha256')", "createHash('sha1')"],
+    ['upper-case hex', ".digest('hex')", ".digest('hex').toUpperCase()"],
+    ['a prefix', ".digest('hex')", ".digest('hex').slice(0, 63)"],
+  ])('with %s, at least one known answer is wrong', async (_name, from, to) => {
+    expect((await wrong(from, to)).length).toBeGreaterThan(0);
+  });
+
+  it('with folding to lower case, the upper-case answer is the one that fails', async () => {
+    expect(
+      await wrong(".update(subject, 'utf8')", ".update(subject.toLowerCase(), 'utf8')")
+    ).toEqual(['upper case is not folded to lower']);
   });
 });
 
