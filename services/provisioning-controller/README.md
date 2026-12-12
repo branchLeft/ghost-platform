@@ -385,7 +385,32 @@ the service is.
 [{"tenantId", "demoId", "address", "state", "expiresAt"}]}`, written by the owner's tooling,
   never in the repository, refused if other users can write it, and looked at again
   whenever the file changes. Until a tenant is promoted its demo is what the register says;
-  after, the service's own record is. A database adapter for the demo register is later work.
+  after, the service's own record is.
+- **Or from the portal database's register** (`PROVISIONING_TENANT_SOURCE=database`, chosen by
+  nothing else; unset or `file` is the register of demos above, and neither ever stands in for
+  the other). The service reads `portal.tenant_register` as the database's `portal_controller`
+  role, in one read-only transaction per call, and only `tenant_id`, `kind`, `host` and `slot`.
+  Each call that carries a credential is answered from the register as it was read for that call,
+  never from an earlier one: a customer added after the service started is served at its next
+  call, with no restart, and one removed is refused at its next. A call with no credential reads
+  nothing and is refused 401; `/healthz` reads nothing. It serves a `REAL` tenant, placed or not
+  (the owner's approval is what places a new customer, and the controller refuses to plan an
+  unplaced one); it refuses an id the register does not hold, a `DEMO` slot, and a tenant that has
+  left (an approved departure whose place the host has cleared; while the departure runs it is
+  still placed and still served). A tenant it serves that has no record yet is given one at its
+  first call: tier `demo`, no hostnames, and a demo in `LIVE` with no address, so a signed-up
+  customer can ask. A record the service already holds (demo-tenant's, restored from `state.json`)
+  is never touched. An approval is the tenant of its request, checked against the register on
+  every call. If the register cannot be read (an error, a timeout, a row not in the shape the
+  table promises, a tenant twice, more than 10,000 tenants) the call is answered 503 before
+  anything is looked at, nothing is recorded, and the log carries one code
+  (`tenant-register-unreachable|timeout|malformed|too-many`), never a value. Settings, all by
+  variable with the password by file: `PROVISIONING_REGISTER_DB_HOST`, `_NAME`, `_USER`,
+  `_PASSWORD_FILE` (absolute, readable by its owner alone), `_TLS` (`off`, for a loopback host
+  only, or `system`; `_TLS_CA_FILE` names an authority), `_PORT` (5432) and `_TIMEOUT_MS`
+  (5000, at most 30000). `PROVISIONING_DEMOS_FILE` is not read in this mode. A password file that
+  cannot be used stops the service at start; it never starts on the file instead. The login is a
+  member of `portal_controller` and holds nothing wider.
 - **State survives a restart.** `PROVISIONING_STATE_DIR` holds `state.json` (replaced whole by
   a rename after the new content is on disk, mode 0600, refused at start if damaged,
   linked or readable by others) and `approvals.json`, the approval ledger in the shape
@@ -461,7 +486,7 @@ the service is.
   request and Approve takes it off the queue; the portal's `/site` then shows `provisioning`
   and the tier; a second Approve changes nothing. The service's log shows no problem code.
 - **Not here**: the host programs the executor runs, wiring the executor to an approval,
-  settling a tenant to `live`, and a source for the register other than a file.
+  and settling a tenant to `live`.
 
 ## The SSH transport to a tenant host
 
