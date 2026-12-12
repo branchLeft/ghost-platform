@@ -17,7 +17,6 @@ export interface TenantPortalConfig {
   readonly projectId: string;
   readonly publicOrigin: string;
   readonly secureCookies: boolean;
-  readonly allowedOrgIds: ReadonlySet<string>;
   readonly databaseUrl: string;
   readonly port: number;
   /** Set by `PORTAL_TRUSTED_PROXIES`; absent, sign-in is not rate limited. */
@@ -38,7 +37,8 @@ export function parseAllowPlaceholderCopy(value: string | undefined): boolean {
 /**
  * Everything the tenant portal needs, from its own variables. The database
  * login's URL is read from a file, never the environment, and the application
- * ids come from the reconciler's outputs file.
+ * ids come from the reconciler's outputs file. The organisations admitted are
+ * not read here: the portal asks its register at each sign-in.
  */
 export function loadTenantConfig(
   env: Readonly<Record<string, string | undefined>>,
@@ -54,7 +54,6 @@ export function loadTenantConfig(
     projectId: outputs.projectId,
     publicOrigin: origin.origin,
     secureCookies: origin.secureCookies,
-    allowedOrgIds: new Set(outputs.tenantOrgIds),
     databaseUrl: read(requireEnv(env, 'PORTAL_DATABASE_URL_FILE')).trim(),
     port: parsePort(env['PORT'], 8080),
     allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),

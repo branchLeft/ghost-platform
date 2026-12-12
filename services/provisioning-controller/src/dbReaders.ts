@@ -252,3 +252,21 @@ export async function countReadableApprovals(reader: PortalDbReader): Promise<nu
   }
   return n;
 }
+
+/**
+ * Which tenants the register holds and whether each has a place: the four columns the API's
+ * admission needs (`tenant_id`, `kind`, `host`, `slot`), every row, at most `limit` + 1 so a caller
+ * can tell the register is too big to take whole. One fixed statement with no value in it.
+ */
+export async function readRegisterRows(
+  reader: PortalDbReader,
+  limit: number
+): Promise<readonly Record<string, unknown>[]> {
+  if (!Number.isInteger(limit) || limit < 1) throw unexpected('the register read limit');
+  return reader.read((query) =>
+    query(
+      `SELECT r.tenant_id, r.kind, r.host, r.slot FROM portal.tenant_register r
+        ORDER BY r.tenant_id LIMIT ${String(limit + 1)}`
+    )
+  );
+}

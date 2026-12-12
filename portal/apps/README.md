@@ -10,7 +10,7 @@ path.
 | Entry point | `src/tenant/main.ts` | `src/console/main.ts` |
 | Hostname | its own (`PORTAL_PUBLIC_ORIGIN`) | its own (`CONSOLE_PUBLIC_ORIGIN`) |
 | Sign-in client | the portal client only | the console client only |
-| Role and organisations | `tenant-admin`, the reconciled tenant organisations | `owner`, the owner organisation alone |
+| Role and organisations | `tenant-admin`, the organisations the register holds a row for, asked at each sign-in | `owner`, the owner organisation alone |
 | Storage | `portal-data/tenant` (`TenantDb`) | `portal-data/owner` (`OwnerDb`) |
 
 Every visible string is an ALL_CAPS placeholder; real copy needs the owner's
@@ -428,6 +428,7 @@ PORTAL_ISSUER_URL, PORTAL_PUBLIC_ORIGIN, PORTAL_OUTPUTS_FILE, PORTAL_DATABASE_UR
 CONSOLE_ISSUER_URL, CONSOLE_PUBLIC_ORIGIN, CONSOLE_OUTPUTS_FILE, CONSOLE_DATABASE_URL_FILE
 PORTAL_TRUSTED_PROXIES, CONSOLE_TRUSTED_PROXIES   optional: switch on the sign-in limit (below)
 CONSOLE_PROVISIONING_URL, CONSOLE_PROVISIONING_CREDENTIAL_FILE   optional together: the request queue (below)
+CONSOLE_PLACEMENT_FILE   optional: the estate's placement settings; an approval then also places a new tenant (below)
 PORTAL_ALLOW_PLACEHOLDER_COPY   optional, 1 or 0: a ring under inspection may show unfilled copy (see "Why FirstPromoter and Transistor are off")
 ```
 
@@ -632,6 +633,25 @@ with no button, because the contract refuses to approve one.
 CONSOLE_PROVISIONING_URL              the API's origin: https, or http for loopback or a bare service name only
 CONSOLE_PROVISIONING_CREDENTIAL_FILE  a file holding the owner credential
 ```
+
+**Placement.** With `CONSOLE_PLACEMENT_FILE` set, an approval also gives a real
+tenant that has no place its host, slot, storage names, media bucket and image
+digest, in the transaction that records the approval (`OwnerDb.approveAndPlace`,
+described in `portal/data/README.md`). The file is JSON with exactly these
+names, `mediaMode` optional, read once at start. Unset or empty, the console
+starts and records approvals as before and places nothing; set and wrong, the
+process stops at start naming the setting and never its value.
+
+```text
+hosts         ordered list of host names, filled first to last
+perHostLimit  most tenants one host may hold, a whole number from 1 to 999
+mediaBucket   the bucket every new tenant's media goes to
+imageDigest   the image a new tenant's first deploy pins, sha256: and 64 hex digits
+mediaMode     optional, gateway (the default) or s3
+```
+
+When every listed host is full the approval is refused to the owner, nothing is
+allocated or recorded, and the reconcile writes it when a place opens.
 
 The tests run against the in-memory provisioning mock served through the
 generated server (`services/provisioning-controller/mock`), with no database:

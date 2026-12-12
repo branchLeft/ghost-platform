@@ -228,10 +228,42 @@ the app host's secrets file by the controller alone.
 Known limits: the SSH transport and its file-based inputs are wired (see "Running it"), but
 something must still write those files on the controller host, and, for a paying tenant, the
 owners file's relay (the provisioning API writes `owners.json` on approval; copying it into the
-controller's inputs directory is not built); `publish-hostnames` still takes
-its port from the register, not from the claim (`claimOf` is the way a
-deployment's edge step reads the host's number); `confirm-register-assignment` goes through the fallback, having no program of its own. The host needs the owner script and node installed before the `owner` verb
+controller's inputs directory is not built); the edge steps need the `edgeEntry` section (below), or no program serves them; `confirm-register-assignment` goes through the fallback, having no program of its own. The host needs the owner script and node installed before the `owner` verb
 works; until a role does, the step is recorded failed as `program-missing`.
+
+### The tenant edge's entry point (`src/edgeEntryHost.ts`, `src/edgeHostnames.ts`)
+
+`EdgeEntryHost` serves the `edge` entry point's two onboarding and departure steps over the same
+ssh transport, to the edge's account, behind a closed list of two verbs. Every other step the
+`edge` entry point is given (`purge-media-cache`) goes to the configured program, or to the refusal
+when none is configured.
+
+- **`publish-hostnames`**: `publish SLUG` with one JSON object on standard input. The slug is the
+  slot's name (one per tenant, never reissued). The object is the subset of render-core's tenant
+  descriptor that the edge reads: `version`, `kind` (`tenant`), `slug`, `siteUrl`, `appHostIp`,
+  `ports` (`a`, `b`, `health`) and `hostname` (`ours`, the label under the platform zone, not gated).
+- **The port is the host's.** `ports` are the app host's claim, asked for through the tenant entry
+  adapter's `claimOf` when the step runs. The plan's `port` is never read, so recording the host's
+  true number cannot change a step's digest. A slot with no claim stops the step.
+- **One name per tenant, under the platform zone.** A tenant with none or several names, or a name
+  that is not one label under `edgeEntry.platformZone` (a connected domain), is refused before
+  anything is sent. `appHostIp` is `sshEntry.target.host`, which must be a private IPv4 address.
+- **A name another tenant holds is refused.** The controller records which slot holds each name it
+  published (`edge-hostnames/` beside the state file, one file per name, made by linking a finished
+  file into place). The record is made before the send, kept when the send fails in a way that may
+  have landed, released when the edge refuses, and released on withdraw only after the edge
+  confirmed it and only for the withdrawing slot. The edge's own program refuses the same, and its
+  refusal is read the same way.
+- **Run again, it changes nothing.** The descriptor is the same bytes each time and the edge replaces
+  its file atomically; the record is not made twice.
+- **The answer is read.** Exit 0 is done. Exit 1 with `refused:` on stderr, and exit 2, stop the step
+  (`PermanentStepError`). Anything else (the host's own failure, a status the adapter does not know,
+  a refusal with no words) is retried and is never done. The words kept are one line, with no control
+  character.
+- **Configuration**: `edgeEntry` (needs `sshEntry`): `target` (the edge host's account and address),
+  `jumpHops` (empty for a direct host), `platformZone`, and optionally `keyFile` when the edge's
+  forced command takes a different key from `sshEntry`'s. The known-hosts file, ssh config file and
+  limits are `sshEntry`'s. The hops are checked with `ssh -G` at startup like the app host's.
 
 ### The slot key and the first deploy
 
@@ -353,7 +385,32 @@ the service is.
 [{"tenantId", "demoId", "address", "state", "expiresAt"}]}`, written by the owner's tooling,
   never in the repository, refused if other users can write it, and looked at again
   whenever the file changes. Until a tenant is promoted its demo is what the register says;
-  after, the service's own record is. A database adapter for the demo register is later work.
+  after, the service's own record is.
+- **Or from the portal database's register** (`PROVISIONING_TENANT_SOURCE=database`, chosen by
+  nothing else; unset or `file` is the register of demos above, and neither ever stands in for
+  the other). The service reads `portal.tenant_register` as the database's `portal_controller`
+  role, in one read-only transaction per call, and only `tenant_id`, `kind`, `host` and `slot`.
+  Each call that carries a credential is answered from the register as it was read for that call,
+  never from an earlier one: a customer added after the service started is served at its next
+  call, with no restart, and one removed is refused at its next. A call with no credential reads
+  nothing and is refused 401; `/healthz` reads nothing. It serves a `REAL` tenant, placed or not
+  (the owner's approval is what places a new customer, and the controller refuses to plan an
+  unplaced one); it refuses an id the register does not hold, a `DEMO` slot, and a tenant that has
+  left (an approved departure whose place the host has cleared; while the departure runs it is
+  still placed and still served). A tenant it serves that has no record yet is given one at its
+  first call: tier `demo`, no hostnames, and a demo in `LIVE` with no address, so a signed-up
+  customer can ask. A record the service already holds (demo-tenant's, restored from `state.json`)
+  is never touched. An approval is the tenant of its request, checked against the register on
+  every call. If the register cannot be read (an error, a timeout, a row not in the shape the
+  table promises, a tenant twice, more than 10,000 tenants) the call is answered 503 before
+  anything is looked at, nothing is recorded, and the log carries one code
+  (`tenant-register-unreachable|timeout|malformed|too-many`), never a value. Settings, all by
+  variable with the password by file: `PROVISIONING_REGISTER_DB_HOST`, `_NAME`, `_USER`,
+  `_PASSWORD_FILE` (absolute, readable by its owner alone), `_TLS` (`off`, for a loopback host
+  only, or `system`; `_TLS_CA_FILE` names an authority), `_PORT` (5432) and `_TIMEOUT_MS`
+  (5000, at most 30000). `PROVISIONING_DEMOS_FILE` is not read in this mode. A password file that
+  cannot be used stops the service at start; it never starts on the file instead. The login is a
+  member of `portal_controller` and holds nothing wider.
 - **State survives a restart.** `PROVISIONING_STATE_DIR` holds `state.json` (replaced whole by
   a rename after the new content is on disk, mode 0600, refused at start if damaged,
   linked or readable by others) and `approvals.json`, the approval ledger in the shape
@@ -429,7 +486,7 @@ the service is.
   request and Approve takes it off the queue; the portal's `/site` then shows `provisioning`
   and the tier; a second Approve changes nothing. The service's log shows no problem code.
 - **Not here**: the host programs the executor runs, wiring the executor to an approval,
-  settling a tenant to `live`, and a source for the register other than a file.
+  and settling a tenant to `live`.
 
 ## The SSH transport to a tenant host
 

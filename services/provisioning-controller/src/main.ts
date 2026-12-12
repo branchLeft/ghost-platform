@@ -20,6 +20,7 @@ import {
 import { FileApprovalLedger, FileRegisterReader } from './fileReaders.js';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { FileStateStore } from './fileStateStore.js';
+import { FileEdgeHostnames } from './edgeHostnames.js';
 import { FileOwnerAddresses } from './ownerAddresses.js';
 import { FileSlotKeys, type SlotKeys } from './slotKeys.js';
 import { redactSecrets } from './redact.js';
@@ -65,6 +66,10 @@ function composition(config: RunConfig, io: CliIo): HostComposition {
     tenantEntryInputs: build(config.tenantEntryFiles, slotKeys),
     slotKeys,
     ...(ownersFile !== undefined && { ownerAddresses: new FileOwnerAddresses(ownersFile) }),
+    // Beside the slot keys, in the controller's own state directory.
+    ...(config.edgeEntry !== undefined && {
+      edgeHostnames: new FileEdgeHostnames(join(dirname(config.stateFile), 'edge-hostnames')),
+    }),
   };
 }
 
