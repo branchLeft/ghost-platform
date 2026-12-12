@@ -186,7 +186,7 @@ describe('executeOnboarding: retry', () => {
     expect(result.stoppedAt).toEqual({ key: target, reason: 'step-failed' });
     expect(world.callCount(target)).toBe(3);
     expect(world.sleeps).toEqual([1000, 2000]);
-    expect(world.calls).toHaveLength(5);
+    expect(world.calls).toHaveLength(4);
     const failed = world.state.records.find((r) => r.event === 'step-failed');
     expect(failed?.key).toBe(target);
     expect(failed?.attempt).toBe(3);
@@ -225,7 +225,7 @@ describe('executeOnboarding: retry', () => {
     const result = await executeOnboarding(APPROVAL.approvalId, world.ports());
 
     expect(result.status).toBe('complete');
-    expect(result.skipped).toEqual(ALL_KEYS.slice(0, 2));
+    expect(result.skipped).toEqual(ALL_KEYS.slice(0, 1));
     expect(world.callCount(target)).toBe(4);
     for (const other of ALL_KEYS.filter((k) => k !== target)) {
       expect(world.callCount(other)).toBe(1);
@@ -314,10 +314,10 @@ describe('executeOnboarding: a changed register', () => {
     world.entry = { ...ENTRY, hostnames: ['host-three.example.invalid'] };
     const result = await executeOnboarding(APPROVAL.approvalId, world.ports());
 
-    const changed = key('push-first-commit');
+    const changed = key('publish-mail-dns');
     expect(result.status).toBe('stopped');
     expect(result.stoppedAt).toEqual({ key: changed, reason: 'input-changed' });
-    expect(result.skipped).toEqual(ALL_KEYS.slice(0, STEP_IDS.indexOf('push-first-commit')));
+    expect(result.skipped).toEqual(ALL_KEYS.slice(0, STEP_IDS.indexOf('publish-mail-dns')));
     expect(world.calls).toHaveLength(callsBefore);
     const refusal = world.state.records.find((r) => r.event === 'digest-mismatch');
     expect(refusal?.key).toBe(changed);

@@ -70,14 +70,6 @@ const SPECS: readonly StepSpec[] = [
     notApplicable: s3Media,
   },
   {
-    id: 'revoke-state-credential',
-    entryPoint: 'storage-gateway',
-    scope: 'departure',
-    dependsOn: ['remove-app-host-slot'],
-    inputs: (e) => ({ prefix: e.stateFolder }),
-    notApplicable: s3Media,
-  },
-  {
     id: 'erase-media',
     entryPoint: 'storage-gateway',
     scope: 'departure',
@@ -112,12 +104,7 @@ const SPECS: readonly StepSpec[] = [
     id: 'close-portal-organisation',
     entryPoint: 'controller',
     scope: 'departure',
-    dependsOn: [
-      'withdraw-mail-dns',
-      'revoke-state-credential',
-      'drop-database',
-      'erase-backup-identity',
-    ],
+    dependsOn: ['withdraw-mail-dns', 'drop-database', 'erase-backup-identity'],
     inputs: (e) => ({ slot: e.appHostSlot, residualWindow: RESIDUAL_WINDOW_RECORD }),
   },
 ];

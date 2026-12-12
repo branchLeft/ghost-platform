@@ -28,8 +28,6 @@ const PRIVATE: RegisterEntry = {
 
 const NOT_APPLICABLE: readonly StepId[] = [
   'mint-media-credential',
-  'mint-state-credential',
-  'push-first-commit',
   'publish-mail-dns',
   'publish-hostnames',
   'enrol-backups',
@@ -43,7 +41,7 @@ async function planFor(entry: RegisterEntry): Promise<readonly PlannedStep[]> {
   return (await planOnboarding(APPROVAL.approvalId, world.ports())).steps;
 }
 
-const PRIVATE_SLOT_GAPS: readonly EntryPoint[] = ['dns', 'edge', 'source-host', 'storage-gateway'];
+const PRIVATE_SLOT_GAPS: readonly EntryPoint[] = ['dns', 'edge', 'storage-gateway'];
 
 /** Hosts as a deployment with no program for the named entry points: they refuse at once. */
 function portsWithoutPrograms(
@@ -66,10 +64,8 @@ describe('the plan: a step the register makes not apply', () => {
     );
     const by = (id: StepId): PlannedStep | undefined => steps.find((s) => s.id === id);
     expect(by('publish-hostnames')?.notApplicable).toBe('no-hostnames');
-    expect(by('push-first-commit')?.notApplicable).toBe('no-hostnames');
     expect(by('publish-mail-dns')?.notApplicable).toBe('no-hostnames');
     expect(by('mint-media-credential')?.notApplicable).toBe('s3-media');
-    expect(by('mint-state-credential')?.notApplicable).toBe('s3-media');
     expect(by('enrol-backups')?.notApplicable).toBe('backups-off');
   });
 
@@ -187,7 +183,7 @@ describe('the run: not-applicable steps are recorded, never run and never failed
     const result = await executeOnboarding(APPROVAL.approvalId, world.ports());
     expect(result.notApplicable).toEqual([]);
     const called = world.calls.map((c) => c.request.id);
-    for (const id of ['publish-hostnames', 'publish-mail-dns', 'push-first-commit'] as const) {
+    for (const id of ['publish-hostnames', 'publish-mail-dns'] as const) {
       expect(called).toContain(id);
     }
   });

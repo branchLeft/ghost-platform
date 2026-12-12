@@ -40,6 +40,11 @@ export const DOCUMENTS: Target = {
   folder: 'console',
 };
 
+export const BILLING: Target = {
+  file: fileURLToPath(new URL('../src/console/billingScreen.ts', import.meta.url)),
+  folder: 'console',
+};
+
 export const POOL: Target = {
   file: fileURLToPath(new URL('../src/shell/pool.ts', import.meta.url)),
   folder: 'shell',

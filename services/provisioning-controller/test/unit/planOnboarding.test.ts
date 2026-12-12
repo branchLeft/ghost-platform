@@ -94,11 +94,13 @@ describe('planOnboarding', () => {
       bucket: 'BUCKET_PLACEHOLDER',
       prefix: 'MEDIA_FOLDER_PLACEHOLDER',
     });
-    const state = plan.steps.find((s) => s.id === 'mint-state-credential');
-    expect(state?.entryPoint).toBe('storage-gateway');
-    expect(state?.scope).toBe('setup');
-    expect(state?.dependsOn).toEqual(['confirm-register-assignment']);
-    expect(state?.inputs).toEqual({ prefix: 'STATE_FOLDER_PLACEHOLDER' });
+    const by = (id: string): (typeof plan.steps)[number] | undefined =>
+      plan.steps.find((s) => s.id === id);
+    expect(by('render-host-secrets')?.dependsOn).toEqual([
+      'create-database',
+      'mint-media-credential',
+    ]);
+    expect(by('first-deploy')?.dependsOn).toEqual(['create-app-host-slot', 'publish-mail-dns']);
     const edge = plan.steps.find((s) => s.id === 'publish-hostnames');
     expect(edge?.inputs['hostnames']).toEqual(ENTRY.hostnames);
   });
