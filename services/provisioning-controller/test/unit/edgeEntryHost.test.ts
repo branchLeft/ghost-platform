@@ -58,6 +58,52 @@ interface Sent {
 type Descriptor = Readonly<Record<string, unknown>>;
 
 /**
+ * The edge program's own rules for a published descriptor, as `branchleft-edge-entry` has them
+ * (`claim_of`, `served_hostname`, `backend_of` and `read_descriptor` in
+ * hetzner/edge-t/entry/branchleft_edge_entry.py, branchLeft/shared-infra pull request 1473 at
+ * 999b8b60): the body is at most 65536 bytes of one JSON object, `slug` is the slug it is published
+ * under, `kind` is tenant, `hostname` is one `ours` label (or a `theirs` name outside the owned
+ * domains), `siteUrl` is exactly https:// and the served name, `appHostIp` is RFC 1918 and
+ * `ports.a` is a whole number from 1024 to 65535. Returns the refusal's words, or undefined when
+ * the program would accept the bytes.
+ */
+const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const RFC1918 = [/^10\./, /^172\.(1[6-9]|2\d|3[01])\./, /^192\.168\./];
+function edgeRefusal(slug: string, body: string): string | undefined {
+  if (Buffer.byteLength(body) > 65536) return 'descriptor on stdin exceeds 65536 bytes';
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return 'descriptor on stdin is not valid JSON';
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return 'descriptor on stdin must be a JSON object';
+  }
+  const d = parsed as Record<string, unknown>;
+  if (d['slug'] !== slug) return 'descriptor slug does not match the slug it is published under';
+  if (d['kind'] !== 'tenant') return 'only a paying tenant is published (kind must be tenant)';
+  const spec = d['hostname'] as { kind?: unknown; sub?: unknown } | null | undefined;
+  if (typeof spec !== 'object' || spec === null) return 'hostname must be an object';
+  if (spec.kind !== 'ours') return 'hostname.kind must be ours';
+  if (typeof spec.sub !== 'string' || !LABEL.test(spec.sub))
+    return 'hostname.sub is not a plain label';
+  const served = `${spec.sub}.${ZONE}`;
+  if (d['siteUrl'] !== `https://${served}` && d['siteUrl'] !== `https://${served}/`) {
+    return 'siteUrl must be exactly https:// and the served hostname';
+  }
+  const ip = d['appHostIp'];
+  if (typeof ip !== 'string' || !RFC1918.some((r) => r.test(ip)) || ip.split('.').length !== 4) {
+    return 'appHostIp must be a private IPv4 address';
+  }
+  const port = (d['ports'] as { a?: unknown } | undefined)?.a;
+  if (typeof port !== 'number' || !Number.isInteger(port) || port < 1024 || port > 65535) {
+    return 'ports.a must be a whole number from 1024 to 65535';
+  }
+  return undefined;
+}
+
+/**
  * A stand-in for the edge's program as it is on shared-infra main: `publish SLUG` keeps the JSON
  * object it was given under the slug, `withdraw SLUG` removes the slug's file (and is not
  * troubled by one that is not there), and a slug or body it dislikes is `refused:` with exit 1.
@@ -86,6 +132,8 @@ class FakeEdge implements EdgeEntryTransport {
       return reply(0);
     }
     if (payload === undefined) return reply(1, 'refused: descriptor on stdin is not valid JSON\n');
+    const refusal = edgeRefusal(slug, JSON.stringify(payload));
+    if (refusal !== undefined) return reply(1, `refused: ${refusal}\n`);
     if (this.strict) {
       for (const [other, file] of this.files) {
         if (
@@ -273,6 +321,28 @@ describe('publish-hostnames', () => {
       await expect(outcome).rejects.toThrow(message);
     }
     expect(edge.sent).toEqual([]);
+  });
+});
+
+describe('the bytes sent are the shape the edge program accepts', () => {
+  it('passes the edge program rules for each tenant, and the old plan inputs would not', async () => {
+    const { host, edge } = rig();
+    await host.run(publish(A));
+    await host.run(publish(B));
+    for (const sent of edge.sent) {
+      expect(edgeRefusal(sent.slug, JSON.stringify(sent.payload))).toBeUndefined();
+    }
+    // The register's own inputs (names, port, slot) are not a descriptor: the program refuses them.
+    const planInputs = JSON.stringify({ hostnames: [A.hostname], port: PLAN_PORT, slot: A.slot });
+    expect(edgeRefusal(A.slot, planInputs)).toMatch(/slug does not match/);
+  });
+
+  it('sends no key the edge does not read and none that carries the owner or a secret', async () => {
+    const { host, edge } = rig();
+    await host.run(publish(A));
+    const keys = Object.keys(edge.sent[0]?.payload ?? {}).sort();
+    expect(keys).toEqual(['appHostIp', 'hostname', 'kind', 'ports', 'siteUrl', 'slug', 'version']);
+    expect(JSON.stringify(edge.sent[0]?.payload)).not.toMatch(/mail|owner|secret|password|token/i);
   });
 });
 
