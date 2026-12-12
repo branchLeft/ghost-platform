@@ -187,6 +187,48 @@ describe('a check-only run on a real Zitadel', () => {
     expect(run.stderr).not.toContain(readFileSync(tokenFile, 'utf8').trim());
   });
 
+  it.each([
+    ['a configuration file that is not there', () => join(work, 'nowhere.json')],
+    [
+      'a configuration that is not JSON',
+      () => {
+        const path = join(work, 'broken.json');
+        writeFileSync(path, '{ not json');
+        return path;
+      },
+    ],
+    [
+      'a configuration that fails validation',
+      () => {
+        const path = join(work, 'invalid.json');
+        writeFileSync(path, JSON.stringify({ hostnames: {}, tenants: [] }));
+        return path;
+      },
+    ],
+  ])('exits 2, never 1, for %s, and names no path', (_what, make) => {
+    const run = check(make());
+    expect(run.status).toBe(2);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).not.toContain(work);
+  });
+
+  it('exits 2 when the mail password file it names is not there', () => {
+    const run = spawnSync('node', ['dist/cli.js', '--check', configFile('nopass.json', [])], {
+      cwd: packageDir,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env['PATH'] ?? '',
+        ZITADEL_URL: instanceUrl,
+        ZITADEL_TOKEN_FILE: tokenFile,
+        ZITADEL_SMTP_PASSWORD_FILE: join(work, 'no-such-password'),
+      },
+    });
+    // The message names the file the operator gave it, as every configuration
+    // problem does; it holds no value from inside any file.
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain('invalid identity configuration');
+  });
+
   it('refuses an outputs path, and writes no file', () => {
     const out = join(work, 'outputs.json');
     const run = check(configFile('refuse.json', []), [out]);

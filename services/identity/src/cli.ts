@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from 'node:fs';
-import { checkReconcile } from './check.js';
+import { checkReconcile, unusable } from './check.js';
 import { validateConfig } from './config.js';
 import { desiredState } from './desired.js';
 import { managementClient } from './management.js';
@@ -136,6 +136,13 @@ main(process.argv.slice(2)).then(
     process.exitCode = code;
   },
   (error: unknown) => {
+    if (process.argv.includes('--check')) {
+      // Whatever stopped a check before it could read the instance is a fault in
+      // what it was given: exit 2, as documented, and never a path or a value.
+      process.stderr.write(`${unusable(error).problem}\n`);
+      process.exitCode = 2;
+      return;
+    }
     process.stderr.write(`${error instanceof Error ? error.message : 'failed'}\n`);
     process.exitCode = 1;
   }

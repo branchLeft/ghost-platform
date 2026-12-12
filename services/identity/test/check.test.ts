@@ -2,7 +2,9 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { validateConfig } from '../src/config.js';
 import { desiredState } from '../src/desired.js';
 import * as committed from '../src/check.js';
-import { ZitadelApiError } from '../src/management.js';
+import { managementClient, ZitadelApiError } from '../src/management.js';
+import type { FetchLike } from '../src/management.js';
+import { ConfigError } from '../src/errors.js';
 import { reconcile } from '../src/reconcile.js';
 import { FakeZitadel, HOSTNAMES, TWO_TENANTS } from './fakes.js';
 import { removeSabotageCopies, withCuts } from './sabotage.js';
@@ -170,6 +172,71 @@ describe('the check client passes reads through and stops everything else', () =
     });
     await committed.checkReconcile(spying, desired(), {});
     expect(asked.filter((a) => a.includes('dry:'))).toEqual([]);
+  });
+});
+
+describe('every method the check passes through only reads', () => {
+  /** What each named method sends to the instance, whatever it is given. */
+  async function sent(module: typeof committed) {
+    const out = new Map<string, { method: string; url: string }[]>();
+    for (const name of module.READS) {
+      const calls: { method: string; url: string }[] = [];
+      const fetch: FetchLike = async (url, init) => {
+        calls.push({ method: init.method, url });
+        return { ok: true, status: 200, json: async () => ({ result: [], customText: {} }) };
+      };
+      const client = managementClient({ baseUrl: 'http://z.test', token: () => 'T', fetch });
+      const method = (client as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[
+        name
+      ];
+      try {
+        await method?.('a', 'b', 'c', { name: 'n', redirectUris: [], roleKeys: [] });
+      } catch {
+        // A shape complaint is fine: what was sent is what is judged.
+      }
+      out.set(name, calls);
+    }
+    return out;
+  }
+  const isRead = (call: { method: string; url: string }): boolean =>
+    call.method === 'GET' || (call.method === 'POST' && /\/_search$/.test(call.url));
+
+  it('asks the instance with a GET or a search and nothing else', async () => {
+    const calls = await sent(committed);
+    expect([...calls.keys()].length).toBeGreaterThan(5);
+    for (const [name, made] of calls) {
+      expect(made.length, `${name} asked nothing`).toBeGreaterThan(0);
+      for (const call of made)
+        expect(isRead(call), `${name}: ${call.method} ${call.url}`).toBe(true);
+    }
+  });
+
+  it('is red when a method that writes is added to the list', async () => {
+    const module = await withCuts<typeof committed>(
+      [{ file: 'check.ts', from: "'findOrg',", to: "'findOrg',\n  'createOrg'," }],
+      'check.ts'
+    );
+    const calls = await sent(module);
+    const writes = [...calls.entries()].filter(([, made]) => made.some((c) => !isRead(c)));
+    expect(writes.map(([name]) => name)).toEqual(['createOrg']);
+  });
+});
+
+describe('a configuration that cannot be used is exit 2, never 1', () => {
+  it('maps a configuration problem to 2 with its own message', () => {
+    expect(committed.unusable(new ConfigError(['x is missing']))).toMatchObject({ code: 2 });
+    expect(committed.unusable(new ConfigError(['x is missing'])).problem).toContain('x is missing');
+  });
+
+  it('maps a file or JSON error to 2 with a fixed message that names no path', () => {
+    const missing = Object.assign(new Error("ENOENT: no such file '/secret/path.json'"), {
+      code: 'ENOENT',
+    });
+    for (const error of [missing, new SyntaxError('Unexpected token in /secret/path.json')]) {
+      const result = committed.unusable(error);
+      expect(result.code).toBe(2);
+      expect(result.problem).not.toContain('/secret');
+    }
   });
 });
 

@@ -27,7 +27,7 @@ export interface CheckReport {
   readonly problem?: string;
 }
 
-const READS: ReadonlySet<string> = new Set([
+export const READS: ReadonlySet<string> = new Set([
   'findOrg',
   'findProject',
   'listRoleKeys',
@@ -83,8 +83,21 @@ const WORDS: Readonly<Record<string, string>> = {
 /** The mail provider is named by its sender address; the report says `provider`. */
 const nameOf = (action: Action): string => (action.kind === 'smtp' ? 'provider' : action.name);
 
+/** A configuration or a file the command was given that cannot be used: exit 2,
+ * with the configuration's own message, or a fixed sentence for anything else
+ * (an error from a file call names a path). */
+export function unusable(error: unknown): { code: 2; problem: string } {
+  return {
+    code: 2,
+    problem:
+      error instanceof ConfigError
+        ? error.message
+        : 'the configuration, or a file it names, could not be read or is not valid',
+  };
+}
+
 function problemOf(error: unknown): { code: CheckCode; problem: string } {
-  if (error instanceof ConfigError) return { code: 2, problem: error.message };
+  if (error instanceof ConfigError) return unusable(error);
   const why =
     error instanceof ZitadelApiError
       ? `HTTP ${error.status}`
