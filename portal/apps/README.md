@@ -108,6 +108,42 @@ What it writes, and what it never does:
   and one for the run, and never a reason, a clock, a lane or an id. The exit
   status is `0` only when the text was accepted and every write was made.
 
+### The register entry program
+
+`src/register/registerMain.ts` is one run of the register entry program, built into the same image and run the
+same way (`docker exec -i <console> node dist/register/registerMain.js`). Its input is one entry as JSON on
+standard input: `tenantId`, `name`, `kind`, `identityOrgId`, `ring`, `host` and `slot`, every one required,
+and no other. `identityOrgId` must be the no-sign-in mark, exactly `none:` in lower case, then a name: this
+program registers only tenants that can never sign in, and refuses any other value (`None:x` included) as
+`ENTRY_INVALID`. It registers the tenant and places it in one call (`OwnerDb.registerAndPlace`), as the
+console's own owner role through the console's database URL file, so no credential, route or grant is added.
+
+Why it exists: nothing else writes the register. A tenant whose entry is a file the provisioning controller
+reads has no register row, and an approval for it cannot be recorded, because the approval table's foreign key
+names the register row; the console then shows `APPROVALS_NOT_RECORDED` until the row exists, and heals
+itself within a minute after.
+
+- One transaction, one lock. The row and its placement are written together, under the placement advisory
+  lock (`PLACEMENT_LOCK_KEY`, defined in `portal/data/src/estatePlacement.ts`), the same key the owner's
+  approval takes before it allocates a host and slot, so an allocation and a registration cannot both take a
+  host's last place. A run that stops part way leaves no row, so no other writer can see the tenant
+  registered and unplaced; and two entries for one tenant that arrive together are ordered, the second is
+  refused (`PLACEMENT_DIFFERS`) and the first stays.
+- Safe to repeat. A tenant already registered exactly as the entry says and placed there is left alone and
+  nothing is written. The placement is only ever written where none is recorded.
+- A host at the estate's per-host limit (`perHostLimit` in the console's placement file
+  `CONSOLE_PLACEMENT_FILE`, when the console has one) turns the entry away with `PLACEMENT_FULL` and leaves no
+  row; with no placement file no limit applies.
+- It never edits the register. An entry that differs from the row (another name, kind, identity
+  organisation, host, slot or ring) is refused and nothing is changed, so it cannot move a running tenant.
+  A name, an identity organisation, or a host and slot another tenant holds is refused the same way. A tenant that has left (its departure is recorded, or it once held a host and holds none) is not placed again: `TENANT_LEFT`.
+- One line goes to standard error and is one of `register: created`, `placed` or `unchanged`, or `register:
+  refused CODE` (`ENTRY_INVALID`, `ENTRY_DIFFERS`, `NAME_TAKEN`, `ORGANISATION_TAKEN`, `PLACEMENT_DIFFERS`,
+  `PLACEMENT_TAKEN`, `PLACEMENT_FULL`, `TENANT_LEFT`), or `register: failed NAME` for anything else. It never carries the entry's values. The
+  exit status is `0` only when the register holds the entry.
+- It sets no tier, port or uid. A port and uid are the host's claim; the health collector leaves a tenant out
+  until one is recorded.
+
 ### The health collector
 
 `src/collector/healthMain.ts` is one run of the health collector, built into the
