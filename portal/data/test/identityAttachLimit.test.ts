@@ -9,7 +9,7 @@ import { createFixture, type Fixture } from './helpers.js';
 
 const LIMIT = 100;
 const MIGRATION = readFileSync(
-  new URL('../drizzle/0030_identity_attach.sql', import.meta.url),
+  new URL('../drizzle/0031_identity_attach.sql', import.meta.url),
   'utf8'
 );
 const LIST = /CREATE FUNCTION portal\.signups_awaiting_organisation[\s\S]*?\n\$\$;/.exec(

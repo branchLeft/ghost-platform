@@ -154,7 +154,7 @@ A sign-up holds the placeholder `pending:` and its key until the owner has appro
 the tenant and a later step has made its identity organisation. The database side of that step
 is the role `portal_identity_attacher` (login `portal_identity_attacher_login`, a member of that
 role alone), which holds **no table privilege** and may execute exactly two definer functions
-(migration `0030_identity_attach`):
+(migration `0031_identity_attach`):
 
 - `portal.signups_awaiting_organisation()`: at most 100 sign-ups, oldest first, each only its
   site name, key and account. A sign-up is listed when it is a real tenant with a name, an

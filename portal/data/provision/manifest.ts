@@ -215,7 +215,7 @@ const ERASURE_HISTORY = '0025_tenant_history_erasure';
 /** The documents gate's row policy on the acceptances. */
 export const DOCUMENTS_READER_MIGRATION = '0026_documents_reader_policy';
 const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
-export const IDENTITY_ATTACH_MIGRATION = '0030_identity_attach';
+export const IDENTITY_ATTACH_MIGRATION = '0031_identity_attach';
 const IDENTITY_ATTACH = IDENTITY_ATTACH_MIGRATION;
 /** The prospect's request to end their own demo now. */
 const DEMO_END = '0027_demo_end_request';

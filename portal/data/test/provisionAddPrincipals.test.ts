@@ -514,7 +514,7 @@ describe('--add-principals on a real server', () => {
       expect.arrayContaining([
         `created portal_identity_attacher, ${IDENTITY_ATTACHER}`,
         `${IDENTITY_ATTACHER} created with the password it was given`,
-        'applied migration 0030_identity_attach',
+        'applied migration 0031_identity_attach',
         'post-check passed: the server matches the manifest',
         'portal principals complete',
       ])
