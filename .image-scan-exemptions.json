@@ -4,1801 +4,617 @@
       "vulnerability": "GHSA-mgcc-cww5-fp2q",
       "package": "github.com/go-jose/go-jose/v3",
       "image": "ghcr.io/branchleft/demo-edge",
-      "reason": "Denial of service when parsing JWKs that contain RSA keys. The GitHub advisory lists go-jose/v3 up to 3.0.5 with no patched version (first_patched_version null); the only fix is in go-jose/v4 4.1.6, a different module path. Grype reports fix state not-fixed for this package. Reachability in the demo edge is not established here. Revisit when a go-jose/v3 fix or a dependency move removes it.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-115506",
-      "package": "expat",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). Exploiting it needs the process to parse attacker-supplied XML. The only package that links libexpat apart from expat itself is dbus-broker, which is not run here; mysqld and its plugins do not link it and a running server maps none. Revisit when UBI ships an expat fix.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "Denial of service when parsing JWKs that contain RSA keys. No patched go-jose/v3 exists (the fix is go-jose/v4, a different module path); Grype reports not-fixed for v3.0.5 in /usr/bin/caddy (2026-12-12). The edge faces the internet, but the Caddyfile it renders has no acme_server, JWK or JWT handler, so no request-supplied JWK is parsed. Revisit when Caddy drops go-jose/v3.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-05"
     },
     {
       "vulnerability": "CVE-2026-76641",
       "package": "expat",
       "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). Exploiting it needs the process to parse attacker-supplied XML. The only package that links libexpat apart from expat itself is dbus-broker, which is not run here; mysqld and its plugins do not link it and a running server maps none. Revisit when UBI ships an expat fix.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-118131",
-      "package": "gnupg2",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The flaw is in GnuPG for Windows (insecure default DACL on the shared program data directory); this image is Linux, so the affected code does not exist here. gnupg2 is present only as a dependency of gpgme, which the package manager uses to check package signatures; the server never runs gpg.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-120194",
-      "package": "json-glib",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). json-glib is linked only by librhsm, the package manager's subscription helper. Nothing in this image evaluates attacker-supplied JSONPath expressions, and a running mysqld maps no json-glib library.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-71199",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). Authentication-indicator bypass in the CAMMAC container by a realm user; needs a realm that enforces indicators. This image has no KDC or kadmind and the platform's MySQL options load no Kerberos or LDAP plugin and no realm exists. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-12",
-      "expires": "2026-12-12"
-    },
-    {
-      "vulnerability": "CVE-2026-71200",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). KDC NULL dereference via PKINIT pre-authentication; needs a KDC configured with PKINIT. This image has no KDC or kadmind and the platform's MySQL options load no Kerberos or LDAP plugin and no realm exists. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-12",
-      "expires": "2026-12-12"
-    },
-    {
-      "vulnerability": "CVE-2026-107364",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). Unauthenticated denial of service in the KDC process (ASN.1 decoder read overrun). This image has no KDC or kadmind and the platform's MySQL options load no Kerberos or LDAP plugin and no realm exists. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-12",
-      "expires": "2026-12-12"
-    },
-    {
-      "vulnerability": "CVE-2026-112315",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The flaw is in KDC or kadmind server code. This image has no krb5-server package and no kadmind or krb5kdc binary, a running mysqld maps no krb5 library, and only optional plugins (LDAP, Kerberos client, group replication, keyring vault) link libkrb5; none is loaded by default. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112316",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The flaw is in KDC or kadmind server code. This image has no krb5-server package and no kadmind or krb5kdc binary, a running mysqld maps no krb5 library, and only optional plugins (LDAP, Kerberos client, group replication, keyring vault) link libkrb5; none is loaded by default. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112317",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The flaw is in KDC or kadmind server code. This image has no krb5-server package and no kadmind or krb5kdc binary, a running mysqld maps no krb5 library, and only optional plugins (LDAP, Kerberos client, group replication, keyring vault) link libkrb5; none is loaded by default. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112318",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The flaw is in KDC or kadmind server code. This image has no krb5-server package and no kadmind or krb5kdc binary, a running mysqld maps no krb5 library, and only optional plugins (LDAP, Kerberos client, group replication, keyring vault) link libkrb5; none is loaded by default. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112319",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The flaw is in KDC or kadmind server code. This image has no krb5-server package and no kadmind or krb5kdc binary, a running mysqld maps no krb5 library, and only optional plugins (LDAP, Kerberos client, group replication, keyring vault) link libkrb5; none is loaded by default. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112320",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The flaw is in KDC or kadmind server code. This image has no krb5-server package and no kadmind or krb5kdc binary, a running mysqld maps no krb5 library, and only optional plugins (LDAP, Kerberos client, group replication, keyring vault) link libkrb5; none is loaded by default. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112321",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The flaw is in KDC or kadmind server code. This image has no krb5-server package and no kadmind or krb5kdc binary, a running mysqld maps no krb5 library, and only optional plugins (LDAP, Kerberos client, group replication, keyring vault) link libkrb5; none is loaded by default. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112322",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The flaw is in KDC or kadmind server code. This image has no krb5-server package and no kadmind or krb5kdc binary, a running mysqld maps no krb5 library, and only optional plugins (LDAP, Kerberos client, group replication, keyring vault) link libkrb5; none is loaded by default. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112323",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The flaw is in KDC or kadmind server code. This image has no krb5-server package and no kadmind or krb5kdc binary, a running mysqld maps no krb5 library, and only optional plugins (LDAP, Kerberos client, group replication, keyring vault) link libkrb5; none is loaded by default. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-118380",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). Argument alteration in the kadmind RPCSEC_GSS admin service. This image has no KDC or kadmind and the platform's MySQL options load no Kerberos or LDAP plugin and no realm exists. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-12",
-      "expires": "2026-12-12"
-    },
-    {
-      "vulnerability": "CVE-2026-119079",
-      "package": "krb5-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The flaw is in KDC or kadmind server code. This image has no krb5-server package and no kadmind or krb5kdc binary, a running mysqld maps no krb5 library, and only optional plugins (LDAP, Kerberos client, group replication, keyring vault) link libkrb5; none is loaded by default. Revisit when UBI ships a krb5 fix.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53613",
-      "package": "libblkid",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The mount(8) race needs an /etc/fstab entry with the user or users option and a local unprivileged user; the image has no /etc/fstab and the server runs as the mysql user with no mount privilege. The util-linux libraries are listed one by one because Grype reports each; a running mysqld maps none of them.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53615",
-      "package": "libblkid",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The overflow needs libblkid to parse a crafted disk image or partition table. The container opens no block device or disk image, the server runs as the mysql user, and a running mysqld maps no libblkid. The other util-linux libraries are listed one by one because Grype reports each.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53613",
-      "package": "libfdisk",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The mount(8) race needs an /etc/fstab entry with the user or users option and a local unprivileged user; the image has no /etc/fstab and the server runs as the mysql user with no mount privilege. The util-linux libraries are listed one by one because Grype reports each; a running mysqld maps none of them.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53615",
-      "package": "libfdisk",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The overflow needs libblkid to parse a crafted disk image or partition table. The container opens no block device or disk image, the server runs as the mysql user, and a running mysqld maps no libblkid. The other util-linux libraries are listed one by one because Grype reports each.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53613",
-      "package": "libmount",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The mount(8) race needs an /etc/fstab entry with the user or users option and a local unprivileged user; the image has no /etc/fstab and the server runs as the mysql user with no mount privilege. The util-linux libraries are listed one by one because Grype reports each; a running mysqld maps none of them.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53615",
-      "package": "libmount",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The overflow needs libblkid to parse a crafted disk image or partition table. The container opens no block device or disk image, the server runs as the mysql user, and a running mysqld maps no libblkid. The other util-linux libraries are listed one by one because Grype reports each.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53613",
-      "package": "libsmartcols",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The mount(8) race needs an /etc/fstab entry with the user or users option and a local unprivileged user; the image has no /etc/fstab and the server runs as the mysql user with no mount privilege. The util-linux libraries are listed one by one because Grype reports each; a running mysqld maps none of them.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53615",
-      "package": "libsmartcols",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The overflow needs libblkid to parse a crafted disk image or partition table. The container opens no block device or disk image, the server runs as the mysql user, and a running mysqld maps no libblkid. The other util-linux libraries are listed one by one because Grype reports each.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53613",
-      "package": "libuuid",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The mount(8) race needs an /etc/fstab entry with the user or users option and a local unprivileged user; the image has no /etc/fstab and the server runs as the mysql user with no mount privilege. The util-linux libraries are listed one by one because Grype reports each; a running mysqld maps none of them.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53615",
-      "package": "libuuid",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The overflow needs libblkid to parse a crafted disk image or partition table. The container opens no block device or disk image, the server runs as the mysql user, and a running mysqld maps no libblkid. The other util-linux libraries are listed one by one because Grype reports each.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-119373",
-      "package": "sqlite-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). sqlite-libs is linked only by rpm-libs, libdnf and gnupg2 (package tooling that does not run at run time); mysqld and its plugins do not link it and a running server maps none. The sqlite3 command-line tool is not installed. Exploiting it needs attacker-controlled SQLite data fed to that tooling.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-119374",
-      "package": "sqlite-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). sqlite-libs is linked only by rpm-libs, libdnf and gnupg2 (package tooling that does not run at run time); mysqld and its plugins do not link it and a running server maps none. The sqlite3 command-line tool is not installed. Exploiting it needs attacker-controlled SQLite data fed to that tooling.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-119379",
-      "package": "sqlite-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). sqlite-libs is linked only by rpm-libs, libdnf and gnupg2 (package tooling that does not run at run time); mysqld and its plugins do not link it and a running server maps none. The sqlite3 command-line tool is not installed. Exploiting it needs attacker-controlled SQLite data fed to that tooling.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-119586",
-      "package": "sqlite-libs",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). sqlite-libs is linked only by rpm-libs, libdnf and gnupg2 (package tooling that does not run at run time); mysqld and its plugins do not link it and a running server maps none. The sqlite3 command-line tool is not installed. Exploiting it needs attacker-controlled SQLite data fed to that tooling.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53613",
-      "package": "util-linux",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The mount(8) race needs an /etc/fstab entry with the user or users option and a local unprivileged user; the image has no /etc/fstab and the server runs as the mysql user with no mount privilege. The util-linux libraries are listed one by one because Grype reports each; a running mysqld maps none of them.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53615",
-      "package": "util-linux",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The overflow needs libblkid to parse a crafted disk image or partition table. The container opens no block device or disk image, the server runs as the mysql user, and a running mysqld maps no libblkid. The other util-linux libraries are listed one by one because Grype reports each.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53613",
-      "package": "util-linux-core",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The mount(8) race needs an /etc/fstab entry with the user or users option and a local unprivileged user; the image has no /etc/fstab and the server runs as the mysql user with no mount privilege. The util-linux libraries are listed one by one because Grype reports each; a running mysqld maps none of them.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-53615",
-      "package": "util-linux-core",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build (Grype fix state not-fixed). The overflow needs libblkid to parse a crafted disk image or partition table. The container opens no block device or disk image, the server runs as the mysql user, and a running mysqld maps no libblkid. The other util-linux libraries are listed one by one because Grype reports each.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build for expat 2.5.0-9.el9_9.8 (Grype not-fixed, checked 2026-12-12). Exploiting it needs the process to parse attacker-supplied XML. mysqld, mysql and the server plugins do not link libexpat (ldd, 2026-12-12) and nothing else in the container parses XML. Revisit when UBI ships an expat fix.",
+      "granted": "2026-12-12",
+      "expires": "2026-12-29"
     },
     {
       "vulnerability": "CVE-2025-69720",
       "package": "libncursesw6",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libncursesw6 6.5+20250216-2 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libncursesw6 6.5+20250216-2 (CVE-2025-69720) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2025-69720",
       "package": "libtinfo6",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libtinfo6 6.5+20250216-2 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libtinfo6 6.5+20250216-2 (CVE-2025-69720) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2025-69720",
       "package": "ncurses-base",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for ncurses-base 6.5+20250216-2 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for ncurses-base 6.5+20250216-2 (CVE-2025-69720) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2025-69720",
       "package": "ncurses-bin",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for ncurses-bin 6.5+20250216-2 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for ncurses-bin 6.5+20250216-2 (CVE-2025-69720) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-102010",
       "package": "gcc-14-base",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for gcc-14-base 14.2.0-19 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gcc-14-base 14.2.0-19 (CVE-2026-102010) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-102010",
       "package": "libgcc-s1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libgcc-s1 14.2.0-19 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libgcc-s1 14.2.0-19 (CVE-2026-102010) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-102010",
       "package": "libstdc++6",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libstdc++6 14.2.0-19 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libstdc++6 14.2.0-19 (CVE-2026-102010) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-107161",
       "package": "libsasl2-2",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libsasl2-2 2.1.28+dfsg1-9 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsasl2-2 2.1.28+dfsg1-9 (CVE-2026-107161) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-107161",
       "package": "libsasl2-modules-db",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libsasl2-modules-db 2.1.28+dfsg1-9 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsasl2-modules-db 2.1.28+dfsg1-9 (CVE-2026-107161) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-107778",
       "package": "krb5-locales",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for krb5-locales 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for krb5-locales 1.21.3-5+deb13u2 (CVE-2026-107778) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-107778",
       "package": "libgssapi-krb5-2",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libgssapi-krb5-2 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libgssapi-krb5-2 1.21.3-5+deb13u2 (CVE-2026-107778) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-107778",
       "package": "libk5crypto3",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libk5crypto3 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libk5crypto3 1.21.3-5+deb13u2 (CVE-2026-107778) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-107778",
       "package": "libkrb5-3",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libkrb5-3 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libkrb5-3 1.21.3-5+deb13u2 (CVE-2026-107778) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-107778",
       "package": "libkrb5support0",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libkrb5support0 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112321",
-      "package": "krb5-locales",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for krb5-locales 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112321",
-      "package": "libgssapi-krb5-2",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libgssapi-krb5-2 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112321",
-      "package": "libk5crypto3",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libk5crypto3 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112321",
-      "package": "libkrb5-3",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libkrb5-3 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112321",
-      "package": "libkrb5support0",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libkrb5support0 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112322",
-      "package": "krb5-locales",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for krb5-locales 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112322",
-      "package": "libgssapi-krb5-2",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libgssapi-krb5-2 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112322",
-      "package": "libk5crypto3",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libk5crypto3 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112322",
-      "package": "libkrb5-3",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libkrb5-3 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112322",
-      "package": "libkrb5support0",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libkrb5support0 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112323",
-      "package": "krb5-locales",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for krb5-locales 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112323",
-      "package": "libgssapi-krb5-2",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libgssapi-krb5-2 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112323",
-      "package": "libk5crypto3",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libk5crypto3 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112323",
-      "package": "libkrb5-3",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libkrb5-3 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-112323",
-      "package": "libkrb5support0",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libkrb5support0 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-113351",
-      "package": "libexpat1",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libexpat1 2.9.0-1~deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-115506",
-      "package": "libexpat1",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libexpat1 2.9.0-1~deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-117610",
-      "package": "libexpat1",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libexpat1 2.9.0-1~deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-118370",
-      "package": "libexpat1",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libexpat1 2.9.0-1~deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-119079",
-      "package": "krb5-locales",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for krb5-locales 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-119079",
-      "package": "libgssapi-krb5-2",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libgssapi-krb5-2 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-119079",
-      "package": "libk5crypto3",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libk5crypto3 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-119079",
-      "package": "libkrb5-3",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libkrb5-3 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-119079",
-      "package": "libkrb5support0",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libkrb5support0 1.21.3-5+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libkrb5support0 1.21.3-5+deb13u2 (CVE-2026-107778) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-119373",
       "package": "libsqlite3-0",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libsqlite3-0 3.46.1-7+deb13u2 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsqlite3-0 3.46.1-7+deb13u2 (CVE-2026-119373) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-119374",
       "package": "libsqlite3-0",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libsqlite3-0 3.46.1-7+deb13u2 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsqlite3-0 3.46.1-7+deb13u2 (CVE-2026-119374) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-119379",
       "package": "libsqlite3-0",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libsqlite3-0 3.46.1-7+deb13u2 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-15308",
-      "package": "libpython3.13-minimal",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libpython3.13-minimal 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-15308",
-      "package": "libpython3.13-stdlib",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libpython3.13-stdlib 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-15308",
-      "package": "python3.13",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for python3.13 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-15308",
-      "package": "python3.13-minimal",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for python3.13-minimal 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-19499",
-      "package": "libc-bin",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libc-bin 2.41-12+deb13u4 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-19499",
-      "package": "libc6",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libc6 2.41-12+deb13u4 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-19553",
-      "package": "libpython3.13-minimal",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libpython3.13-minimal 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-19553",
-      "package": "libpython3.13-stdlib",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libpython3.13-stdlib 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-19553",
-      "package": "python3.13",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for python3.13 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-19553",
-      "package": "python3.13-minimal",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for python3.13-minimal 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsqlite3-0 3.46.1-7+deb13u2 (CVE-2026-119379) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "dirmngr",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for dirmngr 2.4.7-21+deb13u1+b5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for dirmngr 2.4.7-21+deb13u1+b5 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "gnupg",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for gnupg 2.4.7-21+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gnupg 2.4.7-21+deb13u1 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "gnupg-l10n",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for gnupg-l10n 2.4.7-21+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gnupg-l10n 2.4.7-21+deb13u1 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "gpg",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for gpg 2.4.7-21+deb13u1+b5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gpg 2.4.7-21+deb13u1+b5 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "gpg-agent",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for gpg-agent 2.4.7-21+deb13u1+b5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gpg-agent 2.4.7-21+deb13u1+b5 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "gpgconf",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for gpgconf 2.4.7-21+deb13u1+b5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gpgconf 2.4.7-21+deb13u1+b5 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-24882",
       "package": "gpgsm",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for gpgsm 2.4.7-21+deb13u1+b5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-5435",
-      "package": "libc-bin",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libc-bin 2.41-12+deb13u4 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-5435",
-      "package": "libc6",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libc6 2.41-12+deb13u4 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gpgsm 2.4.7-21+deb13u1+b5 (CVE-2026-24882) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-54369",
       "package": "libacl1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libacl1 2.3.2-2+b1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libacl1 2.3.2-2+b1 (CVE-2026-54369) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-54370",
       "package": "libacl1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libacl1 2.3.2-2+b1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-7210",
-      "package": "libpython3.13-minimal",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libpython3.13-minimal 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-7210",
-      "package": "libpython3.13-stdlib",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libpython3.13-stdlib 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-7210",
-      "package": "python3.13",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for python3.13 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-7210",
-      "package": "python3.13-minimal",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for python3.13-minimal 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libacl1 2.3.2-2+b1 (CVE-2026-54370) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "bsdutils",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for bsdutils 1:2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for bsdutils 1:2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "libblkid1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libblkid1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libblkid1 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "liblastlog2-2",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for liblastlog2-2 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for liblastlog2-2 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "libmount1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libmount1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libmount1 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "libsmartcols1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libsmartcols1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsmartcols1 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "libuuid1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libuuid1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libuuid1 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "login",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for login 1:4.16.0-2+really2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for login 1:4.16.0-2+really2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "mount",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for mount 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for mount 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-76642",
       "package": "util-linux",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for util-linux 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for util-linux 2.41.5-0+deb13u1 (CVE-2026-76642) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "bsdutils",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for bsdutils 1:2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for bsdutils 1:2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "libblkid1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libblkid1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libblkid1 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "liblastlog2-2",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for liblastlog2-2 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for liblastlog2-2 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "libmount1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libmount1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libmount1 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "libsmartcols1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libsmartcols1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsmartcols1 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "libuuid1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libuuid1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libuuid1 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "login",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for login 1:4.16.0-2+really2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for login 1:4.16.0-2+really2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "mount",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for mount 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for mount 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78408",
       "package": "util-linux",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for util-linux 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for util-linux 2.41.5-0+deb13u1 (CVE-2026-78408) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "bsdutils",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for bsdutils 1:2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for bsdutils 1:2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "libblkid1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libblkid1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libblkid1 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "liblastlog2-2",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for liblastlog2-2 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for liblastlog2-2 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "libmount1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libmount1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libmount1 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "libsmartcols1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libsmartcols1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsmartcols1 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "libuuid1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libuuid1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libuuid1 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "login",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for login 1:4.16.0-2+really2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for login 1:4.16.0-2+really2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "mount",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for mount 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for mount 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78409",
       "package": "util-linux",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for util-linux 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for util-linux 2.41.5-0+deb13u1 (CVE-2026-78409) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "bsdutils",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for bsdutils 1:2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for bsdutils 1:2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "libblkid1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libblkid1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libblkid1 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "liblastlog2-2",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for liblastlog2-2 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for liblastlog2-2 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "libmount1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libmount1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libmount1 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "libsmartcols1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libsmartcols1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libsmartcols1 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "libuuid1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libuuid1 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libuuid1 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "login",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for login 1:4.16.0-2+really2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for login 1:4.16.0-2+really2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "mount",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for mount 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for mount 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-78410",
       "package": "util-linux",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for util-linux 2.41.5-0+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-82049",
-      "package": "libpython3.13-minimal",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libpython3.13-minimal 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-82049",
-      "package": "libpython3.13-stdlib",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libpython3.13-stdlib 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-82049",
-      "package": "python3.13",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for python3.13 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-82049",
-      "package": "python3.13-minimal",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for python3.13-minimal 3.13.5-2+deb13u5 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for util-linux 2.41.5-0+deb13u1 (CVE-2026-78410) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-82560",
       "package": "perl-base",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for perl-base 5.40.1-6+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-84243",
-      "package": "libc-bin",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libc-bin 2.41-12+deb13u4 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
-    },
-    {
-      "vulnerability": "CVE-2026-84243",
-      "package": "libc6",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libc6 2.41-12+deb13u4 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for perl-base 5.40.1-6+deb13u1 (CVE-2026-82560) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-9538",
       "package": "perl-base",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for perl-base 5.40.1-6+deb13u1 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for perl-base 5.40.1-6+deb13u1 (CVE-2026-9538) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-95619",
       "package": "gcc-14-base",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for gcc-14-base 14.2.0-19 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for gcc-14-base 14.2.0-19 (CVE-2026-95619) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-95619",
       "package": "libgcc-s1",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libgcc-s1 14.2.0-19 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libgcc-s1 14.2.0-19 (CVE-2026-95619) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
       "vulnerability": "CVE-2026-95619",
       "package": "libstdc++6",
       "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "Grype 0.115.0 with the 2026-11-10 vulnerability database reports no fixed version for libstdc++6 14.2.0-19 on debian:trixie-slim@sha256:a72b4433 or in the apt additions of ghcr.io/branchleft/db-recovery@sha256:7d94c447. The recovery image is a toolbox an operator runs on a dump; it runs no network service and no untrusted input path reaches this package.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10"
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libstdc++6 14.2.0-19 (CVE-2026-95619) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
-      "vulnerability": "CVE-2026-19445",
-      "package": "python3.13",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "python3.13 3.13.5-2+deb13u5 (trixie). Tracker https://security-tracker.debian.org/tracker/CVE-2026-19445: trixie vulnerable, no fix; only sid 3.13.18-1 fixed. The flaw is a use-after-free in the server-side ssl.SSLContext.sni_callback only. The image runs no Python TLS server and exposes no port. python3 runs only for the build-time install_host_prereqs.py, as an HTTPS client. python3 depends on python3.13.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10",
-      "approved-by": "Rob, Desk decision db-recovery-criticals, 10 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-19445",
-      "package": "python3.13-minimal",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "python3.13-minimal 3.13.5-2+deb13u5 (trixie). Tracker https://security-tracker.debian.org/tracker/CVE-2026-19445: trixie vulnerable, no fix; only sid 3.13.18-1 fixed. The flaw is a use-after-free in the server-side ssl.SSLContext.sni_callback only. The image runs no Python TLS server and exposes no port. python3 runs only for the build-time install_host_prereqs.py, as an HTTPS client. python3 depends on python3.13.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10",
-      "approved-by": "Rob, Desk decision db-recovery-criticals, 10 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-19445",
-      "package": "libpython3.13-minimal",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "libpython3.13-minimal 3.13.5-2+deb13u5 (trixie). Tracker https://security-tracker.debian.org/tracker/CVE-2026-19445: trixie vulnerable, no fix; only sid 3.13.18-1 fixed. The flaw is a use-after-free in the server-side ssl.SSLContext.sni_callback only. The image runs no Python TLS server and exposes no port. python3 runs only for the build-time install_host_prereqs.py, as an HTTPS client. python3 depends on python3.13.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10",
-      "approved-by": "Rob, Desk decision db-recovery-criticals, 10 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-19445",
-      "package": "libpython3.13-stdlib",
-      "image": "ghcr.io/branchleft/db-recovery",
-      "reason": "libpython3.13-stdlib 3.13.5-2+deb13u5 (trixie). Tracker https://security-tracker.debian.org/tracker/CVE-2026-19445: trixie vulnerable, no fix; only sid 3.13.18-1 fixed. The flaw is a use-after-free in the server-side ssl.SSLContext.sni_callback only. The image runs no Python TLS server and exposes no port. python3 runs only for the build-time install_host_prereqs.py, as an HTTPS client. python3 depends on python3.13.",
-      "granted": "2026-11-10",
-      "expires": "2026-12-10",
-      "approved-by": "Rob, Desk decision db-recovery-criticals, 10 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-107493",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/ghost-tenant",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-107493",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/ghost-tenant",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-107494",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/ghost-tenant",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-107494",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/ghost-tenant",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-121482",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/ghost-tenant",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-121482",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/ghost-tenant",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-124709",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/ghost-tenant",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-124709",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/ghost-tenant",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-84786",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/ghost-tenant",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-84786",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/ghost-tenant",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-107493",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/portal-apps",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-107493",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/portal-apps",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-107494",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/portal-apps",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-107494",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/portal-apps",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-121482",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/portal-apps",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-121482",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/portal-apps",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-124709",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/portal-apps",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-124709",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/portal-apps",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-84786",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/portal-apps",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-84786",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/portal-apps",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r0), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-23",
-      "expires": "2026-12-23",
-      "approved-by": "Rob, Desk decision accepting the OpenSSL scan exemption for 30 days, 23 Nov 2026"
-    },
-    {
-      "vulnerability": "CVE-2026-107493",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/drain-sidecar",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the drain sidecar's pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner by merge of this PR, for 30 days only (to 2026-12-23), in extension of the 23 Nov 2026 acceptance; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-23",
-      "approved-by": "Owner decision, pending: this entry takes effect only when the owner merges the pull request that adds it"
-    },
-    {
-      "vulnerability": "CVE-2026-107493",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/demo-gate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, owner choice 'Grant until 24 Dec (recommended)' on the Desk, answered 2026-11-24 00:24 UTC; recorded in the private workspace tracker, issue 2133, comment 7118039810"
-    },
-    {
-      "vulnerability": "CVE-2026-107493",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/drain-sidecar",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the drain sidecar's pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner by merge of this PR, for 30 days only (to 2026-12-23), in extension of the 23 Nov 2026 acceptance; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-23",
-      "approved-by": "Owner decision, pending: this entry takes effect only when the owner merges the pull request that adds it"
-    },
-    {
-      "vulnerability": "CVE-2026-107493",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/demo-gate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, owner choice 'Grant until 24 Dec (recommended)' on the Desk, answered 2026-11-24 00:24 UTC; recorded in the private workspace tracker, issue 2133, comment 7118039810"
-    },
-    {
-      "vulnerability": "CVE-2026-107494",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/drain-sidecar",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the drain sidecar's pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner by merge of this PR, for 30 days only (to 2026-12-23), in extension of the 23 Nov 2026 acceptance; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-23",
-      "approved-by": "Owner decision, pending: this entry takes effect only when the owner merges the pull request that adds it"
-    },
-    {
-      "vulnerability": "CVE-2026-107494",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/demo-gate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, owner choice 'Grant until 24 Dec (recommended)' on the Desk, answered 2026-11-24 00:24 UTC; recorded in the private workspace tracker, issue 2133, comment 7118039810"
-    },
-    {
-      "vulnerability": "CVE-2026-107494",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/drain-sidecar",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the drain sidecar's pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner by merge of this PR, for 30 days only (to 2026-12-23), in extension of the 23 Nov 2026 acceptance; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-23",
-      "approved-by": "Owner decision, pending: this entry takes effect only when the owner merges the pull request that adds it"
-    },
-    {
-      "vulnerability": "CVE-2026-107494",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/demo-gate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, owner choice 'Grant until 24 Dec (recommended)' on the Desk, answered 2026-11-24 00:24 UTC; recorded in the private workspace tracker, issue 2133, comment 7118039810"
-    },
-    {
-      "vulnerability": "CVE-2026-121482",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/drain-sidecar",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the drain sidecar's pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner by merge of this PR, for 30 days only (to 2026-12-23), in extension of the 23 Nov 2026 acceptance; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-23",
-      "approved-by": "Owner decision, pending: this entry takes effect only when the owner merges the pull request that adds it"
-    },
-    {
-      "vulnerability": "CVE-2026-121482",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/demo-gate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, owner choice 'Grant until 24 Dec (recommended)' on the Desk, answered 2026-11-24 00:24 UTC; recorded in the private workspace tracker, issue 2133, comment 7118039810"
-    },
-    {
-      "vulnerability": "CVE-2026-121482",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/drain-sidecar",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the drain sidecar's pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner by merge of this PR, for 30 days only (to 2026-12-23), in extension of the 23 Nov 2026 acceptance; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-23",
-      "approved-by": "Owner decision, pending: this entry takes effect only when the owner merges the pull request that adds it"
-    },
-    {
-      "vulnerability": "CVE-2026-121482",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/demo-gate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, owner choice 'Grant until 24 Dec (recommended)' on the Desk, answered 2026-11-24 00:24 UTC; recorded in the private workspace tracker, issue 2133, comment 7118039810"
-    },
-    {
-      "vulnerability": "CVE-2026-124709",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/drain-sidecar",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the drain sidecar's pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner by merge of this PR, for 30 days only (to 2026-12-23), in extension of the 23 Nov 2026 acceptance; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-23",
-      "approved-by": "Owner decision, pending: this entry takes effect only when the owner merges the pull request that adds it"
-    },
-    {
-      "vulnerability": "CVE-2026-124709",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/demo-gate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, owner choice 'Grant until 24 Dec (recommended)' on the Desk, answered 2026-11-24 00:24 UTC; recorded in the private workspace tracker, issue 2133, comment 7118039810"
-    },
-    {
-      "vulnerability": "CVE-2026-124709",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/drain-sidecar",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the drain sidecar's pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner by merge of this PR, for 30 days only (to 2026-12-23), in extension of the 23 Nov 2026 acceptance; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-23",
-      "approved-by": "Owner decision, pending: this entry takes effect only when the owner merges the pull request that adds it"
-    },
-    {
-      "vulnerability": "CVE-2026-124709",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/demo-gate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, owner choice 'Grant until 24 Dec (recommended)' on the Desk, answered 2026-11-24 00:24 UTC; recorded in the private workspace tracker, issue 2133, comment 7118039810"
-    },
-    {
-      "vulnerability": "CVE-2026-84786",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/drain-sidecar",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the drain sidecar's pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner by merge of this PR, for 30 days only (to 2026-12-23), in extension of the 23 Nov 2026 acceptance; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-23",
-      "approved-by": "Owner decision, pending: this entry takes effect only when the owner merges the pull request that adds it"
-    },
-    {
-      "vulnerability": "CVE-2026-84786",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/demo-gate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, owner choice 'Grant until 24 Dec (recommended)' on the Desk, answered 2026-11-24 00:24 UTC; recorded in the private workspace tracker, issue 2133, comment 7118039810"
-    },
-    {
-      "vulnerability": "CVE-2026-84786",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/drain-sidecar",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the drain sidecar's pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner by merge of this PR, for 30 days only (to 2026-12-23), in extension of the 23 Nov 2026 acceptance; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-23",
-      "approved-by": "Owner decision, pending: this entry takes effect only when the owner merges the pull request that adds it"
-    },
-    {
-      "vulnerability": "CVE-2026-84786",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/demo-gate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (3.5.9-r1 on the pinned node:26.13.1-alpine3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-24",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, owner choice 'Grant until 24 Dec (recommended)' on the Desk, answered 2026-11-24 00:24 UTC; recorded in the private workspace tracker, issue 2133, comment 7118039810"
-    },
-    {
-      "vulnerability": "CVE-2026-129975",
-      "package": "gpgme",
+      "vulnerability": "CVE-2026-137992",
+      "package": "expat",
       "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: Red Hat rates RHEL 9 gpgme Affected with no RHEL fix. The newest UBI 9 build (1.15.1-6.el9) is already installed by the image's microdnf update. The server never runs gpg, and gpgme cannot be removed: libdnf (microdnf's package manager library) requires it. Reachability of the server process is not yet shown. Pending the owner's decision on the SEC-5 scan exemption. Revisit when UBI ships a gpgme fix, then remove this entry.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-28"
+      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build for expat 2.5.0-9.el9_9.8 (Grype not-fixed, checked 2026-12-12). Exploiting it needs the process to parse attacker-supplied XML. mysqld, mysql and the server plugins do not link libexpat (ldd, 2026-12-12) and nothing else in the container parses XML. Revisit when UBI ships an expat fix.",
+      "granted": "2026-12-12",
+      "expires": "2026-12-29"
     },
     {
-      "vulnerability": "CVE-2026-129483",
-      "package": "cyrus-sasl-lib",
+      "vulnerability": "CVE-2026-143951",
+      "package": "dbus",
       "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: Red Hat rates this RHEL 9 cyrus-sasl Not affected; grype reports no fix only because it has no RHEL state for it (the only fix is in Hummingbird, a different product). The newest UBI 9 build (2.1.27-22.el9) is already installed by the image's microdnf update. Reachability of the SRP plugin in the running server is not yet shown. Pending the owner's decision on the SEC-5 scan exemption. Revisit when UBI ships a fix, then remove this entry.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-28"
+      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build for dbus 1:1.12.20-10.el9 (Grype not-fixed, checked 2026-12-12). A local attacker must forge a reply to a service that uses libdbus as a client. No dbus daemon runs (PID 1 is mysqld) and mysqld, mysql and the server plugins do not link libdbus (ldd, 2026-12-12). Revisit when UBI ships a dbus fix.",
+      "granted": "2026-12-12",
+      "expires": "2026-12-29"
     },
     {
-      "vulnerability": "CVE-2026-124851",
-      "package": "libzstd",
+      "vulnerability": "CVE-2026-143951",
+      "package": "dbus-common",
       "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the image scan reports no fixed version for this advisory in libzstd 1.5.5-1.el9. Reachability in the running server is not established here. No fix exists for this advisory in libzstd 1.5.5-1.el9. Accepted by the owner under SEC-5: the owner Desk acceptance, comment 7248298576 in the private tracker. Revisit when UBI ships a libzstd fix, then remove this entry.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-28"
+      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build for dbus-common 1:1.12.20-10.el9 (Grype not-fixed, checked 2026-12-12). A local attacker must forge a reply to a service that uses libdbus as a client. No dbus daemon runs (PID 1 is mysqld) and mysqld, mysql and the server plugins do not link libdbus (ldd, 2026-12-12). Revisit when UBI ships a dbus fix.",
+      "granted": "2026-12-12",
+      "expires": "2026-12-29"
     },
     {
-      "vulnerability": "CVE-2026-107493",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
+      "vulnerability": "CVE-2026-148636",
+      "package": "perl-base",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports no fixed version for perl-base 5.40.1-6+deb13u1 (CVE-2026-148636) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-05"
     },
     {
-      "vulnerability": "CVE-2026-107493",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
+      "vulnerability": "CVE-2026-146837",
+      "package": "libc-bin",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libc-bin 2.41-12+deb13u6 (CVE-2026-146837) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
-      "vulnerability": "CVE-2026-107494",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
+      "vulnerability": "CVE-2026-146837",
+      "package": "libc6",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libc6 2.41-12+deb13u6 (CVE-2026-146837) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
-      "vulnerability": "CVE-2026-107494",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
+      "vulnerability": "CVE-2026-146838",
+      "package": "libc-bin",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libc-bin 2.41-12+deb13u6 (CVE-2026-146838) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     },
     {
-      "vulnerability": "CVE-2026-121482",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-121482",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-124709",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-124709",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-84786",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-84786",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/activitypub",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned node:26.13.1-alpine base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-107493",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-107493",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-107494",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-107494",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-121482",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-121482",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-124709",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-124709",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-84786",
-      "package": "libcrypto3",
-      "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libcrypto3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
-    },
-    {
-      "vulnerability": "CVE-2026-84786",
-      "package": "libssl3",
-      "image": "ghcr.io/branchleft/activitypub-migrate",
-      "reason": "No fix: Grype reports no fixed version for this advisory in the Alpine openssl package that provides libssl3 (on the pinned alpine:3.24 base), and the base image's Alpine release offers none. Reachability in this image is not established here. Accepted by the platform owner for 30 days only; revisit when an OpenSSL fix reaches Alpine for this base, and remove this entry then.",
-      "granted": "2026-11-28",
-      "expires": "2026-12-24",
-      "approved-by": "Rob, 'extend' on the Desk, answered 2026-11-28 14:19 UTC; recorded in the private workspace tracker, issue 4355, comment 7240589897"
+      "vulnerability": "CVE-2026-146838",
+      "package": "libc6",
+      "image": "ghcr.io/branchleft/db-recovery",
+      "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libc6 2.41-12+deb13u6 (CVE-2026-146838) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
+      "granted": "2026-12-12",
+      "expires": "2027-01-08"
     }
   ]
 }
