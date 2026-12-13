@@ -109,8 +109,6 @@ describe('the plan: a step the register makes not apply', () => {
     const steps = await planFor(PRIVATE);
     expect(steps.find((s) => s.id === 'first-deploy')?.inputs).toEqual({
       slot: ENTRY.appHostSlot,
-      port: ENTRY.appHostPort,
-      uid: ENTRY.appHostUid,
       imageDigest: DIGEST,
     });
   });

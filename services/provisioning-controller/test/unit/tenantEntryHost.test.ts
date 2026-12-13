@@ -28,8 +28,7 @@ const DEMO: RegisterEntry = {
   stateFolder: 'STATE_FOLDER_PLACEHOLDER',
   mediaBucket: 'branchleft-media-demo-tenant',
   appHostSlot: 'demo-tenant',
-  appHostPort: 8101,
-  appHostUid: 30001,
+  legacyPlacement: { port: 8101, uid: 30001 },
   hostnames: ['demo-tenant.sites.publicpress.co.uk'],
 };
 const DEMO_APPROVAL: RecordedApproval = {
@@ -293,7 +292,7 @@ const request = (
   key: `${DEMO.tenantId}/${id}`,
   id,
   idempotencyKey: `${DEMO.tenantId}/${id}@digest`,
-  inputs: { slot: DEMO.appHostSlot, port: DEMO.appHostPort, uid: DEMO.appHostUid, ...inputs },
+  inputs: { slot: DEMO.appHostSlot, ...inputs },
 });
 
 describe('the plan places the compose file between the secrets and the slot', () => {
@@ -309,7 +308,7 @@ describe('the plan places the compose file between the secrets and the slot', ()
     expect(order.indexOf('render-compose-file')).toBeLessThan(
       order.indexOf('create-app-host-slot')
     );
-    expect(stack?.inputs).toEqual({ slot: 'demo-tenant', port: 8101, uid: 30001 });
+    expect(stack?.inputs).toEqual({ slot: 'demo-tenant' });
   });
 });
 
@@ -348,8 +347,8 @@ describe('TenantEntryHost: the controller plan for demo-tenant against a fake en
     expect(payload('stack')).toEqual(PARAMETERS);
     // The host's claim, not the register's uid and port, is what the provider is given.
     expect(inputs.claims).toEqual([CLAIM]);
-    expect(CLAIM.uid).not.toBe(DEMO.appHostUid);
-    expect(CLAIM.portA).not.toBe(DEMO.appHostPort);
+    expect(CLAIM.uid).not.toBe(DEMO.legacyPlacement?.uid);
+    expect(CLAIM.portA).not.toBe(DEMO.legacyPlacement?.port);
     expect(payload('secrets')).toEqual({ template: TEMPLATE, values: VALUES });
     expect(payload('key')).toEqual({ public_key: KEY });
     expect(payload('claim')).toBeUndefined();

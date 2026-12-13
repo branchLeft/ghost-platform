@@ -49,8 +49,13 @@ export interface RegisterEntry {
   readonly stateFolder: string;
   readonly mediaBucket: string;
   readonly appHostSlot: string;
-  readonly appHostPort: number;
-  readonly appHostUid: number;
+  /**
+   * The port and uid a run was planned with before the host's own claim replaced them (the file
+   * register still holds them). Never a plan input, never validated, never sent to a host: it is
+   * read only to recognise the digest an earlier run recorded for a step (`PlannedStep.priorDigest`).
+   * Absent for a tenant whose register holds none, which is every tenant read from the database.
+   */
+  readonly legacyPlacement?: { readonly port: number; readonly uid: number };
   /**
    * The tenant's slug, for the consumers that identify a tenant by it (the descriptor validator's
    * tenant record). The database register holds it as the tenant's name (`tenant_name`), in the

@@ -93,6 +93,15 @@ export interface PlannedStep {
   readonly notApplicable?: NotApplicableReason;
   /** Hash of the inputs: a recorded step whose digest differs was planned from a changed register. */
   readonly inputDigest: string;
+  /**
+   * The digest this step had while its inputs still carried the host's port and uid, worked out
+   * from the numbers the register still holds for the earlier run (`RegisterEntry.legacyPlacement`).
+   * Present only for a step that carried them and only when the register holds them. The executor
+   * takes a step recorded complete under this digest as complete under `inputDigest`: it is the
+   * same step with the same inputs, taken before the host's numbers left the plan. It never
+   * accepts a digest of other inputs, so a register changed since the run still stops it.
+   */
+  readonly priorDigest?: string;
 }
 
 /** What a plan is, onboarding or departure: the approval, the tenant it names, the ordered steps. */
@@ -114,6 +123,11 @@ export interface StepSpec {
   readonly notApplicable?: (e: RegisterEntry) => NotApplicableReason | undefined;
   /** Secret names filled with placeholders when the step is not applicable, named in its inputs. */
   readonly placeholders?: readonly string[];
+  /**
+   * The host numbers this step's inputs carried before they left the plan. Only for a step that
+   * had them; it exists so a run recorded then is still recognised, and changes no input.
+   */
+  readonly formerly?: readonly ('port' | 'uid')[];
 }
 
 export const noHostnames = (e: RegisterEntry): NotApplicableReason | undefined =>
@@ -121,11 +135,16 @@ export const noHostnames = (e: RegisterEntry): NotApplicableReason | undefined =
 export const s3Media = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.mediaMode === 's3' ? 's3-media' : undefined;
 
-export const slotOf = (e: RegisterEntry): StepInputs => ({
-  slot: e.appHostSlot,
-  port: e.appHostPort,
-  uid: e.appHostUid,
-});
+/**
+ * The slot's name and nothing else. The host owns the slot's port and uid: it allocates them under
+ * its own lock when it claims the slot, so neither is known when a new tenant is planned, and
+ * recording the host's number afterwards must never change a digest.
+ */
+export const slotOf = (e: RegisterEntry): StepInputs => ({ slot: e.appHostSlot });
+
+/** The numbers a step's inputs carried before the host's claim replaced them. */
+export const PORT_AND_UID = ['port', 'uid'] as const;
+export const PORT_ONLY = ['port'] as const;
 
 /** The order is the dependency order; page 21 of the design lists the steps. */
 const SPECS: readonly StepSpec[] = [
@@ -135,6 +154,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'setup',
     dependsOn: [],
     inputs: (e) => ({ ...slotOf(e), bucket: e.mediaBucket, folder: e.mediaFolder }),
+    formerly: PORT_AND_UID,
   },
   {
     id: 'create-database',
@@ -158,6 +178,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'setup',
     dependsOn: ['create-database', 'mint-media-credential'],
     inputs: slotOf,
+    formerly: PORT_AND_UID,
   },
   {
     // The tenant's compose file and first image pin reach the host only through the host's
@@ -168,6 +189,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'setup',
     dependsOn: ['render-host-secrets'],
     inputs: slotOf,
+    formerly: PORT_AND_UID,
   },
   {
     id: 'register-host-keys',
@@ -182,6 +204,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'setup',
     dependsOn: ['render-compose-file', 'register-host-keys'],
     inputs: slotOf,
+    formerly: PORT_AND_UID,
   },
   {
     id: 'publish-mail-dns',
@@ -201,6 +224,7 @@ const SPECS: readonly StepSpec[] = [
       ...slotOf(e),
       ...(e.imageDigest !== undefined && { imageDigest: e.imageDigest }),
     }),
+    formerly: PORT_AND_UID,
   },
   {
     id: 'create-owner-account',
@@ -218,8 +242,9 @@ const SPECS: readonly StepSpec[] = [
     entryPoint: 'edge',
     scope: 'web-address',
     dependsOn: ['create-app-host-slot', 'create-owner-account'],
-    inputs: (e) => ({ hostnames: e.hostnames, port: e.appHostPort, slot: e.appHostSlot }),
+    inputs: (e) => ({ hostnames: e.hostnames, slot: e.appHostSlot }),
     notApplicable: noHostnames,
+    formerly: PORT_ONLY,
   },
   {
     id: 'enrol-backups',
@@ -252,6 +277,7 @@ export function buildFromSpecs(entry: RegisterEntry, specs: readonly StepSpec[])
       ...(reason !== undefined &&
         spec.placeholders !== undefined && { placeholders: spec.placeholders }),
     };
+    const prior = priorInputs(entry, spec, inputs);
     return {
       key: `${entry.tenantId}/${spec.id}`,
       id: spec.id,
@@ -262,6 +288,23 @@ export function buildFromSpecs(entry: RegisterEntry, specs: readonly StepSpec[])
       inputs,
       ...(reason !== undefined && { notApplicable: reason }),
       inputDigest: digestOf(inputs),
+      ...(prior !== undefined && { priorDigest: digestOf(prior) }),
     };
   });
+}
+
+/** The inputs this step had before the host's numbers left the plan, when the register still holds them. */
+function priorInputs(
+  entry: RegisterEntry,
+  spec: StepSpec,
+  inputs: StepInputs
+): StepInputs | undefined {
+  const { formerly } = spec;
+  const held = entry.legacyPlacement;
+  if (formerly === undefined || held === undefined) return undefined;
+  return {
+    ...inputs,
+    ...(formerly.includes('port') && { port: held.port }),
+    ...(formerly.includes('uid') && { uid: held.uid }),
+  };
 }

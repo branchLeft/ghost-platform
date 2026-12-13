@@ -19,8 +19,7 @@ const ENTRY: RegisterEntry = {
   stateFolder: 'STATE_FOLDER_PLACEHOLDER',
   mediaBucket: 'BUCKET_PLACEHOLDER',
   appHostSlot: 'SLOT_PLACEHOLDER',
-  appHostPort: 20001,
-  appHostUid: 20001,
+  legacyPlacement: { port: 20001, uid: 20001 },
   hostnames: ['host-one.example.invalid', 'host-two.example.invalid'],
 };
 
@@ -88,7 +87,7 @@ describe('planOnboarding', () => {
     expect(plan.steps.map((s) => s.order)).toEqual(STEP_IDS.map((_, i) => i + 1));
 
     const deploy = plan.steps.find((s) => s.id === 'first-deploy');
-    expect(deploy?.inputs).toEqual({ slot: 'SLOT_PLACEHOLDER', port: 20001, uid: 20001 });
+    expect(deploy?.inputs).toEqual({ slot: 'SLOT_PLACEHOLDER' });
     const media = plan.steps.find((s) => s.id === 'mint-media-credential');
     expect(media?.inputs).toEqual({
       bucket: 'BUCKET_PLACEHOLDER',
@@ -145,7 +144,7 @@ describe('planOnboarding', () => {
     );
     const moved = await planOnboarding(
       APPROVAL.approvalId,
-      doubles({ approval: APPROVAL, entry: { ...ENTRY, appHostPort: 20002 } })
+      doubles({ approval: APPROVAL, entry: { ...ENTRY, appHostSlot: 'OTHER_SLOT_PLACEHOLDER' } })
     );
     const pick = (p: typeof first) => p.steps.find((s) => s.id === 'first-deploy')?.inputDigest;
     expect(pick(first)).not.toBe(pick(moved));
@@ -171,8 +170,6 @@ describe('planOnboarding', () => {
       stateFolder: '',
       mediaBucket: 'has space',
       appHostSlot: '',
-      appHostPort: 80,
-      appHostUid: 0,
       hostnames: ['NOT A HOST'],
     };
     const err = await planOnboarding(
@@ -185,8 +182,6 @@ describe('planOnboarding', () => {
       'stateFolder',
       'mediaBucket',
       'appHostSlot',
-      'appHostPort',
-      'appHostUid',
       'hostnames',
     ]);
   });

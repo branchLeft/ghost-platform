@@ -478,8 +478,7 @@ describe('the plan: the adapter serves the steps the plan gives it', () => {
     stateFolder: 'STATE_FOLDER_PLACEHOLDER',
     mediaBucket: 'bucket-a',
     appHostSlot: A.slot,
-    appHostPort: PLAN_PORT,
-    appHostUid: 30001,
+    legacyPlacement: { port: PLAN_PORT, uid: 30001 },
     hostnames: [A.hostname],
     mediaMode: 's3',
   };

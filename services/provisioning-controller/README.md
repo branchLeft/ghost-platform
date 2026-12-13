@@ -33,6 +33,14 @@ executes nothing and writes nothing.
 - Each `PlannedStep` has a stable `key` (`<tenant>/<step id>`), its
   `dependsOn`, typed `inputs` (names of secrets, never values) and an
   `inputDigest`.
+- **The host's port and uid are not plan inputs.** The app host allocates both under its own lock
+  when it claims the slot, so neither exists when a new tenant is planned, and recording the true
+  number afterwards must never change a digest. No step carries `port` or `uid`; the entry check
+  does not read them; the edge step asks the host for its claim when it runs. A register that
+  still holds the numbers an earlier run was planned with (the register file does) carries them
+  as `legacyPlacement`, which is not an input: the plan uses it only to give each step that once
+  carried them a `priorDigest`, and the executor takes a step recorded complete under that digest
+  as complete (see "Resume"). A database register carries none.
 - The register and the approval ledger are ports (`src/ports.ts`). The portal
   data package owns the real register but is not importable from here, so an
   adapter is needed before this runs for real.
@@ -70,6 +78,11 @@ a fresh start or a resume.
 - **Resume.** A step recorded complete under the same `inputDigest` is skipped.
   One recorded complete under a different digest stops the run (`input-changed`,
   a `digest-mismatch` record, a `step-refused` report) and is never re-run.
+  One recorded under the step's `priorDigest` (the digest it had while its inputs carried the host's
+  port and uid, worked out from the numbers the register still holds for that run) is taken as
+  complete under the new digest, so a run finished before those numbers left the plan reads as
+  finished, nothing is sent to a host and nothing is refused. Only that exact digest is taken: a
+  register changed since the run, or one that no longer holds the numbers, still stops it.
   A step that was started but not recorded complete runs again, so a host entry
   point must be idempotent on the `idempotencyKey` it is given (`<key>@<digest>`).
 - **Retry.** A failing step is tried up to `maxAttempts` times (default 3) with
@@ -243,7 +256,7 @@ when none is configured.
   descriptor that the edge reads: `version`, `kind` (`tenant`), `slug`, `siteUrl`, `appHostIp`,
   `ports` (`a`, `b`, `health`) and `hostname` (`ours`, the label under the platform zone, not gated).
 - **The port is the host's.** `ports` are the app host's claim, asked for through the tenant entry
-  adapter's `claimOf` when the step runs. The plan's `port` is never read, so recording the host's
+  adapter's `claimOf` when the step runs. The plan carries no port, so recording the host's
   true number cannot change a step's digest. A slot with no claim stops the step.
 - **One name per tenant, under the platform zone.** A tenant with none or several names, or a name
   that is not one label under `edgeEntry.platformZone` (a connected domain), is refused before
@@ -303,6 +316,18 @@ and the portal organisation last, with the residual-window record. The portal st
 service only asks it to be recorded and never reports data as deleted. Only the plan and the
 executor are here: the host adapters for these steps are not yet written, so no host runs a departure
 step.
+
+### The placement report (`src/placementReport.ts`)
+
+`provisioning-controller --config FILE --report-placement` runs no step. For each tenant whose
+onboarding run is recorded complete it asks the app host for its claim (the `status` verb, and no
+other) and writes `placement.json` beside the state file: `{"version":1,"tenants":[{"tenantId",
+"slot","port","uid"}]}`, where `port` is the first of the slot's ports. The file is written whole
+by a rename, mode 0600, and not rewritten when its bytes are unchanged. A tenant the host holds no
+claim for is left out; one whose host could not be asked is counted (exit 1) and the rest are
+written. Nothing reads it here: a root program on the control host checks it and hands it to the
+portal's recorder (`portal/apps/src/placement`), which fills a port and uid that are empty and does
+nothing else. The controller holds no database login for this and cannot change the register.
 
 ## Part 3: the provisioning API contract and its mock
 
