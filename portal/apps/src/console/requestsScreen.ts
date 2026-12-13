@@ -1,4 +1,8 @@
-import { ACCEPTABLE_KINDS } from 'ghost-platform-portal-data/owner';
+import {
+  ACCEPTABLE_KINDS,
+  TenantReturnRefusedError,
+  type EstateSettings,
+} from 'ghost-platform-portal-data/owner';
 import {
   approvePromotionRequest,
   listPromotionRequests,
@@ -43,12 +47,38 @@ export type RecordApproval = (approval: {
   readonly scopes: readonly string[];
 }) => Promise<unknown>;
 
+/** What the console's database writer offers an approval: the plain record, and the record that places. */
+export interface ApprovalWriter {
+  recordApproval: RecordApproval;
+  approveAndPlace: (
+    approval: Parameters<RecordApproval>[0],
+    estate: EstateSettings
+  ) => Promise<unknown>;
+}
+
+/**
+ * The recorder every approval goes through, the Approve action's, the departures
+ * list's and the reconcile's alike. With the estate's settings it is
+ * `approveAndPlace`: the approval is recorded and a real tenant with no place is
+ * given its host, slot and storage names in the same transaction. Without them it
+ * is the plain record, as it was before placement existed.
+ */
+export function approvalRecorder(
+  db: ApprovalWriter,
+  estate: EstateSettings | undefined
+): RecordApproval {
+  return (approval) =>
+    estate === undefined ? db.recordApproval(approval) : db.approveAndPlace(approval, estate);
+}
+
 /**
  * Writes the approval the API returned, or does nothing when there is none or
  * no recorder is wired. A failure is the one named step `record-approval`, never
  * the database's message: the approval is already with the API, and the queue
  * then lists the request as approved with no control to repeat the click, so
- * `approvalReconcile.ts` writes it again from the API's own list.
+ * `approvalReconcile.ts` writes it again from the API's own list. That includes
+ * an estate with no free host: nothing was allocated or recorded, and the next
+ * pass tries again.
  */
 export async function recordApprovalOf(
   record: RecordApproval | undefined,
@@ -62,7 +92,9 @@ export async function recordApprovalOf(
       approvedAt: approval.approved_at,
       scopes: approval.scopes,
     });
-  } catch {
+  } catch (error) {
+    // A tenant that has left is refused for good: the reconcile must not retry it.
+    if (error instanceof TenantReturnRefusedError) throw new ProvisioningError(RETURN_REFUSED);
     throw new ProvisioningError('record-approval');
   }
 }
@@ -75,6 +107,9 @@ export interface RequestsScreen {
   readonly pages: Readonly<Record<string, Page>>;
   readonly actions: Readonly<Record<string, Action>>;
 }
+
+/** The step name of an approval refused because its tenant has left: never retried. */
+export const RETURN_REFUSED = 'return-refused';
 
 /** What the shell logs when a call fails: the name, never the message. */
 export class ProvisioningError extends Error {

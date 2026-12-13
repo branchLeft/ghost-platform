@@ -19,8 +19,7 @@ export const ENTRY: RegisterEntry = {
   stateFolder: 'STATE_FOLDER_PLACEHOLDER',
   mediaBucket: 'BUCKET_PLACEHOLDER',
   appHostSlot: 'SLOT_PLACEHOLDER',
-  appHostPort: 20001,
-  appHostUid: 20001,
+  legacyPlacement: { port: 20001, uid: 20001 },
   hostnames: ['host-one.example.invalid', 'host-two.example.invalid'],
 };
 

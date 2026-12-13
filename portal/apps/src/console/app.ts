@@ -5,7 +5,7 @@ import {
   ROLE_OWNER,
 } from 'ghost-platform-identity/dist/index.js';
 import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js';
-import { OwnerDb } from 'ghost-platform-portal-data/owner';
+import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
 import { renderErasureQueue } from '../shell/erasureHtml.js';
 import { renderHealth } from '../shell/healthHtml.js';
 import { escapeHtml } from '../shell/html.js';
@@ -15,7 +15,12 @@ import { createApprovalReconciler } from './approvalReconcile.js';
 import { createDeparturesScreen, DEPARTURES_PATH } from './departuresScreen.js';
 import { createBillingScreen } from './billingScreen.js';
 import { createDocumentsScreen } from './documentsScreen.js';
-import { createRequestsScreen, QUEUE_PATH, type ProvisioningOptions } from './requestsScreen.js';
+import {
+  approvalRecorder,
+  createRequestsScreen,
+  QUEUE_PATH,
+  type ProvisioningOptions,
+} from './requestsScreen.js';
 import { createTicketsScreen } from './ticketsScreen.js';
 
 export interface OwnerConsoleOptions {
@@ -32,6 +37,11 @@ export interface OwnerConsoleOptions {
    * Approve and the ticket list are not served and have no nav entry.
    */
   readonly provisioning?: ProvisioningOptions;
+  /**
+   * The estate's placement settings. Given, an approval also gives a new tenant
+   * its host, slot and storage names; absent, it only records the approval.
+   */
+  readonly estate?: EstateSettings;
   readonly secureCookies: boolean;
   readonly clock?: () => number;
   readonly fetch?: typeof fetch;
@@ -62,18 +72,19 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     clock: options.clock,
     fetchKeys: options.fetchKeys,
   });
+  const recorder = approvalRecorder(options.db, options.estate);
   const requests = createRequestsScreen(
     options.provisioning,
     options.ownerOrgId,
     async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress,
-    (approval) => options.db.recordApproval(approval)
+    recorder
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(
     options.provisioning,
     options.ownerOrgId,
     async () => (await options.db.listHealth()).map((tenant) => tenant.tenantId),
-    (approval) => options.db.recordApproval(approval)
+    recorder
   );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
   const billing = createBillingScreen(options.db, options.ownerOrgId);
@@ -82,9 +93,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   const reconciler =
     options.provisioning === undefined
       ? undefined
-      : createApprovalReconciler(options.provisioning, (approval) =>
-          options.db.recordApproval(approval)
-        );
+      : createApprovalReconciler(options.provisioning, recorder);
   const reconciling = <
     P extends Record<string, (bound: true, identity: Signed) => Promise<string>>,
   >(

@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import { createPortalPool } from '../shell/pool.js';
 import { createApprovalReconciler } from './approvalReconcile.js';
+import { approvalRecorder } from './requestsScreen.js';
 import { loadConsoleConfig } from './config.js';
 import { createOwnerConsole } from './app.js';
 
@@ -18,8 +19,9 @@ const console_ = createOwnerConsole({
   onError: writeLine,
 });
 if (config.provisioning !== undefined) {
-  const reconciler = createApprovalReconciler(config.provisioning, (approval) =>
-    db.recordApproval(approval)
+  const reconciler = createApprovalReconciler(
+    config.provisioning,
+    approvalRecorder(db, config.estate)
   );
   const timer = setInterval(() => {
     reconciler

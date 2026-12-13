@@ -1,6 +1,8 @@
 import {
   buildFromSpecs,
   noHostnames,
+  PORT_AND_UID,
+  PORT_ONLY,
   s3Media,
   slotOf,
   type NotApplicableReason,
@@ -43,8 +45,9 @@ const SPECS: readonly StepSpec[] = [
     entryPoint: 'edge',
     scope: 'departure',
     dependsOn: ['take-final-export'],
-    inputs: (e) => ({ hostnames: e.hostnames, port: e.appHostPort, slot: e.appHostSlot }),
+    inputs: (e) => ({ hostnames: e.hostnames, slot: e.appHostSlot }),
     notApplicable: noHostnames,
+    formerly: PORT_ONLY,
   },
   {
     id: 'remove-app-host-slot',
@@ -52,6 +55,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'departure',
     dependsOn: ['take-final-export', 'withdraw-hostnames'],
     inputs: slotOf,
+    formerly: PORT_AND_UID,
   },
   {
     id: 'withdraw-mail-dns',
