@@ -55,8 +55,8 @@ function asEntry(path: string, raw: unknown): RegisterEntry {
     typeof raw['stateFolder'] !== 'string' ||
     typeof raw['mediaBucket'] !== 'string' ||
     typeof raw['appHostSlot'] !== 'string' ||
-    typeof raw['appHostPort'] !== 'number' ||
-    typeof raw['appHostUid'] !== 'number' ||
+    (raw['appHostPort'] !== undefined && typeof raw['appHostPort'] !== 'number') ||
+    (raw['appHostUid'] !== undefined && typeof raw['appHostUid'] !== 'number') ||
     !Array.isArray(raw['hostnames']) ||
     !raw['hostnames'].every((h) => typeof h === 'string') ||
     (raw['mail'] !== undefined && typeof raw['mail'] !== 'boolean') ||
@@ -73,8 +73,12 @@ function asEntry(path: string, raw: unknown): RegisterEntry {
     stateFolder: raw['stateFolder'],
     mediaBucket: raw['mediaBucket'],
     appHostSlot: raw['appHostSlot'],
-    appHostPort: raw['appHostPort'],
-    appHostUid: raw['appHostUid'],
+    // The file still holds the numbers its earlier runs were planned with; they only let such a run be
+    // recognised. A file naming one and not the other holds no pair, so none is read.
+    ...(typeof raw['appHostPort'] === 'number' &&
+      typeof raw['appHostUid'] === 'number' && {
+        legacyPlacement: { port: raw['appHostPort'], uid: raw['appHostUid'] },
+      }),
     hostnames: raw['hostnames'] as readonly string[],
     ...(raw['mail'] !== undefined && { mail: raw['mail'] }),
     ...(raw['backups'] !== undefined && { backups: raw['backups'] }),

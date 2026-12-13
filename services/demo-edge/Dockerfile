@@ -18,6 +18,11 @@ COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 # the scan was run against.
 RUN apk add --no-cache zlib=1.4-r0
 
+# The base's OpenSSL 3.5.9-r0 and BusyBox 1.37.0-r31 carry high findings that
+# Alpine 3.24 has fixed (OpenSSL 3.5.10-r0, BusyBox 1.37.0-r32). Only those
+# packages are raised; the scan decides whether anything else needs it.
+RUN apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh ssl_client
+
 # Its own RUN so the build fails when the module is missing from the binary.
 RUN caddy list-modules | grep -qx 'dns.providers.hetzner'
 

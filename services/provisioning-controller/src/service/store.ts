@@ -84,6 +84,11 @@ export interface StoreOptions {
   readonly onChange?: (state: StoreState, owners: readonly OwnerEntry[]) => void;
   /** Called first in every read and write, so a source of tenants can be looked at again. */
   readonly refresh?: () => void;
+  /**
+   * When set, the only tenants the store acts for: a tenant it says no to is answered as if
+   * the store had never heard of it, whatever records it holds. Unset, every held tenant is acted for.
+   */
+  readonly admits?: (tenantId: string) => boolean;
 }
 
 export type CreateOutcome =
@@ -146,6 +151,7 @@ export class ProvisioningStore {
   private readonly onChange:
     ((state: StoreState, owners: readonly OwnerEntry[]) => void) | undefined;
   private readonly refresh: (() => void) | undefined;
+  private readonly admits: ((tenantId: string) => boolean) | undefined;
   private sequence = 0;
 
   constructor(options: StoreOptions = {}) {
@@ -155,6 +161,11 @@ export class ProvisioningStore {
     this.settleOnApprove = options.settleOnApprove ?? true;
     this.onChange = options.onChange;
     this.refresh = options.refresh;
+    this.admits = options.admits;
+  }
+
+  private refused(tenantId: string): boolean {
+    return this.admits !== undefined && !this.admits(tenantId);
   }
 
   /** The whole state, copied, in the order it was made. */
@@ -257,6 +268,31 @@ export class ProvisioningStore {
     });
   }
 
+  /**
+   * Gives a tenant the register names, and that has no record here, one: the tier it starts
+   * at and a demo that can be asked from, with no address and no end. A tenant that has a
+   * record is left exactly as it is. Returns whether a record was made.
+   */
+  seedKnownTenant(tenantId: string): boolean {
+    if (this.tenants.has(tenantId)) return false;
+    this.tenants.set(tenantId, {
+      tenant: {
+        tenant_id: tenantId,
+        tier: 'demo',
+        state: 'live',
+        invoice_ref: null,
+        hostnames: [],
+      },
+      demo: { demo_id: this.newId(), address: null, state: 'LIVE', expires_at: null },
+    });
+    return true;
+  }
+
+  /** Whether the owner has approved this tenant's departure. */
+  hasDeparture(tenantId: string): boolean {
+    return this.departures.has(tenantId);
+  }
+
   /** Every tenant the register names, for the tenant credentials to be checked against. */
   tenantIds(): string[] {
     this.refresh?.();
@@ -265,16 +301,18 @@ export class ProvisioningStore {
 
   hasTenant(tenantId: string): boolean {
     this.refresh?.();
-    return this.tenants.has(tenantId);
+    return !this.refused(tenantId) && this.tenants.has(tenantId);
   }
 
   getDemo(tenantId: string): Demo | undefined {
     this.refresh?.();
+    if (this.refused(tenantId)) return undefined;
     return this.tenants.get(tenantId)?.demo;
   }
 
   getTenant(tenantId: string): Tenant | undefined {
     this.refresh?.();
+    if (this.refused(tenantId)) return undefined;
     return this.tenants.get(tenantId)?.tenant;
   }
 
@@ -288,11 +326,13 @@ export class ProvisioningStore {
   /** One request by id, as recorded; undefined when there is none. */
   getRequest(requestId: string): PromotionRequest | undefined {
     this.refresh?.();
-    return this.requests.get(requestId);
+    const found = this.requests.get(requestId);
+    return found !== undefined && this.refused(found.tenant_id) ? undefined : found;
   }
 
   createRequest(tenantId: string, tier: PromotionTier): CreateOutcome {
     this.refresh?.();
+    if (this.refused(tenantId)) return { kind: 'no-demo' };
     const record = this.tenants.get(tenantId);
     if (record === undefined) return { kind: 'no-demo' };
     const open = [...this.requests.values()].find(
@@ -437,6 +477,8 @@ export class ProvisioningStore {
     this.refresh?.();
     const existing = this.requests.get(requestId);
     if (existing === undefined) return { kind: 'no-request' };
+    // The request is its own tenant's and nobody else's: the tenant it names is the one asked.
+    if (this.refused(existing.tenant_id)) return { kind: 'no-request' };
     if (existing.tier !== 'essentials') return { kind: 'not-approvable' };
     if (existing.state === 'approved') return { kind: 'approved', request: existing };
     if (signupAddress === undefined) return { kind: 'signup-address-required' };
@@ -488,6 +530,7 @@ export class ProvisioningStore {
    */
   approveDeparture(tenantId: string): ApproveDepartureOutcome {
     this.refresh?.();
+    if (this.refused(tenantId)) return { kind: 'no-tenant' };
     const existing = this.departures.get(tenantId);
     if (existing !== undefined) return { kind: 'approved', departure: existing };
     if (!this.tenants.has(tenantId)) return { kind: 'no-tenant' };

@@ -83,6 +83,7 @@ import { parseTenantId } from '../tenantId.js';
 import { parseChangedBy } from '../tenantSettings.js';
 import { assertBindingIntact } from './binding.js';
 import { parseTenantKind, type TenantKind } from '../tenantKind.js';
+import { isNoSignInOrganisation } from './noSignIn.js';
 import { bindTenant, type TenantScope } from './scope.js';
 import { FederationNotAvailableError } from './federation.js';
 
@@ -740,8 +741,15 @@ export class TenantDb {
    * This is the only tenant-facing statement that runs before a tenant is
    * bound: it binds the organisation instead, and the database lets that
    * binding read the one register row for that organisation.
+   *
+   * It is also what the tenant portal asks to admit a sign-in, so the answer is
+   * read from the register each time: null means no tenant may sign in as this
+   * organisation, whether it has no row, or its row carries the mark of a row no
+   * sign-in can reach (`NO_SIGN_IN_ORG_PREFIX`). A database failure rejects; it
+   * is never read as an admission.
    */
   async scopeForOrganisation(zitadelOrgId: string): Promise<TenantScope | null> {
+    if (isNoSignInOrganisation(zitadelOrgId)) return null;
     const rows = await this.db.transaction(async (tx) => {
       await enterRole(tx, 'portal_tenant');
       await bind(tx, 'portal.organisation_id', zitadelOrgId);

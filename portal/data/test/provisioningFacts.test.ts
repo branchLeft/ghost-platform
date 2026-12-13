@@ -2,9 +2,6 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  APP_HOST_PORT_MAX,
-  APP_HOST_PORT_MIN,
-  APP_HOST_UID_MIN,
   IMAGE_DIGEST_PATTERN,
   InvalidProvisioningFactError,
   MEDIA_MODES,
@@ -108,13 +105,9 @@ describe('the lists that must not drift', () => {
     };
     expect(regex('OPAQUE')).toBe(OPAQUE_NAME_PATTERN);
     expect(regex('IMAGE_DIGEST')).toBe(IMAGE_DIGEST_PATTERN);
-    expect(validate).toMatch(
-      new RegExp(`isId\\(entry\\.appHostPort, ${APP_HOST_PORT_MIN}, MAX_PORT\\)`)
-    );
-    expect(validate).toMatch(new RegExp(`const MAX_PORT = ${APP_HOST_PORT_MAX};`));
-    expect(validate).toMatch(
-      new RegExp(`isId\\(entry\\.appHostUid, ${APP_HOST_UID_MIN}, 2 \\*\\* 31 - 1\\)`)
-    );
+    // The port and uid are not the controller's to judge: the app host allocates both, so the
+    // controller's check names neither, and the register's own range on them is a limit on a copy.
+    expect(validate).not.toMatch(/appHostPort|appHostUid/);
     const modes = /MEDIA_MODES = \[([^\]]*)\] as const/.exec(read('ports.ts'));
     expect(modes).not.toBeNull();
     expect([...modes![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1])).toEqual([...MEDIA_MODES]);

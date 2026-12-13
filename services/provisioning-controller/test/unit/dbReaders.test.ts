@@ -7,6 +7,7 @@ import {
   PortalDbReader,
   slotNameOf,
 } from '../../src/index.js';
+import { readRegisterRows } from '../../src/dbReaders.js';
 import { invalidFields } from '../../src/validate.js';
 import { databaseError, FakePool } from '../support/fakePool.js';
 
@@ -26,8 +27,6 @@ const registerRow = (over: Record<string, unknown> = {}): Record<string, unknown
   tenant_id: TENANT,
   host: 'app1',
   slot: 3,
-  app_host_port: 3101,
-  app_host_uid: 20003,
   state_folder: 'Kq3vTt9sZpX1',
   media_folder: 'media-opaque-91',
   media_bucket: 'bucket-opaque-1',
@@ -163,8 +162,6 @@ describe('DbRegisterReader', () => {
       stateFolder: 'Kq3vTt9sZpX1',
       mediaBucket: 'bucket-opaque-1',
       appHostSlot: 'app1-3',
-      appHostPort: 3101,
-      appHostUid: 20003,
       hostnames: ['a.example.invalid'],
       mail: true,
       backups: true,
@@ -202,8 +199,6 @@ describe('DbRegisterReader', () => {
       registerRow({
         host: null,
         slot: null,
-        app_host_port: null,
-        app_host_uid: null,
         state_folder: null,
         media_folder: null,
         media_bucket: null,
@@ -216,8 +211,6 @@ describe('DbRegisterReader', () => {
       'stateFolder',
       'mediaBucket',
       'appHostSlot',
-      'appHostPort',
-      'appHostUid',
     ]);
   });
 
@@ -236,10 +229,16 @@ describe('DbRegisterReader', () => {
     expect(statement).toContain('portal.connected_domain');
   });
 
+  it('does not read the register’s port or uid: the host owns them, and the register holds a copy', async () => {
+    const { pool, register } = registerOver([registerRow()]);
+    const entry = await register.read(TENANT);
+    const statement = pool.log.find((s) => s.includes('tenant_register')) ?? '';
+    expect(statement).not.toMatch(/app_host_port|app_host_uid/);
+    expect(entry).not.toHaveProperty('legacyPlacement');
+  });
+
   it.each([
     ['a tenant that appears twice', [registerRow(), registerRow()]],
-    ['a port that is text', [registerRow({ app_host_port: '3101' })]],
-    ['a uid that is not whole', [registerRow({ app_host_uid: 1.5 })]],
     ['a folder that is a number', [registerRow({ state_folder: 7 })]],
     ['a switch that is text', [registerRow({ mail_enabled: 'yes' })]],
     ['a backups switch that is null', [registerRow({ backups_enabled: null })]],
@@ -262,5 +261,42 @@ describe('slotNameOf', () => {
     expect(slotNameOf('app1', 0)).toBe('app1-0');
     expect(slotNameOf(null, null)).toBe('');
     expect(slotNameOf('app1', null)).toBe('');
+  });
+});
+
+describe('the register read the provisioning API admits tenants from', () => {
+  it('is one fixed read-only statement as the controller role, with no value in it', async () => {
+    const pool = new FakePool(() => [{ tenant_id: TENANT, kind: 'REAL', host: null, slot: null }]);
+    const rows = await readRegisterRows(new PortalDbReader(pool), 10_000);
+    expect(rows).toHaveLength(1);
+    expect(pool.log).toEqual([
+      'BEGIN READ ONLY',
+      `SET LOCAL ROLE ${CONTROLLER_ROLE}`,
+      expect.stringMatching(
+        /^SELECT r\.tenant_id, r\.kind, r\.host, r\.slot FROM portal\.tenant_register r\s+ORDER BY r\.tenant_id LIMIT 10001$/
+      ),
+      'COMMIT',
+    ]);
+    expect(pool.values).toEqual([undefined]);
+    expect(pool.log.join(' ')).not.toMatch(/\b(INSERT|UPDATE|DELETE|TRUNCATE|GRANT|ALTER|DROP)\b/);
+    expect(pool.released).toEqual([undefined]);
+  });
+
+  it('refuses a limit that is not a positive whole number, before any statement', async () => {
+    const pool = new FakePool(() => []);
+    for (const limit of [0, -1, 1.5, Number.NaN]) {
+      await expect(readRegisterRows(new PortalDbReader(pool), limit)).rejects.toBeInstanceOf(
+        PortalDatabaseError
+      );
+    }
+    expect(pool.log).toEqual([]);
+  });
+
+  it('carries only a code when the database fails', async () => {
+    const pool = new FakePool(() => databaseError('08006', 'host db.example.test is down'));
+    const error = await readRegisterRows(new PortalDbReader(pool), 5).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PortalDatabaseError);
+    expect((error as Error).message).not.toContain('db.example.test');
+    expect(pool.log.at(-1)).toBe('ROLLBACK');
   });
 });

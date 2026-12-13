@@ -154,7 +154,7 @@ export class DbApprovalLedger implements ApprovalLedger {
  * snapshot. Only columns the controller role holds are named.
  */
 const REGISTER_QUERY = `
-SELECT r.tenant_id, r.tenant_name, r.host, r.slot, r.app_host_port, r.app_host_uid, r.state_folder,
+SELECT r.tenant_id, r.tenant_name, r.host, r.slot, r.state_folder,
        r.media_folder, r.media_bucket, r.image_digest, r.mail_enabled, r.backups_enabled,
        r.media_mode,
        ARRAY(SELECT d.fqdn FROM portal.connected_domain d
@@ -173,18 +173,14 @@ export function slotNameOf(host: unknown, slot: unknown): string {
 }
 
 /**
- * An unset fact becomes the value the controller's own check refuses (`''`, `0`), so the plan
- * stops naming the field, rather than a value being guessed here.
+ * An unset fact becomes the value the controller's own check refuses (`''`), so the plan stops
+ * naming the field, rather than a value being guessed here. The register's port and uid are not
+ * read: the host owns them, and the register holds only a copy the recorder writes after a run.
  */
 function asEntry(row: Record<string, unknown>): RegisterEntry {
   const text = (v: unknown, what: string): string => {
     if (v === null) return '';
     if (typeof v !== 'string') throw unexpected(what);
-    return v;
-  };
-  const whole = (v: unknown, what: string): number => {
-    if (v === null) return 0;
-    if (typeof v !== 'number' || !Number.isInteger(v)) throw unexpected(what);
     return v;
   };
   const {
@@ -213,8 +209,6 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     stateFolder: text(row['state_folder'], 'the state folder'),
     mediaBucket: text(row['media_bucket'], 'the media bucket'),
     appHostSlot: slotNameOf(host, slot),
-    appHostPort: whole(row['app_host_port'], 'the app host port'),
-    appHostUid: whole(row['app_host_uid'], 'the app host uid'),
     hostnames: hostnames as readonly string[],
     mail,
     backups,
@@ -251,4 +245,22 @@ export async function countReadableApprovals(reader: PortalDbReader): Promise<nu
     throw unexpected('the approval count');
   }
   return n;
+}
+
+/**
+ * Which tenants the register holds and whether each has a place: the four columns the API's
+ * admission needs (`tenant_id`, `kind`, `host`, `slot`), every row, at most `limit` + 1 so a caller
+ * can tell the register is too big to take whole. One fixed statement with no value in it.
+ */
+export async function readRegisterRows(
+  reader: PortalDbReader,
+  limit: number
+): Promise<readonly Record<string, unknown>[]> {
+  if (!Number.isInteger(limit) || limit < 1) throw unexpected('the register read limit');
+  return reader.read((query) =>
+    query(
+      `SELECT r.tenant_id, r.kind, r.host, r.slot FROM portal.tenant_register r
+        ORDER BY r.tenant_id LIMIT ${String(limit + 1)}`
+    )
+  );
 }

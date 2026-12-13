@@ -1,0 +1,11 @@
+# Starts a recording when the controller replaces its placement report. The controller writes the
+# report by renaming a finished file over the old one, so a change here is always a whole report.
+[Unit]
+Description=A placement report was written
+
+[Path]
+PathChanged=/var/lib/branchleft/provisioning-controller/placement.json
+Unit=branchleft-placement-record.service
+
+[Install]
+WantedBy=multi-user.target

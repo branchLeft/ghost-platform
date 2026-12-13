@@ -11,7 +11,6 @@ import {
 import {
   createFixture,
   ORG_A,
-  ORG_B,
   TENANT_A,
   TENANT_B,
   type Fixture,
@@ -115,7 +114,6 @@ beforeAll(async () => {
       clientId: CLIENT_PORTAL,
       projectId: PROJECT_ID,
       publicOrigin: origin,
-      allowedOrgIds: new Set([ORG_A, ORG_B]),
       db: new Proxy(db, {
         get(target, prop) {
           if (prop === 'ownKind') return async () => 'REAL';

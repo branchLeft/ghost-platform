@@ -22,7 +22,7 @@ function digest(value: string): Buffer {
   return createHash('sha256').update(value).digest();
 }
 
-function same(presented: string | undefined, expected: string): boolean {
+export function same(presented: string | undefined, expected: string): boolean {
   if (presented === undefined) return false;
   return timingSafeEqual(digest(presented), digest(expected));
 }

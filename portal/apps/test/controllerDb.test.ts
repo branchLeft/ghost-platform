@@ -126,8 +126,6 @@ describe('the register reader reads the controller’s facts and the connected d
       stateFolder: 'Kq3vTt9sZpX1',
       mediaBucket: 'bucket-opaque-1',
       appHostSlot: 'app1-7',
-      appHostPort: 3101,
-      appHostUid: 20003,
       hostnames: ['a-blog.example.org', 'b-blog.example.org'],
       mail: false,
       backups: true,
@@ -144,15 +142,11 @@ describe('the register reader reads the controller’s facts and the connected d
     expect(entry).not.toHaveProperty('imageDigest');
     expect(entry).not.toHaveProperty('slug');
     expect(invalidFields(entry!)).toEqual(
-      expect.arrayContaining([
-        'mediaFolder',
-        'stateFolder',
-        'mediaBucket',
-        'appHostSlot',
-        'appHostPort',
-        'appHostUid',
-      ])
+      expect.arrayContaining(['mediaFolder', 'stateFolder', 'mediaBucket', 'appHostSlot'])
     );
+    // The host's port and uid are not the register's to judge: the app host allocates them.
+    expect(invalidFields(entry!)).not.toContain('appHostPort');
+    expect(invalidFields(entry!)).not.toContain('appHostUid');
   });
 
   it('answers undefined for a tenant that is not registered and for an id that is not a uuid', async () => {
@@ -184,7 +178,7 @@ describe('a plan forms from database rows alone', () => {
         approvals: new DbApprovalLedger(reader()),
         register: new DbRegisterReader(reader()),
       })
-    ).rejects.toThrow(/appHostPort/);
+    ).rejects.toThrow(/mediaFolder.*appHostSlot/);
   });
 });
 

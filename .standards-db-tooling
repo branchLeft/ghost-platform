@@ -167,6 +167,15 @@ portal/data/test/documentsReaderRole.test.ts
 # Test of the prospect role's boundary: as an administrator it tampers with
 # the request table's checks and grants inside a rolled-back transaction to
 # prove each control fails closed, and reads the role's catalog facts back.
+# Tests of the sign-up function: as an administrator they seed and read the register, the
+# account table, the history and the erasure request with raw statements, call
+# accept_signup and erase_tenant_history inside rolled-back transactions, remove a rule
+# from a copy of the function to prove its test goes red, and as the prospect login attempt
+# what the grants must refuse. Every statement is the thing being proven, never the ORM.
+portal/data/test/signup.test.ts
+portal/data/test/signupCap.test.ts
+portal/data/test/signupKey.test.ts
+portal/data/test/signupSabotage.test.ts
 portal/data/test/prospectRole.test.ts
 # Test of the prospect's own-row read: as an administrator it rewrites the
 # request table's row policy, adds one and turns row security off, each inside
