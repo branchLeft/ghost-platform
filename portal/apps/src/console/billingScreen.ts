@@ -35,6 +35,12 @@ export const SAVED_PATH = '/billing/saved';
 export const REFUSED_REFERENCE_PATH = '/billing/refused/reference';
 export const REFUSED_STATE_PATH = '/billing/refused/state';
 export const REFUSED_TENANT_PATH = '/billing/refused/tenant';
+/**
+ * Where a change for a tenant the register does not hold lands: a payment for a sign-up that
+ * lapsed, or an id that never was one. It says so by name and is logged as a named fault, so a
+ * payment received for a freed sign-up is never turned away without a word.
+ */
+export const NOT_REGISTERED_PATH = '/billing/refused/not-registered';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHAPE = new RegExp(BILLING_REFERENCE_PATTERN);
@@ -86,7 +92,8 @@ export function referenceIsAcceptable(value: string): boolean {
  */
 export function createBillingScreen(
   db: Pick<OwnerDb, 'setPaymentState' | 'setBillingReference' | 'listOverdue'>,
-  ownerOrgId: string
+  ownerOrgId: string,
+  onFault: (line: string) => void = () => undefined
 ): BillingScreen {
   const form: Page = async () => {
     const overdue = await db.listOverdue();
@@ -116,7 +123,7 @@ export function createBillingScreen(
     try {
       await db.setBillingReference(tenant, value === '' ? null : value);
     } catch (error) {
-      return refusalFor(error);
+      return refusalFor(error, onFault);
     }
     return SAVED_PATH;
   };
@@ -130,7 +137,7 @@ export function createBillingScreen(
     try {
       await db.setPaymentState(tenant, value);
     } catch (error) {
-      return refusalFor(error);
+      return refusalFor(error, onFault);
     }
     return SAVED_PATH;
   };
@@ -143,18 +150,21 @@ export function createBillingScreen(
       [REFUSED_REFERENCE_PATH]: outcome('BILLING_REFERENCE_REFUSED'),
       [REFUSED_STATE_PATH]: outcome('BILLING_STATE_REFUSED'),
       [REFUSED_TENANT_PATH]: outcome('BILLING_TENANT_REFUSED'),
+      [NOT_REGISTERED_PATH]: outcome('BILLING_TENANT_NOT_REGISTERED'),
     },
     actions: { [REFERENCE_PATH]: reference, [STATE_PATH]: state },
   };
 }
 
 /** The data layer's refusals name a page; anything else is not the owner's to see, so it is thrown. */
-function refusalFor(error: unknown): string {
+function refusalFor(error: unknown, onFault: (line: string) => void): string {
   if (error instanceof InvalidBillingReferenceError) return REFUSED_REFERENCE_PATH;
   if (error instanceof InvalidPaymentStateError) return REFUSED_STATE_PATH;
-  if (error instanceof TenantNotRegisteredError || error instanceof TenantNotBillableError) {
-    return REFUSED_TENANT_PATH;
+  if (error instanceof TenantNotRegisteredError) {
+    onFault('BillingFault: a billing change named a tenant the register does not hold');
+    return NOT_REGISTERED_PATH;
   }
+  if (error instanceof TenantNotBillableError) return REFUSED_TENANT_PATH;
   throw error;
 }
 

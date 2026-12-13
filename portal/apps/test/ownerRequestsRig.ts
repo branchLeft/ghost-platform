@@ -3,6 +3,7 @@ import type { EstateSettings, OwnerDb } from 'ghost-platform-portal-data/owner';
 import type { DocumentsGate } from '../../../services/provisioning-controller/src/service/documentsGate.js';
 import { createMock, type Mock } from '../../../services/provisioning-controller/mock/server.js';
 import { createOwnerConsole } from '../src/console/app.js';
+import type { SignupLock } from '../src/console/signupLock.js';
 import { Browser, serve, type Running } from './browser.js';
 import {
   CLIENT_CONSOLE,
@@ -71,6 +72,12 @@ export interface RigOptions {
   readonly demosWithoutRequest?: readonly string[];
   /** What the controller's approval waits on; left out, no tenant has a document pending. */
   readonly documents?: DocumentsGate;
+  /** Replaces the console's own check of which tenants the register holds, e.g. with the real owner role's. */
+  readonly registeredAmong?: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
+  /** The lock the console shares with the expiry tick; left out, the console keeps its own. */
+  readonly signupLock?: SignupLock;
+  /** Tenants whose register row has gone (a sign-up that lapsed): the register no longer holds them. */
+  readonly lapsed?: readonly string[];
   /** The database refuses every approval write, as it does for a tenant that is not registered. */
   readonly recordFails?: boolean;
   /** Replaces the approval writer, e.g. with the real owner role's, or one that fails once. */
@@ -156,6 +163,10 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
         countProfessionalEnquiries: () => Promise.resolve(0),
         listErasureRequests: () => Promise.resolve([]),
         waitingCount: () => Promise.resolve(0),
+        registeredAmong:
+          options.registeredAmong ??
+          ((ids: readonly string[]) =>
+            Promise.resolve(new Set(ids.filter((id) => !(options.lapsed ?? []).includes(id))))),
         recordApproval: (approval: Rig['recorded'][number]) => {
           // A test's own writer, such as the real owner role's, in place of the recording stub.
           if (options.recordApproval !== undefined) return options.recordApproval(approval);
@@ -183,6 +194,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
       fetch: issuer.fetch,
       fetchKeys: async () => jwks,
       onError: (line) => errors.push(line),
+      ...(options.signupLock === undefined ? {} : { signupLock: options.signupLock }),
       ...(options.provisioned === false
         ? {}
         : {

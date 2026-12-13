@@ -213,9 +213,16 @@
       "breakpoints": true
     },
     {
+      "idx": 30,
+      "version": "7",
+      "when": 1797116308267,
+      "tag": "0030_signup_expiry",
+      "breakpoints": true
+    },
+    {
       "idx": 31,
       "version": "7",
-      "when": 1797110447142,
+      "when": 1797116400000,
       "tag": "0031_identity_attach",
       "breakpoints": true
     }

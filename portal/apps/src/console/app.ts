@@ -21,6 +21,7 @@ import {
   QUEUE_PATH,
   type ProvisioningOptions,
 } from './requestsScreen.js';
+import { createSignupLock, type SignupLock } from './signupLock.js';
 import { createTicketsScreen } from './ticketsScreen.js';
 
 export interface OwnerConsoleOptions {
@@ -54,6 +55,11 @@ export interface OwnerConsoleOptions {
    * the callback are limited per client address; absent, they are not.
    */
   readonly trustedProxies?: BlockList;
+  /**
+   * Shared with the sign-up expiry tick (`main.ts`), so an approval is never sent while the tick
+   * is deciding what lapsed. Absent, the console keeps one of its own.
+   */
+  readonly signupLock?: SignupLock;
 }
 
 /**
@@ -73,11 +79,14 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     fetchKeys: options.fetchKeys,
   });
   const recorder = approvalRecorder(options.db, options.estate);
+  const signupLock = options.signupLock ?? createSignupLock();
   const requests = createRequestsScreen(
     options.provisioning,
     options.ownerOrgId,
     async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress,
-    recorder
+    recorder,
+    (tenantIds) => options.db.registeredAmong(tenantIds),
+    signupLock
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(
@@ -87,13 +96,13 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     recorder
   );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
-  const billing = createBillingScreen(options.db, options.ownerOrgId);
+  const billing = createBillingScreen(options.db, options.ownerOrgId, options.onError);
   // An approval the API accepted but the database write lost is written again when the owner
   // opens either list (and on the timer in main.ts): see approvalReconcile.ts.
   const reconciler =
     options.provisioning === undefined
       ? undefined
-      : createApprovalReconciler(options.provisioning, recorder);
+      : createApprovalReconciler(options.provisioning, recorder, options.onError);
   const reconciling = <
     P extends Record<string, (bound: true, identity: Signed) => Promise<string>>,
   >(
@@ -107,10 +116,11 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
           ? page
           : async (bound: true, identity: Signed) => {
               const outcome = await reconciler.run().catch(() => undefined);
+              // An approval for a tenant with no register row yet is as unrecorded as one the
+              // database refused: the notice counts both, and clears when it is written.
+              const waiting = outcome === undefined ? 0 : outcome.failed + outcome.missing;
               const unrecorded =
-                outcome !== undefined && outcome.failed > 0
-                  ? `<p>APPROVALS_NOT_RECORDED ${String(outcome.failed)}</p>`
-                  : '';
+                waiting > 0 ? `<p>APPROVALS_NOT_RECORDED ${String(waiting)}</p>` : '';
               return (await page(bound, identity)) + unrecorded;
             },
       ])

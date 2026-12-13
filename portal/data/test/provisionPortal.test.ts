@@ -123,6 +123,7 @@ describe('the provisioning lifecycle', () => {
       'applied migration 0027_demo_end_request',
       'applied migration 0028_demo_slot_binding',
       'applied migration 0029_tenant_signup',
+      'applied migration 0030_signup_expiry',
       'applied migration 0031_identity_attach',
       // The post-check ran as the migrator, which cannot read everything: it
       // names, per mechanism, what it did not observe.

@@ -1520,4 +1520,33 @@ export const MISSING: readonly Tamper[] = [
     undo: [[PG, `GRANT portal_identity_attacher TO ${IDENTITY_ATTACHER}`]],
     expect: new RegExp(`missing M02: ${IDENTITY_ATTACHER} is a member of portal_identity_attacher`),
   },
+  // The expiry function frees abandoned sign-ups and is the owner role's alone.
+  {
+    id: 'M09',
+    title: 'EXECUTE on the expiry function given to the prospect role',
+    apply: [[P, 'GRANT EXECUTE ON FUNCTION portal.expire_signups() TO portal_prospect']],
+    undo: [[P, 'REVOKE EXECUTE ON FUNCTION portal.expire_signups() FROM portal_prospect']],
+    expect: /extra M09: EXECUTE on function portal\.expire_signups\(\) to portal_prospect/,
+  },
+  {
+    id: 'M09',
+    title: 'EXECUTE on the expiry function given to the tenant role',
+    apply: [[P, 'GRANT EXECUTE ON FUNCTION portal.expire_signups() TO portal_tenant']],
+    undo: [[P, 'REVOKE EXECUTE ON FUNCTION portal.expire_signups() FROM portal_tenant']],
+    expect: /extra M09: EXECUTE on function portal\.expire_signups\(\) to portal_tenant/,
+  },
+  {
+    id: 'M09',
+    title: "the owner role's EXECUTE on the expiry function",
+    apply: [[P, 'REVOKE EXECUTE ON FUNCTION portal.expire_signups() FROM portal_owner']],
+    undo: [[P, 'GRANT EXECUTE ON FUNCTION portal.expire_signups() TO portal_owner']],
+    expect: /missing M09: EXECUTE on function portal\.expire_signups\(\) to portal_owner/,
+  },
+  {
+    id: 'M09',
+    title: 'the expiry function changed to run with the caller’s rights',
+    apply: [[P, 'ALTER FUNCTION portal.expire_signups() SECURITY INVOKER']],
+    undo: [[P, 'ALTER FUNCTION portal.expire_signups() SECURITY DEFINER']],
+    expect: /extra M09: definition of portal\.expire_signups\(\): .*secdef=false/,
+  },
 ];
