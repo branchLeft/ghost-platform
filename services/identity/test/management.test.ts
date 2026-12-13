@@ -24,7 +24,7 @@ function harness(answer: (call: Call) => { status?: number; body: unknown }) {
       url,
       method: init.method,
       headers: init.headers,
-      body: JSON.parse(init.body) as unknown,
+      body: JSON.parse(init.body ?? 'null') as unknown,
     };
     calls.push(call);
     const { status = 200, body } = answer(call);
@@ -153,14 +153,14 @@ describe('managementClient', () => {
       result: [{ grantId: 'g1', grantedOrgId: 'o2', grantedRoleKeys: ['tenant-admin'] }],
     };
     const { client, calls } = harness((call) =>
-      call.url.endsWith('_search') ? { body } : { body: {} }
+      call.url.endsWith('_search') ? { body } : { body: { grantId: 'g9' } }
     );
     expect(await client.findGrant('o', 'p', 'o2')).toEqual({
       id: 'g1',
       roleKeys: ['tenant-admin'],
     });
     expect(await client.findGrant('o', 'p', 'o3')).toBeNull();
-    await client.createGrant('o', 'p', 'o3', ['tenant-admin']);
+    expect(await client.createGrant('o', 'p', 'o3', ['tenant-admin'])).toEqual({ id: 'g9' });
     expect(calls[2]?.body).toEqual({ grantedOrgId: 'o3', roleKeys: ['tenant-admin'] });
   });
 

@@ -133,6 +133,20 @@ function validateHostnames(raw: unknown, problems: string[]): Hostnames | null {
   return problems.length > before ? null : hostnames;
 }
 
+/** Why a value cannot be a tenant slug, or null when it can. One rule for the
+ * tenant list and for the site names `attach` is given, so a name one accepts
+ * the other does too. */
+export function slugProblem(field: string, slug: unknown): string | null {
+  if (typeof slug !== 'string' || !SLUG_PATTERN.test(slug)) {
+    return `${field} must be lower-case letters, digits and inner hyphens, starting with a letter`;
+  }
+  if (slug.length > MAX_SLUG_LENGTH) {
+    return `${field} "${slug}" is longer than ${MAX_SLUG_LENGTH} characters`;
+  }
+  if (RESERVED_SLUGS.has(slug)) return `${field} "${slug}" is reserved`;
+  return null;
+}
+
 function validateTenants(raw: unknown, problems: string[]): TenantEntry[] {
   if (!Array.isArray(raw)) {
     problems.push('tenants must be an array');
@@ -148,19 +162,12 @@ function validateTenants(raw: unknown, problems: string[]): TenantEntry[] {
     }
     const { slug, displayName } = entry;
     let ok = true;
-    if (typeof slug !== 'string' || !SLUG_PATTERN.test(slug)) {
-      problems.push(
-        `${where}.slug must be lower-case letters, digits and inner hyphens, starting with a letter`
-      );
+    const problem = slugProblem(`${where}.slug`, slug);
+    if (problem) {
+      problems.push(problem);
       ok = false;
-    } else if (slug.length > MAX_SLUG_LENGTH) {
-      problems.push(`${where}.slug "${slug}" is longer than ${MAX_SLUG_LENGTH} characters`);
-      ok = false;
-    } else if (RESERVED_SLUGS.has(slug)) {
-      problems.push(`${where}.slug "${slug}" is reserved`);
-      ok = false;
-    } else if (slugs.has(slug)) {
-      problems.push(`${where}.slug "${slug}" appears twice`);
+    } else if (slugs.has(slug as string)) {
+      problems.push(`${where}.slug "${slug as string}" appears twice`);
       ok = false;
     }
     if (

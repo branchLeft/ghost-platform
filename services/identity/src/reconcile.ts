@@ -2,6 +2,7 @@ import type { ExistingSmtp, ZitadelClient } from './client.js';
 import { assertInvariants, ROLE_PROSPECT } from './desired.js';
 import { ConfigError } from './errors.js';
 import { generateJourneyPassword } from './journey.js';
+import { ensureOrg } from './organisation.js';
 import type { JourneyPasswordStore } from './journey.js';
 import { isManaged, smtpDescription } from './smtp.js';
 import type { ApplicationKey, DesiredJourneyUser, DesiredState } from './desired.js';
@@ -9,7 +10,8 @@ import type { ApplicationKey, DesiredJourneyUser, DesiredState } from './desired
 export type ActionStatus = 'created' | 'updated' | 'unchanged' | 'drift';
 
 export interface Action {
-  readonly kind: 'organisation' | 'project' | 'role' | 'application' | 'grant' | 'smtp' | 'user';
+  readonly kind:
+    'organisation' | 'project' | 'role' | 'application' | 'grant' | 'smtp' | 'user' | 'text';
   readonly name: string;
   readonly status: ActionStatus;
   readonly detail?: string;
@@ -170,6 +172,8 @@ export async function reconcile(
     record(await ensureSmtp(client, desired.smtp, secrets.smtpPassword));
   }
 
+  record(await ensureInviteFooter(client));
+
   if (desired.journeyTestUser && secrets.journeyPasswordStore) {
     record(
       await ensureJourneyUser(
@@ -200,21 +204,6 @@ export async function reconcile(
   };
 }
 
-async function ensureOrg(
-  client: ZitadelClient,
-  name: string,
-  record: (action: Action) => void
-): Promise<{ id: string }> {
-  const existing = await client.findOrg(name);
-  if (existing) {
-    record({ kind: 'organisation', name, status: 'unchanged' });
-    return existing;
-  }
-  const created = await client.createOrg(name);
-  record({ kind: 'organisation', name, status: 'created' });
-  return created;
-}
-
 function sameProvider(existing: ExistingSmtp, smtp: SmtpConfigLike): boolean {
   return (
     existing.host === `${smtp.host}:${smtp.port}` &&
@@ -223,6 +212,19 @@ function sameProvider(existing: ExistingSmtp, smtp: SmtpConfigLike): boolean {
     existing.user === smtp.senderAddress &&
     existing.tls === smtp.tls
   );
+}
+
+/** A blank footer for the invitation mail. Zitadel's default text has none, and
+ * its mail template then logs a "missing translation" warning on every
+ * invitation, with the code and the address in the log line. Supplying the
+ * footer (one space: nothing shows) removes the warning; a footer someone has
+ * written is left as it is. */
+async function ensureInviteFooter(client: ZitadelClient): Promise<Action> {
+  const name = 'invite_user';
+  const current = await client.getInviteText();
+  if (current.footerText !== '') return { kind: 'text', name, status: 'unchanged' };
+  await client.setInviteText({ ...current, footerText: ' ' });
+  return { kind: 'text', name, status: 'created' };
 }
 
 type SmtpConfigLike = NonNullable<DesiredState['smtp']>;
