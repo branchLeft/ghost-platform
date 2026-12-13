@@ -72,7 +72,6 @@ beforeAll(async () => {
       clientId: CLIENT_PORTAL,
       projectId: PROJECT_ID,
       publicOrigin: origin,
-      allowedOrgIds: new Set([ORG_A, ORG_B]),
       db: new TenantDb(fixture.tenant),
       secureCookies: false,
       clock: () => NOW,
@@ -242,7 +241,9 @@ describe('the request button', () => {
     const stored = await requestRowText(fixture);
     expect(stored).toHaveLength(1);
     expect(stored[0]).not.toContain('FREE_TEXT_NEVER_STORED');
-    expect(stored[0]).not.toContain('1999');
+    // The database clock stamps the row, and a bare year can occur in a real timestamp
+    // (19:08:26.019991 contains "1999"). Only the body's date is refused.
+    expect(stored[0]).not.toContain('1999-01-01');
   });
 
   it('a second press records nothing more', async () => {

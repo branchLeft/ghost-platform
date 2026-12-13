@@ -13,7 +13,7 @@ const ADMIN_URL = process.env['PORTAL_TEST_DATABASE_URL'];
 // login reach any other database.
 export const FIXTURE_DATABASE = 'portal_fixture';
 const TENANT_LOGIN = 'portal_test_tenant_login';
-const OWNER_LOGIN = 'portal_test_owner_login';
+export const OWNER_LOGIN = 'portal_test_owner_login';
 const PROVISIONER_LOGIN = 'portal_test_provisioner_login';
 const PROSPECT_LOGIN = 'portal_test_prospect_login';
 export const CONTROLLER_LOGIN = 'portal_test_controller_login';

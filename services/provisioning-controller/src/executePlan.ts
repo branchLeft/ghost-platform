@@ -182,7 +182,12 @@ export async function executePlan(
 
   for (const step of ordered) {
     const recorded = done.get(step.key);
-    if (recorded === step.inputDigest) {
+    // Under the digest it has now, or under the one it had before the host's numbers left the plan:
+    // the same step with the same inputs, so it is done and nothing is sent to a host.
+    if (
+      recorded !== undefined &&
+      (recorded === step.inputDigest || recorded === step.priorDigest)
+    ) {
       skipped.push(step.key);
       await emit('step-skipped', { key: step.key });
       continue;

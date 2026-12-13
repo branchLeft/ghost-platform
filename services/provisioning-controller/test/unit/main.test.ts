@@ -259,8 +259,6 @@ describe('runCli: the approvals and the register come from the portal database w
           tenant_name: 'demo-tenant',
           host: 'app1',
           slot: 3,
-          app_host_port: 3101,
-          app_host_uid: 20003,
           state_folder: 'Kq3vTt9sZpX1',
           media_folder: 'media-opaque-91',
           media_bucket: 'bucket-opaque-1',

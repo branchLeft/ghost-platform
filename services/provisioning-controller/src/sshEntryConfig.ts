@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
+import { isPlatformZone } from './edgeEntryHost.js';
 import { invalidSshSettings, type SshEndpoint, type SshEntryConfig } from './sshEntryTransport.js';
 
 /**
@@ -166,4 +167,75 @@ export function parseDbEntry(
   }
   if (problems.length > before || target === undefined) return undefined;
   return { target, handOverDir: dir as string };
+}
+
+/** Where the tenant edge's entry program is reached, and the platform zone a tenant's name sits under. */
+export interface ParsedEdgeEntry {
+  readonly target: SshEndpoint;
+  readonly jumpHops: readonly SshEndpoint[];
+  readonly platformZone: string;
+  /** The key the edge's forced command accepts, when it is not `sshEntry`'s. */
+  readonly keyFile?: string;
+}
+
+const EDGE_KEYS = ['target', 'jumpHops', 'platformZone', 'keyFile'];
+
+/**
+ * The `edgeEntry` section: the edge host's account, the hops that reach it (an empty list for a
+ * direct host) and the platform zone. The known-hosts file, ssh config file and limits are
+ * `sshEntry`'s; the key is too unless the section names its own, because which key the edge's
+ * forced command accepts is the owner's to place.
+ */
+export function parseEdgeEntry(
+  raw: unknown,
+  ssh: SshEntryConfig,
+  problems: string[]
+): ParsedEdgeEntry | undefined {
+  const before = problems.length;
+  if (!isRecord(raw)) {
+    problems.push('edgeEntry is not an object');
+    return undefined;
+  }
+  const unknown = Object.keys(raw).filter((k) => !EDGE_KEYS.includes(k));
+  if (unknown.length > 0) problems.push(`edgeEntry has unknown keys: ${unknown.join(', ')}`);
+  for (const key of ['target', 'jumpHops', 'platformZone']) {
+    if (raw[key] === undefined) problems.push(`edgeEntry.${key} is required`);
+  }
+  const target =
+    raw['target'] === undefined
+      ? undefined
+      : parseEndpoint('edgeEntry.target', raw['target'], problems);
+  let jumpHops: SshEndpoint[] | undefined;
+  const rawHops = raw['jumpHops'];
+  if (rawHops !== undefined) {
+    if (!Array.isArray(rawHops)) problems.push('edgeEntry.jumpHops is not a list');
+    else {
+      jumpHops = [];
+      rawHops.forEach((hop: unknown, i) => {
+        const parsed = parseEndpoint(`edgeEntry.jumpHops[${String(i)}]`, hop, problems);
+        if (parsed !== undefined) jumpHops?.push(parsed);
+      });
+    }
+  }
+  const zone = raw['platformZone'];
+  if (zone !== undefined && !isPlatformZone(zone)) {
+    problems.push('edgeEntry.platformZone is not a lower-case domain name');
+  }
+  const keyFile = raw['keyFile'];
+  if (problems.length > before || target === undefined || jumpHops === undefined) return undefined;
+  const settings = {
+    ...ssh,
+    target,
+    jumpHops,
+    ...(keyFile !== undefined && { keyFile: keyFile as string }),
+  };
+  // `ssh` was judged on its own, so whatever the merged settings get wrong is the section's.
+  for (const name of invalidSshSettings(settings)) problems.push(`edgeEntry.${name} is not usable`);
+  if (problems.length > before) return undefined;
+  return {
+    target,
+    jumpHops,
+    platformZone: zone as string,
+    ...(keyFile !== undefined && { keyFile: keyFile as string }),
+  };
 }

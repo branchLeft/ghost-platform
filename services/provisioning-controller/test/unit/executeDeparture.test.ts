@@ -237,8 +237,7 @@ describe('executeDeparture: the control case', () => {
     stateFolder: 'OTHER_STATE_FOLDER_PLACEHOLDER',
     mediaBucket: 'OTHER_BUCKET_PLACEHOLDER',
     appHostSlot: 'OTHER_SLOT_PLACEHOLDER',
-    appHostPort: 20002,
-    appHostUid: 20002,
+    legacyPlacement: { port: 20002, uid: 20002 },
     hostnames: ['other.example.invalid'],
   };
 
@@ -263,9 +262,10 @@ describe('executeDeparture: the control case', () => {
     ]) {
       expect(everything).not.toContain(value);
     }
-    expect(String(OTHER.appHostPort)).not.toBe(String(ENTRY.appHostPort));
+    // No departure step names a port or a uid at all: the host's own claim is what it acts on.
     for (const call of world.calls) {
-      expect(call.request.inputs['port'] ?? ENTRY.appHostPort).toBe(ENTRY.appHostPort);
+      expect(Object.keys(call.request.inputs)).not.toContain('port');
+      expect(Object.keys(call.request.inputs)).not.toContain('uid');
     }
   });
 });

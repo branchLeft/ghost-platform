@@ -212,6 +212,24 @@ function parseStatus(reply: EntryReply): SlugStatus {
   };
 }
 
+/**
+ * Reads claims from the host and does nothing else: the one verb it sends is `status`, which the
+ * host answers without changing anything. For a caller that needs the host's numbers and no step,
+ * the placement report.
+ */
+export class StatusClaims {
+  constructor(private readonly transport: EntryTransport) {}
+
+  /** The slug's claim, or null for one the host never claimed. A reply that is not a status throws. */
+  async claimOf(slug: string): Promise<EntryClaim | null> {
+    const reply = await this.transport.send('status', slug);
+    if (reply.code !== ENTRY_EXIT.done) {
+      throw new Error(`tenant entry status failed (exit ${String(reply.code)})`);
+    }
+    return parseStatus(reply).claim;
+  }
+}
+
 /** A line of the host's message with no control characters and none of the values the request carried. */
 function clean(text: string, withheld: readonly string[]): string {
   // An address in a message is withheld whoever's it is: the owner's is never the adapter's to repeat.

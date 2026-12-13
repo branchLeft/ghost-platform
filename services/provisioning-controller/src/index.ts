@@ -15,7 +15,21 @@ export {
 export { runCli, EXIT } from './main.js';
 export type { CliIo } from './main.js';
 export { commandHostPorts, HOST_EXIT_PERMANENT } from './commandHost.js';
-export { ENTRY_EXIT, ENTRY_VERBS, TenantEntryHost } from './tenantEntryHost.js';
+export { ENTRY_EXIT, ENTRY_VERBS, StatusClaims, TenantEntryHost } from './tenantEntryHost.js';
+export {
+  MAX_REPORT_TENANTS,
+  PLACEMENT_REPORT_FILE,
+  PLACEMENT_REPORT_VERSION,
+  buildPlacementReport,
+  reportText,
+  writePlacementReport,
+} from './placementReport.js';
+export type {
+  PlacementEntry,
+  PlacementReport,
+  PlacementReportInputs,
+  PlacementReportResult,
+} from './placementReport.js';
 export type {
   EntryClaim,
   EntryReply,
@@ -29,12 +43,32 @@ export type {
   TenantEntryInputs,
 } from './tenantEntryHost.js';
 export type { CommandSpec, Env } from './commandHost.js';
-export { composeHostPorts, SshEntryStartupError } from './composeHostPorts.js';
+export {
+  composeAppHostClaims,
+  composeHostPorts,
+  SshEntryStartupError,
+} from './composeHostPorts.js';
 export { FileTenantEntryInputs, MAX_INPUT_BYTES } from './fileTenantEntryInputs.js';
 export type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 export { FileOwnerAddresses } from './ownerAddresses.js';
 export type { OwnerAddresses } from './ownerAddresses.js';
 export type { HostComposition } from './composeHostPorts.js';
+export {
+  EDGE_ENTRY_VERBS,
+  EDGE_EXIT,
+  EdgeEntryHost,
+  isPlatformZone,
+  isPrivateIpv4,
+} from './edgeEntryHost.js';
+export type {
+  AppHostClaims,
+  EdgeDescriptor,
+  EdgeEntryHostOptions,
+  EdgeEntryTransport,
+  EdgeVerb,
+} from './edgeEntryHost.js';
+export { FileEdgeHostnames } from './edgeHostnames.js';
+export type { HoldResult, PublishedHostnames } from './edgeHostnames.js';
 export { DB_ENTRY_VERBS, SshEntryTransport, hopConfigProblems } from './sshEntryTransport.js';
 export { DB_EXIT, DbEntryHost } from './dbEntryHost.js';
 export type { DbEntryHostOptions, DbEntryTransport } from './dbEntryHost.js';

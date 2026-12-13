@@ -13,7 +13,8 @@ What a signature cannot say, and this adds:
 - The issuer is the sign-in service.
 - The organisation the token carries is the only source of a tenant, and it must
   be one the application admits (`allowedOrgIds`): the owner's organisation for
-  the console, the reconciled tenant organisations for the portal. A role alone
+  the console, the organisations the register holds a row for, asked at each
+  sign-in, for the portal. A role alone
   never admits: an owner-organisation user who holds `tenant-admin` is refused by
   the portal.
 - The role the application requires was granted to the user's own organisation.

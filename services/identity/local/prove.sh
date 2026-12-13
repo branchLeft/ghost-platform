@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Proves the reconciler against a real Zitadel and PostgreSQL in local
-# containers: two organisations created, a second run changing nothing.
+# containers: two organisations created, a second run changing nothing. Arguments are passed
+# to vitest, so `prove.sh test-local/attach.local.test.ts` runs the attach proof alone.
 # Creates no cloud resource and leaves nothing behind (volumes included).
 set -euo pipefail
 
@@ -46,4 +47,4 @@ done
 export ZITADEL_URL="http://localhost:${PROOF_ZITADEL_PORT}"
 export ZITADEL_TOKEN_FILE="$PROOF_STATE_DIR/reconciler.pat"
 cd "$service"
-pnpm exec vitest run --config vitest.local.config.ts
+pnpm exec vitest run --config vitest.local.config.ts "$@"

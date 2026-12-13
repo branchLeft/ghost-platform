@@ -1,0 +1,15 @@
+# Records the report again every five minutes. The path unit starts a run when the report changes;
+# this is the retry for a run that failed (the console was restarting, the database was away), so a
+# finished tenant's port is never left unrecorded for want of a second change. Each run records only
+# what is empty, so a run with nothing new changes nothing. Not Persistent: a run missed while the
+# host was down is not replayed; the next one does the same work.
+[Unit]
+Description=Record the placement each finished tenant run reported into the portal, every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
