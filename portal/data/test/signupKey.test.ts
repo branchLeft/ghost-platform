@@ -1,14 +1,21 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { OwnerDb, isPendingOrganisation, pendingOrganisationFor } from '../src/owner/index.js';
+import {
+  OwnerDb,
+  isPendingOrganisation,
+  pendingOrganisationFor,
+  signupKeyFor,
+} from '../src/owner/index.js';
 import * as prospectEntry from '../src/prospect/index.js';
 import {
+  InvalidSignupError,
   ProspectDb,
   SignupAlreadyOpenError,
   isPendingOrganisation as isPendingFromProspect,
   pendingOrganisationFor as pendingFromProspect,
 } from '../src/prospect/index.js';
+import { SIGNUP_KEY_VECTORS } from '../../../services/identity/test/signupKeyVectors.js';
 import { createFixture, type Fixture } from './helpers.js';
 
 // `account.signup_key` is what holds an identity to one open sign-up after a later job
@@ -80,6 +87,34 @@ describe('the placeholder format is pinned', () => {
     expect(pendingOrganisationFor(subject)).toBe(
       `pending:${createHash('sha256').update(Buffer.from(subject, 'utf8')).digest('hex')}`
     );
+  });
+
+  it('is held to the known answers the identity command is held to', () => {
+    // One list of subjects with their SHA-256, made with `shasum -a 256` and not by this code,
+    // read by both sides that must agree: this one and the identity command's.
+    for (const vector of SIGNUP_KEY_VECTORS) {
+      expect(signupKeyFor(vector.subject), vector.name).toBe(vector.key);
+      expect(pendingOrganisationFor(vector.subject), vector.name).toBe(`pending:${vector.key}`);
+    }
+  });
+
+  it('is what the database stores for each known answer the sign-up accepts, and it refuses the rest', async () => {
+    let index = 0;
+    for (const vector of SIGNUP_KEY_VECTORS) {
+      index += 1;
+      const name = `vector-${index}`;
+      if (vector.subject.trim() === '' || vector.subject.length > 255) {
+        await expect(prospect.signUp(vector.subject, name), vector.name).rejects.toThrow(
+          InvalidSignupError
+        );
+        continue;
+      }
+      expect(await prospect.signUp(vector.subject, name), vector.name).toBe('created');
+      const stored = await storedFor(name);
+      expect(stored.signup_key, vector.name).toBe(vector.key);
+      expect(stored.zitadel_org_id, vector.name).toBe(`pending:${vector.key}`);
+      expect(stored.identity_org_id, vector.name).toBe(`pending:${vector.key}`);
+    }
   });
 
   it('is the same function from the front door entry point and the owner entry point', () => {
