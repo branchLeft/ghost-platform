@@ -12,7 +12,7 @@ import { OwnerDb } from '../src/owner/index.js';
 import { OPAQUE_NAME_PATTERN } from '../src/provisioningFacts.js';
 import { approval, tenantRegister } from '../src/schema.js';
 import { TenantDb, bindTenant } from '../src/tenant/index.js';
-import { TENANT_B, createFixture, rejection, type Fixture } from './helpers.js';
+import { TENANT_B, createFixture, rejection, type Fixture, seedApproval } from './helpers.js';
 
 // The approval allocates: one call records the owner's approval and, for a real
 // tenant with no place yet, gives it a host, a slot, its storage names, the
@@ -231,7 +231,7 @@ describe('an approval replayed later', () => {
     const host = freshHost();
     const tenantId = await newTenant();
     const approval = approvalFor(tenantId);
-    await owner.recordApproval(approval);
+    await seedApproval(owner, approval);
     const placed = await owner.approveAndPlace(approval, estate([host]));
     expect(placed.placement).toEqual({ ring: 'entry', host, slot: 1 });
     expect(await owner.approvalsOf(tenantId)).toHaveLength(1);

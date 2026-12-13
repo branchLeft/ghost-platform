@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
-import { createFixture, TENANT_A, type Fixture } from '../../data/test/helpers.js';
+import { createFixture, TENANT_A, type Fixture, seedApproval } from '../../data/test/helpers.js';
 import {
   DbApprovalLedger,
   PortalDbReader,
@@ -39,7 +39,7 @@ afterEach(async () => {
 
 /** A writer that loses its first `lost` calls, as a dropped connection would, then writes for real. */
 function losing(lost: number): {
-  readonly write: (approval: Parameters<OwnerDb['recordApproval']>[0]) => Promise<unknown>;
+  readonly write: (approval: Parameters<typeof seedApproval>[1]) => Promise<unknown>;
   readonly calls: () => number;
 } {
   let calls = 0;
@@ -47,7 +47,7 @@ function losing(lost: number): {
     write: (approval) => {
       calls += 1;
       if (calls <= lost) return Promise.reject(new Error('the connection was lost'));
-      return owner.recordApproval(approval);
+      return seedApproval(owner, approval);
     },
     calls: () => calls,
   };

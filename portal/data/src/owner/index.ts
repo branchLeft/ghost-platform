@@ -49,14 +49,7 @@ import {
   tenantRegister,
   approval,
 } from '../schema.js';
-import {
-  ALL_APPROVAL_SCOPES,
-  ApprovalConflictError,
-  InvalidApprovalError,
-  parseApproval,
-  type ApprovalScope,
-  type RecordedApproval,
-} from '../approvals.js';
+import { parseApproval, type RecordedApproval } from '../approvals.js';
 import {
   InvalidProvisioningFactError,
   OPAQUE_NAME_PATTERN,
@@ -90,12 +83,12 @@ import {
   type SignInState,
 } from '../approvalChecks.js';
 import { mintMediaFolder } from '../mediaFolder.js';
+import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
 import {
   EntryRefusedError,
   type RegisterAndPlaceOutcome,
   type TenantEntry,
 } from '../registerPlacement.js';
-import { approvalInsert } from './insertShapes.js';
 import {
   assertSupportReading,
   type SupportAccessReading,
@@ -680,24 +673,6 @@ export class OwnerDb {
       const [row] = await tx.select().from(tenantRegister).where(eq(tenantRegister.tenantId, id));
       return row ? deriveFactsView(row) : null;
     });
-  }
-
-  /**
-   * Records one approval the owner made, as the provisioning API returned it,
-   * under the API's own id. Append-only: the same approval recorded again (a
-   * retried click) is recorded once and returned as it was; the same id with a
-   * different tenant, time or scopes is refused with `ApprovalConflictError` and
-   * changes nothing. A tenant that is not registered is refused by the table.
-   * The controller reads this row; nothing can change or remove it.
-   */
-  async recordApproval(input: {
-    approvalId: string;
-    tenantId: string;
-    approvedAt: Date | string;
-    scopes: readonly string[];
-  }): Promise<RecordedApproval> {
-    const wanted = parseApproval(input);
-    return this.run(async (tx) => (await recordApprovalIn(tx, wanted)).approval);
   }
 
   /**
@@ -1370,38 +1345,6 @@ export class OwnerDb {
   }
 }
 
-/**
- * Inserts the approval, or finds the one already recorded under its id, in the
- * caller's transaction. The same id with a different tenant, time or scopes is
- * refused with `ApprovalConflictError`.
- */
-async function recordApprovalIn(
-  tx: Tx,
-  wanted: RecordedApproval
-): Promise<{ approval: RecordedApproval; inserted: boolean }> {
-  const added = await tx
-    .insert(approvalInsert)
-    .values({
-      approvalId: wanted.approvalId,
-      tenantId: wanted.tenantId,
-      approvedAt: wanted.approvedAt,
-      scopes: [...wanted.scopes],
-    })
-    .onConflictDoNothing({ target: approvalInsert.approvalId })
-    .returning({ approvalId: approvalInsert.approvalId });
-  const [row] = await tx.select().from(approval).where(eq(approval.approvalId, wanted.approvalId));
-  if (row === undefined) throw new Error('the approval was neither recorded nor found');
-  const have = deriveApproval(row);
-  if (
-    have.tenantId !== wanted.tenantId ||
-    have.approvedAt.getTime() !== wanted.approvedAt.getTime() ||
-    have.scopes.join(',') !== wanted.scopes.join(',')
-  ) {
-    throw new ApprovalConflictError();
-  }
-  return { approval: have, inserted: added.length > 0 };
-}
-
 /** What the checks read of a register row: its facts, and the key its account holds. */
 async function checkedOf(tx: Tx, row: typeof tenantRegister.$inferSelect): Promise<CheckedTenant> {
   const [held] = await tx
@@ -1559,20 +1502,6 @@ function deriveFactsView(row: typeof tenantRegister.$inferSelect): ProvisioningF
     mailEnabled: row.mailEnabled,
     backupsEnabled: row.backupsEnabled,
     mediaMode: parseMediaMode(row.mediaMode),
-  };
-}
-
-/** An approval row as recorded. */
-function deriveApproval(row: typeof approval.$inferSelect): RecordedApproval {
-  const known: readonly string[] = ALL_APPROVAL_SCOPES;
-  if (!row.scopes.every((scope) => known.includes(scope))) {
-    throw new InvalidApprovalError('a stored scope');
-  }
-  return {
-    approvalId: row.approvalId,
-    tenantId: row.tenantId,
-    approvedAt: row.approvedAt,
-    scopes: row.scopes as ApprovalScope[],
   };
 }
 

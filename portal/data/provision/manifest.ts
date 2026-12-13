@@ -424,7 +424,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
         },
       ],
     },
-    // The owner's approvals, append-only. OwnerDb.recordApproval inserts what the
+    // The owner's approvals, append-only. OwnerDb.approveAndPlace inserts what the
     // provisioning API returned and reads it back; the controller reads. No role
     // holds UPDATE or DELETE, and the triggers refuse both to the table's owner too.
     {

@@ -12,7 +12,7 @@ import type { EstateSettings } from '../src/estatePlacement.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { TenantNotBillableError } from '../src/billing.js';
 import { account } from '../src/schema.js';
-import { createFixture, TENANT_B, type Fixture } from './helpers.js';
+import { createFixture, TENANT_B, type Fixture, seedApproval } from './helpers.js';
 
 // What the owner's approval needs of a real tenant before it is recorded: it has paid, and its
 // identity organisation is a real id or a well-formed placeholder. Every refusal records nothing
@@ -221,7 +221,7 @@ describe('payment', () => {
   it('places a tenant whose earlier approval was recorded plainly, only once it has paid', async () => {
     const tenantId = await newTenant();
     const approval = approvalFor(tenantId);
-    await owner.recordApproval(approval);
+    await seedApproval(owner, approval);
     const settings = estate();
     await expect(owner.approveAndPlace(approval, settings)).rejects.toBeInstanceOf(
       TenantNotPaidError
