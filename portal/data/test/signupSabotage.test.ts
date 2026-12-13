@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { OwnerDb } from '../src/owner/index.js';
+import { OwnerDb, TenantNotRegisteredError } from '../src/owner/index.js';
 import {
   ProspectDb,
   SignupAlreadyOpenError,
   TenantNameLookalikeError,
   TenantNameReservedError,
 } from '../src/prospect/index.js';
-import { createFixture, ORG_A, type Fixture } from './helpers.js';
+import { createFixture, ORG_A, seedApproval, type Fixture } from './helpers.js';
 
 // Each control of the sign-up function is proven by sabotage: the same scenario
 // runs against the function as committed (the control holds) and against the same
@@ -215,5 +215,631 @@ describe('sabotage: the identity organisation is never the visitor own', () => {
       "SELECT zitadel_org_id FROM portal.tenant_register WHERE tenant_name = 'org-cut'"
     );
     expect((found.rows[0] as { zitadel_org_id: string }).zitadel_org_id).toBe(subject);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// An abandoned sign-up frees its name (migration 0030). Every rule of `portal.expire_signups`
+// is proven the same way: the scenario runs against the function as committed (nothing is
+// harmed) and against the same function with that one rule cut out (the harm shows).
+
+const EXPIRY_MIGRATION = readFileSync(
+  new URL('../drizzle/0030_signup_expiry.sql', import.meta.url),
+  'utf8'
+);
+const EXPIRY_TEXT = /CREATE FUNCTION portal\.expire_signups[\s\S]*?\n\$\$;/.exec(
+  EXPIRY_MIGRATION
+)?.[0];
+
+const AGE = 'AND r.created_at <= now() - signup_expiry';
+const APPROVAL_LISTED =
+  'AND NOT EXISTS (SELECT 1 FROM portal.approval AS p WHERE p.tenant_id = r.tenant_id)';
+const APPROVAL_RECHECK =
+  'IF EXISTS (SELECT 1 FROM portal.approval AS p WHERE p.tenant_id = v_tenant)';
+const PAID_LISTED = "b.tenant_id = r.tenant_id AND b.payment_state = 'paid'";
+const PAID_RECHECK = "b.tenant_id = v_tenant AND b.payment_state = 'paid'";
+const SIGNED_UP = 'AND a.signup_key IS NOT NULL';
+const PLACED_READ = '(r.ring IS NOT NULL OR r.host IS NOT NULL';
+const PLACED_TEST = 'IF v_placed OR';
+const REAL_ORGANISATION = "OR v_org <> 'pending:' || v_key THEN";
+const SIGNUP_LOCK = "PERFORM pg_advisory_xact_lock(hashtextextended('portal.accept_signup', 0));";
+const REGISTER_LOCK = 'FOR UPDATE OF r;';
+const BILLING_LOCK =
+  'PERFORM 1 FROM portal.tenant_billing AS b WHERE b.tenant_id = v_tenant FOR UPDATE;';
+const BILLING_DELETE = 'DELETE FROM portal.tenant_billing AS b WHERE b.tenant_id = v_tenant;';
+const HISTORY_DELETE = 'DELETE FROM portal.tenant_history AS h WHERE h.tenant_id = v_tenant;';
+const ACCOUNT_DELETE = 'DELETE FROM portal.account AS a\n       WHERE a.account_id = v_account';
+const HELD_CATCH = 'EXCEPTION WHEN foreign_key_violation THEN';
+
+type Edit = readonly [from: string, to: string, times: number];
+
+/** Runs `work` with the expiry function changed as `edits` say, then puts the committed one back. */
+async function expiryMutated<T>(edits: readonly Edit[], work: () => Promise<T>): Promise<T> {
+  if (EXPIRY_TEXT === undefined) throw new Error('the migration holds no expiry function');
+  let text = EXPIRY_TEXT;
+  for (const [from, to, times] of edits) {
+    if (text.split(from).length !== times + 1) {
+      throw new Error(`the target must occur exactly ${times} time(s) in the expiry function`);
+    }
+    text = text.split(from).join(to);
+  }
+  const replace = (value: string): string =>
+    value.replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION');
+  await fx.admin.query(replace(text));
+  try {
+    return await work();
+  } finally {
+    await fx.admin.query(replace(EXPIRY_TEXT));
+  }
+}
+
+interface Made {
+  readonly name: string;
+  readonly subject: string;
+  readonly tenantId: string;
+  readonly accountId: string;
+}
+
+let made = 0;
+const owner = (): OwnerDb => new OwnerDb(fx.owner);
+
+/** A sign-up as a visitor makes one, then dated `age` ago. Names are unique per call. */
+async function signedUp(base: string, age: string): Promise<Made> {
+  made += 1;
+  const name = `${base}-${made}`;
+  const subject = subjectOf();
+  await prospect.signUp(subject, name);
+  const found = await fx.admin.query(
+    'SELECT tenant_id, account_id FROM portal.tenant_register WHERE tenant_name = $1',
+    [name]
+  );
+  const row = found.rows[0] as { tenant_id: string; account_id: string };
+  await fx.admin.query(
+    'UPDATE portal.tenant_register SET created_at = now() - $2::interval WHERE tenant_id = $1',
+    [row.tenant_id, age]
+  );
+  return { name, subject, tenantId: row.tenant_id, accountId: row.account_id };
+}
+
+async function approve(who: Made, scopes: string[]): Promise<void> {
+  await fx.admin.query(
+    `INSERT INTO portal.approval (approval_id, tenant_id, approved_at, scopes)
+     VALUES (gen_random_uuid(), $1, now(), $2::text[])`,
+    [who.tenantId, scopes]
+  );
+}
+
+async function rows(who: Made): Promise<{ register: number; account: number; history: number }> {
+  const result = await fx.admin.query(
+    `SELECT (SELECT count(*)::int FROM portal.tenant_register WHERE tenant_id = $1) AS register,
+            (SELECT count(*)::int FROM portal.account WHERE account_id = $2) AS account,
+            (SELECT count(*)::int FROM portal.tenant_history WHERE tenant_id = $1) AS history`,
+    [who.tenantId, who.accountId]
+  );
+  return result.rows[0] as { register: number; account: number; history: number };
+}
+
+/** Takes away what an unapproved scenario left, so a later scenario's counts are its own. */
+async function discard(who: Made): Promise<void> {
+  await fx.admin.query('DELETE FROM portal.tenant_erasure_request WHERE tenant_id = $1', [
+    who.tenantId,
+  ]);
+  await fx.admin.query('DELETE FROM portal.tenant_billing WHERE tenant_id = $1', [who.tenantId]);
+  await fx.admin.query('DELETE FROM portal.tenant_history WHERE tenant_id = $1', [who.tenantId]);
+  await fx.admin.query('DELETE FROM portal.tenant_register WHERE tenant_id = $1', [who.tenantId]);
+  await fx.admin.query('DELETE FROM portal.account WHERE account_id = $1', [who.accountId]);
+}
+
+/** Polls until a statement of the expiry function waits on a lock; false if none does in time. */
+async function expiryIsWaiting(): Promise<boolean> {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const result = await fx.admin.query(
+      `SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid()
+          AND (query ILIKE '%expire_signups%' OR query ILIKE '%portal.tenant_%')`
+    );
+    if ((result.rows[0] as { n: number }).n > 0) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+}
+
+interface InFlight {
+  commit(): Promise<void>;
+}
+
+/** A transaction the expiry has to wait for: it has written but not committed. */
+async function inFlight(
+  pool: typeof fx.owner,
+  role: string,
+  statements: string[],
+  values: unknown[]
+): Promise<InFlight> {
+  const client = await pool.connect();
+  await client.query('BEGIN');
+  await client.query(`SET LOCAL ROLE ${role}`);
+  for (const statement of statements) await client.query(statement, values);
+  return {
+    async commit() {
+      await client.query('COMMIT');
+      client.release();
+    },
+  };
+}
+
+const PAYMENT = `INSERT INTO portal.tenant_billing (tenant_id, payment_state) VALUES ($1, 'paid')
+                 ON CONFLICT (tenant_id) DO UPDATE SET payment_state = 'paid'`;
+const APPROVAL = `INSERT INTO portal.approval (approval_id, tenant_id, approved_at, scopes)
+                  VALUES (gen_random_uuid(), $1, now(), ARRAY['setup']::text[])`;
+
+/**
+ * Runs the expiry while `blocker` is in flight, commits it once the expiry is seen waiting, and
+ * returns the expiry's answer with whether it waited at all.
+ */
+async function racing(blocker: InFlight): Promise<{
+  waited: boolean;
+  outcome: { freed: number; heldBack: number } | Error;
+}> {
+  const expiry = owner().expireSignups();
+  const settled = expiry.then(
+    (value) => value,
+    (error: unknown) => error as Error
+  );
+  const waited = await expiryIsWaiting();
+  await blocker.commit();
+  return { waited, outcome: await settled };
+}
+
+interface Rule {
+  readonly rule: string;
+  readonly edits: readonly Edit[];
+  /** Builds the scenario, runs the expiry, and says whether the harm happened. */
+  readonly harm: () => Promise<boolean>;
+}
+
+const RULES: Rule[] = [
+  {
+    rule: 'a sign-up younger than 30 days is kept',
+    edits: [[AGE, 'AND true', 2]],
+    harm: async () => {
+      const young = await signedUp('young', '29 days 23 hours');
+      await owner().expireSignups();
+      const gone = (await rows(young)).register === 0;
+      await discard(young);
+      return gone;
+    },
+  },
+  {
+    rule: 'a sign-up whose invoice is recorded as paid is kept',
+    edits: [
+      [PAID_LISTED, 'false', 1],
+      [PAID_RECHECK, 'false', 1],
+    ],
+    harm: async () => {
+      const paid = await signedUp('paid', '45 days');
+      await owner().setPaymentState(paid.tenantId, 'paid');
+      await owner().expireSignups();
+      const gone = (await rows(paid)).register === 0;
+      await discard(paid);
+      return gone;
+    },
+  },
+  {
+    rule: 'an approved sign-up is kept (counted held back when only its foreign key saves it)',
+    edits: [
+      [APPROVAL_LISTED, 'AND true', 1],
+      [APPROVAL_RECHECK, 'IF false', 1],
+    ],
+    harm: async () => {
+      const approved = await signedUp('approved', '45 days');
+      await approve(approved, ['setup']);
+      const result = await owner().expireSignups();
+      return (await rows(approved)).register === 0 || result.heldBack > 0;
+    },
+  },
+  {
+    rule: 'a departed customer keeps the name (counted held back when only its foreign key saves it)',
+    edits: [
+      [APPROVAL_LISTED, 'AND true', 1],
+      [APPROVAL_RECHECK, 'IF false', 1],
+    ],
+    harm: async () => {
+      const departed = await signedUp('departed', '90 days');
+      await approve(departed, ['setup']);
+      await approve(departed, ['departure']);
+      const result = await owner().expireSignups();
+      return (await rows(departed)).register === 0 || result.heldBack > 0;
+    },
+  },
+  {
+    rule: 'a sign-up that has a place is kept, approved or not (counted held back)',
+    edits: [[PLACED_TEST, 'IF false AND', 1]],
+    harm: async () => {
+      const placed = await signedUp('placed', '45 days');
+      await fx.admin.query(
+        "UPDATE portal.tenant_register SET ring = 'entry', host = 'edge-one', slot = 4 WHERE tenant_id = $1",
+        [placed.tenantId]
+      );
+      const result = await owner().expireSignups();
+      const gone = (await rows(placed)).register === 0;
+      const counted = result.heldBack === 1 && result.freed === 0;
+      await discard(placed);
+      return gone || !counted;
+    },
+  },
+  {
+    rule: 'a sign-up with only a ring and no host is kept too: each placement column counts',
+    edits: [[PLACED_READ, '(r.ring IS NOT NULL AND false OR r.host IS NOT NULL', 1]],
+    harm: async () => {
+      const ringed = await signedUp('ringed', '45 days');
+      await fx.admin.query(
+        "UPDATE portal.tenant_register SET ring = 'entry' WHERE tenant_id = $1",
+        [ringed.tenantId]
+      );
+      const result = await owner().expireSignups();
+      const gone = (await rows(ringed)).register === 0;
+      const counted = result.heldBack === 1 && result.freed === 0;
+      await discard(ringed);
+      return gone || !counted;
+    },
+  },
+  {
+    rule: 'a tenant the owner registered by hand, with no sign-up key, is never expired',
+    edits: [[SIGNED_UP, 'AND true', 2]],
+    harm: async () => {
+      made += 1;
+      const tenantId = `8a000000-0000-4000-8000-${String(made).padStart(12, '0')}`;
+      await owner().registerTenant({
+        tenantId,
+        zitadelOrgId: `org-by-hand-${made}`,
+        kind: 'REAL',
+        tenantName: `by-hand-${made}`,
+      });
+      await fx.admin.query(
+        "UPDATE portal.tenant_register SET created_at = now() - interval '400 days' WHERE tenant_id = $1",
+        [tenantId]
+      );
+      await owner().expireSignups();
+      const result = await fx.admin.query(
+        'SELECT count(*)::int AS n FROM portal.tenant_register WHERE tenant_id = $1',
+        [tenantId]
+      );
+      return (result.rows[0] as { n: number }).n === 0;
+    },
+  },
+  {
+    rule: 'a sign-up whose account already names a real organisation is held back, not freed',
+    edits: [[REAL_ORGANISATION, 'OR false THEN', 1]],
+    harm: async () => {
+      const organised = await signedUp('organised', '45 days');
+      const real = `org-real-${made}`;
+      await fx.admin.query(
+        'UPDATE portal.tenant_register SET zitadel_org_id = $1 WHERE tenant_id = $2',
+        [real, organised.tenantId]
+      );
+      await fx.admin.query('UPDATE portal.account SET identity_org_id = $1 WHERE account_id = $2', [
+        real,
+        organised.accountId,
+      ]);
+      await owner().expireSignups();
+      const gone = (await rows(organised)).register === 0;
+      await discard(organised);
+      return gone;
+    },
+  },
+  {
+    rule: 'an expired sign-up loses its history with it, or the register row could not go',
+    edits: [[HISTORY_DELETE, 'NULL;', 1]],
+    harm: async () => {
+      const expired = await signedUp('history', '45 days');
+      await owner().expireSignups();
+      const kept = (await rows(expired)).register === 1;
+      if (kept) await discard(expired);
+      return kept;
+    },
+  },
+  {
+    rule: 'an unpaid billing record goes with an expired sign-up',
+    edits: [[BILLING_DELETE, 'NULL;', 1]],
+    harm: async () => {
+      const unpaid = await signedUp('unpaid', '45 days');
+      await owner().setPaymentState(unpaid.tenantId, 'overdue');
+      await owner().expireSignups();
+      const kept = (await rows(unpaid)).register === 1;
+      if (kept) await discard(unpaid);
+      return kept;
+    },
+  },
+  {
+    rule: 'the account goes too, so the same identity can sign up again',
+    edits: [
+      [
+        ACCOUNT_DELETE,
+        'DELETE FROM portal.account AS a\n       WHERE false AND a.account_id = v_account',
+        1,
+      ],
+    ],
+    harm: async () => {
+      const expired = await signedUp('account', '45 days');
+      await owner().expireSignups();
+      const stuck = (await rows(expired)).account === 1;
+      if (stuck) await discard(expired);
+      return stuck;
+    },
+  },
+  {
+    rule: 'one sign-up another record names does not stop the rest being freed',
+    edits: [[HELD_CATCH, 'EXCEPTION WHEN division_by_zero THEN', 1]],
+    harm: async () => {
+      const asked = await signedUp('erasing', '45 days');
+      await fx.admin.query('INSERT INTO portal.tenant_erasure_request (tenant_id) VALUES ($1)', [
+        asked.tenantId,
+      ]);
+      const other = await signedUp('beside', '45 days');
+      let stopped = false;
+      try {
+        await owner().expireSignups();
+      } catch {
+        stopped = true;
+      }
+      const left = (await rows(other)).register === 1;
+      await discard(asked);
+      if (left) await discard(other);
+      return stopped || left;
+    },
+  },
+];
+
+describe.each(RULES)('sabotage: expiry, $rule', ({ edits, harm }) => {
+  it('holds as committed', async () => {
+    expect(await harm()).toBe(false);
+  });
+
+  it('with the rule cut out, the harm shows: the expiry test would be red', async () => {
+    expect(await expiryMutated(edits, harm)).toBe(true);
+  });
+});
+
+describe('expiry: what it does', () => {
+  it('frees an expired sign-up whole: register row, history and account go, the place is free, and the name and the identity can sign up again', async () => {
+    const expired = await signedUp('lapsed', '31 days');
+    const before = await rows(expired);
+    expect(before.history).toBeGreaterThan(0);
+    const unapprovedBefore = await fx.admin.query(
+      `SELECT count(*)::int AS n FROM portal.tenant_register r
+        WHERE r.kind = 'REAL' AND r.tenant_name IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM portal.approval a WHERE a.tenant_id = r.tenant_id)`
+    );
+    const result = await owner().expireSignups();
+    expect(result).toEqual({ freed: 1, heldBack: 0 });
+    expect(await rows(expired)).toEqual({ register: 0, account: 0, history: 0 });
+    const unapprovedAfter = await fx.admin.query(
+      `SELECT count(*)::int AS n FROM portal.tenant_register r
+        WHERE r.kind = 'REAL' AND r.tenant_name IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM portal.approval a WHERE a.tenant_id = r.tenant_id)`
+    );
+    expect((unapprovedAfter.rows[0] as { n: number }).n).toBe(
+      (unapprovedBefore.rows[0] as { n: number }).n - 1
+    );
+    // The same identity, under the same name, is a new sign-up.
+    expect(await prospect.signUp(expired.subject, expired.name)).toBe('created');
+    expect(await owner().expireSignups()).toEqual({ freed: 0, heldBack: 0 });
+  });
+
+  it('keeps a 29-day sign-up and frees a 30-day one, the same run', async () => {
+    const young = await signedUp('almost', '29 days 23 hours');
+    const old = await signedUp('exactly', '30 days 1 minute');
+    expect(await owner().expireSignups()).toEqual({ freed: 1, heldBack: 0 });
+    expect((await rows(young)).register).toBe(1);
+    expect((await rows(old)).register).toBe(0);
+    await discard(young);
+  });
+
+  it('frees an overdue sign-up with its billing record, and keeps a paid one', async () => {
+    const overdue = await signedUp('overdue', '60 days');
+    await owner().setPaymentState(overdue.tenantId, 'overdue');
+    const paid = await signedUp('settled', '60 days');
+    await owner().setPaymentState(paid.tenantId, 'paid');
+    expect(await owner().expireSignups()).toEqual({ freed: 1, heldBack: 0 });
+    expect((await rows(overdue)).register).toBe(0);
+    expect((await rows(paid)).register).toBe(1);
+    expect((await owner().billingOf(paid.tenantId))?.paymentState).toBe('paid');
+    await discard(paid);
+  });
+
+  it('keeps an approved sign-up and a departed customer for good, and reports nothing held back', async () => {
+    const approved = await signedUp('keeper', '500 days');
+    await approve(approved, ['setup']);
+    const departed = await signedUp('gone', '500 days');
+    await approve(departed, ['setup']);
+    await approve(departed, ['departure']);
+    expect(await owner().expireSignups()).toEqual({ freed: 0, heldBack: 0 });
+    expect((await rows(approved)).register).toBe(1);
+    expect((await rows(departed)).register).toBe(1);
+    await expect(prospect.signUp(subjectOf(), departed.name)).rejects.toThrow();
+  });
+
+  it('holds back a sign-up under an erasure request, with nothing of it undone half-way', async () => {
+    const asked = await signedUp('asked', '60 days');
+    const before = await rows(asked);
+    await fx.admin.query('INSERT INTO portal.tenant_erasure_request (tenant_id) VALUES ($1)', [
+      asked.tenantId,
+    ]);
+    expect(await owner().expireSignups()).toEqual({ freed: 0, heldBack: 1 });
+    expect(await rows(asked)).toEqual(before);
+    await discard(asked);
+  });
+
+  it('holds back a sign-up whose account already names a real organisation, and names it in the count', async () => {
+    const organised = await signedUp('named', '60 days');
+    await fx.admin.query(
+      "UPDATE portal.tenant_register SET zitadel_org_id = 'org-made-for-held' WHERE tenant_id = $1",
+      [organised.tenantId]
+    );
+    await fx.admin.query(
+      "UPDATE portal.account SET identity_org_id = 'org-made-for-held' WHERE account_id = $1",
+      [organised.accountId]
+    );
+    expect(await owner().expireSignups()).toEqual({ freed: 0, heldBack: 1 });
+    expect((await rows(organised)).register).toBe(1);
+    await discard(organised);
+  });
+
+  it('is the owner role’s alone, takes no argument and runs as definer with a fixed search path', async () => {
+    const roles = await fx.admin.query(
+      `SELECT r.rolname, has_function_privilege(r.rolname, 'portal.expire_signups()', 'EXECUTE') AS can
+         FROM pg_roles r WHERE r.rolname LIKE 'portal\\_%' ESCAPE '\\' AND NOT r.rolcanlogin ORDER BY 1`
+    );
+    const can = (roles.rows as Array<{ rolname: string; can: boolean }>)
+      .filter((row) => row.can)
+      .map((row) => row.rolname);
+    expect(can).toEqual(['portal_owner']);
+    const shape = await fx.admin.query(
+      `SELECT pronargs, prosecdef, proconfig FROM pg_proc WHERE oid = 'portal.expire_signups()'::regprocedure`
+    );
+    expect(shape.rows).toEqual([
+      { pronargs: 0, prosecdef: true, proconfig: ['search_path=pg_catalog, pg_temp'] },
+    ]);
+    const client = await fx.prospect.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL ROLE portal_prospect');
+      await expect(client.query('SELECT * FROM portal.expire_signups()')).rejects.toThrow(
+        /permission denied/
+      );
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release();
+    }
+  });
+});
+
+describe('expiry: the same locks as sign-up, payment and approval', () => {
+  it('waits for a sign-up in flight, and runs once it has committed', async () => {
+    const old = await signedUp('locked', '45 days');
+    const client = await fx.admin.connect();
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('portal.accept_signup', 0))");
+    const run = racing({
+      commit: async () => {
+        await client.query('COMMIT');
+        client.release();
+      },
+    });
+    const { waited, outcome } = await run;
+    expect(waited).toBe(true);
+    expect(outcome).toEqual({ freed: 1, heldBack: 0 });
+    expect((await rows(old)).register).toBe(0);
+  });
+
+  it('with the sign-up lock cut out, the expiry does not wait for a sign-up: the lock test would be red', async () => {
+    await expiryMutated([[SIGNUP_LOCK, 'NULL;', 1]], async () => {
+      const old = await signedUp('unlocked', '45 days');
+      const client = await fx.admin.connect();
+      await client.query('BEGIN');
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('portal.accept_signup', 0))"
+      );
+      try {
+        const result = await Promise.race([
+          owner().expireSignups(),
+          new Promise<'waited'>((resolve) => setTimeout(() => resolve('waited'), 1500)),
+        ]);
+        expect(result).not.toBe('waited');
+        expect(result).toEqual({ freed: 1, heldBack: 0 });
+        expect((await rows(old)).register).toBe(0);
+      } finally {
+        await client.query('COMMIT');
+        client.release();
+      }
+    });
+  });
+
+  it('a payment that is first to a new billing row wins: the sign-up is kept and nothing is counted held back', async () => {
+    const racer = await signedUp('pay-new', '45 days');
+    const payment = await inFlight(fx.owner, 'portal_owner', [PAYMENT], [racer.tenantId]);
+    const { waited, outcome } = await racing(payment);
+    expect(waited).toBe(true);
+    expect(outcome).toEqual({ freed: 0, heldBack: 0 });
+    expect((await rows(racer)).register).toBe(1);
+    expect((await owner().billingOf(racer.tenantId))?.paymentState).toBe('paid');
+    await discard(racer);
+  });
+
+  it('a payment that changes an existing billing row wins: the sign-up is kept, still paid', async () => {
+    const racer = await signedUp('pay-old', '45 days');
+    await owner().setPaymentState(racer.tenantId, 'unpaid');
+    const payment = await inFlight(fx.owner, 'portal_owner', [PAYMENT], [racer.tenantId]);
+    const { waited, outcome } = await racing(payment);
+    expect(waited).toBe(true);
+    expect(outcome).toEqual({ freed: 0, heldBack: 0 });
+    expect((await rows(racer)).register).toBe(1);
+    expect((await owner().billingOf(racer.tenantId))?.paymentState).toBe('paid');
+    await discard(racer);
+  });
+
+  it('with the row locks cut out, a payment on an existing billing row is lost: the payment race test would be red', async () => {
+    const lost = await expiryMutated(
+      [
+        [REGISTER_LOCK, ';', 1],
+        [BILLING_LOCK, 'NULL;', 1],
+      ],
+      async () => {
+        const racer = await signedUp('pay-lost', '45 days');
+        await owner().setPaymentState(racer.tenantId, 'unpaid');
+        const payment = await inFlight(fx.owner, 'portal_owner', [PAYMENT], [racer.tenantId]);
+        await racing(payment);
+        const gone = (await rows(racer)).register === 0;
+        if (!gone) await discard(racer);
+        return gone;
+      }
+    );
+    expect(lost).toBe(true);
+  });
+
+  it('an approval in flight wins: the sign-up is kept and nothing is counted held back', async () => {
+    const racer = await signedUp('approving', '45 days');
+    const approval = await inFlight(fx.owner, 'portal_owner', [APPROVAL], [racer.tenantId]);
+    const { waited, outcome } = await racing(approval);
+    expect(waited).toBe(true);
+    expect(outcome).toEqual({ freed: 0, heldBack: 0 });
+    expect((await rows(racer)).register).toBe(1);
+  });
+});
+
+describe('expiry: what turns up after a sign-up was freed', () => {
+  it('an approval, a payment and an invoice reference for it are refused by name, never half written', async () => {
+    const gone = await signedUp('afterwards', '45 days');
+    expect(await owner().expireSignups()).toEqual({ freed: 1, heldBack: 0 });
+    await expect(
+      seedApproval(owner(), {
+        approvalId: '6b5f2f6e-0d0e-4a64-9c52-5a1c2d3e4f50',
+        tenantId: gone.tenantId,
+        approvedAt: new Date(),
+        scopes: ['setup'],
+      })
+    ).rejects.toBeInstanceOf(TenantNotRegisteredError);
+    await expect(owner().setPaymentState(gone.tenantId, 'paid')).rejects.toBeInstanceOf(
+      TenantNotRegisteredError
+    );
+    await expect(owner().setBillingReference(gone.tenantId, 'INV-1')).rejects.toBeInstanceOf(
+      TenantNotRegisteredError
+    );
+    expect((await rows(gone)).register).toBe(0);
+    const left = await fx.admin.query(
+      `SELECT (SELECT count(*)::int FROM portal.approval WHERE tenant_id = $1) AS approvals,
+              (SELECT count(*)::int FROM portal.tenant_billing WHERE tenant_id = $1) AS billing`,
+      [gone.tenantId]
+    );
+    expect(left.rows[0]).toEqual({ approvals: 0, billing: 0 });
+  });
+
+  it('registeredAmong says which of the named tenants the register still holds', async () => {
+    const kept = await signedUp('kept', '1 day');
+    const lapsed = await signedUp('lapsing', '45 days');
+    await owner().expireSignups();
+    const held = await owner().registeredAmong([kept.tenantId, lapsed.tenantId, 'not-an-id']);
+    expect([...held]).toEqual([kept.tenantId]);
+    await discard(kept);
   });
 });

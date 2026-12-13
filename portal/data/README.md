@@ -135,13 +135,58 @@ or reserved name once case, hyphens and look-alike characters are set aside
 (`signup_name_lookalike`: `0` as `o`, `1` and `i` as `l`, `rn` as `m`, `vv` as `w`;
 `portal.name_skeleton`). Sign-ups run one at a time under an advisory lock, so
 look-alike spellings sent together give one winner. No role can delete a register row, so
-the name of an abandoned sign-up or of a tenant that left is never given back; nothing
-expires an abandoned sign-up (undecided). At most 500 sign-ups wait unapproved: past
+the name of a tenant that left is never given back. An abandoned sign-up is: see
+"Expiry" below. At most 500 sign-ups wait unapproved: past
 that the function refuses a new one (`signup_capacity`, with a `signup_capacity`
 warning line in the server log to alert on) and still answers a repeat, so strangers
 cannot fill the register the approval API reads (it stops answering above 10,000 rows).
 The reserved names are read by a test from `infra/hosts/projects.ts`, the placement
 rings, the tiers and the products, which fails when one is not reserved.
+
+**Expiry.** A sign-up the owner has not approved and whose invoice is not recorded as paid
+is let go 30 days after it was made: `portal.expire_signups()` (migration 0030) removes its
+register row, history, unpaid billing record and account, so the name and the identity are
+free again and its place among the 500 comes back. The 30 days is one named constant inside
+the function, which takes no argument. It is the owner role's alone. Never let go: a sign-up
+with any approval the database holds (approvals are never removed, so an approved customer
+keeps the name even after leaving), one with a billing record that says paid, one not made by
+a sign-up (no key), one that has a place or a site (any placement column set: approved or
+not), one with any other record naming it (an erasure request, say) and one whose account
+already names a real identity organisation. The last three are counted as held back in the
+function's answer and left alone: a real organisation exists only in the identity service,
+and removing it needs the identity command, which does not do that yet. An organisation is
+made only after approval, so in practice an expired sign-up still holds its `pending:`
+placeholder. The function takes the lock `accept_signup` takes, then each sign-up's register
+row and billing row `FOR UPDATE` (a payment or an approval needs the same rows, an approval
+through its foreign key), and decides from rows read after the locks are won, so a payment or
+an approval already in flight is committed first and wins; one that arrives after the row is
+gone is refused by its own foreign key.
+
+The function sees only approvals in this database, and the approval API (the provisioning
+API) can hold one this database does not: a write that was lost, or an approval given on the
+last day. So the console never calls it on its own. Its timer (every 15 minutes and at start,
+only where the API is configured) runs one tick: it takes the console's in-process sign-up
+lock, reads the API's approvals afresh and writes every one into this table (the reconcile),
+and only if that read and every write succeeded does it call the function. An unreadable API
+or one unwritten approval frees nothing that tick, and the log says why. The Approve action
+takes the same lock, so no approval is sent while a tick decides, and it first asks the
+register whether the sign-up still exists: a freed one is never offered in the queue and an
+approval for it is refused at once, by a named page, before the API is asked. This holds for
+one console process, the only sender of approvals. If an approval for a freed sign-up
+turns up anyway, the reconcile reports it once as a named fault and keeps it: it is tried
+again at every pass, and when the register row appears it is written and that is reported
+once. While there is no row it does not hold the expiry back (there is nothing to free); an
+approval that fails for any other reason does, and the log says so at every tick. The others
+go on. A payment or invoice reference for a freed sign-up is refused by a named page
+and logged as a billing fault, never dropped silently. The console cannot tell a freed
+sign-up from an id that never existed.
+
+What remains of a freed sign-up, and where: database backups keep its rows until the backup
+expires; the approval API keeps its own request and approval records (it has no delete), which
+is why a late approval can still be listed there; the owner's invoicing tool keeps any
+invoice raised there, which this database never held; and the identity service keeps a real
+organisation if one was made, which is held back here, not removed. Nothing about a freed
+sign-up stays in this database's live tables.
 
 Nobody holds EXECUTE on `portal.accept_signup` in the manifest: giving it to
 `portal_prospect` is one manifest line in its own small change (an agent merge, no

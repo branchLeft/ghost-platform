@@ -3,6 +3,7 @@ import {
   NoPlacementCapacityError,
   TenantNameMissingError,
   TenantNotPaidError,
+  TenantNotRegisteredError,
   TenantReturnRefusedError,
   TenantSignInNotReadyError,
   type ApprovalBlocker,
@@ -22,6 +23,7 @@ import type { Signed } from '../shell/app.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
 import { referenceIsAcceptable } from './billingScreen.js';
 import { KIND_LABEL } from './documentsScreen.js';
+import type { SignupLock } from './signupLock.js';
 
 /**
  * Where the owner console reaches the provisioning API, and the credential it
@@ -40,6 +42,9 @@ export interface ProvisioningOptions {
  * raised from, read with the owner role; undefined when there is none.
  */
 export type SignupAddressOf = (demoId: string) => Promise<string | undefined>;
+
+/** Which of these tenant ids the register still holds: a sign-up that lapsed is no longer there. */
+export type RegisteredAmong = (tenantIds: readonly string[]) => Promise<ReadonlySet<string>>;
 
 /**
  * Where an approval the API answered with is written to the portal database,
@@ -116,16 +121,22 @@ export async function recordApprovalOf(
 /**
  * The step an approval's refusal is named by. Three are waiting, not failing: the approval is with
  * the API, and the database will take it once the tenant has paid, its sign-in is in order or a
- * place is free, so the reconcile tries again. A tenant that has left is refused for good.
+ * place is free, so the reconcile tries again. A tenant that has left is refused for good, and one
+ * the register does not hold has its own step, so the reconciler reports it once and goes on.
  */
 function stepOf(error: unknown): string {
   if (error instanceof TenantReturnRefusedError) return RETURN_REFUSED;
+  // No register row (a sign-up that lapsed): not waiting on anything, and tried again each pass.
+  if (error instanceof TenantNotRegisteredError) return TENANT_NOT_REGISTERED;
   if (error instanceof TenantNotPaidError) return NOT_PAID;
   if (error instanceof TenantSignInNotReadyError) return SIGN_IN_NOT_READY;
   if (error instanceof TenantNameMissingError) return NAME_MISSING;
   if (error instanceof NoPlacementCapacityError) return NO_FREE_PLACE;
   return 'record-approval';
 }
+
+/** The step named when an approval's tenant is not in the register. */
+export const TENANT_NOT_REGISTERED = 'approval-tenant-not-registered';
 
 type Page = (bound: true, identity: Signed) => Promise<string>;
 type Action = (bound: true, identity: Signed, form: URLSearchParams) => Promise<string>;
@@ -189,6 +200,8 @@ const BLOCKERS: readonly (ApprovalBlocker | 'not-registered')[] = [
   'returned',
   'not-registered',
 ];
+/** Where an approval lands when its sign-up has lapsed and been freed: refused before the API is asked. */
+export const SIGNUP_LAPSED_PATH = '/requests/signup-lapsed';
 /** Where an approval refused for documents the tenant has not accepted lands; the kinds are in the path. */
 export const DOCUMENTS_NOT_ACCEPTED_PATH = '/requests/documents-not-accepted';
 /** Where an approval lands when this deployment cannot yet read acceptance: refused by name, nothing changed. */
@@ -243,9 +256,13 @@ export function createRequestsScreen(
   ownerOrgId: string,
   signupAddressOf: SignupAddressOf,
   recordApproval?: RecordApproval,
-  checks?: ApprovalChecks
+  checks?: ApprovalChecks,
+  registeredAmong?: RegisteredAmong,
+  lock?: SignupLock
 ): RequestsScreen {
   if (provisioning === undefined) return NONE;
+  const exclusive = <T>(work: () => Promise<T>): Promise<T> =>
+    lock === undefined ? work() : lock.exclusive(work);
 
   const call = () => ({
     baseUrl: provisioning.baseUrl,
@@ -290,6 +307,15 @@ export function createRequestsScreen(
     // answered with its original approval, and a professional enquiry is
     // refused by the API whatever it carries.
     const waiting = (await list('pending')).find((request) => request.request_id === requestId);
+    // A sign-up that lapsed has no register row to approve: refused here, before the API is
+    // asked, so no approval is ever held that the database cannot take.
+    if (
+      waiting !== undefined &&
+      registeredAmong !== undefined &&
+      !(await registeredAmong([waiting.tenant_id])).has(waiting.tenant_id)
+    ) {
+      return SIGNUP_LAPSED_PATH;
+    }
     // The same rules the database holds, before the API is asked, so the API's ledger never
     // holds an approval the database refused. A request already approved is only recorded again.
     if (waiting?.tier === 'essentials') {
@@ -340,7 +366,18 @@ export function createRequestsScreen(
   }
 
   const queue: Page = async () => {
-    const [pending, approved] = await Promise.all([list('pending'), list('approved')]);
+    const [listed, approved] = await Promise.all([list('pending'), list('approved')]);
+    // A sign-up that lapsed is never offered: only requests whose tenant the register holds.
+    const held =
+      registeredAmong === undefined
+        ? undefined
+        : await registeredAmong(listed.map((request) => request.tenant_id));
+    const pending =
+      held === undefined ? listed : listed.filter((request) => held.has(request.tenant_id));
+    const lapsed =
+      listed.length > pending.length
+        ? `<p>REQUESTS_LAPSED ${listed.length - pending.length}</p>`
+        : '';
     const readiness = await Promise.all(
       pending.map((request) =>
         checks === undefined || request.tier !== 'essentials'
@@ -368,7 +405,7 @@ export function createRequestsScreen(
             .reverse()
             .map(approvedItem)
             .join('')}</ul>`;
-    return `<h1>REQUESTS_HEADING</h1>${waiting}${done}`;
+    return `<h1>REQUESTS_HEADING</h1>${waiting}${lapsed}${done}`;
   };
 
   const outcome =
@@ -387,7 +424,8 @@ export function createRequestsScreen(
 
   const approveAction: Action = async (_bound, identity, form) => {
     if (identity.orgId !== ownerOrgId) throw new ProvisioningError('not-owner');
-    return approve(form.get('request_id') ?? '');
+    // One thing at a time with the expiry tick (see signupLock.ts).
+    return exclusive(() => approve(form.get('request_id') ?? ''));
   };
 
   /** The one click for an unpaid customer: the invoice reference, marked paid, approved. */
@@ -397,7 +435,7 @@ export function createRequestsScreen(
     // Without the database's rules in this process there is nothing to mark paid in.
     if (checks === undefined) return NOT_APPROVABLE_PATH;
     if (reference === '' || !referenceIsAcceptable(reference)) return REFERENCE_REFUSED_PATH;
-    return approve(form.get('request_id') ?? '', reference);
+    return exclusive(() => approve(form.get('request_id') ?? '', reference));
   };
 
   return {
@@ -414,6 +452,7 @@ export function createRequestsScreen(
       ...Object.fromEntries(
         WAITING_STEPS.map((step) => [`${WAITING_PATH}/${step}`, outcome(waitingLine(step))])
       ),
+      [SIGNUP_LAPSED_PATH]: outcome('REQUEST_SIGNUP_LAPSED'),
       [DOCUMENTS_GATE_NOT_CONFIGURED_PATH]: outcome('DOCUMENTS_GATE_NOT_CONFIGURED'),
       [DOCUMENTS_NOT_ACCEPTED_PATH]: documentsRefusal([]),
       ...Object.fromEntries(

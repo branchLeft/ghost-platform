@@ -8,6 +8,7 @@ import {
   RETURN_REFUSED,
   recordApprovalOf,
   waitingStepOf,
+  TENANT_NOT_REGISTERED,
   type ProvisioningOptions,
   type RecordApproval,
   type WaitingStep,
@@ -56,24 +57,41 @@ export interface ReconcileOutcome {
    * tried again, and not counted in `failed`. Present only when there is one.
    */
   readonly refused?: number;
+  /**
+   * Approvals for a tenant the register does not hold now (a sign-up that lapsed before the write).
+   * Each is reported once as a named fault while it stays so, and is tried again at every pass in
+   * case the row appears; when it is written, that is reported once. They are not `failed`: with
+   * no row there is nothing for the expiry to free, so they do not hold it back.
+   */
+  readonly missing: number;
 }
 
 export interface ApprovalReconciler {
   /** Runs one pass; a pass already running is joined, not doubled. */
   run(): Promise<ReconcileOutcome>;
+  /**
+   * Runs one pass that begins now: a pass already running is waited for and not joined, because
+   * it read the API's list earlier and so cannot say what the API holds at this moment. The
+   * expiry needs that, and only that.
+   */
+  fresh(): Promise<ReconcileOutcome>;
 }
 
 const CALL_TIMEOUT_MS = 5000;
 
 export function createApprovalReconciler(
   provisioning: ProvisioningOptions,
-  record: RecordApproval
+  record: RecordApproval,
+  onFault: (line: string) => void = () => undefined
 ): ApprovalReconciler {
   // Approvals this process has already seen written. The table is append-only, so one that was
   // written stays written; a later pass need not ask again.
   const written = new Set<string>();
   // Approvals refused for good this run: asking again could only be refused again.
   const refusedIds = new Set<string>();
+  // Approvals whose tenant is not in the register, already reported. Never dropped: each is tried
+  // again every pass, and leaves this set (with one report) when its write goes through.
+  const reported = new Set<string>();
   let running: Promise<ReconcileOutcome> | undefined;
 
   const call = () => ({
@@ -104,18 +122,33 @@ export function createApprovalReconciler(
     let recorded = 0;
     let failed = 0;
     const waiting: Partial<Record<WaitingStep, number>> = {};
+    let missing = 0;
     for (const approval of all) {
       if (written.has(approval.approval_id) || refusedIds.has(approval.approval_id)) continue;
       try {
         await recordApprovalOf(record, approval);
         written.add(approval.approval_id);
         recorded += 1;
+        if (reported.delete(approval.approval_id)) {
+          onFault(
+            `ApprovalReconcile recovered: approval ${approval.approval_id} is written, its tenant is registered`
+          );
+        }
       } catch (error) {
         const step = waitingStepOf(error);
         if (step !== undefined) {
           waiting[step] = (waiting[step] ?? 0) + 1;
         } else if (error instanceof ProvisioningError && error.message === RETURN_REFUSED) {
           refusedIds.add(approval.approval_id);
+        } else if (error instanceof ProvisioningError && error.message === TENANT_NOT_REGISTERED) {
+          // No row to write against: say so once, keep the approval, try it again next pass.
+          missing += 1;
+          if (!reported.has(approval.approval_id)) {
+            reported.add(approval.approval_id);
+            onFault(
+              `ApprovalReconcile fault: approval ${approval.approval_id} names a tenant that is not registered`
+            );
+          }
         } else {
           failed += 1;
         }
@@ -126,16 +159,23 @@ export function createApprovalReconciler(
       recorded,
       failed,
       ...(Object.keys(waiting).length > 0 ? { waiting } : {}),
+      missing,
       ...(refusedIds.size > 0 ? { refused: refusedIds.size } : {}),
     };
   }
 
+  function run(): Promise<ReconcileOutcome> {
+    running ??= pass().finally(() => {
+      running = undefined;
+    });
+    return running;
+  }
+
   return {
-    run() {
-      running ??= pass().finally(() => {
-        running = undefined;
-      });
-      return running;
+    run,
+    async fresh() {
+      while (running !== undefined) await running.catch(() => undefined);
+      return run();
     },
   };
 }

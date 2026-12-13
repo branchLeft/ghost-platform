@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { FOREIGN_KEY_VIOLATION, readDatabaseError } from './databaseError.js';
 import type { Tx } from './db.js';
 import { approvalInsert } from './owner/insertShapes.js';
 import {
@@ -9,6 +10,7 @@ import {
   type RecordedApproval,
 } from './approvals.js';
 import { approval } from './schema.js';
+import { TenantNotRegisteredError } from './tenant/session.js';
 
 /**
  * The one write of the approval ledger: `OwnerDb.approveAndPlace` is the only way in from the
@@ -19,22 +21,31 @@ import { approval } from './schema.js';
 /**
  * Inserts the approval, or finds the one already recorded under its id, in the
  * caller's transaction. The same id with a different tenant, time or scopes is
- * refused with `ApprovalConflictError`.
+ * refused with `ApprovalConflictError`. A tenant whose register row is not there (never was, or a
+ * sign-up that lapsed) is refused with `TenantNotRegisteredError`, not the table's own text.
  */
 export async function recordApprovalIn(
   tx: Tx,
   wanted: RecordedApproval
 ): Promise<{ approval: RecordedApproval; inserted: boolean }> {
-  const added = await tx
-    .insert(approvalInsert)
-    .values({
-      approvalId: wanted.approvalId,
-      tenantId: wanted.tenantId,
-      approvedAt: wanted.approvedAt,
-      scopes: [...wanted.scopes],
-    })
-    .onConflictDoNothing({ target: approvalInsert.approvalId })
-    .returning({ approvalId: approvalInsert.approvalId });
+  let added;
+  try {
+    added = await tx
+      .insert(approvalInsert)
+      .values({
+        approvalId: wanted.approvalId,
+        tenantId: wanted.tenantId,
+        approvedAt: wanted.approvedAt,
+        scopes: [...wanted.scopes],
+      })
+      .onConflictDoNothing({ target: approvalInsert.approvalId })
+      .returning({ approvalId: approvalInsert.approvalId });
+  } catch (error) {
+    if (readDatabaseError(error)?.code === FOREIGN_KEY_VIOLATION) {
+      throw new TenantNotRegisteredError();
+    }
+    throw error;
+  }
   const [row] = await tx.select().from(approval).where(eq(approval.approvalId, wanted.approvalId));
   if (row === undefined) throw new Error('the approval was neither recorded nor found');
   const have = deriveApproval(row);

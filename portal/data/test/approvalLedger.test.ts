@@ -10,7 +10,7 @@ import {
   ONBOARDING_APPROVAL_SCOPES,
   parseApproval,
 } from '../src/approvals.js';
-import { OwnerDb } from '../src/owner/index.js';
+import { OwnerDb, TenantNotRegisteredError } from '../src/owner/index.js';
 import { TenantDb, bindTenant } from '../src/tenant/index.js';
 import {
   TENANT_A,
@@ -160,7 +160,8 @@ describe('recording an approval', () => {
         scopes: ONBOARDING,
       })
     );
-    expect(rootMessage(error)).toMatch(/approval_tenant_id_tenant_register_tenant_id_fk/);
+    // The table's foreign key refuses it; the owner entry point names that refusal.
+    expect(error).toBeInstanceOf(TenantNotRegisteredError);
   });
 });
 

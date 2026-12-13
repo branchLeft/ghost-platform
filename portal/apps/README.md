@@ -740,6 +740,13 @@ not tried again). The reconcile counts a waiting approval under its reason
 (`waiting`, never `failed`), tries it again at each pass, and goes on to the
 approvals after it; the queue says `APPROVALS_WAITING_*` with the count.
 
+The sign-up expiry (a sign-up nobody approved or paid for is freed after 30 days) counts a
+waiting approval as unwritten: while the API holds an approval the database has held back for now,
+the tick frees nothing, so an approved customer is never freed unpaid. The click and the tick take
+one lock between them, Pay and approve included, so the click never reaches the API while the tick
+is deciding what lapsed. A sign-up already freed is refused before the API is asked
+(`REQUEST_SIGNUP_LAPSED`), ahead of the checks above.
+
 When only payment stands in the way, the row carries one form, a post to
 `/requests/pay-and-approve` with the invoice reference. It checks the reference
 as the billing screen does, then every other rule, and only then marks the

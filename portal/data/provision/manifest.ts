@@ -206,6 +206,8 @@ const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
 const DEMO_END = '0027_demo_end_request';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
+/** An abandoned sign-up frees its name after 30 days. */
+const SIGNUP_EXPIRY = '0030_signup_expiry';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -345,6 +347,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
       identity: 'portal.accept_signup(pg_catalog.text,pg_catalog.text)',
       since: TENANT_SIGNUP,
       grants: [],
+    },
+    // Frees the sign-ups nobody approved or paid for in 30 days. Only the owner role's
+    // console timer calls it; it takes no argument, so no caller can shorten the term.
+    {
+      kind: 'function',
+      identity: 'portal.expire_signups()',
+      since: SIGNUP_EXPIRY,
+      grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
     },
     {
       kind: 'schema',
@@ -881,6 +891,12 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=f2a930953026a2a360bd86d071640e87f996b5a23da9d54d0586615d0edb3eec lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.expire_signups()': {
+    since: SIGNUP_EXPIRY,
+    definer: true,
+    fingerprint:
+      'src=48d2cfdf4903b5ae26296fe812f4f9705655888b49d1c78b80b3f73d21fb5bb1 lang=plpgsql volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {
     since: STATUS_READ,

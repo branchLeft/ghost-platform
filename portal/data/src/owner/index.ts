@@ -1,4 +1,15 @@
-import { and, arrayContains, asc, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import {
+  and,
+  arrayContains,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  sql,
+} from 'drizzle-orm';
 import type { Pool } from 'pg';
 import {
   TenantNotBillableError,
@@ -155,7 +166,7 @@ export {
 import { parseTenantId } from '../tenantId.js';
 import { parseTenantKind } from '../tenantKind.js';
 import { normaliseTenantName, TenantNameTakenError } from '../tenantName.js';
-import { readDatabaseError, UNIQUE_VIOLATION } from '../databaseError.js';
+import { FOREIGN_KEY_VIOLATION, readDatabaseError, UNIQUE_VIOLATION } from '../databaseError.js';
 import { TenantNotRegisteredError, type TenantRegistration } from '../tenant/session.js';
 
 export { InvalidTenantNameError, TenantNameTakenError } from '../tenantName.js';
@@ -824,19 +835,50 @@ export class OwnerDb {
     const billingReference = parseBillingReference(reference);
     return this.run(async (tx) => {
       await assertBillable(tx, id);
-      const [row] = await tx
-        .insert(tenantBilling)
-        .values({ tenantId: id, billingReference, paymentState: 'paid' })
-        .onConflictDoUpdate({
-          target: tenantBilling.tenantId,
-          set: {
-            billingReference,
-            paymentState: 'paid',
-            stateChangedAt: sql`CASE WHEN ${tenantBilling.paymentState} IS DISTINCT FROM 'paid' THEN now() ELSE ${tenantBilling.stateChangedAt} END`,
-          },
-        })
-        .returning();
-      return deriveBillingView(row!);
+      try {
+        const [row] = await tx
+          .insert(tenantBilling)
+          .values({ tenantId: id, billingReference, paymentState: 'paid' })
+          .onConflictDoUpdate({
+            target: tenantBilling.tenantId,
+            set: {
+              billingReference,
+              paymentState: 'paid',
+              stateChangedAt: sql`CASE WHEN ${tenantBilling.paymentState} IS DISTINCT FROM 'paid' THEN now() ELSE ${tenantBilling.stateChangedAt} END`,
+            },
+          })
+          .returning();
+        return deriveBillingView(row!);
+      } catch (error) {
+        // The register row went between the check and the write: the same refusal as a missing one.
+        if (readDatabaseError(error)?.code === FOREIGN_KEY_VIOLATION) {
+          throw new TenantNotRegisteredError();
+        }
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * Which of these tenant ids the register still holds, as a set: the console's check that a
+   * sign-up it is about to offer or approve has not lapsed. An id that is not a tenant id is
+   * simply absent. It writes nothing.
+   */
+  async registeredAmong(tenantIds: readonly string[]): Promise<ReadonlySet<string>> {
+    const ids = tenantIds.flatMap((id) => {
+      try {
+        return [parseTenantId(id)];
+      } catch {
+        return [];
+      }
+    });
+    if (ids.length === 0) return new Set();
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({ tenantId: tenantRegister.tenantId })
+        .from(tenantRegister)
+        .where(inArray(tenantRegister.tenantId, ids));
+      return new Set(rows.map((row) => row.tenantId));
     });
   }
 
@@ -1052,18 +1094,26 @@ export class OwnerDb {
     const paymentState = parsePaymentState(state);
     return this.run(async (tx) => {
       await assertBillable(tx, id);
-      const [row] = await tx
-        .insert(tenantBilling)
-        .values({ tenantId: id, paymentState })
-        .onConflictDoUpdate({
-          target: tenantBilling.tenantId,
-          set: {
-            paymentState,
-            stateChangedAt: sql`CASE WHEN ${tenantBilling.paymentState} IS DISTINCT FROM excluded.payment_state THEN now() ELSE ${tenantBilling.stateChangedAt} END`,
-          },
-        })
-        .returning();
-      return deriveBillingView(row!);
+      try {
+        const [row] = await tx
+          .insert(tenantBilling)
+          .values({ tenantId: id, paymentState })
+          .onConflictDoUpdate({
+            target: tenantBilling.tenantId,
+            set: {
+              paymentState,
+              stateChangedAt: sql`CASE WHEN ${tenantBilling.paymentState} IS DISTINCT FROM excluded.payment_state THEN now() ELSE ${tenantBilling.stateChangedAt} END`,
+            },
+          })
+          .returning();
+        return deriveBillingView(row!);
+      } catch (error) {
+        // The register row went between the check and the write: the same refusal as a missing one.
+        if (readDatabaseError(error)?.code === FOREIGN_KEY_VIOLATION) {
+          throw new TenantNotRegisteredError();
+        }
+        throw error;
+      }
     });
   }
 
@@ -1080,12 +1130,19 @@ export class OwnerDb {
     const billingReference = reference === null ? null : parseBillingReference(reference);
     return this.run(async (tx) => {
       await assertBillable(tx, id);
-      const [row] = await tx
-        .insert(tenantBilling)
-        .values({ tenantId: id, billingReference, paymentState: 'unpaid' })
-        .onConflictDoUpdate({ target: tenantBilling.tenantId, set: { billingReference } })
-        .returning();
-      return deriveBillingView(row!);
+      try {
+        const [row] = await tx
+          .insert(tenantBilling)
+          .values({ tenantId: id, billingReference, paymentState: 'unpaid' })
+          .onConflictDoUpdate({ target: tenantBilling.tenantId, set: { billingReference } })
+          .returning();
+        return deriveBillingView(row!);
+      } catch (error) {
+        if (readDatabaseError(error)?.code === FOREIGN_KEY_VIOLATION) {
+          throw new TenantNotRegisteredError();
+        }
+        throw error;
+      }
     });
   }
 
@@ -1243,6 +1300,22 @@ export class OwnerDb {
       if (changed.length === 0) return false;
       await tx.execute(sql`SELECT portal.erase_tenant_history(${id}::uuid)`);
       return true;
+    });
+  }
+
+  /**
+   * Frees the sign-ups nobody approved or paid for in 30 days, so their names and places can be
+   * taken again (`portal.expire_signups`, migration 0030). The term is set once, inside the
+   * function, and this method passes nothing, so it cannot be shortened from here. `freed` is
+   * how many sign-ups were removed; `heldBack` how many were old enough and kept, because
+   * another record names them or their account already names a real identity organisation.
+   */
+  async expireSignups(): Promise<{ readonly freed: number; readonly heldBack: number }> {
+    return this.run(async (tx) => {
+      const result = await tx.execute(sql`SELECT freed, held_back FROM portal.expire_signups()`);
+      const row = result.rows[0] as { freed: number; held_back: number } | undefined;
+      if (row === undefined) throw new Error('portal.expire_signups returned no row');
+      return { freed: Number(row.freed), heldBack: Number(row.held_back) };
     });
   }
 

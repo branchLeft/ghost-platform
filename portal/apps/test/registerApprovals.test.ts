@@ -1,12 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
-import {
-  createFixture,
-  rejection,
-  rootMessage,
-  type Fixture,
-  seedApproval,
-} from '../../data/test/helpers.js';
+import { createFixture, rejection, type Fixture, seedApproval } from '../../data/test/helpers.js';
 import {
   DbApprovalLedger,
   PortalDbReader,
@@ -71,7 +65,8 @@ describe('the approval of a tenant with no register row', () => {
         scopes: ['setup', 'web-address', 'first-deploy'],
       })
     );
-    expect(rootMessage(refused)).toContain('approval_tenant_id_tenant_register_tenant_id_fk');
+    // The approval table's foreign key refuses it; the owner entry point names that refusal.
+    expect(refused).toMatchObject({ name: 'TenantNotRegisteredError' });
     expect(await recorded()).toHaveLength(0);
   });
 
