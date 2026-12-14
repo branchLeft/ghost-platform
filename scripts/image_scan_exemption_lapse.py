@@ -2,17 +2,18 @@
 """Judge how close each image-scan exemption is to lapsing.
 
 Reads .image-scan-exemptions.json and reports every entry whose `expires` date is
-WARN_DAYS or fewer days away (WARNING), every entry already past its date (EXPIRED),
+inside the mode's window (WARNING: seven days for the schedule, six for the gate),
+every entry already past its date (EXPIRED),
 and any file that cannot be read as exemptions (UNREADABLE).
 
 The shared scan refuses the whole file once one entry is past its date, so a lapse
 stops every image build. A lapse is therefore reported a week early, and the same
 check runs on any pull request that touches the file.
 
-Exit status: 0 when every entry is more than WARN_DAYS away, 1 when any entry is
+Exit status: 0 when every entry is outside the mode's window, 1 when any entry is
 WARNING or EXPIRED, 2 when the file is UNREADABLE.
 
-Run: python3 scripts/image_scan_exemption_lapse.py [--file PATH] [--today YYYY-MM-DD]
+Run: python3 scripts/image_scan_exemption_lapse.py [--file PATH] [--today YYYY-MM-DD] [--mode schedule|gate]
 """
 
 from __future__ import annotations
@@ -25,7 +26,11 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-WARN_DAYS = 7
+# The scheduled run warns at seven days or fewer; the pull-request gate fails at
+# six days or fewer, so a renewal already short of the owner's week cannot merge.
+SCHEDULE_WARN_DAYS = 7
+GATE_WARN_DAYS = 6
+MODES = {"schedule": SCHEDULE_WARN_DAYS, "gate": GATE_WARN_DAYS}
 DEFAULT_FILE = Path(".image-scan-exemptions.json")
 DATE_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 REQUIRED_TEXT_KEYS = ("vulnerability", "package", "image")
@@ -101,14 +106,14 @@ def read_exemptions(path: Path) -> list[Exemption]:
     return exemptions
 
 
-def judge(exemptions: list[Exemption], today: datetime.date) -> list[Finding]:
+def judge(exemptions: list[Exemption], today: datetime.date, warn_days: int) -> list[Finding]:
     """Classify each entry. An entry is still valid on its own expiry date, as the shared scan allows."""
     findings: list[Finding] = []
     for exemption in exemptions:
         days_left = (exemption.expires - today).days
         if days_left < 0:
             status = EXPIRED
-        elif days_left <= WARN_DAYS:
+        elif days_left <= warn_days:
             status = WARNING
         else:
             status = OK
@@ -130,7 +135,9 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--file", type=Path, default=DEFAULT_FILE)
     parser.add_argument("--today", type=datetime.date.fromisoformat, default=None)
+    parser.add_argument("--mode", choices=sorted(MODES), default="schedule")
     args = parser.parse_args(argv)
+    warn_days = MODES[args.mode]
     today = args.today if args.today is not None else datetime.date.today()
 
     try:
@@ -139,12 +146,12 @@ def main(argv: list[str]) -> int:
         print(f"UNREADABLE: {error}")
         return EXIT_UNREADABLE
 
-    findings = judge(exemptions, today)
+    findings = judge(exemptions, today, warn_days)
     report = render(findings)
     if report:
         print(report)
         return EXIT_DUE
-    print(f"OK: {len(exemptions)} exemptions, none within {WARN_DAYS} days of lapsing")
+    print(f"OK: {len(exemptions)} exemptions, none within {warn_days} days of lapsing")
     return EXIT_QUIET
 
 
