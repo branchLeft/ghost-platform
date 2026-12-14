@@ -15,8 +15,21 @@ import {
   isPendingOrganisation as isPendingFromProspect,
   pendingOrganisationFor as pendingFromProspect,
 } from '../src/prospect/index.js';
-import { SIGNUP_KEY_VECTORS } from '../../../services/identity/test/signupKeyVectors.js';
 import { createFixture, type Fixture } from './helpers.js';
+
+// The known answers the identity command is held to too: one JSON file, read
+// here as JSON so this package's CI needs no tsconfig from the identity service.
+interface SignupKeyVector {
+  readonly name: string;
+  readonly subject: string;
+  readonly key: string;
+}
+const SIGNUP_KEY_VECTORS: readonly SignupKeyVector[] = JSON.parse(
+  readFileSync(
+    new URL('../../../services/identity/test/signupKeyVectors.json', import.meta.url),
+    'utf8'
+  )
+);
 
 // `account.signup_key` is what holds an identity to one open sign-up after a later job
 // replaces the `pending:` placeholder with the real organisation id. It holds the SHA-256
