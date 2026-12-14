@@ -148,7 +148,7 @@ describe('what the owner may enter', () => {
     expect(r.store.calls).toEqual([]);
   });
 
-  it('refuses a state outside the list, a non-UUID tenant, and an unregistered tenant', async () => {
+  it('refuses a state outside the list, a non-UUID tenant, and an unregistered tenant (named apart)', async () => {
     const r = await up();
     const browser = await r.ownerBrowser();
     expect((await r.post(browser, '/billing/state', STATE_FORM(REAL_A, 'settled'))).location).toBe(
@@ -165,7 +165,7 @@ describe('what the owner may enter', () => {
           STATE_FORM('55555555-5555-4555-8555-555555555555', 'paid')
         )
       ).location
-    ).toBe('/billing/refused/tenant');
+    ).toBe('/billing/refused/not-registered');
     expect(r.store.rows.has(REAL_A)).toBe(false);
   });
 

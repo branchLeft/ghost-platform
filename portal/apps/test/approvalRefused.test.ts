@@ -52,7 +52,13 @@ describe('the reconcile and an approval that is refused', () => {
       { baseUrl: started.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
       () => Promise.reject(new TenantReturnRefusedError())
     );
-    expect(await reconciler.run()).toEqual({ seen: 1, recorded: 0, failed: 0, refused: 1 });
+    expect(await reconciler.run()).toEqual({
+      seen: 1,
+      recorded: 0,
+      failed: 0,
+      missing: 0,
+      refused: 1,
+    });
     expect(afterClick).toBe(1);
   });
 
@@ -82,7 +88,7 @@ describe('the reconcile and an approval that is refused', () => {
         return Promise.reject(new NoPlacementCapacityError());
       }
     );
-    expect(await reconciler.run()).toEqual({ seen: 1, recorded: 0, failed: 1 });
+    expect(await reconciler.run()).toEqual({ seen: 1, recorded: 0, failed: 1, missing: 0 });
     await reconciler.run();
     expect(asked).toBe(2);
   });

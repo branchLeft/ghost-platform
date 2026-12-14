@@ -1,5 +1,6 @@
 import {
   ACCEPTABLE_KINDS,
+  TenantNotRegisteredError,
   TenantReturnRefusedError,
   type EstateSettings,
 } from 'ghost-platform-portal-data/owner';
@@ -15,6 +16,7 @@ import {
 import type { Signed } from '../shell/app.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
 import { KIND_LABEL } from './documentsScreen.js';
+import type { SignupLock } from './signupLock.js';
 
 /**
  * Where the owner console reaches the provisioning API, and the credential it
@@ -33,6 +35,9 @@ export interface ProvisioningOptions {
  * raised from, read with the owner role; undefined when there is none.
  */
 export type SignupAddressOf = (demoId: string) => Promise<string | undefined>;
+
+/** Which of these tenant ids the register still holds: a sign-up that lapsed is no longer there. */
+export type RegisteredAmong = (tenantIds: readonly string[]) => Promise<ReadonlySet<string>>;
 
 /**
  * Where an approval the API answered with is written to the portal database,
@@ -95,9 +100,16 @@ export async function recordApprovalOf(
   } catch (error) {
     // A tenant that has left is refused for good: the reconcile must not retry it.
     if (error instanceof TenantReturnRefusedError) throw new ProvisioningError(RETURN_REFUSED);
-    throw new ProvisioningError('record-approval');
+    // A tenant the register does not hold: its own named step, so the reconciler reports it once
+    // and goes on, trying it again each pass in case the row appears.
+    throw new ProvisioningError(
+      error instanceof TenantNotRegisteredError ? TENANT_NOT_REGISTERED : 'record-approval'
+    );
   }
 }
+
+/** The step named when an approval's tenant is not in the register. */
+export const TENANT_NOT_REGISTERED = 'approval-tenant-not-registered';
 
 type Page = (bound: true, identity: Signed) => Promise<string>;
 type Action = (bound: true, identity: Signed, form: URLSearchParams) => Promise<string>;
@@ -128,6 +140,8 @@ export const QUEUE_PATH = '/requests';
 export const APPROVE_PATH = '/requests/approve';
 export const NOT_FOUND_PATH = '/requests/not-found';
 export const NOT_APPROVABLE_PATH = '/requests/not-approvable';
+/** Where an approval lands when its sign-up has lapsed and been freed: refused before the API is asked. */
+export const SIGNUP_LAPSED_PATH = '/requests/signup-lapsed';
 /** Where an approval refused for documents the tenant has not accepted lands; the kinds are in the path. */
 export const DOCUMENTS_NOT_ACCEPTED_PATH = '/requests/documents-not-accepted';
 /** Where an approval lands when this deployment cannot yet read acceptance: refused by name, nothing changed. */
@@ -181,9 +195,13 @@ export function createRequestsScreen(
   provisioning: ProvisioningOptions | undefined,
   ownerOrgId: string,
   signupAddressOf: SignupAddressOf,
-  recordApproval?: RecordApproval
+  recordApproval?: RecordApproval,
+  registeredAmong?: RegisteredAmong,
+  lock?: SignupLock
 ): RequestsScreen {
   if (provisioning === undefined) return NONE;
+  const exclusive = <T>(work: () => Promise<T>): Promise<T> =>
+    lock === undefined ? work() : lock.exclusive(work);
 
   const call = () => ({
     baseUrl: provisioning.baseUrl,
@@ -206,6 +224,15 @@ export function createRequestsScreen(
     // answered with its original approval, and a professional enquiry is
     // refused by the API whatever it carries.
     const waiting = (await list('pending')).find((request) => request.request_id === requestId);
+    // A sign-up that lapsed has no register row to approve: refused here, before the API is
+    // asked, so no approval is ever held that the database cannot take.
+    if (
+      waiting !== undefined &&
+      registeredAmong !== undefined &&
+      !(await registeredAmong([waiting.tenant_id])).has(waiting.tenant_id)
+    ) {
+      return SIGNUP_LAPSED_PATH;
+    }
     let body: { signup_address: string } | undefined;
     if (waiting?.tier === 'essentials') {
       const address = await signupAddressOf(waiting.demo_id);
@@ -240,7 +267,18 @@ export function createRequestsScreen(
   }
 
   const queue: Page = async () => {
-    const [pending, approved] = await Promise.all([list('pending'), list('approved')]);
+    const [listed, approved] = await Promise.all([list('pending'), list('approved')]);
+    // A sign-up that lapsed is never offered: only requests whose tenant the register holds.
+    const held =
+      registeredAmong === undefined
+        ? undefined
+        : await registeredAmong(listed.map((request) => request.tenant_id));
+    const pending =
+      held === undefined ? listed : listed.filter((request) => held.has(request.tenant_id));
+    const lapsed =
+      listed.length > pending.length
+        ? `<p>REQUESTS_LAPSED ${listed.length - pending.length}</p>`
+        : '';
     const waiting =
       pending.length === 0
         ? '<p>REQUESTS_EMPTY</p>'
@@ -255,7 +293,7 @@ export function createRequestsScreen(
             .reverse()
             .map(approvedItem)
             .join('')}</ul>`;
-    return `<h1>REQUESTS_HEADING</h1>${waiting}${done}`;
+    return `<h1>REQUESTS_HEADING</h1>${waiting}${lapsed}${done}`;
   };
 
   const outcome =
@@ -274,7 +312,8 @@ export function createRequestsScreen(
 
   const approveAction: Action = async (_bound, identity, form) => {
     if (identity.orgId !== ownerOrgId) throw new ProvisioningError('not-owner');
-    return approve(form.get('request_id') ?? '');
+    // One thing at a time with the expiry tick (see signupLock.ts).
+    return exclusive(() => approve(form.get('request_id') ?? ''));
   };
 
   return {
@@ -283,6 +322,7 @@ export function createRequestsScreen(
       [QUEUE_PATH]: queue,
       [NOT_FOUND_PATH]: outcome('REQUEST_NOT_FOUND'),
       [NOT_APPROVABLE_PATH]: outcome('REQUEST_NOT_APPROVABLE'),
+      [SIGNUP_LAPSED_PATH]: outcome('REQUEST_SIGNUP_LAPSED'),
       [DOCUMENTS_GATE_NOT_CONFIGURED_PATH]: outcome('DOCUMENTS_GATE_NOT_CONFIGURED'),
       [DOCUMENTS_NOT_ACCEPTED_PATH]: documentsRefusal([]),
       ...Object.fromEntries(
