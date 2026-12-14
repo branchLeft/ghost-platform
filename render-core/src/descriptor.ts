@@ -97,13 +97,6 @@ export type TransportSpec =
 export type SendingIdentitySpec =
   | { readonly kind: 'demo'; readonly localPart: string }
   | { readonly kind: 'tenant'; readonly domain: string; readonly dkimSelector: string }
-  /**
-   * A site on the platform's own subdomain, `<slug>.sites.publicpress.co.uk`.
-   * `slug` is the site's web label and must equal the descriptor's own slug,
-   * so one site cannot send as another. The domain is derived, never stored.
-   * Only this arm and the tenant arm may name a sending domain; the bare
-   * platform domain is never a sender.
-   */
   | { readonly kind: 'site'; readonly slug: string };
 
 /**
