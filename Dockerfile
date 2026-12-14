@@ -10,6 +10,52 @@
 # a bare major tag) so a rebuild is reproducible and a base-image swap is
 # always a visible, reviewed diff. Verified locally: `docker pull
 # ghost:6.76.0-alpine` resolves to this digest as of 2026-11-11.
+# The themes stage. Its one RUN runs Node, and under arm64 emulation Node dies
+# at random with "Illegal instruction" (exit 132). Everything it writes is a
+# plain file (theme sources, fonts, licences, text patches' results) that is
+# the same on any processor, so it runs on the build machine's own platform
+# and the arm64 image copies the result in. No compiled file is built here or
+# copied. Same digest-pinned base as the image below.
+FROM --platform=$BUILDPLATFORM ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e AS themes
+
+# The bundled themes and the curated fonts (themes/README.md). Every Ghost-
+# authored open-source theme without a technical blocker, each fetched at a
+# full commit SHA and checked against a pinned content hash, with its licence
+# file and copyright kept. The fonts are the open-licence set, fetched the same
+# way and served from each theme's own assets/platform-fonts/, so a font is
+# always a file on the tenant's origin. After the check, each theme gets the font
+# choice (fetch.mjs --platform-fonts): two theme settings and a partial that
+# links that theme's own fonts.css only when a font is chosen. verify.mjs fails
+# the build if a theme or font differs from its pin, lacks its licence, or
+# references any outside origin. Casper and Source ship in the base image and
+# are checked in place. Fetching needs the network, like `apk add` in the image;
+# the Node already in the base image runs it and nothing is installed. Seeded into
+# the content directory by the base image's entrypoint, theme by theme.
+# The platform's footer credit goes in after the pins are checked
+# (themes/footer-credit/README.md): one patch per theme, applied with no fuzz,
+# prints it in place of Ghost's own credit, which it carries as a link. `patch` is a
+# build-time tool only: installed, used and removed in this one stage.
+COPY themes/fetch.mjs themes/verify.mjs themes/manifest.json themes/shipped-trees.txt /tmp/themes/
+COPY themes/lib/ /tmp/themes/lib/
+COPY themes/licences/ /tmp/themes/licences/
+COPY themes/footer-credit/ /tmp/themes/footer-credit/
+RUN set -e \
+    && node /tmp/themes/fetch.mjs --out /tmp/themes-bundle \
+    && node /tmp/themes/verify.mjs --bundle /tmp/themes-bundle --base-themes /var/lib/ghost/current/content/themes \
+    && cp /tmp/themes/shipped-trees.txt /var/lib/ghost/bundled-theme-pins.txt \
+    && cp -R /tmp/themes-bundle/themes/. /var/lib/ghost/content.orig/themes/ \
+    && apk add --no-cache patch \
+    && sh /tmp/themes/footer-credit/apply.sh /var/lib/ghost/content.orig/themes \
+    && apk del patch \
+    && for theme in /var/lib/ghost/content.orig/themes/*; do \
+         mkdir -p "$theme/assets/platform-fonts" || exit 1; \
+         cp -R /tmp/themes-bundle/fonts/. "$theme/assets/platform-fonts/" || exit 1; \
+         node /tmp/themes/fetch.mjs --platform-fonts "$theme" || exit 1; \
+         chown -R node:node "$theme/" || exit 1; \
+       done \
+    && rm -rf /tmp/themes /tmp/themes-bundle
+
+# The image itself: the same digest-pinned Ghost base as the themes stage.
 FROM ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e
 
 # Alpine 3.24 userland. The Ghost image is built on Alpine 3.23, which carries
@@ -160,42 +206,11 @@ RUN cd /tmp/kalotyp \
 COPY --chown=node:node vendor/kalotyp/kalotyp.js vendor/kalotyp/kalotyp.css vendor/kalotyp/LICENSE /var/lib/ghost/current/core/built/admin/assets/kalotyp/
 RUN rm -rf /tmp/kalotyp
 
-# The bundled themes and the curated fonts (themes/README.md). Every Ghost-
-# authored open-source theme without a technical blocker, each fetched at a
-# full commit SHA and checked against a pinned content hash, with its licence
-# file and copyright kept. The fonts are the open-licence set, fetched the same
-# way and served from each theme's own assets/platform-fonts/, so a font is
-# always a file on the tenant's origin. After the check, each theme gets the font
-# choice (fetch.mjs --platform-fonts): two theme settings and a partial that
-# links that theme's own fonts.css only when a font is chosen. verify.mjs fails
-# the build if a theme or font differs from its pin, lacks its licence, or
-# references any outside origin. Casper and Source ship in the base image (digest-pinned above) and
-# are checked in place. Fetching needs the network, like `apk add` above; the
-# Node already in the base image runs it and nothing is installed. Seeded into
-# the content directory by the base image's entrypoint, theme by theme.
-# The platform's footer credit goes in after the pins are checked
-# (themes/footer-credit/README.md): one patch per theme, applied with no fuzz,
-# prints it in place of Ghost's own credit, which it carries as a link. `patch` is a
-# build-time tool only: installed, used and removed in this one layer.
-COPY themes/fetch.mjs themes/verify.mjs themes/manifest.json themes/shipped-trees.txt /tmp/themes/
-COPY themes/lib/ /tmp/themes/lib/
-COPY themes/licences/ /tmp/themes/licences/
-COPY themes/footer-credit/ /tmp/themes/footer-credit/
-RUN set -e \
-    && node /tmp/themes/fetch.mjs --out /tmp/themes-bundle \
-    && node /tmp/themes/verify.mjs --bundle /tmp/themes-bundle --base-themes /var/lib/ghost/current/content/themes \
-    && cp /tmp/themes/shipped-trees.txt /var/lib/ghost/bundled-theme-pins.txt \
-    && cp -R /tmp/themes-bundle/themes/. /var/lib/ghost/content.orig/themes/ \
-    && apk add --no-cache patch \
-    && sh /tmp/themes/footer-credit/apply.sh /var/lib/ghost/content.orig/themes \
-    && apk del patch \
-    && for theme in /var/lib/ghost/content.orig/themes/*; do \
-         mkdir -p "$theme/assets/platform-fonts" || exit 1; \
-         cp -R /tmp/themes-bundle/fonts/. "$theme/assets/platform-fonts/" || exit 1; \
-         node /tmp/themes/fetch.mjs --platform-fonts "$theme" || exit 1; \
-         chown -R node:node "$theme/" || exit 1; \
-       done \
-    && rm -rf /tmp/themes /tmp/themes-bundle
+# The bundled themes and the curated fonts are built in the themes stage at the
+# top of this file, not here: see there for why, and for what each step does.
+# They are copied in as the plain files that stage wrote, owned as it left them.
+COPY --from=themes --chown=node:node /var/lib/ghost/content.orig/themes/ /var/lib/ghost/content.orig/themes/
+COPY --from=themes /var/lib/ghost/bundled-theme-pins.txt /var/lib/ghost/bundled-theme-pins.txt
 
 # Runtime hardening, one layer: what the tenant container runs is Ghost on
 # Node and nothing else, so what the base image carries for building or
