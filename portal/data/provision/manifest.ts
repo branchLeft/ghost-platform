@@ -338,13 +338,18 @@ export function manifest(major: number, database: string): readonly ManifestObje
       grants: [],
     },
     // The sign-up: makes the register row and its account for a visitor, which the
-    // visitor-facing role holds no privilege to do. Nobody holds EXECUTE on it here;
-    // giving it to the front door's role is a separate change.
+    // visitor-facing role holds no privilege to do. The front door's login (the
+    // prospect role, and nothing else) may call it and nothing more. The grant is
+    // part of the object's entry, so it is given when migration TENANT_SIGNUP creates
+    // the function, and a principal created later is given it by catch-up only once
+    // that migration is applied. Before it, the function does not exist and no
+    // statement is made, so the principals step and the migration can run in either
+    // order without a refusal.
     {
       kind: 'function',
       identity: 'portal.accept_signup(pg_catalog.text,pg_catalog.text)',
       since: TENANT_SIGNUP,
-      grants: [],
+      grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
     },
     {
       kind: 'schema',

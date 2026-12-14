@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import {
+  manifest,
+  grantsAt,
+  principalNames,
+  type ManifestObject,
+  type Principal,
+} from '../provision/manifest.js';
+import { catchUpGrantStatements, grantStatements } from '../provision/provision.js';
+
+// The one grant that lets the front door's login start a sign-up. It is the
+// function's whole ACL beyond the owner's, given to the prospect role alone, and
+// it is part of the entry for migration 0029, so it is applied when that migration
+// creates the function and never before.
+
+const MIGRATION = '0029_tenant_signup';
+const IDENTITY = 'portal.accept_signup(pg_catalog.text,pg_catalog.text)';
+const MAJOR = 17;
+const GRANT_STATEMENT =
+  'GRANT EXECUTE ON FUNCTION portal.accept_signup(pg_catalog.text,pg_catalog.text) TO "portal_prospect"';
+const NAMES = principalNames(
+  'portal_tenant_login',
+  'portal_owner_login',
+  'portal_provisioner_login',
+  'portal_prospect_login',
+  'portal_controller_login',
+  'portal_documents_reader_login',
+  'portal_migrator_login'
+);
+
+function acceptSignup(): ManifestObject {
+  const found = manifest(MAJOR, 'portal').find((o) => o.identity === IDENTITY);
+  if (found === undefined) throw new Error('accept_signup is not in the manifest');
+  return found;
+}
+
+describe('the sign-up function grant', () => {
+  it('gives EXECUTE to the prospect role and to no other grantee or privilege', () => {
+    const object = acceptSignup();
+    expect(grantsAt(object, [MIGRATION])).toEqual([
+      { grantee: 'prospectRole', privileges: ['EXECUTE'] },
+    ]);
+    expect(object.added ?? []).toEqual([]);
+  });
+
+  it('is given by the migration that creates the function, to the prospect role alone', () => {
+    const statements = grantStatements(acceptSignup(), NAMES, MAJOR);
+    expect(statements.filter((s) => s.startsWith('GRANT'))).toEqual([GRANT_STATEMENT]);
+  });
+
+  it('order one: the principals step runs before the migration, so nothing is granted and nothing fails', () => {
+    // The function does not exist yet and the migration is not applied: catch-up
+    // makes no statement for it, even for a prospect login created in this run.
+    const created = new Set<Principal>(['prospectRole']);
+    expect(catchUpGrantStatements(acceptSignup(), [], created, NAMES)).toEqual([]);
+  });
+
+  it('order two: a prospect login created after the migration is applied is given EXECUTE by catch-up', () => {
+    const created = new Set<Principal>(['prospectRole']);
+    expect(catchUpGrantStatements(acceptSignup(), [MIGRATION], created, NAMES)).toEqual([
+      GRANT_STATEMENT,
+    ]);
+  });
+
+  it('a principal other than the prospect role is never given it by catch-up', () => {
+    const created = new Set<Principal>(['tenantRole', 'ownerRole', 'provisionerRole', 'controllerRole', 'documentsReaderRole']);
+    expect(catchUpGrantStatements(acceptSignup(), [MIGRATION], created, NAMES)).toEqual([]);
+  });
+});

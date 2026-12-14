@@ -143,10 +143,14 @@ cannot fill the register the approval API reads (it stops answering above 10,000
 The reserved names are read by a test from `infra/hosts/projects.ts`, the placement
 rings, the tiers and the products, which fails when one is not reserved.
 
-Nobody holds EXECUTE on `portal.accept_signup` in the manifest: giving it to
-`portal_prospect` is one manifest line in its own small change (an agent merge, no
-CODEOWNERS path). The organisation is attached, and the place allocated, by later steps;
-nothing here creates either.
+`portal.accept_signup` is executable by `portal_prospect` alone, and by no other role: the
+manifest's entry for it gives that one EXECUTE grant. The grant sits in the entry for
+`0029_tenant_signup`, so the migration that creates the function gives it, and a prospect
+login created later gets it by catch-up only once that migration is applied. Before the
+migration the function does not exist and nothing is granted, so the principals step and
+the migration run in either order without a refusal (`signupGrant.test.ts`). The
+organisation is attached, and the place allocated, by later steps; nothing here creates
+either.
 
 ### Raw SQL
 
