@@ -41,31 +41,48 @@ def document(*entries: dict[str, str]) -> str:
     return json.dumps({"exemptions": list(entries)})
 
 
-def run(path: Path, today: datetime.date = TODAY) -> tuple[int, str]:
+def run_mode(path: Path, mode: str, today: datetime.date = TODAY) -> tuple[int, str]:
     out = io.StringIO()
     with redirect_stdout(out):
-        code = lapse.main(["--file", str(path), "--today", today.isoformat()])
+        code = lapse.main(["--file", str(path), "--today", today.isoformat(), "--mode", mode])
     return code, out.getvalue()
 
 
+def run(path: Path, today: datetime.date = TODAY) -> tuple[int, str]:
+    return run_mode(path, "schedule", today)
+
+
 class JudgeTests(unittest.TestCase):
-    def status_for(self, days: int) -> str:
+    def status_for(self, days: int, warn_days: int) -> str:
         expires = TODAY + datetime.timedelta(days=days)
         exemption = lapse.Exemption("v", "p", "i", expires)
-        (finding,) = lapse.judge([exemption], TODAY)
+        (finding,) = lapse.judge([exemption], TODAY, warn_days)
         return finding.status
 
-    def test_eight_days_away_is_quiet(self) -> None:
-        self.assertEqual(self.status_for(8), lapse.OK)
+    def test_schedule_eight_days_away_is_quiet(self) -> None:
+        self.assertEqual(self.status_for(8, lapse.SCHEDULE_WARN_DAYS), lapse.OK)
 
-    def test_seven_days_away_warns(self) -> None:
-        self.assertEqual(self.status_for(7), lapse.WARNING)
+    def test_schedule_seven_days_away_warns(self) -> None:
+        self.assertEqual(self.status_for(7, lapse.SCHEDULE_WARN_DAYS), lapse.WARNING)
+
+    def test_schedule_six_days_away_warns(self) -> None:
+        self.assertEqual(self.status_for(6, lapse.SCHEDULE_WARN_DAYS), lapse.WARNING)
+
+    def test_gate_eight_days_away_is_quiet(self) -> None:
+        self.assertEqual(self.status_for(8, lapse.GATE_WARN_DAYS), lapse.OK)
+
+    def test_gate_seven_days_away_is_quiet(self) -> None:
+        self.assertEqual(self.status_for(7, lapse.GATE_WARN_DAYS), lapse.OK)
+
+    def test_gate_six_days_away_fails(self) -> None:
+        self.assertEqual(self.status_for(6, lapse.GATE_WARN_DAYS), lapse.WARNING)
 
     def test_expiring_today_warns_because_the_scan_still_accepts_it(self) -> None:
-        self.assertEqual(self.status_for(0), lapse.WARNING)
+        self.assertEqual(self.status_for(0, lapse.GATE_WARN_DAYS), lapse.WARNING)
 
-    def test_one_day_past_is_expired(self) -> None:
-        self.assertEqual(self.status_for(-1), lapse.EXPIRED)
+    def test_one_day_past_is_expired_in_both_modes(self) -> None:
+        self.assertEqual(self.status_for(-1, lapse.SCHEDULE_WARN_DAYS), lapse.EXPIRED)
+        self.assertEqual(self.status_for(-1, lapse.GATE_WARN_DAYS), lapse.EXPIRED)
 
 
 class FileTests(unittest.TestCase):
@@ -85,6 +102,16 @@ class FileTests(unittest.TestCase):
         code, out = run(write(self.directory, document(entry("2026-12-21"))))
         self.assertEqual(code, lapse.EXIT_DUE)
         self.assertIn("WARNING: ghcr.io/branchleft/example examplelib CVE-0000-0000 expires 2026-12-21 (7 days)", out)
+
+    def test_gate_mode_passes_seven_days_and_fails_six(self) -> None:
+        path = write(self.directory, document(entry("2026-12-21")))
+        self.assertEqual(run_mode(path, "gate")[0], lapse.EXIT_QUIET)
+        path = write(self.directory, document(entry("2026-12-20")))
+        self.assertEqual(run_mode(path, "gate")[0], lapse.EXIT_DUE)
+
+    def test_gate_mode_eight_days_quiet_six_days_fails(self) -> None:
+        self.assertEqual(run_mode(write(self.directory, document(entry("2026-12-22"))), "gate")[0], lapse.EXIT_QUIET)
+        self.assertEqual(run_mode(write(self.directory, document(entry("2026-12-20"))), "gate")[0], lapse.EXIT_DUE)
 
     def test_expired_entry_exits_due(self) -> None:
         code, out = run(write(self.directory, document(entry("2026-12-13"))))
