@@ -123,7 +123,7 @@ const TENANT_KIND_VALUES = ['demo', 'tenant'] as const;
 const DATABASE_KIND_VALUES = ['sqlite', 'mysql'] as const;
 const MEDIA_KIND_VALUES = ['local', 's3', 'gateway'] as const;
 const TRANSPORT_KIND_VALUES = ['queue', 'smtp'] as const;
-const SENDING_IDENTITY_KIND_VALUES = ['demo', 'tenant'] as const;
+const SENDING_IDENTITY_KIND_VALUES = ['demo', 'tenant', 'site'] as const;
 const HOSTNAME_KIND_VALUES = ['ours', 'theirs'] as const;
 const GATE_KIND_VALUES = ['none', 'passphrase'] as const;
 const BACKUP_KIND_VALUES = ['none', 'bucket-native'] as const;
@@ -239,6 +239,7 @@ const MAIL_BULK_KEYS = ['endpoint', 'domain', 'credentialRef'] as const;
 const MAIL_ROUTE_KEYS = ['primary', 'sweegoAllowance'] as const;
 const SENDING_IDENTITY_DEMO_KEYS = ['kind', 'localPart'] as const;
 const SENDING_IDENTITY_TENANT_KEYS = ['kind', 'domain', 'dkimSelector'] as const;
+const SENDING_IDENTITY_SITE_KEYS = ['kind', 'slug'] as const;
 const HOSTNAME_OURS_KEYS = ['kind', 'sub', 'gated'] as const;
 const HOSTNAME_THEIRS_KEYS = ['kind', 'fqdn', 'verifiedAt'] as const;
 const GATE_NONE_KEYS = ['kind'] as const;
@@ -453,6 +454,9 @@ function assertShape(descriptor: TenantStackDescriptor, owner: OwnerEmailPlaceme
   if (descriptor.mail.identity.kind === 'demo') {
     assertNoUnknownKeys(descriptor.mail.identity, SENDING_IDENTITY_DEMO_KEYS, 'mail.identity');
     assertString(descriptor.mail.identity.localPart, 'mail.identity.localPart');
+  } else if (descriptor.mail.identity.kind === 'site') {
+    assertNoUnknownKeys(descriptor.mail.identity, SENDING_IDENTITY_SITE_KEYS, 'mail.identity');
+    assertString(descriptor.mail.identity.slug, 'mail.identity.slug');
   } else {
     assertNoUnknownKeys(descriptor.mail.identity, SENDING_IDENTITY_TENANT_KEYS, 'mail.identity');
     assertString(descriptor.mail.identity.domain, 'mail.identity.domain');
@@ -866,6 +870,21 @@ function isNamedTenantZeroName(
   );
 }
 
+/**
+ * Web labels a site may not take: each one is a mailbox or service name that
+ * a site's sending subdomain would otherwise sit beside or impersonate.
+ */
+const SITE_RESERVED_LABELS: readonly string[] = [
+  'mail',
+  'noreply',
+  'www',
+  'postmaster',
+  'abuse',
+  'support',
+  'billing',
+  'security',
+];
+
 function validateMailIdentity(
   mail: TenantDescriptor['mail'],
   zones: ZoneConfig,
@@ -887,6 +906,31 @@ function validateMailIdentity(
         'mail.identity.localPart',
         `mail.identity.localPart "${mail.identity.localPart}" must be a well-formed email local ` +
           `part: letters, digits, "." "_" "-", starting and ending with a letter or digit.`
+      );
+    }
+    return;
+  }
+
+  if (mail.identity.kind === 'site') {
+    const siteSlug = mail.identity.slug;
+    if (!HOSTNAME_LABEL_PATTERN.test(siteSlug)) {
+      throw new FieldValidationError(
+        'mail.identity.slug',
+        `mail.identity.slug "${siteSlug}" must be a valid lower-case DNS label: it is the ` +
+          `site's sending subdomain.`
+      );
+    }
+    if (SITE_RESERVED_LABELS.includes(siteSlug)) {
+      throw new FieldValidationError(
+        'mail.identity.slug',
+        `mail.identity.slug "${siteSlug}" is reserved and may not name a site's sending subdomain.`
+      );
+    }
+    if (siteSlug !== slug) {
+      throw new FieldValidationError(
+        'mail.identity.slug',
+        `mail.identity.slug "${siteSlug}" must equal the descriptor's own slug "${slug}": one ` +
+          `site may not send as another.`
       );
     }
     return;
@@ -1483,9 +1527,9 @@ function checkTierVariants(descriptor: TenantStackDescriptor): void {
         `kind "tenant" requires media.kind "s3" or "gateway", got "${descriptor.media.kind}".`
       );
     }
-    if (descriptor.mail.identity.kind !== 'tenant') {
+    if (descriptor.mail.identity.kind !== 'tenant' && descriptor.mail.identity.kind !== 'site') {
       throw new TierMismatchError(
-        `kind "tenant" requires mail.identity.kind "tenant", got ` +
+        `kind "tenant" requires mail.identity.kind "tenant" or "site", got ` +
           `"${descriptor.mail.identity.kind}".`
       );
     }
