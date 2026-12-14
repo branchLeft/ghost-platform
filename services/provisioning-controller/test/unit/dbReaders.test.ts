@@ -256,6 +256,43 @@ describe('DbRegisterReader', () => {
   });
 });
 
+describe('the sites address of a real tenant without its own domain', () => {
+  const SITES = 'demo-tenant.sites.publicpress.co.uk';
+
+  it('gives a REAL tenant with no connected domain its address on the sites zone', async () => {
+    const { register } = registerOver([registerRow({ kind: 'REAL', hostnames: [] })]);
+    expect((await register.read(TENANT))?.hostnames).toEqual([SITES]);
+  });
+
+  it('keeps the own domain of a REAL tenant that has one, and gives no sites address', async () => {
+    const own = 'news.example.invalid';
+    const { register } = registerOver([registerRow({ kind: 'REAL', hostnames: [own] })]);
+    expect((await register.read(TENANT))?.hostnames).toEqual([own]);
+  });
+
+  it.each([
+    ['a DEMO slot with no domain', 'DEMO'],
+    ['a kind the schema does not hold', 'TEST'],
+  ])('keeps today’s names for %s', async (_label, kind) => {
+    const { register } = registerOver([registerRow({ kind, hostnames: [] })]);
+    expect((await register.read(TENANT))?.hostnames).toEqual([]);
+  });
+
+  it('gives a REAL tenant with no name no address, and lets the validator refuse it', async () => {
+    const { register } = registerOver([
+      registerRow({ kind: 'REAL', hostnames: [], tenant_name: null }),
+    ]);
+    expect((await register.read(TENANT))?.hostnames).toEqual([]);
+  });
+
+  it('reads the kind in the one register statement', async () => {
+    const { pool, register } = registerOver([]);
+    await register.read(TENANT);
+    const statement = pool.log.find((s) => s.includes('tenant_register')) ?? '';
+    expect(statement).toMatch(/r\.tenant_name, r\.kind,/);
+  });
+});
+
 describe('slotNameOf', () => {
   it('is the host and the slot number, and empty for an unplaced tenant', () => {
     expect(slotNameOf('app1', 0)).toBe('app1-0');
