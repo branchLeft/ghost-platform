@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { FieldValidationError } from '../src/brand.js';
 import { sendingDomainOf } from '../src/mail.js';
 import { validate } from '../src/validate.js';
 import { tenantDescriptor, TEST_ZONES } from './fixtures.js';
@@ -7,7 +6,7 @@ import { tenantDescriptor, TEST_ZONES } from './fixtures.js';
 /** The platform's own zones, with the owned domain that holds every site subdomain. */
 const OWNED_ZONES = {
   ...TEST_ZONES,
-  ownedDomains: ['publicpress.co.uk'],
+  ownedDomains: [...TEST_ZONES.ownedDomains, 'publicpress.co.uk'],
 };
 
 function siteBase() {
@@ -45,11 +44,8 @@ describe('the site sending identity arm', () => {
     (label) => {
       const base = siteBase();
       expect(() =>
-        validate(
-          { ...base, slug: label as typeof base.slug, mail: { ...base.mail, identity: { kind: 'site', slug: label } } },
-          OWNED_ZONES
-        )
-      ).toThrow(FieldValidationError);
+        validate({ ...base, mail: { ...base.mail, identity: { kind: 'site', slug: label } } }, OWNED_ZONES)
+      ).toThrow(/is reserved/);
     }
   );
 
@@ -67,7 +63,7 @@ describe('the site sending identity arm', () => {
     const base = siteBase();
     expect(() =>
       validate({ ...base, mail: { ...base.mail, identity: { kind: 'site', slug: 'someone-else' } } }, OWNED_ZONES)
-    ).toThrow(/mail\.identity/);
+    ).toThrow(/must equal the descriptor/);
   });
 });
 
