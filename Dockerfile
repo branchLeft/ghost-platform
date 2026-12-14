@@ -209,7 +209,12 @@ RUN rm -rf /tmp/kalotyp
 # The bundled themes and the curated fonts are built in the themes stage at the
 # top of this file, not here: see there for why, and for what each step does.
 # They are copied in as the plain files that stage wrote, owned as it left them.
+# content.orig/themes/casper and /source are symlinks into the running Ghost's own
+# themes, and the stage's footer patch and fonts were written through them: copy
+# those two real directories too, or the platform credit and fonts are lost.
 COPY --from=themes --chown=node:node /var/lib/ghost/content.orig/themes/ /var/lib/ghost/content.orig/themes/
+COPY --from=themes --chown=node:node /var/lib/ghost/versions/6.78.0/content/themes/casper/ /var/lib/ghost/versions/6.78.0/content/themes/casper/
+COPY --from=themes --chown=node:node /var/lib/ghost/versions/6.78.0/content/themes/source/ /var/lib/ghost/versions/6.78.0/content/themes/source/
 COPY --from=themes /var/lib/ghost/bundled-theme-pins.txt /var/lib/ghost/bundled-theme-pins.txt
 
 # Runtime hardening, one layer: what the tenant container runs is Ghost on
