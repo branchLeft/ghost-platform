@@ -228,7 +228,7 @@ jobs:
       - name: Decide whether the plan changes anything
         id: noop
         if: always()
-        uses: branchLeft/github-workflows/.github/actions/plan-has-changes@6112c2cbee056803c3747b63dbbb2d12b659d524 # v1.5.0
+        uses: branchLeft/github-workflows/.github/actions/plan-has-changes@2a3dec60864abc9e30bf5099b3554713aa6027b2 # v1.7.0
         with:
           preview-json: preview.json
           plan-file: preview-plan.json
@@ -383,7 +383,7 @@ jobs:
       - name: Decide whether the plan changes anything
         id: noop
         if: always()
-        uses: branchLeft/github-workflows/.github/actions/plan-has-changes@6112c2cbee056803c3747b63dbbb2d12b659d524 # v1.5.0
+        uses: branchLeft/github-workflows/.github/actions/plan-has-changes@2a3dec60864abc9e30bf5099b3554713aa6027b2 # v1.7.0
         with:
           preview-json: preview.json
           plan-file: preview-plan.json
