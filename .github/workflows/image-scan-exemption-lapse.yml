@@ -1,0 +1,102 @@
+name: Image-scan exemption lapse
+
+# Judges .image-scan-exemptions.json with scripts/image_scan_exemption_lapse.py.
+# On a pull request that touches the file, the check fails when any entry is
+# within 7 days of lapsing or already past, so a renewal cannot merge short.
+# Once a day it does the same and, when an entry is due, opens or updates ONE
+# open workspace issue naming the entries and their dates; when nothing is due
+# it closes that issue. The workspace issue is what reaches the owner's Desk.
+#
+# Filing uses the filing identity the major watcher already holds: a GitHub App
+# installation token limited to branchLeft/workspace with issues: write. The
+# job's own token cannot write another repository.
+
+on:
+  schedule:
+    # Not minute 0: scheduled runs at the top of the hour are dropped when GitHub is busy.
+    - cron: '31 6 * * *'
+  pull_request:
+    branches: [main]
+    paths:
+      - .image-scan-exemptions.json
+      - scripts/image_scan_exemption_lapse.py
+      - scripts/test_image_scan_exemption_lapse.py
+      - .github/workflows/image-scan-exemption-lapse.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-scan-exemption-lapse-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  judge:
+    name: Judge exemption expiry dates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6.0.0
+        with:
+          python-version: '3.12'
+
+      - name: Run the unit tests of the check
+        run: python3 -m unittest discover -s scripts -p 'test_image_scan_exemption_lapse.py'
+
+      - name: Judge the exemptions
+        id: judge
+        run: |
+          set +e
+          python3 scripts/image_scan_exemption_lapse.py --file .image-scan-exemptions.json > "$RUNNER_TEMP/verdict.txt" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/verdict.txt"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          # A pull request fails here on any due or unreadable entry; a scheduled run files the issue below.
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$code" -ne 0 ]; then exit "$code"; fi
+
+      - name: Mint the filing token
+        id: filing-token
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.MAJOR_WATCHER_APP_ID }}
+          private-key: ${{ secrets.MAJOR_WATCHER_APP_PRIVATE_KEY }}
+          owner: branchLeft
+          repositories: workspace
+          permission-issues: write
+
+      - name: Open, update or close the owner's issue
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        env:
+          GH_TOKEN: ${{ steps.filing-token.outputs.token }}
+          CODE: ${{ steps.judge.outputs.code }}
+          TITLE: Image-scan exemptions due within 7 days or unreadable
+        run: |
+          set -euo pipefail
+          found=$(gh issue list --repo branchLeft/workspace --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
+          if [ "$CODE" = "0" ]; then
+            if [ -n "$found" ]; then
+              gh issue close "$found" --repo branchLeft/workspace --comment "Nothing is due: every exemption is more than 7 days from lapsing."
+            fi
+            exit 0
+          fi
+          body="$RUNNER_TEMP/body.md"
+          {
+            echo "The image-scan check found exemptions the owner must renew, or a file it cannot read."
+            echo
+            echo '```text'
+            cat "$RUNNER_TEMP/verdict.txt"
+            echo '```'
+            echo
+            echo "The owner's one action: renew the listed entries by merging a change to .image-scan-exemptions.json in branchLeft/ghost-platform. An expired entry stops every image scan on main."
+          } > "$body"
+          if [ -n "$found" ]; then
+            gh issue edit "$found" --repo branchLeft/workspace --body-file "$body"
+          else
+            gh issue create --repo branchLeft/workspace --title "$TITLE" --body-file "$body"
+          fi
