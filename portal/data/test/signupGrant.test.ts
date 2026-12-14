@@ -46,7 +46,7 @@ describe('the sign-up function grant', () => {
       s.startsWith('GRANT')
     );
     expect(grants).toHaveLength(1);
-    const [statement] = grants;
+    const statement = grants[0] ?? '';
     expect(statement).toContain(` EXECUTE ON FUNCTION ${IDENTITY} `);
     expect(statement.endsWith(` TO ${ident(NAMES.prospectRole)}`)).toBe(true);
   });
@@ -62,8 +62,9 @@ describe('the sign-up function grant', () => {
     const created = new Set<Principal>(['prospectRole']);
     const statements = catchUpGrantStatements(acceptSignup(), [MIGRATION], created, NAMES);
     expect(statements).toHaveLength(1);
-    expect(statements[0]).toContain(` EXECUTE ON FUNCTION ${IDENTITY} `);
-    expect(statements[0].endsWith(` TO ${ident(NAMES.prospectRole)}`)).toBe(true);
+    const statement = statements[0] ?? '';
+    expect(statement).toContain(` EXECUTE ON FUNCTION ${IDENTITY} `);
+    expect(statement.endsWith(` TO ${ident(NAMES.prospectRole)}`)).toBe(true);
   });
 
   it('a principal other than the prospect role is never given it by catch-up', () => {
