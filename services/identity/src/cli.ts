@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from 'node:fs';
+import { checkReconcile, unusable } from './check.js';
 import { validateConfig } from './config.js';
 import { desiredState } from './desired.js';
 import { managementClient } from './management.js';
@@ -21,6 +22,13 @@ import { fileJourneyPasswordStore } from './journey.js';
  * names the root-only file the generated password is written to on the run that
  * creates the user; without that declaration the variable must be unset.
  *
+ * `--check` reads the instance and says, per object, whether it is as wanted,
+ * would be created, or differs; it changes nothing in Zitadel, writes no
+ * identifiers file (an outputs path is refused) and no password file, and prints
+ * a kind and a name per object, never a token, address or identifier. Exit 0:
+ * everything is as wanted; 3: something would be created or differs; 4: the
+ * instance could not be read; 2: the command line or configuration is unusable.
+ *
  * `--register=<file>` takes the tenant list from an export of the tenant
  * register (see `register.ts`) instead of the configuration, which must then
  * name no tenants. */
@@ -33,18 +41,24 @@ async function main(argv: readonly string[]): Promise<number> {
   const devPortal = flag('local-dev-portal-origin');
   const devFrontdoor = flag('local-dev-frontdoor-origin');
   const registerPath = flag('register');
+  const check = flags.includes('--check');
   const unknown = flags.filter(
     (f) =>
       !f.startsWith('--local-dev-console-origin=') &&
       !f.startsWith('--local-dev-portal-origin=') &&
       !f.startsWith('--local-dev-frontdoor-origin=') &&
-      !f.startsWith('--register=')
+      !f.startsWith('--register=') &&
+      f !== '--check'
   );
   const devCount = [devConsole, devPortal, devFrontdoor].filter((v) => v !== undefined).length;
   if (unknown.length > 0 || (devCount !== 0 && devCount !== 3)) {
     process.stderr.write(
       'all of --local-dev-console-origin=, --local-dev-portal-origin= and --local-dev-frontdoor-origin= or none\n'
     );
+    return 2;
+  }
+  if (check && outputsPath !== undefined) {
+    process.stderr.write('--check writes no identifiers file: give it no outputs path\n');
     return 2;
   }
   const url = process.env['ZITADEL_URL'];
@@ -92,19 +106,23 @@ async function main(argv: readonly string[]): Promise<number> {
     token: () => readFileSync(tokenFile, 'utf8').trim(),
     fetch: (target, init) => fetch(target, init),
   });
-  const result = await reconcile(
-    client,
-    desiredState(
-      config,
-      devConsole !== undefined && devPortal !== undefined && devFrontdoor !== undefined
-        ? { console: devConsole, portal: devPortal, frontdoor: devFrontdoor }
-        : undefined
-    ),
-    {
-      ...(smtpPasswordFile ? { smtpPassword: readSmtpPassword(smtpPasswordFile) } : {}),
-      ...(journeyPath ? { journeyPasswordStore: fileJourneyPasswordStore(journeyPath) } : {}),
-    }
+  const desired = desiredState(
+    config,
+    devConsole !== undefined && devPortal !== undefined && devFrontdoor !== undefined
+      ? { console: devConsole, portal: devPortal, frontdoor: devFrontdoor }
+      : undefined
   );
+  const secrets = {
+    ...(smtpPasswordFile ? { smtpPassword: readSmtpPassword(smtpPasswordFile) } : {}),
+    ...(journeyPath ? { journeyPasswordStore: fileJourneyPasswordStore(journeyPath) } : {}),
+  };
+  if (check) {
+    const report = await checkReconcile(client, desired, secrets);
+    process.stdout.write(report.text);
+    if (report.problem !== undefined) process.stderr.write(`${report.problem}\n`);
+    return report.code;
+  }
+  const result = await reconcile(client, desired, secrets);
   for (const action of result.actions) {
     const detail = action.detail ? ` (${action.detail})` : '';
     process.stdout.write(`${action.status.padEnd(9)} ${action.kind} ${action.name}${detail}\n`);
@@ -118,6 +136,13 @@ main(process.argv.slice(2)).then(
     process.exitCode = code;
   },
   (error: unknown) => {
+    if (process.argv.includes('--check')) {
+      // Whatever stopped a check before it could read the instance is a fault in
+      // what it was given: exit 2, as documented, and never a path or a value.
+      process.stderr.write(`${unusable(error).problem}\n`);
+      process.exitCode = 2;
+      return;
+    }
     process.stderr.write(`${error instanceof Error ? error.message : 'failed'}\n`);
     process.exitCode = 1;
   }

@@ -52,6 +52,34 @@ ZITADEL_URL=https://<identity hostname> ZITADEL_TOKEN_FILE=/path/to/token \
   node dist/cli.js config.json outputs.json
 ```
 
+### Checking before a run
+
+`--check` makes the same run read-only: it reads the instance and says, per object,
+whether it is as wanted, would be created, or differs. It changes nothing in
+Zitadel, writes no identifiers file (an outputs path is refused) and no password
+file, and prints only a kind and a name per object (the mail provider as
+`provider`): never a token, an address or an identifier value.
+
+```bash
+ZITADEL_URL=https://<identity hostname> ZITADEL_TOKEN_FILE=/path/to/token \
+  node dist/cli.js --check config.json
+```
+
+```text
+as-wanted organisation branchleft-owner
+would-create organisation tenant-alpha
+differs grant tenant-alpha
+summary 1 as-wanted, 1 would-create, 1 differs
+```
+
+Exit status: 0 every object is as wanted; 3 something would be created or differs
+(on an instance nobody has set up, every object would be created, so the first
+check exits 3); 4 the instance could not be read (stderr says the status or that
+there was no answer, never a path); 2 the command line or configuration is
+unusable. It runs the reconciler itself against a client that reads the instance
+and stops every write, so what it says is what a run would decide; any client
+method not named as a read is stopped by default.
+
 The return address is `CALLBACK_PATH` (`/auth/callback`), exported from
 `src/index.ts`: the reconciler registers it and both portal applications send
 and serve it from that one constant, and `portal/apps/test/redirect.test.ts`
