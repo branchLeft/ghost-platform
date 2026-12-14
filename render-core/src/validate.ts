@@ -945,8 +945,7 @@ function validateMailIdentity(
     );
   }
   if (
-    false &&
-    !isOutsideOwnedDomains(mail.identity.domain, zones.ownedDomains) &&
+    !isOutsideOwnedDomains(mail.identity.domain, []) &&
     !isNamedTenantZeroName(mail.identity.domain, slug, record)
   ) {
     throw new FieldValidationError(
