@@ -32,13 +32,18 @@ export function mailRouteOf(mail: Pick<MailSpec, 'route'>): MailRoute {
  */
 const TENANT_SENDING_LOCAL_PART = 'hello';
 
+/** The platform's own subdomain that holds every site's sending domain. The bare platform domain is never a sender. */
+export const SITE_MAIL_PARENT = 'sites.publicpress.co.uk';
+
 /** The domain half of the sending address: the fixed domain every demo
- * shares, or the tenant's own. */
+ * shares, the site's subdomain, or the tenant's own. */
 export function sendingDomainOf(
   identity: SendingIdentitySpec,
   zones: Pick<ZoneConfig, 'demoMailDomain'>
 ): string {
-  return identity.kind === 'demo' ? zones.demoMailDomain : identity.domain;
+  if (identity.kind === 'demo') return zones.demoMailDomain;
+  if (identity.kind === 'site') return `${identity.slug}.${SITE_MAIL_PARENT}`;
+  return identity.domain;
 }
 
 /**
@@ -53,7 +58,8 @@ export function credentialDomainOf(
   zones: Pick<ZoneConfig, 'demoMailDomain'>,
   uid: TenantUid
 ): string {
-  return identity.kind === 'demo' ? `slot-${uid}.${zones.demoMailDomain}` : identity.domain;
+  if (identity.kind === 'demo') return `slot-${uid}.${zones.demoMailDomain}`;
+  return sendingDomainOf(identity, zones);
 }
 
 /** The full address both `settings.ts` and `environment.ts` render — see
@@ -62,6 +68,11 @@ export function renderSendingAddress(
   identity: SendingIdentitySpec,
   zones: Pick<ZoneConfig, 'demoMailDomain'>
 ): string {
+  if (identity.kind === 'site') {
+    // The site arm's local part is not chosen yet; refuse to render an address
+    // rather than fall through to the tenant's local part.
+    throw new Error('a site sending identity has no rendered address until its local part is built');
+  }
   const localPart = identity.kind === 'demo' ? identity.localPart : TENANT_SENDING_LOCAL_PART;
   return `${localPart}@${sendingDomainOf(identity, zones)}`;
 }
