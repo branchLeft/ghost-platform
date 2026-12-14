@@ -44,7 +44,10 @@ describe('the site sending identity arm', () => {
     (label) => {
       const base = siteBase();
       expect(() =>
-        validate({ ...base, mail: { ...base.mail, identity: { kind: 'site', slug: label } } }, OWNED_ZONES)
+        validate(
+          { ...base, mail: { ...base.mail, identity: { kind: 'site', slug: label } } },
+          OWNED_ZONES
+        )
       ).toThrow(/is reserved/);
     }
   );
@@ -62,7 +65,10 @@ describe('the site sending identity arm', () => {
   it('refuses a site slug that is not the descriptor slug, so one site cannot send as another', () => {
     const base = siteBase();
     expect(() =>
-      validate({ ...base, mail: { ...base.mail, identity: { kind: 'site', slug: 'someone-else' } } }, OWNED_ZONES)
+      validate(
+        { ...base, mail: { ...base.mail, identity: { kind: 'site', slug: 'someone-else' } } },
+        OWNED_ZONES
+      )
     ).toThrow(/must equal the descriptor/);
   });
 });
@@ -76,7 +82,11 @@ describe('the tenant arm still refuses every owned domain', () => {
           ...base,
           mail: {
             ...base.mail,
-            identity: { kind: 'tenant', domain: 'acme.sites.publicpress.co.uk', dkimSelector: 'bl' },
+            identity: {
+              kind: 'tenant',
+              domain: 'acme.sites.publicpress.co.uk',
+              dkimSelector: 'bl',
+            },
           },
         },
         OWNED_ZONES
@@ -90,7 +100,10 @@ describe('the tenant arm still refuses every owned domain', () => {
       validate(
         {
           ...base,
-          mail: { ...base.mail, identity: { kind: 'tenant', domain: 'publicpress.co.uk', dkimSelector: 'bl' } },
+          mail: {
+            ...base.mail,
+            identity: { kind: 'tenant', domain: 'publicpress.co.uk', dkimSelector: 'bl' },
+          },
         },
         OWNED_ZONES
       )

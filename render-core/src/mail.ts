@@ -71,7 +71,9 @@ export function renderSendingAddress(
   if (identity.kind === 'site') {
     // The site arm's local part is not chosen yet; refuse to render an address
     // rather than fall through to the tenant's local part.
-    throw new Error('a site sending identity has no rendered address until its local part is built');
+    throw new Error(
+      'a site sending identity has no rendered address until its local part is built'
+    );
   }
   const localPart = identity.kind === 'demo' ? identity.localPart : TENANT_SENDING_LOCAL_PART;
   return `${localPart}@${sendingDomainOf(identity, zones)}`;
