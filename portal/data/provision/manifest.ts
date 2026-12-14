@@ -351,7 +351,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'function',
       identity: 'portal.accept_signup(pg_catalog.text,pg_catalog.text)',
       since: TENANT_SIGNUP,
-      grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
+      grants: [{ grantee: 'tenantRole', privileges: ['EXECUTE'] }],
     },
     // Frees the sign-ups nobody approved or paid for in 30 days. Only the owner role's
     // console timer calls it; it takes no argument, so no caller can shorten the term.
