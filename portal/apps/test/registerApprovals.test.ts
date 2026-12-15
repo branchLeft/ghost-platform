@@ -1,11 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { OwnerDb, TenantNotRegisteredError } from 'ghost-platform-portal-data/owner';
-import {
-  createFixture,
-  rejection,
-  type Fixture,
-  seedApproval,
-} from '../../data/test/helpers.js';
+import { OwnerDb } from 'ghost-platform-portal-data/owner';
+import { createFixture, rejection, type Fixture, seedApproval } from '../../data/test/helpers.js';
 import {
   DbApprovalLedger,
   PortalDbReader,
@@ -71,7 +66,9 @@ describe('the approval of a tenant with no register row', () => {
       })
     );
     // The approval table's foreign key refuses it; the owner entry point names that refusal.
-    expect(refused).toBeInstanceOf(TenantNotRegisteredError);
+    // The seeding helper runs the data source directly, so its error is a copy of the owner
+    // package's class and is matched by name, as main's refusal type is named.
+    expect(refused).toMatchObject({ name: 'TenantNotRegisteredError' });
     expect(await recorded()).toHaveLength(0);
   });
 

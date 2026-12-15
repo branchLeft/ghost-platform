@@ -184,7 +184,10 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
           ((ids: readonly string[]) =>
             Promise.resolve(new Set(ids.filter((id) => !(options.lapsed ?? []).includes(id))))),
         // Every approval goes through the checked write; with no estate it only records.
-        approveAndPlace: (approval: Rig['recorded'][number], estate: EstateSettings | undefined) => {
+        approveAndPlace: (
+          approval: Rig['recorded'][number],
+          estate: EstateSettings | undefined
+        ) => {
           if (options.approveAndPlace !== undefined)
             return options.approveAndPlace(approval, estate);
           // A test's own writer, such as the real owner role's, in place of the recording stub.

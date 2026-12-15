@@ -348,6 +348,7 @@ describe('the reconcile and an approval that is waiting', () => {
         seen: 2,
         recorded: 1,
         failed: 0,
+        missing: 0,
         waiting: { [step]: 1 },
       });
       expect(written).toEqual([TENANT_TWO]);
@@ -368,7 +369,7 @@ describe('the reconcile and an approval that is waiting', () => {
     await reconciler.run();
     expect(asked.filter((id) => id === TENANT_ONE)).toHaveLength(2);
     paid = true;
-    expect(await reconciler.run()).toEqual({ seen: 2, recorded: 1, failed: 0 });
+    expect(await reconciler.run()).toEqual({ seen: 2, recorded: 1, failed: 0, missing: 0 });
     await reconciler.run();
     expect(asked.filter((id) => id === TENANT_ONE)).toHaveLength(3);
   });

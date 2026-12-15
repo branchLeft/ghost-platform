@@ -276,7 +276,13 @@ describe('sabotage: an approval the database holds back is waiting, not failed',
     await rig?.close();
     rig = undefined;
     const green = await holdsBack(createRequestsScreen, createApprovalReconciler);
-    expect(green.pass).toEqual({ seen: 1, recorded: 0, failed: 0, waiting: { 'not-paid': 1 } });
+    expect(green.pass).toEqual({
+      seen: 1,
+      recorded: 0,
+      failed: 0,
+      missing: 0,
+      waiting: { 'not-paid': 1 },
+    });
   });
 });
 
