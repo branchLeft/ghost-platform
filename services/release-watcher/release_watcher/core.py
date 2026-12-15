@@ -80,8 +80,6 @@ def _shipped_pin(dockerfile_text: str) -> Tuple[str, str]:
     """The pin of the final stage, which is what ships. Other stages that name
     the managed image must be aliased build stages carrying that same pin, so a
     drifting copy cannot hide. Stages on other images are ignored."""
-    if len(FROM_CANDIDATE.findall(dockerfile_text)) != 1:
-        raise ValueError("expected exactly one FROM instruction; multi-stage Dockerfiles are refused")
     froms = _froms(dockerfile_text)
     if not froms:
         raise ValueError("no FROM instruction in the Dockerfile")
