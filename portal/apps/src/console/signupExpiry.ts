@@ -58,16 +58,6 @@ export function createSignupExpiry(
         log(`SignupExpiry skipped: ${String(reconciled.failed)} approval(s) not yet written`);
         return { freed: 0, heldBack: 0, skipped: 'approvals-unwritten' };
       }
-      // An approval waiting for payment, a name, a sign-in or a host is held back by the database,
-      // not written: it holds the expiry back exactly as a failed one does.
-      const waiting = Object.values(reconciled.waiting ?? {}).reduce(
-        (sum, count) => sum + (count ?? 0),
-        0
-      );
-      if (waiting > 0) {
-        log(`SignupExpiry skipped: ${String(waiting)} approval(s) not yet written`);
-        return { freed: 0, heldBack: 0, skipped: 'approvals-unwritten' };
-      }
       const outcome = await db.expireSignups();
       if (outcome.freed > 0 || outcome.heldBack > 0) {
         log(`SignupExpiry freed ${String(outcome.freed)}, held back ${String(outcome.heldBack)}`);
