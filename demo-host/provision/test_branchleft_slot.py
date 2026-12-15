@@ -3689,21 +3689,21 @@ class OccupancyEndToEndTests(HostCase):
         slot_dir.mkdir()
         (slot_dir / "compose.yml").write_text(
             "services:\n  ghost-a:\n    environment:\n"
-            f"      mail__from: 'demo-1@{bs.DEMO_MAIL_DOMAIN}'\n"
+            f"      mail__from: 'demo-0@{bs.DEMO_MAIL_DOMAIN}'\n"
             f"      bulkEmail__mailgun__domain: '{bs._mail_credential_domain('0')}'\n"
         )
         self.start("0", "a")
-        self.assertEqual(self.spool.rows[bs._mail_credential_domain("0")]["local"], "demo-1")
+        self.assertEqual(self.spool.rows[bs._mail_credential_domain("0")]["local"], "demo-0")
 
 
 _MAIL_COMPOSE = """services:
   ghost-a:
     environment:
-      mail__from: 'demo-1@demo-mail.example.test'
+      mail__from: 'demo-0@demo-mail.example.test'
       bulkEmail__mailgun__domain: 'slot-30001.demo-mail.example.test'
   ghost-b:
     environment:
-      mail__from: 'demo-1@demo-mail.example.test'
+      mail__from: 'demo-0@demo-mail.example.test'
       bulkEmail__mailgun__domain: 'slot-30001.demo-mail.example.test'
 """
 
@@ -3714,11 +3714,21 @@ class MailLocalPartTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_reads_the_local_part_out_of_the_golden_rendered_compose(self):
-        self.assertEqual(bs._mail_local_part(GOLDEN_COMPOSE.read_text(), "0"), "demo-1")
+    def test_the_slots_own_name_is_accepted(self):
+        self.assertEqual(bs._mail_local_part(_MAIL_COMPOSE, "0"), "demo-0")
 
-    def test_reads_the_local_part_out_of_a_shaped_compose(self):
-        self.assertEqual(bs._mail_local_part(_MAIL_COMPOSE, "0"), "demo-1")
+    def test_postmaster_abuse_and_another_slots_name_are_refused(self):
+        for local in ("postmaster", "abuse", "demo-1"):
+            with self.subTest(local=local):
+                text = _MAIL_COMPOSE.replace("demo-0@", f"{local}@")
+                with self.assertRaises(bs.RefusedOccupancy):
+                    bs._mail_local_part(text, "0")
+
+    def test_the_golden_rendered_compose_names_another_slots_local_part(self):
+        # The golden is a slot-0 credential rendered with `demo-1` as its From:
+        # only a slot's own folder name is accepted, so it is refused here.
+        with self.assertRaises(bs.RefusedOccupancy):
+            bs._mail_local_part(GOLDEN_COMPOSE.read_text(), "0")
 
     def test_no_mail_keys_name_no_local_part(self):
         self.assertIsNone(bs._mail_local_part("services:\n  ghost-a:\n    image: x\n", "0"))
@@ -3733,19 +3743,19 @@ class MailLocalPartTests(unittest.TestCase):
             bs._mail_local_part(text, "0")
 
     def test_a_from_address_at_another_domain_is_refused(self):
-        text = _MAIL_COMPOSE.replace("demo-1@demo-mail.example.test", "demo-1@elsewhere.test")
+        text = _MAIL_COMPOSE.replace("demo-0@demo-mail.example.test", "demo-0@elsewhere.test")
         with self.assertRaises(bs.RefusedOccupancy):
             bs._mail_local_part(text, "0")
 
     def test_two_different_from_addresses_are_refused(self):
-        text = _MAIL_COMPOSE.replace("demo-1@", "other@", 1)
+        text = _MAIL_COMPOSE.replace("demo-0@", "other@", 1)
         with self.assertRaises(bs.RefusedOccupancy):
             bs._mail_local_part(text, "0")
 
     def test_a_local_part_that_is_not_plain_is_refused(self):
         for bad in ("a b", "-a", "a-", "a..b/c", "a" * 65):
             with self.subTest(local=bad):
-                text = _MAIL_COMPOSE.replace("demo-1@", f"{bad}@")
+                text = _MAIL_COMPOSE.replace("demo-0@", f"{bad}@")
                 with self.assertRaises(bs.RefusedOccupancy):
                     bs._mail_local_part(text, "0")
 
