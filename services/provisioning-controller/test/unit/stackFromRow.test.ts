@@ -51,7 +51,8 @@ const demoBlock = {
     storage__images__wrappedConfig__endpoint: 'https://hel1.your-objectstorage.com',
     storage__images__wrappedConfig__forcePathStyle: true,
     storage__images__wrappedConfig__staticFileURLPrefix: 'content/images',
-    storage__images__wrappedConfig__cdnUrl: 'https://hel1.your-objectstorage.com/branchleft-media-demo-tenant',
+    storage__images__wrappedConfig__cdnUrl:
+      'https://hel1.your-objectstorage.com/branchleft-media-demo-tenant',
     storage__images__wrappedConfig__multipartUploadThresholdBytes: 10485760,
     storage__images__wrappedConfig__multipartChunkSizeBytes: 5242880,
     storage__media__adapter: 'ScanningStorageAdapter',
@@ -64,7 +65,8 @@ const demoBlock = {
     storage__media__wrappedConfig__endpoint: 'https://hel1.your-objectstorage.com',
     storage__media__wrappedConfig__forcePathStyle: true,
     storage__media__wrappedConfig__staticFileURLPrefix: 'content/media',
-    storage__media__wrappedConfig__cdnUrl: 'https://hel1.your-objectstorage.com/branchleft-media-demo-tenant',
+    storage__media__wrappedConfig__cdnUrl:
+      'https://hel1.your-objectstorage.com/branchleft-media-demo-tenant',
     storage__media__wrappedConfig__multipartUploadThresholdBytes: 10485760,
     storage__media__wrappedConfig__multipartChunkSizeBytes: 5242880,
     storage__files__adapter: 'ScanningStorageAdapter',
@@ -77,7 +79,8 @@ const demoBlock = {
     storage__files__wrappedConfig__endpoint: 'https://hel1.your-objectstorage.com',
     storage__files__wrappedConfig__forcePathStyle: true,
     storage__files__wrappedConfig__staticFileURLPrefix: 'content/files',
-    storage__files__wrappedConfig__cdnUrl: 'https://hel1.your-objectstorage.com/branchleft-media-demo-tenant',
+    storage__files__wrappedConfig__cdnUrl:
+      'https://hel1.your-objectstorage.com/branchleft-media-demo-tenant',
     storage__files__wrappedConfig__multipartUploadThresholdBytes: 10485760,
     storage__files__wrappedConfig__multipartChunkSizeBytes: 5242880,
     mail__from: 'hello@demo-tenant.branchleft.co.uk',
@@ -120,7 +123,11 @@ describe('stackFromRow', () => {
   });
 
   it('refuses and names each fact the caller leaves out', () => {
-    const result = stackFromRow(demoRow, { ...demoFacts, databaseHost: undefined, s3Region: undefined });
+    const result = stackFromRow(demoRow, {
+      ...demoFacts,
+      databaseHost: undefined,
+      s3Region: undefined,
+    });
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.refusals.map((r) => r.field)).toEqual(

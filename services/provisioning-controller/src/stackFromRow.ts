@@ -43,12 +43,12 @@ const STORAGE_KINDS = ['images', 'media', 'files'] as const;
 /** The secret names the template references. Names only: the values are never read here. */
 const SECRET_REFERENCES: Readonly<Record<string, EnvironmentValue>> = {
   database__connection__password: { secret: 'GHOST_DB_PASSWORD' },
-  'storage__images__wrappedConfig__accessKeyId': { secret: 'GHOST_S3_ACCESS_KEY_ID' },
-  'storage__images__wrappedConfig__secretAccessKey': { secret: 'GHOST_S3_SECRET_ACCESS_KEY' },
-  'storage__media__wrappedConfig__accessKeyId': { secret: 'GHOST_S3_ACCESS_KEY_ID' },
-  'storage__media__wrappedConfig__secretAccessKey': { secret: 'GHOST_S3_SECRET_ACCESS_KEY' },
-  'storage__files__wrappedConfig__accessKeyId': { secret: 'GHOST_S3_ACCESS_KEY_ID' },
-  'storage__files__wrappedConfig__secretAccessKey': { secret: 'GHOST_S3_SECRET_ACCESS_KEY' },
+  storage__images__wrappedConfig__accessKeyId: { secret: 'GHOST_S3_ACCESS_KEY_ID' },
+  storage__images__wrappedConfig__secretAccessKey: { secret: 'GHOST_S3_SECRET_ACCESS_KEY' },
+  storage__media__wrappedConfig__accessKeyId: { secret: 'GHOST_S3_ACCESS_KEY_ID' },
+  storage__media__wrappedConfig__secretAccessKey: { secret: 'GHOST_S3_SECRET_ACCESS_KEY' },
+  storage__files__wrappedConfig__accessKeyId: { secret: 'GHOST_S3_ACCESS_KEY_ID' },
+  storage__files__wrappedConfig__secretAccessKey: { secret: 'GHOST_S3_SECRET_ACCESS_KEY' },
 };
 
 /** The platform's fixed stack template: the same for every tenant, so held here, not defaulted. */
@@ -98,13 +98,20 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
   if (size === undefined) refuse('facts.size', 'the stack size is not in the register');
   else if (!SIZES.includes(size)) refuse('facts.size', 'the stack size is not a known size');
   if (!isText(facts.siteUrl)) refuse('facts.siteUrl', 'the site address is not in the register');
-  if (!isText(facts.databaseHost)) refuse('facts.databaseHost', 'the database host is not in the register');
-  if (facts.databasePort === undefined) refuse('facts.databasePort', 'the database port is not in the register');
-  if (!isText(facts.databaseName)) refuse('facts.databaseName', 'the database name is not in the register');
-  if (!isText(facts.databaseUser)) refuse('facts.databaseUser', 'the database user is not in the register');
-  if (!isText(facts.s3Region)) refuse('facts.s3Region', 'the object storage region is not in the register');
-  if (!isText(facts.s3Endpoint)) refuse('facts.s3Endpoint', 'the object storage endpoint is not in the register');
-  if (!isText(facts.mailFrom)) refuse('facts.mailFrom', 'the sender address is not in the register');
+  if (!isText(facts.databaseHost))
+    refuse('facts.databaseHost', 'the database host is not in the register');
+  if (facts.databasePort === undefined)
+    refuse('facts.databasePort', 'the database port is not in the register');
+  if (!isText(facts.databaseName))
+    refuse('facts.databaseName', 'the database name is not in the register');
+  if (!isText(facts.databaseUser))
+    refuse('facts.databaseUser', 'the database user is not in the register');
+  if (!isText(facts.s3Region))
+    refuse('facts.s3Region', 'the object storage region is not in the register');
+  if (!isText(facts.s3Endpoint))
+    refuse('facts.s3Endpoint', 'the object storage endpoint is not in the register');
+  if (!isText(facts.mailFrom))
+    refuse('facts.mailFrom', 'the sender address is not in the register');
 
   if (refusals.length > 0 || size === undefined || facts.s3Endpoint === undefined) {
     return { ok: false, refusals };
