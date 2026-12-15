@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { OwnerDb, TenantNotRegisteredError } from 'ghost-platform-portal-data/owner';
-import { createFixture, rejection, type Fixture } from '../../data/test/helpers.js';
+import { OwnerDb } from 'ghost-platform-portal-data/owner';
+import { createFixture, rejection, type Fixture, seedApproval } from '../../data/test/helpers.js';
 import {
   DbApprovalLedger,
   PortalDbReader,
@@ -47,7 +47,7 @@ const recorded = async () => owner.approvalsOf(TENANT_THREE);
 async function approve(): Promise<{ status: number; open: () => Promise<string> }> {
   rig = await startRig({
     registered: [],
-    recordApproval: (approval) => owner.recordApproval(approval),
+    recordApproval: (approval) => seedApproval(owner, approval),
   });
   rig.mock.store.createRequest(TENANT_THREE, 'essentials');
   const browser = await rig.ownerBrowser();
@@ -58,7 +58,7 @@ async function approve(): Promise<{ status: number; open: () => Promise<string> 
 describe('the approval of a tenant with no register row', () => {
   it('is refused by the approval table foreign key, and by nothing else', async () => {
     const refused = await rejection(
-      owner.recordApproval({
+      seedApproval(owner, {
         approvalId: requestId(7),
         tenantId: TENANT_THREE,
         approvedAt: new Date('2026-12-04T10:00:00Z'),
@@ -66,7 +66,9 @@ describe('the approval of a tenant with no register row', () => {
       })
     );
     // The approval table's foreign key refuses it; the owner entry point names that refusal.
-    expect(refused).toBeInstanceOf(TenantNotRegisteredError);
+    // The seeding helper runs the data source directly, so its error is a copy of the owner
+    // package's class and is matched by name, as main's refusal type is named.
+    expect(refused).toMatchObject({ name: 'TenantNotRegisteredError' });
     expect(await recorded()).toHaveLength(0);
   });
 

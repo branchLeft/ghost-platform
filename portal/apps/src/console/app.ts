@@ -19,10 +19,20 @@ import {
   approvalRecorder,
   createRequestsScreen,
   QUEUE_PATH,
+  WAITING_STEPS,
   type ProvisioningOptions,
+  type WaitingStep,
 } from './requestsScreen.js';
 import { createSignupLock, type SignupLock } from './signupLock.js';
 import { createTicketsScreen } from './ticketsScreen.js';
+
+/** The line under a list for approvals the API has and the database is holding back, by reason. */
+const WAITING_NOTICE: Readonly<Record<WaitingStep, string>> = {
+  'not-paid': 'APPROVALS_WAITING_NOT_PAID',
+  'name-missing': 'APPROVALS_WAITING_NO_NAME',
+  'sign-in-not-ready': 'APPROVALS_WAITING_SIGN_IN',
+  'no-free-place': 'APPROVALS_WAITING_NO_FREE_PLACE',
+};
 
 export interface OwnerConsoleOptions {
   readonly issuer: string;
@@ -80,13 +90,21 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   });
   const recorder = approvalRecorder(options.db, options.estate);
   const signupLock = options.signupLock ?? createSignupLock();
+  // The database's rules (paid, named, signed in) hold for every approval, with or without the
+  // estate's settings; the console asks the same questions before it calls the provisioning API.
+  const estate = options.estate;
+  const checks = {
+    readinessOf: (tenantId: string) => options.db.approvalReadinessOf(tenantId, estate),
+    markPaid: (tenantId: string, reference: string) => options.db.markPaid(tenantId, reference),
+  };
   const requests = createRequestsScreen(
     options.provisioning,
     options.ownerOrgId,
     async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress,
     recorder,
     (tenantIds) => options.db.registeredAmong(tenantIds),
-    signupLock
+    signupLock,
+    checks
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(
@@ -121,7 +139,11 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
               const waiting = outcome === undefined ? 0 : outcome.failed + outcome.missing;
               const unrecorded =
                 waiting > 0 ? `<p>APPROVALS_NOT_RECORDED ${String(waiting)}</p>` : '';
-              return (await page(bound, identity)) + unrecorded;
+              const held = WAITING_STEPS.flatMap((step) => {
+                const count = outcome?.waiting?.[step] ?? 0;
+                return count > 0 ? [`<p>${WAITING_NOTICE[step]} ${String(count)}</p>`] : [];
+              }).join('');
+              return (await page(bound, identity)) + unrecorded + held;
             },
       ])
     ) as P;

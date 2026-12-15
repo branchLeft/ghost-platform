@@ -8,8 +8,10 @@ import {
   RETURN_REFUSED,
   recordApprovalOf,
   TENANT_NOT_REGISTERED,
+  waitingStepOf,
   type ProvisioningOptions,
   type RecordApproval,
+  type WaitingStep,
 } from './requestsScreen.js';
 
 /**
@@ -23,10 +25,13 @@ import {
  * (the table keeps one row per id and refuses the same id with different content), and an
  * approval already recorded costs one statement that changes nothing.
  *
- * The recorder it is given is the console's own (`approvalRecorder`). With the estate's placement
- * settings configured, it is the one that also gives a real tenant its host, slot and storage
- * names in the same transaction, so a lost write heals the placement with the approval, and an
- * approval that found no free host is simply tried again at the next pass until one opens.
+ * The recorder is the console's own (`approvalRecorder`): it holds every approval to the payment,
+ * name and sign-in rules and, with placement settings, also places the tenant in the same
+ * transaction, so a lost write heals the placement with the approval.
+ *
+ * An approval the database holds back for now (unpaid, no name, sign-in not in order, or no free
+ * host) is waiting, not failed: counted under its reason, tried again at every pass, and it never
+ * stops the approvals after it from being written.
  *
  * It runs when the owner opens either list and on a timer in the process (`main.ts`), so a lost
  * write heals without the owner having to find it. It only ever writes what the API returned,
@@ -41,6 +46,12 @@ export interface ReconcileOutcome {
   readonly recorded: number;
   /** Left unwritten: the database refused or could not be reached. */
   readonly failed: number;
+  /**
+   * Held back by the database for now, by reason, each retried at the next pass and none counted
+   * in `failed`. Only the reasons with at least one approval are present, and the field is absent
+   * when none is waiting.
+   */
+  readonly waiting?: Readonly<Partial<Record<WaitingStep, number>>>;
   /**
    * Refused for good, because the approval's tenant has left and a return is not designed: not
    * tried again, and not counted in `failed`. Present only when there is one.
@@ -111,6 +122,7 @@ export function createApprovalReconciler(
     let recorded = 0;
     let failed = 0;
     let missing = 0;
+    const waiting: Partial<Record<WaitingStep, number>> = {};
     for (const approval of all) {
       if (written.has(approval.approval_id) || refusedIds.has(approval.approval_id)) continue;
       try {
@@ -123,7 +135,10 @@ export function createApprovalReconciler(
           );
         }
       } catch (error) {
-        if (error instanceof ProvisioningError && error.message === RETURN_REFUSED) {
+        const step = waitingStepOf(error);
+        if (step !== undefined) {
+          waiting[step] = (waiting[step] ?? 0) + 1;
+        } else if (error instanceof ProvisioningError && error.message === RETURN_REFUSED) {
           refusedIds.add(approval.approval_id);
         } else if (error instanceof ProvisioningError && error.message === TENANT_NOT_REGISTERED) {
           // No row to write against: say so once, keep the approval, try it again next pass.
@@ -144,6 +159,7 @@ export function createApprovalReconciler(
       recorded,
       failed,
       missing,
+      ...(Object.keys(waiting).length > 0 ? { waiting } : {}),
       ...(refusedIds.size > 0 ? { refused: refusedIds.size } : {}),
     };
   }

@@ -1,0 +1,105 @@
+import type { PaymentState } from './billing.js';
+import { isPendingOrganisation } from './signup.js';
+
+/**
+ * What must be true of a real tenant before the owner's approval is recorded: it
+ * has paid, and its identity organisation is one a customer can be let in by (or
+ * will be, once the sign-in job has run). One place decides it, so the database
+ * write and the console's check before it can never disagree.
+ */
+
+/** The approval was refused because the tenant has not paid; no billing record means unpaid. */
+export class TenantNotPaidError extends Error {
+  constructor() {
+    super('the tenant has not paid');
+    this.name = 'TenantNotPaidError';
+  }
+}
+
+/** The approval was refused because a real tenant has no name. */
+export class TenantNameMissingError extends Error {
+  constructor() {
+    super('the tenant has no name');
+    this.name = 'TenantNameMissingError';
+  }
+}
+
+/** The approval was refused because the tenant's identity organisation is neither a real id nor a well-formed placeholder. */
+export class TenantSignInNotReadyError extends Error {
+  constructor() {
+    super('the tenant has no usable identity organisation');
+    this.name = 'TenantSignInNotReadyError';
+  }
+}
+
+/**
+ * A real identity-provider id has no colon: the marks (`pending:`, `none:`) all
+ * do, and so does any malformed spelling of one, which is therefore not real.
+ */
+const REAL_ORGANISATION = /^[^\s:]{1,200}$/;
+
+/** Where a tenant's sign-in stands, as the owner's screen words it. */
+export type SignInState =
+  /** A real organisation exists. */
+  | 'ready'
+  /** A well-formed placeholder whose account holds its key: the sign-in job makes the organisation after approval. */
+  | 'after-approval'
+  /** Neither, or a placeholder with no matching key, which can never be given an organisation: refused. */
+  | 'refused'
+  /** The estate's own demo-tenant, which no login reaches: left alone. */
+  | 'exempt';
+
+/** The register facts the checks read. */
+export interface CheckedTenant {
+  readonly tenantName: string | null;
+  readonly zitadelOrgId: string;
+  readonly slot: number | null;
+  /** The key the tenant's account holds for its sign-up; null when it holds none. */
+  readonly signupKey: string | null;
+}
+
+const DEMO_TENANT = { name: 'demo-tenant', organisation: 'none:demo-tenant', slot: 0 } as const;
+
+/** The estate's own demo-tenant at slot 0: no customer, no login, no invoice. */
+export function isDemoTenantSlotZero(tenant: CheckedTenant): boolean {
+  return (
+    tenant.tenantName === DEMO_TENANT.name &&
+    tenant.slot === DEMO_TENANT.slot &&
+    tenant.zitadelOrgId === DEMO_TENANT.organisation
+  );
+}
+
+export function signInOf(tenant: CheckedTenant): SignInState {
+  if (isDemoTenantSlotZero(tenant)) return 'exempt';
+  if (REAL_ORGANISATION.test(tenant.zitadelOrgId)) return 'ready';
+  // The sign-in job finds the sign-up by the key its account holds, so a placeholder the
+  // account does not vouch for can never be matched to anyone.
+  return isPendingOrganisation(tenant.zitadelOrgId) &&
+    tenant.zitadelOrgId === `pending:${tenant.signupKey ?? ''}`
+    ? 'after-approval'
+    : 'refused';
+}
+
+/** The rules the approval is held to, in the order they are reported. */
+export type CheckFailure = 'not-paid' | 'name-missing' | 'sign-in-not-ready';
+
+/**
+ * Every rule a real tenant fails. `payment` is null when the tenant has no
+ * billing record, which is unpaid. The demo-tenant is held to neither.
+ */
+export function failedChecks(tenant: CheckedTenant, payment: PaymentState | null): CheckFailure[] {
+  if (isDemoTenantSlotZero(tenant)) return [];
+  const failed: CheckFailure[] = [];
+  if (payment !== 'paid') failed.push('not-paid');
+  if (tenant.tenantName === null) failed.push('name-missing');
+  if (signInOf(tenant) === 'refused') failed.push('sign-in-not-ready');
+  return failed;
+}
+
+/** Throws the error for the first rule failed, payment first. */
+export function assertApprovable(tenant: CheckedTenant, payment: PaymentState | null): void {
+  const [first] = failedChecks(tenant, payment);
+  if (first === 'not-paid') throw new TenantNotPaidError();
+  if (first === 'name-missing') throw new TenantNameMissingError();
+  if (first === 'sign-in-not-ready') throw new TenantSignInNotReadyError();
+}
