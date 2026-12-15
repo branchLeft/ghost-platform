@@ -229,7 +229,7 @@ export const zSendingIdentitySpec = z.union([
     }),
     z.object({
         kind: z.enum(['site']),
-        slug: z.string().max(63).regex(/^[a-z]([a-z0-9-]*[a-z0-9])?$/)
+        slug: z.string()
     })
 ]);
 
