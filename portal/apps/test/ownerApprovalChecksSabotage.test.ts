@@ -72,6 +72,8 @@ async function drive(
     OWNER_ORG,
     () => Promise.resolve('someone@example.test'),
     record,
+    undefined,
+    undefined,
     {
       readinessOf: () => Promise.resolve(readiness),
       markPaid: () => {
@@ -195,6 +197,8 @@ describe('sabotage: Approve is off when a rule stands in the way', () => {
       { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
       OWNER_ORG,
       () => Promise.resolve(undefined),
+      undefined,
+      undefined,
       undefined,
       { readinessOf: () => Promise.resolve(UNPAID), markPaid: () => Promise.resolve({}) }
     );
