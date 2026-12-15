@@ -102,9 +102,9 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     options.ownerOrgId,
     async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress,
     recorder,
-    checks,
     (tenantIds) => options.db.registeredAmong(tenantIds),
-    signupLock
+    signupLock,
+    checks
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(

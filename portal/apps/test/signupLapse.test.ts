@@ -4,6 +4,7 @@ import {
   createFixture,
   makeLapsedSignup,
   registerHolds,
+  seedApproval,
   TENANT_A,
   type Fixture,
 } from '../../data/test/helpers.js';
@@ -104,7 +105,9 @@ function holdingFirst(write: RecordApproval): {
   };
 }
 
-const realWrite: RecordApproval = (approval) => owner.approveAndPlace(approval);
+// The ledger row the API's approval becomes, seeded without the approval checks: these tests are
+// about the expiry, not the checks (those are held in ownerApprovalChecks*.test.ts).
+const realWrite: RecordApproval = (approval) => seedApproval(owner, approval);
 const NEVER_WRITES: RecordApproval = () => Promise.reject(new Error('the connection was lost'));
 
 type ExpiryModule = typeof expiryModule;
@@ -369,7 +372,6 @@ describe('the approval screen never offers a sign-up that lapsed', () => {
       provisioning(),
       OWNER_ORG,
       () => Promise.resolve(ADDRESS),
-      undefined,
       undefined,
       (ids) => Promise.resolve(new Set(ids.filter((id) => id !== TENANT_THREE)))
     );

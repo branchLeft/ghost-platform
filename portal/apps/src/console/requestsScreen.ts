@@ -256,9 +256,9 @@ export function createRequestsScreen(
   ownerOrgId: string,
   signupAddressOf: SignupAddressOf,
   recordApproval?: RecordApproval,
-  checks?: ApprovalChecks,
   registeredAmong?: RegisteredAmong,
-  lock?: SignupLock
+  lock?: SignupLock,
+  checks?: ApprovalChecks
 ): RequestsScreen {
   if (provisioning === undefined) return NONE;
   const exclusive = <T>(work: () => Promise<T>): Promise<T> =>
