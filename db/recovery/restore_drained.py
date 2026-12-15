@@ -220,7 +220,7 @@ def verify_tenant_content(
         status, body = get(base_url, timeout_s=min(poll_s * 5, 10))
         if status == 200:
             saw_200 = True
-            if status == 200:
+            if expected_post_body in body:
                 return
         last_status = status
         if now() >= deadline:
