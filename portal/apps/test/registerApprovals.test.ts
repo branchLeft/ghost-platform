@@ -3,7 +3,6 @@ import { OwnerDb, TenantNotRegisteredError } from 'ghost-platform-portal-data/ow
 import {
   createFixture,
   rejection,
-  rootMessage,
   type Fixture,
   seedApproval,
 } from '../../data/test/helpers.js';

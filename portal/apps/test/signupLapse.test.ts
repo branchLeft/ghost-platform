@@ -370,6 +370,7 @@ describe('the approval screen never offers a sign-up that lapsed', () => {
       OWNER_ORG,
       () => Promise.resolve(ADDRESS),
       undefined,
+      undefined,
       (ids) => Promise.resolve(new Set(ids.filter((id) => id !== TENANT_THREE)))
     );
     return { screen, lapsed };
