@@ -13,7 +13,9 @@ interface SchemaArm {
 }
 
 interface OpenApiDocument {
-  readonly components: { readonly schemas: { readonly SendingIdentitySpec: { readonly oneOf: SchemaArm[] } } };
+  readonly components: {
+    readonly schemas: { readonly SendingIdentitySpec: { readonly oneOf: SchemaArm[] } };
+  };
 }
 
 describe('the site sending identity, {kind: "site", slug}', () => {
