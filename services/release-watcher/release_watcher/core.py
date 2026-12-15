@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 Version = Tuple[int, int, int]
 
@@ -10,13 +10,14 @@ Version = Tuple[int, int, int]
 STABLE_ALPINE = re.compile(r"([0-9]{1,3})\.([0-9]{1,4})\.([0-9]{1,4})-alpine")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
-# Every FROM instruction, whatever its case, indentation or suffix. Counting
-# these (not the strictly-shaped ones) is what stops a second stage hiding.
-FROM_INSTRUCTION = re.compile(r"^[ \t]*FROM[ \t]", re.IGNORECASE | re.MULTILINE)
-
-PINNED_FROM = re.compile(
-    r"^FROM ghost:([0-9]{1,3}\.[0-9]{1,4}\.[0-9]{1,4})-alpine@(sha256:[0-9a-f]{64})[ \t]*$",
-    re.MULTILINE,
+# Every line that starts with the FROM keyword, whatever its case or indentation.
+# Each one must then parse as FROM_LINE, or the file is refused: a FROM the
+# watcher cannot read is never skipped.
+FROM_CANDIDATE = re.compile(r"^[ \t]*FROM(?:[ \t].*)?$", re.IGNORECASE | re.MULTILINE)
+# [--flag=value ...] image [AS alias]
+FROM_LINE = re.compile(r"[ \t]*FROM[ \t]+(?:--[^ \t]+[ \t]+)*([^ \t]+)(?:[ \t]+AS[ \t]+([^ \t]+))?[ \t]*", re.IGNORECASE)
+PINNED_IMAGE = re.compile(
+    r"ghost:([0-9]{1,3}\.[0-9]{1,4}\.[0-9]{1,4})-alpine@(sha256:[0-9a-f]{64})"
 )
 
 
@@ -52,39 +53,85 @@ def stable_versions(tags) -> Dict[str, Version]:
     return found
 
 
-def _single_pin_match(dockerfile_text: str):
-    instructions = FROM_INSTRUCTION.findall(dockerfile_text)
-    if len(instructions) != 1:
-        raise ValueError(
-            f"expected exactly one FROM instruction, found {len(instructions)}; "
-            "multi-stage or unusual Dockerfiles are refused"
-        )
-    matches = PINNED_FROM.findall(dockerfile_text)
-    if len(matches) != 1:
-        raise ValueError("the one FROM line is not ghost:<x.y.z>-alpine@sha256:<digest>")
-    return matches[0]
+class _From:
+    def __init__(self, start: int, end: int, image: str, alias: Optional[str]) -> None:
+        self.start = start
+        self.end = end
+        self.image = image
+        self.alias = alias
+
+
+def _froms(dockerfile_text: str) -> List[_From]:
+    found = []
+    for candidate in FROM_CANDIDATE.finditer(dockerfile_text):
+        parsed = FROM_LINE.fullmatch(candidate.group(0))
+        if parsed is None:
+            raise ValueError(f"a FROM line the watcher cannot read: {candidate.group(0)!r}")
+        image, alias = parsed.groups()
+        found.append(_From(candidate.start(), candidate.end(), image, alias))
+    return found
+
+
+def _is_ghost(image: str) -> bool:
+    return "ghost" in image.lower()
+
+
+def _shipped_pin(dockerfile_text: str) -> Tuple[str, str]:
+    """The pin of the final stage, which is what ships. Other stages that name
+    the managed image must be aliased build stages carrying that same pin, so a
+    drifting copy cannot hide. Stages on other images are ignored."""
+    froms = _froms(dockerfile_text)
+    if not froms:
+        raise ValueError("no FROM instruction in the Dockerfile")
+    final = froms[-1]
+    if not _is_ghost(final.image):
+        raise ValueError("the final stage is not the managed ghost image")
+    pinned = PINNED_IMAGE.fullmatch(final.image)
+    if pinned is None:
+        raise ValueError("the final FROM is not ghost:<x.y.z>-alpine@sha256:<digest>")
+    for stage in froms[:-1]:
+        if not _is_ghost(stage.image):
+            continue
+        if stage.alias is None:
+            raise ValueError("a ghost FROM before the final stage has no AS alias")
+        if stage.image != final.image:
+            raise ValueError("a ghost build stage carries a different pin from the shipped one")
+    return pinned.group(1), pinned.group(2)
 
 
 def read_pin(dockerfile_text: str) -> Pin:
-    tag_version, digest = _single_pin_match(dockerfile_text)
+    tag_version, digest = _shipped_pin(dockerfile_text)
     tag = f"{tag_version}-alpine"
     return Pin(tag=tag, digest=digest, version=parse_version(tag))
 
 
+def _rewrite_ghost_images(dockerfile_text: str, new_image: str) -> str:
+    out = []
+    last = 0
+    for stage in _froms(dockerfile_text):
+        out.append(dockerfile_text[last : stage.start])
+        line = dockerfile_text[stage.start : stage.end]
+        if _is_ghost(stage.image):
+            line = line.replace(stage.image, new_image, 1)
+        out.append(line)
+        last = stage.end
+    out.append(dockerfile_text[last:])
+    return "".join(out)
+
+
 def apply_pin(dockerfile_text: str, tag: str, digest: str) -> str:
-    """Rewrite only the FROM line. Anything else in the file is untouched."""
+    """Rewrite only the managed FROM lines. Anything else in the file is untouched."""
     if parse_version(tag) is None:
         raise ValueError(f"refusing to write a non-stable tag: {tag!r}")
     if DIGEST.fullmatch(digest) is None:
         raise ValueError(f"refusing to write a malformed digest: {digest!r}")
-    _single_pin_match(dockerfile_text)
-    replacement = f"FROM ghost:{tag[: -len('-alpine')]}-alpine@{digest}"
-    return PINNED_FROM.sub(lambda _match: replacement, dockerfile_text, count=1)
+    _shipped_pin(dockerfile_text)
+    return _rewrite_ghost_images(dockerfile_text, f"ghost:{tag[: -len('-alpine')]}-alpine@{digest}")
 
 
 def without_from_line(dockerfile_text: str) -> str:
-    """Everything except the FROM line, so a branch can be checked against main."""
-    return PINNED_FROM.sub("FROM <pin>", dockerfile_text)
+    """Everything except the managed pins, so a branch can be checked against main."""
+    return _rewrite_ghost_images(dockerfile_text, "<pin>")
 
 
 def decide(

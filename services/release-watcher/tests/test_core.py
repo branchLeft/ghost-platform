@@ -9,6 +9,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures")
 REPO_DOCKERFILE = os.path.join(HERE, "..", "..", "..", "Dockerfile")
 ZERO = "sha256:" + "0" * 64
+# A two-stage Dockerfile: a ghost build stage with --platform and AS, then the
+# shipped ghost stage. Both carry the same pin.
+MULTISTAGE = "multistage-themes-stage.Dockerfile"
+MULTISTAGE_DIGEST = "sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e"
+
+
+def load_text(name):
+    with open(os.path.join(FIXTURES, name), encoding="utf-8") as handle:
+        return handle.read()
 
 
 def load(name):
@@ -84,10 +93,40 @@ class PinShapeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             core.read_pin(PINNED_FROM + PINNED_FROM)
 
-    def test_refuses_a_second_stage_whose_first_line_has_an_alias(self):
-        text = from_line("6.55.0", DIGESTS["6.55.0-alpine"], " AS build") + PINNED_FROM
+    def test_refuses_a_build_stage_on_a_different_pin(self):
+        text = from_line("6.69.0", DIGESTS["6.69.0-alpine"], " AS build") + PINNED_FROM
         with self.assertRaises(ValueError):
             core.read_pin(text)
+
+    def test_refuses_two_unaliased_ghost_stages_on_the_same_pin(self):
+        with self.assertRaises(ValueError):
+            core.read_pin(PINNED_FROM + PINNED_FROM)
+
+    def test_refuses_a_ghost_final_stage_without_a_digest(self):
+        with self.assertRaises(ValueError):
+            core.read_pin("FROM ghost:6.55.0-alpine\n")
+
+    def test_refuses_when_the_final_stage_is_not_ghost(self):
+        with self.assertRaises(ValueError):
+            core.read_pin("FROM ghost:6.55.0-alpine@" + DIGESTS["6.55.0-alpine"] + " AS build\nFROM node:22\n")
+
+    def test_refuses_no_ghost_pin_at_all(self):
+        with self.assertRaises(ValueError):
+            core.read_pin("FROM node:22 AS deps\nFROM alpine:3.23\n")
+
+    def test_reads_the_shipped_pin_of_the_multistage_themes_dockerfile(self):
+        pin = core.read_pin(load_text(MULTISTAGE))
+        self.assertEqual(pin.tag, "6.78.0-alpine")
+        self.assertEqual(pin.digest, MULTISTAGE_DIGEST)
+        self.assertEqual(pin.version, (6, 78, 0))
+
+    def test_apply_pin_rewrites_every_managed_from_and_keeps_the_stage_shape(self):
+        digest = DIGESTS["6.69.0-alpine"]
+        updated = core.apply_pin(load_text(MULTISTAGE), "6.69.0-alpine", digest)
+        self.assertEqual(updated.count(f"ghost:6.69.0-alpine@{digest}"), 2)
+        self.assertIn(f"FROM --platform=$BUILDPLATFORM ghost:6.69.0-alpine@{digest} AS themes", updated)
+        self.assertEqual(core.read_pin(updated).tag, "6.69.0-alpine")
+        self.assertEqual(core.without_from_line(updated), core.without_from_line(load_text(MULTISTAGE)))
 
     def test_refuses_a_lowercase_from_beside_an_uppercase_one(self):
         text = from_line("6.55.0", DIGESTS["6.55.0-alpine"]).lower() + PINNED_FROM
