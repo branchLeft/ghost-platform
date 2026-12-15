@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { OwnerDb } from 'ghost-platform-portal-data/owner';
+import { OwnerDb, TenantNotRegisteredError } from 'ghost-platform-portal-data/owner';
 import {
   createFixture,
   makeLapsedSignup,
@@ -106,8 +106,19 @@ function holdingFirst(write: RecordApproval): {
 }
 
 // The ledger row the API's approval becomes, seeded without the approval checks: these tests are
-// about the expiry, not the checks (those are held in ownerApprovalChecks*.test.ts).
-const realWrite: RecordApproval = (approval) => seedApproval(owner, approval);
+// about the expiry, not the checks (those are held in ownerApprovalChecks*.test.ts). The seed comes
+// from the data source, so a missing register row arrives as that source's own error class; it is
+// given back as the owner entry's class, the one the console tells apart.
+const realWrite: RecordApproval = async (approval) => {
+  try {
+    return await seedApproval(owner, approval);
+  } catch (error) {
+    if (error instanceof Error && error.name === 'TenantNotRegisteredError') {
+      throw new TenantNotRegisteredError();
+    }
+    throw error;
+  }
+};
 const NEVER_WRITES: RecordApproval = () => Promise.reject(new Error('the connection was lost'));
 
 type ExpiryModule = typeof expiryModule;
