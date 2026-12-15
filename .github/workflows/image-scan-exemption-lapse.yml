@@ -1,14 +1,17 @@
 name: Image-scan exemption lapse
 
 # Judges .image-scan-exemptions.json with scripts/image_scan_exemption_lapse.py.
-# On a pull request that touches the file, `--mode gate` fails the check when any
-# entry is six days or fewer from lapsing, past its date, or unreadable, so a
-# renewal cannot merge already short of the owner's week.
-# Once a day, `--mode schedule` fails the run red on the same facts with a
-# seven-day window. A red scheduled run is the signal: no credential, no token
-# beyond the job's own read, no new channel. The lead's state brief lists red
-# scheduled runs only for the workflows named in state.py DRIFT_WORKFLOWS; this
-# workflow is not named there yet (see the PR body).
+# Three triggers, two modes:
+#   pull_request (file touched)  -> `--mode gate`     six days or fewer fails the check
+#   push to main (file touched)  -> `--mode gate`     same gate as the pull request, so a
+#                                                     renewal that passed the PR cannot turn main red
+#   schedule (daily 06:31 UTC)   -> `--mode schedule` seven days or fewer fails the run red
+#   workflow_dispatch (manual)   -> `--mode schedule` same as the daily run
+# The gate fails a renewal that would merge already short of the owner's week.
+# A red scheduled run is the signal: no credential, no token beyond the job's own
+# read, no new channel. The lead's state brief lists red scheduled runs only for the
+# workflows named in state.py DRIFT_WORKFLOWS; this workflow is not named there yet
+# (see the PR body).
 
 on:
   schedule:
@@ -47,7 +50,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
@@ -55,9 +58,9 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_image_scan_exemption_lapse.py'
 
       - name: Gate the exemptions (pull request, six days)
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         run: python3 scripts/image_scan_exemption_lapse.py --file .image-scan-exemptions.json --mode gate
 
       - name: Judge the exemptions (schedule, seven days)
-        if: ${{ github.event_name != 'pull_request' }}
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         run: python3 scripts/image_scan_exemption_lapse.py --file .image-scan-exemptions.json --mode schedule

@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime
 import io
 import json
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -160,6 +161,61 @@ class FileTests(unittest.TestCase):
         del bad["image"]
         code, _ = run(write(self.directory, document(bad)))
         self.assertEqual(code, lapse.EXIT_UNREADABLE)
+
+
+WORKFLOW = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "image-scan-exemption-lapse.yml"
+EVENTS = ("pull_request", "push", "schedule", "workflow_dispatch")
+
+
+def steps_with_mode() -> list[tuple[str, str]]:
+    """(if-expression, mode) for each judge step of the workflow, in file order."""
+    found: list[tuple[str, str]] = []
+    condition = None
+    for line in WORKFLOW.read_text(encoding="utf-8").splitlines():
+        if line.strip().startswith("if:"):
+            condition = line.split("if:", 1)[1].strip()
+        elif line.strip().startswith("run:") and "scripts/image_scan_exemption_lapse.py" in line and "--mode" in line:
+            assert condition is not None, "judge step has no if: condition"
+            mode = line.split("--mode", 1)[1].split()[0]
+            found.append((condition, mode))
+            condition = None
+    return found
+
+
+def event_matches(condition: str, event: str) -> bool:
+    """Evaluate `${{ github.event_name == 'x' || ... }}` for one event name."""
+    body = condition.removeprefix("${{").removesuffix("}}").strip()
+    for term in (t.strip() for t in body.split("||")):
+        match = re.fullmatch(r"github\.event_name\s*(==|!=)\s*'([a-z_]+)'", term)
+        if match is None:
+            raise AssertionError(f"unsupported condition term: {term}")
+        operator, name = match.groups()
+        if (operator == "==") == (name == event):
+            return True
+    return False
+
+
+class WorkflowModeTests(unittest.TestCase):
+    def mode_for(self, event: str) -> str:
+        selected = [mode for condition, mode in steps_with_mode() if event_matches(condition, event)]
+        self.assertEqual(len(selected), 1, f"{event} selects {len(selected)} judge steps, want exactly one")
+        return selected[0]
+
+    def test_pull_request_selects_gate_mode(self) -> None:
+        self.assertEqual(self.mode_for("pull_request"), "gate")
+
+    def test_push_to_main_selects_gate_mode(self) -> None:
+        self.assertEqual(self.mode_for("push"), "gate")
+
+    def test_schedule_selects_schedule_mode(self) -> None:
+        self.assertEqual(self.mode_for("schedule"), "schedule")
+
+    def test_manual_dispatch_selects_schedule_mode(self) -> None:
+        self.assertEqual(self.mode_for("workflow_dispatch"), "schedule")
+
+    def test_every_event_selects_exactly_one_mode(self) -> None:
+        for event in EVENTS:
+            self.mode_for(event)
 
 
 if __name__ == "__main__":
