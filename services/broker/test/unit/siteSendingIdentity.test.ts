@@ -29,6 +29,21 @@ describe('the site sending identity, {kind: "site", slug}', () => {
     expect(result.success).toBe(false);
   });
 
+  it('refuses a dotted slug, so a site cannot send from a domain name', () => {
+    const result = zSendingIdentitySpec.safeParse({ kind: 'site', slug: 'example.org' });
+    expect(result.success).toBe(false);
+  });
+
+  it('refuses an @ in the slug', () => {
+    const result = zSendingIdentitySpec.safeParse({ kind: 'site', slug: 'acme@example' });
+    expect(result.success).toBe(false);
+  });
+
+  it('refuses a 64-character slug, one past the descriptor limit', () => {
+    const result = zSendingIdentitySpec.safeParse({ kind: 'site', slug: 'a'.repeat(64) });
+    expect(result.success).toBe(false);
+  });
+
   it('declares its arm closed in the spec: exactly kind and slug, no additional properties', async () => {
     // The generated zod schema strips unknown keys rather than refusing them, so
     // the extra-field refusal is pinned here, on the spec the schema is built from.
