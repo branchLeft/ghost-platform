@@ -226,10 +226,6 @@ export const zSendingIdentitySpec = z.union([
         dkimSelector: z.string(),
         domain: z.string(),
         kind: z.enum(['tenant'])
-    }),
-    z.object({
-        kind: z.enum(['site']),
-        slug: z.string()
     })
 ]);
 
