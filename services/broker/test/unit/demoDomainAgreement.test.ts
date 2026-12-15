@@ -49,14 +49,14 @@ describe('the demo domain agrees between the broker and the slot provisioner', (
   const env = envFileValues(ENV_EXAMPLE);
   const zone = required(env, 'BROKER_DEMO_ZONE');
 
-  it('the broker demo zone, its mail domain and the slot provisioner name the same bare zone', () => {
+  it('the broker and the slot provisioner name the same bare zone', () => {
     expect(required(env, 'BROKER_DEMO_MAIL_DOMAIN')).toBe(zone);
     expect(slotMailDomain(SLOT_PROVISIONER)).toBe(zone);
   });
 
   it('the owned domains include the demo zone', () => {
-    const owned = required(env, 'BROKER_OWNED_DOMAINS').split(',').map((d) => d.trim());
-    expect(owned).toContain(zone);
+    const owned = required(env, 'BROKER_OWNED_DOMAINS');
+    expect(owned.split(',').map((d) => d.trim())).toContain(zone);
   });
 
   it('the broker reads the demo zone the example names', () => {
