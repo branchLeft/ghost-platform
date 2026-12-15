@@ -215,7 +215,7 @@ export const zSafetySpec = z.object({
 });
 
 /**
- * The descriptor's sending identity: a demo carries only a local part, a tenant signs its own domain.
+ * The descriptor's sending identity: a demo carries only a local part, a tenant signs its own domain, a site sends from its own slug's subdomain.
  */
 export const zSendingIdentitySpec = z.union([
     z.object({
@@ -226,6 +226,10 @@ export const zSendingIdentitySpec = z.union([
         dkimSelector: z.string(),
         domain: z.string(),
         kind: z.enum(['tenant'])
+    }),
+    z.object({
+        kind: z.enum(['site']),
+        slug: z.string()
     })
 ]);
 
