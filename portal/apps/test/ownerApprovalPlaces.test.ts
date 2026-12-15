@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
-import { createFixture, TENANT_A, TENANT_B, type Fixture } from '../../data/test/helpers.js';
+import {
+  createFixture,
+  nameTenant,
+  TENANT_A,
+  TENANT_B,
+  type Fixture,
+} from '../../data/test/helpers.js';
 import { loadConsoleConfig, loadEstate } from '../src/console/config.js';
 import { ConfigError } from '../src/shell/config.js';
 import {
@@ -31,6 +37,7 @@ let rig: Rig | undefined;
 beforeEach(async () => {
   fx = await createFixture();
   owner = new OwnerDb(fx.owner);
+  await nameTenant(fx, TENANT_A, 'first-site');
 }, 60000);
 afterEach(async () => {
   await rig?.close();
@@ -42,9 +49,11 @@ const placementOf = async (tenantId: string) => (await owner.settingsOf(tenantId
 
 describe('with the estate settings', () => {
   it('an approval gives the tenant its host, slot and storage names, and records the approval', async () => {
+    await owner.markPaid(TENANT_A, 'INV-A');
     rig = await startRig({
       registered: [TENANT_A],
       estate: ESTATE,
+      readiness: (tenantId) => owner.approvalReadinessOf(tenantId, ESTATE),
       approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
     });
     rig.mock.store.createRequest(TENANT_ONE, 'essentials');
@@ -97,6 +106,9 @@ describe('with the estate settings', () => {
   it('with every host full, the approval is refused, nothing is allocated, and the reconcile places it once a place opens', async () => {
     // The estate's one place is held by another tenant.
     await owner.setPlacement(TENANT_B, { ring: 'demos', host: 'app-t1', slot: 0 }, 'test');
+    await owner.markPaid(TENANT_A, 'INV-A');
+    // The console's own look at the estate says there is room (it can be a moment stale), so the
+    // API takes the approval and the database is what refuses it.
     rig = await startRig({
       registered: [TENANT_A],
       estate: ESTATE,
@@ -105,18 +117,24 @@ describe('with the estate settings', () => {
     rig.mock.store.createRequest(TENANT_ONE, 'essentials');
     const browser = await rig.ownerBrowser();
     const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
-    expect(reply.status).toBe(400);
+    // The owner is told it is waiting for a place and will be tried again, not that it failed.
+    expect(reply.status).toBe(303);
+    expect(reply.location).toBe('/requests/waiting/no-free-place');
+    expect((await browser.request(reply.location ?? '')).body).toContain(
+      'APPROVAL_WAITING_NO_FREE_PLACE'
+    );
     expect(await owner.approvalsOf(TENANT_A)).toEqual([]);
     expect((await placementOf(TENANT_A))?.host).toBeNull();
 
-    // Opening the queue tries again, and the owner is told it is still unrecorded.
+    // Opening the queue tries again, and the owner is told it is still waiting for a place.
     const waiting = await browser.request('/requests');
-    expect(waiting.body).toContain('APPROVALS_NOT_RECORDED 1');
+    expect(waiting.body).toContain('APPROVALS_WAITING_NO_FREE_PLACE 1');
+    expect(waiting.body).not.toContain('APPROVALS_NOT_RECORDED');
     expect((await placementOf(TENANT_A))?.host).toBeNull();
 
     await owner.setPlacement(TENANT_B, { ring: null, host: null, slot: null }, 'test');
     const healed = await browser.request('/requests');
-    expect(healed.body).not.toContain('APPROVALS_NOT_RECORDED');
+    expect(healed.body).not.toContain('APPROVALS_WAITING');
     // Number 0 was held and given up: the next is one above the highest ever, which is 0.
     expect(await placementOf(TENANT_A)).toEqual({ ring: 'entry', host: 'app-t1', slot: 1 });
     expect(await owner.approvalsOf(TENANT_A)).toHaveLength(1);
@@ -124,19 +142,54 @@ describe('with the estate settings', () => {
 });
 
 describe('without the estate settings', () => {
-  it('an approval is recorded and places nothing, as before', async () => {
+  const unset = async () => {
     rig = await startRig({
       registered: [TENANT_A],
-      recordApproval: (approval) => owner.recordApproval(approval),
+      readiness: (tenantId) => owner.approvalReadinessOf(tenantId),
+      markPaid: (tenantId, reference) => owner.markPaid(tenantId, reference),
+      approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
+    });
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    return rig;
+  };
+
+  it('a paid, named tenant is approved and recorded and places nothing, as before', async () => {
+    await owner.markPaid(TENANT_A, 'INV-A');
+    const r = await unset();
+    const reply = await r.post(await r.ownerBrowser(), '/requests/approve', {
+      request_id: requestId(1),
+    });
+    expect(reply.status).toBe(303);
+    expect(reply.location).toBe('/requests');
+    expect(await owner.approvalsOf(TENANT_A)).toHaveLength(1);
+    expect((await placementOf(TENANT_A))?.host).toBeNull();
+  });
+
+  it('an unpaid tenant is refused, in the API and on the screen: nothing is sent or recorded', async () => {
+    const r = await unset();
+    const browser = await r.ownerBrowser();
+    const page = (await browser.request('/requests')).body;
+    expect(page).toContain('PAYMENT_UNPAID');
+    expect(page).toContain('PLACE_NOT_ALLOCATED');
+    expect(page).toContain('<button type="submit" disabled>APPROVE</button>');
+    const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
+    expect(reply.location).toBe('/requests/blocked/not-paid');
+    expect(r.approveCalls).toEqual([]);
+    expect(await owner.approvalsOf(TENANT_A)).toEqual([]);
+  });
+
+  it('the database refuses it as well when the API already holds the approval', async () => {
+    // A console that looked and saw nothing in the way (a stale look) still cannot record it.
+    rig = await startRig({
+      registered: [TENANT_A],
+      approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
     });
     rig.mock.store.createRequest(TENANT_ONE, 'essentials');
     const reply = await rig.post(await rig.ownerBrowser(), '/requests/approve', {
       request_id: requestId(1),
     });
-    expect(reply.status).toBe(303);
-    expect(await owner.approvalsOf(TENANT_A)).toHaveLength(1);
-    expect((await placementOf(TENANT_A))?.host).toBeNull();
-    expect(rig.recorded).toEqual([]);
+    expect(reply.location).toBe('/requests/waiting/not-paid');
+    expect(await owner.approvalsOf(TENANT_A)).toEqual([]);
   });
 });
 

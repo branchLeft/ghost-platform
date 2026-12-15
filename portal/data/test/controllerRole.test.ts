@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type pg from 'pg';
 import { OwnerDb } from '../src/owner/index.js';
-import { TENANT_A, TENANT_B, createFixture, type Fixture } from './helpers.js';
+import { TENANT_A, TENANT_B, createFixture, type Fixture, seedApproval } from './helpers.js';
 
 // The provisioning controller's database role: it reads the register columns
 // its plan takes, the connected domains' names and the owner's approvals, and
@@ -23,7 +23,7 @@ beforeAll(async () => {
     { appHostPort: 3101, appHostUid: 20003, stateFolder: 'Kq3vTt9sZpX1', mediaMode: 's3' },
     'rob'
   );
-  await owner.recordApproval({
+  await seedApproval(owner, {
     approvalId: APPROVAL_ID,
     tenantId: TENANT_A,
     approvedAt: new Date('2026-12-04T10:00:00Z'),

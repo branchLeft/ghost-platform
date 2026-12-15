@@ -4,7 +4,7 @@ import { NoPlacementCapacityError, type EstateSettings } from '../src/estatePlac
 import { EntryRefusedError, OwnerDb, PLACEMENT_LOCK_KEY } from '../src/owner/index.js';
 import type { TenantEntry } from '../src/registerPlacement.js';
 import { account, tenantRegister } from '../src/schema.js';
-import { TENANT_A, createFixture, type Fixture } from './helpers.js';
+import { TENANT_A, createFixture, type Fixture, seedApproval } from './helpers.js';
 import { holdTransaction, type HeldTransaction } from './heldTransaction.js';
 import { cleanupSabotageTmp, importSabotaged } from './sourceSabotage.js';
 
@@ -122,13 +122,15 @@ async function waitingForAPlace(): Promise<{
   tenantId: string;
   approval: { approvalId: string; tenantId: string; approvedAt: string; scopes: string[] };
 }> {
+  // A customer, not a no-sign-in tenant: the approval is refused for one with no way in and no payment.
   const one = entry();
   await owner.registerTenant({
     tenantId: one.tenantId,
-    zitadelOrgId: one.identityOrgId,
+    zitadelOrgId: `org-${one.name}`,
     kind: 'REAL',
     tenantName: one.name,
   });
+  await owner.markPaid(one.tenantId, `INV-${one.name}`);
   return {
     tenantId: one.tenantId,
     approval: {
@@ -301,13 +303,15 @@ describe('registerAndPlace writes the row and its placement as one', () => {
 
 describe('a row that sign-up made is never overwritten', () => {
   async function signedUp(): Promise<TenantEntry> {
-    const one = entry({ placement: { ring: 'entry', host: 'app-signup', slot: 3 } });
+    const made = entry({ placement: { ring: 'entry', host: 'app-signup', slot: 3 } });
+    const one = { ...made, identityOrgId: `org-${made.name}` };
     await owner.registerTenant({
       tenantId: one.tenantId,
       zitadelOrgId: one.identityOrgId,
       kind: 'REAL',
       tenantName: one.name,
     });
+    await owner.markPaid(one.tenantId, `INV-${one.name}`);
     return one;
   }
 
@@ -328,7 +332,7 @@ describe('a row that sign-up made is never overwritten', () => {
 
   it('one that has left is not given a place by an entry', async () => {
     const one = await signedUp();
-    await owner.recordApproval({
+    await seedApproval(owner, {
       approvalId: `${one.tenantId.slice(0, 8)}-cccc-4ccc-8ccc-cccccccccccc`,
       tenantId: one.tenantId,
       approvedAt: '2026-12-12T11:00:00.000Z',

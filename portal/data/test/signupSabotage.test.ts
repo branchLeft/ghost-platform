@@ -812,7 +812,7 @@ describe('expiry: what turns up after a sign-up was freed', () => {
     const gone = await signedUp('afterwards', '45 days');
     expect(await owner().expireSignups()).toEqual({ freed: 1, heldBack: 0 });
     await expect(
-      owner().recordApproval({
+      owner().approveAndPlace({
         approvalId: '6b5f2f6e-0d0e-4a64-9c52-5a1c2d3e4f50',
         tenantId: gone.tenantId,
         approvedAt: new Date(),

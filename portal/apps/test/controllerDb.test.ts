@@ -12,6 +12,7 @@ import {
   TENANT_B,
   type Fixture,
   createFixture,
+  seedApproval,
 } from '../../data/test/helpers.js';
 import { openPortalPool } from '../../../services/provisioning-controller/src/dbConfig.js';
 import {
@@ -60,13 +61,13 @@ beforeAll(async () => {
     },
     'rob'
   );
-  await owner.recordApproval({
+  await seedApproval(owner, {
     approvalId: APPROVAL_ID,
     tenantId: TENANT_A,
     approvedAt: new Date('2026-12-04T10:00:00Z'),
     scopes: ['setup', 'web-address', 'first-deploy'],
   });
-  await owner.recordApproval({
+  await seedApproval(owner, {
     approvalId: DEPARTURE_APPROVAL_ID,
     tenantId: TENANT_A,
     approvedAt: new Date('2026-12-04T11:00:00Z'),
@@ -167,7 +168,7 @@ describe('a plan forms from database rows alone', () => {
   });
 
   it('refuses a tenant whose facts are unset, naming the fields, as it does for a file entry', async () => {
-    await owner.recordApproval({
+    await seedApproval(owner, {
       approvalId: '88888888-8888-4888-8888-888888888888',
       tenantId: TENANT_B,
       approvedAt: new Date('2026-12-04T12:00:00Z'),

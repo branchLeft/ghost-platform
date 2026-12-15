@@ -104,7 +104,7 @@ function holdingFirst(write: RecordApproval): {
   };
 }
 
-const realWrite: RecordApproval = (approval) => owner.recordApproval(approval);
+const realWrite: RecordApproval = (approval) => owner.approveAndPlace(approval);
 const NEVER_WRITES: RecordApproval = () => Promise.reject(new Error('the connection was lost'));
 
 type ExpiryModule = typeof expiryModule;
