@@ -3717,6 +3717,17 @@ class MailLocalPartTests(unittest.TestCase):
     def test_the_slots_own_name_is_accepted(self):
         self.assertEqual(bs._mail_local_part(_MAIL_COMPOSE, "0"), "demo-0")
 
+    def test_slot_zero_first_start_as_the_broker_renders_it_is_accepted(self):
+        # Slot 0's compose, with mail off, still writes mail__from; the broker
+        # gives slot 0 the local part demo-0, so its first start is accepted.
+        self.assertEqual(bs._mail_local_part(_MAIL_COMPOSE, "0"), "demo-0")
+
+    def test_the_pre_fix_slot_zero_local_part_slot_dash_zero_is_refused(self):
+        # The broker used to give slot 0 `slot-0`, which the check refuses.
+        text = _MAIL_COMPOSE.replace("demo-0@", "slot-0@")
+        with self.assertRaises(bs.RefusedOccupancy):
+            bs._mail_local_part(text, "0")
+
     def test_postmaster_abuse_and_another_slots_name_are_refused(self):
         for local in ("postmaster", "abuse", "demo-1"):
             with self.subTest(local=local):

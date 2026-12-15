@@ -48,6 +48,13 @@ describe('renderSlot0Descriptor', () => {
     expect(d.mail.enabled).toBe(false);
   });
 
+  it("names slot 0's From local part demo-0, its own folder name, though mail is off", () => {
+    // render-core writes mail__from even with mail off, and the slot wrapper
+    // accepts only demo-<slot> there, so a slot-0 local part must be demo-0.
+    const d = renderSlot0Descriptor(input());
+    expect(d.mail.identity).toEqual({ kind: 'demo', localPart: 'demo-0' });
+  });
+
   it('refuses a digest that is not sha256 of 64 lowercase hex', () => {
     expect(() => renderSlot0Descriptor(input({ imageDigest: 'sha256:ABC' }))).toThrow(
       Slot0InputError
