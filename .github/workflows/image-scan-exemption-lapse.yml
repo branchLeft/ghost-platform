@@ -21,14 +21,21 @@ on:
       - scripts/image_scan_exemption_lapse.py
       - scripts/test_image_scan_exemption_lapse.py
       - .github/workflows/image-scan-exemption-lapse.yml
+  push:
+    branches: [main]
+    paths:
+      - .image-scan-exemptions.json
+      - scripts/image_scan_exemption_lapse.py
+      - scripts/test_image_scan_exemption_lapse.py
+      - .github/workflows/image-scan-exemption-lapse.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: image-scan-exemption-lapse-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   judge:
