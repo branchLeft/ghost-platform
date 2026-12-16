@@ -285,3 +285,31 @@ export async function readRegisterRows(
     )
   );
 }
+
+/**
+ * Every approval row the controller role can read, in id order, for the read-only plan mode. The
+ * same four columns `DbApprovalLedger.find` takes, and each row is checked the same way.
+ */
+export async function listApprovals(reader: PortalDbReader): Promise<RecordedApproval[]> {
+  const rows = await reader.read((query) =>
+    query(
+      'SELECT approval_id, tenant_id, approved_at, scopes FROM portal.approval ORDER BY approval_id'
+    )
+  );
+  return rows.map(asApproval);
+}
+
+/**
+ * How many register rows the controller role can read, as one number, for the read-only plan
+ * mode. A reply that is not one whole count is refused, as `countReadableApprovals` refuses it.
+ */
+export async function countRegisterRows(reader: PortalDbReader): Promise<number> {
+  const rows = await reader.read((query) =>
+    query('SELECT count(*)::int AS n FROM portal.tenant_register')
+  );
+  const n = rows.length === 1 ? rows[0]?.['n'] : undefined;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) {
+    throw unexpected('the register count');
+  }
+  return n;
+}
