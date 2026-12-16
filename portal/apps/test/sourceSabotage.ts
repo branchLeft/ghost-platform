@@ -98,3 +98,8 @@ export async function importSabotaged<T>(
   writeFileSync(file, mutated);
   return (await import(/* @vite-ignore */ file)) as T;
 }
+
+export const SETTINGS: Target = {
+  file: fileURLToPath(new URL('../src/console/settingsScreen.ts', import.meta.url)),
+  folder: 'console',
+};
