@@ -117,7 +117,7 @@ export function createSettingsScreen(
       next[key] = number;
     }
     try {
-      await db.setLimits(tenant, next, identity.subject);
+      await db.setLimitsUnrecorded(tenant, next, identity.subject);
     } catch (error) {
       return refusalFor(error, onFault);
     }
