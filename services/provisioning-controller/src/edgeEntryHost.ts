@@ -99,7 +99,7 @@ export function edgeDescriptorOf(
     siteUrl: `https://${hostname}`,
     appHostIp,
     ports: { a: claim.portA, b: claim.portB, health: claim.portHealth },
-    live,
+    live: 'a',
     hostname: { kind: 'ours', sub: hostname.slice(0, -suffix.length), gated: false },
   };
 }
