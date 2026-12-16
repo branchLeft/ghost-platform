@@ -14,8 +14,8 @@ import { jobBlock } from './test-support/workflow-text.ts';
 const ROOT = import.meta.dirname;
 const REPO = 'branchLeft/ghost-platform';
 const ACTION = 'branchLeft/github-workflows/.github/actions/attest-npm-tarball';
-const ACTION_SHA = '97d842affb6ca6a556cc727d1a56dcac15db76af';
-const ACTION_LINE = `${ACTION}@${ACTION_SHA} # v1.3.4`;
+const ACTION_SHA = '2a3dec60864abc9e30bf5099b3554713aa6027b2';
+const ACTION_LINE = `${ACTION}@${ACTION_SHA} # v1.7.0`;
 const SIGNING = ['id-token: write', 'attestations: write'];
 
 const uncommented = (file) =>
