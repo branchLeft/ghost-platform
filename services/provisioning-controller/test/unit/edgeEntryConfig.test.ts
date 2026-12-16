@@ -198,6 +198,7 @@ describe('composeHostPorts with an edgeEntry', () => {
       siteUrl: 'https://alpha.sites.example.test',
       appHostIp: '10.0.1.5',
       ports: { a: 40000, b: 40001, health: 40002 },
+      live: 'a',
       hostname: { kind: 'ours', sub: 'alpha', gated: false },
     });
 
