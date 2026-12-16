@@ -265,6 +265,141 @@
       "licence": "Apache-2.0",
       "redistribution": "permitted",
       "licenceSource": "https://github.com/moby/buildkit/blob/master/LICENSE"
+    },
+    {
+      "name": "ntfy",
+      "source": "docker.io/binwiederhier/ntfy",
+      "digest": "sha256:6ef4b819f722fccdc036af611c4774cfdc2de821ab74fdd48bbf4c9d6f8973da",
+      "upstreamTags": ["v2.28.0"],
+      "licence": "Apache-2.0",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/binwiederhier/ntfy/blob/main/LICENSE"
+    },
+    {
+      "name": "crowdsec",
+      "source": "docker.io/crowdsecurity/crowdsec",
+      "digest": "sha256:65b74942f7e7ed5c60fde4ac15fc4ba715904c398c8b16dd451f4907d90347d4",
+      "upstreamTags": ["v1.8.2"],
+      "licence": "MIT",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/crowdsecurity/crowdsec/blob/master/LICENSE"
+    },
+    {
+      "name": "grafana",
+      "source": "docker.io/grafana/grafana",
+      "digest": "sha256:615caa575e7272e2f65f423f4c6b2c901334c5ba72bbae71f4bab1b7c3211fe9",
+      "upstreamTags": ["12.4.9"],
+      "licence": "AGPL-3.0",
+      "redistribution": "conditioned",
+      "licenceSource": "https://github.com/grafana/grafana/blob/main/LICENSE"
+    },
+    {
+      "name": "nextcloud",
+      "source": "docker.io/library/nextcloud",
+      "digest": "sha256:5413dbd0a34e0cd2ba85d9434fb6ef7e9a918c37fd8553f0a419a66981141502",
+      "upstreamTags": ["32-apache"],
+      "licence": "AGPL-3.0",
+      "redistribution": "conditioned",
+      "licenceSource": "https://github.com/nextcloud/server/blob/master/COPYING"
+    },
+    {
+      "name": "postgres",
+      "source": "docker.io/library/postgres",
+      "digest": "sha256:3c5c8892d184f738f4fe282d14ddaa613a38f00f4189d2d94725ebe6f2909ddb",
+      "upstreamTags": ["16-alpine"],
+      "licence": "PostgreSQL Licence",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/postgres/postgres/blob/master/COPYRIGHT"
+    },
+    {
+      "name": "redis",
+      "source": "docker.io/library/redis",
+      "digest": "sha256:520775a41a63e77e06c73e35d2fd9cc15921a609516818796b4ecbb813078bc7",
+      "upstreamTags": ["7-alpine"],
+      "licence": "BSD-3-Clause up to 7.2; RSALv2 or SSPLv1 from 7.4 (licence of the version this digest holds not read)",
+      "redistribution": "conditioned",
+      "licenceSource": "https://github.com/redis/redis/blob/unstable/LICENSE.txt"
+    },
+    {
+      "name": "nginx-unprivileged",
+      "source": "docker.io/nginxinc/nginx-unprivileged",
+      "digest": "sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e",
+      "upstreamTags": ["1.31.7-alpine"],
+      "licence": "BSD-2-Clause (nginx)",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/nginx/nginx/blob/master/LICENSE"
+    },
+    {
+      "name": "alertmanager",
+      "source": "docker.io/prom/alertmanager",
+      "digest": "sha256:268d4bf0e4bc0fe6dbdef6a59ce81a2918c88458bf8edf7dd0572ad372a093e6",
+      "upstreamTags": ["v0.34.0"],
+      "licence": "Apache-2.0",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/prometheus/alertmanager/blob/main/LICENSE"
+    },
+    {
+      "name": "blackbox-exporter",
+      "source": "docker.io/prom/blackbox-exporter",
+      "digest": "sha256:43027b43fb785b7c5adc53bd3b5dbc1a258270a2e8aff24f477b45c4e38dac68",
+      "upstreamTags": ["v0.28.0"],
+      "licence": "Apache-2.0",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/prometheus/blackbox_exporter/blob/master/LICENSE"
+    },
+    {
+      "name": "node-exporter",
+      "source": "docker.io/prom/node-exporter",
+      "digest": "sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe",
+      "upstreamTags": ["v1.13.1"],
+      "licence": "Apache-2.0",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/prometheus/node_exporter/blob/master/LICENSE"
+    },
+    {
+      "name": "prometheus",
+      "source": "docker.io/prom/prometheus",
+      "digest": "sha256:e906cef998316bbe319f98711e1b4d8613ad37e14b08ff831d7036e77b7464f9",
+      "upstreamTags": ["v3.14.0"],
+      "licence": "Apache-2.0",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/prometheus/prometheus/blob/main/LICENSE"
+    },
+    {
+      "name": "cadvisor",
+      "source": "ghcr.io/google/cadvisor",
+      "digest": "sha256:763aecf1c32c2be8a1a75f9abfc2fc461005c9dbbaa39cb356b354aac1296dbe",
+      "upstreamTags": ["v0.60.5"],
+      "licence": "Apache-2.0",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/google/cadvisor/blob/master/LICENSE"
+    },
+    {
+      "name": "karma",
+      "source": "ghcr.io/prymitive/karma",
+      "digest": "sha256:479c7bfad3c176b9c35c5a48c2ad8fa72d748f204314daff748fb51488f043da",
+      "upstreamTags": ["v0.134"],
+      "licence": "Apache-2.0",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/prymitive/karma/blob/main/LICENSE"
+    },
+    {
+      "name": "gatus",
+      "source": "ghcr.io/twin/gatus",
+      "digest": "sha256:094eb186e55235db367e90e9d56140e5897b7044c41de23cde4cc18e6da1242e",
+      "upstreamTags": ["v5.37.0"],
+      "licence": "Apache-2.0",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/TwiN/gatus/blob/master/LICENSE"
+    },
+    {
+      "name": "node",
+      "source": "docker.io/library/node",
+      "digest": "sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c",
+      "upstreamTags": ["26.13.1-alpine"],
+      "licence": "MIT (plus bundled third-party notices)",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/nodejs/node/blob/main/LICENSE"
     }
   ],
   "allow": [
