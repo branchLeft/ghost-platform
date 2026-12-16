@@ -211,6 +211,7 @@ const descriptorOf = (t: { slot: string; hostname: string; claim: EntryClaim }):
   siteUrl: `https://${t.hostname}`,
   appHostIp: APP_HOST_IP,
   ports: { a: t.claim.portA, b: t.claim.portB, health: t.claim.portHealth },
+  live: 'a',
   hostname: { kind: 'ours', sub: t.hostname.split('.')[0], gated: false },
 });
 

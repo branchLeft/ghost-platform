@@ -57,11 +57,13 @@ export {
   EDGE_ENTRY_VERBS,
   EDGE_EXIT,
   EdgeEntryHost,
+  edgeDescriptorOf,
   isPlatformZone,
   isPrivateIpv4,
 } from './edgeEntryHost.js';
 export type {
   AppHostClaims,
+  EdgeColour,
   EdgeDescriptor,
   EdgeEntryHostOptions,
   EdgeEntryTransport,
