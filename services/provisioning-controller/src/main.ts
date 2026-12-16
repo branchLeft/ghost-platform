@@ -35,6 +35,7 @@ import { parseRunConfig, RunConfigError } from './runConfig.js';
 import type { RunConfig } from './runConfig.js';
 import type { TenantEntryInputs } from './tenantEntryHost.js';
 import { readTrustedJson, TrustedFileError } from './trustedFile.js';
+import { planFromConfigFile } from './planMode.js';
 
 /** What the caller sees: 0 the run is complete, 1 it stopped, 2 the approval refused it, 3 bad input, 4 anything else. */
 export const EXIT = { complete: 0, stopped: 1, refused: 2, usage: 3, failed: 4 } as const;
@@ -159,8 +160,29 @@ async function reportPlacement(configPath: string, io: CliIo): Promise<number> {
 }
 
 /**
+ * `--config <file> --plan`: a read-only dry run over the source the configuration names. It prints
+ * one JSON line (see `PlanReport`) and exits 0 when it could read the inputs, even when it refused
+ * some approvals (those are listed in the line); 3 for a configuration it cannot use, 4 for
+ * anything else. It starts no host program, writes no file and never reaches an executor.
+ */
+async function planMode(configPath: string, io: CliIo): Promise<number> {
+  try {
+    const report = await planFromConfigFile(configPath, io.openDatabase ?? openPortalPool);
+    io.stdout(JSON.stringify(report));
+    return EXIT.complete;
+  } catch (e) {
+    const bad =
+      e instanceof RunConfigError ||
+      e instanceof TrustedFileError ||
+      e instanceof PortalDatabaseError;
+    io.stderr(JSON.stringify({ error: bad ? (e as Error).name : 'Error', message: describe(e) }));
+    return bad ? EXIT.usage : EXIT.failed;
+  }
+}
+
+/**
  * The controller's one entry: `--config <file> --approval-id <id>`, or `--config <file>
- * --report-placement` (see `reportPlacement`). The
+ * --report-placement` (see `reportPlacement`), or `--config <file> --plan` (see `planMode`). The
  * approval id is the only per-run input; everything else comes from the
  * configuration, the recorded approvals, the register and the state file. It
  * runs that one approval to done or to the step that stopped it, prints the
@@ -176,6 +198,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         config: { type: 'string' },
         'approval-id': { type: 'string' },
         'report-placement': { type: 'boolean' },
+        plan: { type: 'boolean' },
       },
       strict: true,
       allowPositionals: false,
@@ -183,10 +206,16 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     const config = values['config'];
     const approval = values['approval-id'];
     if (values['report-placement'] === true) {
-      if (config === undefined || approval !== undefined) {
+      if (config === undefined || approval !== undefined || values['plan'] === true) {
         throw new Error('--report-placement takes --config and nothing else');
       }
       return await reportPlacement(config, io);
+    }
+    if (values['plan'] === true) {
+      if (config === undefined || approval !== undefined) {
+        throw new Error('--plan takes --config and nothing else');
+      }
+      return await planMode(config, io);
     }
     if (config === undefined || approval === undefined) {
       throw new Error('both --config and --approval-id are required');
