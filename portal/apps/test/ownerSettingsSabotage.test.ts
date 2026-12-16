@@ -70,21 +70,21 @@ describe('sabotage: the limits action checks the organisation itself', () => {
   }
 
   it('RED: an action without the owner-org check writes for another org; GREEN: the real action refuses and writes nothing', async () => {
+    const foreign = { subject: 'other-subject', orgId: 'org-tenant' };
+    expect(await attempt(createSettingsScreen, foreign)).toEqual({
+      outcome: 'SettingsError',
+      changed: 0,
+    });
+
     const broken = await importSabotaged<SettingsModule>(
       'settings-limits-no-org-check',
       "if (identity.orgId !== ownerOrgId) throw new SettingsError('not-owner');",
       '',
       SETTINGS
     );
-    const foreign = { subject: 'other-subject', orgId: 'org-tenant' };
     expect(await attempt(broken.createSettingsScreen, foreign)).toEqual({
       outcome: '/tenants/saved',
       changed: 1,
-    });
-
-    expect(await attempt(createSettingsScreen, foreign)).toEqual({
-      outcome: 'SettingsError',
-      changed: 0,
     });
   });
 
