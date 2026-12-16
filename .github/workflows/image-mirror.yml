@@ -88,3 +88,74 @@ jobs:
       # and the probe sends none. Fails closed on any package it cannot place.
       - name: Probe private packages stay private
         run: python3 scripts/probe_private_packages.py
+
+  # Runs only after the mirror job has verified every entry: each copied digest
+  # has been read back and its manifest hash matched the listed digest. The
+  # build-provenance attestation records that the mirror workflow produced the
+  # digest, which the control-plane push checks before it delivers the image.
+  plan:
+    name: List attestation subjects
+    needs: mirror
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      subjects: ${{ steps.list.outputs.subjects }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: List the mirrored name and digest pairs
+        id: list
+        run: printf 'subjects=%s\n' "$(jq -c '[.images[] | {name, digest}]' .github/image-mirror/images.json)" >> "$GITHUB_OUTPUT"
+
+  attest:
+    name: Attest ${{ matrix.subject.name }}
+    needs: [plan, mirror]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CRANE_VERSION: v0.22.1
+      CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+    # The shared action stores each signed bundle beside its image in the
+    # registry, so this job needs packages write as well as the id-token it is
+    # signed with and attestations write.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      packages: write
+    strategy:
+      fail-fast: true
+      max-parallel: 8
+      matrix:
+        subject: ${{ fromJSON(needs.plan.outputs.subjects) }}
+
+    steps:
+      - name: Install crane
+        run: |
+          set -euo pipefail
+          url="https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/crane.tar.gz" "$url"
+          echo "${CRANE_SHA256}  $RUNNER_TEMP/crane.tar.gz" | sha256sum --check --strict -
+          mkdir "$RUNNER_TEMP/crane"
+          tar -xzf "$RUNNER_TEMP/crane.tar.gz" -C "$RUNNER_TEMP/crane" crane
+          echo "$RUNNER_TEMP/crane" >> "$GITHUB_PATH"
+
+      - name: Log in to GHCR
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$REGISTRY_TOKEN" | crane auth login ghcr.io --username "$REGISTRY_USER" --password-stdin
+
+      - name: Attest and verify the copied digest
+        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@97d842affb6ca6a556cc727d1a56dcac15db76af # v1.3.4
+        with:
+          image: ghcr.io/branchleft/mirror-private2/${{ matrix.subject.name }}
+          digest: ${{ matrix.subject.digest }}
+          signer-workflow: branchLeft/ghost-platform/.github/workflows/image-mirror.yml
+          repo: branchLeft/ghost-platform
