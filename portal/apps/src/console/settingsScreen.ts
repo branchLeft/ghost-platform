@@ -98,6 +98,7 @@ export function createSettingsScreen(
       Promise.resolve(outcomeText(line));
 
   const limits: Action = async (_bound, identity, fields) => {
+    void ownerOrgId;
     const tenant = fields.get('tenant_id') ?? '';
     if (!UUID.test(tenant)) return REFUSED_TENANT_PATH;
     const current = await db.settingsOf(tenant);
