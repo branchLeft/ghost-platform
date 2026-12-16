@@ -153,7 +153,7 @@ jobs:
         run: printf '%s' "$REGISTRY_TOKEN" | crane auth login ghcr.io --username "$REGISTRY_USER" --password-stdin
 
       - name: Attest and verify the copied digest
-        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@97d842affb6ca6a556cc727d1a56dcac15db76af # v1.3.4
+        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@f40c023bfea1964bf8c5d55c1cbc852bdab7d120 # v1.9.0
         with:
           image: ghcr.io/branchleft/mirror-private2/${{ matrix.subject.name }}
           digest: ${{ matrix.subject.digest }}
