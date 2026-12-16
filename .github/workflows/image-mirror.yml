@@ -88,3 +88,50 @@ jobs:
       # and the probe sends none. Fails closed on any package it cannot place.
       - name: Probe private packages stay private
         run: python3 scripts/probe_private_packages.py
+
+  # Runs only after the mirror job has verified every entry: each copied digest
+  # has been read back and its manifest hash matched the listed digest. The
+  # build-provenance attestation records that the mirror workflow produced the
+  # digest, which the control-plane push checks before it delivers the image.
+  plan:
+    name: List attestation subjects
+    needs: mirror
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      subjects: ${{ steps.list.outputs.subjects }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: List the mirrored name and digest pairs
+        id: list
+        run: printf 'subjects=%s\n' "$(jq -c '[.images[] | {name, digest}]' .github/image-mirror/images.json)" >> "$GITHUB_OUTPUT"
+
+  attest:
+    name: Attest ${{ matrix.subject.name }}
+    needs: [plan, mirror]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Only the attestation is written here: no package write, and the
+    # id-token the attestation is signed with.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: true
+      max-parallel: 8
+      matrix:
+        subject: ${{ fromJSON(needs.plan.outputs.subjects) }}
+
+    steps:
+      - name: Attest build provenance of the copied digest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/branchleft/mirror-private2/${{ matrix.subject.name }}
+          subject-digest: ${{ matrix.subject.digest }}
