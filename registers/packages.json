@@ -109,6 +109,58 @@
       "visibility": "private"
     },
     {
+      "name": "mirror-private2/alertmanager",
+      "visibility": "private"
+    },
+    {
+      "name": "mirror-private2/blackbox-exporter",
+      "visibility": "private"
+    },
+    {
+      "name": "mirror-private2/cadvisor",
+      "visibility": "private"
+    },
+    {
+      "name": "mirror-private2/crowdsec",
+      "visibility": "private"
+    },
+    {
+      "name": "mirror-private2/gatus",
+      "visibility": "private"
+    },
+    {
+      "name": "mirror-private2/grafana",
+      "visibility": "private"
+    },
+    {
+      "name": "mirror-private2/karma",
+      "visibility": "private"
+    },
+    {
+      "name": "mirror-private2/nextcloud",
+      "visibility": "private"
+    },
+    {
+      "name": "mirror-private2/nginx-unprivileged",
+      "visibility": "private"
+    },
+    {
+      "name": "mirror-private2/node-exporter",
+      "visibility": "private"
+    },
+    {
+      "name": "mirror-private2/ntfy",
+      "visibility": "private"
+    },
+    {
+      "name": "mirror-private2/prometheus",
+      "visibility": "private"
+    },
+    {
+      "name": "mirror-private2/redis",
+      "visibility": "private"
+    },
+    {
       "name": "demo-gate",
       "visibility": "private"
     },
