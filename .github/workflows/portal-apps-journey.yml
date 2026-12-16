@@ -244,10 +244,7 @@ jobs:
       - name: The image carries no test identity provider, credential or test code
         if: ${{ env.IMAGE != '' }}
         run: |
-          docker run --rm --entrypoint sh "$IMAGE" -c '
-            if grep -rIlE "TEST_IDP|test-only-not-a-secret|startTestIdp" /app; then echo "test code or a test credential is in the image"; exit 1; fi
-            if [ -e /app/portal/apps/test ] || [ -e /app/portal/apps/dist/test ]; then echo "a test directory is in the image"; exit 1; fi
-          '
+          docker run --rm -i --entrypoint sh "$IMAGE" -s /app < scripts/assert-image-no-test-code.sh
 
       - name: Start PostgreSQL with the data layer's test pg_hba.conf
         env:
