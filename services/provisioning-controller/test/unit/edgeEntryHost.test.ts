@@ -211,6 +211,7 @@ const descriptorOf = (t: { slot: string; hostname: string; claim: EntryClaim }):
   siteUrl: `https://${t.hostname}`,
   appHostIp: APP_HOST_IP,
   ports: { a: t.claim.portA, b: t.claim.portB, health: t.claim.portHealth },
+  live: 'a',
   hostname: { kind: 'ours', sub: t.hostname.split('.')[0], gated: false },
 });
 
@@ -341,7 +342,16 @@ describe('the bytes sent are the shape the edge program accepts', () => {
     const { host, edge } = rig();
     await host.run(publish(A));
     const keys = Object.keys(edge.sent[0]?.payload ?? {}).sort();
-    expect(keys).toEqual(['appHostIp', 'hostname', 'kind', 'ports', 'siteUrl', 'slug', 'version']);
+    expect(keys).toEqual([
+      'appHostIp',
+      'hostname',
+      'kind',
+      'live',
+      'ports',
+      'siteUrl',
+      'slug',
+      'version',
+    ]);
     expect(JSON.stringify(edge.sent[0]?.payload)).not.toMatch(/mail|owner|secret|password|token/i);
   });
 });
