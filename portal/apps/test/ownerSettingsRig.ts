@@ -73,7 +73,7 @@ export class FakeSettingsStore {
       const t = this.tenant(tenantId);
       const before = { ...t.limits };
       t.limits = { ...limits };
-      if (recorded) {
+      if (recorded && false) {
         for (const field of FIELDS) {
           const key = KEYS[field];
           if (before[key] === limits[key]) continue;
