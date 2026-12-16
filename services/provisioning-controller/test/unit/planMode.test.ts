@@ -1,12 +1,6 @@
 import { chmod, readdir, stat, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  DEPARTURE_STEP_IDS,
-  EXIT,
-  STEP_IDS,
-  runCli,
-  type Env,
-} from '../../src/index.js';
+import { DEPARTURE_STEP_IDS, EXIT, STEP_IDS, runCli, type Env } from '../../src/index.js';
 import { FakePool } from '../support/fakePool.js';
 import { APPROVAL, ENTRY } from '../support/doubles.js';
 import { Workdir } from '../support/workdir.js';
@@ -137,18 +131,13 @@ describe('runCli --plan: a read-only dry run over the files', () => {
       source: 'file',
       register_rows: 1,
       approvals: 4,
-      planned: [
-        expect.any(Array),
-        expect.any(Array),
-        [],
-        [],
-      ],
+      planned: [expect.any(Array), expect.any(Array), [], []],
       refused: [
         { index: 2, error: 'ApprovalScopeError' },
         { index: 3, error: 'RegisterEntryMissingError' },
       ],
     });
-    const planned = (report['planned'] as string[][]);
+    const planned = report['planned'] as string[][];
     expect(sorted(planned[0] ?? [])).toEqual(sorted(STEP_IDS));
     expect(sorted(planned[1] ?? [])).toEqual(sorted(DEPARTURE_STEP_IDS));
     await expectNothingTouched(before);
