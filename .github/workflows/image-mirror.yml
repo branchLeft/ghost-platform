@@ -118,12 +118,17 @@ jobs:
     needs: [plan, mirror]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Only the attestation is written here: no package write, and the
-    # id-token the attestation is signed with.
+    env:
+      CRANE_VERSION: v0.22.1
+      CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+    # The shared action stores each signed bundle beside its image in the
+    # registry, so this job needs packages write as well as the id-token it is
+    # signed with and attestations write.
     permissions:
       contents: read
       id-token: write
       attestations: write
+      packages: write
     strategy:
       fail-fast: true
       max-parallel: 8
@@ -131,8 +136,26 @@ jobs:
         subject: ${{ fromJSON(needs.plan.outputs.subjects) }}
 
     steps:
-      - name: Attest build provenance of the copied digest
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - name: Install crane
+        run: |
+          set -euo pipefail
+          url="https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/crane.tar.gz" "$url"
+          echo "${CRANE_SHA256}  $RUNNER_TEMP/crane.tar.gz" | sha256sum --check --strict -
+          mkdir "$RUNNER_TEMP/crane"
+          tar -xzf "$RUNNER_TEMP/crane.tar.gz" -C "$RUNNER_TEMP/crane" crane
+          echo "$RUNNER_TEMP/crane" >> "$GITHUB_PATH"
+
+      - name: Log in to GHCR
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$REGISTRY_TOKEN" | crane auth login ghcr.io --username "$REGISTRY_USER" --password-stdin
+
+      - name: Attest and verify the copied digest
+        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@97d842affb6ca6a556cc727d1a56dcac15db76af # v1.3.4
         with:
-          subject-name: ghcr.io/branchleft/mirror-private2/${{ matrix.subject.name }}
-          subject-digest: ${{ matrix.subject.digest }}
+          image: ghcr.io/branchleft/mirror-private2/${{ matrix.subject.name }}
+          digest: ${{ matrix.subject.digest }}
+          signer-workflow: branchLeft/ghost-platform/.github/workflows/image-mirror.yml
+          repo: branchLeft/ghost-platform
