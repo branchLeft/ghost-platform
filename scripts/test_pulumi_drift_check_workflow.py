@@ -121,6 +121,29 @@ def step_named(job: Mapping, name: str) -> list[Mapping]:
     return [step for step in job["steps"] if step.get("name") == name]
 
 
+def secret_entries(env: Mapping | None) -> set[tuple[str, str]]:
+    """The (name, secret reference) entries of one env mapping."""
+    return {(name, str(value)) for name, value in (env or {}).items() if "secrets." in str(value)}
+
+
+def secret_env(job: Mapping) -> set[tuple[str, str]]:
+    """Every secret entry the job or any of its steps can see."""
+    return secret_entries(job.get("env")) | {entry for step in job.get("steps", []) for entry in secret_entries(step.get("env"))}
+
+
+def pulumi_steps(job: Mapping) -> list[Mapping]:
+    """The steps that run the pulumi CLI."""
+    return [step for step in job["steps"] if "pulumi " in str(step.get("run", ""))]
+
+
+def env_holding(job: Mapping, name: str) -> dict:
+    """The env mapping of the first pulumi step of the job that sets NAME."""
+    for step in pulumi_steps(job):
+        if name in (step.get("env") or {}):
+            return step["env"]
+    raise KeyError(name)
+
+
 def problems(drift: Mapping, plans: dict[str, Mapping], others: frozenset[str] | set[str] | None = None) -> list[str]:
     """Every way the drift workflow is looser than the plan jobs it is pinned to."""
     found: list[str] = []
@@ -153,8 +176,12 @@ def problems(drift: Mapping, plans: dict[str, Mapping], others: frozenset[str] |
         where = f"job {stack}"
         if job.get("environment") != plan["environment"]:
             found.append(f"{where}: environment is not the plan job's {plan['environment']}")
-        if job.get("env") != plan["env"]:
-            found.append(f"{where}: env is not the plan job's, credential for credential")
+        # Each pulumi step must hold the plan's full credential set, and the job itself none at job level.
+        full = set().union(*(secret_entries(step.get("env")) for step in pulumi_steps(plan)))
+        if secret_entries(job.get("env")) != secret_entries(plan.get("env")) or any(
+            secret_entries(step.get("env")) != full for step in pulumi_steps(job)
+        ):
+            found.append(f"{where}: pulumi steps do not hold the plan job's credentials, credential for credential")
         if job.get("defaults") != plan["defaults"]:
             found.append(f"{where}: working directory is not the plan job's")
         # GitHub keeps one pending run per group and replaces an older pending run with a newer
@@ -347,7 +374,7 @@ class SabotageTests(unittest.TestCase):
         self.each_stack(lambda s: lambda d: d["jobs"][s]["env"].update(EXTRA="${{ secrets.X }}"), "credential for credential")
 
     def test_a_missing_credential(self) -> None:
-        self.each_stack(lambda s: lambda d: d["jobs"][s]["env"].pop("HCLOUD_TOKEN"), "credential for credential")
+        self.each_stack(lambda s: lambda d: env_holding(d["jobs"][s], "HCLOUD_TOKEN").pop("HCLOUD_TOKEN"), "credential for credential")
 
     def test_a_drift_job_put_back_in_its_apply_group(self) -> None:
         # The loosening the first review of the sibling check found: in an apply's group a check

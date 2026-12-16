@@ -111,11 +111,6 @@ jobs:
         working-directory: infra/hosts
 
     env:
-      PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_PASSPHRASE_PLATFORM_HOSTS }}
-      PULUMI_SALT_PLATFORM_HOSTS: ${{ secrets.PULUMI_SALT_PLATFORM_HOSTS }}
-      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_ESTATE }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.HETZNER_S3_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.HETZNER_S3_SECRET_ACCESS_KEY }}
       AWS_REGION: hel1
 
     steps:
@@ -142,6 +137,12 @@ jobs:
         uses: pulumi/actions@0ce33695f880624d4f27bd6db25e680c7df4d551 # v7.2.0
 
       - name: Verify the deploy secrets are present
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_PASSPHRASE_PLATFORM_HOSTS }}
+          PULUMI_SALT_PLATFORM_HOSTS: ${{ secrets.PULUMI_SALT_PLATFORM_HOSTS }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_ESTATE }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.HETZNER_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.HETZNER_S3_SECRET_ACCESS_KEY }}
         run: |
           fail=0
           [ -n "$PULUMI_CONFIG_PASSPHRASE" ] || { echo "::error::PULUMI_PASSPHRASE_PLATFORM_HOSTS is empty or unset" ; fail=1; }
@@ -155,6 +156,8 @@ jobs:
           exit "$fail"
 
       - name: Restore the stack's encryption salt
+        env:
+          PULUMI_SALT_PLATFORM_HOSTS: ${{ secrets.PULUMI_SALT_PLATFORM_HOSTS }}
         run: |
           printf '\nencryptionsalt: %s\n' "$PULUMI_SALT_PLATFORM_HOSTS" >> Pulumi.production.yaml
 
@@ -164,6 +167,12 @@ jobs:
       - name: Fingerprint the state before the previews
         id: before
         continue-on-error: true
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_PASSPHRASE_PLATFORM_HOSTS }}
+          PULUMI_SALT_PLATFORM_HOSTS: ${{ secrets.PULUMI_SALT_PLATFORM_HOSTS }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_ESTATE }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.HETZNER_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.HETZNER_S3_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           sha=$(pulumi stack export --stack production | jq -S -c 'del(.deployment.manifest)' | sha256sum | cut -d ' ' -f 1)
@@ -175,6 +184,12 @@ jobs:
       - name: Preview the plan against the running resources
         id: preview
         continue-on-error: true
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_PASSPHRASE_PLATFORM_HOSTS }}
+          PULUMI_SALT_PLATFORM_HOSTS: ${{ secrets.PULUMI_SALT_PLATFORM_HOSTS }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_ESTATE }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.HETZNER_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.HETZNER_S3_SECRET_ACCESS_KEY }}
         run: pulumi preview --stack production --refresh --json > preview.json
 
       # The update plan is saved by a second preview, as the plan job does, for the
@@ -183,6 +198,12 @@ jobs:
       # from the stored state, and any difference reads as a change, never as clean.
       - name: Save the update plan for the no-change check
         continue-on-error: true
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_PASSPHRASE_PLATFORM_HOSTS }}
+          PULUMI_SALT_PLATFORM_HOSTS: ${{ secrets.PULUMI_SALT_PLATFORM_HOSTS }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_ESTATE }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.HETZNER_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.HETZNER_S3_SECRET_ACCESS_KEY }}
         run: |
           pulumi preview --stack production --refresh --save-plan preview-plan.json > /dev/null \
             || pulumi preview --stack production --save-plan preview-plan.json > /dev/null
@@ -191,6 +212,12 @@ jobs:
         id: after
         if: always()
         continue-on-error: true
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_PASSPHRASE_PLATFORM_HOSTS }}
+          PULUMI_SALT_PLATFORM_HOSTS: ${{ secrets.PULUMI_SALT_PLATFORM_HOSTS }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_ESTATE }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.HETZNER_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.HETZNER_S3_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           sha=$(pulumi stack export --stack production | jq -S -c 'del(.deployment.manifest)' | sha256sum | cut -d ' ' -f 1)
@@ -250,11 +277,6 @@ jobs:
         working-directory: infra/demo-host
 
     env:
-      PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_PASSPHRASE_DEMO_HOST }}
-      PULUMI_SALT_DEMO_HOST: ${{ secrets.PULUMI_SALT_DEMO_HOST }}
-      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_DEMOS }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.HETZNER_S3_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.HETZNER_S3_SECRET_ACCESS_KEY }}
       AWS_REGION: hel1
 
     steps:
@@ -281,6 +303,12 @@ jobs:
         uses: pulumi/actions@0ce33695f880624d4f27bd6db25e680c7df4d551 # v7.2.0
 
       - name: Verify the deploy secrets are present
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_PASSPHRASE_DEMO_HOST }}
+          PULUMI_SALT_DEMO_HOST: ${{ secrets.PULUMI_SALT_DEMO_HOST }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_DEMOS }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.HETZNER_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.HETZNER_S3_SECRET_ACCESS_KEY }}
         run: |
           fail=0
           [ -n "$PULUMI_CONFIG_PASSPHRASE" ] || { echo "::error::PULUMI_PASSPHRASE_DEMO_HOST is empty or unset" ; fail=1; }
@@ -294,6 +322,8 @@ jobs:
           exit "$fail"
 
       - name: Restore the stack's encryption salt
+        env:
+          PULUMI_SALT_DEMO_HOST: ${{ secrets.PULUMI_SALT_DEMO_HOST }}
         run: |
           printf '\nencryptionsalt: %s\n' "$PULUMI_SALT_DEMO_HOST" >> Pulumi.production.yaml
 
@@ -301,6 +331,12 @@ jobs:
       - name: Fingerprint the state before the previews
         id: before
         continue-on-error: true
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_PASSPHRASE_DEMO_HOST }}
+          PULUMI_SALT_DEMO_HOST: ${{ secrets.PULUMI_SALT_DEMO_HOST }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_DEMOS }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.HETZNER_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.HETZNER_S3_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           sha=$(pulumi stack export --stack production | jq -S -c 'del(.deployment.manifest)' | sha256sum | cut -d ' ' -f 1)
@@ -309,10 +345,22 @@ jobs:
       - name: Preview the plan against the running resources
         id: preview
         continue-on-error: true
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_PASSPHRASE_DEMO_HOST }}
+          PULUMI_SALT_DEMO_HOST: ${{ secrets.PULUMI_SALT_DEMO_HOST }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_DEMOS }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.HETZNER_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.HETZNER_S3_SECRET_ACCESS_KEY }}
         run: pulumi preview --stack production --refresh --json > preview.json
 
       - name: Save the update plan for the no-change check
         continue-on-error: true
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_PASSPHRASE_DEMO_HOST }}
+          PULUMI_SALT_DEMO_HOST: ${{ secrets.PULUMI_SALT_DEMO_HOST }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_DEMOS }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.HETZNER_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.HETZNER_S3_SECRET_ACCESS_KEY }}
         run: |
           pulumi preview --stack production --refresh --save-plan preview-plan.json > /dev/null \
             || pulumi preview --stack production --save-plan preview-plan.json > /dev/null
@@ -321,6 +369,12 @@ jobs:
         id: after
         if: always()
         continue-on-error: true
+        env:
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_PASSPHRASE_DEMO_HOST }}
+          PULUMI_SALT_DEMO_HOST: ${{ secrets.PULUMI_SALT_DEMO_HOST }}
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_DEMOS }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.HETZNER_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.HETZNER_S3_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           sha=$(pulumi stack export --stack production | jq -S -c 'del(.deployment.manifest)' | sha256sum | cut -d ' ' -f 1)
