@@ -18,7 +18,20 @@
     "pebble",
     "pebble-challtestsrv",
     "zitadel",
-    "dockerfile"
+    "dockerfile",
+    "ntfy",
+    "crowdsec",
+    "grafana",
+    "nextcloud",
+    "redis",
+    "nginx-unprivileged",
+    "alertmanager",
+    "blackbox-exporter",
+    "node-exporter",
+    "prometheus",
+    "cadvisor",
+    "karma",
+    "gatus"
   ],
   "derived": [
     "db-recovery",
