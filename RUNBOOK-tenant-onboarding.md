@@ -733,7 +733,7 @@ changed register by pull request. Commit and push the handover branch, but do
 not merge it yet.
 
 The salt is not in the escrow ciphertext: it is in the tenant repository's
-`PULUMI_ENCRYPTION_SALT` environment secret, which is write-only. A tenant
+`PULUMI_SALT_*` environment secret named for the stack (for example `PULUMI_SALT_PLATFORM_HOSTS`), which is write-only. A tenant
 stack with no secret config needs it only for that repository's own deploy
 job. If you need it and no longer have it, read it out of the stack's checkpoint —
 `pulumi stack export --stack <slug> | jq -r '.deployment.secrets_providers.state.salt'`.
