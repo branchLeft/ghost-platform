@@ -13,9 +13,11 @@
     "journey": "vitest run --config vitest.journey.config.ts",
     "coverage": "vitest run --coverage",
     "start:tenant": "node dist/tenant/main.js",
-    "start:console": "node dist/console/main.js"
+    "start:console": "node dist/console/main.js",
+    "start:lifecycle": "node dist/lifecycle/main.js"
   },
   "dependencies": {
+    "ghost-platform-broker": "link:../../services/broker",
     "ghost-platform-identity": "link:../../services/identity",
     "ghost-platform-portal-data": "link:../data",
     "ghost-platform-provisioning-controller": "link:../../services/provisioning-controller",

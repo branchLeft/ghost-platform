@@ -6,11 +6,16 @@
 # `node dist/console/main.js`). They stay two applications at run time: each
 # container gets its own port, hostname, sign-in client and database login.
 #
+# A third entry point, `node dist/lifecycle/main.js`, is the demo lifecycle
+# worker: one pass per run, started by a timer on the control plane's host. The
+# same image also carries the broker package's own built output, so the mail sink
+# reader runs from it too: `node /app/services/broker/dist/testMailSinkMain.js`.
+#
 # The build context is the repository root, because the applications depend on
-# four sibling packages by `link:` path (portal/data, services/identity,
-# services/request-guard and services/provisioning-controller) and pnpm links
-# them rather than copying. The final layout therefore keeps all five at their
-# repository paths, built, with development dependencies pruned. From the
+# five sibling packages by `link:` path (portal/data, services/identity,
+# services/request-guard, services/provisioning-controller and services/broker)
+# and pnpm links them rather than copying. The final layout therefore keeps all
+# six at their repository paths, built, with development dependencies pruned. From the
 # provisioning controller the portal takes only its generated provisioning-API
 # client (`ghost-platform-provisioning-controller/provisioning-api`); the
 # in-memory mock beside it is not part of the image (Dockerfile.dockerignore).
@@ -41,6 +46,7 @@ COPY portal/data/ portal/data/
 COPY services/identity/ services/identity/
 COPY services/request-guard/ services/request-guard/
 COPY services/provisioning-controller/ services/provisioning-controller/
+COPY services/broker/ services/broker/
 COPY portal/apps/ portal/apps/
 
 # Node 26 ships without corepack, so pnpm is installed at the version the
@@ -61,10 +67,10 @@ RUN --mount=type=secret,id=node_auth_token \
     sh -eu -c 'npm install --global pnpm@11.28.11; \
       printf "//npm.pkg.github.com/:_authToken=%s\n" "$(cat /run/secrets/node_auth_token)" > /tmp/npmrc; \
       export NPM_CONFIG_USERCONFIG=/tmp/npmrc; \
-      for dir in portal/data services/identity services/request-guard services/provisioning-controller portal/apps; do \
+      for dir in portal/data services/identity services/request-guard services/provisioning-controller services/broker portal/apps; do \
         (cd "$dir" && pnpm install --frozen-lockfile && pnpm run build); \
       done; \
-      for dir in portal/apps portal/data services/identity services/request-guard services/provisioning-controller; do \
+      for dir in portal/apps portal/data services/identity services/request-guard services/provisioning-controller services/broker; do \
         (cd "$dir" && pnpm prune --prod); \
       done; \
       rm -f /tmp/npmrc; \
