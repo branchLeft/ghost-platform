@@ -1,7 +1,9 @@
 # RUNBOOK: the broker's deployment on demo1
 
-Scope: this file covers only `services/broker`'s own install and upgrade on
-the demo host, once that host exists. It does not cover:
+Scope: this file covers `services/broker`'s release contract and the steps
+that are still left by hand for its install and upgrade on the demo host.
+The install and upgrade themselves are carried by shared-infra's
+`broker_deploy` role in the gated apply. It does not cover:
 
 - bringing demo1 up at all;
 - the per-colour systemd unit the wrapper starts and stops, or the uid/dir
@@ -48,206 +50,72 @@ Node itself is a pinned source, not bundled: this package's own `.nvmrc`
 (`v26.5.0`) is the version to install, matching what CI and every
 contributor's checkout already use.
 
-## Install (first boot)
+## Install: carried by shared-infra's `broker_deploy` role
 
-Run from the root of a ghost-platform workstation checkout with SSH access to
-demo1 -- an operator step; nothing here runs from CI.
+There is no hand install. The shared-infra gated apply of
+`ansible/playbooks/demo1.yml` runs the `broker_deploy` role, which does every
+first-boot step this file used to list by hand: the pinned Node runtime, the
+`broker` account, the state directories, the release directory with the
+`current` link, the verify key, `/etc/branchleft/broker.env` from its template,
+the sudoers grant, the systemd unit, and the enable, start and status wait.
+The companion role `demo1_build` stages the slot wrapper and the other demo
+programs. Full list and inputs:
+[`broker_deploy` README](https://github.com/branchLeft/shared-infra/blob/main/ansible/roles/broker_deploy/README.md)
+(in `shared-infra`, `ansible/roles/broker_deploy/README.md`).
 
-**Pin the commit first.** This install comes from one ghost-platform commit,
-named here and nowhere else in this runbook. The value is the commit the
-broker release `1dbed88-20261011T105328Z` was built from, which demo1 ran as of
-its last read-back on 2026-10-11, recorded in the tracker
-(comment 6108286313), and the pinned-sources section of
-`ghost-platform-docs/demo1-host-build-and-broker-runbook.md`. Check it out
-before step 4, and stop if the check fails:
+The unit and the env file that run on demo1 are the role's own copies
+(`ansible/roles/broker_deploy/files/branchleft-broker.service` and
+`templates/broker.env.j2`), not the files in this directory. A change to
+`systemd/` here reaches demo1 only after the same change is carried into the
+role. The two copies have drifted; see "Left by hand" below.
 
-```bash
-BROKER_PIN_COMMIT=1dbed8818e31a788f8d53b1399b69bdb57dc39b4
-git fetch origin && git checkout --detach "${BROKER_PIN_COMMIT}" && test "$(git rev-parse HEAD)" = "${BROKER_PIN_COMMIT}"
-```
+The verify key file, `/etc/branchleft/broker-verify-key.bin`, is written by the
+role as owner `root:broker`, mode 0640, so the broker can read it and never
+write it (see `systemd/README.md`, "The verify key"). The env file is root:root
+mode 0600 and is never filled by hand.
 
-**Read the commit demo1 runs now** before you trust the value above, since it
-can go stale. In the Reach demo1 step below, `DEMO1_IPV4` and
-`DEMO1_SSH_USER` are set. Then read the release name on the host, which
-starts with the short commit:
+## Upgrade: carried, not run
 
-```bash
-ssh -i ~/.ssh/id_ed25519_hetzner "${DEMO1_SSH_USER}@${DEMO1_IPV4}" 'readlink /opt/branchleft/broker/current'
-```
+An upgrade is a new signed release, then a carry, then the gated apply:
 
-The name is `releases/` followed by the first eight characters of the commit,
-a dash, and a UTC timestamp. Paste those eight characters when asked; in the
-checkout they must resolve to `BROKER_PIN_COMMIT`, or the pin is stale:
+1. Cut the release by a signed tag `broker-vX.Y.Z` (see "Release artifact"
+   above). The release workflow builds, signs and attests it.
+2. Verify the attestation and the attested commit, as in "Verify, from an
+   empty directory" below.
+3. Carry it: `ansible/tools/carry_broker_release.py` (see
+   `shared-infra` `ansible/tools/README.md`) writes the version, the pins and
+   the release files into `broker_deploy`, in one reviewed PR.
+4. The gated apply delivers the release into its own `releases/<version>`
+   directory, swaps `current` to it, and restarts the unit when the release
+   changed. A second apply run must report zero changes.
 
-```bash
-read -r RUN_SHORT
-test "$(git rev-parse --verify "${RUN_SHORT}^{commit}")" = "${BROKER_PIN_COMMIT}" && echo "pin matches demo1"
-```
+Rollback: carry the previous version (its pins stay in the role, and its
+files stay under `files/releases/`), then let the apply run. Nothing is
+edited on the host.
 
-If the check fails, demo1 runs a different broker than this pin. Stop, and
-update the pin only by a reviewed change to this file.
+## Left by hand
 
-To move to a later commit, change that one line and redo the check; step 4
-then builds from whatever is checked out.
+Every step below is a manual step still left after the gated apply took over
+the install. Each names its IAC-1 kind (`docs/infrastructure.md` in
+`standards`).
 
-**Reach demo1 first.** Every `ssh` and `rsync` below uses `${DEMO1_IPV4}` and
-`${DEMO1_SSH_USER}`; set them once per terminal, each in its own paste. demo1
-is in the `branchLeft demos` Hetzner project, so the hcloud context must be that
-project's. List the contexts, then read the name of that project's context:
+| Step | Who | IAC-1 kind |
+| ---- | --- | ---------- |
+| Cut a release: the signed tag `broker-vX.Y.Z` on `main` | owner | Not on the IAC-1 list. It is the owner's signature on a release, and no API signs it for the owner, so it stays a human act. |
+| Verify a release's attestation before carrying it | owner, before merging the carry PR | Not on the IAC-1 list. It is a review step on a reviewed PR, which the gated apply then delivers. |
+| Generate the request-signing key pair, once | owner | Bootstrap class: a one-time key with no API. |
+| Save the private half of that key in the password manager | owner | The owner's manual CRED-3 escrow export into the password manager, the IAC-1 kind for escrowed secrets. |
+| Set the owner's due-diligence address in the host inputs | owner, by reviewed PR to `ansible/roles/host_inputs/vars/main.yml` | Not a hand step on the host: it is a reviewed PR the gated apply delivers. |
+| Carry a broker release into the role | owner-approved PR to `shared-infra` | Not a hand step on the host: it is a reviewed PR the gated apply delivers. |
+| Mirror a change to `systemd/` or the env example into the role's copies | PR to `shared-infra` | Not a hand step on the host: it is a reviewed PR the gated apply delivers. Today the copies have drifted and need this. |
 
-```bash
-hcloud context list
-```
-
-```bash
-read -r HCLOUD_CONTEXT
-```
-
-```bash
-hcloud context use "${HCLOUD_CONTEXT}"
-```
-
-```bash
-DEMO1_IPV4=$(hcloud server ip demo1)
-```
-
-The login name is the `User` the old `demo1` alias carried in your
-`~/.ssh/config`; read it:
-
-```bash
-read -r DEMO1_SSH_USER
-```
-
-The key is `~/.ssh/id_ed25519_hetzner`, as in `shared-infra/hetzner/RUNBOOK-edge.md`.
-
-1. **Pin Node.** On demo1 -- `dpkg`'s architecture name and nodejs.org's own
-   tarball name disagree (`amd64` vs. `x64`), and the tarball is verified
-   against Node's own published checksums before it is ever extracted:
-
-   ```bash
-   case "$(dpkg --print-architecture)" in
-     amd64) NODE_ARCH=x64 ;;
-     arm64) NODE_ARCH=arm64 ;;
-     *) echo "unsupported dpkg architecture: $(dpkg --print-architecture)" >&2; exit 1 ;;
-   esac
-   curl -fsSLO "https://nodejs.org/dist/v26.5.0/node-v26.5.0-linux-${NODE_ARCH}.tar.xz"
-   curl -fsSLO "https://nodejs.org/dist/v26.5.0/SHASUMS256.txt"
-   grep " node-v26.5.0-linux-${NODE_ARCH}.tar.xz\$" SHASUMS256.txt | sha256sum -c -
-   sudo mkdir -p /opt/branchleft/broker/node
-   sudo tar -xJf "node-v26.5.0-linux-${NODE_ARCH}.tar.xz" --strip-components=1 -C /opt/branchleft/broker/node
-   rm "node-v26.5.0-linux-${NODE_ARCH}.tar.xz" SHASUMS256.txt
-   /opt/branchleft/broker/node/bin/node --version   # expect v26.5.0
-   ```
-
-   Installed once per Node version, independent of the app's own release
-   directory below -- an app upgrade that does not also bump `.nvmrc` never
-   touches this step.
-
-2. **Create the `broker` account**, if the host build hasn't already
-   (this is the minimal fallback):
-
-   ```bash
-   sudo useradd --system --home-dir /var/lib/branchleft-broker --shell /usr/sbin/nologin broker
-   ```
-
-3. **Install the sudoers boundary and the wrapper**, if not already done by
-   the host build:
-
-   ```bash
-   sudo python3 demo-host/provision/render_slot_sudoers.py --install /etc/sudoers.d/branchleft-slot
-   sudo install -o root -g root -m 0755 demo-host/provision/branchleft_slot.py /usr/local/sbin/branchleft-slot
-   ```
-
-4. **Build and ship the bundle**, from a workstation checkout:
-
-   ```bash
-   cd services/broker
-   pnpm install --frozen-lockfile
-   pnpm run bundle
-   ssh -i ~/.ssh/id_ed25519_hetzner "${DEMO1_SSH_USER}@${DEMO1_IPV4}" 'sudo mkdir -p /opt/branchleft/broker/releases'
-   RELEASE="$(date -u +%Y%m%dT%H%M%SZ)"
-   rsync -a --chown=root:root -e 'ssh -i ~/.ssh/id_ed25519_hetzner' dist/bundle/ "${DEMO1_SSH_USER}@${DEMO1_IPV4}:/tmp/broker-release-${RELEASE}/"
-   ssh -i ~/.ssh/id_ed25519_hetzner "${DEMO1_SSH_USER}@${DEMO1_IPV4}" "sudo mv /tmp/broker-release-${RELEASE} /opt/branchleft/broker/releases/${RELEASE} && sudo ln -sfn /opt/branchleft/broker/releases/${RELEASE} /opt/branchleft/broker/current"
-   ```
-
-   `rsync -a` preserves the workstation's own uid/mode bits, so the `mv`
-   step keeps everything under `releases/` root-owned regardless of what
-   the operator's own account looked like at the source end -- the
-   `--chown` flag on the rsync step above pins that explicitly rather than
-   relying on the destination `mv` alone.
-
-5. **Create the directories the unit's `ReadWritePaths=`/`ReadOnlyPaths=`
-   expect to already exist** -- a missing path here fails the unit with
-   `226/NAMESPACE` at start, not at install:
-
-   ```bash
-   sudo mkdir -p /etc/branchleft
-   sudo mkdir -p /var/lib/docker/volumes
-   sudo install -d -o root -g root -m 0755 /var/lib/branchleft
-   sudo install -d -o broker -g broker -m 0755 /var/lib/branchleft/broker-slots
-   sudo install -d -o broker -g broker -m 0700 /var/lib/branchleft/broker-slots/admin-keys
-   ```
-
-6. **Write `/etc/branchleft/broker.env`** on demo1 from
-   `systemd/broker.env.example`, root:root, mode 0600. The create runs only
-   when the file is absent, so a re-run leaves a filled file untouched:
-
-   ```bash
-   if [ ! -e /etc/branchleft/broker.env ]; then
-     sudo install -o root -g root -m 0600 /dev/null /etc/branchleft/broker.env
-     sudo $EDITOR /etc/branchleft/broker.env   # fill in the real values; never echo them to a shell history
-   fi
-   ```
-
-   Both the create and the editor sit inside the `if`, so a re-run never opens
-   the file. To change a value later, run the editor line on its own, by hand.
-
-   Fill in a real `BROKER_VERIFY_KEY_FILE` at the path it names, 32 raw
-   Ed25519 public-key bytes, owned **`root:broker`, mode 0640**. See
-   `systemd/README.md` ("The verify key") for why it is group-readable
-   rather than broker-owned. Leave the four `BROKER_*_MODULE` lines as the
-   template ships them: every one names a module in the bundle.
-   `GET /status/<slot>` lists any loaded module not marked real (a test
-   stand-in, or anything unmarked) under `notReal`, and any interim module
-   under `interim`. The host is not ready to go live until both lists are
-   empty; with this template, both are. The same answer carries
-   `productionVerdictSource`, per slot: `true` only when the `compose.yml`
-   render-core rendered into the slot names the production verdict source
-   for images, media and files. The demo's go-live step refuses until every
-   slot reports `true`, and no render names one yet, so a fresh host reads
-   `false` and stays closed to visitors. **Never set `LISTEN_HOST`** --
-   `test/unit/listenHostDefault.test.ts` is the guard that keeps this file's
-   own committed template from regressing that.
-
-7. **Install and start the unit:**
-   ```bash
-   sudo install -o root -g root -m 0644 systemd/branchleft-broker.service /etc/systemd/system/branchleft-broker.service
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now branchleft-broker.service
-   sudo systemctl status branchleft-broker.service
-   curl -s http://127.0.0.1:8090/status/0   # {"slot":"0","phase":"free","healthy":false}
-   ```
-
-## Upgrade
-
-An upgrade is a new release directory plus a symlink swap and restart --
-never an in-place overwrite of `current/`, so a broker mid-request never
-sees half-written files:
-
-```bash
-cd services/broker && pnpm install --frozen-lockfile && pnpm run bundle
-RELEASE="$(date -u +%Y%m%dT%H%M%SZ)"
-rsync -a --chown=root:root -e 'ssh -i ~/.ssh/id_ed25519_hetzner' dist/bundle/ "${DEMO1_SSH_USER}@${DEMO1_IPV4}:/tmp/broker-release-${RELEASE}/"
-ssh -i ~/.ssh/id_ed25519_hetzner "${DEMO1_SSH_USER}@${DEMO1_IPV4}" "sudo mv /tmp/broker-release-${RELEASE} /opt/branchleft/broker/releases/${RELEASE} && sudo ln -sfn /opt/branchleft/broker/releases/${RELEASE} /opt/branchleft/broker/current && sudo systemctl restart branchleft-broker.service"
-ssh -i ~/.ssh/id_ed25519_hetzner "${DEMO1_SSH_USER}@${DEMO1_IPV4}" 'curl -s http://127.0.0.1:8090/status/0'
-```
-
-`Restart=on-failure` (the unit file) does not cover this step -- a restart
-here is deliberate, not a crash recovery, so it stays an explicit
-`systemctl restart` rather than something the unit triggers on its own.
-Keep at least the previous two releases under `releases/` for a manual
-rollback (`ln -sfn` to the older directory, then restart); nothing here
-automates pruning them.
+**Drift to fix (not done in this change):** the role's unit carries
+`ExecStartPre=+/usr/bin/install -d ... /run/branchleft` and
+`/run/branchleft` in `ReadWritePaths=`, which this directory's unit does not.
+`services/broker/systemd/broker.env.example` and the role's
+`broker.env.j2` differ by two keys: the example has `BROKER_TRAFFIC_COUNTER_DIR`
+and the template has `BROKER_WRAPPER_TIMEOUT_MS`. The role's files are what
+runs on demo1.
 
 ## Release artifact and how to verify it
 
@@ -444,7 +312,7 @@ docker rm -f broker-boot-proof
   from the mail queue directly.
 - **`BROKER_SLOTS_FILE` writability.** The file and
   its containing directory (`/var/lib/branchleft/broker-slots`, broker-owned
-  inside a root-owned parent) are created by step 5 above and are in the
+  inside a root-owned parent) are created by the `broker_deploy` role and are in the
   unit's `ReadWritePaths=`, so a real `/reconcile` or
   `/reset` can write it. The shape is `{"slots": []}`
   (`slotsFile.ts#readSlotsFile` reads `parsed.slots` as the array itself,
