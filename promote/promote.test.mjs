@@ -559,3 +559,18 @@ test('fetch: refuses anything but a plain tag and an absent destination, runs on
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('promote/policy.json names the gates the gate set requires, in its order, and its keys', () => {
+  const policy = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'policy.json'), 'utf8'));
+  assert.deepEqual(policy.required_gates, REQUIRED_GATES);
+  assert.deepEqual(Object.keys(policy).sort(), [
+    'images',
+    'record',
+    'required_gates',
+    'required_gates_source',
+    'routes',
+    'schema',
+    'source',
+    'trigger',
+  ]);
+});
