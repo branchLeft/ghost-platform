@@ -244,6 +244,20 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.open_pulls(), [])
         self.assertEqual(len(self.repo.pulls), 1)
 
+    def test_a_failed_delete_of_a_stale_branch_is_not_read_as_an_owner_close(self):
+        self.run_cli()
+        self.repo.behind = 1
+        self.repo.branches[BRANCH] = DOCKERFILE + "RUN stale commit\n"
+        self.repo.fail["delete"] = "delete refused"
+        with self.assertRaises(RuntimeError):
+            self.run_cli()
+        self.assertEqual([p["number"] for p in self.open_pulls()], [1])
+        _, out = self.run_cli()
+        self.assertNotIn("not reopened", out)
+        self.assertEqual(core.without_from_line(self.repo.branches[BRANCH]),
+                         core.without_from_line(self.repo.main_text))
+        self.assertEqual([p["number"] for p in self.open_pulls()], [2])
+
     def test_recreate_refuses_a_branch_that_is_not_a_release_watcher_branch(self):
         self.repo.branches["main"] = self.repo.main_text
         with self.assertRaises(RuntimeError):
