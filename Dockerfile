@@ -286,6 +286,37 @@ RUN set -eux; \
     grep -q '"version": *"3.5.0"' "$dir/package.json"; \
     cd /; rm -rf /tmp/dep-fix
 
+# Two findings the pinned base carries that no Ghost 6.x release has fixed yet
+# (workspace#5200), fixed here on top of ghost:6.78.0 rather than by moving the base.
+# - node 22.23.5 (four High CVEs, fixed in 22.24.0) is a binary under
+#   /usr/local/bin, not an apk package, so the same-major patch release replaces
+#   it. The official glibc build does not run on Alpine, so this is the musl build
+#   from unofficial-builds.nodejs.org, pinned by sha256. It links the same
+#   libraries as the base's node (musl, libstdc++, libgcc_s). The build fails if
+#   the new binary does not report v22.24.0.
+# - vite 8.1.6 (critical, GHSA-p4f5-76q4-ffq7, fixed in 8.1.7) is vitest's test
+#   tooling inside the base's Ghost tree; no runtime code loads it. Its package
+#   directory is replaced in place, as dompurify is above, so vitest's links from
+#   its dependents still resolve. The build fails if the directory set changed.
+RUN set -eux; \
+    mkdir -p /tmp/node-fix; cd /tmp/node-fix; \
+    wget -q -O node.tar.xz https://unofficial-builds.nodejs.org/download/release/v22.24.0/node-v22.24.0-linux-x64-musl.tar.xz; \
+    echo "019204d1e024bf187a9c5e1dd773de795e562fc8e38ba8d768d1abe662fb2b72  node.tar.xz" | sha256sum -c -; \
+    tar -xJf node.tar.xz --strip-components=2 node-v22.24.0-linux-x64-musl/bin/node; \
+    install -m 0755 node /usr/local/bin/node; \
+    /usr/local/bin/node -v | grep -qx 'v22.24.0'; \
+    cd /; rm -rf /tmp/node-fix; \
+    pnpm_dir=/var/lib/ghost/versions/6.78.0/node_modules/.pnpm; \
+    mkdir -p /tmp/vite-fix; cd /tmp/vite-fix; \
+    wget -q -O vite.tgz https://registry.npmjs.org/vite/-/vite-8.1.7.tgz; \
+    echo "5547d28543b324f1d7cf5a3a629032f769246ee91edd259f1271f314a83aa0873eb5f5c7812888cf7e9184a47850fd05bc9698f0abbf34f163311a1d01c7165a  vite.tgz" | sha512sum -c -; \
+    set -- "$pnpm_dir"/vite@8.1.6_*/node_modules/vite; \
+    test "$#" -eq 1 && test -d "$1"; \
+    rm -rf "$1"; mkdir -p "$1"; \
+    tar -xzf vite.tgz -C "$1" --strip-components=1; \
+    grep -q '"version": *"8.1.7"' "$1/package.json"; \
+    cd /; rm -rf /tmp/vite-fix
+
 COPY docker-entrypoint.branchleft.sh /usr/local/bin/docker-entrypoint.branchleft.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.branchleft.sh
 
