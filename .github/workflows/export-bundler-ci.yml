@@ -30,6 +30,14 @@ on:
   # above miss.
   schedule:
     - cron: '15 4 * * 1'
+  # A manual run. With sabotage set, the live proof runs with its media
+  # sabotage switch on, and the job passes only if the proof goes red.
+  workflow_dispatch:
+    inputs:
+      sabotage:
+        description: 'Run the live proof with EXPORT_PROOF_MEDIA_500=1 and expect it to fail'
+        type: boolean
+        default: false
 
 # `packages: read` because this service takes a dev dependency on
 # `@branchleft/tsconfig`, which is hosted on GitHub Packages and answers 401
@@ -135,5 +143,19 @@ jobs:
         run: docker build -t ghost-platform:local .
 
       - name: Run the live proof
+        if: ${{ !inputs.sabotage }}
         run: |
           NODE_BIN_DIR="$(dirname "$(command -v node)")" ./scripts/test-export-bundler.sh ghost-platform:local
+
+      # Dispatched with sabotage: the proof must go red. A pass here means the
+      # media sabotage switch did not reach the proof, so the job fails.
+      - name: "Sabotage: expect the export proof to fail"
+        if: ${{ inputs.sabotage }}
+        env:
+          EXPORT_PROOF_MEDIA_500: '1'
+        run: |
+          if NODE_BIN_DIR="$(dirname "$(command -v node)")" ./scripts/test-export-bundler.sh ghost-platform:local; then
+            echo "::error::sabotage run passed: the export proof did not fail under EXPORT_PROOF_MEDIA_500=1"
+            exit 1
+          fi
+          echo "Export proof failed under sabotage, as expected."
