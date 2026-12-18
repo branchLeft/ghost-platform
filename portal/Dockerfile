@@ -25,12 +25,12 @@
 # Alpine base carries none. Every runtime dependency is pure JavaScript, so
 # nothing here needs a glibc build.
 #
-# Pinned by digest: the linux/amd64 manifest of node:26.13.1-alpine3.24, read from
-# the registry. A re-pointed tag cannot change what ships. Node 26.13.0 carries
-# CVE-2026-123863 and four more high findings fixed in 26.13.1; the Alpine 3.24
-# line is the one that publishes the OpenSSL 3.5.9-r1 fix for libcrypto3 and
+# Pinned by digest: the linux/amd64 manifest of node:26.15.0-alpine3.24, read from
+# the registry. A re-pointed tag cannot change what ships. Node 26.13.1 carries
+# CVE-2026-143941, -143942, -143943 and -143948 (high), fixed in 26.15.0; the
+# Alpine 3.24 line is the one that publishes the OpenSSL fix for libcrypto3 and
 # libssl3 (Alpine 3.23 offers only 3.5.9-r0).
-FROM node:26.13.1-alpine3.24@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c
+FROM node:26.15.0-alpine3.24@sha256:007310fd34dd6327735f5046fba16c6cd166f54452385c4723eb3dc119674a06
 
 # zlib 1.3.2 in this base has CVE-2026-4738 (critical), fixed in zlib 1.4-r0.
 # libcrypto3 and libssl3 at 3.5.9-r0 carry four high CVEs fixed in 3.5.9-r1.
