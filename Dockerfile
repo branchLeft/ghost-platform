@@ -298,11 +298,17 @@ RUN set -eux; \
 #   tooling inside the base's Ghost tree; no runtime code loads it. Its package
 #   directory is replaced in place, as dompurify is above, so vitest's links from
 #   its dependents still resolve. The build fails if the directory set changed.
+ARG TARGETARCH
 RUN set -eux; \
+    case "$TARGETARCH" in \
+      amd64) node_arch=x64; node_sha=019204d1e024bf187a9c5e1dd773de795e562fc8e38ba8d768d1abe662fb2b72 ;; \
+      arm64) node_arch=arm64; node_sha=8a8dafdc42b6ee3b2a550c21baa6d350a65c8d8d831edd7c8ca66124964f5e52 ;; \
+      *) echo "ERROR: no pinned node build for TARGETARCH=$TARGETARCH" >&2; exit 1 ;; \
+    esac; \
     mkdir -p /tmp/node-fix; cd /tmp/node-fix; \
-    wget -q -O node.tar.xz https://unofficial-builds.nodejs.org/download/release/v22.24.0/node-v22.24.0-linux-x64-musl.tar.xz; \
-    echo "019204d1e024bf187a9c5e1dd773de795e562fc8e38ba8d768d1abe662fb2b72  node.tar.xz" | sha256sum -c -; \
-    tar -xJf node.tar.xz --strip-components=2 node-v22.24.0-linux-x64-musl/bin/node; \
+    wget -q -O node.tar.xz "https://unofficial-builds.nodejs.org/download/release/v22.24.0/node-v22.24.0-linux-${node_arch}-musl.tar.xz"; \
+    echo "$node_sha  node.tar.xz" | sha256sum -c -; \
+    tar -xJf node.tar.xz --strip-components=2 "node-v22.24.0-linux-${node_arch}-musl/bin/node"; \
     install -m 0755 node /usr/local/bin/node; \
     /usr/local/bin/node -v | grep -qx 'v22.24.0'; \
     cd /; rm -rf /tmp/node-fix; \
