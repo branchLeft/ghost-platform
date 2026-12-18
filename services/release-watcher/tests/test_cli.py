@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from release_watcher import cli
+from release_watcher import cli, core
 from test_core import DIGESTS, PINNED_FROM, TAGS, from_line
 
 BRANCH = "release-watcher/ghost-6"
@@ -69,6 +69,17 @@ class FakeRepo:
     def close(self, number):
         for pull in self.pulls:
             if pull["number"] == number:
+                pull["state"] = "closed"
+
+    def close_pull(self, number):
+        self.close(number)
+
+    def delete_branch(self, branch):
+        self._maybe_fail("delete")
+        self.branches.pop(branch)
+        self.behind = 0
+        for pull in self.pulls:
+            if pull["head"] == branch and pull["state"] == "open":
                 pull["state"] = "closed"
 
 
@@ -211,14 +222,33 @@ class RunTests(unittest.TestCase):
         self.assertIn("README.md", str(raised.exception))
         self.assertEqual(len(self.repo.pulls), 1)
 
-    def test_a_kept_branch_behind_main_is_refused_and_opens_nothing_new(self):
+    def test_a_kept_branch_behind_main_is_recreated_from_main_with_a_new_pr(self):
         self.run_cli()
-        self.repo.behind = 2
-        with self.assertRaises(RuntimeError) as raised:
-            self.run_cli()
-        self.assertIn("behind main", str(raised.exception))
-        self.assertEqual(len(self.repo.pulls), 1)
+        self.repo.behind = 1
+        self.repo.branches[BRANCH] = DOCKERFILE + "RUN stale commit\n"
+        code, _ = self.run_cli()
+        self.assertEqual(code, 0)
+        branch_text = self.repo.branches[BRANCH]
+        self.assertNotIn("RUN stale commit", branch_text)
+        self.assertEqual(core.without_from_line(branch_text), core.without_from_line(self.repo.main_text))
+        self.assertEqual(self.repo.behind, 0)
+        self.assertEqual([p["number"] for p in self.open_pulls()], [2])
         self.assertEqual(self.repo.updates, [])
+
+    def test_a_stale_branch_whose_pr_was_closed_unmerged_is_not_reopened(self):
+        self.run_cli()
+        self.repo.close(1)
+        self.repo.behind = 1
+        _, out = self.run_cli()
+        self.assertIn("not reopened", out)
+        self.assertEqual(self.open_pulls(), [])
+        self.assertEqual(len(self.repo.pulls), 1)
+
+    def test_recreate_refuses_a_branch_that_is_not_a_release_watcher_branch(self):
+        self.repo.branches["main"] = self.repo.main_text
+        with self.assertRaises(RuntimeError):
+            cli.recreate_stale_branch(self.repo, "main", MAIN_SHA)
+        self.assertIn("main", self.repo.branches)
 
     def test_a_run_without_a_token_says_it_cannot_open_prs_in_the_gauge(self):
         self.run_cli(token=None)

@@ -18,14 +18,24 @@ def line_branch(pin):
     return f"{BRANCH_PREFIX}{pin.version[0]}"
 
 
+def recreate_stale_branch(github, branch, main_sha):
+    """Replace a stale watcher branch with one cut from main's tip, closing its PR first.
+
+    Only ever a release-watcher branch: the name comes from line_branch, and this
+    refuses anything else before it deletes a thing.
+    """
+    if not branch.startswith(BRANCH_PREFIX):
+        raise RuntimeError(f"refusing to recreate {branch}: not a release-watcher branch")
+    for pull in github.list_pulls(branch, "open"):
+        github.close_pull(pull["number"])
+    github.delete_branch(branch)
+    if not github.create_branch(branch, main_sha):
+        raise RuntimeError(f"{branch} still exists after its delete; not continuing")
+
+
 def check_existing_branch(github, branch, main_sha):
-    """A kept branch must sit on main's current tip and change only the Dockerfile."""
+    """A kept branch that is current with main must change only the Dockerfile."""
     comparison = github.compare(main_sha, branch)
-    if comparison["behind_by"] > 0:
-        raise RuntimeError(
-            f"{branch} is {comparison['behind_by']} commit(s) behind main; the owner deletes "
-            "the branch and the next run recreates it from main"
-        )
     other = [f["filename"] for f in comparison.get("files", []) if f["filename"] != DOCKERFILE_PATH]
     if other:
         raise RuntimeError(
@@ -38,7 +48,21 @@ def reconcile_pr(github, main_text, main_sha, pin, decision):
     branch = line_branch(pin)
     created = github.create_branch(branch, main_sha)
     if not created:
-        check_existing_branch(github, branch, main_sha)
+        if github.compare(main_sha, branch)["behind_by"] > 0:
+            stale_text = github.read_file(DOCKERFILE_PATH, branch)
+            if (
+                not github.list_pulls(branch, "open")
+                and github.list_pulls(branch, "closed")
+                and core.apply_pin(stale_text, decision.pr_tag, decision.pr_digest) == stale_text
+            ):
+                return (
+                    f"not reopened: the PR for {decision.pr_tag} was closed without merging; "
+                    "a new tag or digest reopens it"
+                )
+            recreate_stale_branch(github, branch, main_sha)
+            created = True
+        else:
+            check_existing_branch(github, branch, main_sha)
     branch_text = main_text if created else github.read_file(DOCKERFILE_PATH, branch)
     if core.without_from_line(branch_text) != core.without_from_line(main_text):
         raise RuntimeError(
