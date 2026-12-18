@@ -10,6 +10,7 @@ median and the maximum. It sends no credentials and runs no swap itself.
 from __future__ import annotations
 
 import argparse
+import http.client
 import statistics
 import sys
 import time
@@ -55,7 +56,7 @@ def fetch_healthy(url: str) -> bool:
         with urllib.request.urlopen(url, timeout=PROBE_TIMEOUT_S) as response:  # noqa: S310
             status: int = response.status
             return 200 <= status < 400
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return False
 
 

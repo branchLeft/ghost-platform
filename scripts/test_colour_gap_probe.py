@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import socketserver
+import threading
+
 import pytest
 
-from colour_gap_probe import Sample, gap_from_samples, median_and_max, run_window
+from colour_gap_probe import Sample, fetch_healthy, gap_from_samples, median_and_max, run_window
 
 
 def test_gap_runs_from_first_failure_to_next_healthy() -> None:
@@ -46,3 +49,29 @@ def test_median_and_max() -> None:
 def test_median_and_max_refuses_empty() -> None:
     with pytest.raises(ValueError):
         median_and_max([])
+
+
+class _DropMidResponse(socketserver.BaseRequestHandler):
+    """Reads the request, sends a status line cut short, then closes the connection."""
+
+    def handle(self) -> None:
+        self.request.recv(4096)
+        self.request.sendall(b"HTTP/1.1 20")
+        self.request.close()
+
+
+def test_connection_dropped_mid_response_is_one_unhealthy_sample() -> None:
+    with socketserver.TCPServer(("127.0.0.1", 0), _DropMidResponse) as server:
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.handle_request, daemon=True)
+        thread.start()
+        healthy = fetch_healthy(f"http://127.0.0.1:{port}/")
+        thread.join(timeout=5)
+    assert healthy is False
+
+
+def test_run_continues_after_a_dropped_response() -> None:
+    outcomes = iter([False, True, True])
+    samples = run_window(lambda: next(outcomes), window_s=0.3, interval_s=0.1)
+    assert [s.healthy for s in samples] == [False, True, True]
+    assert gap_from_samples(samples) is not None
