@@ -8,7 +8,7 @@
 # and musl inside its npm package (prebuilds/linuxmusl-x64.node), selected at
 # load time on musl, so neither base needs a compiler. alpine is the smallest
 # base with no critical or high finding lacking a fix (see the PR body).
-FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+FROM node:26.15.0-alpine3.24@sha256:007310fd34dd6327735f5046fba16c6cd166f54452385c4723eb3dc119674a06
 
 # Alpine's zlib fix is not in the base's package index until upgraded here.
 #
