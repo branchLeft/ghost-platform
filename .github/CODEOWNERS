@@ -101,6 +101,19 @@
 # --- 6. Human-facing prose ---
 /README.md                                       @branchLeft/branchleft-admin
 /portal/apps/src/tenant/explainerPages.ts        @branchLeft/branchleft-admin
+# Reader-facing copy: the footer credit the themes ship (its templates and the
+# patches that insert it), the mail and settings copy, the control-plane demo
+# owner copy, the refusal message, and the email templates (.hbs, .mjml).
+# Added after website#247, where a page went out without an owner. Whole
+# themes/ is not owned: its manifest and verifier are released.
+/themes/footer-credit/*.hbs                      @branchLeft/branchleft-admin
+/themes/footer-credit/*.patch                    @branchLeft/branchleft-admin
+/render-core/src/settings.ts                     @branchLeft/branchleft-admin
+/render-core/src/mail.ts                         @branchLeft/branchleft-admin
+/services/broker/src/*Copy*                      @branchLeft/branchleft-admin
+/adapters/scanning-storage/src/refusal-error.*   @branchLeft/branchleft-admin
+**/*.mjml                                        @branchLeft/branchleft-admin
+**/*.hbs                                         @branchLeft/branchleft-admin
 
 # branchLeft/standards templates/codeowners, synced whole (SYNC-1: these seven
 # lines must be this file's final lines, in this order — GitHub applies the
