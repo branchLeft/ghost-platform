@@ -16,7 +16,7 @@
 # the same on any processor, so it runs on the build machine's own platform
 # and the arm64 image copies the result in. No compiled file is built here or
 # copied. Same digest-pinned base as the image below.
-FROM --platform=$BUILDPLATFORM ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e AS themes
+FROM --platform=$BUILDPLATFORM ghost:6.84.2-alpine@sha256:9ee4a35ad3f199c3eadbf177d2c4bf377833020541aa2831eba46ca5d5b63382 AS themes
 
 # The bundled themes and the curated fonts (themes/README.md). Every Ghost-
 # authored open-source theme without a technical blocker, each fetched at a
@@ -56,7 +56,7 @@ RUN set -e \
     && rm -rf /tmp/themes /tmp/themes-bundle
 
 # The image itself: the same digest-pinned Ghost base as the themes stage.
-FROM ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e
+FROM ghost:6.84.2-alpine@sha256:9ee4a35ad3f199c3eadbf177d2c4bf377833020541aa2831eba46ca5d5b63382
 
 # Alpine 3.24 userland. The Ghost image is built on Alpine 3.23, which carries
 # openssl 3.5.9-r0 and will not get a later build; the fixes for four High
