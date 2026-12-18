@@ -9,7 +9,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const FROM_LINE = /^(?:FROM |ARG GHOST_BASE=)([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9._-]+)@sha256:([0-9a-f]{64})$/;
+export const FROM_LINE =
+  /^(?:FROM |ARG GHOST_BASE=)([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9._-]+)@sha256:([0-9a-f]{64})$/;
 export const IDENTITY_FORM = /^[A-Za-z0-9][A-Za-z0-9-]*\[bot\]$/;
 export const NO_OP_REASON = 'no machine identity configured: this check is a no-op';
 
