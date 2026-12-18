@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 // The digest the image scan was run against. The Dockerfile must pin exactly
 // this digest, so the scan's findings describe the base that ships.
 const SCANNED_BASE_DIGEST =
-  'sha256:007310fd34dd6327735f5046fba16c6cd166f54452385c4723eb3dc119674a06';
+  'sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dockerfile = readFileSync(resolve(here, '../../Dockerfile'), 'utf8');

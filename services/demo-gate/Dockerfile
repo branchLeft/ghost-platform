@@ -13,7 +13,7 @@
 #
 # Pinned by digest: the linux/amd64 manifest of node:26.15.0-alpine3.24, read
 # from the registry. A re-pointed tag cannot change what ships.
-FROM node:26.15.0-alpine3.24@sha256:007310fd34dd6327735f5046fba16c6cd166f54452385c4723eb3dc119674a06
+FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392
 
 # zlib 1.3.2 in this base has CVE-2026-4738 (critical), fixed in zlib 1.4-r0.
 # libcrypto3 and libssl3 3.5.9-r0 carry high CVEs fixed in 3.5.9-r1.
