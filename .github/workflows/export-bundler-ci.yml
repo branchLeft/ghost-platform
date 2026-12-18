@@ -154,8 +154,20 @@ jobs:
         env:
           EXPORT_PROOF_MEDIA_500: '1'
         run: |
-          if NODE_BIN_DIR="$(dirname "$(command -v node)")" ./scripts/test-export-bundler.sh ghost-platform:local; then
+          log="$RUNNER_TEMP/sabotage-proof.log"
+          set +e
+          NODE_BIN_DIR="$(dirname "$(command -v node)")" ./scripts/test-export-bundler.sh ghost-platform:local >"$log" 2>&1
+          status=$?
+          set -e
+          cat "$log"
+          if [ "$status" -eq 0 ]; then
             echo "::error::sabotage run passed: the export proof did not fail under EXPORT_PROOF_MEDIA_500=1"
             exit 1
           fi
-          echo "Export proof failed under sabotage, as expected."
+          # Only the media-500 failure line passes the sabotage. Any other
+          # non-zero exit, such as an infrastructure error, fails the job.
+          if ! grep -qF "FAIL: the fake storage did not answer 200 to a HEAD for both objects" "$log"; then
+            echo "::error::sabotage run exited $status without the media-500 failure line; the failure is not the proof's sabotage"
+            exit 1
+          fi
+          echo "Export proof failed on the media-500 line under sabotage, as expected."
