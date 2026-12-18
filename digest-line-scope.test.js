@@ -121,12 +121,18 @@ test('a second hunk is refused', () => {
   assert.match(r.problems.join(' '), /exactly one hunk/);
 });
 
+test('the machine identity may bump the ARG GHOST_BASE line the Dockerfile names its base on', () => {
+  const arg = (d, t) => `ARG GHOST_BASE=ghost:${t}-alpine@sha256:${d}`;
+  const r = run({ patch: patchOf(arg(OLD_DIGEST, '6.55.0'), arg(NEW_DIGEST, '6.56.0')) });
+  assert.equal(r.ok, true, r.problems.join('; '));
+});
+
 test('a change to a line other than FROM is refused', () => {
   const r = run({
     patch: patchOf('RUN apt-get update', 'RUN apt-get update && true'),
   });
   assert.equal(r.ok, false);
-  assert.match(r.problems.join(' '), /FROM image:tag@sha256:digest/);
+  assert.match(r.problems.join(' '), /FROM or ARG GHOST_BASE image:tag@sha256:digest/);
 });
 
 test('an image name change is refused even with a valid digest', () => {

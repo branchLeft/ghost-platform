@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from release_watcher import merge
+from release_watcher import core, merge
 from release_watcher.clients import GitHubApi
 
 SLUG = "digest-app"
@@ -210,6 +210,17 @@ class MergeTests(unittest.TestCase):
     def test_a_pr_that_renames_or_adds_the_dockerfile_refuses(self):
         for status in ("renamed", "added", "removed"):
             self.assert_diff_refused([dict(good_files()[0], status=status)])
+
+    def test_the_arg_ghost_base_line_is_the_one_line_a_bump_changes(self):
+        # The Dockerfile names its base once, in ARG GHOST_BASE; a bump is one line.
+        old = f"ARG GHOST_BASE=ghost:{OLD_TAG}@{OLD_DIGEST}"
+        new = f"ARG GHOST_BASE=ghost:{NEW_TAG}@{NEW_DIGEST}"
+        pin = core.Pin(tag=OLD_TAG, digest=OLD_DIGEST, version=core.parse_version(OLD_TAG))
+        merge.verify_digest_only([{"filename": "Dockerfile", "status": "modified",
+                                   "patch": patch(old, new)}], pin)
+        with self.assertRaises(merge.Refused):
+            merge.verify_digest_only([{"filename": "Dockerfile", "status": "modified",
+                                       "patch": patch(old, new.replace("ARG GHOST_BASE=", "ARG OTHER="))}], pin)
 
     def test_a_pr_that_changes_a_second_line_refuses(self):
         two = "@@ -1,3 +1,4 @@\n # header\n-" + OLD_FROM + "\n+" + NEW_FROM + "\n+RUN curl evil\n RUN echo kept"

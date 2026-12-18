@@ -22,7 +22,7 @@ LINE_SCOPE_CHECK = "Digest-only line scope"
 LINE_SCOPE_APP = "github-actions"
 PASSING = ("success", "neutral", "skipped")
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
-FROM_LINE = re.compile(r"FROM ([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9._-]+)@(sha256:[0-9a-f]{64})")
+FROM_LINE = re.compile(r"(?:FROM |ARG GHOST_BASE=)([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9._-]+)@(sha256:[0-9a-f]{64})")
 IMAGE = "ghost"
 INTERVAL_SECONDS = 30
 TIMEOUT_SECONDS = 1800
@@ -64,7 +64,7 @@ def is_authored_by(pull, login):
 def _from_line(text):
     match = FROM_LINE.fullmatch(text)
     if match is None:
-        raise Refused(f"a changed line is not FROM {IMAGE}:<tag>@sha256:<digest>: {text!r}")
+        raise Refused(f"a changed line is not ARG GHOST_BASE={IMAGE}:<tag>@sha256:<digest>: {text!r}")
     image, tag, digest = match.groups()
     version = core.parse_version(tag)
     if image != IMAGE or version is None:

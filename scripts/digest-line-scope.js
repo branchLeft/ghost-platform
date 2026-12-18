@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const FROM_LINE = /^FROM ([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9._-]+)@sha256:([0-9a-f]{64})$/;
+export const FROM_LINE = /^(?:FROM |ARG GHOST_BASE=)([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9._-]+)@sha256:([0-9a-f]{64})$/;
 export const IDENTITY_FORM = /^[A-Za-z0-9][A-Za-z0-9-]*\[bot\]$/;
 export const NO_OP_REASON = 'no machine identity configured: this check is a no-op';
 
@@ -89,7 +89,7 @@ export function evaluate({ author, machineLogin, nameStatus, patch }) {
       const before = parseFromLine(body[0].slice(1));
       const after = parseFromLine(body[1].slice(1));
       if (!before || !after) {
-        problems.push('the changed line must be FROM image:tag@sha256:digest, before and after');
+        problems.push('the changed line must be FROM or ARG GHOST_BASE image:tag@sha256:digest, before and after');
       } else if (before.image !== after.image) {
         problems.push(`the image name changed from ${before.image} to ${after.image}`);
       }

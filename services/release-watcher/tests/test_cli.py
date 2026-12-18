@@ -6,11 +6,11 @@ import unittest
 from unittest import mock
 
 from release_watcher import cli, core
-from test_core import DIGESTS, PINNED_FROM, TAGS, from_line
+from test_core import BASE_ARG, DIGESTS, PINNED_FROM, TAGS, from_line
 
 BRANCH = "release-watcher/ghost-6"
 MAIN_SHA = "a" * 40
-DOCKERFILE = "# header\n" + PINNED_FROM + "RUN echo kept\n"
+DOCKERFILE = "# header\n" + BASE_ARG + "RUN echo kept\n"
 
 
 class FakeRepo:
@@ -143,7 +143,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(self.open_pulls()), 1)
         self.assertEqual(self.repo.branches[BRANCH],
-                         "# header\n" + from_line("6.69.0", DIGESTS["6.69.0-alpine"]) + "RUN echo kept\n")
+                         "# header\nARG GHOST_BASE=ghost:6.69.0-alpine@" + DIGESTS["6.69.0-alpine"] + "\nFROM ${GHOST_BASE}\nRUN echo kept\n")
 
     def test_a_403_on_pr_create_fails_the_run_and_writes_no_gauge(self):
         self.repo.fail["pull"] = "GitHub POST pulls failed: HTTP 403"
