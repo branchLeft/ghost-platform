@@ -19,16 +19,19 @@ def line_branch(pin):
 
 
 def recreate_stale_branch(github, branch, main_sha):
-    """Replace a stale watcher branch with one cut from main's tip, closing its PR first.
+    """Replace a stale watcher branch with one cut from main's tip.
 
-    Only ever a release-watcher branch: the name comes from line_branch, and this
-    refuses anything else before it deletes a thing.
+    The branch is deleted before its PR is closed. If the delete fails, the PR is
+    still open, so a rerun updates it instead of reading a closed PR as the owner's
+    choice. Only ever a release-watcher branch: the name comes from line_branch, and
+    this refuses anything else before it deletes a thing.
     """
     if not branch.startswith(BRANCH_PREFIX):
         raise RuntimeError(f"refusing to recreate {branch}: not a release-watcher branch")
-    for pull in github.list_pulls(branch, "open"):
-        github.close_pull(pull["number"])
+    pulls = github.list_pulls(branch, "open")
     github.delete_branch(branch)
+    for pull in pulls:
+        github.close_pull(pull["number"])
     if not github.create_branch(branch, main_sha):
         raise RuntimeError(f"{branch} still exists after its delete; not continuing")
 
