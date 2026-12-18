@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 
-IMAGE = 'node:26.13.1-alpine@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c'
+IMAGE = 'node:26.15.0-alpine3.24@sha256:007310fd34dd6327735f5046fba16c6cd166f54452385c4723eb3dc119674a06'
 TOOL_DIR = '/usr/local/lib/branchleft/break-glass'
 STATE_DIR = '/var/lib/branchleft/break-glass-grants'
 LOG_DIR = '/var/log/branchleft'
