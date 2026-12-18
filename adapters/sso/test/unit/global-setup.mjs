@@ -23,10 +23,12 @@ function pinnedImage() {
     .readFileSync(DOCKERFILE, 'utf8')
     .split('\n')
     .filter((line) => /^FROM\s/i.test(line));
-  if (froms.length !== 1) {
-    throw new Error(`expected exactly one FROM line in ${DOCKERFILE}, found ${froms.length}`);
+  // The runtime stage is the last FROM; earlier stages (the themes build) are not
+  // the image that ships, so the setup reads the final one.
+  if (froms.length === 0) {
+    throw new Error(`no FROM line in ${DOCKERFILE}`);
   }
-  return froms[0].split(/\s+/)[1];
+  return froms.at(-1).split(/\s+/)[1];
 }
 
 function extractBaselineFromImage(dest) {
