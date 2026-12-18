@@ -101,6 +101,25 @@
 # --- 6. Human-facing prose ---
 /README.md                                       @branchLeft/branchleft-admin
 /portal/apps/src/tenant/explainerPages.ts        @branchLeft/branchleft-admin
+# Reader-facing pages: the front-door and tenant pages that render copy, and
+# the demo gate's visitor page. Each holds ALL_CAPS placeholders for the owner's
+# words. Added after website#247, where a page went out without an owner.
+/portal/apps/src/frontdoor/demoRequestPage.ts    @branchLeft/branchleft-admin
+/portal/apps/src/frontdoor/extensionPage.ts      @branchLeft/branchleft-admin
+/portal/apps/src/frontdoor/provisionPage.ts      @branchLeft/branchleft-admin
+/portal/apps/src/frontdoor/endRoute.ts           @branchLeft/branchleft-admin
+/portal/apps/src/frontdoor/signupRoute.ts        @branchLeft/branchleft-admin
+/portal/apps/src/tenant/promotionPages.ts        @branchLeft/branchleft-admin
+/portal/apps/src/tenant/supportPages.ts          @branchLeft/branchleft-admin
+/portal/apps/src/tenant/thirdPartyOff.ts         @branchLeft/branchleft-admin
+/services/demo-gate/src/page.ts                  @branchLeft/branchleft-admin
+# Reader-facing copy: the footer credit template the themes ship, the
+# control-plane demo owner copy, and the email templates (.hbs, .mjml).
+# Whole themes/ is not owned: its manifest, verifier and patches are released.
+/themes/footer-credit/*.hbs                      @branchLeft/branchleft-admin
+/services/broker/src/*Copy*                      @branchLeft/branchleft-admin
+**/*.mjml                                        @branchLeft/branchleft-admin
+**/*.hbs                                         @branchLeft/branchleft-admin
 
 # branchLeft/standards templates/codeowners, synced whole (SYNC-1: these seven
 # lines must be this file's final lines, in this order — GitHub applies the
