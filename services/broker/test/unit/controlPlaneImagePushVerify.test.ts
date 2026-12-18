@@ -17,8 +17,11 @@ async function fakeVerifyScript(stderrLine: string, exitCode: number): Promise<s
 }
 
 describe('realProvenanceDeps.verifyAttestation (refusal classes)', () => {
-  it('a missing-token refusal from the verify script rejects; it is not read as unattested', async () => {
-    const verifyScript = await fakeVerifyScript('error: GH_TOKEN is not set; cannot query attestations', 1);
+  it('a missing-token refusal rejects, it is not read as unattested', async () => {
+    const verifyScript = await fakeVerifyScript(
+      'error: GH_TOKEN is not set; cannot query attestations',
+      1
+    );
     const deps = realProvenanceDeps({ verifyScript });
 
     const outcome = deps.verifyAttestation(REF, SIGNER);
