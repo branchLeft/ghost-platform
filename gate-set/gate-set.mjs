@@ -29,7 +29,14 @@ const clip = (text) => String(text ?? '').slice(-DETAIL_LIMIT);
 export function digestFromDockerfile(text) {
   const from = /^FROM\s+(?:--\S+\s+)*(\S+)/im.exec(text);
   if (!from) return null;
-  const pinned = /@(sha256:[0-9a-f]{64})$/.exec(from[1]);
+  let image = from[1];
+  // The base is named once, in ARG GHOST_BASE, and FROM names ${GHOST_BASE}.
+  if (image === '${GHOST_BASE}') {
+    const arg = /^ARG\s+GHOST_BASE=(\S+)\s*$/im.exec(text);
+    if (!arg) return null;
+    image = arg[1];
+  }
+  const pinned = /@(sha256:[0-9a-f]{64})$/.exec(image);
   return pinned ? pinned[1] : null;
 }
 
