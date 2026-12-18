@@ -173,6 +173,14 @@ class GitHubApi:
             },
         )
 
+    def delete_branch(self, branch):
+        """Delete a branch ref. Callers pass only release-watcher branches (see cli.py)."""
+        self._call("DELETE", f"git/refs/heads/{branch}", ok=(204,))
+
+    def close_pull(self, number):
+        """Close a pull request without merging it."""
+        return self._call("PATCH", f"pulls/{number}", body={"state": "closed"})
+
     def open_pull(self, branch, base, title, body):
         return self._call(
             "POST",
