@@ -9,9 +9,9 @@ import path from 'node:path';
 // store never reaches it.
 const DOCKERFILE = path.join(import.meta.dirname, 'portal', 'Dockerfile');
 
-// The base measured by the image scan on the candidate change: node:26.13.1-alpine3.24, linux/amd64 manifest.
+// The base the image scan judges on the candidate change: node:26.15.0-alpine3.24, linux/amd64 manifest.
 const SCANNED_BASE =
-  'node:26.13.1-alpine3.24@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c';
+  'node:26.15.0-alpine3.24@sha256:007310fd34dd6327735f5046fba16c6cd166f54452385c4723eb3dc119674a06';
 const PNPM = 'pnpm@11.28.11';
 
 // Whole-line comments and trailing ones (a `#` after whitespace) both go, so
