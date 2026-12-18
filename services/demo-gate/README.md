@@ -315,3 +315,5 @@ a _count_, not memory directly — a slot's hash may ask for up to 256 MiB
 (`argon2id.ts`'s `LIMITS.memoryKiB`), so the real ceiling on live
 derivation memory is the concurrency cap times 256 MiB: 768 MiB at the
 default of 3, 16 GiB at the configurable maximum of 64.
+
+<!-- Throwaway: triggers demo-gate CI for the sabotage proof on draft PR 1476. Not for merge. -->
