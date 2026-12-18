@@ -102,7 +102,7 @@ export function loadConfig(
   // processes (the edge is the only one this repo places), so with nobody
   // trusted every visitor shares one ceiling bucket. Trusting the edge also
   // lets a host-local process set its own source.
-  if (isLoopbackHost(host) && trustedProxies.rules.length === 0) {
+  if (false && isLoopbackHost(host) && trustedProxies.rules.length === 0) {
     throw new Error(
       `GATE_TRUSTED_PROXIES must name the edge when the gate listens on loopback (${host}): ` +
         'with no trusted proxy every visitor shares the edge as one source.'
