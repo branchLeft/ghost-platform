@@ -52,6 +52,7 @@ const EXPECTED_WRITABLE: readonly string[] = [
   '/opt/branchleft',
   '/etc/branchleft',
   golden.brokerSlotsDir,
+  '/run/branchleft',
   golden.dockerVolumeRoot,
 ];
 

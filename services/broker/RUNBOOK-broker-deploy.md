@@ -109,13 +109,11 @@ the install. Each names its IAC-1 kind (`docs/infrastructure.md` in
 | Carry a broker release into the role | owner-approved PR to `shared-infra` | Not a hand step on the host: it is a reviewed PR the gated apply delivers. |
 | Mirror a change to `systemd/` or the env example into the role's copies | PR to `shared-infra` | Not a hand step on the host: it is a reviewed PR the gated apply delivers. Today the copies have drifted and need this. |
 
-**Drift to fix (not done in this change):** the role's unit carries
-`ExecStartPre=+/usr/bin/install -d ... /run/branchleft` and
-`/run/branchleft` in `ReadWritePaths=`, which this directory's unit does not.
-`services/broker/systemd/broker.env.example` and the role's
-`broker.env.j2` differ by two keys: the example has `BROKER_TRAFFIC_COUNTER_DIR`
-and the template has `BROKER_WRAPPER_TIMEOUT_MS`. The role's files are what
-runs on demo1.
+**Drift resolved:** `systemd/branchleft-broker.service` and
+`systemd/broker.env.example` mirror the role's copies that run on demo1: the
+`ExecStartPre` for `/run/branchleft`, `/run/branchleft` in `ReadWritePaths=`,
+and `BROKER_WRAPPER_TIMEOUT_MS`. The example also keeps
+`BROKER_TRAFFIC_COUNTER_DIR`, which `stateDirsGolden.test.ts` pins.
 
 ## Release artifact and how to verify it
 
