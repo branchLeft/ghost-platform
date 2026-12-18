@@ -6,7 +6,9 @@
 [Unit]
 Description=branchLeft demo-host broker
 Documentation=https://github.com/branchLeft/ghost-platform/blob/main/services/broker/RUNBOOK-broker-deploy.md
-After=network.target
+# /run/branchleft is created by branchleft-broker.tmpfiles.conf at boot; systemd-tmpfiles-setup
+# runs first. systemd reads After= only from [Unit].
+After=network.target systemd-tmpfiles-setup.service
 # A broker stuck in a fast crash loop is an operator problem, not something
 # this unit should paper over by respawning it forever at the sudoers
 # boundary's own front door. systemd reads the start limit from [Unit] only.
@@ -28,8 +30,6 @@ ExecStart=/opt/branchleft/broker/node/bin/node --preserve-symlinks-main /opt/bra
 # ReadWritePaths= below bind-mounts it. An ExecStartPre that creates it fails with
 # 226/NAMESPACE: the pre-command runs inside the same namespace, which needs the path
 # to exist already.
-After=systemd-tmpfiles-setup.service
-
 Restart=on-failure
 RestartSec=5s
 
