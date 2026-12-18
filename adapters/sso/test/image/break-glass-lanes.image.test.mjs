@@ -36,7 +36,7 @@ if (!IMAGE) {
 // The Node image the minter runs in on ops1 (break-glass-mint.md, "Running it").
 const NODE_IMAGE =
   process.env.NODE_IMAGE ??
-  'node:26.15.0-alpine3.24@sha256:007310fd34dd6327735f5046fba16c6cd166f54452385c4723eb3dc119674a06';
+  'node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392';
 const SCRIPTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../scripts');
 
 const TENANT = `bg-lanes-${crypto.randomBytes(3).toString('hex')}`;

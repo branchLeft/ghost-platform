@@ -30,7 +30,7 @@ const DOCKERFILE = read('services/demo-gate/Dockerfile');
 // The base the image scan judged: node:26.15.0-alpine3.24, linux/amd64 manifest.
 // The same digest portal/Dockerfile pins.
 const BASE =
-  'node:26.15.0-alpine3.24@sha256:007310fd34dd6327735f5046fba16c6cd166f54452385c4723eb3dc119674a06';
+  'node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392';
 const PNPM = 'pnpm@11.17.0';
 
 // Whole-line comments and trailing ones (a `#` after whitespace) both go, so
@@ -317,7 +317,7 @@ test('the workflow checker reports each way the publish workflow can go wrong', 
 test('the Dockerfile checker reports each way the image can go wrong', () => {
   const cases = [
     [swap(DOCKERFILE, `FROM ${BASE}`, 'FROM node:26.13.0-alpine'), 'base image'],
-    [swap(DOCKERFILE, `FROM ${BASE}`, `FROM ${BASE.replace('007310', 'c07310')}`), 'base image'],
+    [swap(DOCKERFILE, `FROM ${BASE}`, `FROM ${BASE.replace('5ad993', 'c5ad993')}`), 'base image'],
     [
       swap(
         DOCKERFILE,

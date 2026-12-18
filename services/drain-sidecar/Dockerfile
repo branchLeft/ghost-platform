@@ -12,7 +12,7 @@
 # node:26.15.0-alpine3.24, read from the registry manifest list with
 # `docker buildx imagetools inspect`, so a re-pointed tag cannot change what
 # ships. Re-read it when the tag is bumped.
-FROM node:26.15.0-alpine3.24@sha256:007310fd34dd6327735f5046fba16c6cd166f54452385c4723eb3dc119674a06
+FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392
 
 # zlib, libcrypto3 and libssl3 carry findings whose fixed releases are newer
 # than the base's packages, so they are upgraded explicitly. Node 26.13.1 has
