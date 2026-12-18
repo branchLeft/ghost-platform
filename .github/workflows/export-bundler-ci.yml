@@ -149,7 +149,7 @@ jobs:
 
       # Dispatched with sabotage: the proof must go red. A pass here means the
       # media sabotage switch did not reach the proof, so the job fails.
-      - name: "Sabotage: expect the export proof to fail"
+      - name: 'Sabotage: expect the export proof to fail'
         if: ${{ inputs.sabotage }}
         env:
           EXPORT_PROOF_MEDIA_500: '1'
