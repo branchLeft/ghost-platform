@@ -315,10 +315,11 @@ jobs:
   # Hands the attested digest to the release record, which verifies this
   # attestation itself before it writes anything. It runs only after attest has
   # signed and verified, holds no key, and its one permission is to dispatch.
-  # A consent-route attestation is dispatched too, and the release record refuses
-  # it (it accepts the fast path only) and writes no record.
+  # It dispatches only a fast-path predicate: the release record accepts the fast
+  # path alone, so a consent route (a hold) is skipped here with the reason in the
+  # log, and the run stays green. The route is read from the predicate attest signed.
   handoff:
-    name: Dispatch the release record for the attested digest
+    name: Dispatch the release record for a fast-path attestation
     needs: attest
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -326,12 +327,23 @@ jobs:
       actions: write
 
     steps:
+      - name: Download the signed predicate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: promotion-predicate
+          path: ${{ runner.temp }}/promotion
+
       - name: Dispatch Release record
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          route="$(jq -r '.route' "$RUNNER_TEMP/promotion/predicate.json")"
+          if [ "$route" != "fast-path" ]; then
+            echo "Not dispatching Release record: route is $route, and Release record accepts the fast path only (a hold writes no record)."
+            exit 0
+          fi
           gh workflow run release-record.yml --ref main \
             -f "ghost-version=$VERSION" \
             -f "from-version=$FROM_VERSION" \
