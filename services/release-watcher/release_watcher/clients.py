@@ -73,6 +73,22 @@ class DockerHubRegistry:
         return digest
 
 
+    def platforms(self, tag):
+        """The os/arch pairs an image index lists for a tag. Empty when the tag
+        is not an index (a single manifest, or an index with no manifests)."""
+        url = f"{REGISTRY_HOST}/v2/library/ghost/manifests/{tag}"
+        headers = dict(self._bearer(), Accept=MANIFEST_ACCEPT)
+        status, _response_headers, body = self._request(url, headers=headers)
+        if status != 200:
+            raise RuntimeError(f"manifest read for {tag} failed: HTTP {status}")
+        entries = json.loads(body).get("manifests") or []
+        return {
+            f"{entry['platform']['os']}/{entry['platform']['architecture']}"
+            for entry in entries
+            if "platform" in entry
+        }
+
+
 def _header(headers, name):
     for key, value in headers.items():
         if key.lower() == name:

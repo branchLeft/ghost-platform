@@ -96,6 +96,9 @@ class FakeRegistry:
     def resolve_digest(self, tag):
         return self.digests[tag]
 
+    def platforms(self, tag):
+        return {"linux/amd64", "linux/arm64"}
+
 
 class RunTests(unittest.TestCase):
     def setUp(self):
