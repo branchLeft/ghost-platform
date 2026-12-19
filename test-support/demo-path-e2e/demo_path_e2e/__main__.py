@@ -23,6 +23,7 @@ from .environment import Environment, StartError
 from .proof import problems_with
 from .report import Report
 from .runner import run_stages
+from .runner import StageDef
 from .stages import LIVE_IDS, STAGES
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -45,13 +46,26 @@ def _emit(report: Report, path: Path | None) -> None:
         path.write_text(report.to_json() + "\n")
 
 
+def select_stages(ids: str) -> tuple[StageDef[Edge], ...]:
+    """The stages named by a comma-separated list, in path order; an unknown or empty list is refused."""
+    wanted = [part.strip() for part in ids.split(",") if part.strip()]
+    if not wanted:
+        raise SystemExit("--stages names no stage")
+    known = {stage.stage_id for stage in STAGES}
+    unknown = [stage_id for stage_id in wanted if stage_id not in known]
+    if unknown:
+        raise SystemExit(f"--stages names no such stage: {', '.join(unknown)}")
+    return tuple(stage for stage in STAGES if stage.stage_id in wanted)
+
+
 def _live_report(args: argparse.Namespace) -> Report:
     """The same stages against the public names: one base URL, and the tenancy the operator names."""
     if args.sabotage:
         raise SystemExit("--sabotage needs the container environment, not --base-url")
     passphrase = args.passphrase_file.read_text().strip() if args.passphrase_file else ""
     edge: Edge = LiveEdge(args.base_url, passphrase, args.lease or "")
-    return run_stages(STAGES, edge, "")
+    stages = select_stages(args.stages) if args.stages else STAGES
+    return run_stages(stages, edge, "")
 
 
 def _command_run(args: argparse.Namespace) -> int:
@@ -108,6 +122,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--base-url", help="drive the path against this public origin instead of containers")
     run.add_argument("--passphrase-file", type=Path, help="with --base-url: the slot's current passphrase")
     run.add_argument("--lease", help="with --base-url: the slot's current lease")
+    run.add_argument("--stages", help="with --base-url: only these stage ids, comma-separated (e.g. landing)")
     run.add_argument("--report", type=Path, help="where to write the JSON report")
     run.add_argument("--sabotage", default="", help="run under one sabotage, e.g. gated-read:wrong-hash")
     run.add_argument("--require-complete", action="store_true", help="also fail while any stage is not built")
