@@ -100,6 +100,39 @@ class RegistryTests(unittest.TestCase):
             clients.DockerHubRegistry(request=request).resolve_digest("6.69.0-alpine")
 
 
+class PlatformTests(unittest.TestCase):
+    INDEX = json.dumps({"manifests": [
+        {"platform": {"architecture": "amd64", "os": "linux"}},
+        {"platform": {"architecture": "arm64", "os": "linux"}},
+        {"platform": {"architecture": "unknown", "os": "unknown"}},
+    ]}).encode()
+
+    def test_reads_every_platform_the_index_lists(self):
+        request = ScriptedRequest([(200, {}, json.dumps({"token": "x"}).encode()), (200, {}, self.INDEX)])
+        found = clients.DockerHubRegistry(request=request).platforms("6.84.0-alpine")
+        self.assertEqual(found, {"linux/amd64", "linux/arm64", "unknown/unknown"})
+        self.assertIn("/v2/library/ghost/manifests/6.84.0-alpine", request.calls[1][1])
+
+    def test_an_index_with_zero_manifests_lists_no_platform(self):
+        request = ScriptedRequest([
+            (200, {}, json.dumps({"token": "x"}).encode()),
+            (200, {}, json.dumps({"manifests": []}).encode()),
+        ])
+        self.assertEqual(clients.DockerHubRegistry(request=request).platforms("6.85.0-alpine"), set())
+
+    def test_a_single_manifest_without_an_index_lists_no_platform(self):
+        request = ScriptedRequest([
+            (200, {}, json.dumps({"token": "x"}).encode()),
+            (200, {}, json.dumps({"schemaVersion": 2}).encode()),
+        ])
+        self.assertEqual(clients.DockerHubRegistry(request=request).platforms("6.85.0-alpine"), set())
+
+    def test_a_failed_manifest_read_is_an_error(self):
+        request = ScriptedRequest([(200, {}, json.dumps({"token": "x"}).encode()), (500, {}, b"")])
+        with self.assertRaises(RuntimeError):
+            clients.DockerHubRegistry(request=request).platforms("6.85.0-alpine")
+
+
 class GitHubTests(unittest.TestCase):
     REPO = "branchLeft/ghost-platform"
     BRANCH = "release-watcher/ghost-6"

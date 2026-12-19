@@ -110,7 +110,7 @@ def main(argv=None):
     pin = core.read_pin(dockerfile_text)
 
     registry = DockerHubRegistry()
-    decision = core.decide(pin, registry.list_tags(), registry.resolve_digest)
+    decision = core.decide(pin, registry.list_tags(), registry.resolve_digest, registry.platforms)
 
     notes = [decision.reason]
     if decision.notify_major is not None:

@@ -2,13 +2,16 @@
 
 import re
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 Version = Tuple[int, int, int]
 
 # ASCII digits only, bounded length. fullmatch, so no trailing newline passes.
 STABLE_ALPINE = re.compile(r"([0-9]{1,3})\.([0-9]{1,4})\.([0-9]{1,4})-alpine")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+# A tag is only pinned once its image index lists both platforms the tenant
+# images are built for. Docker Hub can list a tag before its manifests exist.
+REQUIRED_PLATFORMS = frozenset({"linux/amd64", "linux/arm64"})
 
 # Every line that starts with the FROM keyword, whatever its case or indentation.
 # Each one must then parse as FROM_LINE, or the file is refused: a FROM the
@@ -177,6 +180,7 @@ def decide(
     pin: Pin,
     tags,
     resolve_digest: Callable[[str], str],
+    platforms: Callable[[str], Set[str]],
 ) -> Decision:
     versions = stable_versions(tags)
     if not versions:
@@ -189,16 +193,29 @@ def decide(
     # The gate set only ever moves within the pinned major line. A newer
     # major is noticed, never followed.
     line = {tag: v for tag, v in versions.items() if v[0] == pinned_major}
-    newest_tag = max(line, key=lambda tag: line[tag])
+    # The newest tag on the line whose index lists both platforms. A newer tag
+    # without them is not yet published: skipped, and a later run retries it.
+    skipped = []
+    newest_tag = None
+    for tag in sorted(line, key=lambda tag: line[tag], reverse=True):
+        if REQUIRED_PLATFORMS <= platforms(tag):
+            newest_tag = tag
+            break
+        skipped.append(tag)
+    not_yet = (
+        f"; not yet published for both platforms, skipped: {', '.join(skipped)}" if skipped else ""
+    )
+    if newest_tag is None:
+        return Decision(notify, None, None, "no tag on the line is published for both platforms yet" + not_yet)
     if line[newest_tag] < pin.version:
-        return Decision(notify, None, None, "pinned tag is newer than the registry line")
+        return Decision(notify, None, None, "pinned tag is newer than the registry line" + not_yet)
 
     digest = resolve_digest(newest_tag)
     if DIGEST.fullmatch(digest) is None:
         raise ValueError(f"registry returned a malformed digest for {newest_tag}: {digest!r}")
     if newest_tag == pin.tag and digest == pin.digest:
-        return Decision(notify, None, None, "pin matches the newest registry digest")
-    return Decision(notify, newest_tag, digest, "pin is behind the registry line")
+        return Decision(notify, None, None, "pin matches the newest registry digest" + not_yet)
+    return Decision(notify, newest_tag, digest, "pin is behind the registry line" + not_yet)
 
 
 def render_age_metric(last_success_epoch: float, pr_writes_enabled: bool) -> str:
