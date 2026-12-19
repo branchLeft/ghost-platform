@@ -4,8 +4,7 @@ name: Render core release
 # pending changesets (render-core/.changeset/). Merging that pull request consumes
 # the changesets and bumps render-core/package.json. It does not tag, publish or
 # create a release: the signed render-core-vX.Y.Z tag that publish-render-core.yml
-# needs is still cut by hand, and cutting it in CI is a separate owner ruling
-# (branchLeft/workspace#4521).
+# needs is still cut by hand, and cutting it in CI is a separate owner ruling.
 
 on:
   push:
