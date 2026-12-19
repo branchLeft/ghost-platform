@@ -841,7 +841,7 @@ class TenantHealthTests(unittest.TestCase):
     APP = 40000
 
     def start(self, probe) -> int:
-        server = hr.make_tenant_server(self.APP, self.APP + 2, probe=probe, port=0)
+        server = hr.make_tenant_server(self.APP, self.APP + 2, "127.0.0.1", probe=probe, port=0)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         thread.start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close()))
@@ -858,9 +858,45 @@ class TenantHealthTests(unittest.TestCase):
     def test_health_port_is_the_claims_port_health(self):
         self.assertEqual(hr.tenant_health_port(self.APP), self.APP + 2)
         with self.assertRaises(ValueError):
-            hr.make_tenant_server(self.APP, self.APP + 3, probe=lambda p: 200, port=0)
+            hr.make_tenant_server(self.APP, self.APP + 3, "127.0.0.1", probe=lambda p: 200, port=0)
         with self.assertRaises(ValueError):
-            hr.make_tenant_server(65534, 65536, probe=lambda p: 200, port=0)
+            hr.make_tenant_server(65534, 65536, "127.0.0.1", probe=lambda p: 200, port=0)
+
+    def test_the_bind_address_must_be_private_and_never_unspecified_or_public(self):
+        for refused in ("0.0.0.0", "8.8.8.8", "203.0.113.7", "localhost", "", "10.0.0.256"):
+            with self.subTest(bind=refused), self.assertRaises(ValueError):
+                hr.make_tenant_server(self.APP, self.APP + 2, refused, probe=lambda p: 200, port=0)
+        self.assertEqual(hr.tenant_bind_address("10.20.30.40"), "10.20.30.40")
+        self.assertEqual(
+            hr.main(["--tenant-app-port", str(self.APP), "--tenant-health-port", str(self.APP + 2), "--tenant-bind", "0.0.0.0"]),
+            2,
+        )
+        self.assertEqual(
+            hr.main(["--tenant-app-port", str(self.APP), "--tenant-health-port", str(self.APP + 2), "--tenant-bind", "8.8.8.8"]),
+            2,
+        )
+
+    def test_the_header_is_the_bind_address_and_the_colour_app_port_as_the_collector_sends_it(self):
+        # Follows portal/host/branchleft-health-collect.py: its header is `<its address>:<colour's app port>`.
+        asked: list[int] = []
+
+        def probe(p: int) -> int:
+            asked.append(p)
+            return 200
+
+        bind = "10.20.30.40"
+        self.assertEqual(hr.decide_tenant(self.APP, bind, probe, [f"{bind}:{self.APP}"])[0], 200)
+        self.assertEqual(hr.decide_tenant(self.APP, bind, probe, [f"{bind}:{self.APP + 1}"])[0], 200)
+        self.assertEqual(asked, [self.APP, self.APP + 1])
+        # Loopback and the health port are not this bind's header, and get no probe.
+        self.assertEqual(hr.decide_tenant(self.APP, bind, probe, [f"127.0.0.1:{self.APP}"])[0], 503)
+        self.assertEqual(hr.decide_tenant(self.APP, bind, probe, [f"{bind}:{self.APP + 2}"])[0], 503)
+        self.assertEqual(asked, [self.APP, self.APP + 1])
+
+    def test_main_requires_the_bind_address(self):
+        with self.assertRaises(SystemExit) as missing_bind:
+            hr.main(["--tenant-app-port", str(self.APP), "--tenant-health-port", str(self.APP + 2)])
+        self.assertEqual(missing_bind.exception.code, 2)
 
     def test_each_colour_is_answered_from_its_own_app_port(self):
         asked: list[int] = []
@@ -928,7 +964,9 @@ class TenantHealthTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as partial:
             hr.main(["--tenant-app-port", "40000"])
         self.assertEqual(partial.exception.code, 2)
-        self.assertEqual(hr.main(["--tenant-app-port", "40000", "--tenant-health-port", "40003"]), 2)
+        self.assertEqual(
+            hr.main(["--tenant-app-port", "40000", "--tenant-health-port", "40003", "--tenant-bind", "10.0.0.5"]), 2
+        )
 
 
 class UnitTests(unittest.TestCase):

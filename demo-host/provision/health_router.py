@@ -12,6 +12,7 @@ import argparse
 import contextlib
 import http.client
 import http.server
+import ipaddress
 import os
 import re
 import socket
@@ -404,9 +405,31 @@ def tenant_health_port(app_port: int) -> int:
     return app_port + TENANT_HEALTH_OFFSET
 
 
-def tenant_upstreams(app_port: int) -> dict[str, str]:
-    """The only header values tenant mode accepts, each naming one colour."""
-    return {f"{EDGE_ADDR}:{app_port + offset}": colour for colour, offset in TENANT_COLOUR_OFFSETS.items()}
+TENANT_BIND_NETWORKS: tuple[ipaddress.IPv4Network, ...] = (
+    # RFC 1918 private space, where the estate's addresses sit; loopback for a local check.
+    ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("172.16.0.0/12"),
+    ipaddress.IPv4Network("192.168.0.0/16"),
+    ipaddress.IPv4Network("127.0.0.0/8"),
+)
+
+
+def tenant_bind_address(text: str) -> str:
+    """The address tenant mode binds and the collector connects to: an RFC 1918 or
+    loopback IPv4 address. Never 0.0.0.0, never a public or documentation address."""
+    try:
+        ip = ipaddress.IPv4Address(text)
+    except ValueError:
+        raise ValueError(f"tenant bind address {text!r} is not an IPv4 address") from None
+    if not any(ip in network for network in TENANT_BIND_NETWORKS):
+        raise ValueError(f"tenant bind address {text!r} is not a private (RFC 1918) or loopback address")
+    return str(ip)
+
+
+def tenant_upstreams(app_port: int, bind_addr: str) -> dict[str, str]:
+    """The only header values tenant mode accepts: each colour's own upstream as the
+    collector sends it, `<bind address>:<colour's app port>`."""
+    return {f"{bind_addr}:{app_port + offset}": colour for colour, offset in TENANT_COLOUR_OFFSETS.items()}
 
 
 def probe_ghost(port: int) -> int:
@@ -420,12 +443,12 @@ def probe_ghost(port: int) -> int:
         conn.close()
 
 
-def decide_tenant(app_port: int, probe: Probe, upstream_values: Sequence[str]) -> tuple[int, str]:
+def decide_tenant(app_port: int, bind_addr: str, probe: Probe, upstream_values: Sequence[str]) -> tuple[int, str]:
     """(status, reason) for one tenant `/healthz`: 200 only when exactly one header
     names a colour of this tenant and that colour's Ghost answered 200."""
     if len(upstream_values) != 1:
         return 503, "no single colour named"
-    colour = tenant_upstreams(app_port).get(upstream_values[0].strip())
+    colour = tenant_upstreams(app_port, bind_addr).get(upstream_values[0].strip())
     if colour is None:
         return 503, "not a colour of this tenant"
     try:
@@ -437,7 +460,7 @@ def decide_tenant(app_port: int, probe: Probe, upstream_values: Sequence[str]) -
     return 200, f"colour {colour} healthy"
 
 
-def make_tenant_handler(app_port: int, probe: Probe) -> type[http.server.BaseHTTPRequestHandler]:
+def make_tenant_handler(app_port: int, bind_addr: str, probe: Probe) -> type[http.server.BaseHTTPRequestHandler]:
     class TenantHandler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
         timeout = CLIENT_TIMEOUT_SECONDS
@@ -447,7 +470,7 @@ def make_tenant_handler(app_port: int, probe: Probe) -> type[http.server.BaseHTT
                 self._reply(404, b"not found")
                 return
             upstream = self.headers.get_all(COLOUR_HEADER) or []
-            status, reason = decide_tenant(app_port, probe, upstream)
+            status, reason = decide_tenant(app_port, bind_addr, probe, upstream)
             if status != 200:
                 sys.stderr.write(f"health_router tenant {app_port}: 503 {reason}\n")
             self._reply(status, b"ok" if status == 200 else b"unhealthy")
@@ -468,6 +491,7 @@ def make_tenant_handler(app_port: int, probe: Probe) -> type[http.server.BaseHTT
 def make_tenant_server(
     app_port: int,
     health_port: int,
+    bind_addr: str,
     *,
     probe: Probe = probe_ghost,
     port: int | None = None,
@@ -477,9 +501,10 @@ def make_tenant_server(
         raise ValueError(f"app port {app_port} leaves no room for its health port")
     if health_port != tenant_health_port(app_port):
         raise ValueError(f"health port {health_port} is not app port {app_port} + {TENANT_HEALTH_OFFSET}")
+    bound = tenant_bind_address(bind_addr)
     bind_port = health_port if port is None else port
-    handler = make_tenant_handler(app_port, probe)
-    return RouterServer((EDGE_ADDR, bind_port), handler, max_connections=max_connections)
+    handler = make_tenant_handler(app_port, bound, probe)
+    return RouterServer((bound, bind_port), handler, max_connections=max_connections)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -489,12 +514,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--owner-uid", type=int, default=ROUTER_UID)
     parser.add_argument("--tenant-app-port", type=int)
     parser.add_argument("--tenant-health-port", type=int)
+    parser.add_argument("--tenant-bind")
     args = parser.parse_args(argv)
-    if args.tenant_app_port is not None or args.tenant_health_port is not None:
-        if args.slot is not None or args.tenant_app_port is None or args.tenant_health_port is None:
-            parser.error("tenant mode takes --tenant-app-port and --tenant-health-port, and no --slot")
+    if args.tenant_app_port is not None or args.tenant_health_port is not None or args.tenant_bind is not None:
+        if (
+            args.slot is not None
+            or args.tenant_app_port is None
+            or args.tenant_health_port is None
+            or args.tenant_bind is None
+        ):
+            parser.error("tenant mode takes --tenant-app-port, --tenant-health-port and --tenant-bind, and no --slot")
         try:
-            server = make_tenant_server(args.tenant_app_port, args.tenant_health_port)
+            server = make_tenant_server(args.tenant_app_port, args.tenant_health_port, args.tenant_bind)
         except ValueError as exc:
             print(f"health_router: {exc}", file=sys.stderr)
             return 2
