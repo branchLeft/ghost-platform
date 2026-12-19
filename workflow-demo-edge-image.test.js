@@ -318,7 +318,7 @@ test('the workflow checker reports each way the publish workflow can go wrong', 
     [inPush('      packages: write\n', '      packages: read\n'), 'lacks packages: write'],
     [
       inPush(
-        '      - name: Attest and verify the pushed image\n        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@97d842affb6ca6a556cc727d1a56dcac15db76af # v1.3.4\n',
+        '      - name: Attest and verify the pushed image\n        uses: branchLeft/github-workflows/.github/actions/attest-and-verify-image@2a3dec60864abc9e30bf5099b3554713aa6027b2 # v1.7.0\n',
         '      - name: Attest and verify the pushed image\n        run: true\n'
       ),
       'shared attest and verify action',
