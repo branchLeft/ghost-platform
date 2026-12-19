@@ -1,0 +1,49 @@
+{
+  "schema": "promotion-policy/v1",
+  "source": "https://github.com/branchLeft/workspace/issues/4733",
+  "trigger": {
+    "schedule": "nightly",
+    "nightly_start_utc": "02:00",
+    "manual": true,
+    "branch": "main",
+    "source": "https://github.com/branchLeft/workspace/issues/4733 (What changes; owner Desk ruling 18 Dec); 02:00 UTC: the lead's choice, within the owner's ruling that nightly releases are allowed before go-live (https://github.com/branchLeft/workspace/issues/4895#issuecomment-7853849156)"
+  },
+  "images": ["ghost-tenant"],
+  "required_gates": [
+    "overlay-check",
+    "smoke",
+    "storage",
+    "theme-scan",
+    "mail",
+    "content-policy",
+    "node-env"
+  ],
+  "required_gates_source": "gate-set/gate-set.mjs REQUIRED_GATES",
+  "routes": {
+    "fast_path": {
+      "requires": [
+        "reversible classification",
+        "green gate record",
+        "each required gate exactly once and green"
+      ],
+      "source": "promote/README.md route row; promote/shape.mjs checkPredicate"
+    },
+    "consent": {
+      "when": [
+        "major version bump",
+        "forward-only migration",
+        "contracting or constraint migration (refused route)",
+        "irreversible migration",
+        "any red gate",
+        "unreadable or unclassified record"
+      ],
+      "writes_record": false,
+      "source": "issue 4733 'What changes' and 'The decision'; services/release-classifier/README.md (Routes, forward-only); promote/README.md"
+    }
+  },
+  "record": {
+    "written_on": "fast_path",
+    "location_prefix": "release-records/v1/",
+    "source": ".github/workflows/release-record.yml header; issue 4733 'Seen'"
+  }
+}
