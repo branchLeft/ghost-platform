@@ -19,7 +19,7 @@ test('it runs nightly and by hand, and nothing else starts it', () => {
     [...onBlock.matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]),
     ['schedule', 'workflow_dispatch']
   );
-  assert.match(onBlock, /cron: '0 2 \* \* \*'/);
+  assert.match(onBlock, /cron: '43 2 \* \* \*'/);
 });
 
 test('no permission at the top, and the job holds only what it dispatches with', () => {
