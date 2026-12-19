@@ -60,13 +60,15 @@ export async function verifyPins(widgetsRoot = WIDGETS_ROOT) {
 // release. The digest is compared too: a tag can be re-pointed, the digest
 // cannot.
 const GHOST_FROM = /^FROM (ghost:(\d+\.\d+\.\d+)-alpine@sha256:[0-9a-f]{64})$/m;
+// The Dockerfile names its base once, in ARG GHOST_BASE; every FROM names it.
+const GHOST_BASE_ARG = /^ARG GHOST_BASE=(ghost:(\d+\.\d+\.\d+)-alpine@sha256:[0-9a-f]{64})$/m;
 
 export async function readDockerfileGhostImage(repoRoot = join(WIDGETS_ROOT, '..')) {
   const dockerfile = await readFile(join(repoRoot, 'Dockerfile'), 'utf8');
-  const from = GHOST_FROM.exec(dockerfile);
+  const from = GHOST_BASE_ARG.exec(dockerfile) ?? GHOST_FROM.exec(dockerfile);
   if (!from) {
     throw new Error(
-      'the Dockerfile has no digest-pinned `FROM ghost:X.Y.Z-alpine@sha256:...` line'
+      'the Dockerfile has no digest-pinned `ARG GHOST_BASE=ghost:X.Y.Z-alpine@sha256:...` line'
     );
   }
   return { ref: from[1], version: from[2] };
