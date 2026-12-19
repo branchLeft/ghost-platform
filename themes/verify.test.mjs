@@ -261,7 +261,10 @@ describe('verifyBundle', () => {
     // digest (GHOST_BASE) verifies them, so no hand-kept font pin is checked.
     write('base/beta/assets/fonts/Stowaway.TTF', 'changed-by-base-bump');
     manifest.themes[1].treeSha256 = treeSha256(path.join(base, 'beta'));
-    assert.deepEqual(run().filter((p) => p.includes('theme beta')), []);
+    assert.deepEqual(
+      run().filter((p) => p.includes('theme beta')),
+      []
+    );
   });
 
   it('RED: an added theme whose font pin is wrong is refused, whatever base-image themes do', () => {
