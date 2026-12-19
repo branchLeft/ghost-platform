@@ -7,6 +7,7 @@ import time
 
 from release_watcher import core
 from release_watcher.clients import DockerHubRegistry, GitHubApi
+from release_watcher.pins import PINS_PATH, regenerate
 
 BRANCH_PREFIX = "release-watcher/ghost-"
 PR_BASE = "main"
@@ -39,10 +40,12 @@ def recreate_stale_branch(github, branch, main_sha):
 def check_existing_branch(github, branch, main_sha):
     """A kept branch that is current with main must change only the Dockerfile."""
     comparison = github.compare(main_sha, branch)
-    other = [f["filename"] for f in comparison.get("files", []) if f["filename"] != DOCKERFILE_PATH]
+    allowed = (DOCKERFILE_PATH, PINS_PATH)
+    other = [f["filename"] for f in comparison.get("files", []) if f["filename"] not in allowed]
     if other:
         raise RuntimeError(
-            f"{branch} changes files other than {DOCKERFILE_PATH}: {', '.join(other)}; refusing"
+            f"{branch} changes files other than {DOCKERFILE_PATH} and {PINS_PATH}: "
+            f"{', '.join(other)}; refusing"
         )
 
 
@@ -81,15 +84,25 @@ def reconcile_pr(github, main_text, main_sha, pin, decision):
                 "a new tag or digest reopens it"
             )
 
+    # The pins are regenerated from the new Dockerfile before anything is committed,
+    # so a failed regeneration leaves the branch as it was. A rerun compares again.
+    target_pins = regenerate(target_text)
+    branch_pins = github.read_file(PINS_PATH, branch)
     if target_text != branch_text:
         blob = github.file_blob_sha(DOCKERFILE_PATH, branch)
         github.commit_file(
             DOCKERFILE_PATH, branch, blob, target_text, f"Move Ghost base image to {decision.pr_tag}"
         )
+    if target_pins != branch_pins:
+        blob = github.file_blob_sha(PINS_PATH, branch)
+        github.commit_file(
+            PINS_PATH, branch, blob, target_pins, f"Regenerate widget pins for {decision.pr_tag}"
+        )
     title = f"Move Ghost base image to {decision.pr_tag}"
     body = (
         f"Moves the Ghost base image to `ghost:{decision.pr_tag}` at `{decision.pr_digest}`.\n\n"
-        "Opened by the release watcher. Only the `FROM` line of `Dockerfile` changes. "
+        "Opened by the release watcher. Only the `ARG GHOST_BASE` line of `Dockerfile` changes, "
+        f"and `{PINS_PATH}` is regenerated from it. "
         "The watcher updates this PR in place for later tags or digests on the same major line.\n"
     )
     if open_pulls:

@@ -13,11 +13,17 @@ MAIN_SHA = "a" * 40
 DOCKERFILE = "# header\n" + BASE_ARG + "RUN echo kept\n"
 
 
+def fake_regenerate(dockerfile_text):
+    return "pins of\n" + dockerfile_text
+
+
 class FakeRepo:
     """A stateful stand-in for GitHubApi. fail maps an operation to a one-shot error."""
 
     def __init__(self, main_text=DOCKERFILE):
         self.main_text = main_text
+        self.main_pins = "main pins\n"
+        self.pins = {}          # branch -> widgets/pins.json text
         self.branches = {}      # branch -> Dockerfile text
         self.pulls = []         # dicts with number, head, state, title
         self.fail = {}          # operation -> message, raised once then cleared
@@ -32,6 +38,8 @@ class FakeRepo:
 
     def compare(self, base, head):
         files = [{"filename": "Dockerfile"}] if self.branches.get(head) != self.main_text else []
+        if self.pins.get(head, self.main_pins) != self.main_pins:
+            files.append({"filename": cli.PINS_PATH})
         files += [{"filename": name} for name in sorted(self.extra_changes)]
         return {"behind_by": self.behind, "files": files}
 
@@ -46,6 +54,8 @@ class FakeRepo:
         return True
 
     def read_file(self, path, ref):
+        if path == cli.PINS_PATH:
+            return self.pins.get(ref, self.main_pins)
         return self.branches[ref]
 
     def file_blob_sha(self, path, ref):
@@ -53,7 +63,10 @@ class FakeRepo:
 
     def commit_file(self, path, branch, blob_sha, text, message):
         self._maybe_fail("commit")
-        self.branches[branch] = text
+        if path == cli.PINS_PATH:
+            self.pins[branch] = text
+        else:
+            self.branches[branch] = text
 
     def open_pull(self, branch, base, title, body):
         self._maybe_fail("pull")
@@ -77,6 +90,7 @@ class FakeRepo:
     def delete_branch(self, branch):
         self._maybe_fail("delete")
         self.branches.pop(branch)
+        self.pins.pop(branch, None)
         self.behind = 0
         for pull in self.pulls:
             if pull["head"] == branch and pull["state"] == "open":
@@ -102,6 +116,9 @@ class FakeRegistry:
 
 class RunTests(unittest.TestCase):
     def setUp(self):
+        patcher = mock.patch.object(cli, "regenerate", fake_regenerate)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self._dir = tempfile.TemporaryDirectory()
         self.dockerfile = os.path.join(self._dir.name, "Dockerfile")
         self.metrics = os.path.join(self._dir.name, "release-watcher.prom")
@@ -215,6 +232,18 @@ class RunTests(unittest.TestCase):
         self.repo.branches[BRANCH] = DOCKERFILE + "RUN something else\n"
         with self.assertRaises(RuntimeError):
             self.run_cli()
+        self.assertFalse(self.metrics_written())
+
+    def test_the_bump_commits_the_regenerated_pins_with_the_dockerfile(self):
+        code, _out = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.repo.pins[BRANCH], fake_regenerate(self.repo.branches[BRANCH]))
+
+    def test_a_failed_regeneration_opens_no_pr_and_writes_no_gauge(self):
+        with mock.patch.object(cli, "regenerate", side_effect=RuntimeError("fetch-pins.mjs failed")):
+            with self.assertRaises(RuntimeError):
+                self.run_cli()
+        self.assertEqual(self.repo.pulls, [])
         self.assertFalse(self.metrics_written())
 
     def test_a_kept_branch_that_changes_another_file_is_refused(self):
