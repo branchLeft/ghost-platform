@@ -78,6 +78,9 @@
 # environments' credentials and decides each stack's red or green. Its companion document
 # is released like the others.
 /scripts/pulumi_drift_verdict.py                 @branchLeft/branchleft-admin
+# The script that commits the release bump with the release App key: it decides what
+# the release branch receives.
+/scripts/release_commit.py                       @branchLeft/branchleft-admin
 # The owner's approval register for paid CI runners: its gate trusts what it says.
 /registers/private-tenant-plan.*                 @branchLeft/branchleft-admin
 # Released again: the register's engineering document.
