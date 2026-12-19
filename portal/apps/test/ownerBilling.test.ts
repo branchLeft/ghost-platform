@@ -110,8 +110,9 @@ describe('one tenant change leaves another untouched', () => {
     expect(r.store.rows.get(REAL_B)).toEqual(before);
     expect(r.store.rows.get(REAL_A)?.paymentState).toBe('overdue');
     const overdue = await browser.request('/billing');
-    expect(overdue.body).toContain(REAL_A);
-    expect(overdue.body).not.toContain(REAL_B);
+    // The overdue list's items only: the billed-tenant table lists every tenant, so it is not checked here.
+    expect(overdue.body).toContain(`<li><code>${REAL_A}</code>`);
+    expect(overdue.body).not.toContain(`<li><code>${REAL_B}</code>`);
   });
 
   it('sets a reference on A without changing B reference or state', async () => {

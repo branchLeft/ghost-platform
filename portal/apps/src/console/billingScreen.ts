@@ -91,16 +91,16 @@ export function referenceIsAcceptable(value: string): boolean {
  * customer does not read or depend on this screen's state.
  */
 export function createBillingScreen(
-  db: Pick<OwnerDb, 'setPaymentState' | 'setBillingReference' | 'listOverdue'>,
+  db: Pick<OwnerDb, 'setPaymentState' | 'setBillingReference' | 'listOverdue' | 'listBilling'>,
   ownerOrgId: string,
   onFault: (line: string) => void = () => undefined
 ): BillingScreen {
   const form: Page = async () => {
-    const overdue = await db.listOverdue();
+    const [overdue, billed] = await Promise.all([db.listOverdue(), db.listBilling()]);
     const states = PAYMENT_STATES.map(
       (state) => `<option value="${escapeHtml(state)}">${STATE_LABEL[state]}</option>`
     ).join('');
-    return `<h1>BILLING_HEADING</h1>${overdueList(overdue)}
+    return `<h1>BILLING_HEADING</h1>${billedList(billed)}${overdueList(overdue)}
 <form method="post" action="${REFERENCE_PATH}"><p><label>BILLING_TENANT_ID <input type="text" name="tenant_id" required></label></p>
 <p><label>BILLING_REFERENCE <input type="text" name="reference" maxlength="${REFERENCE_MAX}"></label></p>
 <p><button type="submit">BILLING_SAVE_REFERENCE</button></p></form>
@@ -166,6 +166,21 @@ function refusalFor(error: unknown, onFault: (line: string) => void): string {
   }
   if (error instanceof TenantNotBillableError) return REFUSED_TENANT_PATH;
   throw error;
+}
+
+/**
+ * Every billed tenant with its reference and state, for reading only: nothing
+ * on this table changes a record. Every value is escaped.
+ */
+function billedList(rows: readonly BillingView[]): string {
+  if (rows.length === 0) return '<h2>BILLING_ALL_HEADING</h2><p>BILLING_ALL_NONE</p>';
+  const items = rows
+    .map(
+      (row) =>
+        `<tr><td><code>${escapeHtml(row.tenantId)}</code></td><td>${escapeHtml(row.billingReference ?? '')}</td><td>${STATE_LABEL[row.paymentState]}</td><td>${escapeHtml(row.stateChangedAt.toISOString())}</td></tr>`
+    )
+    .join('');
+  return `<h2>BILLING_ALL_HEADING</h2><table><tr><th>BILLING_TENANT_ID</th><th>BILLING_REFERENCE</th><th>BILLING_STATE</th><th>BILLING_CHANGED</th></tr>${items}</table>`;
 }
 
 /** The overdue tenants, each by id, with its reference. Every value is escaped. */
