@@ -1,4 +1,4 @@
-"""The live-journey workflow holds its rules: main only, least grant, pinned actions, no expression in a run line.
+"""The live-journey workflow is a landing-only probe: one stage, no tenancy secret, main only, least grant, pinned actions.
 
 Run: python3 -m unittest discover -s scripts -p 'test_live_journey_workflow.py'
 Tracked in the workspace issue for the live journey.
@@ -15,7 +15,9 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "live-journey.yml"
 
 SHA_PIN = re.compile(r"^\s*(?:-\s*)?uses:\s*\S+@[0-9a-f]{40}\b")
-USES = re.compile(r"^\s*(?:-\s*)?uses:\s*(\S+)")
+STAGES_FLAG = re.compile(r"--stages(?:\s+|=)(\S+)")
+TENANCY_SECRET = re.compile(r"secrets\.LIVE_JOURNEY_(PASSPHRASE|LEASE)\b")
+TENANCY_FLAG = re.compile(r"--(passphrase-file|lease)\b")
 
 
 def lines_of(text: str) -> List[str]:
@@ -55,7 +57,8 @@ def violations(text: str) -> List[str]:
     if not crons:
         found.append("no schedule")
     for expr in crons:
-        if expr.split()[0] in ("0",) or expr.split()[0].startswith("0,") or expr.split()[0].startswith("0-"):
+        first = expr.split()[0]
+        if first == "0" or first.startswith("0,") or first.startswith("0-"):
             found.append(f"schedule fires at minute zero: {expr}")
     if not re.search(r"^permissions:\s*\n\s+contents:\s*read\s*$", text, re.MULTILINE):
         found.append("no top-level least grant `permissions: contents: read`")
@@ -69,6 +72,13 @@ def violations(text: str) -> List[str]:
     for block in run_blocks(text):
         if "${{" in block:
             found.append(f"an expression inside a run line: {block.strip().splitlines()[0]}")
+        if TENANCY_FLAG.search(block):
+            found.append(f"a tenancy flag in a run line: {block.strip().splitlines()[0]}")
+    if TENANCY_SECRET.search(joined):
+        found.append("a passphrase or lease secret is referenced")
+    selected = [m.strip("'\"") for m in STAGES_FLAG.findall(joined)]
+    if selected != ["landing"]:
+        found.append(f"the run must select exactly the landing stage; it selects {selected or 'every stage'}")
     return found
 
 
@@ -80,12 +90,12 @@ class LiveJourneyWorkflow(unittest.TestCase):
         self.assertEqual(violations(self.text), [], "live-journey breaks a rule in the brief")
 
     def test_the_reader_reads_the_workflow(self) -> None:
-        self.assertGreater(len(run_blocks(self.text)), 3)
+        self.assertGreaterEqual(len(run_blocks(self.text)), 2)
 
     def test_the_reader_flags_an_expression_in_a_run_line(self) -> None:
         bad = self.text.replace(
             "python3 -m demo_path_e2e summary",
-            "echo ${{ secrets.LIVE_JOURNEY_LEASE }}; python3 -m demo_path_e2e summary",
+            "echo ${{ vars.LIVE_JOURNEY_BASE_URL }}; python3 -m demo_path_e2e summary",
             1,
         )
         self.assertTrue(any("expression inside a run line" in v for v in violations(bad)))
@@ -97,6 +107,38 @@ class LiveJourneyWorkflow(unittest.TestCase):
     def test_the_reader_flags_a_minute_zero_schedule(self) -> None:
         bad = self.text.replace("'37 */6 * * *'", "'0 */6 * * *'", 1)
         self.assertTrue(any("minute zero" in v for v in violations(bad)))
+
+    def test_the_reader_flags_a_stage_beyond_landing(self) -> None:
+        bad = self.text.replace("--stages landing \\", "--stages landing,arrival \\", 1)
+        self.assertTrue(any("exactly the landing stage" in v for v in violations(bad)))
+
+    def test_the_reader_flags_a_run_with_no_stage_selector(self) -> None:
+        bad = self.text.replace("            --stages landing \\\n", "", 1)
+        self.assertTrue(any("exactly the landing stage" in v for v in violations(bad)))
+
+    def test_the_reader_flags_a_passphrase_secret(self) -> None:
+        bad = self.text.replace(
+            "LIVE_JOURNEY_BASE_URL: ${{ vars.LIVE_JOURNEY_BASE_URL }}",
+            "LIVE_JOURNEY_BASE_URL: ${{ vars.LIVE_JOURNEY_BASE_URL }}\n          P: ${{ secrets.LIVE_JOURNEY_PASSPHRASE }}",
+            1,
+        )
+        self.assertTrue(any("passphrase or lease secret" in v for v in violations(bad)))
+
+    def test_the_reader_flags_a_lease_secret(self) -> None:
+        bad = self.text.replace(
+            "LIVE_JOURNEY_BASE_URL: ${{ vars.LIVE_JOURNEY_BASE_URL }}",
+            "LIVE_JOURNEY_BASE_URL: ${{ vars.LIVE_JOURNEY_BASE_URL }}\n          L: ${{ secrets.LIVE_JOURNEY_LEASE }}",
+            1,
+        )
+        self.assertTrue(any("passphrase or lease secret" in v for v in violations(bad)))
+
+    def test_the_reader_flags_a_tenancy_flag(self) -> None:
+        bad = self.text.replace(
+            "--stages landing \\",
+            "--stages landing --lease x \\",
+            1,
+        )
+        self.assertTrue(any("tenancy flag" in v for v in violations(bad)))
 
 
 if __name__ == "__main__":
