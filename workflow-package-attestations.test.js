@@ -16,8 +16,8 @@ import path from 'node:path';
 
 const FILE = '.github/workflows/package-attestations-ci.yml';
 const ACTION = 'branchLeft/github-workflows/.github/actions/verify-package-attestations';
-const ACTION_SHA = '97d842affb6ca6a556cc727d1a56dcac15db76af';
-const ACTION_LINE = `${ACTION}@${ACTION_SHA} # v1.3.4`;
+const ACTION_SHA = '2a3dec60864abc9e30bf5099b3554713aa6027b2';
+const ACTION_LINE = `${ACTION}@${ACTION_SHA} # v1.7.0`;
 const GRANTS = ['contents: read', 'packages: read'];
 
 const uncommented = (text) => text.replace(/^[ \t]*#.*$/gm, '');
@@ -120,8 +120,8 @@ function breaks(name, edit) {
 breaks('the verify step removed', (t) =>
   t.replace(/\n {6}- name: Verify package attestations\n.*\n/, '\n')
 );
-breaks('a tag pin instead of the commit', (t) => t.replace(`@${ACTION_SHA} # v1.3.4`, '@v1.3.4'));
-breaks('the version comment dropped', (t) => t.replace(' # v1.3.4\n', '\n'));
+breaks('a tag pin instead of the commit', (t) => t.replace(`@${ACTION_SHA} # v1.7.0`, '@v1.7.0'));
+breaks('the version comment dropped', (t) => t.replace(' # v1.7.0\n', '\n'));
 breaks('an older commit', (t) => t.replace(ACTION_SHA, 'a2175a416b57f950fed891837f88f2d1a31e00f4'));
 breaks('a third job permission', (t) =>
   t.replace('      packages: read\n', '      packages: read\n      actions: read\n')
@@ -136,7 +136,7 @@ breaks('a missing job permissions block', (t) =>
   t.replace('    permissions:\n      contents: read\n      packages: read\n', '')
 );
 breaks('a narrowed root', (t) =>
-  t.replace(/(v1\.3\.4\n)$/, '$1        with:\n          root: render-core\n')
+  t.replace(/(v1\.7\.0\n)$/, '$1        with:\n          root: render-core\n')
 );
 breaks('a condition on the step', (t) =>
   t.replace(
