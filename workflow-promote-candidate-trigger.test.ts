@@ -57,6 +57,34 @@ test('every action is pinned to a full commit SHA', () => {
   }
 });
 
+// Change detection: a night with no pin change must start nothing, and a first run must only set the
+// baseline. Each of these is a line whose removal or replacement would make the trigger fire on every
+// night or never compare at all.
+test('the digest read and the dispatch run only when the pin changed', () => {
+  for (const name of ['Require a successful push of head', 'Dispatch Promote candidate']) {
+    assert.match(
+      text,
+      new RegExp(`- name: ${name}\\n {8}if: steps\\.pins\\.outputs\\.changed == 'true'\\n`),
+      `${name} is gated on the pin change`
+    );
+  }
+});
+
+test('a pin equal to the last processed one starts nothing', () => {
+  assert.match(text, /if \[ "\$head_pin" = "\$last_pin" \]; then\n/);
+});
+
+test('with no earlier successful run, head is recorded as the baseline and nothing starts', () => {
+  assert.match(text, /if \[ -z "\$last_sha" \]; then\n/);
+});
+
+test('the last successful run is looked up on main only', () => {
+  assert.match(
+    text,
+    /gh run list --workflow promote-candidate-trigger\.yml --branch main --status success/
+  );
+});
+
 test('the pin regex matches the Dockerfile on main today', () => {
   const dockerfile = fs.readFileSync(path.join(import.meta.dirname, 'Dockerfile'), 'utf-8');
   const pin = dockerfile.split('\n').find((line) => line.startsWith('ARG GHOST_BASE=ghost:')) ?? '';
