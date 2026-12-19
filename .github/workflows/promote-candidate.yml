@@ -311,3 +311,29 @@ jobs:
             --repo branchLeft/ghost-platform \
             --signer-workflow branchLeft/ghost-platform/.github/workflows/promote-candidate.yml \
             --version "$VERSION" --from-version "$FROM_VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Hands the attested digest to the release record, which verifies this
+  # attestation itself before it writes anything. It runs only after attest has
+  # signed and verified, holds no key, and its one permission is to dispatch.
+  # A consent-route attestation is dispatched too, and the release record refuses
+  # it (it accepts the fast path only) and writes no record.
+  handoff:
+    name: Dispatch the release record for the attested digest
+    needs: attest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+
+    steps:
+      - name: Dispatch Release record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh workflow run release-record.yml --ref main \
+            -f "ghost-version=$VERSION" \
+            -f "from-version=$FROM_VERSION" \
+            -f "images=ghost-tenant=$IMAGE_DIGEST"
+          echo "Dispatched Release record for $VERSION ($IMAGE_DIGEST) from $FROM_VERSION."
