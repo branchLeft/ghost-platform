@@ -16,6 +16,7 @@ import time
 from release_watcher import core
 from release_watcher.cli import PR_BASE, line_branch
 from release_watcher.clients import GitHubApi
+from release_watcher.pins import PINS_PATH, regenerate
 
 DOCKERFILE_PATH = "Dockerfile"
 LINE_SCOPE_CHECK = "Digest-only line scope"
@@ -75,12 +76,19 @@ def _base_line(text):
 
 
 def verify_digest_only(files, pin):
-    """The PR is one modified Dockerfile with one FROM line swapped on the pinned major."""
-    if len(files) != 1:
-        raise Refused(f"the PR changes {len(files)} files; exactly one is allowed")
-    changed = files[0]
-    if changed.get("filename") != DOCKERFILE_PATH or changed.get("status") != "modified":
-        raise Refused(f"the PR must modify {DOCKERFILE_PATH} only; found {changed.get('filename')!r}")
+    """The PR is exactly two modified files: the Dockerfile with its one base line
+    swapped on the pinned major, and the pins file the watcher regenerates from it."""
+    names = sorted(f.get("filename") or "" for f in files)
+    if len(files) != 2 or names != sorted([DOCKERFILE_PATH, PINS_PATH]):
+        raise Refused(
+            f"the PR must change {DOCKERFILE_PATH} and {PINS_PATH} and nothing else; found {names}"
+        )
+    pins_file = next(f for f in files if f.get("filename") == PINS_PATH)
+    if pins_file.get("status") != "modified":
+        raise Refused(f"{PINS_PATH} must be modified, not {pins_file.get('status')!r}")
+    changed = next(f for f in files if f.get("filename") == DOCKERFILE_PATH)
+    if changed.get("status") != "modified":
+        raise Refused(f"{DOCKERFILE_PATH} must be modified, not {changed.get('status')!r}")
     lines = (changed.get("patch") or "").split("\n")
     if not changed.get("patch"):
         raise Refused("the Dockerfile patch is not available; refusing")
@@ -133,7 +141,7 @@ def wait_for_checks(github, sha, required, clock, sleep, timeout, interval):
 
 
 def run(github, dockerfile_text, env, clock=time.monotonic, sleep=time.sleep,
-        timeout=TIMEOUT_SECONDS, interval=INTERVAL_SECONDS):
+        timeout=TIMEOUT_SECONDS, interval=INTERVAL_SECONDS, regenerate=regenerate):
     login = expected_author(env)
     pin = core.read_pin(dockerfile_text)
     pulls = github.list_pulls(line_branch(pin), "open")
@@ -148,11 +156,16 @@ def run(github, dockerfile_text, env, clock=time.monotonic, sleep=time.sleep,
         raise Refused(f"PR {pull.get('number')} is a draft or does not target {PR_BASE}")
 
     verify_digest_only(github.pull_files(pull["number"]), pin)
+    # The pins file must be exactly what the watcher's own script writes for the
+    # PR's Dockerfile: a hand edit to it cannot ride along.
+    head = pull["head"]["sha"]
+    head_dockerfile = github.read_file(DOCKERFILE_PATH, head)
+    if regenerate(head_dockerfile) != github.read_file(PINS_PATH, head):
+        raise Refused(f"{PINS_PATH} is not the regeneration of the PR's Dockerfile; refusing")
 
     required = github.required_status_contexts(PR_BASE)
     if LINE_SCOPE_CHECK not in required:
         raise Refused(f"no ruleset on {PR_BASE} requires {LINE_SCOPE_CHECK}; it does not bind")
-    head = pull["head"]["sha"]
     wait_for_checks(github, head, required, clock, sleep, timeout, interval)
 
     result = github.merge_pull(pull["number"], head)
