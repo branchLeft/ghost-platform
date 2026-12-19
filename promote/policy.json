@@ -3,10 +3,10 @@
   "source": "https://github.com/branchLeft/workspace/issues/4733",
   "trigger": {
     "schedule": "nightly",
-    "nightly_start_utc": "02:00",
+    "nightly_start_utc": "02:43",
     "manual": true,
     "branch": "main",
-    "source": "https://github.com/branchLeft/workspace/issues/4733 (What changes; owner Desk ruling 18 Dec); 02:00 UTC: the lead's choice, within the owner's ruling that nightly releases are allowed before go-live (https://github.com/branchLeft/workspace/issues/4895#issuecomment-7853849156)"
+    "source": "https://github.com/branchLeft/workspace/issues/4733 (What changes; owner Desk ruling 18 Dec); 02:43 UTC: the trigger's cron (promote-candidate-trigger.yml), within the owner's ruling that nightly releases are allowed before go-live (https://github.com/branchLeft/workspace/issues/4895#issuecomment-7853849156)"
   },
   "images": ["ghost-tenant"],
   "required_gates": [
