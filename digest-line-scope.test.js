@@ -255,7 +255,9 @@ test('a pins file that changes a field outside the version, image and assets is 
 });
 
 test('a pins file that changes the bundle identity, not only its pinned bytes, is refused', () => {
-  const r = run({ pinsAfter: pinsOf({ version: '6.56.0', digest: NEW_DIGEST, bundleKey: 'evil' }) });
+  const r = run({
+    pinsAfter: pinsOf({ version: '6.56.0', digest: NEW_DIGEST, bundleKey: 'evil' }),
+  });
   assert.equal(r.ok, false);
   assert.match(r.problems.join(' '), /bundles/);
 });

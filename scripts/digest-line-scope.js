@@ -171,7 +171,9 @@ export function evaluate({ author, machineLogin, nameStatus, patch, pinsBefore, 
       const before = parseFromLine(body[0].slice(1));
       const after = parseFromLine(body[1].slice(1));
       if (!before || !after) {
-        problems.push('the changed line must be ARG GHOST_BASE image:tag@sha256:digest, before and after');
+        problems.push(
+          'the changed line must be ARG GHOST_BASE image:tag@sha256:digest, before and after'
+        );
       } else if (before.image !== after.image) {
         problems.push(`the image name changed from ${before.image} to ${after.image}`);
       } else {
