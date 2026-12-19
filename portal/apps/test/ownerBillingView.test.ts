@@ -27,10 +27,11 @@ describe('the read-only view of every billed tenant', () => {
     expect(page.status).toBe(200);
     expect(page.body).toContain('BILLING_ALL_HEADING');
     expect(page.body).toContain(REAL_A);
-    expect(page.body).toContain('INV-A-1');
-    expect(page.body).toContain('STATE_PAID');
+    // The state labels also sit in the state picker, so the table's own cells are checked.
+    expect(page.body).toContain('<td>INV-A-1</td>');
+    expect(page.body).toContain('<td>STATE_PAID</td>');
     expect(page.body).toContain(REAL_B);
-    expect(page.body).toContain('STATE_UNPAID');
+    expect(page.body).toContain('<td>STATE_UNPAID</td>');
   });
 
   it('says so when no tenant has a billing record yet', async () => {
