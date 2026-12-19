@@ -1,0 +1,214 @@
+name: Provisioning controller release
+
+# Keeps one release pull request open for services/provisioning-controller from the pending
+# fragments on main (services/provisioning-controller/.release/). Merging that pull request
+# makes the cut job tag its merge commit provisioning-controller-vX.Y.Z; the tag starts
+# provisioning-controller-bundle.yml unchanged.
+#
+# The gate job fails a pull request that changes what ships with no fragment (or a
+# `bump: none` one). The App is branchleft-release: its token opens the release pull
+# request and cuts the tag, because a pull request or tag written with GITHUB_TOKEN starts
+# no workflow. Its id and key are the variable RELEASE_APP_ID and the secret
+# RELEASE_APP_PRIVATE_KEY of the `release-pr` environment, limited to main with no reviewer.
+# Until that variable exists, both push jobs skip with a notice rather than fail.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'services/provisioning-controller/**'
+      - '.github/workflows/provisioning-controller-release.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'services/provisioning-controller/**'
+      - '.github/workflows/provisioning-controller-release.yml'
+
+permissions: {}
+
+jobs:
+  gate:
+    name: Release fragment gate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The gate diffs against the base branch, so it needs its history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a release fragment for a shipped change
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          python3 services/provisioning-controller/release/release_gate.py --base "origin/$BASE_REF"
+
+  release-pr:
+    name: Open or update the release pull request
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-pr
+    concurrency:
+      group: provisioning-controller-release-pr
+      cancel-in-progress: false
+    # Nothing here writes with GITHUB_TOKEN; every write uses the App token.
+    permissions:
+      contents: read
+    env:
+      RELEASE_BRANCH: release/provisioning-controller
+      RELEASE_AUTHOR: branchleft-release[bot]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Every tag is needed to find the latest one.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the release App is set up
+        id: app-check
+        env:
+          APP_ID: ${{ vars.RELEASE_APP_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APP_ID" ]; then
+            echo "::notice::The release-pr environment has no RELEASE_APP_ID yet; no release pull request is opened."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Work out the next release
+        id: next
+        if: steps.app-check.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          version=$(python3 services/provisioning-controller/release/release_next.py --version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Apply the release to the working copy
+        if: steps.next.outputs.version != ''
+        run: |
+          set -euo pipefail
+          python3 services/provisioning-controller/release/release_next.py --apply
+
+      - name: Mint the App token
+        id: app
+        if: steps.next.outputs.version != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Commit the release branch through the API
+        if: steps.next.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ steps.next.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # The API commit is signed by GitHub; a local commit is not. Run from the repository root.
+          python3 services/provisioning-controller/release/release_commit.py --repo "$REPOSITORY" \
+            --branch "$RELEASE_BRANCH" --message "Release provisioning-controller-$VERSION"
+
+      - name: Open or update the pull request
+        if: steps.next.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          set -euo pipefail
+          title="Release provisioning-controller-$VERSION"
+          {
+            echo "Opened by the provisioning-controller release workflow from the pending fragments on main."
+            echo
+            echo "Merging it cuts the provisioning-controller-$VERSION tag on the merge commit, and the tag starts the bundle build."
+          } > "$RUNNER_TEMP/body.md"
+          existing=$(gh pr list --head "$RELEASE_BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base main --head "$RELEASE_BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
+
+  cut-tag:
+    name: Cut the tag of a merged release pull request
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-pr
+    # Each push gets its own group, so no later run cancels this one. A later run still
+    # cuts a missed tag: the plan walks main's history, not only the commit that fired it.
+    concurrency:
+      group: provisioning-controller-tag-${{ github.sha }}
+      cancel-in-progress: false
+    # Reads only. The App token is minted only when a tag is pending.
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the release App is set up
+        id: app-check
+        env:
+          APP_ID: ${{ vars.RELEASE_APP_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APP_ID" ]; then
+            echo "::notice::The release-pr environment has no RELEASE_APP_ID yet; no tag is cut."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch main for the on-main check
+        if: steps.app-check.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+
+      - name: Work out whether a release tag is pending
+        id: plan
+        if: steps.app-check.outputs.ready == 'true'
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          pending=$(python3 services/provisioning-controller/release/release_tag.py --plan --repo "$REPOSITORY")
+          if [ -n "$pending" ]; then
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint the App token
+        id: app
+        if: steps.plan.outputs.pending == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Cut the tag through the API
+        if: steps.plan.outputs.pending == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Refuses an existing tag, a commit not on origin/main, or a version the release
+          # pull request does not name. The tag object is unsigned; see the README.
+          python3 services/provisioning-controller/release/release_tag.py --cut --repo "$REPOSITORY"
