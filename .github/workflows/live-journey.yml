@@ -1,8 +1,8 @@
 name: live-journey
 
 # The demo path driven against the live demo host's public names, as a
-# prospect reaches them: `demo_path_e2e run --base-url`. Issue
-# branchLeft/workspace#4821. The stages and what each covers:
+# prospect reaches them: `demo_path_e2e run --base-url`. The stages and what
+# each covers:
 # test-support/demo-path-e2e/README.md, section "Against public names".
 #
 # Main only: a manual run from another branch is refused by the job's `if:`.

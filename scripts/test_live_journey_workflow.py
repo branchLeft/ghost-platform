@@ -1,7 +1,7 @@
 """The live-journey workflow holds its rules: main only, least grant, pinned actions, no expression in a run line.
 
 Run: python3 -m unittest discover -s scripts -p 'test_live_journey_workflow.py'
-Issue: branchLeft/workspace#4821.
+Tracked in the workspace issue for the live journey.
 """
 
 from __future__ import annotations
