@@ -16,7 +16,7 @@ BRANCH = "release-watcher/ghost-6"
 OLD_TAG, NEW_TAG = "6.2.0-alpine", "6.3.1-alpine"
 OLD_DIGEST = "sha256:" + "1" * 64
 NEW_DIGEST = "sha256:" + "2" * 64
-DOCKERFILE = f"# header\nFROM ghost:{OLD_TAG}@{OLD_DIGEST}\nRUN echo kept\n"
+DOCKERFILE = f"# header\nARG GHOST_BASE=ghost:{OLD_TAG}@{OLD_DIGEST}\nFROM ${{GHOST_BASE}}\nRUN echo kept\n"
 REQUIRED = ["docker build", "Format and lint", merge.LINE_SCOPE_CHECK]
 
 
@@ -24,8 +24,8 @@ def patch(old, new):
     return f"@@ -1,3 +1,3 @@\n # header\n-{old}\n+{new}\n RUN echo kept"
 
 
-OLD_FROM = f"FROM ghost:{OLD_TAG}@{OLD_DIGEST}"
-NEW_FROM = f"FROM ghost:{NEW_TAG}@{NEW_DIGEST}"
+OLD_FROM = f"ARG GHOST_BASE=ghost:{OLD_TAG}@{OLD_DIGEST}"
+NEW_FROM = f"ARG GHOST_BASE=ghost:{NEW_TAG}@{NEW_DIGEST}"
 
 
 def good_files():
@@ -221,6 +221,30 @@ class MergeTests(unittest.TestCase):
         with self.assertRaises(merge.Refused):
             merge.verify_digest_only([{"filename": "Dockerfile", "status": "modified",
                                        "patch": patch(old, new.replace("ARG GHOST_BASE=", "ARG OTHER="))}], pin)
+
+    def test_only_the_arg_ghost_base_line_may_be_swapped_never_a_from(self):
+        # The one changed line is the ARG GHOST_BASE line on both sides; a FROM on
+        # either side, or any other ARG name, is refused (a mixed swap leaves
+        # FROM ${GHOST_BASE} with no base).
+        pin = core.Pin(tag=OLD_TAG, digest=OLD_DIGEST, version=core.parse_version(OLD_TAG))
+        arg_old = f"ARG GHOST_BASE=ghost:{OLD_TAG}@{OLD_DIGEST}"
+        arg_new = f"ARG GHOST_BASE=ghost:{NEW_TAG}@{NEW_DIGEST}"
+        from_old = f"FROM ghost:{OLD_TAG}@{OLD_DIGEST}"
+        from_new = f"FROM ghost:{NEW_TAG}@{NEW_DIGEST}"
+        other_new = f"ARG OTHER=ghost:{NEW_TAG}@{NEW_DIGEST}"
+        refused = [
+            (arg_old, from_new),
+            (from_old, arg_new),
+            (from_old, from_new),
+            (arg_old, other_new),
+        ]
+        for old, new in refused:
+            with self.subTest(old=old, new=new):
+                with self.assertRaises(merge.Refused):
+                    merge.verify_digest_only([{"filename": "Dockerfile", "status": "modified",
+                                               "patch": patch(old, new)}], pin)
+        merge.verify_digest_only([{"filename": "Dockerfile", "status": "modified",
+                                   "patch": patch(arg_old, arg_new)}], pin)
 
     def test_a_pr_that_changes_a_second_line_refuses(self):
         two = "@@ -1,3 +1,4 @@\n # header\n-" + OLD_FROM + "\n+" + NEW_FROM + "\n+RUN curl evil\n RUN echo kept"

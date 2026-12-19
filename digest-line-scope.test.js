@@ -19,8 +19,8 @@ const WORKFLOW = fileURLToPath(
 const MACHINE = 'digest-bump-bot[bot]';
 const OLD_DIGEST = 'a'.repeat(64);
 const NEW_DIGEST = 'b'.repeat(64);
-const FROM_OLD = `FROM ghost:6.55.0-alpine@sha256:${OLD_DIGEST}`;
-const FROM_NEW = `FROM ghost:6.56.0-alpine@sha256:${NEW_DIGEST}`;
+const FROM_OLD = `ARG GHOST_BASE=ghost:6.55.0-alpine@sha256:${OLD_DIGEST}`;
+const FROM_NEW = `ARG GHOST_BASE=ghost:6.56.0-alpine@sha256:${NEW_DIGEST}`;
 
 const NAME_OK = 'M\tDockerfile\n';
 
@@ -127,17 +127,35 @@ test('the machine identity may bump the ARG GHOST_BASE line the Dockerfile names
   assert.equal(r.ok, true, r.problems.join('; '));
 });
 
+test('only the ARG GHOST_BASE line may be swapped, never a FROM, on either side', () => {
+  const argOld = `ARG GHOST_BASE=ghost:6.55.0-alpine@sha256:${OLD_DIGEST}`;
+  const argNew = `ARG GHOST_BASE=ghost:6.56.0-alpine@sha256:${NEW_DIGEST}`;
+  const fromOld = `FROM ghost:6.55.0-alpine@sha256:${OLD_DIGEST}`;
+  const fromNew = `FROM ghost:6.56.0-alpine@sha256:${NEW_DIGEST}`;
+  const refused = [
+    [argOld, fromNew],
+    [fromOld, argNew],
+    [fromOld, fromNew],
+    [argOld, `ARG OTHER=ghost:6.56.0-alpine@sha256:${NEW_DIGEST}`],
+  ];
+  for (const [before, after] of refused) {
+    const r = run({ patch: patchOf(before, after) });
+    assert.equal(r.ok, false, `${before} -> ${after} must be refused`);
+  }
+  assert.equal(run({ patch: patchOf(argOld, argNew) }).ok, true);
+});
+
 test('a change to a line other than FROM is refused', () => {
   const r = run({
     patch: patchOf('RUN apt-get update', 'RUN apt-get update && true'),
   });
   assert.equal(r.ok, false);
-  assert.match(r.problems.join(' '), /FROM or ARG GHOST_BASE image:tag@sha256:digest/);
+  assert.match(r.problems.join(' '), /ARG GHOST_BASE image:tag@sha256:digest/);
 });
 
 test('an image name change is refused even with a valid digest', () => {
   const r = run({
-    patch: patchOf(FROM_OLD, `FROM evil:6.56.0-alpine@sha256:${NEW_DIGEST}`),
+    patch: patchOf(FROM_OLD, `ARG GHOST_BASE=evil:6.56.0-alpine@sha256:${NEW_DIGEST}`),
   });
   assert.equal(r.ok, false);
   assert.match(r.problems.join(' '), /image name changed/);

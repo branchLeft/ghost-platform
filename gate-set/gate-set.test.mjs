@@ -181,6 +181,11 @@ test('the digest resolves through ARG GHOST_BASE when the FROM names it, and is 
   assert.equal(digestFromDockerfile('FROM ${GHOST_BASE}\n'), null);
 });
 
+test('two ARG GHOST_BASE lines are refused, as the release watcher refuses them', () => {
+  const two = `ARG GHOST_BASE=ghost:6.55.0-alpine@${DIGEST}\nARG GHOST_BASE=ghost:6.56.0-alpine@${DIGEST}\nFROM \${GHOST_BASE}\n`;
+  assert.equal(digestFromDockerfile(two), null);
+});
+
 test("the repository's own Dockerfile pins its base by digest", () => {
   const text = fs.readFileSync(path.join(import.meta.dirname, '..', 'Dockerfile'), 'utf8');
   assert.match(digestFromDockerfile(text) ?? '', /^sha256:[0-9a-f]{64}$/);
