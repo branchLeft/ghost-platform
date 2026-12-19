@@ -11,12 +11,16 @@ on:
     paths:
       - '.github/actions/setup-pnpm-node/**'
       - services/ring-controller/**
+      - scripts/ring_controller_*.py
+      - scripts/test_ring_controller_*.py
       - .github/workflows/ring-controller-ci.yml
   pull_request:
     branches: [main]
     paths:
       - '.github/actions/setup-pnpm-node/**'
       - services/ring-controller/**
+      - scripts/ring_controller_*.py
+      - scripts/test_ring_controller_*.py
       - .github/workflows/ring-controller-ci.yml
 
 # `packages: read` because this service takes a dev dependency on
@@ -66,3 +70,32 @@ jobs:
 
       - name: Build
         run: pnpm run build
+
+  # Pull requests only: it compares the PR against its base branch, so this job alone
+  # checks out with fetch-depth 0. It refuses a change that ships with no changeset.
+  changeset-gate:
+    name: ring-controller changeset gate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test the gate and the release tag cut
+        run: python3 -m unittest scripts/test_ring_controller_changeset_gate.py scripts/test_ring_controller_release_tag.py
+
+      - name: Require a changeset for ring-controller changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          python3 scripts/ring_controller_changeset_gate.py \
+            --base "origin/$BASE_REF" --head-ref "$HEAD_REF" --author "$AUTHOR"
