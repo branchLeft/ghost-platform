@@ -31,6 +31,11 @@ on:
   schedule:
     - cron: '23 5 * * *'
   workflow_dispatch:
+    inputs:
+      allow_new_packages:
+        description: "Only after the org's package creation is set to private-only."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -81,8 +86,15 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$REGISTRY_TOKEN" | crane auth login ghcr.io --username "$REGISTRY_USER" --password-stdin
 
+      # Scheduled and push runs have no input, so they never create a package.
       - name: Mirror and verify
-        run: python3 scripts/mirror-images.py
+        env:
+          ALLOW_NEW_PACKAGES: ${{ inputs.allow_new_packages }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$ALLOW_NEW_PACKAGES" = "true" ]; then flags+=(--allow-new-packages); fi
+          python3 scripts/mirror-images.py "${flags[@]}"
 
       # Anonymous on purpose: no step above passes a credential to this one,
       # and the probe sends none. Fails closed on any package it cannot place.

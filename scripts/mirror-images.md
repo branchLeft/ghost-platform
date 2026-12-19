@@ -35,6 +35,29 @@ The workflow runs it with the run's own `GITHUB_TOKEN` and `packages: write`.
 Nothing here logs in to Docker Hub or reads a stored secret. A copy from a
 developer machine is not part of the design.
 
+## Visibility gate
+
+Before any push, each entry is probed anonymously with the probe in
+`probe_private_packages.py` (no credential, no push):
+
+- **Existing package, served anonymously:** the entry is refused. The mirror
+  will not add to a public package: "<package> is public, so the mirror will not
+  add to it. The owner deletes it and the next run republishes it private."
+- **Existing package, refused anonymously:** proceeds.
+- **New package (the probe says no such package):** refused unless the
+  workflow's `allow_new_packages` input is true, set by hand only after the
+  org's package creation is private-only. Scheduled and push runs never create
+  a package. After the first push of a new package the anonymous probe runs
+  again; if it is served, the run fails with `VISIBILITY FAILED` naming the
+  package.
+- **Probe unknown at any point:** refused (fail closed).
+
+The gate reads visibility by its effect, not from an org setting: GitHub's REST
+and GraphQL organisation objects document no package-creation field the
+workflow token can read. A `--dry-run` runs no probe.
+
+Tests cover each branch with a fake check (`VisibilityGateTests`).
+
 ## Tests
 
 `scripts/test_image_mirror.py` runs the copy logic against a recording fake of
