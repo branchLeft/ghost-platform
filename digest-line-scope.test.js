@@ -461,3 +461,75 @@ test('the workflow runs from the base branch, reads the head only as data, and h
   }
   assert.doesNotMatch(text, /cache:|upload-artifact|download-artifact/);
 });
+
+// Bundle rows are the pinned assets. A bump may move the version only: the row's
+// keys, its names and its count stay as main has them, and its sourceUrl keeps
+// the host and path, changing only the version segment.
+function withBundles(mutate) {
+  const o = JSON.parse(PINS_NEW);
+  mutate(o.bundles);
+  return JSON.stringify(o, null, 2) + '\n';
+}
+
+test('a bundle row whose sourceUrl moves to another host is refused', () => {
+  const r = run({
+    pinsAfter: withBundles((b) => {
+      b[0].sourceUrl = b[0].sourceUrl.replace('cdn.jsdelivr.net', 'evil.example');
+    }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /sourceUrl/);
+});
+
+test('a bundle row whose sourceUrl moves to another path is refused', () => {
+  const r = run({
+    pinsAfter: withBundles((b) => {
+      b[0].sourceUrl = b[0].sourceUrl.replace('/ghost/portal@', '/ghost/other@');
+    }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /sourceUrl/);
+});
+
+test('a bundle row with an injected key is refused', () => {
+  const r = run({
+    pinsAfter: withBundles((b) => {
+      b[0].injected = 'x';
+    }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /keys/);
+});
+
+test('a dropped bundle row is refused', () => {
+  const r = run({
+    pinsAfter: withBundles((b) => {
+      b.length = 0;
+    }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /number of rows/);
+});
+
+test('an added bundle row is refused', () => {
+  const r = run({
+    pinsAfter: withBundles((b) => {
+      b.push({ ...b[0] });
+    }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /number of rows/);
+});
+
+test('a bundle row whose only changes are its version, sha and size passes', () => {
+  const r = run({
+    pinsAfter: withBundles((b) => {
+      b[0].sourceUrl = b[0].sourceUrl.replace('@~2.72', '@~2.73');
+      b[0].resolvedFrom = 'portal@~2.73';
+      b[0].resolvedVersion = '2.73.0';
+      b[0].sha384 = 'sha384-' + 'A'.repeat(64);
+      b[0].bytes = 2600000;
+    }),
+  });
+  assert.equal(r.ok, true, r.problems.join('; '));
+});

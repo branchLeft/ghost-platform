@@ -30,9 +30,26 @@ const PINS_MUTABLE = new Set([
   'pinnedAt',
   'bundles',
 ]);
-// Identity of each bundle row. A bump changes its bytes, never which config key,
-// field, path or type it serves.
-const BUNDLE_IDENTITY = ['configKey', 'field', 'envVar', 'servedPath', 'vendoredFile', 'mime'];
+// The only fields of a bundle row a bump may change: the resolved version and
+// its range, the pinned bytes and hash, and the version segment of sourceUrl.
+// Every other field of a row, and every key, must stay as main has it.
+const BUNDLE_MUTABLE = new Set(['resolvedVersion', 'resolvedFrom', 'sha384', 'bytes', 'sourceUrl']);
+
+// The sourceUrl with its version segment (the `@range` in a path segment) masked.
+// Equal masked URLs mean the same scheme, userinfo, host, port, path and query,
+// differing at most in the version.
+function maskedSourceUrl(text) {
+  const u = new URL(text);
+  return [
+    u.protocol,
+    u.username,
+    u.password,
+    u.host,
+    u.pathname.replace(/@[^/]+/g, '@VERSION'),
+    u.search,
+    u.hash,
+  ].join('|');
+}
 
 export function parseFromLine(line) {
   const m = BASE_LINE.exec(line);
@@ -68,10 +85,25 @@ export function checkPins(beforeText, afterText, from) {
     problems.push(`${PINS} bundles must keep the same number of rows`);
   } else {
     after.bundles.forEach((row, i) => {
-      for (const f of BUNDLE_IDENTITY) {
-        if (JSON.stringify(before.bundles[i][f]) !== JSON.stringify(row[f])) {
+      const was = before.bundles[i];
+      const keys = (o) => Object.keys(o).sort().join(',');
+      if (keys(was) !== keys(row)) {
+        problems.push(`${PINS} bundles[${i}] must keep the same keys; found ${keys(row)}`);
+      }
+      for (const f of Object.keys(row)) {
+        if (BUNDLE_MUTABLE.has(f)) continue;
+        if (JSON.stringify(was[f]) !== JSON.stringify(row[f])) {
           problems.push(`${PINS} bundles[${i}].${f} may not change in a digest bump`);
         }
+      }
+      try {
+        if (maskedSourceUrl(was.sourceUrl) !== maskedSourceUrl(row.sourceUrl)) {
+          problems.push(
+            `${PINS} bundles[${i}].sourceUrl may change only its version segment; host and path must stay`
+          );
+        }
+      } catch {
+        problems.push(`${PINS} bundles[${i}].sourceUrl must be an absolute URL`);
       }
     });
   }
