@@ -71,10 +71,19 @@ export async function removeAll(prefix: string): Promise<void> {
 
 /** The digest-pinned base images a Dockerfile builds from, as `name@sha256:<64 hex>`. */
 export function pinnedBases(dockerfile: string): string[] {
+  // A FROM may name ${GHOST_BASE}, whose digest is on the one ARG GHOST_BASE line.
+  const base = /^ARG\s+GHOST_BASE=(\S+@sha256:[0-9a-f]{64})\s*$/im.exec(dockerfile)?.[1];
   const found: string[] = [];
   for (const line of dockerfile.split('\n')) {
-    const match = /^FROM\s+(?:--platform=\S+\s+)?(\S+@sha256:[0-9a-f]{64})(?:\s|$)/i.exec(line);
-    if (match?.[1] !== undefined && !found.includes(match[1])) found.push(match[1]);
+    const match =
+      /^FROM\s+(?:--platform=\S+\s+)?(\S+@sha256:[0-9a-f]{64}|\$\{GHOST_BASE\})(?:\s|$)/i.exec(
+        line
+      );
+    if (match?.[1] === undefined) continue;
+    const image = match[1] === '${GHOST_BASE}' ? base : match[1];
+    if (image === undefined)
+      throw new Error('a FROM names ${GHOST_BASE} with no ARG GHOST_BASE line');
+    if (!found.includes(image)) found.push(image);
   }
   return found;
 }

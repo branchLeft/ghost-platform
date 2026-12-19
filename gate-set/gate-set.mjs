@@ -29,7 +29,15 @@ const clip = (text) => String(text ?? '').slice(-DETAIL_LIMIT);
 export function digestFromDockerfile(text) {
   const from = /^FROM\s+(?:--\S+\s+)*(\S+)/im.exec(text);
   if (!from) return null;
-  const pinned = /@(sha256:[0-9a-f]{64})$/.exec(from[1]);
+  let image = from[1];
+  // The base is named once, in ARG GHOST_BASE, and FROM names ${GHOST_BASE}.
+  if (image === '${GHOST_BASE}') {
+    const args = [...text.matchAll(/^ARG\s+GHOST_BASE=(\S+)\s*$/gim)];
+    // One ARG line only: two would make the base ambiguous (the release watcher refuses them too).
+    if (args.length !== 1) return null;
+    image = args[0][1];
+  }
+  const pinned = /@(sha256:[0-9a-f]{64})$/.exec(image);
   return pinned ? pinned[1] : null;
 }
 

@@ -41,8 +41,10 @@ describe('the committed manifest', () => {
 
   it('pins the same Ghost version as the Dockerfile', () => {
     const dockerfile = fs.readFileSync(path.join(HERE, '..', 'Dockerfile'), 'utf8');
-    const from = /^FROM ghost:(\d+\.\d+\.\d+)-alpine@sha256:[0-9a-f]{64}$/m.exec(dockerfile);
-    assert.ok(from, 'the Dockerfile has no digest-pinned ghost FROM line');
+    const from = /^ARG GHOST_BASE=ghost:(\d+\.\d+\.\d+)-alpine@sha256:[0-9a-f]{64}$/m.exec(
+      dockerfile
+    );
+    assert.ok(from, 'the Dockerfile has no digest-pinned ARG GHOST_BASE line');
     assert.equal(REAL.ghost, from[1]);
   });
 

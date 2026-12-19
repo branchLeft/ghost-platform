@@ -10,13 +10,18 @@
 # a bare major tag) so a rebuild is reproducible and a base-image swap is
 # always a visible, reviewed diff. Verified locally: `docker pull
 # ghost:6.76.0-alpine` resolves to this digest as of 2026-11-11.
+# The Ghost base, the one line a version bump changes. Both stages below name it
+# as ${GHOST_BASE}, so a bump is one diff hunk. The release watcher rewrites this
+# ARG and nothing else (services/release-watcher).
+ARG GHOST_BASE=ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e
+
 # The themes stage. Its one RUN runs Node, and under arm64 emulation Node dies
 # at random with "Illegal instruction" (exit 132). Everything it writes is a
 # plain file (theme sources, fonts, licences, text patches' results) that is
 # the same on any processor, so it runs on the build machine's own platform
 # and the arm64 image copies the result in. No compiled file is built here or
 # copied. Same digest-pinned base as the image below.
-FROM --platform=$BUILDPLATFORM ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e AS themes
+FROM --platform=$BUILDPLATFORM ${GHOST_BASE} AS themes
 
 # The bundled themes and the curated fonts (themes/README.md). Every Ghost-
 # authored open-source theme without a technical blocker, each fetched at a
@@ -53,17 +58,19 @@ RUN set -e \
          node /tmp/themes/fetch.mjs --platform-fonts "$theme" || exit 1; \
          chown -R node:node "$theme/" || exit 1; \
        done \
-    && rm -rf /tmp/themes /tmp/themes-bundle
+    && rm -rf /tmp/themes /tmp/themes-bundle \
+    && mkdir -p /var/lib/ghost/theme-seed \
+    && cp -a /var/lib/ghost/current/content/themes/casper /var/lib/ghost/current/content/themes/source /var/lib/ghost/theme-seed/
 
 # The image itself: the same digest-pinned Ghost base as the themes stage.
-FROM ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e
+FROM ${GHOST_BASE}
 
 # Alpine 3.24 userland. The Ghost image is built on Alpine 3.23, which carries
 # openssl 3.5.9-r0 and will not get a later build; the fixes for four High
 # findings (CVE-2026-107496, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692)
 # are in 3.5.9-r1, published on Alpine 3.24 only. No Ghost image is built on
 # Alpine 3.24 yet, and the release watcher, the pin check and the digest-line
-# check all require this to stay a single `FROM ghost:...` line, so the base
+# check all require this to stay a single `ARG GHOST_BASE=ghost:...` line, so the base
 # is moved with Alpine's own release upgrade (repositories to v3.24, then
 # `apk upgrade --available`), which also makes /etc/os-release say 3.24: the
 # image scan reads the distro from it, and on a 3.23 label it matches openssl
@@ -213,8 +220,12 @@ RUN rm -rf /tmp/kalotyp
 # themes, and the stage's footer patch and fonts were written through them: copy
 # those two real directories too, or the platform credit and fonts are lost.
 COPY --from=themes --chown=node:node /var/lib/ghost/content.orig/themes/ /var/lib/ghost/content.orig/themes/
-COPY --from=themes --chown=node:node /var/lib/ghost/versions/6.78.0/content/themes/casper/ /var/lib/ghost/versions/6.78.0/content/themes/casper/
-COPY --from=themes --chown=node:node /var/lib/ghost/versions/6.78.0/content/themes/source/ /var/lib/ghost/versions/6.78.0/content/themes/source/
+COPY --from=themes --chown=node:node /var/lib/ghost/theme-seed/ /var/lib/ghost/theme-seed/
+RUN set -eux; \
+    ghost_dir="$(readlink -f /var/lib/ghost/current)"; \
+    case "$ghost_dir" in /var/lib/ghost/versions/?*) ;; *) echo "ERROR: current is not a versions/ directory: $ghost_dir" >&2; exit 1 ;; esac; \
+    cp -a /var/lib/ghost/theme-seed/. "$ghost_dir/content/themes/"; \
+    rm -rf /var/lib/ghost/theme-seed
 COPY --from=themes /var/lib/ghost/bundled-theme-pins.txt /var/lib/ghost/bundled-theme-pins.txt
 
 # Runtime hardening, one layer: what the tenant container runs is Ghost on
@@ -243,85 +254,95 @@ RUN apk add --no-cache 'zlib>=1.4' su-exec \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
     && rm -rf /usr/local/lib/ghost-cli /usr/local/bin/ghost
 
-# Ghost's own dependency tree in the pinned base carries two packages with a
-# fixed release that the base's Ghost does not pick up: ws 8.21.0 and 8.22.0
-# (high, fixed in 8.23.0, reached through viem/isows and a test-tooling tree)
-# and minimatch 11.0.5 (high, fixed in 11.0.7, reached through glob and
-# readdir-glob). Each directory is replaced in place with the fixed npm
-# release, so pnpm's links from its dependents still resolve. Every tarball is
-# checked against its pinned sha512 before it is unpacked, and the build fails
-# if the base moved and the directories are no longer there. The versions and
-# dependency ranges are unchanged within the same major (ws 8.x, minimatch 11.x).
+# Ghost's own dependency tree in the pinned base carries packages with a fixed
+# release that the base's Ghost may not pick up: ws 8.21.0 and 8.22.0 (high,
+# fixed in 8.23.0) and minimatch 11.0.5 (high, fixed in 11.0.7), and dompurify
+# 3.4.17 (high, fixed in 3.5.0). Each directory is replaced in place with the
+# fixed npm release, so pnpm's links from its dependents still resolve. Every
+# tarball is checked against its pinned sha512 before it is unpacked. The Ghost
+# version path comes from the base's own `current` link, not a literal. A
+# directory the base does not carry is skipped with a line in the build log: a
+# base that already ships the fixed release has no vulnerable copy to replace.
 RUN set -eux; \
-    pnpm_dir=/var/lib/ghost/versions/6.78.0/node_modules/.pnpm; \
+    ghost_dir="$(readlink -f /var/lib/ghost/current)"; \
+    case "$ghost_dir" in /var/lib/ghost/versions/?*) ;; *) echo "ERROR: current is not a versions/ directory: $ghost_dir" >&2; exit 1 ;; esac; \
+    pnpm_dir="$ghost_dir/node_modules/.pnpm"; \
     mkdir -p /tmp/dep-fix; cd /tmp/dep-fix; \
     wget -q -O ws.tgz https://registry.npmjs.org/ws/-/ws-8.23.0.tgz; \
     wget -q -O minimatch.tgz https://registry.npmjs.org/minimatch/-/minimatch-11.0.7.tgz; \
+    wget -q -O dompurify.tgz https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz; \
     echo "c029265fc40c3ab2a380ef075b65b20db4d219eaa4a1cc600f34bd891efdac401ec6dcbaff6ab38a5c77020f13a9ff72928a778ab2ca95ed0cb559f9aa3567a1  ws.tgz" | sha512sum -c -; \
     echo "4e793e33d98f8ea28366551defb78c4a33e386794121ad660013b07ad32bc88b215308b562638174615f4271e09f867c03ae9e2d3f0437326bc7062629faab66  minimatch.tgz" | sha512sum -c -; \
+    echo "2d80b466413c3f5578d89b11613c0c7667bfd844fc4a939ce4003678e1633ff21a76f45dd9fc224f84d5cf9be47f2d17531d76692d946919139df54f34ebfdbf  dompurify.tgz" | sha512sum -c -; \
     for dir in "$pnpm_dir/ws@8.21.0/node_modules/ws" "$pnpm_dir/ws@8.22.0/node_modules/ws"; do \
-      test -d "$dir"; rm -rf "$dir"; mkdir -p "$dir"; \
+      if [ ! -d "$dir" ]; then echo "ws fix skipped: $dir is not in this base" >&2; continue; fi; \
+      rm -rf "$dir"; mkdir -p "$dir"; \
       tar -xzf ws.tgz -C "$dir" --strip-components=1; \
       grep -q '"version": *"8.23.0"' "$dir/package.json"; \
     done; \
     dir="$pnpm_dir/minimatch@11.0.5/node_modules/minimatch"; \
-    test -d "$dir"; rm -rf "$dir"; mkdir -p "$dir"; \
-    tar -xzf minimatch.tgz -C "$dir" --strip-components=1; \
-    grep -q '"version": *"11.0.7"' "$dir/package.json"; \
-    cd /; rm -rf /tmp/dep-fix
-
-# Ghost's own dompurify 3.4.17 (high, ghsa-hrxw-jjj6-2g2j, fixed in 3.5.0) is
-# reached through the base's Ghost core. The directory is replaced in place with
-# the fixed npm release, checked against its pinned sha512 before it is unpacked.
-# dompurify 3.5.0 has no runtime dependencies. The build fails if the base moved
-# and the directory is no longer there.
-RUN set -eux; \
-    pnpm_dir=/var/lib/ghost/versions/6.78.0/node_modules/.pnpm; \
-    mkdir -p /tmp/dep-fix; cd /tmp/dep-fix; \
-    wget -q -O dompurify.tgz https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz; \
-    echo "2d80b466413c3f5578d89b11613c0c7667bfd844fc4a939ce4003678e1633ff21a76f45dd9fc224f84d5cf9be47f2d17531d76692d946919139df54f34ebfdbf  dompurify.tgz" | sha512sum -c -; \
+    if [ -d "$dir" ]; then \
+      rm -rf "$dir"; mkdir -p "$dir"; \
+      tar -xzf minimatch.tgz -C "$dir" --strip-components=1; \
+      grep -q '"version": *"11.0.7"' "$dir/package.json"; \
+    else echo "minimatch fix skipped: $dir is not in this base" >&2; fi; \
     dir="$pnpm_dir/dompurify@3.4.17/node_modules/dompurify"; \
-    test -d "$dir"; rm -rf "$dir"; mkdir -p "$dir"; \
-    tar -xzf dompurify.tgz -C "$dir" --strip-components=1; \
-    grep -q '"version": *"3.5.0"' "$dir/package.json"; \
+    if [ -d "$dir" ]; then \
+      rm -rf "$dir"; mkdir -p "$dir"; \
+      tar -xzf dompurify.tgz -C "$dir" --strip-components=1; \
+      grep -q '"version": *"3.5.0"' "$dir/package.json"; \
+    else echo "dompurify fix skipped: $dir is not in this base" >&2; fi; \
     cd /; rm -rf /tmp/dep-fix
 
-# Two findings the pinned base carries that no Ghost 6.x release has fixed yet
-# (workspace#5200), fixed here on top of ghost:6.78.0 rather than by moving the base.
+# Two findings the base carries that no Ghost 6.x release has fixed yet
+# (workspace#5200), fixed here on top of the base. Each retires itself.
 # - node 22.23.5 (four High CVEs, fixed in 22.24.0) is a binary under
-#   /usr/local/bin, not an apk package, so the same-major patch release replaces
-#   it. The official glibc build does not run on Alpine, so this is the musl build
-#   from unofficial-builds.nodejs.org, pinned by sha256. It links the same
-#   libraries as the base's node (musl, libstdc++, libgcc_s). The build fails if
-#   the new binary does not report v22.24.0.
+#   /usr/local/bin, not an apk package. The official glibc build does not run on
+#   Alpine, so this is the musl build from unofficial-builds.nodejs.org, pinned by
+#   sha256. It is skipped when the base's node is already 22.24.0 or later on 22.x,
+#   or any later major: a newer base must not be downgraded.
 # - vite 8.1.6 (critical, GHSA-p4f5-76q4-ffq7, fixed in 8.1.7) is vitest's test
 #   tooling inside the base's Ghost tree; no runtime code loads it. Its package
-#   directory is replaced in place, as dompurify is above, so vitest's links from
-#   its dependents still resolve. The build fails if the directory set changed.
+#   directory is replaced in place, as dompurify is above. It is skipped when the
+#   base has no vite@8.1.6 directory. More than one is a failed build.
 ARG TARGETARCH
 RUN set -eux; \
-    case "$TARGETARCH" in \
-      amd64) node_arch=x64; node_sha=019204d1e024bf187a9c5e1dd773de795e562fc8e38ba8d768d1abe662fb2b72 ;; \
-      arm64) node_arch=arm64; node_sha=8a8dafdc42b6ee3b2a550c21baa6d350a65c8d8d831edd7c8ca66124964f5e52 ;; \
-      *) echo "ERROR: no pinned node build for TARGETARCH=$TARGETARCH" >&2; exit 1 ;; \
-    esac; \
-    mkdir -p /tmp/node-fix; cd /tmp/node-fix; \
-    wget -q -O node.tar.xz "https://unofficial-builds.nodejs.org/download/release/v22.24.0/node-v22.24.0-linux-${node_arch}-musl.tar.xz"; \
-    echo "$node_sha  node.tar.xz" | sha256sum -c -; \
-    tar -xJf node.tar.xz --strip-components=2 "node-v22.24.0-linux-${node_arch}-musl/bin/node"; \
-    install -m 0755 node /usr/local/bin/node; \
-    /usr/local/bin/node -v | grep -qx 'v22.24.0'; \
-    cd /; rm -rf /tmp/node-fix; \
-    pnpm_dir=/var/lib/ghost/versions/6.78.0/node_modules/.pnpm; \
-    mkdir -p /tmp/vite-fix; cd /tmp/vite-fix; \
-    wget -q -O vite.tgz https://registry.npmjs.org/vite/-/vite-8.1.7.tgz; \
-    echo "5547d28543b324f1d7cf5a3a629032f769246ee91edd259f1271f314a83aa0873eb5f5c7812888cf7e9184a47850fd05bc9698f0abbf34f163311a1d01c7165a  vite.tgz" | sha512sum -c -; \
+    ghost_dir="$(readlink -f /var/lib/ghost/current)"; \
+    case "$ghost_dir" in /var/lib/ghost/versions/?*) ;; *) echo "ERROR: current is not a versions/ directory: $ghost_dir" >&2; exit 1 ;; esac; \
+    pnpm_dir="$ghost_dir/node_modules/.pnpm"; \
+    node_ver="$(/usr/local/bin/node -v)"; \
+    node_ver="${node_ver#v}"; \
+    node_major="${node_ver%%.*}"; \
+    node_minor="$(echo "$node_ver" | cut -d. -f2)"; \
+    if [ "$node_major" -gt 22 ] || { [ "$node_major" -eq 22 ] && [ "$node_minor" -ge 24 ]; }; then \
+      echo "node fix skipped: the base's node is v$node_ver, at or above 22.24.0 on 22.x or on a later major" >&2; \
+    else \
+      case "$TARGETARCH" in \
+        amd64) node_arch=x64; node_sha=019204d1e024bf187a9c5e1dd773de795e562fc8e38ba8d768d1abe662fb2b72 ;; \
+        arm64) node_arch=arm64; node_sha=8a8dafdc42b6ee3b2a550c21baa6d350a65c8d8d831edd7c8ca66124964f5e52 ;; \
+        *) echo "ERROR: no pinned node build for TARGETARCH=$TARGETARCH" >&2; exit 1 ;; \
+      esac; \
+      mkdir -p /tmp/node-fix; cd /tmp/node-fix; \
+      wget -q -O node.tar.xz "https://unofficial-builds.nodejs.org/download/release/v22.24.0/node-v22.24.0-linux-${node_arch}-musl.tar.xz"; \
+      echo "$node_sha  node.tar.xz" | sha256sum -c -; \
+      tar -xJf node.tar.xz --strip-components=2 "node-v22.24.0-linux-${node_arch}-musl/bin/node"; \
+      install -m 0755 node /usr/local/bin/node; \
+      /usr/local/bin/node -v | grep -qx 'v22.24.0'; \
+      cd /; rm -rf /tmp/node-fix; \
+    fi; \
     set -- "$pnpm_dir"/vite@8.1.6_*/node_modules/vite; \
-    test "$#" -eq 1 && test -d "$1"; \
-    rm -rf "$1"; mkdir -p "$1"; \
-    tar -xzf vite.tgz -C "$1" --strip-components=1; \
-    grep -q '"version": *"8.1.7"' "$1/package.json"; \
-    cd /; rm -rf /tmp/vite-fix
+    if [ "$#" -gt 1 ]; then echo "ERROR: more than one vite@8.1.6 directory in the base" >&2; exit 1; fi; \
+    if [ ! -d "$1" ]; then \
+      echo "vite fix skipped: the base has no vite@8.1.6 directory" >&2; \
+    else \
+      mkdir -p /tmp/vite-fix; cd /tmp/vite-fix; \
+      wget -q -O vite.tgz https://registry.npmjs.org/vite/-/vite-8.1.7.tgz; \
+      echo "5547d28543b324f1d7cf5a3a629032f769246ee91edd259f1271f314a83aa0873eb5f5c7812888cf7e9184a47850fd05bc9698f0abbf34f163311a1d01c7165a  vite.tgz" | sha512sum -c -; \
+      rm -rf "$1"; mkdir -p "$1"; \
+      tar -xzf vite.tgz -C "$1" --strip-components=1; \
+      grep -q '"version": *"8.1.7"' "$1/package.json"; \
+      cd /; rm -rf /tmp/vite-fix; \
+    fi
 
 COPY docker-entrypoint.branchleft.sh /usr/local/bin/docker-entrypoint.branchleft.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.branchleft.sh

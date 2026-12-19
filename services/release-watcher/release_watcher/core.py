@@ -19,6 +19,10 @@ FROM_LINE = re.compile(r"[ \t]*FROM[ \t]+(?:--[^ \t]+[ \t]+)*([^ \t]+)(?:[ \t]+A
 PINNED_IMAGE = re.compile(
     r"ghost:([0-9]{1,3}\.[0-9]{1,4}\.[0-9]{1,4})-alpine@(sha256:[0-9a-f]{64})"
 )
+# The one line that sets the Ghost base. Every managed FROM names ${GHOST_BASE},
+# so a version bump rewrites this line and nothing else.
+BASE_REF = "${GHOST_BASE}"
+GHOST_BASE_ARG = re.compile(r"^ARG[ \t]+GHOST_BASE=([^ \t\r\n]+)[ \t]*$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -76,25 +80,49 @@ def _is_ghost(image: str) -> bool:
     return "ghost" in image.lower()
 
 
+def _base_arg(dockerfile_text: str) -> Optional[str]:
+    """The value of the one ARG GHOST_BASE line, or None when there is none.
+    More than one is refused: which one a build uses would be ambiguous."""
+    found = GHOST_BASE_ARG.findall(dockerfile_text)
+    if len(found) > 1:
+        raise ValueError("more than one ARG GHOST_BASE line")
+    return found[0] if found else None
+
+
+def _resolved_stages(dockerfile_text: str) -> List[Tuple[_From, str]]:
+    """Each FROM with the image it names, a ${GHOST_BASE} reference resolved
+    through the ARG line."""
+    base = _base_arg(dockerfile_text)
+    resolved = []
+    for stage in _froms(dockerfile_text):
+        if stage.image == BASE_REF:
+            if base is None:
+                raise ValueError("a FROM names ${GHOST_BASE} but there is no ARG GHOST_BASE line")
+            resolved.append((stage, base))
+        else:
+            resolved.append((stage, stage.image))
+    return resolved
+
+
 def _shipped_pin(dockerfile_text: str) -> Tuple[str, str]:
     """The pin of the final stage, which is what ships. Other stages that name
     the managed image must be aliased build stages carrying that same pin, so a
     drifting copy cannot hide. Stages on other images are ignored."""
-    froms = _froms(dockerfile_text)
-    if not froms:
+    stages = _resolved_stages(dockerfile_text)
+    if not stages:
         raise ValueError("no FROM instruction in the Dockerfile")
-    final = froms[-1]
-    if not _is_ghost(final.image):
+    final, final_image = stages[-1]
+    if not _is_ghost(final_image):
         raise ValueError("the final stage is not the managed ghost image")
-    pinned = PINNED_IMAGE.fullmatch(final.image)
+    pinned = PINNED_IMAGE.fullmatch(final_image)
     if pinned is None:
         raise ValueError("the final FROM is not ghost:<x.y.z>-alpine@sha256:<digest>")
-    for stage in froms[:-1]:
-        if not _is_ghost(stage.image):
+    for stage, image in stages[:-1]:
+        if not _is_ghost(image):
             continue
         if stage.alias is None:
             raise ValueError("a ghost FROM before the final stage has no AS alias")
-        if stage.image != final.image:
+        if image != final_image:
             raise ValueError("a ghost build stage carries a different pin from the shipped one")
     return pinned.group(1), pinned.group(2)
 
@@ -106,27 +134,38 @@ def read_pin(dockerfile_text: str) -> Pin:
 
 
 def _rewrite_ghost_images(dockerfile_text: str, new_image: str) -> str:
+    """Rewrite literal ghost FROM lines and the ARG GHOST_BASE value. FROM lines
+    that name ${GHOST_BASE} are left alone: the ARG line is their only pin."""
     out = []
     last = 0
     for stage in _froms(dockerfile_text):
         out.append(dockerfile_text[last : stage.start])
         line = dockerfile_text[stage.start : stage.end]
-        if _is_ghost(stage.image):
+        if stage.image != BASE_REF and _is_ghost(stage.image):
             line = line.replace(stage.image, new_image, 1)
         out.append(line)
         last = stage.end
     out.append(dockerfile_text[last:])
-    return "".join(out)
+    text = "".join(out)
+    return GHOST_BASE_ARG.sub(lambda _m: f"ARG GHOST_BASE={new_image}", text)
 
 
 def apply_pin(dockerfile_text: str, tag: str, digest: str) -> str:
-    """Rewrite only the managed FROM lines. Anything else in the file is untouched."""
+    """Rewrite only the ARG GHOST_BASE line. Refuses a file that does not have
+    exactly one such line, or that still carries a literal ghost FROM (the
+    two-line form a base bump used to change, and which no longer merges)."""
     if parse_version(tag) is None:
         raise ValueError(f"refusing to write a non-stable tag: {tag!r}")
     if DIGEST.fullmatch(digest) is None:
         raise ValueError(f"refusing to write a malformed digest: {digest!r}")
     _shipped_pin(dockerfile_text)
-    return _rewrite_ghost_images(dockerfile_text, f"ghost:{tag[: -len('-alpine')]}-alpine@{digest}")
+    if len(GHOST_BASE_ARG.findall(dockerfile_text)) != 1:
+        raise ValueError("expected exactly one ARG GHOST_BASE line")
+    for stage in _froms(dockerfile_text):
+        if stage.image != BASE_REF and _is_ghost(stage.image):
+            raise ValueError("a ghost FROM names its own pin; only ARG GHOST_BASE may carry it")
+    new_image = f"ghost:{tag[: -len('-alpine')]}-alpine@{digest}"
+    return GHOST_BASE_ARG.sub(lambda _m: f"ARG GHOST_BASE={new_image}", dockerfile_text, count=1)
 
 
 def without_from_line(dockerfile_text: str) -> str:

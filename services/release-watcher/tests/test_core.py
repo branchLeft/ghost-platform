@@ -30,6 +30,11 @@ DIGESTS = load("dockerhub-ghost-digests-2026-10-10.json")["digests"]
 PINNED_FROM = (
     "FROM ghost:6.55.0-alpine@sha256:de23ea18e09f1f6e94dd323c831c3821494fa054b7a55984a5bd0b817fcab918\n"
 )
+# The base as the Dockerfile now writes it: one ARG line, every FROM names it.
+BASE_ARG = (
+    "ARG GHOST_BASE=ghost:6.55.0-alpine@sha256:de23ea18e09f1f6e94dd323c831c3821494fa054b7a55984a5bd0b817fcab918\n"
+    "FROM ${GHOST_BASE}\n"
+)
 
 
 class RecordingResolver:
@@ -80,8 +85,8 @@ class PinShapeTests(unittest.TestCase):
         # not hard-coded, so a routine base-image bump does not break this test.
         with open(REPO_DOCKERFILE, encoding="utf-8") as handle:
             text = handle.read()
-        match = re.search(r"^FROM ghost:(\S+)@(sha256:[0-9a-f]{64})$", text, re.MULTILINE)
-        self.assertIsNotNone(match, "repo Dockerfile has no digest-pinned ghost FROM line")
+        match = re.search(r"^ARG GHOST_BASE=ghost:(\S+)@(sha256:[0-9a-f]{64})$", text, re.MULTILINE)
+        self.assertIsNotNone(match, "repo Dockerfile has no digest-pinned ARG GHOST_BASE line")
         pin = core.read_pin(text)
         self.assertEqual(pin.tag, match.group(1))
         self.assertEqual(pin.digest, match.group(2))
@@ -123,8 +128,9 @@ class PinShapeTests(unittest.TestCase):
     def test_apply_pin_rewrites_every_managed_from_and_keeps_the_stage_shape(self):
         digest = DIGESTS["6.69.0-alpine"]
         updated = core.apply_pin(load_text(MULTISTAGE), "6.69.0-alpine", digest)
-        self.assertEqual(updated.count(f"ghost:6.69.0-alpine@{digest}"), 2)
-        self.assertIn(f"FROM --platform=$BUILDPLATFORM ghost:6.69.0-alpine@{digest} AS themes", updated)
+        self.assertEqual(updated.count(f"ghost:6.69.0-alpine@{digest}"), 1)
+        self.assertIn(f"ARG GHOST_BASE=ghost:6.69.0-alpine@{digest}\n", updated)
+        self.assertIn("FROM --platform=$BUILDPLATFORM ${GHOST_BASE} AS themes", updated)
         self.assertEqual(core.read_pin(updated).tag, "6.69.0-alpine")
         self.assertEqual(core.without_from_line(updated), core.without_from_line(load_text(MULTISTAGE)))
 
@@ -134,10 +140,32 @@ class PinShapeTests(unittest.TestCase):
             core.read_pin(text)
 
     def test_apply_pin_changes_only_the_from_line(self):
-        dockerfile = "# header\n" + PINNED_FROM + "RUN echo kept\n"
+        dockerfile = "# header\n" + BASE_ARG + "RUN echo kept\n"
         digest = DIGESTS["6.69.0-alpine"]
         updated = core.apply_pin(dockerfile, "6.69.0-alpine", digest)
-        self.assertEqual(updated, f"# header\nFROM ghost:6.69.0-alpine@{digest}\nRUN echo kept\n")
+        self.assertEqual(updated, f"# header\nARG GHOST_BASE=ghost:6.69.0-alpine@{digest}\nFROM ${{GHOST_BASE}}\nRUN echo kept\n")
+
+    def test_apply_pin_refuses_two_ghost_from_lines_without_the_arg(self):
+        # The old two-line form: a bump must now refuse rather than rewrite both.
+        text = "ARG X=1\n" + PINNED_FROM + "FROM ghost:6.55.0-alpine@" + DIGESTS["6.55.0-alpine"] + " AS b\n"
+        with self.assertRaises(ValueError):
+            core.apply_pin(text, "6.69.0-alpine", DIGESTS["6.69.0-alpine"])
+        with self.assertRaises(ValueError):
+            core.apply_pin(PINNED_FROM + PINNED_FROM, "6.69.0-alpine", DIGESTS["6.69.0-alpine"])
+
+    def test_apply_pin_refuses_a_file_with_two_arg_lines(self):
+        with self.assertRaises(ValueError):
+            core.apply_pin(BASE_ARG + "ARG GHOST_BASE=ghost:6.55.0-alpine@" + DIGESTS["6.55.0-alpine"] + "\n",
+                           "6.69.0-alpine", DIGESTS["6.69.0-alpine"])
+
+    def test_apply_pin_refuses_a_base_reference_with_no_arg(self):
+        with self.assertRaises(ValueError):
+            core.apply_pin("FROM ${GHOST_BASE}\n", "6.69.0-alpine", DIGESTS["6.69.0-alpine"])
+
+    def test_apply_pin_refuses_a_literal_ghost_from_beside_the_arg(self):
+        text = BASE_ARG + PINNED_FROM
+        with self.assertRaises(ValueError):
+            core.apply_pin(text, "6.69.0-alpine", DIGESTS["6.69.0-alpine"])
 
     def test_apply_pin_refuses_a_malformed_digest(self):
         with self.assertRaises(ValueError):

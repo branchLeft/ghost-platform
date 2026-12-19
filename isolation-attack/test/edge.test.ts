@@ -126,4 +126,11 @@ describe('the pinned base images', () => {
       `caddy:2-alpine@sha256:${'b'.repeat(64)}`,
     ]);
   });
+
+  it('resolves a FROM that names ${GHOST_BASE} through the one ARG line, and refuses one without it', () => {
+    const digest = 'a'.repeat(64);
+    const text = `ARG GHOST_BASE=ghost:6-alpine@sha256:${digest}\nFROM \${GHOST_BASE} AS a\nFROM \${GHOST_BASE}\n`;
+    expect(pinnedBases(text)).toEqual([`ghost:6-alpine@sha256:${digest}`]);
+    expect(() => pinnedBases('FROM ${GHOST_BASE}\n')).toThrow(/no ARG GHOST_BASE line/);
+  });
 });

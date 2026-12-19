@@ -22,7 +22,9 @@ LINE_SCOPE_CHECK = "Digest-only line scope"
 LINE_SCOPE_APP = "github-actions"
 PASSING = ("success", "neutral", "skipped")
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
-FROM_LINE = re.compile(r"FROM ([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9._-]+)@(sha256:[0-9a-f]{64})")
+# The one line a bump swaps is the ARG GHOST_BASE line, on both sides. A FROM on
+# either side, or any other ARG name, is not that line.
+BASE_LINE = re.compile(r"ARG GHOST_BASE=([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9._-]+)@(sha256:[0-9a-f]{64})")
 IMAGE = "ghost"
 INTERVAL_SECONDS = 30
 TIMEOUT_SECONDS = 1800
@@ -61,10 +63,10 @@ def is_authored_by(pull, login):
     return (user.get("login") or "").lower() == login.lower() and user.get("type") == "Bot"
 
 
-def _from_line(text):
-    match = FROM_LINE.fullmatch(text)
+def _base_line(text):
+    match = BASE_LINE.fullmatch(text)
     if match is None:
-        raise Refused(f"a changed line is not FROM {IMAGE}:<tag>@sha256:<digest>: {text!r}")
+        raise Refused(f"a changed line is not ARG GHOST_BASE={IMAGE}:<tag>@sha256:<digest>: {text!r}")
     image, tag, digest = match.groups()
     version = core.parse_version(tag)
     if image != IMAGE or version is None:
@@ -88,8 +90,8 @@ def verify_digest_only(files, pin):
     added = [line[1:] for line in lines if line.startswith("+")]
     if len(removed) != 1 or len(added) != 1:
         raise Refused("the hunk must replace exactly one line with exactly one line")
-    old_tag, old_digest, old_version = _from_line(removed[0])
-    _new_tag, _new_digest, new_version = _from_line(added[0])
+    old_tag, old_digest, old_version = _base_line(removed[0])
+    _new_tag, _new_digest, new_version = _base_line(added[0])
     if (old_tag, old_digest) != (pin.tag, pin.digest):
         raise Refused("the line the PR replaces is not the pin on main; refusing a stale PR")
     if new_version[0] != pin.version[0] or old_version[0] != pin.version[0]:

@@ -10,13 +10,16 @@
 # a bare major tag) so a rebuild is reproducible and a base-image swap is
 # always a visible, reviewed diff. Verified locally: `docker pull
 # ghost:6.76.0-alpine` resolves to this digest as of 2026-11-11.
+# The Ghost base, the one ARG line a bump changes; both stages name it.
+ARG GHOST_BASE=ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e
+
 # The themes stage. Its one RUN runs Node, and under arm64 emulation Node dies
 # at random with "Illegal instruction" (exit 132). Everything it writes is a
 # plain file (theme sources, fonts, licences, text patches' results) that is
 # the same on any processor, so it runs on the build machine's own platform
 # and the arm64 image copies the result in. No compiled file is built here or
 # copied. Same digest-pinned base as the image below.
-FROM --platform=$BUILDPLATFORM ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e AS themes
+FROM --platform=$BUILDPLATFORM ${GHOST_BASE} AS themes
 
 # The bundled themes and the curated fonts (themes/README.md). Every Ghost-
 # authored open-source theme without a technical blocker, each fetched at a
@@ -56,14 +59,14 @@ RUN set -e \
     && rm -rf /tmp/themes /tmp/themes-bundle
 
 # The image itself: the same digest-pinned Ghost base as the themes stage.
-FROM ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e
+FROM ${GHOST_BASE}
 
 # Alpine 3.24 userland. The Ghost image is built on Alpine 3.23, which carries
 # openssl 3.5.9-r0 and will not get a later build; the fixes for four High
 # findings (CVE-2026-107496, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692)
 # are in 3.5.9-r1, published on Alpine 3.24 only. No Ghost image is built on
 # Alpine 3.24 yet, and the release watcher, the pin check and the digest-line
-# check all require this to stay a single `FROM ghost:...` line, so the base
+# check all require this to stay a single `ARG GHOST_BASE=ghost:...` line, so the base
 # is moved with Alpine's own release upgrade (repositories to v3.24, then
 # `apk upgrade --available`), which also makes /etc/os-release say 3.24: the
 # image scan reads the distro from it, and on a 3.23 label it matches openssl
