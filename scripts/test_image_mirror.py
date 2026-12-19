@@ -185,11 +185,15 @@ class ListTests(unittest.TestCase):
         mirror.load_list(self.write({"registry": REGISTRY, "images": [ENTRY, dict(ENTRY, digest=OTHER)]}))
 
 
+def refused_everywhere(repo):
+    return mirror.probe.Result(repo, mirror.probe.Verdict.REFUSED, "token refused with 401")
+
+
 class MainTests(unittest.TestCase):
-    def run_main(self, argv, run=None):
+    def run_main(self, argv, run=None, check=refused_everywhere):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = mirror.main(argv, run, lambda s: None) if run else mirror.main(argv)
+            code = mirror.main(argv, run, lambda s: None, check) if run else mirror.main(argv, check=check)
         return code, out.getvalue(), err.getvalue()
 
     def test_dry_run_prints_every_command_and_runs_nothing(self):
@@ -231,6 +235,109 @@ class MainTests(unittest.TestCase):
         code, _, err = self.run_main(["--list", str(path)])
         self.assertEqual(code, 2)
         self.assertIn("bad list", err)
+
+
+def verdict_check(verdict, detail="fake"):
+    """A check that answers one verdict for every repo, and records what it was asked."""
+    asked = []
+
+    def check(repo):
+        asked.append(repo)
+        return mirror.probe.Result(repo, verdict, detail)
+
+    check.asked = asked
+    return check
+
+
+def sequence_check(*verdicts):
+    """Answers each call in turn: the pre-push probe, then the post-push probe."""
+    answers = iter(verdicts)
+
+    def check(repo):
+        return mirror.probe.Result(repo, next(answers), "fake")
+
+    return check
+
+
+P = mirror.probe.Verdict
+
+
+class VisibilityGateTests(unittest.TestCase):
+    run_main = MainTests.run_main
+
+    def test_existing_public_package_refuses_before_any_push(self):
+        refusal, is_new = mirror.pre_push_gate(REGISTRY, "ghost", verdict_check(P.SERVED), False)
+        self.assertIn("is public, so the mirror will not add to it", refusal)
+        self.assertIn("the next run republishes it private", refusal)
+        self.assertFalse(is_new)
+
+    def test_existing_private_package_proceeds(self):
+        refusal, is_new = mirror.pre_push_gate(REGISTRY, "ghost", verdict_check(P.REFUSED), False)
+        self.assertIsNone(refusal)
+        self.assertFalse(is_new)
+
+    def test_new_package_refused_without_the_dispatch_input(self):
+        refusal, is_new = mirror.pre_push_gate(REGISTRY, "ghost", verdict_check(P.MISSING), False)
+        self.assertIn("allow_new_packages", refusal)
+        self.assertIn("private-only", refusal)
+        self.assertFalse(is_new)
+
+    def test_new_package_proceeds_with_the_dispatch_input(self):
+        refusal, is_new = mirror.pre_push_gate(REGISTRY, "ghost", verdict_check(P.MISSING), True)
+        self.assertIsNone(refusal)
+        self.assertTrue(is_new)
+
+    def test_unknown_visibility_before_push_refuses(self):
+        refusal, _ = mirror.pre_push_gate(REGISTRY, "ghost", verdict_check(P.UNKNOWN, "tags 500"), True)
+        self.assertIn("visibility unknown before the push", refusal)
+
+    def test_checks_the_package_path_under_the_owner(self):
+        check = verdict_check(P.REFUSED)
+        mirror.pre_push_gate(REGISTRY, "ghost", check, False)
+        self.assertEqual(check.asked, ["branchleft/mirror-private2/ghost"])
+
+    def test_new_package_that_came_out_public_fails_after_the_push(self):
+        refusal = mirror.post_push_gate(REGISTRY, "ghost", verdict_check(P.SERVED))
+        self.assertIn("created PUBLIC by this run", refusal)
+        self.assertIn("ghost", refusal)
+
+    def test_new_package_private_after_the_push_passes(self):
+        self.assertIsNone(mirror.post_push_gate(REGISTRY, "ghost", verdict_check(P.REFUSED)))
+
+    def test_unknown_after_the_push_fails_closed(self):
+        refusal = mirror.post_push_gate(REGISTRY, "ghost", verdict_check(P.UNKNOWN, "tags 500"))
+        self.assertIn("failing closed", refusal)
+
+    def test_main_pushes_nothing_into_an_existing_public_package(self):
+        path = Path(tempfile.mkdtemp()) / "list.json"
+        path.write_text(json.dumps({"registry": REGISTRY, "images": [ENTRY]}))
+        fake = FakeCrane({})
+        code, _, err = self.run_main(["--list", str(path)], fake, verdict_check(P.SERVED))
+        self.assertEqual(code, 1)
+        self.assertEqual(fake.calls, [])
+        self.assertIn("VISIBILITY REFUSED", err)
+
+    def test_main_new_package_made_public_fails_the_run_loudly(self):
+        path = Path(tempfile.mkdtemp()) / "list.json"
+        path.write_text(json.dumps({"registry": REGISTRY, "images": [ENTRY]}))
+        answers = {("copy", SOURCE): (0, b"", ""), ("manifest", PINNED): (0, MANIFEST, "")}
+        code, _, err = self.run_main(
+            ["--list", str(path), "--allow-new-packages"],
+            FakeCrane(answers),
+            sequence_check(P.MISSING, P.SERVED),
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("VISIBILITY FAILED", err)
+        self.assertIn("ghost", err)
+
+    def test_main_new_package_refused_without_the_flag_pushes_nothing(self):
+        path = Path(tempfile.mkdtemp()) / "list.json"
+        path.write_text(json.dumps({"registry": REGISTRY, "images": [ENTRY]}))
+        fake = FakeCrane({})
+        code, _, err = self.run_main(["--list", str(path)], fake, sequence_check(P.MISSING))
+        self.assertEqual(code, 1)
+        self.assertEqual(fake.calls, [])
+        self.assertIn("allow_new_packages", err)
 
 
 PAIRS = {("docker.io/library/ghost", "sha256:" + "a" * 64)}
