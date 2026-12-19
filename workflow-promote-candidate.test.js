@@ -164,3 +164,21 @@ test('checkouts do not keep credentials', () => {
     if (/uses: actions\/checkout@/.test(block)) assert.match(block, /persist-credentials: false/);
   }
 });
+
+// The handoff reads the route from the predicate the attest job signed, and dispatches only a
+// fast-path one: release-record.yml accepts the fast path alone, so a consent route (a hold) is
+// skipped with its reason written to the log, and the job stays green.
+test('the handoff reads the signed predicate and dispatches only a fast-path route', () => {
+  assert.match(handoff, /uses: actions\/download-artifact@/);
+  assert.match(handoff, /name: promotion-predicate/);
+  const route = handoff.indexOf('.route');
+  const dispatch = handoff.indexOf('gh workflow run');
+  assert.ok(route > -1, 'the handoff reads the route');
+  assert.ok(dispatch > route, 'the route is read before anything is dispatched');
+  assert.match(handoff, /"fast-path"/);
+});
+
+test('a skipped handoff says why in the log and exits without failing', () => {
+  assert.match(handoff, /Not dispatching Release record: route is /);
+  assert.doesNotMatch(handoff, /exit 1/);
+});
