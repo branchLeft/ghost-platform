@@ -814,8 +814,159 @@ class ContractTests(unittest.TestCase):
 
     def test_the_router_opens_no_port_but_the_slots_health_port(self):
         source = Path(hr.__file__).read_text()
-        self.assertEqual(source.count("RouterServer(("), 1)
+        # One listener per mode: the demo slot's health port, and the tenant's health port.
+        self.assertEqual(source.count("RouterServer(("), 2)
         self.assertNotIn(".listen(", source)
+
+
+class _FakeGhost(http.server.ThreadingHTTPServer):
+    """A loopback HTTP server answering every GET with one fixed status."""
+
+    def __init__(self, status: int):
+        self.status = status
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(handler_self):  # noqa: N802
+                handler_self.send_response(status)
+                handler_self.send_header("Content-Length", "0")
+                handler_self.end_headers()
+
+            def log_message(handler_self, format, *args):  # noqa: A002
+                return
+
+        super().__init__(("127.0.0.1", 0), Handler)
+
+
+class TenantHealthTests(unittest.TestCase):
+    APP = 40000
+
+    def start(self, probe) -> int:
+        server = hr.make_tenant_server(self.APP, self.APP + 2, "127.0.0.1", probe=probe, port=0)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        return server.server_address[1]
+
+    def ask(self, port: int, upstream: str | None, path: str = "/healthz") -> int:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        headers = {} if upstream is None else {hr.COLOUR_HEADER: upstream}
+        conn.request("GET", path, headers=headers)
+        status = conn.getresponse().status
+        conn.close()
+        return status
+
+    def test_health_port_is_the_claims_port_health(self):
+        self.assertEqual(hr.tenant_health_port(self.APP), self.APP + 2)
+        with self.assertRaises(ValueError):
+            hr.make_tenant_server(self.APP, self.APP + 3, "127.0.0.1", probe=lambda p: 200, port=0)
+        with self.assertRaises(ValueError):
+            hr.make_tenant_server(65534, 65536, "127.0.0.1", probe=lambda p: 200, port=0)
+
+    def test_the_bind_address_must_be_private_and_never_unspecified_or_public(self):
+        for refused in ("0.0.0.0", "8.8.8.8", "203.0.113.7", "localhost", "", "10.0.0.256"):
+            with self.subTest(bind=refused), self.assertRaises(ValueError):
+                hr.make_tenant_server(self.APP, self.APP + 2, refused, probe=lambda p: 200, port=0)
+        self.assertEqual(hr.tenant_bind_address("10.20.30.40"), "10.20.30.40")
+        self.assertEqual(
+            hr.main(["--tenant-app-port", str(self.APP), "--tenant-health-port", str(self.APP + 2), "--tenant-bind", "0.0.0.0"]),
+            2,
+        )
+        self.assertEqual(
+            hr.main(["--tenant-app-port", str(self.APP), "--tenant-health-port", str(self.APP + 2), "--tenant-bind", "8.8.8.8"]),
+            2,
+        )
+
+    def test_the_header_is_the_bind_address_and_the_colour_app_port_as_the_collector_sends_it(self):
+        # Follows portal/host/branchleft-health-collect.py: its header is `<its address>:<colour's app port>`.
+        asked: list[int] = []
+
+        def probe(p: int) -> int:
+            asked.append(p)
+            return 200
+
+        bind = "10.20.30.40"
+        self.assertEqual(hr.decide_tenant(self.APP, bind, probe, [f"{bind}:{self.APP}"])[0], 200)
+        self.assertEqual(hr.decide_tenant(self.APP, bind, probe, [f"{bind}:{self.APP + 1}"])[0], 200)
+        self.assertEqual(asked, [self.APP, self.APP + 1])
+        # Loopback and the health port are not this bind's header, and get no probe.
+        self.assertEqual(hr.decide_tenant(self.APP, bind, probe, [f"127.0.0.1:{self.APP}"])[0], 503)
+        self.assertEqual(hr.decide_tenant(self.APP, bind, probe, [f"{bind}:{self.APP + 2}"])[0], 503)
+        self.assertEqual(asked, [self.APP, self.APP + 1])
+
+    def test_main_requires_the_bind_address(self):
+        with self.assertRaises(SystemExit) as missing_bind:
+            hr.main(["--tenant-app-port", str(self.APP), "--tenant-health-port", str(self.APP + 2)])
+        self.assertEqual(missing_bind.exception.code, 2)
+
+    def test_each_colour_is_answered_from_its_own_app_port(self):
+        asked: list[int] = []
+
+        def probe(port: int) -> int:
+            asked.append(port)
+            return 200
+
+        port = self.start(probe)
+        self.assertEqual(self.ask(port, f"127.0.0.1:{self.APP}"), 200)
+        self.assertEqual(self.ask(port, f"127.0.0.1:{self.APP + 1}"), 200)
+        self.assertEqual(asked, [self.APP, self.APP + 1])
+
+    def test_a_colour_that_does_not_answer_200_is_503(self):
+        port = self.start(lambda p: 503)
+        self.assertEqual(self.ask(port, f"127.0.0.1:{self.APP}"), 503)
+
+    def test_an_unreachable_colour_is_503(self):
+        def probe(p: int) -> int:
+            raise ConnectionRefusedError("refused")
+
+        port = self.start(probe)
+        self.assertEqual(self.ask(port, f"127.0.0.1:{self.APP}"), 503)
+
+    def test_a_missing_or_foreign_header_is_503_with_no_probe(self):
+        asked: list[int] = []
+
+        def probe(p: int) -> int:
+            asked.append(p)
+            return 200
+
+        port = self.start(probe)
+        self.assertEqual(self.ask(port, None), 503)
+        self.assertEqual(self.ask(port, f"127.0.0.1:{self.APP + 2}"), 503)
+        self.assertEqual(self.ask(port, f"10.0.0.5:{self.APP}"), 503)
+        self.assertEqual(self.ask(port, f"127.0.0.1:{self.APP}, 127.0.0.1:{self.APP + 1}"), 503)
+        self.assertEqual(asked, [])
+
+    def test_only_healthz_is_served(self):
+        port = self.start(lambda p: 200)
+        self.assertEqual(self.ask(port, f"127.0.0.1:{self.APP}", path="/metrics"), 404)
+        self.assertEqual(self.ask(port, f"127.0.0.1:{self.APP}", path="/healthz/"), 404)
+
+    def test_probe_ghost_reads_the_status_on_loopback(self):
+        for status in (200, 503):
+            ghost = _FakeGhost(status)
+            self.addCleanup(ghost.server_close)
+            thread = threading.Thread(target=ghost.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+            thread.start()
+            self.addCleanup(ghost.shutdown)
+            self.assertEqual(hr.probe_ghost(ghost.server_address[1]), status)
+
+    def test_probe_ghost_with_nothing_listening_raises(self):
+        unused = socket.socket()
+        unused.bind(("127.0.0.1", 0))
+        port = unused.getsockname()[1]
+        unused.close()
+        with self.assertRaises(OSError):
+            hr.probe_ghost(port)
+
+    def test_main_refuses_mixed_or_partial_tenant_arguments(self):
+        with self.assertRaises(SystemExit) as slot_and_tenant:
+            hr.main(["--slot", "3", "--tenant-app-port", "40000", "--tenant-health-port", "40002"])
+        self.assertEqual(slot_and_tenant.exception.code, 2)
+        with self.assertRaises(SystemExit) as partial:
+            hr.main(["--tenant-app-port", "40000"])
+        self.assertEqual(partial.exception.code, 2)
+        self.assertEqual(
+            hr.main(["--tenant-app-port", "40000", "--tenant-health-port", "40003", "--tenant-bind", "10.0.0.5"]), 2
+        )
 
 
 class UnitTests(unittest.TestCase):
