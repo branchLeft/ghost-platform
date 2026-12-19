@@ -93,6 +93,19 @@ export function verifyEmbeddedFamily(problems, f, dir) {
   }
 }
 
+// A theme the Ghost base image ships. Its bytes are verified by the base digest
+// that GHOST_BASE pins, so the hand-kept tree, licence and font pins for it are
+// not checked here: a base bump changes them and must stay a one-line change.
+// What still applies is the outside-origin check and the asset references.
+export function verifyBaseTheme(problems, t, dir) {
+  const label = `theme ${t.name}`;
+  if (!fs.existsSync(dir)) {
+    problems.push(`${label}: not present at ${dir}`);
+    return;
+  }
+  verifyOrigins(problems, t, dir, label);
+}
+
 export function verifyTheme(problems, t, dir, families = []) {
   const label = `theme ${t.name}`;
   if (!fs.existsSync(dir)) {
@@ -102,6 +115,10 @@ export function verifyTheme(problems, t, dir, families = []) {
   if (treeSha256(dir) !== t.treeSha256) problems.push(`${label}: tree differs from its pin`);
   checkLicenceFile(problems, label, path.join(dir, path.basename(t.licence.file)), t.licence);
   verifyEmbeddedFonts(problems, t, dir, families);
+  verifyOrigins(problems, t, dir, label);
+}
+
+function verifyOrigins(problems, t, dir, label) {
   const scan = scanTheme(dir, t.externalReferences ?? []);
   for (const v of scan.violations)
     problems.push(`${label}: ${v.file}:${v.line} ${v.url} (${v.why})`);
@@ -156,7 +173,7 @@ export function verifyBundle(manifest, bundle, baseThemes) {
     if (t.source === 'github') verifyTheme(problems, t, path.join(themesDir, t.name), families);
     else if (!baseThemes)
       problems.push(`theme ${t.name}: --base-themes is required to check base-image themes`);
-    else verifyTheme(problems, t, path.join(baseThemes, t.name), families);
+    else verifyBaseTheme(problems, t, path.join(baseThemes, t.name));
   }
 
   const fontsDir = path.join(bundle, 'fonts');

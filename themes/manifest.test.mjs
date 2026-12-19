@@ -39,13 +39,14 @@ describe('the committed manifest', () => {
     assert.deepEqual(validateManifest(REAL), []);
   });
 
-  it('pins the same Ghost version as the Dockerfile', () => {
+  it('takes its Ghost version from the digest-pinned GHOST_BASE line, not a copy of its own', () => {
     const dockerfile = fs.readFileSync(path.join(HERE, '..', 'Dockerfile'), 'utf8');
-    const from = /^ARG GHOST_BASE=ghost:(\d+\.\d+\.\d+)-alpine@sha256:[0-9a-f]{64}$/m.exec(
-      dockerfile
+    assert.match(
+      dockerfile,
+      /^ARG GHOST_BASE=ghost:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}$/m,
+      'the Dockerfile has no digest-pinned ARG GHOST_BASE line'
     );
-    assert.ok(from, 'the Dockerfile has no digest-pinned ARG GHOST_BASE line');
-    assert.equal(REAL.ghost, from[1]);
+    assert.equal('ghost' in REAL, false, 'the manifest must not keep a second Ghost version');
   });
 
   it('bundles the Ghost-authored open-source themes and the ruled font set', () => {
