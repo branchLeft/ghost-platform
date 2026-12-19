@@ -1,0 +1,99 @@
+name: Portal data previous release CI
+
+# Standards clause DB-7: a portal database migration must not break the portal
+# release that is live. The check names that release from the digest of the
+# live portal image (its commit is the tag the image was pushed under), gives
+# that commit's portal/data tests the pull request's migrations, and runs them
+# against a fresh PostgreSQL. A previous-release test that fails is red. See
+# portal/data/tools/previous_release/previous_release.py for the rule.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'portal/data/drizzle/**'
+      - 'portal/data/src/schema.ts'
+      - 'portal/data/src/migrate.ts'
+      - 'portal/data/tools/previous_release/**'
+      - '.github/actions/setup-pnpm-node/**'
+      - '.github/workflows/portal-data-previous-release-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'portal/data/drizzle/**'
+      - 'portal/data/src/schema.ts'
+      - 'portal/data/src/migrate.ts'
+      - 'portal/data/tools/previous_release/**'
+      - '.github/actions/setup-pnpm-node/**'
+      - '.github/workflows/portal-data-previous-release-ci.yml'
+
+# `packages: read` reads the registry's version list and installs @branchleft/tsconfig
+# for the previous tree.
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  previous-release:
+    name: Previous portal release against the head schema (PostgreSQL 14)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: portal/data
+    env:
+      PORTAL_TEST_DATABASE_URL: postgres://postgres:ci-only-throwaway@127.0.0.1:5432/postgres
+      NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The previous release's commit is fetched by the check; it needs history.
+          fetch-depth: 0
+
+      # The previous tree's test pg_hba.ci.conf is byte-identical to the head's
+      # (checked when this was written), so the head's file serves both.
+      - name: Start PostgreSQL 14 with the test pg_hba.conf
+        run: |
+          install -m 0666 test/pg_hba.ci.conf "$RUNNER_TEMP/pg_hba.conf"
+          docker run -d --rm --name portal-data-pg -p 5432:5432 \
+            -e POSTGRES_PASSWORD=ci-only-throwaway \
+            -v "$RUNNER_TEMP/pg_hba.conf:/etc/postgresql/pg_hba.conf" \
+            postgres:14@sha256:ceef4a62198b562d6fe3e51be67362f72a0abf0aaa255f54f0c0e55be9768ed2 \
+            -c hba_file=/etc/postgresql/pg_hba.conf
+          for attempt in $(seq 1 60); do
+            if docker exec portal-data-pg pg_isready -U postgres -h 127.0.0.1 >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          docker logs portal-data-pg
+          exit 1
+        working-directory: ${{ github.workspace }}/portal/data
+
+      - name: Set up pnpm and Node
+        uses: ./.github/actions/setup-pnpm-node
+        with:
+          node-version-file: portal/data/.nvmrc
+          cache-dependency-path: portal/data/pnpm-lock.yaml
+
+      - name: Unit tests of the check
+        run: python3 -m unittest test_previous_release
+        working-directory: portal/data/tools/previous_release
+
+      - name: Type check of the check
+        run: |
+          python3 -m pip install --quiet mypy==2.4.1
+          python3 -m mypy --strict previous_release.py
+        working-directory: portal/data/tools/previous_release
+
+      - name: Previous release against the head schema
+        run: >-
+          python3 tools/previous_release/previous_release.py
+          --repo "$GITHUB_WORKSPACE"
+          --head-drizzle "$GITHUB_WORKSPACE/portal/data/drizzle"
+          --work-dir "$RUNNER_TEMP/previous-release"
