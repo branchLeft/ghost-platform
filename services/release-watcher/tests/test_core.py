@@ -37,6 +37,23 @@ BASE_ARG = (
 )
 
 
+BOTH = {"linux/amd64", "linux/arm64"}
+
+
+def ALL_PUBLISHED(tag):
+    return BOTH
+
+
+def published_only(tags):
+    """A platforms() answer where only the listed tags are published for both platforms."""
+    return lambda tag: BOTH if tag in tags else set()
+
+
+def line_newest_first(major=6):
+    found = core.stable_versions(TAGS)
+    return sorted((t for t, v in found.items() if v[0] == major), key=lambda t: found[t], reverse=True)
+
+
 class RecordingResolver:
     def __init__(self, digests):
         self.digests = digests
@@ -186,53 +203,85 @@ class PinShapeTests(unittest.TestCase):
 
 class DecideTests(unittest.TestCase):
     def test_moves_a_pin_to_the_newest_stable_6x_with_its_digest(self):
-        decision = core.decide(pin_at("6.55.0-alpine"), TAGS, RecordingResolver(DIGESTS))
+        decision = core.decide(pin_at("6.55.0-alpine"), TAGS, RecordingResolver(DIGESTS), ALL_PUBLISHED)
         self.assertEqual(decision.pr_tag, "6.69.0-alpine")
         self.assertEqual(decision.pr_digest, DIGESTS["6.69.0-alpine"])
         self.assertIsNone(decision.notify_major)
 
     def test_only_the_chosen_stable_tag_is_resolved_never_a_prerelease(self):
         resolver = RecordingResolver(DIGESTS)
-        core.decide(pin_at("6.55.0-alpine"), TAGS, resolver)
+        core.decide(pin_at("6.55.0-alpine"), TAGS, resolver, ALL_PUBLISHED)
         self.assertEqual(resolver.calls, ["6.69.0-alpine"])
 
     def test_no_pr_when_the_pin_already_matches_the_newest_digest(self):
-        decision = core.decide(pin_at("6.69.0-alpine"), TAGS, RecordingResolver(DIGESTS))
+        decision = core.decide(pin_at("6.69.0-alpine"), TAGS, RecordingResolver(DIGESTS), ALL_PUBLISHED)
         self.assertIsNone(decision.pr_tag)
 
     def test_pr_when_the_same_tag_has_a_different_digest(self):
         drifted = core.Pin(tag="6.69.0-alpine", digest=ZERO, version=(6, 69, 0))
-        decision = core.decide(drifted, TAGS, RecordingResolver(DIGESTS))
+        decision = core.decide(drifted, TAGS, RecordingResolver(DIGESTS), ALL_PUBLISHED)
         self.assertEqual(decision.pr_tag, "6.69.0-alpine")
 
     def test_a_new_major_is_noticed_and_never_followed(self):
         decision = core.decide(
-            pin_at("6.69.0-alpine"), TAGS + ["7.0.0-alpine"], RecordingResolver(DIGESTS)
+            pin_at("6.69.0-alpine"), TAGS + ["7.0.0-alpine"], RecordingResolver(DIGESTS), ALL_PUBLISHED
         )
         self.assertEqual(decision.notify_major, 7)
         self.assertIsNone(decision.pr_tag)
 
     def test_a_new_major_is_never_chosen_as_the_pr_target(self):
         resolver = RecordingResolver(DIGESTS)
-        decision = core.decide(pin_at("6.55.0-alpine"), TAGS + ["7.0.0-alpine"], resolver)
+        decision = core.decide(pin_at("6.55.0-alpine"), TAGS + ["7.0.0-alpine"], resolver, ALL_PUBLISHED)
         self.assertEqual(decision.pr_tag, "6.69.0-alpine")
         self.assertNotIn("7.0.0-alpine", resolver.calls)
 
     def test_a_major_seen_only_as_prerelease_is_not_noticed(self):
         tags = TAGS + ["7.0.0-next-alpine", "7.0.0-rc.1-alpine", "7.0.0-next"]
-        decision = core.decide(pin_at("6.69.0-alpine"), tags, RecordingResolver(DIGESTS))
+        decision = core.decide(pin_at("6.69.0-alpine"), tags, RecordingResolver(DIGESTS), ALL_PUBLISHED)
         self.assertIsNone(decision.notify_major)
 
     def test_a_next_tag_beside_a_newer_stable_is_not_chosen(self):
         decision = core.decide(
-            pin_at("6.55.0-alpine"), TAGS + ["6.70.0-next-alpine"], RecordingResolver(DIGESTS)
+            pin_at("6.55.0-alpine"), TAGS + ["6.70.0-next-alpine"], RecordingResolver(DIGESTS), ALL_PUBLISHED
         )
         self.assertEqual(decision.pr_tag, "6.69.0-alpine")
 
     def test_no_pr_when_the_pin_is_ahead_of_the_registry_line(self):
         ahead = core.Pin(tag="6.70.0-alpine", digest=DIGESTS["6.69.0-alpine"], version=(6, 70, 0))
         resolver = RecordingResolver(DIGESTS)
-        decision = core.decide(ahead, TAGS, resolver)
+        decision = core.decide(ahead, TAGS, resolver, ALL_PUBLISHED)
+        self.assertIsNone(decision.pr_tag)
+        self.assertEqual(resolver.calls, [])
+
+    def test_an_index_with_no_manifests_is_skipped_and_the_line_falls_back(self):
+        newest, second = line_newest_first()[:2]
+        resolver = RecordingResolver(DIGESTS)
+        decision = core.decide(
+            pin_at("6.55.0-alpine"), TAGS, resolver,
+            published_only([t for t in line_newest_first() if t != newest]),
+        )
+        self.assertEqual(decision.pr_tag, second)
+        self.assertEqual(resolver.calls, [second])
+        self.assertIn(newest, decision.reason)
+
+    def test_an_index_with_amd64_only_is_skipped(self):
+        newest, second = line_newest_first()[:2]
+        platforms = lambda tag: {"linux/amd64"} if tag == newest else BOTH
+        decision = core.decide(pin_at("6.55.0-alpine"), TAGS, RecordingResolver(DIGESTS), platforms)
+        self.assertEqual(decision.pr_tag, second)
+
+    def test_an_index_with_both_platforms_is_accepted(self):
+        newest = line_newest_first()[0]
+        decision = core.decide(
+            pin_at("6.55.0-alpine"), TAGS, RecordingResolver(DIGESTS),
+            lambda tag: BOTH | {"unknown/unknown"},
+        )
+        self.assertEqual(decision.pr_tag, newest)
+        self.assertNotIn("skipped", decision.reason)
+
+    def test_a_line_with_nothing_published_for_both_platforms_makes_no_pr(self):
+        resolver = RecordingResolver(DIGESTS)
+        decision = core.decide(pin_at("6.55.0-alpine"), TAGS, resolver, lambda tag: set())
         self.assertIsNone(decision.pr_tag)
         self.assertEqual(resolver.calls, [])
 
@@ -240,11 +289,11 @@ class DecideTests(unittest.TestCase):
         for bad in ["sha256:abc", "not-a-digest", "", "sha256:" + "A" * 64]:
             with self.subTest(bad=bad[:20]):
                 with self.assertRaises(ValueError):
-                    core.decide(pin_at("6.55.0-alpine"), TAGS, lambda tag, b=bad: b)
+                    core.decide(pin_at("6.55.0-alpine"), TAGS, lambda tag, b=bad: b, ALL_PUBLISHED)
 
     def test_an_empty_registry_is_an_error_not_a_quiet_no_op(self):
         with self.assertRaises(ValueError):
-            core.decide(pin_at("6.55.0-alpine"), ["latest"], RecordingResolver(DIGESTS))
+            core.decide(pin_at("6.55.0-alpine"), ["latest"], RecordingResolver(DIGESTS), ALL_PUBLISHED)
 
 
 class AgeMetricTests(unittest.TestCase):
