@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import http.client
 import http.server
+import ipaddress
 import os
 import shutil
 import socket
@@ -837,6 +838,59 @@ class _FakeGhost(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
 
 
+class _RedirectingGhost(http.server.ThreadingHTTPServer):
+    """A stand-in Ghost on one address: 200 when the request says it was served over
+    HTTPS (X-Forwarded-Proto: https), else 301 to HTTPS, as a Ghost with forced HTTPS does."""
+
+    def __init__(self, host: str, port: int = 0):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(handler_self):  # noqa: N802
+                if handler_self.headers.get("X-Forwarded-Proto") == "https":
+                    handler_self.send_response(200)
+                else:
+                    handler_self.send_response(301)
+                    handler_self.send_header("Location", "https://example.invalid/")
+                handler_self.send_header("Content-Length", "0")
+                handler_self.end_headers()
+
+            def log_message(handler_self, format, *args):  # noqa: A002
+                return
+
+        super().__init__((host, port), Handler)
+
+
+def _private_address(test: unittest.TestCase) -> str:
+    """This machine's private IPv4 address, the one the kernel routes outbound traffic from.
+    Fails the test, rather than skipping it, when there is none: the test needs a non-loopback address."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("10.255.255.255", 1))  # UDP connect sends nothing; it only picks the source address
+        address = probe.getsockname()[0]
+    except OSError as exc:
+        test.fail(f"no outbound IPv4 route, so no private address to test on: {exc}")
+    finally:
+        probe.close()
+    if not ipaddress.IPv4Address(address).is_private:
+        test.fail(f"outbound source address {address} is not RFC 1918 private")
+    return address
+
+
+def _ghost_on_free_port(test: unittest.TestCase, host: str) -> tuple[_RedirectingGhost, int]:
+    """A redirecting stand-in Ghost on `host`, on a port that leaves room for the health port (+2)."""
+    for _ in range(100):
+        ghost = _RedirectingGhost(host)
+        if ghost.server_address[1] <= hr.MAX_PORT - hr.TENANT_HEALTH_OFFSET:
+            break
+        ghost.server_close()
+    else:
+        test.fail("could not bind a stand-in Ghost below the port limit")
+    test.addCleanup(ghost.server_close)
+    thread = threading.Thread(target=ghost.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+    thread.start()
+    test.addCleanup(ghost.shutdown)
+    return ghost, ghost.server_address[1]
+
+
 class TenantHealthTests(unittest.TestCase):
     APP = 40000
 
@@ -940,14 +994,14 @@ class TenantHealthTests(unittest.TestCase):
         self.assertEqual(self.ask(port, f"127.0.0.1:{self.APP}", path="/metrics"), 404)
         self.assertEqual(self.ask(port, f"127.0.0.1:{self.APP}", path="/healthz/"), 404)
 
-    def test_probe_ghost_reads_the_status_on_loopback(self):
+    def test_probe_ghost_reads_the_status_on_the_given_address(self):
         for status in (200, 503):
             ghost = _FakeGhost(status)
             self.addCleanup(ghost.server_close)
             thread = threading.Thread(target=ghost.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
             thread.start()
             self.addCleanup(ghost.shutdown)
-            self.assertEqual(hr.probe_ghost(ghost.server_address[1]), status)
+            self.assertEqual(hr.probe_ghost("127.0.0.1", ghost.server_address[1]), status)
 
     def test_probe_ghost_with_nothing_listening_raises(self):
         unused = socket.socket()
@@ -955,7 +1009,35 @@ class TenantHealthTests(unittest.TestCase):
         port = unused.getsockname()[1]
         unused.close()
         with self.assertRaises(OSError):
-            hr.probe_ghost(port)
+            hr.probe_ghost("127.0.0.1", port)
+
+    def test_probe_ghost_reaches_a_ghost_on_the_private_address_only(self):
+        # tenant_entry publishes Ghost on the host's private address, not loopback. A probe of
+        # loopback finds nothing there; the probe must ask the bind address and send the
+        # X-Forwarded-Proto header that stops Ghost redirecting plain HTTP to HTTPS.
+        private = _private_address(self)
+        ghost = _RedirectingGhost(private)
+        self.addCleanup(ghost.server_close)
+        thread = threading.Thread(target=ghost.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread.start()
+        self.addCleanup(ghost.shutdown)
+        self.assertEqual(hr.probe_ghost(private, ghost.server_address[1]), 200)
+        with self.assertRaises(OSError):
+            hr.probe_ghost("127.0.0.1", ghost.server_address[1])
+
+    def test_tenant_router_answers_200_for_a_healthy_tenant_on_the_private_address(self):
+        # The router's own default probe, end to end: a tenant on its private address and a
+        # router that answers for it. Reverting the probe to loopback or dropping the header turns this red.
+        private = _private_address(self)
+        ghost, app_port = _ghost_on_free_port(self, private)
+        server = hr.make_tenant_server(app_port, app_port + 2, private, port=0)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        conn = http.client.HTTPConnection(private, server.server_address[1], timeout=5)
+        conn.request("GET", "/healthz", headers={hr.COLOUR_HEADER: f"{private}:{app_port}"})
+        self.assertEqual(conn.getresponse().status, 200)
+        conn.close()
 
     def test_main_refuses_mixed_or_partial_tenant_arguments(self):
         with self.assertRaises(SystemExit) as slot_and_tenant:
