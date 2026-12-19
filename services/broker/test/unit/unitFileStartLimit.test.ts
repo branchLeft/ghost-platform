@@ -55,4 +55,16 @@ describe('the broker unit sets its start limit in [Unit], where systemd reads it
       expect(serviceSection.has(key)).toBe(false);
     });
   }
+
+  // After= is the same kind of directive: systemd ignores it in [Service], so the
+  // ordering after the tmpfiles setup (which creates /run/branchleft) would silently drop.
+  it('orders After systemd-tmpfiles-setup.service in [Unit]', () => {
+    expect((unitSection.get('After') ?? '').split(/\s+/)).toContain(
+      'systemd-tmpfiles-setup.service'
+    );
+  });
+
+  it('does not set After in [Service]', () => {
+    expect(serviceSection.has('After')).toBe(false);
+  });
 });

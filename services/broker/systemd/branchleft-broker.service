@@ -6,7 +6,9 @@
 [Unit]
 Description=branchLeft demo-host broker
 Documentation=https://github.com/branchLeft/ghost-platform/blob/main/services/broker/RUNBOOK-broker-deploy.md
-After=network.target
+# /run/branchleft is created by branchleft-broker.tmpfiles.conf at boot; systemd-tmpfiles-setup
+# runs first. systemd reads After= only from [Unit].
+After=network.target systemd-tmpfiles-setup.service
 # A broker stuck in a fast crash loop is an operator problem, not something
 # this unit should paper over by respawning it forever at the sudoers
 # boundary's own front door. systemd reads the start limit from [Unit] only.
@@ -23,6 +25,11 @@ WorkingDirectory=/opt/branchleft/broker/current
 # --preserve-symlinks-main: see systemd/README.md.
 ExecStart=/opt/branchleft/broker/node/bin/node --preserve-symlinks-main /opt/branchleft/broker/current/broker.mjs
 
+# /run/branchleft is created at boot by branchleft-broker.tmpfiles.conf (root:root
+# 0755). It must exist before this unit's mount namespace is built, because
+# ReadWritePaths= below bind-mounts it. An ExecStartPre that creates it fails with
+# 226/NAMESPACE: the pre-command runs inside the same namespace, which needs the path
+# to exist already.
 Restart=on-failure
 RestartSec=5s
 
@@ -57,13 +64,15 @@ RemoveIPC=yes
 # and permissioned by the host-build/uid-claim work, not this unit -- left
 # writable here so this unit does not itself regress that path once it
 # exists.
-# /var/lib/docker/volumes: the slot wrapper's `reset` empties each tenant
-# volume's _data directory, and the mount namespace is inherited through
-# `sudo -n`, so without it that unlink fails with `Read-only file system`
-# even as root. Only the volumes directory, never /var/lib/docker. It must
-# exist or the unit fails 226/NAMESPACE. See systemd/README.md
-# ("`/var/lib/docker/volumes` is writable").
-ReadWritePaths=/opt/branchleft /etc/branchleft /var/lib/branchleft/broker-slots /var/lib/docker/volumes
+#
+# /run/branchleft is the wrapper's lock directory (`_acquire_slot_lock`: every start,
+# stop and reset opens its lock file there for writing, before any systemctl call), and
+# /var/lib/docker/volumes is what a reset empties (`DOCKER_VOLUME_ROOT`). Without them
+# the sudo-elevated wrapper fails with `[Errno 30] Read-only file system`, root or not,
+# because it inherits this namespace. Only these two exact paths: `/run` and
+# `/var/lib/docker` stay read-only. File permissions still bind the broker itself,
+# which cannot write either directory.
+ReadWritePaths=/opt/branchleft /etc/branchleft /var/lib/branchleft/broker-slots /run/branchleft /var/lib/docker/volumes
 # The deeper path wins inside a ReadWritePaths entry: this narrows the
 # verify key, broker.env and the installed release tree back to read-only
 # even though the whole directories above are writable. See

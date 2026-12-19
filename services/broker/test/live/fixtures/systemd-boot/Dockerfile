@@ -119,6 +119,7 @@ COPY services/broker/systemd/broker.env.example /etc/branchleft/broker.env
 RUN chown root:root /etc/branchleft/broker.env && chmod 0600 /etc/branchleft/broker.env
 
 COPY services/broker/systemd/branchleft-broker.service /etc/systemd/system/branchleft-broker.service
+COPY services/broker/systemd/branchleft-broker.tmpfiles.conf /etc/tmpfiles.d/branchleft-broker.conf
 RUN systemctl enable branchleft-broker.service
 
 # The fixture's one service is the broker unit enabled above: healthy means
