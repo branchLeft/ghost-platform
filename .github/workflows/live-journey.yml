@@ -1,0 +1,108 @@
+name: live-journey
+
+# The demo path driven against the live demo host's public names, as a
+# prospect reaches them: `demo_path_e2e run --base-url`. Issue
+# branchLeft/workspace#4821. The stages and what each covers:
+# test-support/demo-path-e2e/README.md, section "Against public names".
+#
+# Main only: a manual run from another branch is refused by the job's `if:`.
+# The origin, the slot's current passphrase and its lease are read from the
+# `live-journey` environment, set once by the owner. No host name is in this
+# file, and the runner never holds a broker key.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Off the hour: GitHub drops scheduled runs at minute zero under load.
+    - cron: '37 */6 * * *'
+
+# Least grant: the run reads the repository and nothing else.
+permissions:
+  contents: read
+
+# One live run at a time: a second run waits, it never overlaps the lease.
+concurrency:
+  group: live-journey
+  cancel-in-progress: false
+
+jobs:
+  landing-and-walk:
+    name: Demo path against the live demo host
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    environment: live-journey
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Pinned, as in demo-path-e2e.yml: the tool's syntax needs 3.12.
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # The secret reaches a file the tool reads, never a log line; the file
+      # lives in the runner's temporary directory and is removed after the run.
+      - name: Write the slot's passphrase to a private file
+        env:
+          LIVE_JOURNEY_PASSPHRASE: ${{ secrets.LIVE_JOURNEY_PASSPHRASE }}
+          LIVE_JOURNEY_DIR: ${{ runner.temp }}/live-journey
+        run: |
+          set -eu
+          umask 077
+          mkdir -p "$LIVE_JOURNEY_DIR"
+          printf '%s' "$LIVE_JOURNEY_PASSPHRASE" > "$LIVE_JOURNEY_DIR/passphrase"
+
+      - name: Drive the path against the public origin
+        working-directory: test-support/demo-path-e2e
+        env:
+          LIVE_JOURNEY_BASE_URL: ${{ vars.LIVE_JOURNEY_BASE_URL }}
+          LIVE_JOURNEY_LEASE: ${{ secrets.LIVE_JOURNEY_LEASE }}
+          LIVE_JOURNEY_DIR: ${{ runner.temp }}/live-journey
+        run: |
+          set -eu
+          mkdir -p "$LIVE_JOURNEY_DIR/reports"
+          python3 -m demo_path_e2e run \
+            --base-url "$LIVE_JOURNEY_BASE_URL" \
+            --passphrase-file "$LIVE_JOURNEY_DIR/passphrase" \
+            --lease "$LIVE_JOURNEY_LEASE" \
+            --report "$LIVE_JOURNEY_DIR/reports/live.json"
+
+      - name: Remove the passphrase file
+        if: ${{ always() }}
+        env:
+          LIVE_JOURNEY_DIR: ${{ runner.temp }}/live-journey
+        run: rm -f "$LIVE_JOURNEY_DIR/passphrase"
+
+      # From the report the run wrote, also when it failed: the verdict on the
+      # run's page is the report's, never a line of the log.
+      - name: Summary of what was driven
+        if: ${{ always() }}
+        working-directory: test-support/demo-path-e2e
+        env:
+          LIVE_JOURNEY_DIR: ${{ runner.temp }}/live-journey
+        run: |
+          set -eu
+          report="$LIVE_JOURNEY_DIR/reports/live.json"
+          if [ ! -f "$report" ]; then
+            echo 'No report was written: the run did not start.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 -m demo_path_e2e summary "$report" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        env:
+          LIVE_JOURNEY_DIR: ${{ runner.temp }}/live-journey
+        with:
+          name: live-journey-report
+          path: ${{ runner.temp }}/live-journey/reports/*.json
+          if-no-files-found: warn
+          retention-days: 30
