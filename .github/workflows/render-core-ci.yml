@@ -79,6 +79,31 @@ jobs:
       - name: Test
         run: pnpm run test:unit
 
+  # Pull requests only: it compares the PR against its base branch. The gate needs
+  # the base's history, so this job alone checks out with fetch-depth 0.
+  changeset-gate:
+    name: render-core changeset gate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test the gate script
+        run: python3 -m unittest scripts/test_render_core_changeset_gate.py
+
+      - name: Require a changeset for render-core changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 scripts/render_core_changeset_gate.py --base "origin/$BASE_REF"
+
       # Fails the build below the thresholds set in vitest.config.ts (90%
       # lines/statements/functions/branches) — CLAUDE.md makes this
       # non-negotiable for an input-validation package.

@@ -1,0 +1,71 @@
+name: Render core release
+
+# Keeps one "Version Packages" pull request open for render-core/, built from its
+# pending changesets (render-core/.changeset/). Merging that pull request consumes
+# the changesets and bumps render-core/package.json. It does not tag, publish or
+# create a release: the signed render-core-vX.Y.Z tag that publish-render-core.yml
+# needs is still cut by hand, and cutting it in CI is a separate owner ruling
+# (branchLeft/workspace#4521).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'render-core/**'
+      - '.github/workflows/render-core-release.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-core-release-pr
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    name: Open or update the render-core release pull request
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      # The install reads @branchleft/* from GitHub Packages, which rejects a
+      # token without this scope.
+      packages: read
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm and Node
+        uses: ./.github/actions/setup-pnpm-node
+        with:
+          node-version-file: render-core/.nvmrc
+          cache-dependency-path: render-core/pnpm-lock.yaml
+          registry-url: https://npm.pkg.github.com
+          scope: '@branchleft'
+          cache: pnpm
+
+      - name: Install dependencies
+        working-directory: render-core
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Open or update the release pull request
+        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
+          cwd: render-core
+          # The changesets CLI is not a dependency of render-core (its lockfile is
+          # pinned to GitHub Packages), so it is fetched at the version the
+          # contributor docs name.
+          version-script: npx --yes @changesets/cli@3.2.0 version
+          commit-message: 'chore(render-core): version packages'
+          pr-title: 'chore(render-core): version packages'
+          # Explicit, so a later publish step cannot cut a tag or release by accident.
+          create-github-releases: false
+          push-git-tags: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
