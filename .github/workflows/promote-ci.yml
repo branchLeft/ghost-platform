@@ -14,7 +14,9 @@ on:
       - services/release-classifier/**
       - .github/workflows/promote-ci.yml
       - .github/workflows/promote-candidate-trigger.yml
+      - .github/workflows/promote-candidate.yml
       - workflow-promote-candidate-trigger.test.ts
+      - workflow-promote-candidate.test.js
       - test-support/workflow-text.ts
   pull_request:
     branches: [main]
@@ -25,7 +27,9 @@ on:
       - services/release-classifier/**
       - .github/workflows/promote-ci.yml
       - .github/workflows/promote-candidate-trigger.yml
+      - .github/workflows/promote-candidate.yml
       - workflow-promote-candidate-trigger.test.ts
+      - workflow-promote-candidate.test.js
       - test-support/workflow-text.ts
 
 permissions:
@@ -66,3 +70,6 @@ jobs:
 
       - name: Test the trigger workflow text
         run: node --test workflow-promote-candidate-trigger.test.ts
+
+      - name: Test the promote-candidate workflow text
+        run: node --test workflow-promote-candidate.test.js
