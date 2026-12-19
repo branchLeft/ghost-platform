@@ -913,11 +913,17 @@ renders today is built on. Section 0 asks whether a principal-based `Deny`
 discriminates between two keys in this project at all, and its answer is the
 one that decides whether a fence can exist here in any form.
 
-**The priced alternative, if you would rather not test this on a bucket holding
-real backups:** create a throwaway bucket, run the probe against that, and
-delete it. That is a new bucket and therefore recurring spend, however briefly,
-so it is your decision and not one this runbook takes. The probe above is
-designed to make it unnecessary.
+**The default, not the alternative: run this against the throwaway scratch bucket,
+never against `branchleft-db-backups`.** `branchleft-scratch-probe-throwaway` is
+created by the media stack in shared-infra (`hetzner/media.ts`), has no policy
+and nothing depends on it, and the probe refuses every other bucket. Its cost
+is nil: Hetzner bills Object Storage per account, "regardless of how many
+Buckets you have", and PUT, GET and DELETE are free
+([overview](https://docs.hetzner.com/storage/object-storage/overview)). The
+earlier wording that a throwaway bucket is "recurring spend" was wrong and is
+withdrawn. The command lines in the sections below still name
+`branchleft-db-backups`: for any probe run, substitute the scratch bucket. Only a
+fence the owner approves is applied to the real bucket.
 
 ### 1d. Pre-flight against the live credentials, before anything is written
 
@@ -1325,8 +1331,10 @@ Fence it at creation, not afterwards. A bucket created unfenced is reachable by
 every key in the project for as long as the gap lasts, and a bucket that *can*
 be created without a fence is how the next unfenced bucket appears.
 
-**Creating a bucket is recurring spend and is the platform owner's decision
-alone.** The sequence below is rendered, never run by an agent.
+**Creating a production bucket is the platform owner's decision alone.** Object
+Storage bills per account, not per bucket, so a bucket adds no charge on an
+account that already has one ([overview](https://docs.hetzner.com/storage/object-storage/overview)).
+The sequence below is rendered, never run by an agent.
 
 Read the endpoint and region into this shell first. Open the bucket in the Hetzner Console (Object Storage, then the bucket named in the command below); its page shows the endpoint and the location. Run each `read` line on its own, type the value at its prompt, and give the endpoint as the full `https://` address the page shows.
 
