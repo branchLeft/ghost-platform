@@ -1,0 +1,124 @@
+name: Render core release
+
+# Keeps one "Version Packages" pull request open for render-core/, built from its
+# pending changesets (render-core/.changeset/). Merging that pull request consumes
+# the changesets and bumps render-core/package.json. It does not tag, publish or
+# create a release: the signed render-core-vX.Y.Z tag that publish-render-core.yml
+# needs is still cut by hand.
+#
+# Plain shell steps, not changesets/action: that action is not on this repo's
+# allowed-actions list, so a run that uses it never gets a job.
+#
+# The branch is pushed and the pull request opened with a GitHub App installation
+# token, not GITHUB_TOKEN. GITHUB_TOKEN cannot open a pull request here, and a pull
+# request it opens starts no pull_request workflow, so its required checks never run.
+# The App is branchleft-release. Its token comes from the `release-pr` environment's
+# variable RELEASE_APP_ID and secret RELEASE_APP_PRIVATE_KEY. The environment is
+# limited to `main` and has no reviewer. The owner creates it, places the values and
+# installs the App on this repository; until then the run stops at the visible
+# "App is not set up" check.
+#
+# The release commit is built through the API (scripts/release_commit.py), so GitHub
+# signs it. The release branch is rebuilt from main on every run.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'render-core/**'
+      - '.github/workflows/render-core-release.yml'
+      - 'scripts/release_commit.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-core-release-pr
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    name: Open or update the render-core release pull request
+    runs-on: ubuntu-latest
+    # Nothing here writes with GITHUB_TOKEN; every write uses the App token.
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    environment: release-pr
+
+    env:
+      RELEASE_BRANCH: changeset-release/render-core
+
+    steps:
+      # No credential is stored in the checkout. The App token reaches only the
+      # steps that write.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: render-core/.nvmrc
+
+      # Stops here, with no release branch touched, when no changeset is pending.
+      - name: Check for pending changesets
+        id: pending
+        run: |
+          count=$(find render-core/.changeset -maxdepth 1 -name '*.md' ! -name README.md | wc -l | tr -d ' ')
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+      - name: Fail visibly when the App is not set up
+        if: steps.pending.outputs.count != '0'
+        env:
+          APP_ID: ${{ vars.RELEASE_APP_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APP_ID" ]; then
+            echo "::error::the release-pr environment has no RELEASE_APP_ID; no release pull request can be opened"
+            exit 1
+          fi
+
+      # The changesets CLI is not a dependency of render-core (its lockfile is pinned
+      # to GitHub Packages), so it runs at the version the contributor docs name.
+      - name: Consume pending changesets into package versions
+        if: steps.pending.outputs.count != '0'
+        working-directory: render-core
+        run: npx --yes @changesets/cli@3.2.0 version
+
+      - name: Mint the release token
+        if: steps.pending.outputs.count != '0'
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Rebuilds the release branch from main every run, so it carries exactly one
+      # commit on top of main.
+      - name: Commit the version bump to the release branch
+        if: steps.pending.outputs.count != '0'
+        id: commit
+        env:
+          APP_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          python3 scripts/release_commit.py --repo "$GITHUB_REPOSITORY" \
+            --branch "$RELEASE_BRANCH" --message "chore(render-core): version packages"
+
+      - name: Open or update the release pull request
+        if: steps.pending.outputs.count != '0' && steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          body='Opened by the render-core release workflow from the pending changesets under render-core/.changeset. Merging it consumes them and bumps the render-core version. It does not tag or publish: the render-core tag is still cut by hand.'
+          existing=$(gh pr list --head "$RELEASE_BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title 'chore(render-core): version packages' --body "$body"
+          else
+            gh pr create --base main --head "$RELEASE_BRANCH" --title 'chore(render-core): version packages' --body "$body"
+          fi
