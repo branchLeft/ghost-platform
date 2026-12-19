@@ -2,7 +2,7 @@ name: Trigger candidate promotion
 
 # Starts Promote candidate for the tenant image on main when the Ghost pin on
 # main has changed since the last run of this workflow that succeeded. Nightly
-# at 02:00 UTC, and by hand from main. A night with no pin change starts nothing;
+# at 02:43 UTC, and by hand from main. A night with no pin change starts nothing;
 # several pin changes in one day are one release, because the baseline is the
 # commit the last successful run processed.
 #
@@ -18,7 +18,7 @@ name: Trigger candidate promotion
 
 on:
   schedule:
-    - cron: '0 2 * * *'
+    - cron: '43 2 * * *'
   workflow_dispatch:
 
 permissions: {}
