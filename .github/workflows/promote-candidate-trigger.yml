@@ -1,0 +1,149 @@
+name: Trigger candidate promotion
+
+# Starts Promote candidate for the tenant image on main when the Ghost pin on
+# main has changed since the last run of this workflow that succeeded. Nightly
+# at 02:00 UTC, and by hand from main. A night with no pin change starts nothing;
+# several pin changes in one day are one release, because the baseline is the
+# commit the last successful run processed.
+#
+# It dispatches promote-candidate.yml and nothing else: it signs nothing, pushes
+# nothing and writes no GitHub Release. The digest comes from the registry, the
+# same tag the push workflow wrote for this commit, and the head must have a
+# successful Push tenant image run or this run is red.
+#
+# The first successful run records the head as the baseline and dispatches
+# nothing, because there is no earlier pin to compare with.
+#
+# Fixed code only: no model, no agent and no person in the path.
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time. A second run waits; it never cancels a run that may be
+# midway through dispatching.
+concurrency:
+  group: ghost-platform-promote-candidate-trigger
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/branchleft/ghost-tenant
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  trigger:
+    name: Dispatch Promote candidate on a Ghost pin change
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+      packages: read
+
+    steps:
+      - name: Refuse any ref other than main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::the trigger runs from main only (ref was $REF)"
+            exit 1
+          fi
+
+      - name: Checkout main with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the pin at head and at the last processed commit
+        id: pins
+        env:
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          pin_at() {
+            git show "$1:Dockerfile" | grep -E '^ARG GHOST_BASE=ghost:' | head -n 1
+          }
+          head_pin="$(pin_at "$HEAD_SHA")"
+          if ! printf '%s' "$head_pin" | grep -Eq '^ARG GHOST_BASE=ghost:[0-9]+\.[0-9]+\.[0-9]+-alpine@sha256:[0-9a-f]{64}$'; then
+            echo "::error::the Dockerfile's GHOST_BASE pin at head is not ghost:<x.y.z>-alpine@sha256:<64 hex> (got: '$head_pin')"
+            exit 1
+          fi
+          last_sha="$(gh run list --workflow promote-candidate-trigger.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // ""')"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          if [ -z "$last_sha" ]; then
+            echo "No earlier successful run: this run records head as the baseline and starts nothing."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last_pin="$(pin_at "$last_sha")"
+          if [ "$head_pin" = "$last_pin" ]; then
+            echo "The Ghost pin is unchanged since $last_sha: nothing to start."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          to_version="$(printf '%s' "$head_pin" | sed -E 's/^ARG GHOST_BASE=ghost:([0-9.]+)-.*/v\1/')"
+          from_version="$(printf '%s' "$last_pin" | sed -E 's/^ARG GHOST_BASE=ghost:([0-9.]+)-.*/v\1/')"
+          echo "The Ghost pin changed from $from_version to $to_version since $last_sha."
+          {
+            echo "changed=true"
+            echo "from_version=$from_version"
+            echo "to_version=$to_version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Require a successful push of head
+        if: steps.pins.outputs.changed == 'true'
+        env:
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          count="$(gh run list --workflow registry-push.yml --branch main --commit "$HEAD_SHA" --status success --json databaseId --jq 'length')"
+          if [ "$count" -lt 1 ]; then
+            echo "::error::no successful Push tenant image run for $HEAD_SHA: nothing is dispatched"
+            exit 1
+          fi
+
+      - name: Set up Buildx to read the pushed digest
+        if: steps.pins.outputs.changed == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR to read the digest
+        if: steps.pins.outputs.changed == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read the pushed digest for head
+        if: steps.pins.outputs.changed == 'true'
+        id: digest
+        env:
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:$HEAD_SHA")"
+          if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "::error::no well-formed sha256 digest for $IMAGE:$HEAD_SHA (got: '$digest')"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch Promote candidate
+        if: steps.pins.outputs.changed == 'true'
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          FROM_VERSION: ${{ steps.pins.outputs.from_version }}
+          TO_VERSION: ${{ steps.pins.outputs.to_version }}
+        run: |
+          set -euo pipefail
+          gh workflow run promote-candidate.yml --ref main \
+            -f "image-digest=$DIGEST" \
+            -f "from-version=$FROM_VERSION" \
+            -f "version=$TO_VERSION" \
+            -f "policy-file=promote/policy.json"
+          echo "Dispatched Promote candidate for $TO_VERSION ($DIGEST) from $FROM_VERSION."

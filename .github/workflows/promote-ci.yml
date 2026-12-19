@@ -13,6 +13,9 @@ on:
       - gate-set/gate-set.mjs
       - services/release-classifier/**
       - .github/workflows/promote-ci.yml
+      - .github/workflows/promote-candidate-trigger.yml
+      - workflow-promote-candidate-trigger.test.ts
+      - test-support/workflow-text.ts
   pull_request:
     branches: [main]
     paths:
@@ -21,6 +24,9 @@ on:
       - gate-set/gate-set.mjs
       - services/release-classifier/**
       - .github/workflows/promote-ci.yml
+      - .github/workflows/promote-candidate-trigger.yml
+      - workflow-promote-candidate-trigger.test.ts
+      - test-support/workflow-text.ts
 
 permissions:
   contents: read
@@ -57,3 +63,6 @@ jobs:
 
       - name: Test
         run: node --test promote/*.test.mjs
+
+      - name: Test the trigger workflow text
+        run: node --test workflow-promote-candidate-trigger.test.ts
