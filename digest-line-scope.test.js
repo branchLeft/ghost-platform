@@ -22,7 +22,43 @@ const NEW_DIGEST = 'b'.repeat(64);
 const FROM_OLD = `ARG GHOST_BASE=ghost:6.55.0-alpine@sha256:${OLD_DIGEST}`;
 const FROM_NEW = `ARG GHOST_BASE=ghost:6.56.0-alpine@sha256:${NEW_DIGEST}`;
 
-const NAME_OK = 'M\tDockerfile\n';
+const NAME_OK = 'M\tDockerfile\nM\twidgets/pins.json\n';
+
+// A pins file shaped like widgets/pins.json on main: the Ghost version, the
+// source image, the defaults source, the pin date and the pinned bundles.
+function pinsOf({ version, digest, bundleKey = 'portal' }) {
+  return (
+    JSON.stringify(
+      {
+        $comment: 'fixture',
+        ghostVersion: version,
+        sourceGhostImage: `ghost:${version}-alpine@sha256:${digest}`,
+        sourceDefaultsJson: `TryGhost/Ghost @ v${version}, ghost/core/shared/config/defaults.json`,
+        servedFrom: 'widgets/origin (Caddy file_server)',
+        pinnedAt: '2026-11-20',
+        bundles: [
+          {
+            configKey: bundleKey,
+            field: 'url',
+            envVar: `${bundleKey}__url`,
+            servedPath: '/bl-assets/portal.min.js',
+            vendoredFile: 'dist/portal.min.js',
+            mime: 'application/javascript',
+            sourceUrl: 'https://cdn.jsdelivr.net/ghost/portal@~2.72/umd/portal.min.js',
+            resolvedFrom: 'portal@~2.72',
+            resolvedVersion: '2.72.36',
+            sha384: 'sha384-Fjwnzb5fL7hcN6Gfo3Dwf0bn0si8fEX9uNWeNLAQ19pheEArLxWZZcm99qx27UER',
+            bytes: 2584555,
+          },
+        ],
+      },
+      null,
+      2
+    ) + '\n'
+  );
+}
+const PINS_OLD = pinsOf({ version: '6.55.0', digest: OLD_DIGEST });
+const PINS_NEW = pinsOf({ version: '6.56.0', digest: NEW_DIGEST });
 
 function patchOf(removed, added, { hunks = 1 } = {}) {
   const one = `diff --git a/Dockerfile b/Dockerfile
@@ -43,6 +79,8 @@ function run(overrides = {}) {
     machineLogin: MACHINE,
     nameStatus: NAME_OK,
     patch: patchOf(FROM_OLD, FROM_NEW),
+    pinsBefore: PINS_OLD,
+    pinsAfter: PINS_NEW,
     ...overrides,
   });
 }
@@ -191,6 +229,71 @@ test('a PR that changes nothing in the Dockerfile is refused', () => {
   assert.equal(r.ok, false);
 });
 
+test('the machine identity may bump the Dockerfile with a consistent pins file', () => {
+  const r = run();
+  assert.equal(r.ok, true, r.problems.join('; '));
+});
+
+test('a bump whose pins file names another Ghost version is refused', () => {
+  const r = run({ pinsAfter: pinsOf({ version: '6.57.0', digest: NEW_DIGEST }) });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /ghostVersion/);
+});
+
+test('a bump whose pins file names another source image digest is refused', () => {
+  const r = run({ pinsAfter: pinsOf({ version: '6.56.0', digest: 'c'.repeat(64) }) });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /sourceGhostImage/);
+});
+
+test('a pins file that changes a field outside the version, image and assets is refused', () => {
+  const after = JSON.parse(PINS_NEW);
+  after.servedFrom = 'somewhere else';
+  const r = run({ pinsAfter: JSON.stringify(after, null, 2) + '\n' });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /servedFrom/);
+});
+
+test('a pins file that changes the bundle identity, not only its pinned bytes, is refused', () => {
+  const r = run({ pinsAfter: pinsOf({ version: '6.56.0', digest: NEW_DIGEST, bundleKey: 'evil' }) });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /bundles/);
+});
+
+test('a pins file that gains or drops a top-level key is refused', () => {
+  const after = JSON.parse(PINS_NEW);
+  after.extra = 1;
+  const r = run({ pinsAfter: JSON.stringify(after) });
+  assert.equal(r.ok, false);
+});
+
+test('a third file beside the Dockerfile and pins file is refused', () => {
+  const r = run({ nameStatus: `${NAME_OK}M\tapp.js\n` });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /exactly one modified Dockerfile/);
+});
+
+test('a Dockerfile-only bump without its pins file is refused', () => {
+  const r = run({ nameStatus: 'M\tDockerfile\n' });
+  assert.equal(r.ok, false);
+});
+
+test('a pins file changed by an author who is not the machine identity is refused', () => {
+  const r = run({
+    author: 'someone-else',
+    nameStatus: 'M\twidgets/pins.json\n',
+    patch: '',
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /widgets\/pins\.json may change only by/);
+});
+
+test('a non-machine author who does not touch the pins file still passes', () => {
+  const r = run({ author: 'someone-else', nameStatus: 'M\tREADME.md\n', patch: '' });
+  assert.equal(r.applies, false);
+  assert.equal(r.ok, true);
+});
+
 // Integration: a scratch repository plays the pull request. The script is run
 // from this (base) copy against the scratch repository, the way the workflow
 // runs it from the base checkout. A pull request that edits the check itself
@@ -230,6 +333,7 @@ function prFixture(editPr) {
   const repo = scratchRepo();
   try {
     repo.write('Dockerfile', `${FROM_OLD}\nRUN true\n`);
+    repo.write('widgets/pins.json', PINS_OLD);
     repo.write('scripts/digest-line-scope.js', 'export const check = 1;\n');
     repo.write('.github/workflows/digest-line-scope.yml', 'name: x\n');
     const base = repo.commit('base');
@@ -248,7 +352,10 @@ function cleanup(repo) {
 }
 
 test('integration: a clean digest bump passes the base-branch check', () => {
-  const r = prFixture((repo) => repo.write('Dockerfile', `${FROM_NEW}\nRUN true\n`));
+  const r = prFixture((repo) => {
+    repo.write('Dockerfile', `${FROM_NEW}\nRUN true\n`);
+    repo.write('widgets/pins.json', PINS_NEW);
+  });
   try {
     assert.equal(r.result.status, 0, r.result.stdout + r.result.stderr);
     assert.match(r.result.stdout, /PASS: compared identity digest-bump-bot\[bot\]/);
@@ -260,6 +367,7 @@ test('integration: a clean digest bump passes the base-branch check', () => {
 test('integration: a PR that edits the check script alongside the bump is refused', () => {
   const r = prFixture((repo) => {
     repo.write('Dockerfile', `${FROM_NEW}\nRUN true\n`);
+    repo.write('widgets/pins.json', PINS_NEW);
     repo.write('scripts/digest-line-scope.js', 'process.exit(0);\n');
   });
   try {
@@ -283,6 +391,7 @@ test('integration: a PR that edits only the check script is refused', () => {
 test('integration: a PR that edits the workflow file is refused', () => {
   const r = prFixture((repo) => {
     repo.write('Dockerfile', `${FROM_NEW}\nRUN true\n`);
+    repo.write('widgets/pins.json', PINS_NEW);
     repo.write('.github/workflows/digest-line-scope.yml', 'name: no-op\n');
   });
   try {
