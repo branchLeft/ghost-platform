@@ -158,10 +158,14 @@ export type PromotionRequest = {
      */
     approval: Approval | null;
     /**
-     * The consent recorded with the request; null when none was recorded. An `essentials` request with null consent cannot be approved.
+     * The consent recorded with the request; null when none was recorded. An `essentials` request with null consent cannot be approved. The first consent recorded is kept here and is never replaced.
      */
     consent: ConsentRecord | null;
     demo_id: Uuid;
+    /**
+     * Consents the customer gave on asking again while this request was still pending, oldest first. Each is kept on record; none replaces `consent`.
+     */
+    repeat_consents: Array<ConsentRecord>;
     request_id: Uuid;
     requested_at: string;
     state: PromotionRequestState;

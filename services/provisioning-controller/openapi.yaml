@@ -123,7 +123,9 @@ paths:
 
         `consent`, when given, is the portal's record of the customer's consent
         to the exact words named by its `wording_version`. It is stored with
-        the request and returned with it. An `essentials` request approved
+        the request and returned with it. Asking again while the request is
+        pending, with consent, records it: the first consent stays in
+        `consent`, and a later one is kept in `repeat_consents`. An `essentials` request approved
         without one is refused (409 `consent-missing`).
       security:
         - tenantCredential: []
@@ -848,7 +850,7 @@ components:
       additionalProperties: false
     PromotionRequest:
       type: object
-      required: [request_id, tenant_id, demo_id, tier, state, requested_at, approval, consent]
+      required: [request_id, tenant_id, demo_id, tier, state, requested_at, approval, consent, repeat_consents]
       properties:
         request_id:
           $ref: '#/components/schemas/Uuid'
@@ -871,10 +873,19 @@ components:
         consent:
           description: >-
             The consent recorded with the request; null when none was recorded.
-            An `essentials` request with null consent cannot be approved.
+            An `essentials` request with null consent cannot be approved. The
+            first consent recorded is kept here and is never replaced.
           oneOf:
             - $ref: '#/components/schemas/ConsentRecord'
             - type: 'null'
+        repeat_consents:
+          type: array
+          description: >-
+            Consents the customer gave on asking again while this request was
+            still pending, oldest first. Each is kept on record; none replaces
+            `consent`.
+          items:
+            $ref: '#/components/schemas/ConsentRecord'
       additionalProperties: false
     PromotionRequestList:
       type: object
