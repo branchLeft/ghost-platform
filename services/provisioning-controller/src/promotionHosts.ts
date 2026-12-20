@@ -291,15 +291,22 @@ const keyOf = (history: History): string | undefined => {
   return at < 0 ? undefined : (history[at] as AttemptEvent).recipient;
 };
 
-/**
- * An earlier attempt's import passed and that attempt then ended (a failure or a reopen came after the
- * pass): its key is spent and the site holds an import this promotion must have emptied before a new one.
- */
-const keySpent = (history: History): boolean => {
-  const key = lastIndexOf(history, ['import-key']);
-  const passed = lastIndexOf(history, ['import-passed']);
-  return key >= 0 && passed > key && lastIndexOf(history, ['undrain', 'failure']) > passed;
+/** The key of this attempt: asked for under this approval and after the last failure. A new attempt asks again. */
+const keyOfAttempt = (history: History, approvalId: string | undefined): string | undefined => {
+  const at = lastIndexOf(history, ['import-key']);
+  if (at < 0 || at < lastIndexOf(history, ['failure'])) return undefined;
+  const event = history[at] as AttemptEvent;
+  return approvalId !== undefined && event.approvalId === approvalId ? event.recipient : undefined;
 };
+
+/** The two clean answers of `import-reset`: an earlier import emptied, or nothing imported to empty. */
+function parseImportReset(stdout: string, promotionId: string): 'emptied' | 'nothing' {
+  if (stdout === `import-reset promotion=${promotionId} state=awaiting\n`) return 'emptied';
+  for (const state of ['awaiting', 'none']) {
+    if (stdout === `import-reset promotion=${promotionId} state=${state} nothing-to-reset\n`) return 'nothing';
+  }
+  throw new ImportRefusal('reset-unreadable');
+}
 
 // ---- what a step is about ----
 
@@ -483,6 +490,8 @@ async function serve(
   if (earlier !== undefined && (await deps.marks.isPromoted?.(earlier)) === true) return;
   const id = await identify(deps, request);
   const { promotionId } = id;
+  // The approval's expiry comes first, before any step of any kind: an expired approval with publishing not attempted ends the attempt.
+  await requireExportWindow(deps, id);
   if (request.id !== 'check-promotion') await settleUndrain(deps, promotionId);
   switch (request.id) {
     case 'check-promotion': {
@@ -492,34 +501,30 @@ async function serve(
     }
     case 'import-key': {
       const history = await deps.ledger.history(promotionId);
-      if (keyOf(history) !== undefined && !keySpent(history)) return;
-      if (keySpent(history)) {
-        // An earlier attempt of this promotion passed its import and then failed: the tenant host empties that
-        // import itself, and refuses by name unless the site was never published, the import was this request's
-        // and this approval is valid and later. See `import-reset` in the promotion contract.
-        const earlier = parseImportStatus(await readStatus(deps, id), promotionId);
-        if (earlier === 'passed') {
-          if (id.record.approval === null) throw new ApprovalNotLive('no-approval-id');
-          const reset = tenantOk(
-            await deps.tenant.send('import-reset', id.slot, {
-              promotion: promotionId,
-              approval_id: id.record.approval.approval_id,
-              approved_at: id.record.approval.approved_at,
-            }),
-            'import-reset'
-          );
-          // The one answer: the earlier import is gone and the host waits for a new one. Anything else is not a reset.
-          if (reset.stdout !== `import-reset promotion=${promotionId} state=awaiting\n`) throw new ImportRefusal('reset-unreadable');
-          await deps.ledger.append({ promotionId, step: 'import-reset', at: at() });
-        }
-      }
+      const approval = id.record.approval;
+      if (approval === null) throw new ApprovalNotLive('no-approval-id');
+      // Once publishing was attempted the move is committed: a fresh approval carries it on, and starts no new attempt.
+      if (hasStep(history, 'publish-attempt') || keyOfAttempt(history, approval.approval_id) !== undefined) return;
+      // Every new attempt begins by asking the tenant host to reset, whatever our own records say. The host decides
+      // from its own: nothing imported is a clean answer, an earlier unpublished import of this request is emptied,
+      // anything else is refused by name. So our records and the host's can never disagree into a dead end.
+      const reset = tenantOk(
+        await deps.tenant.send('import-reset', id.slot, {
+          promotion: promotionId,
+          approval_id: approval.approval_id,
+          approved_at: approval.approved_at,
+        }),
+        'import-reset'
+      );
+      parseImportReset(reset.stdout, promotionId);
+      await deps.ledger.append({ promotionId, step: 'import-reset', approvalId: approval.approval_id, at: at() });
       const reply = tenantOk(
         await deps.tenant.send('import-key', id.slot, { promotion: promotionId }),
         'import-key'
       );
       const recipient = parseImportKeyReply(reply.stdout);
       await reverify(deps, request, id);
-      await deps.ledger.append({ promotionId, step: 'import-key', recipient, at: at() });
+      await deps.ledger.append({ promotionId, step: 'import-key', recipient, approvalId: approval.approval_id, at: at() });
       return;
     }
     case 'drain-demo': {
@@ -660,7 +665,7 @@ async function holds(deps: PromotionDeps, request: StepRequest): Promise<boolean
       // Asked again on every run: a dead or replaced approval must stop the steps after it, whatever was recorded.
       return false;
     case 'import-key':
-      return keyOf(history) !== undefined && !keySpent(history);
+      return hasStep(history, 'publish-attempt') || keyOfAttempt(history, text(request.inputs['approval_id'])) !== undefined;
     case 'drain-demo':
       return isClosed(history);
     case 'export-demo':
@@ -747,19 +752,7 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
       // A dead approval starts nothing. A reopen still owed (and no publishing attempted) is sent first.
       if (error instanceof ApprovalNotLive) {
         if (promotionId !== undefined) {
-          // An approval that ended by the clock before publishing is a failed attempt: it is marked, so the request can be approved again.
-          if (error.reason === 'approval-expired') {
-            await deps.ledger
-              .append({
-                promotionId,
-                step: 'failure',
-                failedStep: request.id,
-                reason: 'approval-expired',
-                approvalId: text(request.inputs['approval_id']),
-                at: deps.now().toISOString(),
-              })
-              .catch(() => undefined);
-          }
+          // An approval that ended by the clock before publishing is a failed attempt: settling marks it (once per approval), so the request can be approved again.
           await settleOne(deps, promotionId).catch(() => undefined);
         }
         throw new PermanentStepError(`${request.id}: ${error.message}`);

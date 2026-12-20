@@ -25,10 +25,10 @@ describe('1. whether the demo is closed is asked again, and a failed run does no
     const second = await w.run();
     expect(w.invariants()).toEqual([]);
     expect(w.published && w.demoOpen).toBe(false);
-    // Either it drained and exported again, or it refused; here the site is already imported, so it refuses.
-    expect(second).toMatchObject({ status: 'stopped' });
-    expect(w.published).toBe(false);
-    expect(w.demoOpen).toBe(true);
+    // The new attempt begins by asking the tenant host to empty the earlier import; it then imports once more and goes through.
+    expect(second).toMatchObject({ status: 'complete' });
+    expect(w.resets).toBe(1);
+    expect(w.promoted).toBe(true);
   });
 
   it('after an undrain a new run starts again from the drain with a new export, and an older bundle is never imported', async () => {
