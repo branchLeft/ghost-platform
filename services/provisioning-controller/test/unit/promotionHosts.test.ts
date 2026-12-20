@@ -87,31 +87,30 @@ describe('promotion steps', () => {
     expect(world.log.indexOf('write:ledger:export-demo')).toBeLessThan(world.log.indexOf('write:attempt-recorded'));
   });
 
-  it('no bundle byte is written to a record, and the spool copy goes once the import has passed', async () => {
+  it('no bundle byte is written to a record: only its size and digest, and the bytes stay on the demo host', async () => {
     const world = new PromotionWorld();
     await readyToExport(world);
     await step(world, 'export-demo');
-    expect(world.spool.size).toBe(1);
+    expect(world.bundlesAtDemo.size).toBe(1);
     await step(world, 'import-promotion');
-    expect(world.spool.size).toBe(0);
+    expect(world.ledger.find((e) => e.step === 'bundle-stored')).toMatchObject({ bundleLength: 9 });
     expect(JSON.stringify(world.ledger)).not.toContain('BUNDLE');
     expect(world.importsRun).toBe(1);
   });
 
-  it('refuses a bundle whose checksum does not match, and keeps nothing', async () => {
+  it('refuses a bundle the export names badly, and records nothing of it', async () => {
     const world = new PromotionWorld();
     await readyToExport(world);
-    const bytes = new TextEncoder().encode('BUNDLE-v1');
-    world.exportOverride = () => ({ code: 0, stdout: '', stderr: '', bundle: { length: bytes.byteLength, sha256: '0'.repeat(64), bytes } });
+    world.exportOverride = () => ({ code: 0, stdout: '', stderr: '', bundle: { length: 9, sha256: 'zz' } });
     await expect(step(world, 'export-demo')).rejects.toThrow(/bundle-sha256/);
-    expect(world.spool.size).toBe(0);
+    expect(world.ledger.some((e) => e.step === 'bundle-stored')).toBe(false);
   });
 
   it('a demo host that hands back no bundle refuses by name', async () => {
     const world = new PromotionWorld();
     await readyToExport(world);
     world.exportOverride = () => ({ code: 0, stdout: '', stderr: '' });
-    await expect(step(world, 'export-demo')).rejects.toThrow(/bundle-not-received/);
+    await expect(step(world, 'export-demo')).rejects.toThrow(/bundle-not-named/);
   });
 
   it('a demo host that refuses the verb is a permanent refusal with its reason', async () => {

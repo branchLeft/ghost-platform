@@ -215,7 +215,7 @@ describe('the switch', () => {
   });
 
   it('on: every missing setting is named, and the controller does not start', async () => {
-    for (const key of ['promotionDir', 'brokerUrl', 'brokerKeyFile', 'bindingsFile']) {
+    for (const key of ['promotionDir', 'brokerUrl', 'brokerKeyFile', 'bindingsFile', 'demoSsh']) {
       const w = await Workdir.create();
       try {
         const section: Record<string, unknown> = { ...configIn(w.dir), enabled: true };

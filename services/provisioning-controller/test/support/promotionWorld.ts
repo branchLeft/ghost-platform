@@ -89,7 +89,8 @@ export class PromotionWorld {
   promoted = false;
   readonly failedMarks: Array<[string, string]> = [];
   readonly ledger: Array<Record<string, unknown> & { promotionId: string; step: string }> = [];
-  readonly spool = new Map<string, Uint8Array>();
+  /** The finished bundle the demo host keeps, by attempt, until PROMOTED. */
+  readonly bundlesAtDemo = new Map<string, Uint8Array>();
   readonly history: StateRecord[] = [];
   // ---- what happened ----
   readonly log: string[] = [];
@@ -230,11 +231,12 @@ export class PromotionWorld {
     }
     const bytes = new TextEncoder().encode(`BUNDLE-v${this.demoVersion}`);
     this.exportVersions.push(this.demoVersion);
+    this.bundlesAtDemo.set(attemptId, bytes);
     return {
       code: 0,
       stdout: '',
       stderr: '',
-      bundle: { length: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex'), bytes },
+      bundle: { length: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') },
     };
   };
 
@@ -276,6 +278,34 @@ export class PromotionWorld {
     this.tenantKeyLive = true;
     this.tick('import-key');
     return { code: 0, stdout: `${KEY}\n`, stderr: '' };
+  };
+
+  /** The demo host's discard-bundle: the kept bundle for that attempt goes; repeated is harmless. */
+  readonly discard: string[] = [];
+  readonly discardBundle = async (slot: string, attemptId: string, _document: string): Promise<void> => {
+    this.guard();
+    this.log.push(`discard-bundle ${slot} ${attemptId}`);
+    this.discard.push(attemptId);
+    this.bundlesAtDemo.delete(attemptId);
+  };
+
+  /** The bundle's journey: the demo host's send-bundle for this attempt, piped into the tenant host's import. */
+  readonly pipe = async (t: {
+    demoSlot: string;
+    attemptId: string;
+    document: string;
+    tenantSlug: string;
+    header: string;
+    length: number;
+  }): Promise<Reply> => {
+    this.guard();
+    this.log.push(`send-bundle ${t.demoSlot} ${t.attemptId}`);
+    const command = exportParseCommand(`export-approved ${t.demoSlot} ${t.attemptId}`);
+    const bytes = this.bundlesAtDemo.get(t.attemptId);
+    if (command === undefined || bytes === undefined) return { code: 2, stdout: '', stderr: 'refused reason=no-bundle\n' };
+    const verdict = exportParseDocument(t.document, command, { demoId: DEMO_ID }, NOW);
+    if (!verdict.ok) return { code: 2, stdout: '', stderr: `refused reason=${verdict.reason}\n` };
+    return this.tenantStream(t.tenantSlug, t.header, bytes);
   };
 
   readonly tenantStream = async (slug: string, header: string, body: Uint8Array): Promise<Reply> => {
@@ -396,22 +426,6 @@ export class PromotionWorld {
         exportSent: async (attemptId: string) =>
           this.ledger.some((e) => e['attemptId'] === attemptId && e.step === 'export-demo'),
       },
-      spool: {
-        put: async (id: string, bytes: Uint8Array) => {
-          this.guard();
-          this.spool.set(id, bytes);
-          this.tick('spool-put');
-        },
-        take: async (id: string) => {
-          this.guard();
-          return this.spool.get(id);
-        },
-        drop: async (id: string) => {
-          this.guard();
-          this.spool.delete(id);
-          this.tick('spool-drop');
-        },
-      },
       marks: {
         markFailed: async (promotionId: string, step: string) => {
           this.guard();
@@ -428,8 +442,9 @@ export class PromotionWorld {
           return world.markPromotedReply;
         },
       },
-      tenant: { send: this.tenantSend, stream: this.tenantStream },
-      demo: { exportApproved: this.demoExport },
+      tenant: { send: this.tenantSend },
+      transfer: { pipe: this.pipe },
+      demo: { exportApproved: this.demoExport, discardBundle: this.discardBundle },
       ...(this.noDrainClient ? {} : { drain: { drain: this.brokerDrain, undrain: this.brokerUndrain } }),
       steps: {
         isComplete: async (key: string) =>

@@ -313,24 +313,31 @@ export function receiveBundle(
   return bytes;
 }
 
+/** What the export names of its bundle: a whole size within the ceiling and a sha256, or it is refused. */
+export function checkBundleNamed(named: { readonly length: number; readonly sha256: string }): void {
+  if (!Number.isInteger(named.length) || named.length <= 0 || named.length > MAX_BUNDLE_BYTES) {
+    throw new ImportRefusal('bundle-length');
+  }
+  if (!/^[0-9a-f]{64}$/.test(named.sha256)) throw new ImportRefusal('bundle-sha256');
+}
+
 /** The first line of the import stream, the fields the tenant host reads (`IMPORT_HEADER_KEYS`). */
 export function importHeaderLine(fields: {
   readonly promotionId: string;
   readonly colour: 'a' | 'b';
   readonly demoOrigin: string;
-  readonly bytes: Uint8Array;
+  /** The size and sha256 the export named; the tenant host checks the stream against them before it decrypts anything. */
+  readonly named: { readonly length: number; readonly sha256: string };
 }): string {
   if (!PROMOTION_ID_TENANT.test(fields.promotionId)) throw new ImportRefusal('bad-field', ['promotion']);
   if (!SITE_URL.test(fields.demoOrigin)) throw new ImportRefusal('bad-field', ['demo_origin']);
-  if (fields.bytes.byteLength <= 0 || fields.bytes.byteLength > MAX_BUNDLE_BYTES) {
-    throw new ImportRefusal('bundle-length');
-  }
+  checkBundleNamed(fields.named);
   const header = {
     promotion: fields.promotionId,
     colour: fields.colour,
     demo_origin: fields.demoOrigin,
-    sha256: createHash('sha256').update(fields.bytes).digest('hex'),
-    length: fields.bytes.byteLength,
+    sha256: fields.named.sha256,
+    length: fields.named.length,
   };
   const line = `${JSON.stringify(header)}\n`;
   if (Buffer.byteLength(line, 'utf8') > HEADER_LIMIT) throw new ImportRefusal('bad-field', ['header']);

@@ -275,5 +275,24 @@ describe('every ending has a way out (fifth review)', () => {
     };
     for (let pass = 0; pass < 3; pass += 1) await w.runWith(wiredPorts(w, config, portal(w), NOW, 99));
     expect(w.alerts.some((a) => a.includes(PROMO))).toBe(true);
+
+describe('the kept bundle is discarded', () => {
+  it('after PROMOTED, and after a reopen that ends an attempt', async () => {
+    const done = new PromotionWorld();
+    expect(await done.runWith(wiredPorts(done, configIn(dir), portal(done)))).toMatchObject({ status: 'complete' });
+    expect(done.calls('discard-bundle').length).toBe(1);
+    const root2 = mkdtempSync(join(tmpdir(), 'pc-ends2-'));
+    try {
+      const w = new PromotionWorld();
+      const config = configIn(root2);
+      w.onHostCall = (l) => {
+        if (l === 'import') throw new PermanentStepError('refused: stream-sha256');
+      };
+      await w.runWith(wiredPorts(w, config, portal(w)));
+      expect(w.demoOpen).toBe(true);
+      expect(w.calls('discard-bundle').length).toBe(1);
+    } finally {
+      rmSync(root2, { recursive: true, force: true });
+    }
   });
 });
