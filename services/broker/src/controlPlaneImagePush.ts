@@ -18,6 +18,7 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { type PushImageResult, pushImage } from './controlPlanePush.js';
 
@@ -52,6 +53,8 @@ export interface PushOciImageArgs {
   readonly tarPath: string;
   readonly deps: ImageProvenanceDeps;
   readonly nowSeconds?: number;
+  /** Refuses a saved tar larger than this before anything is sent; the receiver refuses the same size. */
+  readonly maxBytes?: number;
 }
 
 export interface PushOciImageResult {
@@ -104,6 +107,14 @@ export async function pushOciImage(args: PushOciImageArgs): Promise<PushOciImage
   }
 
   await deps.save(ref, args.tarPath);
+  if (args.maxBytes !== undefined) {
+    const { size } = await stat(args.tarPath);
+    if (size > args.maxBytes) {
+      throw new ImageRefusedError(
+        `the saved image is ${size} bytes, over the ${args.maxBytes}-byte limit`
+      );
+    }
+  }
   const tarDigest = await sha256File(args.tarPath);
 
   const push = await pushImage({

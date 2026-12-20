@@ -22,6 +22,8 @@ export interface BrokerConfig {
   readonly imageMaxBytes: number;
   /** Ed25519 public key the caller's (portal/reaper/harness) requests are verified against. */
   readonly verifyKey: Buffer;
+  /** Optional second key, accepted only on POST /image (see AuthDeps.imageVerifyKey). */
+  readonly imageVerifyKey?: Buffer;
   /** How old a request's timestamp may be before it is refused as stale. */
   readonly replayWindowSeconds: number;
   /** The forced-command wrapper LLD-2 §02 enumerates in sudoers -- overridable so a sandbox can substitute a non-privileged stand-in. */
@@ -197,6 +199,12 @@ export function loadConfig(
       'BROKER_VERIFY_KEY_FILE must hold exactly 32 raw bytes (an Ed25519 public key)'
     );
   }
+  const imageVerifyKey = env.BROKER_IMAGE_VERIFY_KEY_FILE
+    ? readKey(env.BROKER_IMAGE_VERIFY_KEY_FILE)
+    : undefined;
+  if (imageVerifyKey !== undefined && imageVerifyKey.length !== 32) {
+    throw new Error('BROKER_IMAGE_VERIFY_KEY_FILE must hold exactly 32 raw bytes');
+  }
   const wrapper = wrapperConfigFromEnv(env);
   return {
     port: positiveInteger(env, 'PORT', 8090, 65535),
@@ -214,6 +222,7 @@ export function loadConfig(
       16 * 1024 * 1024 * 1024
     ),
     verifyKey,
+    ...(imageVerifyKey === undefined ? {} : { imageVerifyKey }),
     replayWindowSeconds: positiveInteger(env, 'BROKER_REPLAY_WINDOW_SECONDS', 60, 3600),
     wrapperCommand: wrapper.command,
     wrapperPrefix: wrapper.prefix,
