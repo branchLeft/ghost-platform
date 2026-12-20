@@ -35,6 +35,8 @@ export const ENTRY_VERBS = [
   'enable',
   'key',
   'owner',
+  // A promotion's site only (shared-infra#1661): writes the awaiting-import record before the stack.
+  'await-import',
 ] as const;
 export type EntryVerb = (typeof ENTRY_VERBS)[number];
 
@@ -287,6 +289,13 @@ export class TenantEntryHost implements HostEntryPoint {
       throw new PermanentStepError('the secrets step is not done on the host; no stack is sent');
     }
     if (status.stack) return;
+    // A site made for a promotion gets its awaiting-import record before its stack is in place,
+    // which is before Ghost first starts; the host refuses it once a stack is there. A direct
+    // sign-up carries no promotion id and sends nothing more than it always did.
+    const promotion = request.inputs['promotion_id'];
+    if (typeof promotion === 'string' && promotion !== '') {
+      await this.call('await-import', slug, { promotion });
+    }
     const parameters = await this.options.inputs.stack(request, status.claim);
     // Exactly the three fields, picked here: whatever else a provider returned is not sent.
     await this.call('stack', slug, {

@@ -10,7 +10,7 @@
  * What a promotion rests on, and how a rerun is kept safe: `docs/promotion-hosts.md`.
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PermanentStepError } from './errors.js';
 import type { HostEntryPoint, HostPorts, StepRequest } from './executePorts.js';
 import {
@@ -24,6 +24,7 @@ import {
   parseImportStatus,
   receiveBundle,
   type PromotionRecord,
+  MAX_APPROVAL_WINDOW_MS,
 } from './promotionImport.js';
 import { ENTRY_EXIT, type EntryReply } from './tenantEntryHost.js';
 import type { StepId } from './plan.js';
@@ -45,6 +46,17 @@ const GUARDED_STEP_IDS: readonly StepId[] = ['enrol-backups', 'publish-hostnames
 /** How many unavailable answers in a row end a step: the executor's own default tries. */
 export const UNAVAILABLE_LIMIT = 3;
 /** How many times a cut-short undrain is sent before the step stops and says the demo may be drained. */
+/** Between cut-short undrains: past the broker's longest answer (34 s), so its slot lock can have ended. */
+export const UNDRAIN_WAIT_MS = 40_000;
+
+/** The run's approval is not the request's live one, or it has expired for an export: nothing is touched, and nothing is marked. */
+export class ApprovalNotLive extends ImportRefusal {
+  constructor(reason: string) {
+    super(reason);
+    this.name = 'ApprovalNotLive';
+  }
+}
+
 export const UNDRAIN_TRIES = 5;
 
 /** What the broker's `/demo-drain` said: `drained` only when both colours are closed and the edge has noticed. */
@@ -96,7 +108,14 @@ export type LedgerStep =
   | 'undrain-pending'
   | 'undrain'
   | 'demo-gone'
-  | 'publish-attempt';
+  | 'publish-attempt'
+  | 'failure'
+  | 'failure-marked'
+  | 'import-reset'
+  | 'publishing-told'
+  | 'reopen-refused'
+  | 'stopped-after-publish'
+  | 'person-needed';
 
 /** One fact about a promotion, appended in order. Never a key except the public half. */
 export interface AttemptEvent {
@@ -108,12 +127,19 @@ export interface AttemptEvent {
   /** On a drain: what was drained, so an undrain closes exactly that. */
   readonly drainSlot?: string;
   readonly hostname?: string;
+  /** For `failure`: the step that stopped the move and a short word for why. */
+  readonly failedStep?: string;
+  /** For `drain-asked`: the approval the closing was begun under. */
+  readonly approvalId?: string;
+  readonly reason?: string;
 }
 
 export interface AttemptLedger {
   /** Durable before it resolves. */
   append(event: AttemptEvent): Promise<void>;
   history(promotionId: string): Promise<readonly AttemptEvent[]>;
+  /** Every promotion the ledger holds a fact for, so owed reopens can be found before anything is planned. */
+  promotions?(): Promise<readonly string[]>;
 }
 
 /** The encrypted bundle, held on the controller's disk until the import has passed. */
@@ -138,7 +164,7 @@ export interface PromotionMarks {
 /** The tenant host's import verbs, as shared-infra#1661 has them: JSON for `import-key` and `import-status`, a header line then the bytes for `import`. */
 export interface TenantImportTransport {
   send(
-    verb: 'import-key' | 'import-status',
+    verb: 'import-key' | 'import-status' | 'import-reset' | 'import-publishing',
     slug: string,
     payload?: Readonly<Record<string, unknown>>
   ): Promise<EntryReply>;
@@ -159,6 +185,8 @@ export interface DemoExportTransport {
 }
 
 export interface PromotionDeps {
+  /** Tells the owner, by name, that a move needs a person. Never silent: a missing one is a bug, so wiring always supplies it. */
+  readonly alert?: (message: string) => Promise<void>;
   readonly source: PromotionSource;
   readonly ledger: AttemptLedger;
   readonly spool: BundleSpool;
@@ -176,6 +204,8 @@ export interface PromotionDeps {
   readonly unavailableLimit?: number;
   /** Tries of a cut-short undrain. Default `UNDRAIN_TRIES`. */
   readonly undrainTries?: number;
+  /** Waits between cut-short undrains; a test passes a recorder. Default a real timer. */
+  sleep?(ms: number): Promise<void>;
 }
 
 const text = (value: unknown): string | undefined =>
@@ -187,10 +217,25 @@ const DEMO_SLOT = /^demo-[0-9]{1,2}$/;
 const HOSTNAME = /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/;
 
 /** A tenant host reply as the executor needs it: done, a permanent refusal, or a retry. */
+/**
+ * The two refusals of `import-reset` that no controller can settle: somebody used the site while a killed reset was
+ * unfinished (`reset-site-changed`), or a reset is still unfinished (`reset-unfinished`). Nothing may be emptied and a
+ * person must decide. Each ends the attempt under its own word, which is also the failure reason the store is given.
+ */
+export const PERSON_WORDS = ['reset-site-changed', 'reset-unfinished'] as const;
+export class ResetNeedsPerson extends ImportRefusal {
+  constructor(word: string) {
+    super(word);
+    this.name = 'ResetNeedsPerson';
+  }
+}
+
 function tenantOk(reply: EntryReply, verb: string): EntryReply {
   if (reply.code === ENTRY_EXIT.done) return reply;
   const word = reply.stderr.replace(/^refused: /m, '').split('\n')[0] ?? '';
   if (reply.code === ENTRY_EXIT.refused) {
+    if (verb === 'import-reset' && (PERSON_WORDS as readonly string[]).includes(word))
+      throw new ResetNeedsPerson(word);
     throw new PermanentStepError(
       `tenant entry refused ${verb} with ${/^[a-z-]{1,40}$/.test(word) ? word : 'unreadable'}`
     );
@@ -243,6 +288,50 @@ const keyOf = (history: History): string | undefined => {
   return at < 0 ? undefined : (history[at] as AttemptEvent).recipient;
 };
 
+/** The key of this attempt: asked for under this approval and after the last failure. A new attempt asks again. */
+const keyOfAttempt = (history: History, approvalId: string | undefined): string | undefined => {
+  const at = lastIndexOf(history, ['import-key']);
+  if (at < 0 || at < lastIndexOf(history, ['failure'])) return undefined;
+  const event = history[at] as AttemptEvent;
+  return approvalId !== undefined && event.approvalId === approvalId ? event.recipient : undefined;
+};
+
+/** The answer of `import-publishing` (golden, shared-infra#1661): the host wrote and synced its record, and only then does the edge go. */
+function parseImportPublishing(stdout: string, promotionId: string): void {
+  if (stdout !== `import-publishing promotion=${promotionId} state=publishing\n`)
+    throw new ImportRefusal('publishing-unreadable');
+}
+
+/** The attempt of an import: a pattern the host accepts, the same for the same try, new after each failure. */
+const attemptFor = (promotionId: string, approvalId: string, history: History): string =>
+  createHash('sha256')
+    .update(
+      `${promotionId}\n${approvalId}\n${String(history.filter((e) => e.step === 'failure').length)}`
+    )
+    .digest('hex')
+    .slice(0, 40);
+
+/** The attempt the key of this approval was made for: the import is sent under it. */
+const attemptOf = (history: History, approvalId: string | undefined): string => {
+  const at = lastIndexOf(history, ['import-key']);
+  const attempt = at < 0 ? undefined : (history[at] as AttemptEvent).attemptId;
+  if (
+    attempt === undefined ||
+    approvalId === undefined ||
+    (history[at] as AttemptEvent).approvalId !== approvalId
+  ) {
+    throw new ImportRefusal('no-key');
+  }
+  return attempt;
+};
+
+/** The two clean answers of `import-reset`: an earlier import emptied, or nothing imported to empty. */
+function parseImportReset(stdout: string, promotionId: string): 'emptied' | 'nothing' {
+  if (stdout === `import-reset promotion=${promotionId} state=awaiting\n`) return 'emptied';
+  if (stdout === `import-reset promotion=${promotionId} state=none\n`) return 'nothing';
+  throw new ImportRefusal('reset-unreadable');
+}
+
 // ---- what a step is about ----
 
 interface Identity {
@@ -279,6 +368,16 @@ async function identify(deps: PromotionDeps, request: StepRequest): Promise<Iden
   if (record === undefined) throw new ImportRefusal('no-promotion-record');
   if (record.request_id !== promotionId) throw new ImportRefusal('record-mismatch', ['request']);
   if (record.tenant_id !== tenantId) throw new ImportRefusal('record-mismatch', ['tenant']);
+  // Every run carries the approval it began under; it must be the request's live one, now.
+  const runApproval = text(request.inputs['approval_id']);
+  if (runApproval === undefined) throw new ApprovalNotLive('no-approval-id');
+  if (
+    record.state !== 'approved' ||
+    record.approval === null ||
+    record.approval.approval_id !== runApproval
+  ) {
+    throw new ApprovalNotLive('approval-not-live');
+  }
   const binding = await deps.source.demoBindingOf(record.demo_id);
   if (!DEMO_SLOT.test(binding.exportSlot)) throw new ImportRefusal('bad-field', ['demo_slot']);
   if (!DRAIN_SLOT.test(binding.drainSlot)) throw new ImportRefusal('bad-field', ['drain_slot']);
@@ -360,10 +459,24 @@ async function sendUndrain(
       return;
     }
     if (reply === 'refused') {
+      await deps.ledger.append({ promotionId, step: 'reopen-refused', at: at() });
+      const refusals = (await deps.ledger.history(promotionId)).filter(
+        (e) => e.step === 'reopen-refused'
+      ).length;
+      if (refusals >= 3) {
+        await deps.alert?.(
+          `promotion ${promotionId}: the broker has refused ${String(refusals)} times to reopen the demo; it may still be closed`
+        );
+      }
       throw new PermanentStepError(
         'the broker refused to reopen the demo: it may still be drained'
       );
     }
+    // Cut short: the broker may still hold its slot lock. Wait it out before the next try.
+    if (attempt < tries)
+      await (deps.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))))(
+        UNDRAIN_WAIT_MS
+      );
   }
   throw new PermanentStepError(
     'undrain of the demo was not confirmed: the demo may still be drained'
@@ -377,25 +490,10 @@ async function settleUndrain(deps: PromotionDeps, promotionId: string): Promise<
     await sendUndrain(deps, promotionId, history);
 }
 
-/**
- * Undrains the demo after a failure before PROMOTED: exactly what was drained. Not when nothing is
- * closed, and never once publishing may have happened (a `publish-attempt` is in the ledger).
- */
-async function undrainAfterFailure(deps: PromotionDeps, promotionId: string): Promise<void> {
-  const history = await deps.ledger.history(promotionId);
-  if (hasStep(history, 'publish-attempt')) return;
-  const last = lastDrainFact(history)?.step;
-  if (last !== 'drain-asked' && last !== 'drain-demo' && last !== 'undrain-pending') return;
-  await sendUndrain(deps, promotionId, history);
-}
-
 // ---- the tenant host ----
 
 async function readStatus(deps: PromotionDeps, id: Identity) {
-  const reply = tenantOk(
-    await deps.tenant.send('import-status', id.slot, { promotion: id.promotionId }),
-    'import-status'
-  );
+  const reply = tenantOk(await deps.tenant.send('import-status', id.slot), 'import-status');
   return reply.stdout;
 }
 
@@ -419,6 +517,15 @@ const BEFORE_PROMOTED: readonly StepId[] = [
   'publish-hostnames',
 ];
 
+/** An export is still needed only before publishing was attempted; the approval's 24 hours bind it then, and not after. */
+async function requireExportWindow(deps: PromotionDeps, id: Identity): Promise<void> {
+  const history = await deps.ledger.history(id.promotionId);
+  if (hasStep(history, 'publish-attempt')) return;
+  const approvedAt = id.record.approval === null ? NaN : Date.parse(id.record.approval.approved_at);
+  if (!(deps.now().getTime() <= approvedAt + MAX_APPROVAL_WINDOW_MS))
+    throw new ApprovalNotLive('approval-expired');
+}
+
 async function serve(
   deps: PromotionDeps,
   request: StepRequest,
@@ -430,6 +537,8 @@ async function serve(
   if (earlier !== undefined && (await deps.marks.isPromoted?.(earlier)) === true) return;
   const id = await identify(deps, request);
   const { promotionId } = id;
+  // The approval's expiry comes first, before any step of any kind: an expired approval with publishing not attempted ends the attempt.
+  await requireExportWindow(deps, id);
   if (request.id !== 'check-promotion') await settleUndrain(deps, promotionId);
   switch (request.id) {
     case 'check-promotion': {
@@ -439,17 +548,56 @@ async function serve(
     }
     case 'import-key': {
       const history = await deps.ledger.history(promotionId);
-      if (keyOf(history) !== undefined) return;
+      const approval = id.record.approval;
+      if (approval === null) throw new ApprovalNotLive('no-approval-id');
+      // Once publishing was attempted the move is committed: a fresh approval carries it on, and starts no new attempt.
+      if (
+        hasStep(history, 'publish-attempt') ||
+        keyOfAttempt(history, approval.approval_id) !== undefined
+      )
+        return;
+      // Every new attempt begins by asking the tenant host to reset, whatever our own records say. The host decides
+      // from its own: nothing imported is a clean answer, an earlier unpublished import of this request is emptied,
+      // anything else is refused by name. So our records and the host's can never disagree into a dead end.
+      const reset = tenantOk(
+        await deps.tenant.send('import-reset', id.slot, {
+          promotion: promotionId,
+          approval_id: approval.approval_id,
+          approved_at: approval.approved_at,
+        }),
+        'import-reset'
+      );
+      parseImportReset(reset.stdout, promotionId);
+      await deps.ledger.append({
+        promotionId,
+        step: 'import-reset',
+        approvalId: approval.approval_id,
+        at: at(),
+      });
+      // One try at this promotion's import under this approval; a retry after a failure is a new one. The same try asked again gets the same key.
+      const attempt = attemptFor(promotionId, approval.approval_id, history);
       const reply = tenantOk(
-        await deps.tenant.send('import-key', id.slot, { promotion: promotionId }),
+        await deps.tenant.send('import-key', id.slot, {
+          promotion: promotionId,
+          attempt,
+          approved_at: approval.approved_at,
+        }),
         'import-key'
       );
       const recipient = parseImportKeyReply(reply.stdout);
       await reverify(deps, request, id);
-      await deps.ledger.append({ promotionId, step: 'import-key', recipient, at: at() });
+      await deps.ledger.append({
+        promotionId,
+        step: 'import-key',
+        recipient,
+        approvalId: approval.approval_id,
+        attemptId: attempt,
+        at: at(),
+      });
       return;
     }
     case 'drain-demo': {
+      await requireExportWindow(deps, id);
       const before = await deps.ledger.history(promotionId);
       // Recorded before the first call: a broker that closes the demo and then fails to answer
       // leaves the demo closed, and any later stop must still reopen it.
@@ -457,6 +605,7 @@ async function serve(
         await deps.ledger.append({
           promotionId,
           step: 'drain-asked',
+          approvalId: id.record.approval?.approval_id,
           drainSlot: id.binding.drainSlot,
           hostname: id.binding.hostname,
           at: at(),
@@ -475,6 +624,7 @@ async function serve(
       return;
     }
     case 'export-demo': {
+      await requireExportWindow(deps, id);
       await closeDemo(deps, request, id);
       const history = await deps.ledger.history(promotionId);
       if (!isClosed(history)) throw new ImportRefusal('demo-not-closed');
@@ -519,6 +669,7 @@ async function serve(
           throw new ImportRefusal('no-bundle');
         const header = importHeaderLine({
           promotionId,
+          attempt: attemptOf(history, id.record.approval?.approval_id),
           colour: await deps.colourOf(id.slot),
           demoOrigin: await deps.source.demoOriginOf(id.record.demo_id),
           bytes,
@@ -550,12 +701,27 @@ async function serve(
     }
     case 'publish-hostnames': {
       await closeDemo(deps, request, id);
-      await requirePassedImport(deps, request, id);
-      const history = await deps.ledger.history(promotionId);
-      // Before the edge is asked: from here publishing may have happened, so the demo is never undrained.
+      let history = await deps.ledger.history(promotionId);
+      // Once the host was told, the decision was made on a verified import: later passes carry it on and verify nothing more.
+      if (!hasStep(history, 'publishing-told')) await requirePassedImport(deps, request, id);
+      // From the moment the host is called, publishing counts as attempted: the demo is never undrained, nothing is reset.
       if (!hasStep(history, 'publish-attempt')) {
         await deps.ledger.append({ promotionId, step: 'publish-attempt', at: at() });
       }
+      // The edge publishes and the tenant host cannot see it: straight before, the host is told, and the edge goes only on its answer.
+      const approval = id.record.approval;
+      if (approval === null) throw new ApprovalNotLive('no-approval-id');
+      const told = tenantOk(
+        await deps.tenant.send('import-publishing', id.slot, {
+          promotion: promotionId,
+          approval_id: approval.approval_id,
+        }),
+        'import-publishing'
+      );
+      parseImportPublishing(told.stdout, promotionId);
+      history = await deps.ledger.history(promotionId);
+      if (!hasStep(history, 'publishing-told'))
+        await deps.ledger.append({ promotionId, step: 'publishing-told', at: at() });
       await delegate.run(request);
       return;
     }
@@ -590,8 +756,14 @@ async function holds(deps: PromotionDeps, request: StepRequest): Promise<boolean
   if ((await deps.marks.isPromoted?.(promotionId)) === true) return true;
   const history = await deps.ledger.history(promotionId);
   switch (request.id) {
+    case 'check-promotion':
+      // Asked again on every run: a dead or replaced approval must stop the steps after it, whatever was recorded.
+      return false;
     case 'import-key':
-      return keyOf(history) !== undefined;
+      return (
+        hasStep(history, 'publish-attempt') ||
+        keyOfAttempt(history, text(request.inputs['approval_id'])) !== undefined
+      );
     case 'drain-demo':
       return isClosed(history);
     case 'export-demo':
@@ -604,6 +776,67 @@ async function holds(deps: PromotionDeps, request: StepRequest): Promise<boolean
       return false;
     default:
       return true;
+  }
+}
+
+/**
+ * What is still owed for one promotion, settled in this order: the demo reopened if this controller closed it
+ * and the move has ended (a failure is recorded, the approval is dead, replaced or expired); then the failed
+ * mark. Never once publishing was attempted. A reopen that is not confirmed ends it with the mark unwritten.
+ */
+export async function settleOne(deps: PromotionDeps, promotionId: string): Promise<void> {
+  if ((await deps.marks.isPromoted?.(promotionId)) === true) return;
+  let history = await deps.ledger.history(promotionId);
+  if (hasStep(history, 'publish-attempt')) return;
+  const record = await deps.source.record(promotionId);
+  const live =
+    record?.state === 'approved' && record.approval !== null ? record.approval : undefined;
+  const expired =
+    live !== undefined &&
+    !(deps.now().getTime() <= Date.parse(live.approved_at) + MAX_APPROVAL_WINDOW_MS);
+  // An approval that ran out before publishing, and has not been failed yet, ends its attempt now.
+  if (live !== undefined && expired) {
+    const earlier = history[lastIndexOf(history, ['failure'])];
+    if (earlier === undefined || earlier.approvalId !== live.approval_id) {
+      await deps.ledger.append({
+        promotionId,
+        step: 'failure',
+        failedStep: 'check-promotion',
+        reason: 'approval-expired',
+        approvalId: live.approval_id,
+        at: deps.now().toISOString(),
+      });
+      history = await deps.ledger.history(promotionId);
+    }
+  }
+  const failureAt = lastIndexOf(history, ['failure']);
+  const askedAt = lastIndexOf(history, ['drain-asked']);
+  const failed = failureAt >= 0 && failureAt > askedAt;
+  const last = lastDrainFact(history)?.step;
+  const closed = last === 'drain-asked' || last === 'drain-demo' || last === 'undrain-pending';
+  if (closed && !failed) {
+    const under = history[askedAt]?.approvalId;
+    const dead =
+      live === undefined || (under !== undefined && live.approval_id !== under) || expired;
+    if (!dead) return;
+  }
+  if (closed) {
+    await sendUndrain(deps, promotionId, history);
+    history = await deps.ledger.history(promotionId);
+  }
+  if (failed && lastIndexOf(history, ['failure-marked']) < failureAt) {
+    await deps.marks.markFailed(
+      promotionId,
+      (history[failureAt]?.failedStep ?? 'unknown') as StepId
+    );
+    await deps.ledger.append({ promotionId, step: 'failure-marked', at: deps.now().toISOString() });
+  }
+}
+
+/** Settles everything owed, for every promotion the ledger holds, before anything is planned. One that cannot be settled is left for the next pass. */
+export async function settleAll(deps: PromotionDeps): Promise<void> {
+  for (const promotionId of (await deps.ledger.promotions?.()) ?? []) {
+    await settleOne(deps, promotionId).catch(() => undefined);
   }
 }
 
@@ -620,6 +853,14 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
       return;
     } catch (error) {
       const promotionId = text(request.inputs['promotion_id']);
+      // A dead approval starts nothing. A reopen still owed (and no publishing attempted) is sent first.
+      if (error instanceof ApprovalNotLive) {
+        if (promotionId !== undefined) {
+          // An approval that ended by the clock before publishing is a failed attempt: settling marks it (once per approval), so the request can be approved again.
+          await settleOne(deps, promotionId).catch(() => undefined);
+        }
+        throw new PermanentStepError(`${request.id}: ${error.message}`);
+      }
       let failure: Error | undefined;
       if (error instanceof PermanentStepError) failure = error;
       else if (error instanceof ImportRefusal)
@@ -635,8 +876,50 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
       }
       if (failure === undefined || promotionId === undefined) throw error;
       unavailable.delete(request.key);
-      await deps.marks.markFailed(promotionId, request.id);
-      await undrainAfterFailure(deps, promotionId);
+      const history = await deps.ledger.history(promotionId);
+      // Once publishing was attempted the move is never failed and the demo not reopened: the next pass carries it on.
+      if (hasStep(history, 'publish-attempt')) {
+        await deps.ledger.append({
+          promotionId,
+          step: 'stopped-after-publish',
+          at: deps.now().toISOString(),
+        });
+        const stops = (await deps.ledger.history(promotionId)).filter(
+          (e) => e.step === 'stopped-after-publish'
+        ).length;
+        if (stops >= 3) {
+          await deps.alert?.(
+            `promotion ${promotionId}: publishing was attempted and the move has stopped ${String(stops)} times at ${request.id}; it needs a person`
+          );
+        }
+      }
+      if (hasStep(history, 'publish-attempt'))
+        throw new Error(`${failure.message} (publishing was attempted: the next pass carries on)`);
+      // Reopen first, mark failed second: whatever stops the move, the demo is open before anything can refuse.
+      await deps.ledger.append({
+        promotionId,
+        step: 'failure',
+        failedStep: request.id,
+        reason: error instanceof ResetNeedsPerson ? error.reason : failure.message.slice(0, 120),
+        approvalId: text(request.inputs['approval_id']),
+        at: deps.now().toISOString(),
+      });
+      // A refusal that needs a person tells the owner at its first occurrence, once, by request and word: no customer data.
+      if (
+        error instanceof ResetNeedsPerson &&
+        !hasStep(await deps.ledger.history(promotionId), 'person-needed')
+      ) {
+        await deps.alert?.(
+          `promotion ${promotionId}: the tenant host refused to reset the earlier import (${error.reason}); a person must decide`
+        );
+        await deps.ledger.append({
+          promotionId,
+          step: 'person-needed',
+          reason: error.reason,
+          at: deps.now().toISOString(),
+        });
+      }
+      await settleOne(deps, promotionId);
       throw failure;
     }
   };
