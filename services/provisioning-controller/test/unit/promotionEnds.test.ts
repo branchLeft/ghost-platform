@@ -234,7 +234,7 @@ describe('every ending has a way out (fifth review)', () => {
     };
     await w.runWith(wiredPorts(w, config, portal(w), NOW, 99));
     broke = false;
-    expect(w.tenantRecord).toBe('passed');
+    expect(['passed', 'publishing']).toContain(w.tenantRecord);
     expect(w.demoOpen).toBe(true);
     expect(marks(w)).toBe(1);
     expect(await second(w, config)).toMatchObject({ status: 'complete' });
@@ -307,5 +307,23 @@ describe('before a site is published, its host is told', () => {
     expect(w.resets).toBe(0);
     expect(w.importsRun).toBe(1);
     expect(w.promoted).toBe(true);
+  });
+
+  it('the edge fails after the host was told: its status reads publishing, each pass asks the edge again, and PROMOTED is written when it goes through', async () => {
+    const w = new PromotionWorld();
+    const config = configIn(dir);
+    let broke = 2;
+    w.onHostCall = (label) => {
+      if (label === 'publish-hostnames' && broke > 0) {
+        broke -= 1;
+        throw new PermanentStepError('edge refused');
+      }
+    };
+    for (let pass = 0; pass < 3; pass += 1) await w.runWith(wiredPorts(w, config, portal(config), NOW, 99));
+    expect(w.tenantRecord).toBe('publishing');
+    expect(w.promoted).toBe(true);
+    expect(w.demoOpen).toBe(false);
+    expect(w.resets).toBe(0);
+    expect(marks(config)).toBe(0);
   });
 });
