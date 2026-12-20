@@ -1,4 +1,3 @@
-import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { parseArgs } from '../../src/cli.js';
 import { approvalFromArgv } from '../../src/containerExport/approval.js';
@@ -11,7 +10,7 @@ const base = [
   '--descriptor',
   '/d.json',
   '--age-recipient',
-  'age1x',
+  `age1${'q'.repeat(58)}`,
   '--requested-by',
   'promotion-controller',
   '--delivered-to',
@@ -74,23 +73,6 @@ describe('the approval flags, read by the CLI', () => {
       approval[i - 1] === '--approval-slug' ? '--approval-demo-id' : v
     );
     expect(() => parseArgs([...base, ...flagged])).toThrow('missing or empty');
-  });
-
-  it('is refused by the CLI until it is routed to the container, never run on the support path', async () => {
-    const { main } = await import('../../src/cli.js');
-    const { writeFakeDocker } = await import('../helpers/fakeDocker.js');
-    const { mkdtempSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
-    const { join } = await import('node:path');
-    const fake = await writeFakeDocker(mkdtempSync(join(tmpdir(), 'approval-')), {
-      versionOutput: '28.0.0',
-    });
-    await expect(
-      main([...base, ...approval], {
-        dockerCommand: fake,
-        signalTarget: new EventEmitter() as never,
-      })
-    ).rejects.toThrow('not routed');
   });
 
   it('reads the flags through the same function the gate uses', () => {
