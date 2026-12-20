@@ -140,6 +140,7 @@ export type LedgerStep =
   | 'failure'
   | 'failure-marked'
   | 'import-reset'
+  | 'publishing-told'
   | 'reopen-refused'
   | 'stopped-after-publish';
 
@@ -190,7 +191,7 @@ export interface PromotionMarks {
 /** The tenant host's import verbs, as shared-infra#1661 has them: JSON for `import-key` and `import-status`, a header line then the bytes for `import`. */
 export interface TenantImportTransport {
   send(
-    verb: 'import-key' | 'import-status' | 'import-reset',
+    verb: 'import-key' | 'import-status' | 'import-reset' | 'import-publishing',
     slug: string,
     payload?: Readonly<Record<string, unknown>>
   ): Promise<EntryReply>;
@@ -298,6 +299,14 @@ const keyOfAttempt = (history: History, approvalId: string | undefined): string 
   const event = history[at] as AttemptEvent;
   return approvalId !== undefined && event.approvalId === approvalId ? event.recipient : undefined;
 };
+
+/**
+ * The answer of `import-publishing`: the host knows publishing has begun. PROVISIONAL: the golden line is to come
+ * from shared-infra#1661; this one parser is the only place to change.
+ */
+function parseImportPublishing(stdout: string, promotionId: string): void {
+  if (stdout !== `import-publishing promotion=${promotionId} state=publishing\n`) throw new ImportRefusal('publishing-unreadable');
+}
 
 /** The two clean answers of `import-reset`: an earlier import emptied, or nothing imported to empty. */
 function parseImportReset(stdout: string, promotionId: string): 'emptied' | 'nothing' {
@@ -627,12 +636,23 @@ async function serve(
     }
     case 'publish-hostnames': {
       await closeDemo(deps, request, id);
-      await requirePassedImport(deps, request, id);
-      const history = await deps.ledger.history(promotionId);
-      // Before the edge is asked: from here publishing may have happened, so the demo is never undrained.
+      let history = await deps.ledger.history(promotionId);
+      // Once the host was told, the decision was made on a verified import: later passes carry it on and verify nothing more.
+      if (!hasStep(history, 'publishing-told')) await requirePassedImport(deps, request, id);
+      // From the moment the host is called, publishing counts as attempted: the demo is never undrained, nothing is reset.
       if (!hasStep(history, 'publish-attempt')) {
         await deps.ledger.append({ promotionId, step: 'publish-attempt', at: at() });
       }
+      // The edge publishes and the tenant host cannot see it: straight before, the host is told, and the edge goes only on its answer.
+      const approval = id.record.approval;
+      if (approval === null) throw new ApprovalNotLive('no-approval-id');
+      const told = tenantOk(
+        await deps.tenant.send('import-publishing', id.slot, { promotion: promotionId, approval_id: approval.approval_id }),
+        'import-publishing'
+      );
+      parseImportPublishing(told.stdout, promotionId);
+      history = await deps.ledger.history(promotionId);
+      if (!hasStep(history, 'publishing-told')) await deps.ledger.append({ promotionId, step: 'publishing-told', at: at() });
       await delegate.run(request);
       return;
     }

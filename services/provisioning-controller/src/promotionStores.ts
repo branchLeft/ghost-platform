@@ -81,6 +81,7 @@ const LEDGER_STEPS: readonly LedgerStep[] = [
   'failure',
   'failure-marked',
   'import-reset',
+  'publishing-told',
   'reopen-refused',
   'stopped-after-publish',
   'drain-demo',
