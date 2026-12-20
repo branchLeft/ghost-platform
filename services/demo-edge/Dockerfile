@@ -5,10 +5,14 @@
 
 # Both base images are pinned by digest so a re-pointed tag cannot change
 # what is built. Re-read the digests when the Caddy tag is bumped.
+# The builder digest is the one the 2.11.9-builder-alpine tag serves with Go
+# 1.27.5 (GOLANG_VERSION): the earlier digest carried Go 1.27.3, whose stdlib
+# findings GO-2026-7037, 7038, 7051 and 7052 blocked the image scan.
 # The two --replace flags move Go modules that Caddy 2.11.9 resolves to older
-# releases onto their patched versions (GO-2026-6860, GO-2026-6865).
-FROM caddy:2.11.9-builder-alpine@sha256:f7d08b96ba62ff0ae985079c0db4e0f97acb1f174e0e111aebe1f8a4b2d56f31 AS builder
-RUN xcaddy build v2.11.9 --with github.com/caddy-dns/hetzner/v2@v2.0.1 --replace golang.org/x/net=golang.org/x/net@v0.62.0 --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.2 --output /usr/bin/caddy
+# releases onto their patched versions (GO-2026-6860, GO-2026-6865, and
+# GO-2026-7051, GO-2026-7052 for golang.org/x/net v0.64.0).
+FROM caddy:2.11.9-builder-alpine@sha256:9b3b78b3c3217d80a9c3b1ed0bef225f88a08b13b6ab49d2acb9c25236ce2d8b AS builder
+RUN xcaddy build v2.11.9 --with github.com/caddy-dns/hetzner/v2@v2.0.1 --replace golang.org/x/net=golang.org/x/net@v0.64.0 --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.2 --output /usr/bin/caddy
 
 FROM caddy:2.11.9-alpine@sha256:fc9cbc100585871d18d4e451cca7021785c90a7006087427ae5ceb3e4efe6424
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
