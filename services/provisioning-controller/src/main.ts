@@ -32,11 +32,12 @@ import { FileOwnerAddresses } from './ownerAddresses.js';
 import { FileSlotKeys, type SlotKeys } from './slotKeys.js';
 import { redactSecrets } from './redact.js';
 import { parseRunConfig, RunConfigError } from './runConfig.js';
+import { SshTransportRefusedError } from './sshEntryTransport.js';
 import type { RunConfig } from './runConfig.js';
 import type { TenantEntryInputs } from './tenantEntryHost.js';
 import { readTrustedJson, TrustedFileError } from './trustedFile.js';
 import { planFromConfigFile } from './planMode.js';
-import { openPromotion, type PromotionRequests, type PromotionTransports } from './promotionWiring.js';
+import { openPromotion, sshPromotionTransports, type PromotionRequests, type PromotionTransports } from './promotionWiring.js';
 import type { PromotionConfig } from './promotionConfig.js';
 import { PromotionStoreError } from './promotionStores.js';
 import { BrokerAddressError } from './brokerDrainClient.js';
@@ -199,6 +200,16 @@ async function planMode(configPath: string, io: CliIo): Promise<number> {
  * runs that one approval to done or to the step that stopped it, prints the
  * result as one JSON line, and exits with a status that says which.
  */
+/** The promotion's transports: the deployment's own when it supplies them (a test), else the real ssh ones. */
+function transportsOf(config: RunConfig, io: CliIo): PromotionTransports {
+  if (config.promotion === undefined || config.sshEntry === undefined) {
+    throw new RunConfigError(['promotion needs sshEntry']);
+  }
+  return io.promotionTransports !== undefined
+    ? io.promotionTransports(config.promotion)
+    : sshPromotionTransports(config.sshEntry, config.promotion, io.env);
+}
+
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
   let configPath: string;
   let approvalId: string;
@@ -261,12 +272,12 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     let hosts = await composeHostPorts(config, childEnvironment(io.env), composition(config, io));
     // The promotion is off unless the configuration says so, and then nothing of it is built.
     if (config.promotion !== undefined) {
-      if (io.promotionTransports === undefined || io.promotionRequests === undefined) {
+      if (io.promotionRequests === undefined) {
         throw new RunConfigError([
-          'promotion.enabled is on but the deployment supplied no tenant or demo transport, or no route to the requests, for it',
+          'promotion.enabled is on but the deployment supplied no route to the promotion requests',
         ]);
       }
-      const promotion = openPromotion(config.promotion, io.promotionTransports(config.promotion), {
+      const promotion = openPromotion(config.promotion, transportsOf(config, io), {
         state,
         requests: io.promotionRequests(config.promotion),
       });
@@ -293,6 +304,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       e instanceof TrustedFileError ||
       e instanceof SshEntryStartupError ||
       e instanceof PromotionStoreError ||
+      e instanceof SshTransportRefusedError ||
       e instanceof BrokerAddressError ||
       e instanceof PortalDatabaseError;
     io.stderr(JSON.stringify({ error: bad ? (e as Error).name : 'Error', message: describe(e) }));

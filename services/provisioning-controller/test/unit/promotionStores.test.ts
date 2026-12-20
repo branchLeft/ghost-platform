@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   FileAttemptLedger,
-  FileBundleSpool,
   PromotionStoreError,
   readDemoBindings,
 } from '../../src/promotionStores.js';
@@ -44,19 +43,6 @@ describe('the ledger file', () => {
     const ledger = new FileAttemptLedger(dir);
     await expect(ledger.append({ promotionId: PROMO, step: 'nonsense' as never, at: 'T' })).rejects.toThrow(PromotionStoreError);
     await expect(ledger.history('../escape')).rejects.toThrow(PromotionStoreError);
-  });
-});
-
-describe('the spool', () => {
-  it('keeps a bundle until it is dropped, and refuses an empty one or one over the ceiling', async () => {
-    const spool = new FileBundleSpool(dir, 16);
-    await spool.put(PROMO, new Uint8Array([1, 2, 3]));
-    expect([...((await new FileBundleSpool(dir, 16).take(PROMO)) ?? [])]).toEqual([1, 2, 3]);
-    await expect(spool.put(PROMO, new Uint8Array(0))).rejects.toThrow(PromotionStoreError);
-    await expect(spool.put(PROMO, new Uint8Array(17))).rejects.toThrow(PromotionStoreError);
-    await spool.drop(PROMO);
-    expect(await spool.take(PROMO)).toBeUndefined();
-    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
 });
 

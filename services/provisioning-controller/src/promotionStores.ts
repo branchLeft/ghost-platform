@@ -1,7 +1,6 @@
 /**
  * The promotion's durable files, in the controller's own directory (workspace#5355):
  * - the ledger: one append-only line per fact, written and synced before the step goes on;
- * - the spool: the encrypted bundle, a file at a time, replaced whole and removed once the import passed;
  * - the failed marks: one line per promotion that stopped, naming the step;
  * - the demo bindings: which slots a demo is on, read from a file the portal's lifecycle places.
  *
@@ -30,12 +29,11 @@ import type { StepId } from './plan.js';
 import {
   type AttemptEvent,
   type AttemptLedger,
-  type BundleSpool,
   type DemoBinding,
   type LedgerStep,
   type PromotionMarks,
 } from './promotionHosts.js';
-import { MAX_BUNDLE_BYTES, isPromotionId } from './promotionImport.js';
+import { isPromotionId } from './promotionImport.js';
 
 export class PromotionStoreError extends Error {
   constructor(readonly problem: string) {
@@ -102,6 +100,8 @@ const zEvent = z.strictObject({
   failedStep: z.string().min(1).max(64).optional(),
   reason: z.string().max(200).optional(),
   approvalId: z.string().min(1).max(128).optional(),
+  bundleLength: z.number().int().positive().optional(),
+  bundleSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
 });
 
 /** One file per promotion, one JSON line per event. A last line with no newline was never confirmed and is not read. */
@@ -190,73 +190,6 @@ export class FileAttemptLedger implements AttemptLedger {
       events.push(parsed.data);
     }
     return events;
-  }
-}
-
-/** The bundle, encrypted, one file per promotion, replaced whole. */
-export class FileBundleSpool implements BundleSpool {
-  constructor(
-    private readonly dir: string,
-    private readonly ceiling: number = MAX_BUNDLE_BYTES
-  ) {}
-
-  private path(promotionId: string): string {
-    return join(this.dir, `bundle-${requirePromotionId(promotionId)}.age`);
-  }
-
-  async put(promotionId: string, bytes: Uint8Array): Promise<void> {
-    if (bytes.byteLength === 0 || bytes.byteLength > this.ceiling) {
-      throw new PromotionStoreError('a bundle is empty or over the size ceiling');
-    }
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    const free = statfsSync(this.dir);
-    if (free.bavail * free.bsize < bytes.byteLength * 2) {
-      throw new PromotionStoreError('there is not enough free space for the bundle');
-    }
-    const path = this.path(promotionId);
-    const temporary = `${path}.${String(process.pid)}.tmp`;
-    try {
-      const fd = openSync(
-        temporary,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
-        0o600
-      );
-      try {
-        writeSync(fd, bytes);
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
-      }
-      renameSync(temporary, path);
-      syncDirectory(this.dir);
-    } catch (error) {
-      rmSync(temporary, { force: true });
-      throw error;
-    }
-  }
-
-  async take(promotionId: string): Promise<Uint8Array | undefined> {
-    let fd: number;
-    try {
-      fd = openOwn(this.path(promotionId), constants.O_RDONLY);
-    } catch (error) {
-      if ((error as { code?: string }).code === 'ENOENT') return undefined;
-      throw error;
-    }
-    try {
-      return new Uint8Array(readFileSync(fd));
-    } finally {
-      closeSync(fd);
-    }
-  }
-
-  async drop(promotionId: string): Promise<void> {
-    rmSync(this.path(promotionId), { force: true });
-    try {
-      syncDirectory(this.dir);
-    } catch {
-      // The directory is not there yet: nothing was ever spooled.
-    }
   }
 }
 

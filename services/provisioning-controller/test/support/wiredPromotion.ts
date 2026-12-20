@@ -11,7 +11,13 @@ export function configIn(root: string): PromotionConfig {
   writeFileSync(bindingsFile, JSON.stringify({ bindings: [{ demoId: DEMO_ID, exportSlot: EXPORT_SLOT, drainSlot: DRAIN_SLOT }] }), { mode: 0o600 });
   const brokerKeyFile = join(root, 'broker.key');
   writeFileSync(brokerKeyFile, randomBytes(32), { mode: 0o600 });
-  return { promotionDir: join(root, 'promo'), brokerUrl: 'http://127.0.0.1:9', brokerKeyFile, bindingsFile };
+  return {
+    promotionDir: join(root, 'promo'),
+    brokerUrl: 'http://127.0.0.1:9',
+    brokerKeyFile,
+    bindingsFile,
+    demoSsh: { keyFile: '/etc/c/demo_key', knownHostsFile: '/etc/c/known', jumpHops: [], target: { user: 'export', host: 'demo.example.test' } },
+  };
 }
 
 /** The broker as the world has it, answering over the routes of ghost-platform#1535. */
@@ -59,8 +65,9 @@ export function wiredPorts(world: PromotionWorld, config: PromotionConfig, over:
     const opened = openPromotion(
       config,
       {
-        tenant: { send: world.tenantSend, stream: world.tenantStream },
-        demo: { exportApproved: world.demoExport as never },
+        tenant: { send: world.tenantSend },
+        transfer: { pipe: world.pipe },
+        demo: { exportApproved: world.demoExport as never, discardBundle: world.discardBundle },
         colourOf: async () => 'a',
       },
       {

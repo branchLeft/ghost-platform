@@ -9,7 +9,16 @@
  */
 
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
+import type { Env } from './commandHost.js';
 import { createBrokerDrainClient } from './brokerDrainClient.js';
+import { createBundlePipe, createDemoExportTransport, createTenantImportTransport } from './promotionTransports.js';
+import {
+  EXPORT_ENTRY_VERBS,
+  IMPORT_ENTRY_VERBS,
+  SSH_ENTRY_VERBS,
+  SshEntryTransport,
+  type SshEntryConfig,
+} from './sshEntryTransport.js';
 import type { HostPorts, StateStore } from './executePorts.js';
 import type { RegisterEntry, TenantRegisterReader } from './ports.js';
 import { guardPromotionRegister } from './promotionRegister.js';
@@ -17,6 +26,7 @@ import type { PromotionConfig } from './promotionConfig.js';
 import {
   promotionHostPorts,
   settleAll,
+  type BundlePipe,
   type DemoExportTransport,
   type PromotionDeps,
   type TenantImportTransport,
@@ -24,16 +34,36 @@ import {
 import { ImportRefusal, type PromotionRecord, type StoredConsent } from './promotionImport.js';
 import {
   FileAttemptLedger,
-  FileBundleSpool,
   PromotionStoreError,
   promotionMarks,
   readDemoBindings,
 } from './promotionStores.js';
 
+/**
+ * The real transports, from the run's own `sshEntry` (the tenant host) and the promotion's `demoSsh`:
+ * the tenant host's import verbs, the demo host's export, and the bundle pipe between them.
+ */
+export function sshPromotionTransports(
+  tenantSsh: SshEntryConfig,
+  config: PromotionConfig,
+  env: Env
+): PromotionTransports {
+  const tenant = new SshEntryTransport(tenantSsh, env, [...SSH_ENTRY_VERBS, ...IMPORT_ENTRY_VERBS]);
+  const demo = new SshEntryTransport(config.demoSsh, env, EXPORT_ENTRY_VERBS);
+  return {
+    tenant: createTenantImportTransport(tenant),
+    demo: createDemoExportTransport(demo),
+    transfer: createBundlePipe(demo, tenant),
+    // A site made for a move has only just had its first deploy: it runs on colour `a`.
+    colourOf: async () => 'a',
+  };
+}
+
 /** What the deployment supplies: the two transports and which colour a tenant's site is on. */
 export interface PromotionTransports {
   readonly tenant: TenantImportTransport;
   readonly demo: DemoExportTransport;
+  readonly transfer: BundlePipe;
   colourOf(slug: string): Promise<'a' | 'b'>;
 }
 
@@ -145,7 +175,7 @@ export function openPromotion(
       demoOriginOf: async (demoId) => `https://${hostnameOf(demoId)}`,
     },
     ledger: new FileAttemptLedger(config.promotionDir),
-    spool: new FileBundleSpool(config.promotionDir),
+    transfer: transports.transfer,
     marks: promotionMarks(requests),
     tenant: transports.tenant,
     demo: transports.demo,
