@@ -687,7 +687,11 @@ components:
         opens the dialogue about the Professional tier and promotes nothing.
     PromotionRequestState:
       type: string
-      enum: [pending, approved]
+      enum: [pending, approved, failed]
+      description: >-
+        `failed`: the promotion stopped and the demo was left as it was. The request keeps its
+        reason in `failure` and every earlier approval in `earlier_approvals`; asking again
+        reopens it as `pending`, and approving it records a fresh approval.
     ApprovalScope:
       type: string
       enum: [setup, web-address, first-deploy, departure]
@@ -861,6 +865,9 @@ components:
           approval,
           consent,
           repeat_consents,
+          earlier_approvals,
+          failure,
+          earlier_failures,
         ]
       properties:
         request_id:
@@ -897,6 +904,37 @@ components:
             `consent`.
           items:
             $ref: '#/components/schemas/ConsentRecord'
+        earlier_approvals:
+          type: array
+          description: >-
+            Every approval this request held before its current one, oldest first. A failed request
+            holds no live approval; a fresh approval of it starts its own 24 hours.
+          items:
+            $ref: '#/components/schemas/Approval'
+        failure:
+          description: Why the promotion stopped, while the request is `failed`; null otherwise.
+          oneOf:
+            - $ref: '#/components/schemas/PromotionFailure'
+            - type: 'null'
+        earlier_failures:
+          type: array
+          description: Every failure this request has had before its current state, oldest first.
+          items:
+            $ref: '#/components/schemas/PromotionFailure'
+      additionalProperties: false
+    PromotionFailure:
+      type: object
+      required: [step, reason, failed_at]
+      properties:
+        step:
+          type: string
+          description: The plan step that stopped, by its id.
+        reason:
+          type: string
+          description: A short word naming why, never a secret or an address.
+        failed_at:
+          type: string
+          format: date-time
       additionalProperties: false
     PromotionRequestList:
       type: object

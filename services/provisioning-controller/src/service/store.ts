@@ -98,6 +98,11 @@ export type CreateOutcome =
   | { readonly kind: 'not-promotable' }
   | { readonly kind: 'other-request-open' };
 
+export type FailOutcome =
+  | { readonly kind: 'failed'; readonly request: PromotionRequest }
+  | { readonly kind: 'no-request' }
+  | { readonly kind: 'not-failable' };
+
 export type ApproveOutcome =
   | { readonly kind: 'approved'; readonly request: PromotionRequest }
   | { readonly kind: 'no-request' }
@@ -196,6 +201,9 @@ export class ProvisioningStore {
         ...structuredClone(request),
         consent: request.consent ?? null,
         repeat_consents: request.repeat_consents ?? [],
+        earlier_approvals: request.earlier_approvals ?? [],
+        failure: request.failure ?? null,
+        earlier_failures: request.earlier_failures ?? [],
       });
     for (const ticket of state.tickets) this.tickets.set(ticket.ticket_id, structuredClone(ticket));
     for (const departure of state.departures)
@@ -351,6 +359,15 @@ export class ProvisioningStore {
         ? { kind: 'recorded', request: open }
         : this.recordAskedAgain(open, consent);
     }
+    // After a failure the customer may ask again: the failed request is reopened as pending, with
+    // every earlier approval, consent and failure still on it, and the owner gets a new ticket.
+    const failed = [...this.requests.values()]
+      .filter(
+        (request) =>
+          request.tenant_id === tenantId && request.state === 'failed' && request.tier === tier
+      )
+      .sort((a, b) => b.requested_at.localeCompare(a.requested_at))[0];
+    if (failed !== undefined) return this.reopen(failed, consent);
     if (!PROMOTABLE.includes(record.demo.state)) return { kind: 'not-promotable' };
     const request: PromotionRequest = {
       request_id: this.newId(),
@@ -362,6 +379,9 @@ export class ProvisioningStore {
       approval: null,
       consent: consent === undefined ? null : { ...consent },
       repeat_consents: [],
+      earlier_approvals: [],
+      failure: null,
+      earlier_failures: [],
     };
     const ticket = this.newTicket(tenantId, tier, request.requested_at, null, request.request_id);
     this.requests.set(request.request_id, request);
@@ -374,6 +394,70 @@ export class ProvisioningStore {
       throw error;
     }
     return { kind: 'recorded', request };
+  }
+
+  private reopen(failed: PromotionRequest, consent: ConsentRecord | undefined): CreateOutcome {
+    const asked: PromotionRequest = {
+      ...failed,
+      state: 'pending',
+      failure: null,
+      earlier_failures:
+        failed.failure === null
+          ? failed.earlier_failures
+          : [...failed.earlier_failures, failed.failure],
+      ...(consent === undefined
+        ? {}
+        : failed.consent === null
+          ? { consent: { ...consent } }
+          : { repeat_consents: [...failed.repeat_consents, { ...consent }] }),
+    };
+    const ticket = this.newTicket(
+      failed.tenant_id,
+      failed.tier,
+      this.now().toISOString(),
+      null,
+      failed.request_id
+    );
+    this.requests.set(failed.request_id, asked);
+    this.tickets.set(ticket.ticket_id, ticket);
+    try {
+      this.persist();
+    } catch (error) {
+      this.requests.set(failed.request_id, failed);
+      this.tickets.delete(ticket.ticket_id);
+      throw error;
+    }
+    return { kind: 'recorded', request: asked };
+  }
+
+  /**
+   * Records that an approved promotion stopped, with the step and a short reason. The request
+   * keeps its approval as an earlier one and holds none live, so the controller cannot run it again
+   * until the owner approves afresh. Failing a failed request again changes nothing; one that was
+   * never approved cannot fail.
+   */
+  markFailed(requestId: string, step: string, reason: string): FailOutcome {
+    this.refresh?.();
+    const existing = this.requests.get(requestId);
+    if (existing === undefined || this.refused(existing.tenant_id)) return { kind: 'no-request' };
+    if (existing.state === 'failed') return { kind: 'failed', request: existing };
+    if (existing.state !== 'approved' || existing.approval === null)
+      return { kind: 'not-failable' };
+    const failed: PromotionRequest = {
+      ...existing,
+      state: 'failed',
+      approval: null,
+      earlier_approvals: [...existing.earlier_approvals, existing.approval],
+      failure: { step, reason, failed_at: this.now().toISOString() },
+    };
+    this.requests.set(requestId, failed);
+    try {
+      this.persist();
+    } catch (error) {
+      this.requests.set(requestId, existing);
+      throw error;
+    }
+    return { kind: 'failed', request: failed };
   }
 
   /**
@@ -517,6 +601,16 @@ export class ProvisioningStore {
     const approved: PromotionRequest = {
       ...existing,
       state: 'approved',
+      // A request failed earlier holds no live approval; any it does hold is kept as an earlier one.
+      earlier_approvals:
+        existing.approval === null
+          ? existing.earlier_approvals
+          : [...existing.earlier_approvals, existing.approval],
+      failure: null,
+      earlier_failures:
+        existing.failure === null
+          ? existing.earlier_failures
+          : [...existing.earlier_failures, existing.failure],
       approval: {
         approval_id: this.newId(),
         tenant_id: existing.tenant_id,

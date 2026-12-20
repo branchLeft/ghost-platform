@@ -152,6 +152,18 @@ export type ProblemBody = {
     title: string;
 };
 
+export type PromotionFailure = {
+    failed_at: string;
+    /**
+     * A short word naming why, never a secret or an address.
+     */
+    reason: string;
+    /**
+     * The plan step that stopped, by its id.
+     */
+    step: string;
+};
+
 export type PromotionRequest = {
     /**
      * The approval, once there is one; null while `pending`.
@@ -162,6 +174,18 @@ export type PromotionRequest = {
      */
     consent: ConsentRecord | null;
     demo_id: Uuid;
+    /**
+     * Every approval this request held before its current one, oldest first. A failed request holds no live approval; a fresh approval of it starts its own 24 hours.
+     */
+    earlier_approvals: Array<Approval>;
+    /**
+     * Every failure this request has had before its current state, oldest first.
+     */
+    earlier_failures: Array<PromotionFailure>;
+    /**
+     * Why the promotion stopped, while the request is `failed`; null otherwise.
+     */
+    failure: PromotionFailure | null;
     /**
      * Consents the customer gave on asking again while this request was still pending, oldest first. Each is kept on record; none replaces `consent`.
      */
@@ -177,7 +201,10 @@ export type PromotionRequestList = {
     items: Array<PromotionRequest>;
 };
 
-export type PromotionRequestState = 'pending' | 'approved';
+/**
+ * `failed`: the promotion stopped and the demo was left as it was. The request keeps its reason in `failure` and every earlier approval in `earlier_approvals`; asking again reopens it as `pending`, and approving it records a fresh approval.
+ */
+export type PromotionRequestState = 'pending' | 'approved' | 'failed';
 
 /**
  * `essentials` asks for the Essentials tier. `professional-enquiry` opens the dialogue about the Professional tier and promotes nothing.

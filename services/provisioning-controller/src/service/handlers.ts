@@ -131,7 +131,10 @@ export function createHandlers(
       // store records or changes anything, is that the tenant has accepted the
       // current documents; a read that fails rejects here and records nothing.
       const waiting = store.getRequest(request.path.id);
-      if (waiting?.tier === 'essentials' && waiting.state === 'pending') {
+      if (
+        waiting?.tier === 'essentials' &&
+        (waiting.state === 'pending' || waiting.state === 'failed')
+      ) {
         let pending: readonly AcceptableDocument[];
         try {
           pending = await documents.pending(waiting.tenant_id);
