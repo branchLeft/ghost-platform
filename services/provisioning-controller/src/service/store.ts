@@ -329,6 +329,15 @@ export class ProvisioningStore {
     return this.tenants.get(tenantId)?.tenant;
   }
 
+  /**
+   * Takes in request ids another process recorded PROMOTED (the controller's run writes the state
+   * file). Only ever adds: a promotion is never un-promoted. The service calls this before it
+   * answers, so its next write does not drop a mark it never saw.
+   */
+  mergePromoted(requestIds: readonly string[]): void {
+    for (const requestId of requestIds) this.promoted.add(requestId);
+  }
+
   /** Whether the request was recorded PROMOTED. */
   isPromoted(requestId: string): boolean {
     this.refresh?.();

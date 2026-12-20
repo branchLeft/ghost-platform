@@ -36,6 +36,10 @@ import type { RunConfig } from './runConfig.js';
 import type { TenantEntryInputs } from './tenantEntryHost.js';
 import { readTrustedJson, TrustedFileError } from './trustedFile.js';
 import { planFromConfigFile } from './planMode.js';
+import { openPromotion, type PromotionTransports } from './promotionWiring.js';
+import type { PromotionConfig } from './promotionConfig.js';
+import { PromotionStoreError } from './promotionStores.js';
+import { BrokerAddressError } from './brokerDrainClient.js';
 
 /** What the caller sees: 0 the run is complete, 1 it stopped, 2 the approval refused it, 3 bad input, 4 anything else. */
 export const EXIT = { complete: 0, stopped: 1, refused: 2, usage: 3, failed: 4 } as const;
@@ -53,6 +57,11 @@ export interface CliIo {
   /** Opens the pool for a `database` source; the `pg` driver's when absent. A test supplies its own. */
   readonly openDatabase?: (config: DatabaseConfig) => Promise<OpenedPool>;
   readonly tenantEntryInputs?: (files: TenantEntryFiles, slotKeys: SlotKeys) => TenantEntryInputs;
+  /**
+   * The tenant host's and the demo host's promotion transports. Needed only when the configuration
+   * switches the promotion on: with it on and none supplied, the controller refuses to start.
+   */
+  readonly promotionTransports?: (config: PromotionConfig) => PromotionTransports;
 }
 
 const APPROVAL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -246,10 +255,25 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         register: new FileRegisterReader(config.registerFile as string),
       };
     }
+    const state = new FileStateStore(config.stateFile);
+    let hosts = await composeHostPorts(config, childEnvironment(io.env), composition(config, io));
+    // The promotion is off unless the configuration says so, and then nothing of it is built.
+    if (config.promotion !== undefined) {
+      if (io.promotionTransports === undefined) {
+        throw new RunConfigError([
+          'promotion.enabled is on but the deployment supplied no tenant or demo transport for it',
+        ]);
+      }
+      const promotion = openPromotion(config.promotion, io.promotionTransports(config.promotion), {
+        state,
+      });
+      reads = { ...reads, register: promotion.guard(reads.register) };
+      hosts = promotion.hosts(hosts);
+    }
     ports = {
       ...reads,
-      hosts: await composeHostPorts(config, childEnvironment(io.env), composition(config, io)),
-      state: new FileStateStore(config.stateFile),
+      hosts,
+      state,
       console: lineConsole(io.stderr),
       clock: systemClock,
     };
@@ -263,6 +287,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       e instanceof RunConfigError ||
       e instanceof TrustedFileError ||
       e instanceof SshEntryStartupError ||
+      e instanceof PromotionStoreError ||
+      e instanceof BrokerAddressError ||
       e instanceof PortalDatabaseError;
     io.stderr(JSON.stringify({ error: bad ? (e as Error).name : 'Error', message: describe(e) }));
     return EXIT.usage;

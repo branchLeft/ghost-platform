@@ -228,7 +228,8 @@ const SPECS: readonly StepSpec[] = [
     entryPoint: 'app-host',
     scope: 'setup',
     dependsOn: ['render-host-secrets'],
-    inputs: slotOf,
+    // A promotion's site carries its id here: the host writes its awaiting-import record before the stack.
+    inputs: (e) => ({ ...slotOf(e), ...promotionOf(e) }),
     formerly: PORT_AND_UID,
   },
   {

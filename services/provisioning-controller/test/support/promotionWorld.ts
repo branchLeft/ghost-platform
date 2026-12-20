@@ -153,7 +153,7 @@ export class PromotionWorld {
   }
 
   // ---- the stand-in hosts ----
-  private brokerDrain = async (slot: string, hostname: string, promotionId: string): Promise<string> => {
+  readonly brokerDrain = async (slot: string, hostname: string, promotionId: string): Promise<string> => {
     this.guard();
     this.log.push(`drain ${slot} ${hostname} ${promotionId}`);
     this.onHostCall?.('drain');
@@ -178,7 +178,7 @@ export class PromotionWorld {
     return 'drained';
   };
 
-  private brokerUndrain = async (slot: string, hostname: string, promotionId: string): Promise<string> => {
+  readonly brokerUndrain = async (slot: string, hostname: string, promotionId: string): Promise<string> => {
     this.guard();
     this.log.push(`undrain ${slot} ${hostname} ${promotionId}`);
     this.onHostCall?.('undrain');
@@ -199,7 +199,7 @@ export class PromotionWorld {
     return scripted ?? 'released';
   };
 
-  private demoExport = async (slot: string, attemptId: string, document: string): Promise<Reply & { bundle?: unknown }> => {
+  readonly demoExport = async (slot: string, attemptId: string, document: string): Promise<Reply & { bundle?: unknown }> => {
     this.guard();
     this.log.push(`export-approved ${slot} ${attemptId}`);
     this.onHostCall?.('export');
@@ -233,7 +233,7 @@ export class PromotionWorld {
     };
   };
 
-  private tenantSend = async (
+  readonly tenantSend = async (
     verb: 'import-key' | 'import-status',
     slug: string,
     payload?: Readonly<Record<string, unknown>>
@@ -261,7 +261,7 @@ export class PromotionWorld {
     return { code: 0, stdout: `${KEY}\n`, stderr: '' };
   };
 
-  private tenantStream = async (slug: string, header: string, body: Uint8Array): Promise<Reply> => {
+  readonly tenantStream = async (slug: string, header: string, body: Uint8Array): Promise<Reply> => {
     this.guard();
     this.log.push(`tenant import ${slug}`);
     this.onHostCall?.('import');
@@ -296,7 +296,7 @@ export class PromotionWorld {
     return { code: 0, stdout: 'counts posts=1\n', stderr: '' };
   };
 
-  private baseHost(entryPoint: EntryPoint): HostEntryPoint {
+  baseHost(entryPoint: EntryPoint): HostEntryPoint {
     return {
       run: async (request: StepRequest): Promise<void> => {
         this.guard();
@@ -337,7 +337,7 @@ export class PromotionWorld {
   }
 
   // ---- the controller's own stores, which survive a death ----
-  private stateStore(): StateStore {
+  stateStore(): StateStore {
     return {
       readAll: async () => [...this.history],
       append: async (record) => {
@@ -425,6 +425,51 @@ export class PromotionWorld {
         return `00000000-0000-4000-8000-${String(this.attemptCounter).padStart(12, '0')}`;
       },
     } as unknown as PromotionDeps;
+  }
+
+  /** The controller's own record that the promotion is PROMOTED, as the store would write it. */
+  recordPromoted(): string {
+    this.guard();
+    this.promoted = true;
+    this.tick('promoted');
+    return 'promoted';
+  }
+
+  /** Every entry point's stand-in host, before the promotion's steps are put in front. */
+  entries(): Record<EntryPoint, HostEntryPoint> {
+    return {
+      controller: this.baseHost('controller'),
+      'db-host': this.baseHost('db-host'),
+      'app-host': this.baseHost('app-host'),
+      'storage-gateway': this.baseHost('storage-gateway'),
+      edge: this.baseHost('edge'),
+      dns: this.baseHost('dns'),
+      'demo-host': this.baseHost('demo-host'),
+    };
+  }
+
+  /** The same world, with the promotion's real parts put in front of its hosts by `wire`. */
+  portsWith(wire: (entries: Record<EntryPoint, HostEntryPoint>, state: StateStore) => { hosts: ExecutePorts['hosts']; register: ExecutePorts['register'] }): ExecutePorts {
+    const clock: Clock = { now: () => '2026-12-20T10:00:30Z', sleep: async () => undefined };
+    const state = this.stateStore();
+    const wired = wire(this.entries(), state);
+    return {
+      approvals: { find: async () => APPROVAL },
+      register: wired.register,
+      hosts: wired.hosts,
+      state,
+      console: { report: async () => undefined },
+      clock,
+    };
+  }
+
+  async runWith(ports: ExecutePorts): Promise<RunResult | 'died'> {
+    try {
+      return await executeOnboarding(APPROVAL_ID, ports);
+    } catch (error) {
+      if (this.dead) return 'died';
+      throw error;
+    }
   }
 
   ports(): ExecutePorts {

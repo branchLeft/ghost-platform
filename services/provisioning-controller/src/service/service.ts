@@ -195,7 +195,18 @@ export function createService(options: ServiceOptions): Service {
       if (outcome.kind === 'refused') report(`seed-${outcome.reason}`);
     }
   };
+  // The controller's run records PROMOTED in this same state file: take those marks in, so this
+  // process's next write keeps them.
+  const refreshPromoted = (store: ProvisioningStore): void => {
+    try {
+      const saved = readState(config.stateDir);
+      if (saved?.promoted !== undefined) store.mergePromoted(saved.promoted);
+    } catch {
+      report('state-unreadable');
+    }
+  };
   const refreshAll = (store: ProvisioningStore): void => {
+    refreshPromoted(store);
     refreshRegister(store);
     refreshSeed(store);
   };
