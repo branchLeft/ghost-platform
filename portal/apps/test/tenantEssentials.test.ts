@@ -1,3 +1,4 @@
+import { CONSENT } from './consentFixture.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { TenantDb } from 'ghost-platform-portal-data/tenant';
 import {

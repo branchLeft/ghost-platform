@@ -1,3 +1,4 @@
+import { CONSENT } from './consentFixture.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import { createFixture, rejection, type Fixture, seedApproval } from '../../data/test/helpers.js';
@@ -49,7 +50,7 @@ async function approve(): Promise<{ status: number; open: () => Promise<string> 
     registered: [],
     recordApproval: (approval) => seedApproval(owner, approval),
   });
-  rig.mock.store.createRequest(TENANT_THREE, 'essentials');
+  rig.mock.store.createRequest(TENANT_THREE, 'essentials', CONSENT);
   const browser = await rig.ownerBrowser();
   const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
   return { status: reply.status, open: async () => (await browser.request('/requests')).body };

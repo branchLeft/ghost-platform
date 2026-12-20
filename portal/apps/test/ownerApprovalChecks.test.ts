@@ -1,3 +1,4 @@
+import { CONSENT } from './consentFixture.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   NoPlacementCapacityError,
@@ -54,7 +55,7 @@ async function start(
     readiness: (tenantId) =>
       Promise.resolve(typeof readiness === 'function' ? readiness(tenantId) : readiness),
   });
-  rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+  rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
   return rig;
 }
 
@@ -142,7 +143,7 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
       registered: [TENANT_ONE],
       readiness: () => Promise.resolve({ ...UNPAID, place: 'not-allocated' }),
     });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
     const page = (await (await rig.ownerBrowser()).request('/requests')).body;
     expect(page).toContain(button('APPROVE', true));
     expect(page).toContain('PAYMENT_UNPAID');
@@ -262,7 +263,7 @@ describe('the one click that takes the reference, marks paid and approves', () =
 
   it('marks paid with no estate settings too', async () => {
     rig = await startRig({ registered: [TENANT_ONE], readiness: () => Promise.resolve(UNPAID) });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
     const reply = await pay(rig, { reference: 'INV-2026-0042' });
     expect(reply.location).toBe('/requests');
     expect(rig.paid).toHaveLength(1);
@@ -277,7 +278,7 @@ describe('the API has the approval and the database holds it back', () => {
       registered: [TENANT_ONE],
       approveAndPlace: () => Promise.reject(refusal),
     });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
     const browser = await rig.ownerBrowser();
     const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.location).toBe(path);
@@ -316,8 +317,8 @@ describe('the reconcile and an approval that is waiting', () => {
   /** Two approvals the API holds and the console's own write lost, TENANT_ONE's first. */
   async function twoLost(): Promise<Rig> {
     rig = await startRig({ recordFails: true, registered: [TENANT_ONE, TENANT_TWO] });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const browser = await rig.ownerBrowser();
     await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
     await rig.post(browser, '/requests/approve', { request_id: requestId(2) });

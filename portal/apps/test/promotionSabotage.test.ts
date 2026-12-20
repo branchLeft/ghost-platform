@@ -50,7 +50,7 @@ async function postAsBNamingA(create: CreateRoutes): Promise<string[]> {
   await act(
     bindTenant(TENANT_B),
     { subject: 'user-1' },
-    new URLSearchParams({ tenant: TENANT_A, tenant_id: TENANT_A })
+    new URLSearchParams({ tenant: TENANT_A, tenant_id: TENANT_A, consent: 'yes' })
   );
   return api.mock.store
     .listRequests(undefined)
@@ -68,7 +68,7 @@ describe('sabotage: the tenant comes from the bound scope and from nothing the r
   it('RED: a handler that reads the tenant from a form field files the request under another tenant', async () => {
     const broken = await importSabotaged<EssentialsModule>(
       'tenant-from-form',
-      '[ESSENTIALS_SEND_PATH]: async (scope) => {\n      const tenant = scope.tenantId;',
+      '[ESSENTIALS_SEND_PATH]: async (scope, _identity, form) => {\n      const tenant = scope.tenantId;',
       "[ESSENTIALS_SEND_PATH]: async (scope, _identity, form) => {\n      const tenant = form.get('tenant') ?? scope.tenantId;",
       FILE
     );
@@ -87,7 +87,7 @@ describe('sabotage: the kind check is what keeps a real tenant out of the promot
     if (act === undefined) throw new Error('the action is not registered');
     let refused = false;
     try {
-      await act(bindTenant(TENANT_A), { subject: 'user-1' }, new URLSearchParams());
+      await act(bindTenant(TENANT_A), { subject: 'user-1' }, new URLSearchParams({ consent: 'yes' }));
     } catch {
       refused = true;
     }

@@ -1,3 +1,4 @@
+import { CONSENT } from './consentFixture.js';
 import type { AddressInfo } from 'node:net';
 import pg from 'pg';
 import { bindTenant, TenantDb } from 'ghost-platform-portal-data/tenant';
@@ -73,7 +74,7 @@ export async function promote(
 ): Promise<void> {
   const asked = await createPromotionRequest({
     path: { tenant },
-    body: { tier: 'essentials' },
+    body: { tier: 'essentials', consent: CONSENT },
     baseUrl: running.baseUrl,
     auth: () => credential,
     throwOnError: true,
