@@ -7,7 +7,10 @@
 const GhostErrors = require('@tryghost/errors');
 
 const UpstreamThemeStorage = require('./theme-storage.upstream');
-const adapterManager = require('../adapter-manager').default;
+// Ghost 6.85 moved the adapter manager into a registry that is filled at boot, so it is
+// read at call time, not when this module loads.
+const { getAdapterManager } = require('../../../legacy-registry/adapter-manager');
+const adapterManager = { getAdapter: (name) => getAdapterManager().getAdapter(name) };
 const { defineGatedThemeStorage } = require('../../adapters/storage/theme-gate');
 
 module.exports = defineGatedThemeStorage(UpstreamThemeStorage, { adapterManager, GhostErrors });

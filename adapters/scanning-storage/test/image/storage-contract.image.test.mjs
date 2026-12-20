@@ -44,7 +44,7 @@ if (!IMAGE) {
 // Bumping Ghost fails this on purpose: the shape tests below say whether the
 // new version still fits the gateway's allowlist, and this constant is then
 // raised together with the docs that name the version.
-const PINNED_GHOST_VERSION = '6.78.0';
+const PINNED_GHOST_VERSION = '6.85.0';
 
 // Ghost 6.78's whole storage vocabulary, in the order the gateway lists it.
 const EXPECTED_SHAPES = [

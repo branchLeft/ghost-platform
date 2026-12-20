@@ -19,7 +19,8 @@ const FIXTURE_DIR = process.env.FIXTURE_DIR || '/fixtures';
 // the import manager is loaded.
 fs.mkdirSync(path.join(process.env.paths__contentPath, 'logs'), { recursive: true });
 
-const adapterManager = require(`${CORE}/services/adapter-manager`).default;
+const { getAdapterManager } = require(`${CORE}/../legacy-registry/adapter-manager`);
+const adapterManager = { getAdapter: (name) => getAdapterManager().getAdapter(name) };
 
 // The handlers and content-file importers a content import uses. Older Ghost
 // kept them on a singleton import manager; newer Ghost builds an ImportManager

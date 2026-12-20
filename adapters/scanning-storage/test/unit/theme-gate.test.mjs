@@ -81,8 +81,8 @@ NodeModule._load = function patchedLoad(request, ...rest) {
   if (request === './theme-storage.upstream') {
     return FakeUpstreamThemeStorage;
   }
-  if (request === '../adapter-manager') {
-    return { default: fakeAdapterManager };
+  if (request === '../../../legacy-registry/adapter-manager') {
+    return { getAdapterManager: () => fakeAdapterManager };
   }
   if (request === '../../adapters/storage/theme-gate') {
     return require(path.join(SRC_DIR, 'theme-gate.js'));
