@@ -39,6 +39,8 @@ const approval = [
   `age1${'q'.repeat(58)}`,
   '--live-colour',
   'a',
+  '--live-hostname',
+  'demo1.example',
 ];
 
 describe('the approval flags, read by the CLI', () => {
