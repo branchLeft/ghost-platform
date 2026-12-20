@@ -6,14 +6,12 @@
  */
 import { createRequire } from 'node:module';
 import { open, readFile, stat } from 'node:fs/promises';
-import http from 'node:http';
-import crypto from 'node:crypto';
-import { runSiteImport, type SiteDatabase, type SiteHttp } from './siteImportRunner.js';
+import { runSiteImport, type SiteDatabase } from './siteImportRunner.js';
 import { SiteImportError, type SiteState } from './siteImportGuard.js';
-import type { Uploader } from './promotionUpload.js';
+import { adminToken, ghostSiteHttp } from './siteImportHttp.js';
+import type { ActualMember } from './siteImportMembers.js';
 
 const CORE = '/var/lib/ghost/current/core/server';
-const GHOST_PORT = 2368;
 const MIGRATION_KEY_SLUG = 'self-serve-migration';
 
 type Rows = Record<string, unknown>[];
@@ -38,16 +36,9 @@ function need(values: Map<string, string>, name: string): string {
   return value;
 }
 
-/** Ghost's admin token, signed here as Ghost's own admin client does. The key id and secret stay in this process. */
-function adminToken(id: string, secret: string): string {
-  const enc = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
-  const now = Math.floor(Date.now() / 1000);
-  const head = `${enc({ alg: 'HS256', typ: 'JWT', kid: id })}.${enc({ iat: now, exp: now + 300, aud: '/admin/' })}`;
-  const sig = crypto
-    .createHmac('sha256', Buffer.from(secret, 'hex'))
-    .update(head)
-    .digest('base64url');
-  return `Ghost ${head}.${sig}`;
+function rowsOf(result: unknown): Rows {
+  const list = Array.isArray(result) ? (result[0] as unknown) : undefined;
+  return Array.isArray(list) ? (list as Rows) : [];
 }
 
 function firstRow(rows: unknown): Rows[number] | undefined {
@@ -75,6 +66,32 @@ function databaseOf(raw: Raw): SiteDatabase {
       const ownerSignedIn = owner === undefined ? true : owner.seen !== null;
       return { members, posts, pages, ownerSignedIn };
     },
+    async memberStates(): Promise<ActualMember[]> {
+      const members = rowsOf(await raw('SELECT id, email, status FROM members'));
+      const tiers = new Map<string, string[]>();
+      for (const row of rowsOf(
+        await raw(
+          'SELECT mp.member_id AS member_id, p.name AS name FROM members_products mp JOIN products p ON p.id = mp.product_id'
+        )
+      )) {
+        const id = String(row.member_id);
+        tiers.set(id, [...(tiers.get(id) ?? []), String(row.name)]);
+      }
+      const subscribed = new Set(
+        rowsOf(await raw('SELECT DISTINCT member_id FROM members_newsletters')).map((row) =>
+          String(row.member_id)
+        )
+      );
+      return members.map((row) => {
+        const id = String(row.id);
+        return {
+          email: String(row.email),
+          comped: row.status === 'comped',
+          tiers: tiers.get(id) ?? [],
+          subscribed: subscribed.has(id),
+        };
+      });
+    },
     async ownerId(): Promise<string> {
       const owner = firstRow(
         await raw(
@@ -100,130 +117,6 @@ function databaseOf(raw: Raw): SiteDatabase {
   };
 }
 
-function ghostRequest(
-  siteUrl: string,
-  token: string,
-  method: string,
-  path: string,
-  body: Buffer,
-  contentType: string
-): Promise<{ status: number; text: string }> {
-  const host = new URL(siteUrl).host;
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      {
-        host: '127.0.0.1',
-        port: GHOST_PORT,
-        method,
-        path: `/ghost/api/admin${path}`,
-        headers: {
-          host,
-          origin: `https://${host}`,
-          'x-forwarded-proto': 'https',
-          authorization: token,
-          'content-type': contentType,
-          'content-length': body.length,
-        },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (c: Buffer) => chunks.push(c));
-        res.on('end', () =>
-          resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') })
-        );
-      }
-    );
-    req.on('error', reject);
-    req.end(body);
-  });
-}
-
-function multipart(
-  field: string,
-  filename: string,
-  mime: string,
-  data: Buffer
-): { body: Buffer; type: string } {
-  const boundary = `----siteimport${crypto.randomBytes(8).toString('hex')}`;
-  const head = Buffer.from(
-    `--${boundary}\r\nContent-Disposition: form-data; name="${field}"; filename="${filename}"\r\nContent-Type: ${mime}\r\n\r\n`
-  );
-  return {
-    body: Buffer.concat([head, data, Buffer.from(`\r\n--${boundary}--\r\n`)]),
-    type: `multipart/form-data; boundary=${boundary}`,
-  };
-}
-
-const MIME: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  svg: 'image/svg+xml',
-  pdf: 'application/pdf',
-};
-
-function mimeOf(filename: string): string {
-  const ext = filename.slice(filename.lastIndexOf('.') + 1).toLowerCase();
-  return MIME[ext] ?? 'application/octet-stream';
-}
-
-function httpOf(siteUrl: string, token: string): SiteHttp {
-  const send = async (
-    method: string,
-    path: string,
-    body: Buffer,
-    type: string,
-    expect: number[]
-  ) => {
-    const res = await ghostRequest(siteUrl, token, method, path, body, type);
-    // The status only: a response body is never copied into an error.
-    if (!expect.includes(res.status)) throw new Error(`ghost answered ${String(res.status)}`);
-    return res;
-  };
-  const uploader: Uploader = async (request) => {
-    const part = multipart(
-      'file',
-      request.filename,
-      mimeOf(request.filename),
-      Buffer.from(request.data)
-    );
-    const res = await ghostRequest(
-      siteUrl,
-      token,
-      'POST',
-      `/${request.route}/upload/`,
-      part.body,
-      part.type
-    );
-    if (res.status === 200 || res.status === 201) {
-      const json = JSON.parse(res.text) as Record<string, { url?: unknown }[]>;
-      const url = json[request.route]?.[0]?.url;
-      if (typeof url !== 'string')
-        return { ok: false, status: res.status, detail: 'no address', refusedByScanner: false };
-      return { ok: true, url };
-    }
-    return {
-      ok: false,
-      status: res.status,
-      detail: 'upload refused',
-      refusedByScanner: res.status === 415,
-    };
-  };
-  return {
-    uploader,
-    async importContent(bytes: Buffer) {
-      const part = multipart('importfile', 'content.json', 'application/json', bytes);
-      await send('POST', '/db/', part.body, part.type, [200, 201]);
-    },
-    async importMembersCsv(bytes: Buffer) {
-      const part = multipart('membersfile', 'members.csv', 'text/csv', bytes);
-      await send('POST', '/members/upload/', part.body, part.type, [200, 201]);
-    },
-  };
-}
-
 async function main(): Promise<void> {
   const values = args(process.argv.slice(2));
   const siteUrl = need(values, 'site-url');
@@ -244,7 +137,10 @@ async function main(): Promise<void> {
     if (typeof keyRow?.id !== 'string' || typeof keyRow.secret !== 'string') {
       throw new Error('the migration key is not in the site');
     }
-    const token = adminToken(keyRow.id, keyRow.secret);
+    // Signed per request: a token lives five minutes, and a run may take longer.
+    const keyId: string = keyRow.id;
+    const keySecret: string = keyRow.secret;
+    const sign = () => adminToken(keyId, keySecret, Math.floor(Date.now() / 1000));
     const marker = {
       exists: async () => {
         try {
@@ -270,7 +166,7 @@ async function main(): Promise<void> {
     const report = await runSiteImport({
       bundle: await readFile(bundlePath),
       db: databaseOf((sql, bindings) => knex.raw(sql, bindings)),
-      http: httpOf(siteUrl, token),
+      http: ghostSiteHttp({ siteUrl, sign }),
       marker,
       mediaBase: need(values, 'media-base'),
       demoAddress: need(values, 'demo-address'),

@@ -3,20 +3,30 @@ import type { ContentCounts } from '../../src/bundleReader.js';
 import { parseCsv } from '../../src/bundleReader.js';
 import type { DestinationMember, PromotionImportTarget } from '../../src/promotionImport.js';
 
+/** A member as the source's members CSV states them (#1526's columns). */
+export interface MemberFixture {
+  readonly email: string;
+  /** Tier names. A paid member's tier is not carried, so tiers come with `comped`. */
+  readonly tiers?: readonly string[];
+  readonly comped?: boolean;
+  /** False for a member suppressed or unsubscribed in the source. */
+  readonly subscribed?: boolean;
+}
+
 export interface BundleOptions {
   readonly posts?: number;
   readonly pages?: number;
-  readonly members?: readonly { email: string; tiers?: readonly string[] }[];
+  readonly members?: readonly MemberFixture[];
   /** Replaces or removes entries (a `null` removes) after the bundle is assembled. */
   readonly override?: Readonly<Record<string, string | Buffer | null>>;
   readonly manifestMembers?: Record<string, unknown>;
 }
 
-export const SOURCE_MEMBERS = [
-  { email: 'member-one@example.test', tiers: ['TIER_SLUG_PAID'] },
+export const SOURCE_MEMBERS: readonly MemberFixture[] = [
+  { email: 'member-one@example.test', tiers: ['TIER_SLUG_PAID'], comped: true },
   { email: 'member-two@example.test', tiers: [] },
-  { email: 'member-three@example.test', tiers: ['TIER_SLUG_PAID'] },
-] as const;
+  { email: 'member-three@example.test', tiers: ['TIER_SLUG_PAID'], comped: true },
+];
 
 function csvField(value: string): string {
   return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -41,9 +51,24 @@ export function bundleFiles(options: BundleOptions = {}): ArchiveFile[] {
     tiers: (m.tiers ?? []).map((slug) => ({ slug })),
     subscriptions: [],
   }));
+  // The source's members CSV, in #1526's columns.
   const csv = [
-    'id,email,name,note',
-    ...memberRows.map((m) => [m.id, m.email, m.name, ''].map(csvField).join(',')),
+    'id,email,name,note,subscribed_to_emails,complimentary_plan,labels,tiers',
+    ...memberRows.map((m, i) => {
+      const fixture = members[i]!;
+      return [
+        m.id,
+        m.email,
+        m.name,
+        '',
+        fixture.subscribed === false ? 'false' : 'true',
+        fixture.comped === true ? 'true' : '',
+        '',
+        (fixture.tiers ?? []).join(','),
+      ]
+        .map(csvField)
+        .join(',');
+    }),
   ].join('\n');
   const manifest = {
     complete: true,
