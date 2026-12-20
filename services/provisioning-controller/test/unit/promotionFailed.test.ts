@@ -54,7 +54,7 @@ describe('a failed promotion request', () => {
     const again = store.getRequest(id);
     expect(again?.state).toBe('approved');
     expect(again?.approval?.approval_id).not.toBe(first?.approval_id);
-    expect(again?.approval?.approved_at).toBe('2026-12-21T10:00:00.000Z');
+    expect(again?.approval?.approved_at).toBe('2026-12-21T10:00:00Z');
     expect(again?.earlier_approvals).toEqual([first]);
     expect(again?.earlier_failures).toHaveLength(1);
     expect(again?.failure).toBeNull();

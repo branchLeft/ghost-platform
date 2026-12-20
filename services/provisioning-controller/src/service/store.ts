@@ -85,6 +85,11 @@ export interface StoreState {
  * How an approval is signed for the demo host (workspace#5359). Absent, nothing is signed: the
  * switch is off. Present, an approval that cannot be signed is not recorded at all.
  */
+/** ISO 8601 in UTC to the whole second, e.g. 2026-12-21T11:00:00Z: the one format the signed fields use. */
+export function wholeSecondIso(ms: number): string {
+  return new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
 export interface ApprovalSigning {
   /** The demo's site slug, from the portal database by demo id. Undefined refuses the approval. */
   readonly slugOf: (demoId: string) => string | undefined;
@@ -682,7 +687,7 @@ export class ProvisioningStore {
     if (signupAddress === undefined) return { kind: 'signup-address-required' };
 
     const approvalId = this.newId();
-    const approvedAt = this.now().toISOString();
+    const approvedAt = wholeSecondIso(this.now().getTime());
     // Signed before anything changes: if the signature cannot be made, the approval is not recorded.
     let signature: string | undefined;
     if (this.approvalSigning !== undefined) {
@@ -691,8 +696,9 @@ export class ProvisioningStore {
       try {
         signature = this.approvalSigning.sign({
           approval_id: approvalId,
+          approved_at: approvedAt,
           demo_id: existing.demo_id,
-          expires_at: new Date(Date.parse(approvedAt) + APPROVAL_WINDOW_MS).toISOString(),
+          expires_at: wholeSecondIso(Date.parse(approvedAt) + APPROVAL_WINDOW_MS),
           promotion_id: requestId,
           slug,
         });
