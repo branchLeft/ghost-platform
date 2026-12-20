@@ -7,6 +7,7 @@ import {
 } from './errors.js';
 import type {
   ExecutePorts,
+  StepRequest,
   ProgressEvent,
   RunOptions,
   RunResult,
@@ -108,6 +109,25 @@ export async function executePlan(
     }
   };
 
+  const requestOf = (step: PlannedStep): StepRequest => ({
+    key: step.key,
+    id: step.id,
+    idempotencyKey: `${step.key}@${step.inputDigest}`,
+    inputs: step.inputs,
+  });
+
+  /** A step recorded complete still stands unless its host says otherwise (and only a host that has an opinion is asked). */
+  const stillHolds = async (step: PlannedStep): Promise<boolean> => {
+    if (step.notApplicable !== undefined) return true;
+    const host = ports.hosts[step.entryPoint];
+    if (host.holds === undefined) return true;
+    try {
+      return await host.holds(requestOf(step));
+    } catch {
+      return false;
+    }
+  };
+
   const runStep = async (step: PlannedStep): Promise<boolean> => {
     const common = { key: step.key, inputDigest: step.inputDigest };
     for (let attempt = 1; ; attempt += 1) {
@@ -117,12 +137,7 @@ export async function executePlan(
         await emit('step-started', { key: step.key, attempt });
       }
       try {
-        await ports.hosts[step.entryPoint].run({
-          key: step.key,
-          id: step.id,
-          idempotencyKey: `${step.key}@${step.inputDigest}`,
-          inputs: step.inputs,
-        });
+        await ports.hosts[step.entryPoint].run(requestOf(step));
       } catch (e) {
         const reason = describeError(e);
         if (attempt >= retry.maxAttempts || e instanceof PermanentStepError) {
@@ -184,15 +199,14 @@ export async function executePlan(
     const recorded = done.get(step.key);
     // Under the digest it has now, or under the one it had before the host's numbers left the plan:
     // the same step with the same inputs, so it is done and nothing is sent to a host.
-    if (
-      recorded !== undefined &&
-      (recorded === step.inputDigest || recorded === step.priorDigest)
-    ) {
+    const sameInputs =
+      recorded !== undefined && (recorded === step.inputDigest || recorded === step.priorDigest);
+    if (sameInputs && (await stillHolds(step))) {
       skipped.push(step.key);
       await emit('step-skipped', { key: step.key });
       continue;
     }
-    if (recorded !== undefined) {
+    if (recorded !== undefined && !sameInputs) {
       const reason = `recorded complete under a different input digest (${recorded.slice(0, 12)}, now ${step.inputDigest.slice(0, 12)})`;
       await record('digest-mismatch', { key: step.key, inputDigest: step.inputDigest, reason });
       await emit('step-refused', { key: step.key, reason });
