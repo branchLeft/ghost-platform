@@ -145,7 +145,7 @@ describe('the approval ends while the demo is closed', () => {
     await w.runWith(wiredPorts(w, config, portal(w), after(30))).catch(() => undefined);
     expect(w.demoOpen).toBe(true);
     expect(w.calls('export-approved').length).toBe(exports);
-    expect(marks(config)).toBe(1);
+    expect(marks(w)).toBe(1);
     expect(w.published).toBe(false);
   });
 
