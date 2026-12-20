@@ -1,7 +1,8 @@
 # broker changesets
 
-Every pull request that changes what ships from `services/broker/` adds one changeset
-file here. Markdown and test files do not ship and need none.
+Every pull request that changes anything under `services/broker/` adds one changeset
+file here. The `broker changeset gate` CI check (`scripts/broker_changeset_gate.py`)
+refuses it otherwise. An empty changeset is the no-release marker.
 
 ## Writing a changeset
 
