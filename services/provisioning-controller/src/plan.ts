@@ -35,6 +35,7 @@ export const STEP_IDS = [
  * portal's lifecycle process after it reads PROMOTED, not by this controller.
  */
 export const PROMOTION_ONLY_STEP_IDS = [
+  'check-promotion',
   'import-key',
   'drain-demo',
   'export-demo',
@@ -176,10 +177,22 @@ export const PORT_ONLY = ['port'] as const;
 /** The order is the dependency order; page 21 of the design lists the steps. */
 const SPECS: readonly StepSpec[] = [
   {
+    // Everything that can refuse a promotion on the request alone, before anything is deployed or
+    // closed: the stored approval, its consent, its identifiers, and a first backup (a promotion
+    // with backups off is refused here, never published with no first dump).
+    id: 'check-promotion',
+    entryPoint: 'controller',
+    scope: 'setup',
+    dependsOn: [],
+    inputs: (e) => ({ ...slotOf(e), ...promotionOf(e), backups: e.backups === false ? 'off' : 'on' }),
+    promotionOnly: true,
+  },
+  {
     id: 'confirm-register-assignment',
     entryPoint: 'controller',
     scope: 'setup',
     dependsOn: [],
+    promotionDependsOn: ['check-promotion'],
     inputs: (e) => ({ ...slotOf(e), bucket: e.mediaBucket, folder: e.mediaFolder }),
     formerly: PORT_AND_UID,
   },
@@ -320,7 +333,7 @@ const SPECS: readonly StepSpec[] = [
     dependsOn: ['create-app-host-slot', 'create-owner-account'],
     // A promotion publishes only after its import passed and its first dump (`enrol-backups`) is taken.
     promotionDependsOn: ['confirm-import-status', 'enrol-backups'],
-    inputs: (e) => ({ hostnames: e.hostnames, slot: e.appHostSlot }),
+    inputs: (e) => ({ hostnames: e.hostnames, slot: e.appHostSlot, ...promotionOf(e) }),
     notApplicable: noHostnames,
     formerly: PORT_ONLY,
   },
@@ -338,7 +351,13 @@ const SPECS: readonly StepSpec[] = [
     entryPoint: 'controller',
     scope: 'first-deploy',
     dependsOn: ['first-deploy'],
-    inputs: (e) => ({ slot: e.appHostSlot, escrowName: `BACKUP_IDENTITY_${e.appHostSlot}` }),
+    // A promotion's first dump is of the imported site: it waits for the import status check.
+    promotionDependsOn: ['confirm-import-status'],
+    inputs: (e) => ({
+      slot: e.appHostSlot,
+      escrowName: `BACKUP_IDENTITY_${e.appHostSlot}`,
+      ...promotionOf(e),
+    }),
     notApplicable: (e) => (e.backups === false ? 'backups-off' : undefined),
   },
 ];

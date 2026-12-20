@@ -31,12 +31,14 @@ function refusingDeps(): PromotionDeps {
     throw new Error('a promotion port was used by a direct sign-up');
   };
   return {
-    source: { record: boom, demoSlotOf: boom, demoOriginOf: boom },
-    ledger: { append: boom, latestKeyed: boom, exportSent: boom },
+    source: { record: boom, demoBindingOf: boom, demoOriginOf: boom },
+    ledger: { append: boom, history: boom },
     spool: { put: boom, take: boom, drop: boom },
-    marks: { markFailed: boom },
+    marks: { markFailed: boom, markPromoted: boom },
     tenant: { send: boom, stream: boom },
     demo: { exportApproved: boom },
+    drain: { drain: boom, undrain: boom },
+    steps: { isComplete: boom },
     colourOf: boom,
     now: boom,
   } as unknown as PromotionDeps;
