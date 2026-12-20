@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { chromium, type Browser, type BrowserContext } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startRig, type Rig } from './rig.js';
 import { seedDocumentSet } from './steps/documents.js';
@@ -43,6 +43,19 @@ async function newContext(): Promise<BrowserContext> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   contexts.push(context);
   return context;
+}
+
+/** The page is no wider than the window: nothing needs a sideways scroll to reach it. */
+async function expectFitsWindow(page: Page, url: string): Promise<void> {
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(url);
+    const { inner, scroll } = await page.evaluate(() => ({
+      inner: window.innerWidth,
+      scroll: document.documentElement.scrollWidth,
+    }));
+    expect(scroll, `${url} at ${width}px`).toBeLessThanOrEqual(inner);
+  }
 }
 
 function rigOf(): Rig {
@@ -105,6 +118,9 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
     // The tenant's own id, from the portal's home; nothing from a request chose it.
     await context.pages.tenant.goto(`${rigOf().portalOrigin}/`);
     expect(await context.pages.tenant.locator('body').innerText()).toContain(rigOf().demoTenantId);
+    // Both portals' shared header wraps: no page is wider than the window, at a phone width and at a desktop one.
+    await expectFitsWindow(context.pages.tenant, `${rigOf().portalOrigin}/`);
+    await expectFitsWindow(context.pages.owner, `${rigOf().consoleOrigin}/`);
   });
 
   it('control: with Approve skipped, the Essentials site screen shows the demo placeholder and the walk fails', async () => {
