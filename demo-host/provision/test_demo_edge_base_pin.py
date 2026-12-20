@@ -15,11 +15,11 @@ import unittest
 DOCKERFILE = pathlib.Path(__file__).parents[2] / "services" / "demo-edge" / "Dockerfile"
 
 CADDY_VERSION = "2.11.9"
-BUILDER_DIGEST = "sha256:f7d08b96ba62ff0ae985079c0db4e0f97acb1f174e0e111aebe1f8a4b2d56f31"
+BUILDER_DIGEST = "sha256:9b3b78b3c3217d80a9c3b1ed0bef225f88a08b13b6ab49d2acb9c25236ce2d8b"
 FINAL_DIGEST = "sha256:fc9cbc100585871d18d4e451cca7021785c90a7006087427ae5ceb3e4efe6424"
 ZLIB_PIN = "zlib=1.4-r0"
 REPLACEMENTS = (
-    "--replace golang.org/x/net=golang.org/x/net@v0.62.0",
+    "--replace golang.org/x/net=golang.org/x/net@v0.64.0",
     "--replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.2",
 )
 

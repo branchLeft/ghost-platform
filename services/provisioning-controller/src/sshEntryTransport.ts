@@ -13,6 +13,8 @@ export const SSH_ENTRY_VERBS = [
   'enable',
   'key',
   'owner',
+  'prefetch',
+  'await-import',
 ] as const;
 export type SshEntryVerb = (typeof SSH_ENTRY_VERBS)[number];
 
@@ -63,6 +65,11 @@ export interface SshEntryConfig {
   readonly maxOutputBytes?: number;
   /** The most bytes of JSON sent on standard input. Default 1 048 576. */
   readonly maxPayloadBytes?: number;
+  /**
+   * Whether the first deploy is refused unless the app host reports, through `status` with the
+   * image on standard input, that it already holds that image. Default off.
+   */
+  readonly requireImageBeforeDeploy?: boolean;
 }
 
 export type SshTransportFailure =
@@ -101,6 +108,8 @@ export const DEFAULT_SSH_TIMEOUT_MS = 120_000;
 export const DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS = 10;
 /** A deploy waits for the unit's start (up to 600 s on the host), so it gets a little longer than that. */
 export const DEPLOY_TIMEOUT_MS = 660_000;
+/** The first download of a tenant image is about 341 MiB, so `prefetch` gets 600 s of its own; every other verb keeps the configured limit. */
+export const PREFETCH_TIMEOUT_MS = 600_000;
 export const DEFAULT_SSH_MAX_OUTPUT_BYTES = 65_536;
 export const DEFAULT_SSH_MAX_PAYLOAD_BYTES = 1_048_576;
 
@@ -172,6 +181,12 @@ export function invalidSshSettings(config: SshEntryConfig): string[] {
   }
   if (config.maxPayloadBytes !== undefined && !isCount(config.maxPayloadBytes, 1, 8_388_608)) {
     bad.push('maxPayloadBytes');
+  }
+  if (
+    config.requireImageBeforeDeploy !== undefined &&
+    typeof config.requireImageBeforeDeploy !== 'boolean'
+  ) {
+    bad.push('requireImageBeforeDeploy');
   }
   return bad;
 }
@@ -312,6 +327,53 @@ export class SshEntryTransport {
       return Promise.reject(error instanceof Error ? error : new Error('invalid request'));
     }
     return this.run(argv, input);
+  }
+
+  /**
+   * Runs the host's `verb SLUG` with one digest-pinned image reference as the only line on standard
+   * input (no JSON). Refused before a process starts unless the verb is on the list, the slug is a
+   * slot name and the image is one digest-pinned reference.
+   */
+  private sendImage(
+    verb: string,
+    slug: string,
+    image: string,
+    timeoutMs: number = this.timeoutMs
+  ): Promise<SshEntryReply> {
+    let argv: string[];
+    let input: Buffer;
+    try {
+      if (!this.verbs.includes(verb)) {
+        throw new SshTransportRefusedError(
+          'invalid-request',
+          'The verb is not one the host accepts.'
+        );
+      }
+      if (typeof slug !== 'string' || !SLUG.test(slug)) {
+        throw new SshTransportRefusedError('invalid-request', 'The slug is not a valid slot name.');
+      }
+      if (!IMAGE_REFERENCE.test(image)) {
+        throw new SshTransportRefusedError(
+          'invalid-request',
+          'The image is not one digest-pinned reference.'
+        );
+      }
+      input = Buffer.from(`${image}\n`, 'utf8');
+      argv = this.argvFor(verb, slug);
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error('invalid request'));
+    }
+    return this.run(argv, input, timeoutMs);
+  }
+
+  /** `status SLUG` with the image on standard input: the reply's `image=` line says whether the host holds it. */
+  statusWithImage(slug: string, image: string): Promise<SshEntryReply> {
+    return this.sendImage('status', slug, image);
+  }
+
+  /** `prefetch SLUG` with the image on standard input: the host fetches the image ahead of any creation. */
+  prefetch(slug: string, image: string): Promise<SshEntryReply> {
+    return this.sendImage('prefetch', slug, image, PREFETCH_TIMEOUT_MS);
   }
 
   private encode(payload: Readonly<Record<string, unknown>> | undefined): Buffer | undefined {

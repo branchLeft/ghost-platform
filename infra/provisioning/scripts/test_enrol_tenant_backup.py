@@ -15,6 +15,7 @@ import datetime
 import fcntl
 import hashlib
 import io
+import json
 import os
 import pathlib
 import re
@@ -56,6 +57,7 @@ class FakeSpareStore:
         self.put_error: Exception | None = None
         self.delete_error: Exception | None = None
         self.corrupt_reads = False
+        self.exists_error: Exception | None = None
 
     def put(self, key: str, data: bytes) -> None:
         if self.put_error is not None:
@@ -69,6 +71,8 @@ class FakeSpareStore:
         return data + b"x" if self.corrupt_reads else data
 
     def exists(self, key: str) -> bool:
+        if self.exists_error is not None:
+            raise self.exists_error
         return key in self.objects
 
     def delete(self, key: str) -> None:
@@ -82,11 +86,14 @@ class FakeDumpBucket:
 
     def __init__(self) -> None:
         self.objects: dict[tuple[str, str], bytes] = {}
+        self.list_error: Exception | None = None
 
     def put(self, copy: str, key: str, data: bytes) -> None:
         self.objects[(copy, key)] = data
 
     def list(self, copy: rd.DrillCopy, prefix: str) -> list[str]:
+        if self.list_error is not None:
+            raise self.list_error
         return sorted(key for (name, key) in self.objects if name == copy.name and key.startswith(prefix))
 
     def get(self, copy: rd.DrillCopy, key: str) -> bytes:
@@ -451,7 +458,8 @@ class OrderTests(WorldCase):
             self.assertEqual(world.enrol("bravo"), 0, world.stderr)
         self.assertEqual(
             world.events,
-            ["spare_put", "spare_get", "identity_written", "recipients_written", "tenants_written"],
+            # The identity file is the first durable part: a kill after it is repaired with the same key.
+            ["identity_written", "spare_put", "spare_get", "recipients_written", "tenants_written"],
         )
 
     def _assert_nothing_remains(self, before: dict) -> None:
@@ -495,8 +503,9 @@ class OrderTests(WorldCase):
 
     def test_rollback_that_cannot_complete_exits_six_and_names_the_leftover(self) -> None:
         world = self.world
+        # The spare is put first (after the identity), then the list write fails and the spare cannot be removed.
         world.store.delete_error = RuntimeError("delete refused")
-        with mock.patch.object(et.os, "link", side_effect=OSError("simulated link failure")):
+        with mock.patch.object(et, "replace_atomically", side_effect=OSError("simulated list failure")):
             code = world.enrol("bravo")
         self.assertEqual(code, et.EXIT_ROLLBACK_INCOMPLETE)
         self.assertIn("ALERT", world.stderr)
@@ -591,8 +600,11 @@ class WrongKeyTests(WorldCase):
         self.assertEqual(world.enrolled_in_lists("bravo"), (False, False))
         self.assertTrue((world.identity_dir / "bravo.key").exists())
         self.assertIn("spares/bravo.key.age", world.store.objects)
-        # A re-run is a half-enrolled refusal, not a false "already enrolled".
-        self.assertEqual(world.enrol("bravo"), et.EXIT_HALF_ENROLLED)
+        # A re-run repairs with the same key and lists the tenant again to dump it. The stranger's
+        # dump from the first attempt is an old object, so no new dump appears: exit 5, not a second
+        # key. No second key is minted.
+        self.assertEqual(world.enrol("bravo"), et.EXIT_FIRST_DUMP, world.stderr)
+        self.assertEqual(len(world.minted), 1)
 
     def test_another_identity_in_the_directory_that_opens_the_dump_exits_four(self) -> None:
         world = self.world
@@ -782,22 +794,23 @@ class RefusalGateTests(WorldCase):
 
 
 class StateTests(WorldCase):
-    def test_already_enrolled_changes_nothing_and_mints_no_second_key(self) -> None:
+    def test_a_second_run_with_a_verified_dump_changes_nothing_and_answers_enrolled(self) -> None:
         world = self.world
         self.assertEqual(world.enrol("bravo"), 0, world.stderr)
         before = world.state()
         minted = len(world.minted)
+        starts = [a for a in world.runner.systemctl_calls() if a[1] == "start"]
         self.assertEqual(world.enrol("bravo"), 0, world.stderr)
-        self.assertIn("already enrolled", world.stdout)
+        self.assertIn('"status": "enrolled"', world.stdout)
+        self.assertIn("dumps/bravo/", world.stdout)
         self.assertEqual(len(world.minted), minted)
         self.assertEqual(world.state(), before)
+        self.assertEqual([a for a in world.runner.systemctl_calls() if a[1] == "start"], starts)
 
     def test_each_half_enrolled_shape_is_refused_with_exit_three_and_overwrites_nothing(self) -> None:
         world = self.world
         recipient = "age1" + "q" * 58
         shapes = {
-            "identity only": lambda: world.write_identity("bravo", b"identity-bytes"),
-            "identity temp only": lambda: (world.identity_dir / ".bravo.key.tmp").write_bytes(b"leftover"),
             "spare only": lambda: world.store.objects.update({"spares/bravo.key.age": b"spare-bytes"}),
             "recipient only": lambda: world.write_list(
                 "recipients_file", world.read("recipients_file").decode() + f"bravo {recipient}\n"
@@ -815,6 +828,252 @@ class StateTests(WorldCase):
                 self.assertEqual(world.minted, [])
                 self.assertEqual(world.state(), before)
                 self.assertIn("half enrolled", world.stderr)
+
+
+class HealedByTheNextRunTests(WorldCase):
+    """A customer whose first dump failed is completed by the next run, not stranded.
+
+    Written first, red at a19c3e37: the second run found everything in place, said
+    `already-enrolled` and never asked for, or checked, a dump.
+    """
+
+    def _fail_the_first_dump(self, how) -> None:
+        world = self.world
+        world.runner.on_start = how
+        self.assertEqual(world.enrol("bravo"), et.EXIT_FIRST_DUMP, world.stderr)
+        world.runner.on_start = world.service_dump
+
+    def test_after_a_failed_unit_the_next_run_takes_the_dump_and_answers_enrolled(self) -> None:
+        world = self.world
+        self._fail_the_first_dump(lambda unit: 1)
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+        self.assertIn('"status": "enrolled"', world.stdout)
+        self.assertNotIn("already-enrolled", world.stdout)
+        self.assertEqual(len(world.minted), 1, "no second key")
+        self.assertIn("opens with the tenant's own key", world.stdout)
+
+    def test_after_a_unit_that_made_nothing_the_next_run_takes_the_dump(self) -> None:
+        world = self.world
+        self._fail_the_first_dump(lambda unit: 0)
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+        self.assertIn('"status": "enrolled"', world.stdout)
+
+    def test_after_a_run_that_waited_for_the_nightly_the_next_run_uses_the_nightly_dump(self) -> None:
+        world = self.world
+        world.runner.nightly_state = "activating"
+        self.assertEqual(world.enrol("bravo"), et.EXIT_FIRST_DUMP, world.stderr)
+        world.runner.nightly_state = "inactive"
+        world.service_dump("branchleft-backup-worker-first-dump@bravo.service")  # the nightly run's dump
+        starts = [a for a in world.runner.systemctl_calls() if a[1] == "start"]
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+        self.assertIn('"status": "enrolled"', world.stdout)
+        self.assertEqual([a for a in world.runner.systemctl_calls() if a[1] == "start"], starts)
+
+    def test_a_dump_that_opens_with_another_key_is_still_refused(self) -> None:
+        world = self.world
+        self._fail_the_first_dump(lambda unit: 1)
+        world.dump_to("bravo", world.alpha_recipient, stamp="29990101T000000Z")
+        self.assertEqual(world.enrol("bravo"), et.EXIT_WRONG_KEY, world.stderr)
+        self.assertEqual(world.enrolled_in_lists("bravo"), (False, False))
+
+    def test_a_second_customer_after_the_first_is_enrolled_the_same_way(self) -> None:
+        world = self.world
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+        self.assertEqual(world.enrol("charlie"), 0, world.stderr)
+        self.assertEqual(len(world.minted), 2)
+
+
+class TemporaryFaultTests(WorldCase):
+    """A store that cannot be reached for a moment is not a refusal for the owner to look at: nothing
+    changed, and the next run tries again (exit 7, which the controller's side reads as incomplete)."""
+
+    def test_the_dump_listing_being_unreachable_changes_nothing_and_says_try_again(self) -> None:
+        world = self.world
+        world.bucket.list_error = OSError("connection reset")
+        before = world.state()
+        self.assertEqual(world.enrol("bravo"), et.EXIT_TRY_AGAIN, world.stderr)
+        self.assertEqual(world.state(), before)
+        self.assertEqual(world.minted, [])
+
+    def test_the_spare_store_being_unreachable_changes_nothing_and_says_try_again(self) -> None:
+        world = self.world
+        world.store.exists_error = OSError("connection reset")
+        before = world.state()
+        self.assertEqual(world.enrol("bravo"), et.EXIT_TRY_AGAIN, world.stderr)
+        self.assertEqual(world.state(), before)
+        self.assertEqual(world.minted, [])
+
+    def test_once_reachable_the_same_tenant_enrols(self) -> None:
+        world = self.world
+        world.store.exists_error = OSError("connection reset")
+        self.assertEqual(world.enrol("bravo"), et.EXIT_TRY_AGAIN, world.stderr)
+        world.store.exists_error = None
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+
+
+class RepairTests(WorldCase):
+    """A kill half way is repaired with the same key; a key is never replaced."""
+
+    def test_kill_after_the_identity_file_is_repaired_with_the_same_key(self) -> None:
+        world = self.world
+        world.store.put_error = KeyboardInterrupt()  # a kill: not an Exception, so no rollback runs
+        with self.assertRaises(KeyboardInterrupt):
+            world.enrol("bravo")
+        self.assertTrue((world.identity_dir / "bravo.key").exists())
+        self.assertNotIn("spares/bravo.key.age", world.store.objects)
+        world.store.put_error = None
+        first_identity = (world.identity_dir / "bravo.key").read_bytes()
+        code = world.enrol("bravo")
+        self.assertEqual(code, 0, world.stderr)
+        self.assertEqual(len(world.minted), 1, "a second key must not be minted")
+        self.assertEqual((world.identity_dir / "bravo.key").read_bytes(), first_identity)
+        self.assertIn("spares/bravo.key.age", world.store.objects)
+        self.assertEqual(world.enrolled_in_lists("bravo"), (True, True))
+
+    def test_a_stale_identity_temp_file_is_removed_and_the_enrolment_starts_afresh(self) -> None:
+        world = self.world
+        (world.identity_dir / ".bravo.key.tmp").write_bytes(b"leftover")
+        code = world.enrol("bravo")
+        self.assertEqual(code, 0, world.stderr)
+        self.assertEqual(len(world.minted), 1)
+        self.assertFalse((world.identity_dir / ".bravo.key.tmp").exists())
+
+    def test_a_death_between_linking_the_identity_and_removing_its_temp_name_is_repaired(self) -> None:
+        """The identity is linked to its final name, then the temp name is removed. A death between the
+        two left both names for one file, and every later run said `half enrolled` (exit 3) for good."""
+        world = self.world
+        world.store.put_error = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            world.enrol("bravo")
+        world.store.put_error = None
+        os.link(world.identity_dir / "bravo.key", world.identity_dir / ".bravo.key.tmp")
+        first_identity = (world.identity_dir / "bravo.key").read_bytes()
+        code = world.enrol("bravo")
+        self.assertEqual(code, 0, world.stderr)
+        self.assertEqual(len(world.minted), 1, "a second key must not be minted")
+        self.assertEqual((world.identity_dir / "bravo.key").read_bytes(), first_identity)
+        self.assertFalse((world.identity_dir / ".bravo.key.tmp").exists())
+
+    def test_a_temp_name_that_is_a_different_file_from_the_identity_is_still_refused(self) -> None:
+        world = self.world
+        world.store.put_error = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            world.enrol("bravo")
+        world.store.put_error = None
+        (world.identity_dir / ".bravo.key.tmp").write_bytes(b"another file")
+        self.assertEqual(world.enrol("bravo"), et.EXIT_HALF_ENROLLED, world.stderr)
+        self.assertEqual(len(world.minted), 1)
+
+    def test_a_spare_with_no_identity_is_never_replaced(self) -> None:
+        world = self.world
+        world.store.objects["spares/bravo.key.age"] = b"spare-bytes"
+        before = world.state()
+        code = world.enrol("bravo")
+        self.assertEqual(code, et.EXIT_HALF_ENROLLED, world.stderr)
+        self.assertEqual(world.minted, [])
+        self.assertEqual(world.store.objects["spares/bravo.key.age"], b"spare-bytes")
+        self.assertEqual(world.state(), before)
+
+    def test_a_complete_enrolment_is_never_touched_by_a_second_run(self) -> None:
+        world = self.world
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+        identity = (world.identity_dir / "bravo.key").read_bytes()
+        spare = dict(world.store.objects)
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+        self.assertEqual(len(world.minted), 1)
+        self.assertEqual((world.identity_dir / "bravo.key").read_bytes(), identity)
+        self.assertEqual(world.store.objects, spare)
+
+
+class ControllerRecordTests(WorldCase):
+    """The second way in: the controller's own record (stack.json, keyed by slot)
+    names the tenant. Every refusal here must leave the host unchanged."""
+
+    def record(self, entries: dict, mode: int = 0o644) -> pathlib.Path:
+        path = self.world.root / "controller-stack.json"
+        path.write_text(json.dumps(entries))
+        os.chmod(path, mode)
+        return path
+
+    def enrol_record(self, tenant: str, path: pathlib.Path, **overrides) -> int:
+        world = self.world
+        kwargs = dict(
+            tenant=tenant,
+            tenant_config=None,
+            controller_record=str(path),
+            paths=world.paths,
+            euid=0,
+            owner_uid=world.uid,
+            group_gid=lambda: world.gid,
+            store=world.store,
+            keygen=world.keygen,
+            runner=world.runner,
+            dump_reader=world.bucket,
+        )
+        kwargs.update(overrides)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = et.enrol(**kwargs)
+        world.stdout, world.stderr = out.getvalue(), err.getvalue()
+        return code
+
+    @staticmethod
+    def entry(database: str, metrics: str | None = None) -> dict:
+        env = {"database__connection__database": database}
+        if metrics is not None:
+            env["storage__images__metricsTenant"] = metrics
+        return {"environment": env}
+
+    def test_the_database_name_is_the_one_the_controller_creates(self) -> None:
+        # dbEntryHost.ts databaseNameOf: `ghost_${name.replace(/-/g, '_')}`.
+        self.assertEqual(bw.tenant_database_name("demo-tenant"), "ghost_demo_tenant")
+        self.assertEqual(bw.tenant_database_name("bravo"), "ghost_bravo")
+        self.assertRaises(bw.InvalidTenantName, bw.tenant_database_name, "Bad_Name")
+
+    def test_a_record_with_one_matching_entry_enrols(self) -> None:
+        path = self.record({"slot-a": self.entry("ghost_bravo", metrics="bravo")})
+        self.assertEqual(self.enrol_record("bravo", path), 0, self.world.stderr)
+        self.assertEqual(self.world.enrolled_in_lists("bravo"), (True, True))
+
+    def test_a_wrong_or_ambiguous_record_is_refused_and_changes_nothing(self) -> None:
+        cases = [
+            ("no entry for the tenant", "bravo", {"slot-a": self.entry("ghost_other")}),
+            (
+                "two entries for one database",
+                "bravo",
+                {"slot-a": self.entry("ghost_bravo"), "slot-b": self.entry("ghost_bravo")},
+            ),
+            ("metrics tenant names another tenant", "bravo", {"slot-a": self.entry("ghost_bravo", metrics="alpha")}),
+            # A hyphenated slug must map to the underscore name only; the raw hyphen name is another database.
+            ("hyphen kept in the database name", "demo-tenant", {"slot-a": self.entry("ghost_demo-tenant")}),
+        ]
+        for name, tenant, entries in cases:
+            with self.subTest(case=name):
+                world = self.world
+                before = world.state()
+                code = self.enrol_record(tenant, self.record(entries))
+                self.assertEqual(code, 1, world.stderr)
+                self.assertEqual(world.state(), before)
+
+    def test_a_record_the_controller_could_have_pointed_elsewhere_is_refused(self) -> None:
+        path = self.record({"slot-a": self.entry("ghost_bravo")}, mode=0o664)
+        before = self.world.state()
+        self.assertEqual(self.enrol_record("bravo", path), 1, self.world.stderr)
+        self.assertEqual(self.world.state(), before)
+        with self.subTest(case="not the owner the host expects"):
+            code = self.enrol_record("bravo", self.record({"slot-a": self.entry("ghost_bravo")}), owner_uid=self.world.uid + 1)
+            self.assertEqual(code, 1, self.world.stderr)
+
+    def test_exactly_one_source_is_required(self) -> None:
+        path = self.record({"slot-a": self.entry("ghost_bravo")})
+        self.assertEqual(self.enrol_record("bravo", path, tenant_config=str(path)), 2, self.world.stderr)
+        self.assertEqual(self.enrol_record("bravo", path, controller_record=None), 2, self.world.stderr)
+
+    def test_a_slug_with_a_path_or_option_never_reaches_the_lookup(self) -> None:
+        path = self.record({"slot-a": self.entry("ghost_bravo")})
+        for slug in ("../bravo", "-bravo", "bravo/x", "bra vo"):
+            with self.subTest(slug=slug):
+                self.assertEqual(self.enrol_record(slug, path), 1, self.world.stderr)
 
 
 class TiesTests(unittest.TestCase):

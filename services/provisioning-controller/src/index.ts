@@ -89,8 +89,14 @@ export {
 export type { SshEndpoint, SshEntryConfig } from './sshEntryTransport.js';
 export { FileSlotKeys, generateOpenSshPair } from './slotKeys.js';
 export type { OpenSshPair, SlotKeys } from './slotKeys.js';
-export { SlotDeployHost, TENANT_IMAGE, DEPLOY_ACCOUNT } from './slotDeployHost.js';
-export type { DeployTransport } from './slotDeployHost.js';
+export {
+  SlotDeployHost,
+  TENANT_IMAGE,
+  DEPLOY_ACCOUNT,
+  hostImageOf,
+  prefetchTenantImage,
+} from './slotDeployHost.js';
+export type { DeployTransport, HostImage } from './slotDeployHost.js';
 export { ControllerHost } from './controllerHost.js';
 export { parseRunConfig, RunConfigError } from './runConfig.js';
 export type { RunConfig } from './runConfig.js';
@@ -152,6 +158,7 @@ export {
   ApprovalScopeError,
   InvalidRunOptionsError,
   PermanentStepError,
+  StepPendingError,
   PlanOrderError,
   RegisterEntryInvalidError,
   RegisterEntryMissingError,

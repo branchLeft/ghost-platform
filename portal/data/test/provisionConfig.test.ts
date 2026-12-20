@@ -38,6 +38,7 @@ const PROVISIONER_PW = 'provisioner-secret-5d19e8';
 const PROSPECT_PW = 'prospect-secret-c41a7d';
 const CONTROLLER_PW = 'controller-secret-8e60b5';
 const DOCUMENTS_READER_PW = 'documents-reader-secret-2d71f4';
+const PROVISIONING_API_PW = 'provisioning-api-secret-6c3a19';
 const MIGRATOR_PW = 'migrator-secret-3b8e72';
 const ADMIN_PW = 'admin-secret-c0ffee';
 
@@ -60,6 +61,7 @@ const GOOD = {
   PORTAL_PROSPECT_PASSWORD_FILE: `${PROSPECT_PW}\n`,
   PORTAL_CONTROLLER_PASSWORD_FILE: `${CONTROLLER_PW}\n`,
   PORTAL_DOCUMENTS_READER_PASSWORD_FILE: `${DOCUMENTS_READER_PW}\n`,
+  PORTAL_PROVISIONING_API_PASSWORD_FILE: `${PROVISIONING_API_PW}\n`,
   PORTAL_MIGRATOR_PASSWORD_FILE: `${MIGRATOR_PW}\n`,
 };
 
@@ -75,6 +77,8 @@ describe('loadConfig', () => {
     expect(config.prospectPassword).toBe(PROSPECT_PW);
     expect(config.controllerPassword).toBe(CONTROLLER_PW);
     expect(config.documentsReaderPassword).toBe(DOCUMENTS_READER_PW);
+    expect(config.provisioningApiPassword).toBe(PROVISIONING_API_PW);
+    expect(config.provisioningApiLogin).toBe('portal_provisioning_api_login');
     expect(config.migratorPassword).toBe(MIGRATOR_PW);
     expect(config.migratorLogin).toBe('portal_migrator_login');
     expect(config.database).toBe('portal');
@@ -98,6 +102,7 @@ describe('loadConfig', () => {
         PORTAL_PROSPECT_LOGIN: 'q5',
         PORTAL_CONTROLLER_LOGIN: 'c6',
         PORTAL_DOCUMENTS_READER_LOGIN: 'd7',
+        PORTAL_PROVISIONING_API_LOGIN: 'a8',
         PORTAL_MIGRATOR_LOGIN: 'm4',
       },
       []
@@ -111,8 +116,9 @@ describe('loadConfig', () => {
       config.prospectLogin,
       config.controllerLogin,
       config.documentsReaderLogin,
+      config.provisioningApiLogin,
       config.migratorLogin,
-    ]).toEqual(['p2', 't2', 'o2', 'p3', 'q5', 'c6', 'd7', 'm4']);
+    ]).toEqual(['p2', 't2', 'o2', 'p3', 'q5', 'c6', 'd7', 'a8', 'm4']);
   });
 
   it.each([
@@ -126,6 +132,28 @@ describe('loadConfig', () => {
     const { dir, env } = files(GOOD);
     delete env[name];
     expect(() => loadConfig(env, [])).toThrow(new RegExp(`${name} must name a file`));
+    rmSync(dir, { recursive: true });
+  });
+
+  it('needs no provisioning API password file: the delivery keeps that login its own password, so the full run asks for no typed secret', () => {
+    const { dir, env } = files(GOOD);
+    delete env['PORTAL_PROVISIONING_API_PASSWORD_FILE'];
+    const config = loadConfig(env, []);
+    expect(config.provisioningApiPassword).toBe('');
+    expect(config.controllerPassword).toBe(CONTROLLER_PW);
+    env['PORTAL_PROVISIONING_API_PASSWORD_FILE'] = '';
+    expect(loadConfig(env, []).provisioningApiPassword).toBe('');
+    rmSync(dir, { recursive: true });
+  });
+
+  it('refuses the provisioning API password in the environment itself, and a name shared with another login', () => {
+    const { dir, env } = files(GOOD);
+    expect(() => loadConfig({ ...env, PORTAL_PROVISIONING_API_PASSWORD: 'x' }, [])).toThrow(
+      /PORTAL_PROVISIONING_API_PASSWORD is not read: use PORTAL_PROVISIONING_API_PASSWORD_FILE/
+    );
+    expect(() =>
+      loadConfig({ ...env, PORTAL_PROVISIONING_API_LOGIN: 'portal_controller_login' }, [])
+    ).toThrow(/logins must differ/);
     rmSync(dir, { recursive: true });
   });
 
@@ -224,10 +252,11 @@ describe('redact', () => {
     ownerPassword: OWNER_PW,
     provisionerPassword: PROVISIONER_PW,
     prospectPassword: PROSPECT_PW,
+    provisioningApiPassword: PROVISIONING_API_PW,
   };
 
   it('removes the URL, its password decoded and encoded, and every login password', () => {
-    const text = `a ${config.adminUrl} b p%40ss c p@ss d tenant pw/1 e tenant%20pw%2F1 f ${OWNER_PW} g ${PROVISIONER_PW} h ${PROSPECT_PW}`;
+    const text = `a ${config.adminUrl} b p%40ss c p@ss d tenant pw/1 e tenant%20pw%2F1 f ${OWNER_PW} g ${PROVISIONER_PW} h ${PROSPECT_PW} i ${PROVISIONING_API_PW} j ${encodeURIComponent(PROVISIONING_API_PW)}`;
     const out = redact(text, config);
     for (const secret of [
       'p%40ss',
@@ -237,6 +266,7 @@ describe('redact', () => {
       OWNER_PW,
       PROVISIONER_PW,
       PROSPECT_PW,
+      PROVISIONING_API_PW,
       'admin:',
     ]) {
       expect(out).not.toContain(secret);
@@ -325,6 +355,7 @@ describe('login passwords never reach the SQL text', () => {
       'd_login',
       'e_login',
       'f_login',
+      'x_login',
       'm_login'
     );
     await createPrincipal(fake, names, 'tenantLogin', nasty);
@@ -348,6 +379,7 @@ describe('login passwords never reach the SQL text', () => {
       'd_login',
       'e_login',
       'f_login',
+      'x_login',
       'm_login'
     );
     await createPrincipal(fake, names, 'tenantRole');
@@ -509,10 +541,11 @@ describe('the statements the command writes', () => {
     'q_login',
     'r_login',
     'd_login',
+    'x_login',
     'm_login'
   );
 
-  it('revokes PUBLIC from a new database and grants CONNECT to the six role logins', () => {
+  it('revokes PUBLIC from a new database and grants CONNECT to the seven role logins', () => {
     const database = manifest(17, 'portal').find((o) => o.kind === 'database')!;
     expect(grantStatements(database, names, 17)).toEqual([
       'REVOKE ALL ON DATABASE "portal" FROM PUBLIC',
@@ -522,6 +555,7 @@ describe('the statements the command writes', () => {
       'GRANT CONNECT ON DATABASE "portal" TO "q_login"',
       'GRANT CONNECT ON DATABASE "portal" TO "r_login"',
       'GRANT CONNECT ON DATABASE "portal" TO "d_login"',
+      'GRANT CONNECT ON DATABASE "portal" TO "x_login"',
     ]);
   });
 
@@ -825,6 +859,7 @@ describe('the migrator login', () => {
       'd_login',
       'e_login',
       'f_login',
+      'x_login',
       'm_login'
     );
     await createPrincipal(fake, names, 'migratorLogin', MIGRATOR_PW);
@@ -843,6 +878,7 @@ describe('the migrator login', () => {
       'q_login',
       'r_login',
       'd_login',
+      'x_login',
       'm_login'
     );
     const all = manifest(14, 'portal').flatMap((o) => grantStatements(o, names, 14));

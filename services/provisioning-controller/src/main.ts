@@ -28,6 +28,7 @@ import { FileApprovalLedger, FileRegisterReader } from './fileReaders.js';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { FileStateStore } from './fileStateStore.js';
 import { FileEdgeHostnames } from './edgeHostnames.js';
+import { FileBackupReceipts, FileBackupRequests } from './backupEnrol.js';
 import { FileOwnerAddresses } from './ownerAddresses.js';
 import { FileSlotKeys, type SlotKeys } from './slotKeys.js';
 import { redactSecrets } from './redact.js';
@@ -36,6 +37,14 @@ import type { RunConfig } from './runConfig.js';
 import type { TenantEntryInputs } from './tenantEntryHost.js';
 import { readTrustedJson, TrustedFileError } from './trustedFile.js';
 import { planFromConfigFile } from './planMode.js';
+import {
+  openPromotion,
+  type PromotionRequests,
+  type PromotionTransports,
+} from './promotionWiring.js';
+import type { PromotionConfig } from './promotionConfig.js';
+import { PromotionStoreError } from './promotionStores.js';
+import { BrokerAddressError } from './brokerDrainClient.js';
 
 /** What the caller sees: 0 the run is complete, 1 it stopped, 2 the approval refused it, 3 bad input, 4 anything else. */
 export const EXIT = { complete: 0, stopped: 1, refused: 2, usage: 3, failed: 4 } as const;
@@ -53,6 +62,13 @@ export interface CliIo {
   /** Opens the pool for a `database` source; the `pg` driver's when absent. A test supplies its own. */
   readonly openDatabase?: (config: DatabaseConfig) => Promise<OpenedPool>;
   readonly tenantEntryInputs?: (files: TenantEntryFiles, slotKeys: SlotKeys) => TenantEntryInputs;
+  /**
+   * The tenant host's and the demo host's promotion transports. Needed only when the configuration
+   * switches the promotion on: with it on and none supplied, the controller refuses to start.
+   */
+  readonly promotionTransports?: (config: PromotionConfig) => PromotionTransports;
+  /** The promotion requests, over the controller's own route to the portal: never the service's state file. */
+  readonly promotionRequests?: (config: PromotionConfig) => PromotionRequests;
 }
 
 const APPROVAL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -73,6 +89,14 @@ function composition(config: RunConfig, io: CliIo): HostComposition {
   return {
     tenantEntryInputs: build(config.tenantEntryFiles, slotKeys),
     slotKeys,
+    // The backup enrolment, only when the configuration names its exchange directory (root's, on
+    // ops1); receipts are recorded beside the state file.
+    ...(config.backupEnrolDir !== undefined && {
+      backupRequests: new FileBackupRequests(config.backupEnrolDir),
+      backupReceipts: new FileBackupReceipts(
+        join(dirname(config.stateFile), 'backup-receipts.jsonl')
+      ),
+    }),
     ...(ownersFile !== undefined && { ownerAddresses: new FileOwnerAddresses(ownersFile) }),
     // Beside the slot keys, in the controller's own state directory.
     ...(config.edgeEntry !== undefined && {
@@ -246,10 +270,29 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         register: new FileRegisterReader(config.registerFile as string),
       };
     }
+    const state = new FileStateStore(config.stateFile);
+    let hosts = await composeHostPorts(config, childEnvironment(io.env), composition(config, io));
+    // The promotion is off unless the configuration says so, and then nothing of it is built.
+    if (config.promotion !== undefined) {
+      if (io.promotionTransports === undefined || io.promotionRequests === undefined) {
+        throw new RunConfigError([
+          'promotion.enabled is on but the deployment supplied no tenant or demo transport, or no route to the requests, for it',
+        ]);
+      }
+      const promotion = openPromotion(config.promotion, io.promotionTransports(config.promotion), {
+        state,
+        requests: io.promotionRequests(config.promotion),
+        alert: async (message: string) => io.stderr(JSON.stringify({ alert: message })),
+      });
+      // Reopens and failed marks still owed go first, before planning and before the register guard can refuse anything.
+      await promotion.settle();
+      reads = { ...reads, register: promotion.guard(reads.register) };
+      hosts = promotion.hosts(hosts);
+    }
     ports = {
       ...reads,
-      hosts: await composeHostPorts(config, childEnvironment(io.env), composition(config, io)),
-      state: new FileStateStore(config.stateFile),
+      hosts,
+      state,
       console: lineConsole(io.stderr),
       clock: systemClock,
     };
@@ -263,6 +306,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       e instanceof RunConfigError ||
       e instanceof TrustedFileError ||
       e instanceof SshEntryStartupError ||
+      e instanceof PromotionStoreError ||
+      e instanceof BrokerAddressError ||
       e instanceof PortalDatabaseError;
     io.stderr(JSON.stringify({ error: bad ? (e as Error).name : 'Error', message: describe(e) }));
     return EXIT.usage;
