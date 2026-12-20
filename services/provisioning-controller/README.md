@@ -240,8 +240,9 @@ the app host's secrets file by the controller alone.
 
 Known limits: the SSH transport and its file-based inputs are wired (see "Running it"), but
 something must still write those files on the controller host, and, for a paying tenant, the
-owners file's relay (the provisioning API writes `owners.json` on approval; copying it into the
-controller's inputs directory is not built); the edge steps need the `edgeEntry` section (below), or no program serves them; `confirm-register-assignment` goes through the fallback, having no program of its own. The host needs the owner script and node installed before the `owner` verb
+owners file's delivery to the controller's inputs directory (the provisioning API writes `owners.json`
+on approval; the relay that copies it is built in shared-infra, and the `ownersFile` key that makes the
+controller read it is switched on there, by the role's gate, once the pinned bundle reads the key); the edge steps need the `edgeEntry` section (below), or no program serves them; `confirm-register-assignment` goes through the fallback, having no program of its own. The host needs the owner script and node installed before the `owner` verb
 works; until a role does, the step is recorded failed as `program-missing`.
 
 ### The tenant edge's entry point (`src/edgeEntryHost.ts`, `src/edgeHostnames.ts`)
