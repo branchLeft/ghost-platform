@@ -22,6 +22,7 @@ const PROVISIONER_LOGIN = 'portal_test_provisioner_login';
 const PROSPECT_LOGIN = 'portal_test_prospect_login';
 export const CONTROLLER_LOGIN = 'portal_test_controller_login';
 const DOCUMENTS_READER_LOGIN = 'portal_test_documents_reader_login';
+export const PROVISIONING_API_LOGIN = 'portal_test_provisioning_api_login';
 const MIGRATOR_LOGIN = 'portal_test_migrator_login';
 const DUAL_LOGIN = 'portal_test_dual_login';
 export const LOGIN_PASSWORD = 'test-only-not-a-secret';
@@ -48,6 +49,8 @@ export interface Fixture {
   controller: pg.Pool;
   /** Connected as a login that is a member of `portal_documents_reader` alone. */
   documentsReader: pg.Pool;
+  /** Connected as the provisioning API's login, a member of `portal_controller` alone. */
+  provisioningApi: pg.Pool;
   /** A login that holds both roles and can itself bypass row-level policies. */
   dual: pg.Pool;
   close(): Promise<void>;
@@ -180,6 +183,7 @@ export async function createFixture(): Promise<Fixture> {
     PROSPECT_LOGIN,
     CONTROLLER_LOGIN,
     DOCUMENTS_READER_LOGIN,
+    PROVISIONING_API_LOGIN,
     MIGRATOR_LOGIN,
     DUAL_LOGIN,
   ]) {
@@ -204,6 +208,8 @@ export async function createFixture(): Promise<Fixture> {
     controllerPassword: LOGIN_PASSWORD,
     documentsReaderLogin: DOCUMENTS_READER_LOGIN,
     documentsReaderPassword: LOGIN_PASSWORD,
+    provisioningApiLogin: PROVISIONING_API_LOGIN,
+    provisioningApiPassword: LOGIN_PASSWORD,
     migratorLogin: MIGRATOR_LOGIN,
     migratorPassword: LOGIN_PASSWORD,
   });
@@ -244,6 +250,7 @@ export async function createFixture(): Promise<Fixture> {
   const prospect = testPool(database, PROSPECT_LOGIN, LOGIN_PASSWORD);
   const controller = testPool(database, CONTROLLER_LOGIN, LOGIN_PASSWORD);
   const documentsReader = testPool(database, DOCUMENTS_READER_LOGIN, LOGIN_PASSWORD);
+  const provisioningApi = testPool(database, PROVISIONING_API_LOGIN, LOGIN_PASSWORD);
   const dual = testPool(database, DUAL_LOGIN, LOGIN_PASSWORD, 1);
   return {
     admin,
@@ -254,6 +261,7 @@ export async function createFixture(): Promise<Fixture> {
     prospect,
     controller,
     documentsReader,
+    provisioningApi,
     dual,
     async close() {
       await Promise.all([
@@ -263,6 +271,7 @@ export async function createFixture(): Promise<Fixture> {
         prospect.end(),
         controller.end(),
         documentsReader.end(),
+        provisioningApi.end(),
         dual.end(),
         admin.end(),
       ]);
@@ -277,6 +286,7 @@ export async function createFixture(): Promise<Fixture> {
         PROSPECT_LOGIN,
         CONTROLLER_LOGIN,
         DOCUMENTS_READER_LOGIN,
+        PROVISIONING_API_LOGIN,
         MIGRATOR_LOGIN,
         DUAL_LOGIN,
       ]) {

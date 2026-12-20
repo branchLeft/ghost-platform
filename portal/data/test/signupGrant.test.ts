@@ -23,6 +23,7 @@ const NAMES = principalNames(
   'portal_prospect_login',
   'portal_controller_login',
   'portal_documents_reader_login',
+  'portal_provisioning_api_login',
   'portal_migrator_login'
 );
 
