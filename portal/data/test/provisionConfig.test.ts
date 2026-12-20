@@ -668,7 +668,9 @@ describe('the statements the command writes', () => {
     ]);
     for (const stamp of ['recorded_at', 'allocated_at', 'retired_at']) {
       // No INSERT names a stamp; the worker's SELECT of the marks' time is a read.
-      expect(all.filter((s) => s.startsWith('GRANT INSERT') && s.includes(`"${stamp}"`))).toEqual([]);
+      expect(all.filter((s) => s.startsWith('GRANT INSERT') && s.includes(`"${stamp}"`))).toEqual(
+        []
+      );
     }
   });
 

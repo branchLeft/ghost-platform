@@ -87,6 +87,8 @@ const PLAN_COLUMNS = [
   'media_mode',
   // The promotion the tenant came from (migration 0031).
   'promotion_id',
+  // The demo it came from, which the approval signs (migration 0031).
+  'demo_id',
 ];
 
 /**

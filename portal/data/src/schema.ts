@@ -115,6 +115,8 @@ export const tenantRegister = portal
       mailDomain: text('mail_domain'),
       // The promotion this tenant came from (migration 0031); null for every other tenant.
       promotionId: uuid('promotion_id'),
+      // The demo this tenant's sign-up came from (migration 0031); null when it had none.
+      demoId: uuid('demo_id').references(() => demoRequest.demoId),
       mailDkimSelector: text('mail_dkim_selector'),
       // Placement: the ring, and the host and slot the tenant runs in.
       ring: text('ring'),
@@ -1006,65 +1008,66 @@ export const demoSlotBinding = portal.table(
  * holds it). The controller and the lifecycle worker read it; the customer's login
  * holds nothing on it.
  */
-export const moveApproval = portal.table(
-  'move_approval',
-  {
-    approvalId: uuid('approval_id').primaryKey(),
-    requestId: uuid('request_id').notNull(),
-    tenantId: uuid('tenant_id')
-      .notNull()
-      .references(() => tenantRegister.tenantId),
-    demoId: uuid('demo_id').notNull(),
-    consentId: uuid('consent_id').notNull(),
-    consentRecordedAt: timestamp('consent_recorded_at', { withTimezone: true }).notNull(),
-    consentWordingVersion: text('consent_wording_version').notNull(),
-    approvedAt: timestamp('approved_at', { withTimezone: true }).notNull(),
-    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-    signature: text('signature'),
-    state: text('state').notNull(),
-  },
-  (table) => [
-    check('move_approval_state_known', sql`${table.state} IN ('live', 'ended')`),
-    check(
-      'move_approval_whole_seconds',
-      sql`${table.approvedAt} = date_trunc('second', ${table.approvedAt}) AND ${table.expiresAt} = date_trunc('second', ${table.expiresAt}) AND ${table.consentRecordedAt} = date_trunc('second', ${table.consentRecordedAt})`
-    ),
-    check(
-      'move_approval_window',
-      sql`${table.expiresAt} > ${table.approvedAt} AND ${table.expiresAt} <= ${table.approvedAt} + interval '24 hours' AND ${table.consentRecordedAt} <= ${table.approvedAt}`
-    ),
-    check(
-      'move_approval_wording_version_shape',
-      sql`length(${table.consentWordingVersion}) BETWEEN 1 AND 64`
-    ),
-    check(
-      'move_approval_signature_shape',
-      sql`${table.signature} IS NULL OR length(${table.signature}) BETWEEN 1 AND 4096`
-    ),
-    uniqueIndex('move_approval_one_live')
-      .on(table.requestId)
-      .where(sql`${table.state} = 'live'`),
-    pgPolicy('tenant_isolation', {
-      as: 'permissive',
-      for: 'all',
-      to: portalTenant,
-      using: sql`${table.tenantId} = public.bound_tenant()`,
-      withCheck: sql`${table.tenantId} = public.bound_tenant()`,
-    }),
-    pgPolicy('controller_read', {
-      as: 'permissive',
-      for: 'select',
-      to: portalController,
-      using: sql`true`,
-    }),
-    pgPolicy('provisioner_read', {
-      as: 'permissive',
-      for: 'select',
-      to: portalProvisioner,
-      using: sql`true`,
-    }),
-  ]
-)
+export const moveApproval = portal
+  .table(
+    'move_approval',
+    {
+      approvalId: uuid('approval_id').primaryKey(),
+      requestId: uuid('request_id').notNull(),
+      tenantId: uuid('tenant_id')
+        .notNull()
+        .references(() => tenantRegister.tenantId),
+      demoId: uuid('demo_id').notNull(),
+      consentId: uuid('consent_id').notNull(),
+      consentRecordedAt: timestamp('consent_recorded_at', { withTimezone: true }).notNull(),
+      consentWordingVersion: text('consent_wording_version').notNull(),
+      approvedAt: timestamp('approved_at', { withTimezone: true }).notNull(),
+      expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+      signature: text('signature'),
+      state: text('state').notNull(),
+    },
+    (table) => [
+      check('move_approval_state_known', sql`${table.state} IN ('live', 'ended')`),
+      check(
+        'move_approval_whole_seconds',
+        sql`${table.approvedAt} = date_trunc('second', ${table.approvedAt}) AND ${table.expiresAt} = date_trunc('second', ${table.expiresAt}) AND ${table.consentRecordedAt} = date_trunc('second', ${table.consentRecordedAt})`
+      ),
+      check(
+        'move_approval_window',
+        sql`${table.expiresAt} > ${table.approvedAt} AND ${table.expiresAt} <= ${table.approvedAt} + interval '24 hours' AND ${table.consentRecordedAt} <= ${table.approvedAt}`
+      ),
+      check(
+        'move_approval_wording_version_shape',
+        sql`length(${table.consentWordingVersion}) BETWEEN 1 AND 64`
+      ),
+      check(
+        'move_approval_signature_shape',
+        sql`${table.signature} IS NULL OR length(${table.signature}) BETWEEN 1 AND 4096`
+      ),
+      uniqueIndex('move_approval_one_live')
+        .on(table.requestId)
+        .where(sql`${table.state} = 'live'`),
+      pgPolicy('tenant_isolation', {
+        as: 'permissive',
+        for: 'all',
+        to: portalTenant,
+        using: sql`${table.tenantId} = public.bound_tenant()`,
+        withCheck: sql`${table.tenantId} = public.bound_tenant()`,
+      }),
+      pgPolicy('controller_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalController,
+        using: sql`true`,
+      }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+    ]
+  )
   .enableRLS();
 
 /**

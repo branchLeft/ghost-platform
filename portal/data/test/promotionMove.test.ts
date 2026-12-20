@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type pg from 'pg';
 import { ProvisionerDb } from '../src/provisioner/index.js';
-import { demoRequest, tenantRegister } from '../src/schema.js';
-import { TENANT_A, createFixture, nameTenant, newAccount, type Fixture } from './helpers.js';
+import { ProspectDb } from '../src/prospect/index.js';
+import { createFixture, type Fixture } from './helpers.js';
 
 // One move, played start to finish against a real database that the repository's
 // migrations built, with the real logins and nothing else: the customer asks, the
@@ -159,23 +159,21 @@ function approve(a: Approval): Promise<{ code?: string; rows: Record<string, unk
   ]);
 }
 
-/** A tenant of its own, as a sign-up leaves one. */
-async function newTenant(): Promise<string> {
-  const tenantId = randomUUID();
-  const accountId = await newAccount(fx.adminDb, `org-${tenantId}`);
-  await fx.adminDb
-    .insert(tenantRegister)
-    .values({ tenantId, zitadelOrgId: `org-${tenantId}`, kind: 'REAL', accountId });
-  return tenantId;
-}
-
-/** A demo as the lifecycle leaves one that is about to move: live, named, in a slot, then PROMOTING. */
-async function movingDemo(slot: number): Promise<{ demoId: string; label: string }> {
-  const demoId = randomUUID();
-  await fx.adminDb.insert(demoRequest).values({
-    demoId,
-    verifiedSubject: `move-${demoId}`,
-    verifiedAddress: `move-${demoId.slice(0, 8)}@example.invalid`,
+/**
+ * A demo made the way the product makes one, and nothing handed in: the prospect's own login
+ * records the request (which makes the demo's id), the same verified subject signs up under a
+ * name (the database links the tenant to that demo), and the lifecycle worker's login brings the
+ * demo to PROMOTING. The tenant and demo ids are then read back as the console's login reads them.
+ */
+async function signedUpDemo(
+  slot: number,
+  name: string
+): Promise<{ demoId: string; tenantId: string; label: string }> {
+  const prospect = new ProspectDb(fx.prospect);
+  const subject = `subject-${randomUUID()}`;
+  const { demoId } = await prospect.submit({
+    verifiedSubject: subject,
+    verifiedAddress: `move-${randomUUID().slice(0, 8)}@example.invalid`,
     publicationName: 'PUBLICATION_NAME',
     newToGhost: false,
     outletType: 'outlet-type',
@@ -188,14 +186,23 @@ async function movingDemo(slot: number): Promise<{ demoId: string; label: string
   await provisioner.transition(demoId, 'PROVISIONING');
   await provisioner.bindSlot(demoId, slot);
   await provisioner.transition(demoId, 'LIVE');
+  await prospect.signUp(subject, name);
   await provisioner.transition(demoId, 'PROMOTING');
-  return { demoId, label };
+  const row = await run(
+    fx.owner,
+    'portal_owner',
+    'SELECT tenant_id, demo_id FROM portal.tenant_register WHERE tenant_name = $1',
+    [name]
+  );
+  expect(row.code).toBeUndefined();
+  expect(row.rows).toHaveLength(1);
+  expect(row.rows[0]?.['demo_id']).toBe(demoId);
+  return { demoId, tenantId: row.rows[0]?.['tenant_id'] as string, label };
 }
 
-describe('the whole move of a demo to a customer\'s own site', () => {
+describe("the whole move of a demo to a customer's own site", () => {
   it('asks, approves, fails once, approves again, succeeds once, and the worker closes the demo', async () => {
-    const { demoId, label } = await movingDemo(2);
-    await nameTenant(fx, TENANT_A, 'moved-site');
+    const { demoId, tenantId, label } = await signedUpDemo(2, 'moved-site');
     const requestId = randomUUID();
     const start = new Date('2026-12-21T10:00:00.700Z');
 
@@ -206,18 +213,9 @@ describe('the whole move of a demo to a customer\'s own site', () => {
       wordingVersion: 'move-words-3',
     };
 
-    // 2. The owner approves, once, in the console's transaction. The console's login reads the
-    // demo's own id from the slot binding first; the approval signs and stores that same value.
-    const bound = await run(
-      fx.owner,
-      'portal_owner',
-      'SELECT demo_id FROM portal.demo_slot_binding WHERE demo_id = $1',
-      [demoId]
-    );
-    expect(bound.rows).toEqual([{ demo_id: demoId }]);
-    const slotOfDemo = await run(fx.owner, 'portal_owner', 'SELECT slot FROM portal.demo_slot_binding');
-    expect(slotOfDemo.code).toBe(PERMISSION_DENIED);
-    const first = approvalOf(requestId, TENANT_A, bound.rows[0]?.['demo_id'] as string, firstConsent, start);
+    // 2. The owner approves, once, in the console's transaction. The demo's id is the one the
+    // console login read from the tenant's register row (the sign-up put it there).
+    const first = approvalOf(requestId, tenantId, demoId, firstConsent, start);
     expect((await approve(first)).code).toBeUndefined();
 
     // 3. The controller reads the approved facts, every column it needs, as they were signed.
@@ -250,7 +248,7 @@ describe('the whole move of a demo to a customer\'s own site', () => {
       fx.controller,
       'portal_controller',
       'SELECT promotion_id, tenant_name FROM portal.tenant_register WHERE tenant_id = $1',
-      [TENANT_A]
+      [tenantId]
     );
     expect(promotion.rows).toEqual([{ promotion_id: requestId, tenant_name: 'moved-site' }]);
     const demo = await run(
@@ -287,13 +285,19 @@ describe('the whole move of a demo to a customer\'s own site', () => {
       'SELECT kind, step, reason FROM portal.controller_fact WHERE approval_id = $1',
       [first.approvalId]
     );
-    expect(why.rows).toEqual([{ kind: 'failed', step: 'import-promotion', reason: 'import-not-passed' }]);
+    expect(why.rows).toEqual([
+      { kind: 'failed', step: 'import-promotion', reason: 'import-not-passed' },
+    ]);
     const asked = new Date(start.getTime() + 2 * HOUR);
     const second = approvalOf(
       requestId,
-      TENANT_A,
+      tenantId,
       demoId,
-      { id: randomUUID(), recordedAt: wholeSecond(new Date(asked.getTime() - HOUR)), wordingVersion: 'move-words-4' },
+      {
+        id: randomUUID(),
+        recordedAt: wholeSecond(new Date(asked.getTime() - HOUR)),
+        wordingVersion: 'move-words-4',
+      },
       asked
     );
     const reapproved = await approve(second);
@@ -314,8 +318,13 @@ describe('the whole move of a demo to a customer\'s own site', () => {
 
     // 7. The second attempt succeeds. The controller records the names, then PROMOTED, once.
     const names = await unit(fx.controller, 'portal_controller', [
-      { sql: "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_published', 'moved-site')" },
-      { sql: "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_withdrawn', $1)", params: [label] },
+      {
+        sql: "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_published', 'moved-site')",
+      },
+      {
+        sql: "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_withdrawn', $1)",
+        params: [label],
+      },
     ]);
     expect(names.code).toBeUndefined();
     const promoted = await run(
@@ -337,7 +346,15 @@ describe('the whole move of a demo to a customer\'s own site', () => {
       { kind: 'promoted', approval_id: second.approvalId },
     ]);
     // The controller cannot read the time the facts were recorded in, nor choose it.
-    expect((await run(fx.controller, 'portal_controller', 'SELECT recorded_at FROM portal.controller_fact')).code).toBe(PERMISSION_DENIED);
+    expect(
+      (
+        await run(
+          fx.controller,
+          'portal_controller',
+          'SELECT recorded_at FROM portal.controller_fact'
+        )
+      ).code
+    ).toBe(PERMISSION_DENIED);
 
     // 8. The lifecycle worker reads the marks and the demo each names, then closes the demo.
     const toClose = await run(
@@ -370,7 +387,10 @@ describe('the whole move of a demo to a customer\'s own site', () => {
       'SELECT demo_id FROM portal.demo_slot_binding WHERE slot = 2'
     );
     expect(holders.rows).toEqual([{ demo_id: demoId }]);
-    const retired = await fx.admin.query('SELECT label FROM portal.hostname_retirement WHERE label = $1', [label]);
+    const retired = await fx.admin.query(
+      'SELECT label FROM portal.hostname_retirement WHERE label = $1',
+      [label]
+    );
     expect(retired.rows).toEqual([{ label }]);
     expect((await provisioner.currentState(demoId))?.toState).toBe('PROMOTED');
 
@@ -385,14 +405,20 @@ describe('the whole move of a demo to a customer\'s own site', () => {
     expect(final.rows).toEqual([{ approvals: 2, live: 1, failed: 1, promoted: 1 }]);
   });
 
-  it('a customer\'s login sees nothing of any customer, and the other tenant\'s register row stays unnamed', async () => {
-    const { demoId } = await movingDemo(3);
+  it("a customer's login sees nothing of any customer, and the other tenant's register row stays unnamed", async () => {
+    const { demoId, tenantId } = await signedUpDemo(3, 'other-site');
     const requestId = randomUUID();
-    const a = approvalOf(requestId, await newTenant(), demoId, {
-      id: randomUUID(),
-      recordedAt: '2026-12-21T09:00:00Z',
-      wordingVersion: 'move-words-3',
-    }, new Date('2026-12-21T10:00:00Z'));
+    const a = approvalOf(
+      requestId,
+      tenantId,
+      demoId,
+      {
+        id: randomUUID(),
+        recordedAt: '2026-12-21T09:00:00Z',
+        wordingVersion: 'move-words-3',
+      },
+      new Date('2026-12-21T10:00:00Z')
+    );
     expect((await approve(a)).code).toBeUndefined();
     // The customer's role holds no privilege on either table, on any column.
     const held = await fx.admin.query(
@@ -406,18 +432,28 @@ describe('the whole move of a demo to a customer\'s own site', () => {
                       AND has_column_privilege('portal_tenant', c.oid, a.attnum, p))))`
     );
     expect(held.rows).toEqual([]);
-    const own = await fx.admin.query('SELECT promotion_id FROM portal.tenant_register WHERE tenant_id = $1', [TENANT_A]);
-    expect(own.rows[0]?.['promotion_id']).not.toBe(requestId);
+    const bystander = await signedUpDemo(5, 'bystander-site');
+    const own = await fx.admin.query(
+      'SELECT promotion_id FROM portal.tenant_register WHERE tenant_id = $1',
+      [bystander.tenantId]
+    );
+    expect(own.rows).toEqual([{ promotion_id: null }]);
   });
 
   it('the move refuses a second PROMOTED, a failure after PROMOTED, and a mark under an approval of another request', async () => {
-    const { demoId } = await movingDemo(4);
+    const { demoId, tenantId } = await signedUpDemo(4, 'third-site');
     const requestId = randomUUID();
-    const a = approvalOf(requestId, await newTenant(), demoId, {
-      id: randomUUID(),
-      recordedAt: '2026-12-21T09:00:00Z',
-      wordingVersion: 'move-words-3',
-    }, new Date('2026-12-21T10:00:00Z'));
+    const a = approvalOf(
+      requestId,
+      tenantId,
+      demoId,
+      {
+        id: randomUUID(),
+        recordedAt: '2026-12-21T09:00:00Z',
+        wordingVersion: 'move-words-3',
+      },
+      new Date('2026-12-21T10:00:00Z')
+    );
     expect((await approve(a)).code).toBeUndefined();
     const other = await run(
       fx.controller,
@@ -443,7 +479,10 @@ describe('the whole move of a demo to a customer\'s own site', () => {
       [requestId, a.approvalId]
     );
     expect(late.code).toBeDefined();
-    const count = await fx.admin.query("SELECT count(*)::int AS n FROM portal.controller_fact WHERE request_id = $1 AND kind = 'failed'", [requestId]);
+    const count = await fx.admin.query(
+      "SELECT count(*)::int AS n FROM portal.controller_fact WHERE request_id = $1 AND kind = 'failed'",
+      [requestId]
+    );
     expect(count.rows[0]?.['n']).toBe(0);
   });
 });

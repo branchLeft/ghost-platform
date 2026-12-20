@@ -48,21 +48,37 @@ describe('migration 0031', () => {
     await apply();
     await apply();
     expect(await grantsSnapshot()).toEqual(before);
-    expect((await fx.admin.query('SELECT count(*)::int AS n FROM portal.tenant_register')).rows).toEqual(tenants.rows);
+    expect(
+      (await fx.admin.query('SELECT count(*)::int AS n FROM portal.tenant_register')).rows
+    ).toEqual(tenants.rows);
   });
 
-  it('applies over a database holding today\'s data, and leaves every old row as it was', async () => {
+  it("applies over a database holding today's data, and leaves every old row as it was", async () => {
     const extra = randomUUID();
     await fx.adminDb
       .insert(tenantRegister)
-      .values({ tenantId: extra, zitadelOrgId: `org-${extra}`, kind: 'REAL', accountId: await newAccount(fx.adminDb, `org-${extra}`) });
+      .values({
+        tenantId: extra,
+        zitadelOrgId: `org-${extra}`,
+        kind: 'REAL',
+        accountId: await newAccount(fx.adminDb, `org-${extra}`),
+      });
     // Today's database: the two new tables and the new column are not there.
     await fx.admin.query('DROP TABLE portal.controller_fact, portal.move_approval CASCADE');
-    for (const name of ['controller_fact_insert_guard', 'controller_fact_frozen', 'move_approval_guard']) {
+    for (const name of [
+      'controller_fact_insert_guard',
+      'controller_fact_frozen',
+      'move_approval_guard',
+    ]) {
       await fx.admin.query(`DROP FUNCTION IF EXISTS portal.${name}() CASCADE`);
     }
-    await fx.admin.query('DROP FUNCTION IF EXISTS portal.tenant_register_promotion_guard() CASCADE');
-    await fx.admin.query('ALTER TABLE portal.tenant_register DROP COLUMN promotion_id');
+    await fx.admin.query(
+      'DROP FUNCTION IF EXISTS portal.tenant_register_promotion_guard() CASCADE'
+    );
+    await fx.admin.query('DROP FUNCTION IF EXISTS portal.tenant_register_demo_link() CASCADE');
+    await fx.admin.query(
+      'ALTER TABLE portal.tenant_register DROP COLUMN promotion_id, DROP COLUMN demo_id'
+    );
     const before = await fx.admin.query(
       'SELECT tenant_id, kind, zitadel_org_id FROM portal.tenant_register ORDER BY tenant_id'
     );
@@ -74,10 +90,25 @@ describe('migration 0031', () => {
       'SELECT tenant_id, kind, zitadel_org_id FROM portal.tenant_register ORDER BY tenant_id'
     );
     expect(after.rows).toEqual(before.rows);
-    const promotions = await fx.admin.query('SELECT count(*)::int AS n FROM portal.tenant_register WHERE promotion_id IS NOT NULL');
+    const promotions = await fx.admin.query(
+      'SELECT count(*)::int AS n FROM portal.tenant_register WHERE promotion_id IS NOT NULL'
+    );
     expect(promotions.rows).toEqual([{ n: 0 }]);
     // Both seeded tenants of the fixture are still there, and the owner can approve for one.
-    expect(after.rows.map((row) => row['tenant_id'])).toEqual(expect.arrayContaining([TENANT_A, TENANT_B]));
+    expect(after.rows.map((row) => row['tenant_id'])).toEqual(
+      expect.arrayContaining([TENANT_A, TENANT_B])
+    );
+    // The tenant came from a demo; an approval names that demo and no other.
+    const demo = randomUUID();
+    await fx.admin.query(
+      `INSERT INTO portal.demo_request (demo_id, verified_subject, verified_address, publication_name, new_to_ghost, outlet_type, consent_wording, explainer_wording)
+       VALUES ($1::uuid, $1::text, $1::text || '@example.invalid', 'PUBLICATION_NAME', false, 'outlet-type', 'CONSENT_CONTACT_WORDING', 'SIGN_IN_LIMITATION_EXPLAINER')`,
+      [demo]
+    );
+    await fx.admin.query('UPDATE portal.tenant_register SET demo_id = $1 WHERE tenant_id = $2', [
+      demo,
+      extra,
+    ]);
     const client = await fx.owner.connect();
     try {
       await client.query('BEGIN');
@@ -85,8 +116,8 @@ describe('migration 0031', () => {
       await client.query(
         `INSERT INTO portal.move_approval
            (approval_id, request_id, tenant_id, demo_id, consent_id, consent_recorded_at, consent_wording_version, approved_at, expires_at, state)
-         VALUES (gen_random_uuid(), gen_random_uuid(), $1, gen_random_uuid(), gen_random_uuid(), '2026-12-21T09:00:00Z', 'w', '2026-12-21T10:00:00Z', '2026-12-22T10:00:00Z', 'live')`,
-        [extra]
+         VALUES (gen_random_uuid(), gen_random_uuid(), $1, $2, gen_random_uuid(), '2026-12-21T09:00:00Z', 'w', '2026-12-21T10:00:00Z', '2026-12-22T10:00:00Z', 'live')`,
+        [extra, demo]
       );
       await client.query('ROLLBACK');
     } finally {

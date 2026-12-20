@@ -66,6 +66,45 @@ CREATE UNIQUE INDEX IF NOT EXISTS "controller_fact_one_final_per_approval" ON "p
 CREATE UNIQUE INDEX IF NOT EXISTS "controller_fact_one_promoted" ON "portal"."controller_fact" ("request_id") WHERE "kind" = 'promoted';--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "controller_fact_hostname_recorded" ON "portal"."controller_fact" ("hostname", "recorded_at");--> statement-breakpoint
 ALTER TABLE "portal"."tenant_register" ADD COLUMN IF NOT EXISTS "promotion_id" uuid;--> statement-breakpoint
+-- The demo a customer came from. It is first known at sign-up, from the one demo that subject
+-- is running: the demo request and the sign-up carry the same verified subject (the sign-up keeps
+-- only its SHA-256, as account.signup_key). The one writer is the trigger below, on the sign-up's
+-- insert of the register row, once. It never guesses: the link is made only when exactly one demo
+-- of that subject is LIVE at that moment. An ended or failed demo does not count; two live demos,
+-- or none, leave it null, and an approval for a tenant with no link is refused in words (see
+-- move_approval_guard). Every earlier tenant, and a sign-up with no demo, holds null.
+ALTER TABLE "portal"."tenant_register" ADD COLUMN IF NOT EXISTS "demo_id" uuid;--> statement-breakpoint
+DO $$
+BEGIN
+	IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tenant_register_demo_id_demo_request_demo_id_fk' AND conrelid = 'portal.tenant_register'::regclass) THEN
+		ALTER TABLE "portal"."tenant_register" ADD CONSTRAINT "tenant_register_demo_id_demo_request_demo_id_fk" FOREIGN KEY ("demo_id") REFERENCES "portal"."demo_request"("demo_id");
+	END IF;
+END
+$$;--> statement-breakpoint
+-- Runs with its owner's rights: the sign-up's caller holds no read of the demo requests.
+CREATE OR REPLACE FUNCTION "portal"."tenant_register_demo_link"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+	IF NEW.demo_id IS NULL AND NEW.account_id IS NOT NULL THEN
+		IF (
+			SELECT count(*)
+			FROM portal.account a
+			JOIN portal.demo_request r ON a.signup_key = encode(sha256(convert_to(r.verified_subject, 'UTF8')), 'hex')
+			WHERE a.account_id = NEW.account_id
+			AND (SELECT e.to_state FROM portal.demo_state_event e WHERE e.demo_id = r.demo_id ORDER BY e.sequence DESC LIMIT 1) = 'LIVE'
+		) = 1 THEN
+			SELECT r.demo_id INTO NEW.demo_id
+			FROM portal.account a
+			JOIN portal.demo_request r ON a.signup_key = encode(sha256(convert_to(r.verified_subject, 'UTF8')), 'hex')
+			WHERE a.account_id = NEW.account_id
+			AND (SELECT e.to_state FROM portal.demo_state_event e WHERE e.demo_id = r.demo_id ORDER BY e.sequence DESC LIMIT 1) = 'LIVE';
+		END IF;
+	END IF;
+	RETURN NEW;
+END
+$$;--> statement-breakpoint
+REVOKE ALL ON FUNCTION "portal"."tenant_register_demo_link"() FROM PUBLIC;--> statement-breakpoint
+DROP TRIGGER IF EXISTS "tenant_register_demo_link" ON "portal"."tenant_register";--> statement-breakpoint
+CREATE TRIGGER "tenant_register_demo_link" BEFORE INSERT ON "portal"."tenant_register" FOR EACH ROW EXECUTE FUNCTION "portal"."tenant_register_demo_link"();--> statement-breakpoint
 -- A terminal mark names an approval of its own request (PROMOTED: a live one), and
 -- nothing is marked after PROMOTED. Runs as the writer, with the reads it holds.
 CREATE OR REPLACE FUNCTION "portal"."controller_fact_insert_guard"() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -106,6 +145,13 @@ BEGIN
 		END IF;
 		IF EXISTS (SELECT 1 FROM portal.controller_fact f WHERE f.request_id = NEW.request_id AND f.kind = 'promoted') THEN
 			RAISE EXCEPTION 'the request is already PROMOTED' USING ERRCODE = 'check_violation';
+		END IF;
+		-- The approval names the demo the tenant came from, and no other.
+		IF (SELECT g.demo_id FROM portal.tenant_register g WHERE g.tenant_id = NEW.tenant_id) IS NULL THEN
+			RAISE EXCEPTION 'the tenant came from no single live demo' USING ERRCODE = 'check_violation';
+		END IF;
+		IF NEW.demo_id IS DISTINCT FROM (SELECT g.demo_id FROM portal.tenant_register g WHERE g.tenant_id = NEW.tenant_id) THEN
+			RAISE EXCEPTION 'the demo is not the one this tenant came from' USING ERRCODE = 'check_violation';
 		END IF;
 		RETURN NEW;
 	END IF;
@@ -148,13 +194,11 @@ GRANT SELECT ("approval_id", "request_id", "tenant_id", "state") ON "portal"."mo
 GRANT UPDATE ("state") ON "portal"."move_approval" TO portal_owner;--> statement-breakpoint
 GRANT SELECT ("kind", "request_id", "approval_id", "step", "reason") ON "portal"."controller_fact" TO portal_owner;--> statement-breakpoint
 GRANT UPDATE ("promotion_id") ON "portal"."tenant_register" TO portal_owner;--> statement-breakpoint
--- The demo's own id, which the approval signs, is read from the slot binding at approval.
-GRANT SELECT ("demo_id") ON "portal"."demo_slot_binding" TO portal_owner;--> statement-breakpoint
 -- Controller: reads the approved facts, the demo it names and its own marks; writes marks by column.
 GRANT SELECT ("approval_id", "request_id", "demo_id", "consent_id", "consent_recorded_at", "consent_wording_version", "approved_at", "expires_at", "signature", "state") ON "portal"."move_approval" TO portal_controller;--> statement-breakpoint
 GRANT SELECT ("kind", "request_id", "approval_id") ON "portal"."controller_fact" TO portal_controller;--> statement-breakpoint
 GRANT INSERT ("kind", "request_id", "approval_id", "step", "reason", "hostname") ON "portal"."controller_fact" TO portal_controller;--> statement-breakpoint
-GRANT SELECT ("promotion_id") ON "portal"."tenant_register" TO portal_controller;--> statement-breakpoint
+GRANT SELECT ("promotion_id", "demo_id") ON "portal"."tenant_register" TO portal_controller;--> statement-breakpoint
 GRANT SELECT ("demo_id", "slot") ON "portal"."demo_slot_binding" TO portal_controller;--> statement-breakpoint
 GRANT SELECT ("demo_id", "label") ON "portal"."hostname_register" TO portal_controller;--> statement-breakpoint
 -- Lifecycle worker: which demo a PROMOTED request names, and which names live sites use.

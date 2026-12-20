@@ -317,6 +317,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
     },
     {
       kind: 'function',
+      identity: 'portal.tenant_register_demo_link()',
+      since: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
       identity: 'public.bound_tenant()',
       since: FIRST,
       grants: [{ grantee: 'tenantRole', privileges: ['EXECUTE'] }],
@@ -417,7 +423,11 @@ export function manifest(major: number, database: string): readonly ManifestObje
           since: CONTROLLER_FACT,
           grants: [
             { grantee: 'ownerRole', privileges: ['UPDATE'], columns: ['promotion_id'] },
-            { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['promotion_id'] },
+            {
+              grantee: 'controllerRole',
+              privileges: ['SELECT'],
+              columns: ['promotion_id', 'demo_id'],
+            },
           ],
         },
         {
@@ -537,7 +547,11 @@ export function manifest(major: number, database: string): readonly ManifestObje
           privileges: ['INSERT'],
           columns: ['kind', 'request_id', 'approval_id', 'step', 'reason', 'hostname'],
         },
-        { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['kind', 'request_id', 'approval_id'] },
+        {
+          grantee: 'controllerRole',
+          privileges: ['SELECT'],
+          columns: ['kind', 'request_id', 'approval_id'],
+        },
         {
           grantee: 'ownerRole',
           privileges: ['SELECT'],
@@ -591,7 +605,11 @@ export function manifest(major: number, database: string): readonly ManifestObje
             'state',
           ],
         },
-        { grantee: 'ownerRole', privileges: ['SELECT'], columns: ['approval_id', 'request_id', 'tenant_id', 'state'] },
+        {
+          grantee: 'ownerRole',
+          privileges: ['SELECT'],
+          columns: ['approval_id', 'request_id', 'tenant_id', 'state'],
+        },
         { grantee: 'ownerRole', privileges: ['UPDATE'], columns: ['state'] },
       ],
     },
@@ -798,7 +816,9 @@ export function manifest(major: number, database: string): readonly ManifestObje
       added: [
         {
           since: CONTROLLER_FACT,
-          grants: [{ grantee: 'controllerRole', privileges: ['SELECT'], columns: ['demo_id', 'label'] }],
+          grants: [
+            { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['demo_id', 'label'] },
+          ],
         },
       ],
     },
@@ -833,7 +853,6 @@ export function manifest(major: number, database: string): readonly ManifestObje
           since: CONTROLLER_FACT,
           grants: [
             { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['demo_id', 'slot'] },
-            { grantee: 'ownerRole', privileges: ['SELECT'], columns: ['demo_id'] },
           ],
         },
       ],
@@ -971,7 +990,7 @@ export const FUNCTIONS: Record<
   'portal.move_approval_guard()': {
     since: CONTROLLER_FACT,
     fingerprint:
-      'src=ab1fbd958120ecb03d26c81a4a50b72f24dcfcacecbfa23ca171725726facec0 lang=plpgsql ' +
+      'src=248eb527da621f742982e0e194aeeba98796827538063c350b427edf9f37e5a3 lang=plpgsql ' +
       'volatile=v secdef=false leakproof=false config=null',
   },
   'portal.tenant_register_promotion_guard()': {
@@ -979,6 +998,13 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=c803d84cde6b56e2c1fc7912aa1ad8b77f4a4d46e2d5f1ff26f8e04b58fb5a75 lang=plpgsql ' +
       'volatile=v secdef=false leakproof=false config=null',
+  },
+  'portal.tenant_register_demo_link()': {
+    since: CONTROLLER_FACT,
+    definer: true,
+    fingerprint:
+      'src=8d16e6b1f63ab70b03d117adc4cd02fd505c2b79fac6bf702b9f0601d86cd3d8 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_tenant()': {
     since: FIRST,
@@ -1101,6 +1127,8 @@ export const NAMED_TRIGGERS: readonly NamedIndex[] = [
   { identity: 'portal.move_approval:move_approval_no_truncate', since: CONTROLLER_FACT },
   // The register names a promotion once, for an approved request of the tenant.
   { identity: 'portal.tenant_register:tenant_register_promotion_guard', since: CONTROLLER_FACT },
+  // The sign-up's register row names the demo its subject asked for, once.
+  { identity: 'portal.tenant_register:tenant_register_demo_link', since: CONTROLLER_FACT },
 ];
 
 /**
@@ -1200,9 +1228,32 @@ export const POLICIES: readonly PolicyEntry[] = [
   policy('portal.approval', 'tenant_isolation', FACTS, '*', `(${BOUND})`, `(${BOUND})`),
   policy('portal.approval', 'controller_read', FACTS, 'r', 'true', 'null', 'controllerRole'),
   policy('portal.health_reading', 'tenant_isolation', HEALTH, '*', `(${BOUND})`, `(${BOUND})`),
-  policy('portal.move_approval', 'tenant_isolation', CONTROLLER_FACT, '*', `(${BOUND})`, `(${BOUND})`),
-  policy('portal.move_approval', 'controller_read', CONTROLLER_FACT, 'r', 'true', 'null', 'controllerRole'),
-  policy('portal.move_approval', 'provisioner_read', CONTROLLER_FACT, 'r', 'true', 'null', 'provisionerRole'),
+  policy(
+    'portal.move_approval',
+    'tenant_isolation',
+    CONTROLLER_FACT,
+    '*',
+    `(${BOUND})`,
+    `(${BOUND})`
+  ),
+  policy(
+    'portal.move_approval',
+    'controller_read',
+    CONTROLLER_FACT,
+    'r',
+    'true',
+    'null',
+    'controllerRole'
+  ),
+  policy(
+    'portal.move_approval',
+    'provisioner_read',
+    CONTROLLER_FACT,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
   policy(
     'portal.support_access_reading',
     'tenant_isolation',
@@ -1478,6 +1529,9 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         since: CONTROLLER_FACT,
         lines: [
           `column promotion_id uuid notnull=false ${PLAIN}`,
+          `column demo_id uuid notnull=false ${PLAIN}`,
+          'constraint tenant_register_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) REFERENCES portal.demo_request(demo_id)',
+          'trigger tenant_register_demo_link CREATE TRIGGER tenant_register_demo_link BEFORE INSERT ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION portal.tenant_register_demo_link()',
           'trigger tenant_register_promotion_guard CREATE TRIGGER tenant_register_promotion_guard BEFORE UPDATE OF promotion_id ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION portal.tenant_register_promotion_guard()',
         ],
       },
