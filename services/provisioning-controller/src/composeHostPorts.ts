@@ -8,6 +8,7 @@ import { EDGE_ENTRY_VERBS, EdgeEntryHost, isPrivateIpv4 } from './edgeEntryHost.
 import type { PublishedHostnames } from './edgeHostnames.js';
 import { GeneratedTenantEntryInputs } from './generatedSecrets.js';
 import type { OwnerAddresses } from './ownerAddresses.js';
+import { AwsCliProofStore } from './offlineProof.js';
 import { SlotDeployHost } from './slotDeployHost.js';
 import type { SlotKeys } from './slotKeys.js';
 import { DB_ENTRY_VERBS, SshEntryTransport, hopConfigProblems } from './sshEntryTransport.js';
@@ -116,6 +117,12 @@ export async function composeHostPorts(
       keys: composition.slotKeys,
       fallback: commands['app-host'],
       requireImage: ssh.requireImageBeforeDeploy === true,
+      ...(ssh.offlineAttestation !== undefined && {
+        offlineAttestation: {
+          store: new AwsCliProofStore(ssh.offlineAttestation, env),
+          transport,
+        },
+      }),
     }),
   });
   // The edge's steps go over the same transport class, to its own account, behind a closed list of
