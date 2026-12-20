@@ -3,6 +3,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['test/**/*.test.ts'],
+    // Image tests start a real Ghost container; they run in CI via node --test.
+    exclude: ['**/node_modules/**', '**/dist/**', 'test/image/**'],
     testTimeout: 30000,
     coverage: {
       provider: 'v8',
