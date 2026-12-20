@@ -7,7 +7,7 @@ import time
 
 from release_watcher import core
 from release_watcher.clients import DockerHubRegistry, GitHubApi
-from release_watcher.pins import PINS_PATH, regenerate
+from release_watcher.pins import DIST_PREFIX, PINS_PATH, regenerate
 
 BRANCH_PREFIX = "release-watcher/ghost-"
 PR_BASE = "main"
@@ -41,7 +41,11 @@ def check_existing_branch(github, branch, main_sha):
     """A kept branch that is current with main must change only the Dockerfile."""
     comparison = github.compare(main_sha, branch)
     allowed = (DOCKERFILE_PATH, PINS_PATH)
-    other = [f["filename"] for f in comparison.get("files", []) if f["filename"] not in allowed]
+    other = [
+        f["filename"]
+        for f in comparison.get("files", [])
+        if f["filename"] not in allowed and not f["filename"].startswith(DIST_PREFIX)
+    ]
     if other:
         raise RuntimeError(
             f"{branch} changes files other than {DOCKERFILE_PATH} and {PINS_PATH}: "
@@ -86,7 +90,8 @@ def reconcile_pr(github, main_text, main_sha, pin, decision):
 
     # The pins are regenerated from the new Dockerfile before anything is committed,
     # so a failed regeneration leaves the branch as it was. A rerun compares again.
-    target_pins = regenerate(target_text)
+    dist = {}
+    target_pins = regenerate(target_text, dist_out=dist)
     branch_pins = github.read_file(PINS_PATH, branch)
     if target_text != branch_text:
         blob = github.file_blob_sha(DOCKERFILE_PATH, branch)
@@ -98,6 +103,16 @@ def reconcile_pr(github, main_text, main_sha, pin, decision):
         github.commit_file(
             PINS_PATH, branch, blob, target_pins, f"Regenerate widget pins for {decision.pr_tag}"
         )
+    # The vendored bytes the pins describe travel with them. The digest gate checks
+    # each one against the npm registry before the PR can merge.
+    for name, data in sorted(dist.items()):
+        path = DIST_PREFIX + name
+        text = data.decode("utf-8")
+        if github.read_file(path, branch) != text:
+            blob = github.file_blob_sha(path, branch)
+            github.commit_file(
+                path, branch, blob, text, f"Re-vendor widget bundle {name} for {decision.pr_tag}"
+            )
     title = f"Move Ghost base image to {decision.pr_tag}"
     body = (
         f"Moves the Ghost base image to `ghost:{decision.pr_tag}` at `{decision.pr_digest}`.\n\n"
