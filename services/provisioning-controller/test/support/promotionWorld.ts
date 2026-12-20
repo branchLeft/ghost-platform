@@ -82,6 +82,7 @@ export class PromotionWorld {
   tenantRecord: 'none' | 'awaiting' | 'passed' = 'none';
   tenantKeyLive = false;
   importsRun = 0;
+  resets = 0;
   importedVersion = 0;
   published = false;
   dumpTaken = false;
@@ -115,6 +116,8 @@ export class PromotionWorld {
   /** A visitor writes to the demo as soon as it is open again. */
   visitorsWriteWhenOpen = false;
   markPromotedReply: string = 'promoted';
+  /** What the controller said to the owner: one line each. */
+  readonly alerts: string[] = [];
   /** The waits the promotion asked for between cut-short undrains, in ms. */
   readonly waits: number[] = [];
   /** The demo's slot was reset after PROMOTED: no binding is found for the demo any more. */
@@ -236,13 +239,25 @@ export class PromotionWorld {
   };
 
   readonly tenantSend = async (
-    verb: 'import-key' | 'import-status',
+    verb: 'import-key' | 'import-status' | 'import-reset',
     slug: string,
     payload?: Readonly<Record<string, unknown>>
   ): Promise<Reply> => {
     this.guard();
     this.log.push(`tenant ${verb} ${slug}`);
     this.onHostCall?.(verb);
+    if (verb === 'import-reset') {
+      // The tenant host empties an earlier import of this promotion itself, and refuses by name otherwise.
+      const promotion = payload?.['promotion'];
+      if (promotion !== PROMO) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: other-request\n' };
+      if (this.published) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: site-published\n' };
+      if (this.tenantRecord !== 'passed') return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: no-earlier-import\n' };
+      this.tenantRecord = 'awaiting';
+      this.tenantKeyLive = false;
+      this.resets += 1;
+      this.tick('import-reset');
+      return { code: 0, stdout: `import-reset promotion=${PROMO} state=awaiting\n`, stderr: '' };
+    }
     const request = tenantParseRequest(verb, slug);
     if (!request.ok) return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${request.reason}\n` };
     const body = tenantParsePromotionPayload(payload);
@@ -515,7 +530,8 @@ export class PromotionWorld {
   /** What every run of a promotion must keep true, whatever happened. */
   invariants(): string[] {
     const found = [...this.violations];
-    if (this.importsRun > 1) found.push('imported twice');
+    // A second import is right only after the tenant host emptied the first (`import-reset`).
+    if (this.importsRun > 1 + this.resets) found.push('imported twice');
     if (this.published && !this.promoted && this.demoOpen) found.push('site open and demo open');
     return found;
   }

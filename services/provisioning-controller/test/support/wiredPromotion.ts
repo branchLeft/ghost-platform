@@ -44,7 +44,7 @@ export function requestsOf(world: PromotionWorld): PromotionRequests {
     record: () => RECORD,
     approvedFor: (tenantId) => (tenantId === TENANT_ID ? PROMO : undefined),
     demoAddress: () => DEMO_HOSTNAME,
-    markPromoted: () => world.recordPromoted(),
+    markPromoted: () => (world.markPromotedReply === 'promoted' ? world.recordPromoted() : world.markPromotedReply),
     isPromoted: () => world.promoted,
   };
 }
@@ -66,6 +66,7 @@ export function wiredPorts(world: PromotionWorld, config: PromotionConfig, over:
         now: () => at,
         ...(unavailableLimit !== undefined && { unavailableLimit }),
         sleep: async (ms: number) => void world.waits.push(ms),
+        alert: async (message: string) => void world.alerts.push(message),
         newAttemptId: () => `00000000-0000-4000-8000-${String(world.attemptsUsed.size + 1).padStart(12, '0')}`,
       }
     );

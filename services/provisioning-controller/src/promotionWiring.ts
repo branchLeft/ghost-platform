@@ -52,6 +52,8 @@ export interface PromotionRequests {
   /** The store's outcome word: `promoted` and `already-promoted` succeed. */
   markPromoted(requestId: string): string;
   isPromoted(requestId: string): boolean;
+  /** Whether the demo id ever stood for a real demo. The store gives every tenant one, a direct sign-up's with no address and no expiry. Absent: yes. */
+  hadDemo?(demoId: string): boolean;
 }
 
 /** The broker key: 32 raw bytes in a file only the controller can reach. */
@@ -95,6 +97,8 @@ export interface OpenPromotionOptions {
   readonly newAttemptId?: () => string;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly unavailableLimit?: number;
+  /** Where an alert for the owner goes. Default: one line on standard error. */
+  readonly alert?: (message: string) => Promise<void>;
 }
 
 /** Opens every part, refusing by name any that is not usable. */
@@ -115,11 +119,13 @@ export function openPromotion(
       // facts are missing refuses by name and is never taken for a direct sign-up.
       const record = options.requests.record(id);
       if (record === undefined) throw new ImportRefusal('no-promotion-record');
-      return typeof record.demo_id === 'string' && record.demo_id !== '' ? id : undefined;
+      const named = typeof record.demo_id === 'string' && record.demo_id !== '';
+      return named && (options.requests.hadDemo?.(record.demo_id) ?? true) ? id : undefined;
     },
     demoAddress: (demoId) => options.requests.demoAddress(demoId),
     markPromoted: (id) => options.requests.markPromoted(id),
     isPromoted: (id) => options.requests.isPromoted(id),
+    ...(options.requests.hadDemo !== undefined && { hadDemo: (demoId: string) => (options.requests.hadDemo as (d: string) => boolean)(demoId) }),
   };
   const now = options.now ?? ((): Date => new Date());
   const bindings = readDemoBindings(config.bindingsFile);
@@ -159,6 +165,7 @@ export function openPromotion(
     colourOf: transports.colourOf,
     now,
     ...(options.newAttemptId !== undefined && { newAttemptId: options.newAttemptId }),
+    alert: options.alert ?? (async (message: string) => void process.stderr.write(`ALERT ${message}\n`)),
     ...(options.sleep !== undefined && { sleep: options.sleep }),
     ...(options.unavailableLimit !== undefined && { unavailableLimit: options.unavailableLimit }),
   };

@@ -269,6 +269,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       const promotion = openPromotion(config.promotion, io.promotionTransports(config.promotion), {
         state,
         requests: io.promotionRequests(config.promotion),
+        alert: async (message: string) => io.stderr(JSON.stringify({ alert: message })),
       });
       // Reopens and failed marks still owed go first, before planning and before the register guard can refuse anything.
       await promotion.settle();
