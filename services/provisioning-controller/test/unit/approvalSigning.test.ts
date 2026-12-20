@@ -48,7 +48,8 @@ describe('approve with the portal signature', () => {
     });
     const requestId = pendingRequest(store);
     const outcome = store.approve(requestId, ADDRESS);
-    if (outcome.kind !== 'approved' || outcome.request.approval === null) throw new Error('approve');
+    if (outcome.kind !== 'approved' || outcome.request.approval === null)
+      throw new Error('approve');
     expect(seen).toEqual([
       {
         approval_id: outcome.request.approval.approval_id,
@@ -106,7 +107,8 @@ describe('the signature across a restart', () => {
     const store = storeWith(signing('SIG-1'));
     const requestId = pendingRequest(store);
     const outcome = store.approve(requestId, ADDRESS);
-    if (outcome.kind !== 'approved' || outcome.request.approval === null) throw new Error('approve');
+    if (outcome.kind !== 'approved' || outcome.request.approval === null)
+      throw new Error('approve');
     const written = JSON.parse(JSON.stringify(store.snapshot())) as StoreState;
 
     const restarted = new ProvisioningStore({ now: () => NOW });
@@ -137,7 +139,7 @@ describe('the signature across a restart', () => {
     const written = restarted.snapshot().approval_signatures ?? [];
     expect(written.find((r) => r.approval_id === firstId)?.live).toBe(false);
     expect(written.find((r) => r.approval_id === second.request.approval?.approval_id)?.live).toBe(
-      true,
+      true
     );
   });
 
@@ -150,4 +152,3 @@ describe('the signature across a restart', () => {
     expect(restarted.snapshot().approval_signatures).toEqual([]);
   });
 });
-
