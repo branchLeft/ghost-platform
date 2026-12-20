@@ -15,6 +15,12 @@ export const SSH_ENTRY_VERBS = [
   'owner',
   'await-import',
 ] as const;
+
+/** The verbs the tenant host's promotion import adds (shared-infra#1661). `import` takes a header line then the bundle. */
+export const IMPORT_ENTRY_VERBS = ['import-key', 'import-status', 'import'] as const;
+
+/** The one verb the demo host's export program accepts for a promotion (shared-infra#1660). */
+export const EXPORT_ENTRY_VERBS = ['export-approved'] as const;
 export type SshEntryVerb = (typeof SSH_ENTRY_VERBS)[number];
 
 /** The one verb the tenant database host's program accepts (`create-tenant-db NAME`). */
@@ -338,13 +344,33 @@ export class SshEntryTransport {
     return bytes;
   }
 
+  /**
+   * One forced command with its own words, the bytes to send on standard input, and its own limits
+   * (the promotion's calls are not the entry verbs': a bundle in, a document in). Every word is
+   * checked as a slug is, and the first must be on this transport's closed list of verbs.
+   */
+  runWords(
+    words: readonly string[],
+    input: Buffer | undefined,
+    limits: { readonly timeoutMs: number; readonly maxOutputBytes?: number }
+  ): Promise<SshEntryReply> {
+    const [verb, ...rest] = words;
+    if (verb === undefined || !this.verbs.includes(verb) || !rest.every((w) => SLUG.test(w))) {
+      return Promise.reject(
+        new SshTransportRefusedError('invalid-request', 'The words are not one verb and its names.')
+      );
+    }
+    return this.run([...this.baseArgv(this.config.keyFile, this.config.target.user), ...words], input, limits.timeoutMs, limits.maxOutputBytes);
+  }
+
   private run(
     argv: string[],
     input: Buffer | undefined,
-    timeoutMs: number = this.timeoutMs
+    timeoutMs: number = this.timeoutMs,
+    maxOutput?: number
   ): Promise<SshEntryReply> {
     const program = this.config.sshProgram ?? 'ssh';
-    const limit = this.maxOutputBytes;
+    const limit = maxOutput ?? this.maxOutputBytes;
     return new Promise<SshEntryReply>((resolve, reject) => {
       let settled = false;
       const out: Buffer[] = [];
