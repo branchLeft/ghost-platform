@@ -50,10 +50,10 @@ async function expectFitsWindow(page: Page, url: string): Promise<void> {
   for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(url);
-    const { inner, scroll } = await page.evaluate(() => ({
-      inner: window.innerWidth,
-      scroll: document.documentElement.scrollWidth,
-    }));
+    // A string, not a function: this project's TypeScript has no DOM library.
+    const { inner, scroll } = await page.evaluate<{ inner: number; scroll: number }>(
+      '({ inner: window.innerWidth, scroll: document.documentElement.scrollWidth })'
+    );
     expect(scroll, `${url} at ${width}px`).toBeLessThanOrEqual(inner);
   }
 }
