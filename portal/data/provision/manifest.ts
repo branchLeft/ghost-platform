@@ -293,7 +293,25 @@ export function manifest(major: number, database: string): readonly ManifestObje
     // when they are created.
     {
       kind: 'function',
-      identity: 'portal.controller_fact_approval_live()',
+      identity: 'portal.controller_fact_insert_guard()',
+      since: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.controller_fact_frozen()',
+      since: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.move_approval_guard()',
+      since: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.tenant_register_promotion_guard()',
       since: CONTROLLER_FACT,
       grants: [],
     },
@@ -398,7 +416,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
         {
           since: CONTROLLER_FACT,
           grants: [
-            { grantee: 'provisionerRole', privileges: ['UPDATE'], columns: ['promotion_id'] },
+            { grantee: 'ownerRole', privileges: ['UPDATE'], columns: ['promotion_id'] },
             { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['promotion_id'] },
           ],
         },
@@ -506,15 +524,25 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'ownerRole', privileges: ['INSERT', 'SELECT', 'UPDATE'] },
       ],
     },
-    // The controller's facts for the lifecycle worker. Append-only: the controller
-    // inserts, the worker reads, nothing updates or deletes, and no tenant or
-    // owner role holds it.
+    // The controller's marks. Append-only: the controller inserts by column (never the
+    // id or the time), the owner login reads to say why a move failed, the lifecycle
+    // worker reads what it acts on, nothing updates or deletes, and no tenant role holds it.
     {
       kind: 'table',
       identity: 'portal.controller_fact',
       since: CONTROLLER_FACT,
       grants: [
-        { grantee: 'controllerRole', privileges: ['INSERT'] },
+        {
+          grantee: 'controllerRole',
+          privileges: ['INSERT'],
+          columns: ['kind', 'request_id', 'approval_id', 'step', 'reason', 'hostname'],
+        },
+        { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['kind', 'request_id', 'approval_id'] },
+        {
+          grantee: 'ownerRole',
+          privileges: ['SELECT'],
+          columns: ['kind', 'request_id', 'approval_id', 'step', 'reason'],
+        },
         {
           grantee: 'provisionerRole',
           privileges: ['SELECT'],
@@ -522,8 +550,8 @@ export function manifest(major: number, database: string): readonly ManifestObje
         },
       ],
     },
-    // The controller's read of the approvals of a move. The portal service (the
-    // owner role) writes them: the approval, the consent and the end of an approval.
+    // The approvals of a move. The portal service (the owner role) writes a row and ends
+    // it; the controller reads what was approved; the worker reads which demo a request names.
     {
       kind: 'table',
       identity: 'portal.move_approval',
@@ -535,26 +563,36 @@ export function manifest(major: number, database: string): readonly ManifestObje
           columns: [
             'approval_id',
             'request_id',
-            'tenant_id',
-            'demo_name',
-            'state',
+            'demo_id',
+            'consent_id',
             'consent_recorded_at',
+            'consent_wording_version',
             'approved_at',
+            'expires_at',
             'signature',
+            'state',
           ],
         },
-        {
-          grantee: 'provisionerRole',
-          privileges: ['SELECT'],
-          columns: ['request_id', 'demo_name', 'state'],
-        },
-        { grantee: 'ownerRole', privileges: ['INSERT'] },
+        { grantee: 'provisionerRole', privileges: ['SELECT'], columns: ['request_id', 'demo_id'] },
         {
           grantee: 'ownerRole',
-          privileges: ['SELECT'],
-          columns: ['approval_id', 'request_id', 'state', 'consent_recorded_at'],
+          privileges: ['INSERT'],
+          columns: [
+            'approval_id',
+            'request_id',
+            'tenant_id',
+            'demo_id',
+            'consent_id',
+            'consent_recorded_at',
+            'consent_wording_version',
+            'approved_at',
+            'expires_at',
+            'signature',
+            'state',
+          ],
         },
-        { grantee: 'ownerRole', privileges: ['UPDATE'], columns: ['state', 'consent_recorded_at'] },
+        { grantee: 'ownerRole', privileges: ['SELECT'], columns: ['approval_id', 'request_id', 'tenant_id', 'state'] },
+        { grantee: 'ownerRole', privileges: ['UPDATE'], columns: ['state'] },
       ],
     },
     // TenantDb.ownSupportAccess reads; OwnerDb.recordSupportAccess inserts and,
@@ -757,6 +795,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['INSERT'], columns: ['demo_id', 'label'] },
         { grantee: 'ownerRole', privileges: ['SELECT'] },
       ],
+      added: [
+        {
+          since: CONTROLLER_FACT,
+          grants: [{ grantee: 'controllerRole', privileges: ['SELECT'], columns: ['demo_id', 'label'] }],
+        },
+      ],
     },
     // ProvisionerDb.retireHostname inserts; a retirement is a row, never an
     // edit of the register. OwnerDb.listHostnames reads. INSERT is by column and
@@ -787,7 +831,10 @@ export function manifest(major: number, database: string): readonly ManifestObje
       added: [
         {
           since: CONTROLLER_FACT,
-          grants: [{ grantee: 'controllerRole', privileges: ['SELECT'], columns: ['demo_id', 'slot'] }],
+          grants: [
+            { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['demo_id', 'slot'] },
+            { grantee: 'ownerRole', privileges: ['SELECT'], columns: ['demo_id'] },
+          ],
         },
       ],
     },
@@ -909,10 +956,28 @@ export const FUNCTIONS: Record<
     revised?: readonly { since: string; fingerprint: string }[];
   }
 > = {
-  'portal.controller_fact_approval_live()': {
+  'portal.controller_fact_insert_guard()': {
     since: CONTROLLER_FACT,
     fingerprint:
-      'src=7cf04994e634d4076f54d33dd2948d57161a75cd0e010b8a8d628b14fae96af4 lang=plpgsql ' +
+      'src=d37c4766fd929e0c4f7aaae4e3c9429f1e0a1f2355f1ee111711f4965f7a0fc8 lang=plpgsql ' +
+      'volatile=v secdef=false leakproof=false config=null',
+  },
+  'portal.controller_fact_frozen()': {
+    since: CONTROLLER_FACT,
+    fingerprint:
+      'src=8ea44a84e15ec76bdd46b9d61099c7011917950513a428cb86a010f0997e3c0c lang=plpgsql ' +
+      'volatile=v secdef=false leakproof=false config=null',
+  },
+  'portal.move_approval_guard()': {
+    since: CONTROLLER_FACT,
+    fingerprint:
+      'src=ab1fbd958120ecb03d26c81a4a50b72f24dcfcacecbfa23ca171725726facec0 lang=plpgsql ' +
+      'volatile=v secdef=false leakproof=false config=null',
+  },
+  'portal.tenant_register_promotion_guard()': {
+    since: CONTROLLER_FACT,
+    fingerprint:
+      'src=c803d84cde6b56e2c1fc7912aa1ad8b77f4a4d46e2d5f1ff26f8e04b58fb5a75 lang=plpgsql ' +
       'volatile=v secdef=false leakproof=false config=null',
   },
   'public.bound_tenant()': {
@@ -1012,9 +1077,10 @@ export const NAMED_INDEXES: readonly NamedIndex[] = [
   { identity: 'portal.approval_tenant_time', since: FACTS },
   // The latest fact about one host name, in time order.
   { identity: 'portal.controller_fact_hostname_recorded', since: CONTROLLER_FACT },
-  // At most one live approval per request, and one terminal mark per request.
+  // At most one live approval per request; one final mark per approval; one PROMOTED per request.
   { identity: 'portal.move_approval_one_live', since: CONTROLLER_FACT },
-  { identity: 'portal.controller_fact_one_terminal', since: CONTROLLER_FACT },
+  { identity: 'portal.controller_fact_one_final_per_approval', since: CONTROLLER_FACT },
+  { identity: 'portal.controller_fact_one_promoted', since: CONTROLLER_FACT },
 ];
 
 /**
@@ -1027,8 +1093,14 @@ export const NAMED_TRIGGERS: readonly NamedIndex[] = [
   // Refuse every UPDATE, DELETE and TRUNCATE of a recorded approval, to the table's owner too.
   { identity: 'portal.approval:approval_append_only', since: FACTS_TRIGGERS },
   { identity: 'portal.approval:approval_no_truncate', since: FACTS_TRIGGERS },
-  // A terminal mark is written only against a live approval of its request.
-  { identity: 'portal.controller_fact:controller_fact_approval_live', since: CONTROLLER_FACT },
+  // A mark names an approval of its request and none follows PROMOTED; no fact or approval is changed.
+  { identity: 'portal.controller_fact:controller_fact_insert_guard', since: CONTROLLER_FACT },
+  { identity: 'portal.controller_fact:controller_fact_frozen', since: CONTROLLER_FACT },
+  { identity: 'portal.controller_fact:controller_fact_no_truncate', since: CONTROLLER_FACT },
+  { identity: 'portal.move_approval:move_approval_guard', since: CONTROLLER_FACT },
+  { identity: 'portal.move_approval:move_approval_no_truncate', since: CONTROLLER_FACT },
+  // The register names a promotion once, for an approved request of the tenant.
+  { identity: 'portal.tenant_register:tenant_register_promotion_guard', since: CONTROLLER_FACT },
 ];
 
 /**
@@ -1404,7 +1476,10 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       // The promotion a tenant came from: null for every tenant not made by a promotion.
       {
         since: CONTROLLER_FACT,
-        lines: [`column promotion_id uuid notnull=false ${PLAIN}`],
+        lines: [
+          `column promotion_id uuid notnull=false ${PLAIN}`,
+          'trigger tenant_register_promotion_guard CREATE TRIGGER tenant_register_promotion_guard BEFORE UPDATE OF promotion_id ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION portal.tenant_register_promotion_guard()',
+        ],
       },
       // The federation switch: off by default, and never on for a demo slot.
       {
@@ -1644,21 +1719,25 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       `column approval_id uuid notnull=true ${PLAIN}`,
       `column request_id uuid notnull=true ${PLAIN}`,
       `column tenant_id uuid notnull=true ${PLAIN}`,
-      `column demo_name text notnull=true ${PLAIN}`,
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column consent_id uuid notnull=true ${PLAIN}`,
+      `column consent_recorded_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column consent_wording_version text notnull=true ${PLAIN}`,
+      `column approved_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column expires_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column signature text notnull=false ${PLAIN}`,
       `column state text notnull=true ${PLAIN}`,
-      `column consent_recorded_at timestamp with time zone notnull=false ${PLAIN}`,
-      `column recorded_at timestamp with time zone notnull=true ${PLAIN}`,
-      'default recorded_at clock_timestamp()',
-      "constraint move_approval_demo_name_shape CHECK (((length(demo_name) >= 1) AND (length(demo_name) <= 100)))",
       "constraint move_approval_state_known CHECK ((state = ANY (ARRAY['live'::text, 'ended'::text])))",
-      "constraint move_approval_approved_whole_seconds CHECK ((approved_at = date_trunc('second'::text, approved_at)))",
+      "constraint move_approval_whole_seconds CHECK (((approved_at = date_trunc('second'::text, approved_at)) AND (expires_at = date_trunc('second'::text, expires_at)) AND (consent_recorded_at = date_trunc('second'::text, consent_recorded_at))))",
+      "constraint move_approval_window CHECK (((expires_at > approved_at) AND (expires_at <= (approved_at + '24:00:00'::interval)) AND (consent_recorded_at <= approved_at)))",
+      'constraint move_approval_wording_version_shape CHECK (((length(consent_wording_version) >= 1) AND (length(consent_wording_version) <= 64)))',
       'constraint move_approval_signature_shape CHECK (((signature IS NULL) OR ((length(signature) >= 1) AND (length(signature) <= 4096))))',
-      'column approved_at timestamp with time zone notnull=true ' + PLAIN,
-      'column signature text notnull=false ' + PLAIN,
       'constraint move_approval_pkey PRIMARY KEY (approval_id)',
       'constraint move_approval_tenant_id_tenant_register_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES portal.tenant_register(tenant_id)',
       "index portal.move_approval_one_live CREATE UNIQUE INDEX move_approval_one_live ON portal.move_approval USING btree (request_id) WHERE (state = 'live'::text)",
       'index portal.move_approval_pkey CREATE UNIQUE INDEX move_approval_pkey ON portal.move_approval USING btree (approval_id)',
+      'trigger move_approval_guard CREATE TRIGGER move_approval_guard BEFORE INSERT OR DELETE OR UPDATE ON portal.move_approval FOR EACH ROW EXECUTE FUNCTION portal.move_approval_guard()',
+      'trigger move_approval_no_truncate CREATE TRIGGER move_approval_no_truncate BEFORE TRUNCATE ON portal.move_approval FOR EACH STATEMENT EXECUTE FUNCTION portal.move_approval_guard()',
     ],
   },
   'portal.controller_fact': {
@@ -1674,15 +1753,18 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       `column recorded_at timestamp with time zone notnull=true ${PLAIN}`,
       'default fact_id gen_random_uuid()',
       'default recorded_at clock_timestamp()',
-      "constraint controller_fact_failed_shape CHECK ((((kind = 'failed'::text) AND (step ~ '^[a-z]{1,24}$'::text) AND (reason ~ '^[a-z]{1,32}(-[a-z]{1,32})?$'::text)) OR ((kind <> 'failed'::text) AND (step IS NULL) AND (reason IS NULL))))",
+      "constraint controller_fact_failed_shape CHECK ((((kind = 'failed'::text) AND (step = ANY (ARRAY['confirm-register-assignment'::text, 'create-database'::text, 'mint-media-credential'::text, 'render-host-secrets'::text, 'render-compose-file'::text, 'register-host-keys'::text, 'create-app-host-slot'::text, 'publish-mail-dns'::text, 'first-deploy'::text, 'create-owner-account'::text, 'publish-hostnames'::text, 'enrol-backups'::text, 'check-promotion'::text, 'import-key'::text, 'drain-demo'::text, 'export-demo'::text, 'import-promotion'::text, 'confirm-import-status'::text, 'record-promoted'::text, 'unknown'::text])) AND (reason = ANY (ARRAY['approval-expired'::text, 'approval-not-live'::text, 'backups-off'::text, 'bad-attempt'::text, 'bad-document'::text, 'bad-field'::text, 'bad-instant'::text, 'bad-key'::text, 'bad-step-key'::text, 'bundle-length'::text, 'bundle-not-named'::text, 'consent-missing'::text, 'demo-gone'::text, 'demo-not-closed'::text, 'direct-sign-up-has-record'::text, 'drain-refused'::text, 'expired'::text, 'host-unavailable'::text, 'import-awaiting'::text, 'import-none'::text, 'import-not-passed'::text, 'key-unreadable'::text, 'no-approval-id'::text, 'no-bundle'::text, 'no-demo-binding'::text, 'no-demo-hostname'::text, 'no-key'::text, 'no-promotion-record'::text, 'not-a-promotion'::text, 'not-approved'::text, 'not-built'::text, 'not-yet-approved'::text, 'promotion-id-not-set'::text, 'promotion-mismatch'::text, 'promotion-not-approved'::text, 'promotion-not-recorded'::text, 'publishing-unreadable'::text, 'record-changed'::text, 'record-mismatch'::text, 'refused'::text, 'reset-unreadable'::text, 'row-incomplete'::text, 'stale-import'::text, 'status-mismatch'::text, 'status-unreadable'::text, 'step-failed'::text, 'step-not-recorded'::text]))) OR ((kind <> 'failed'::text) AND (step IS NULL) AND (reason IS NULL))))",
       "constraint controller_fact_hostname_shape CHECK ((((kind = ANY (ARRAY['name_published'::text, 'name_withdrawn'::text])) = (hostname IS NOT NULL)) AND ((hostname IS NULL) OR (hostname ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))))",
       "constraint controller_fact_kind_known CHECK ((kind = ANY (ARRAY['promoted'::text, 'failed'::text, 'name_published'::text, 'name_withdrawn'::text])))",
       "constraint controller_fact_terminal_shape CHECK (((kind = ANY (ARRAY['promoted'::text, 'failed'::text])) = ((request_id IS NOT NULL) AND (approval_id IS NOT NULL))))",
       'constraint controller_fact_pkey PRIMARY KEY (fact_id)',
       'index portal.controller_fact_pkey CREATE UNIQUE INDEX controller_fact_pkey ON portal.controller_fact USING btree (fact_id)',
       'index portal.controller_fact_hostname_recorded CREATE INDEX controller_fact_hostname_recorded ON portal.controller_fact USING btree (hostname, recorded_at)',
-      "index portal.controller_fact_one_terminal CREATE UNIQUE INDEX controller_fact_one_terminal ON portal.controller_fact USING btree (request_id) WHERE (kind = ANY (ARRAY['promoted'::text, 'failed'::text]))",
-      'trigger controller_fact_approval_live CREATE TRIGGER controller_fact_approval_live BEFORE INSERT ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.controller_fact_approval_live()',
+      "index portal.controller_fact_one_final_per_approval CREATE UNIQUE INDEX controller_fact_one_final_per_approval ON portal.controller_fact USING btree (approval_id) WHERE (kind = ANY (ARRAY['promoted'::text, 'failed'::text]))",
+      "index portal.controller_fact_one_promoted CREATE UNIQUE INDEX controller_fact_one_promoted ON portal.controller_fact USING btree (request_id) WHERE (kind = 'promoted'::text)",
+      'trigger controller_fact_insert_guard CREATE TRIGGER controller_fact_insert_guard BEFORE INSERT ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.controller_fact_insert_guard()',
+      'trigger controller_fact_frozen CREATE TRIGGER controller_fact_frozen BEFORE DELETE OR UPDATE ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.controller_fact_frozen()',
+      'trigger controller_fact_no_truncate CREATE TRIGGER controller_fact_no_truncate BEFORE TRUNCATE ON portal.controller_fact FOR EACH STATEMENT EXECUTE FUNCTION portal.controller_fact_frozen()',
     ],
   },
   'portal.support_access_reading': {

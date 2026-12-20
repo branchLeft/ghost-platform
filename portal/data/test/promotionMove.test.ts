@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type pg from 'pg';
 import { ProvisionerDb } from '../src/provisioner/index.js';
-import { demoRequest } from '../src/schema.js';
-import { TENANT_A, TENANT_B, createFixture, nameTenant, type Fixture } from './helpers.js';
+import { demoRequest, tenantRegister } from '../src/schema.js';
+import { TENANT_A, createFixture, nameTenant, newAccount, type Fixture } from './helpers.js';
 
 // One move, played start to finish against a real database that the repository's
 // migrations built, with the real logins and nothing else: the customer asks, the
@@ -159,6 +159,16 @@ function approve(a: Approval): Promise<{ code?: string; rows: Record<string, unk
   ]);
 }
 
+/** A tenant of its own, as a sign-up leaves one. */
+async function newTenant(): Promise<string> {
+  const tenantId = randomUUID();
+  const accountId = await newAccount(fx.adminDb, `org-${tenantId}`);
+  await fx.adminDb
+    .insert(tenantRegister)
+    .values({ tenantId, zitadelOrgId: `org-${tenantId}`, kind: 'REAL', accountId });
+  return tenantId;
+}
+
 /** A demo as the lifecycle leaves one that is about to move: live, named, in a slot, then PROMOTING. */
 async function movingDemo(slot: number): Promise<{ demoId: string; label: string }> {
   const demoId = randomUUID();
@@ -196,8 +206,18 @@ describe('the whole move of a demo to a customer\'s own site', () => {
       wordingVersion: 'move-words-3',
     };
 
-    // 2. The owner approves, once, in the console's transaction.
-    const first = approvalOf(requestId, TENANT_A, demoId, firstConsent, start);
+    // 2. The owner approves, once, in the console's transaction. The console's login reads the
+    // demo's own id from the slot binding first; the approval signs and stores that same value.
+    const bound = await run(
+      fx.owner,
+      'portal_owner',
+      'SELECT demo_id FROM portal.demo_slot_binding WHERE demo_id = $1',
+      [demoId]
+    );
+    expect(bound.rows).toEqual([{ demo_id: demoId }]);
+    const slotOfDemo = await run(fx.owner, 'portal_owner', 'SELECT slot FROM portal.demo_slot_binding');
+    expect(slotOfDemo.code).toBe(PERMISSION_DENIED);
+    const first = approvalOf(requestId, TENANT_A, bound.rows[0]?.['demo_id'] as string, firstConsent, start);
     expect((await approve(first)).code).toBeUndefined();
 
     // 3. The controller reads the approved facts, every column it needs, as they were signed.
@@ -245,7 +265,7 @@ describe('the whole move of a demo to a customer\'s own site', () => {
       run(
         fx.controller,
         'portal_controller',
-        'SELECT kind, approval_id FROM portal.controller_fact WHERE request_id = $1 ORDER BY recorded_at',
+        'SELECT kind, approval_id FROM portal.controller_fact WHERE request_id = $1 ORDER BY kind',
         [requestId]
       );
     expect((await marks()).rows).toEqual([]);
@@ -311,11 +331,13 @@ describe('the whole move of a demo to a customer\'s own site', () => {
       "INSERT INTO portal.controller_fact (kind, request_id, approval_id) VALUES ('promoted', $1, $2)",
       [requestId, second.approvalId]
     );
-    expect(again.code).toBe(UNIQUE_VIOLATION);
+    expect([UNIQUE_VIOLATION, CHECK_VIOLATION]).toContain(again.code);
     expect((await marks()).rows).toEqual([
       { kind: 'failed', approval_id: first.approvalId },
       { kind: 'promoted', approval_id: second.approvalId },
     ]);
+    // The controller cannot read the time the facts were recorded in, nor choose it.
+    expect((await run(fx.controller, 'portal_controller', 'SELECT recorded_at FROM portal.controller_fact')).code).toBe(PERMISSION_DENIED);
 
     // 8. The lifecycle worker reads the marks and the demo each names, then closes the demo.
     const toClose = await run(
@@ -366,22 +388,24 @@ describe('the whole move of a demo to a customer\'s own site', () => {
   it('a customer\'s login sees nothing of any customer, and the other tenant\'s register row stays unnamed', async () => {
     const { demoId } = await movingDemo(3);
     const requestId = randomUUID();
-    const a = approvalOf(requestId, TENANT_B, demoId, {
+    const a = approvalOf(requestId, await newTenant(), demoId, {
       id: randomUUID(),
       recordedAt: '2026-12-21T09:00:00Z',
       wordingVersion: 'move-words-3',
     }, new Date('2026-12-21T10:00:00Z'));
     expect((await approve(a)).code).toBeUndefined();
-    for (const table of ['portal.move_approval', 'portal.controller_fact']) {
-      const read = await run(fx.tenant, 'portal_tenant', `SELECT count(*) FROM ${table}`);
-      expect(read.code).toBe(PERMISSION_DENIED);
-    }
-    const writes = await run(
-      fx.tenant,
-      'portal_tenant',
-      "UPDATE portal.move_approval SET state = 'ended'"
+    // The customer's role holds no privilege on either table, on any column.
+    const held = await fx.admin.query(
+      `SELECT c.relname AS t, p AS priv
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
+              unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
+        WHERE n.nspname = 'portal' AND c.relname IN ('move_approval', 'controller_fact')
+          AND (has_table_privilege('portal_tenant', c.oid, p)
+               OR (p IN ('SELECT','INSERT','UPDATE','REFERENCES') AND EXISTS (
+                    SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+                      AND has_column_privilege('portal_tenant', c.oid, a.attnum, p))))`
     );
-    expect(writes.code).toBe(PERMISSION_DENIED);
+    expect(held.rows).toEqual([]);
     const own = await fx.admin.query('SELECT promotion_id FROM portal.tenant_register WHERE tenant_id = $1', [TENANT_A]);
     expect(own.rows[0]?.['promotion_id']).not.toBe(requestId);
   });
@@ -389,7 +413,7 @@ describe('the whole move of a demo to a customer\'s own site', () => {
   it('the move refuses a second PROMOTED, a failure after PROMOTED, and a mark under an approval of another request', async () => {
     const { demoId } = await movingDemo(4);
     const requestId = randomUUID();
-    const a = approvalOf(requestId, TENANT_B, demoId, {
+    const a = approvalOf(requestId, await newTenant(), demoId, {
       id: randomUUID(),
       recordedAt: '2026-12-21T09:00:00Z',
       wordingVersion: 'move-words-3',

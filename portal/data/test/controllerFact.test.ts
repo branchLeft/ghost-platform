@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type pg from 'pg';
-import { TENANT_A, createFixture, type Fixture } from './helpers.js';
+import { CONTROLLER_FAILED_REASONS, CONTROLLER_FAILED_STEPS } from '../src/schema.js';
+import { createFixture, newAccount, type Fixture } from './helpers.js';
+import { tenantRegister } from '../src/schema.js';
 
-// The facts between the portal and the provisioning controller. Every role runs
-// its statements under SET LOCAL ROLE, because the test logins are NOINHERIT.
-// Each listed right works; everything else is refused by SQLSTATE. A refused
-// statement changes nothing, and the test checks the rows, not only the error.
+// What each login may do with the approvals of a move and the controller's marks, and
+// what nobody may. Every role runs its statements under SET LOCAL ROLE, because the test
+// logins are NOINHERIT. A refused statement changes nothing; the test checks the rows too.
 
 const PERMISSION_DENIED = '42501';
 const CHECK_VIOLATION = '23514';
@@ -22,7 +25,6 @@ afterAll(async () => {
   await fx.close();
 });
 
-/** Runs one statement as `role` on `pool`, and commits. Returns its rows, or the SQLSTATE it was refused with. */
 async function asRole(
   pool: pg.Pool,
   role: string,
@@ -46,319 +48,278 @@ async function asRole(
   }
 }
 
-/** A live approval for a fresh request, written as the portal service writes it. */
-async function liveApproval(): Promise<{ requestId: string; approvalId: string }> {
+/** Writes a live approval as the owner login would, for a tenant of its own. */
+async function liveApproval(
+  overrides: { approvedAt?: string; expiresAt?: string; consentAt?: string } = {}
+): Promise<{ requestId: string; approvalId: string; tenantId: string; code?: string }> {
+  const tenantId = randomUUID();
+  const accountId = await newAccount(fx.adminDb, `org-${tenantId}`);
+  await fx.adminDb
+    .insert(tenantRegister)
+    .values({ tenantId, zitadelOrgId: `org-${tenantId}`, kind: 'REAL', accountId });
   const requestId = randomUUID();
   const approvalId = randomUUID();
   const written = await asRole(
     fx.owner,
     'portal_owner',
-    `INSERT INTO portal.move_approval (approval_id, request_id, tenant_id, demo_name, state, approved_at, signature)
-     VALUES ($1, $2, $3, 'demo-name', 'live', date_trunc('second', now()), 'sig-text')`,
-    [approvalId, requestId, TENANT_A]
+    `INSERT INTO portal.move_approval
+       (approval_id, request_id, tenant_id, demo_id, consent_id, consent_recorded_at,
+        consent_wording_version, approved_at, expires_at, signature, state)
+     VALUES ($1, $2, $3, gen_random_uuid(), gen_random_uuid(), $4, 'words-1', $5, $6, 'sig-text', 'live')`,
+    [
+      approvalId,
+      requestId,
+      tenantId,
+      overrides.consentAt ?? '2026-12-21T09:00:00Z',
+      overrides.approvedAt ?? '2026-12-21T10:00:00Z',
+      overrides.expiresAt ?? '2026-12-22T10:00:00Z',
+    ]
   );
-  expect(written.code).toBeUndefined();
-  return { requestId, approvalId };
+  return { requestId, approvalId, tenantId, ...(written.code === undefined ? {} : { code: written.code }) };
 }
 
-describe('the approvals of a move (portal.move_approval)', () => {
-  it('the owner role writes an approval, moves its state and records consent', async () => {
-    const { approvalId } = await liveApproval();
-    const moved = await asRole(
-      fx.owner,
-      'portal_owner',
-      `UPDATE portal.move_approval SET consent_recorded_at = now() WHERE approval_id = $1`,
-      [approvalId]
+const failedMark = (requestId: string, approvalId: string, step: string, reason: string): Promise<{ code?: string }> =>
+  asRole(
+    fx.controller,
+    'portal_controller',
+    "INSERT INTO portal.controller_fact (kind, request_id, approval_id, step, reason) VALUES ('failed', $1, $2, $3, $4)",
+    [requestId, approvalId, step, reason]
+  );
+
+describe('the words of a failed mark are the controller\'s own', () => {
+  const here = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
+  const golden = JSON.parse(readFileSync(here('./fixtures/controller_words.json'), 'utf8')) as {
+    steps: string[];
+    reasons: string[];
+  };
+  const source = here('../../../services/provisioning-controller/src/');
+
+  /** The words the controller's code names, read from its source: its plan steps and every refusal. */
+  function wordsInCode(): { steps: string[]; reasons: string[] } {
+    const read = (file: string): string => readFileSync(`${source}${file}`, 'utf8');
+    const steps: string[] = [];
+    const plan = read('plan.ts');
+    for (const name of ['STEP_IDS', 'PROMOTION_ONLY_STEP_IDS']) {
+      const body = new RegExp(`export const ${name} = \\[(.*?)\\] as const`, 's').exec(plan)?.[1] ?? '';
+      steps.push(...[...body.matchAll(/'([a-z-]+)'/g)].map((m) => m[1] as string));
+    }
+    steps.push('unknown');
+    const reasons = new Set(['step-failed', 'host-unavailable', 'refused']);
+    const plain = /new (?:ImportRefusal|ApprovalNotLive)\(\s*'([a-z-]+)'/g;
+    const either = /new (?:ImportRefusal|ApprovalNotLive)\(\s*[^()]*?\?\s*'([a-z-]+)'\s*:\s*'([a-z-]+)'/g;
+    for (const file of ['promotionHosts.ts', 'promotionImport.ts', 'promotionWiring.ts', 'promotionRegister.ts', 'promotionStores.ts']) {
+      const text = read(file);
+      for (const m of text.matchAll(plain)) reasons.add(m[1] as string);
+      for (const m of text.matchAll(either)) {
+        reasons.add(m[1] as string);
+        reasons.add(m[2] as string);
+      }
+    }
+    return { steps, reasons: [...reasons].sort() };
+  }
+
+  async function listedByTheDatabase(): Promise<{ steps: string[]; reasons: string[] }> {
+    const { rows } = await fx.admin.query(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+        WHERE conname = 'controller_fact_failed_shape' AND conrelid = 'portal.controller_fact'::regclass`
     );
-    expect(moved.code).toBeUndefined();
+    const def = String(rows[0]?.['def']);
+    const arrays = [...def.matchAll(/ARRAY\[(.*?)\]/g)].map((m) =>
+      [...(m[1] as string).matchAll(/'([a-z-]+)'/g)].map((w) => w[1] as string)
+    );
+    return { steps: arrays[0] ?? [], reasons: [...(arrays[1] ?? [])].sort() };
+  }
+
+  it('the database\'s list equals the list in the schema and the controller\'s words, and a drift fails here', async () => {
+    const db = await listedByTheDatabase();
+    expect(db.steps).toEqual([...CONTROLLER_FAILED_STEPS]);
+    expect(db.reasons).toEqual([...CONTROLLER_FAILED_REASONS].sort());
+    expect(db.steps).toEqual(golden.steps);
+    expect(db.reasons).toEqual([...golden.reasons].sort());
+    // Where the controller's code is in this repository, its own words are the authority.
+    if (existsSync(`${source}promotionHosts.ts`)) {
+      const code = wordsInCode();
+      expect(db.steps).toEqual(code.steps);
+      expect(db.reasons).toEqual(code.reasons);
+    }
   });
 
-  it('the controller reads every column of an approval', async () => {
-    const { requestId } = await liveApproval();
-    const read = await asRole(
-      fx.controller,
-      'portal_controller',
-      'SELECT request_id, demo_name, state, consent_recorded_at FROM portal.move_approval WHERE request_id = $1',
-      [requestId]
-    );
-    expect(read.code).toBeUndefined();
-    expect(read.rows).toHaveLength(1);
-  });
-
-  it('the controller cannot write an approval, and the owner cannot delete one', async () => {
-    const { approvalId } = await liveApproval();
-    const insert = await asRole(
-      fx.controller,
-      'portal_controller',
-      `INSERT INTO portal.move_approval (approval_id, request_id, tenant_id, demo_name, state)
-       VALUES (gen_random_uuid(), gen_random_uuid(), $1, 'x', 'live')`,
-      [TENANT_A]
-    );
-    const update = await asRole(
-      fx.controller,
-      'portal_controller',
-      "UPDATE portal.move_approval SET state = 'ended'"
-    );
-    const remove = await asRole(
-      fx.owner,
-      'portal_owner',
-      'DELETE FROM portal.move_approval WHERE approval_id = $1',
-      [approvalId]
-    );
-    expect(insert.code).toBe(PERMISSION_DENIED);
-    expect(update.code).toBe(PERMISSION_DENIED);
-    expect(remove.code).toBe(PERMISSION_DENIED);
-  });
-
-  it('the owner cannot change an approval\'s tenant, and the state is one of two values', async () => {
-    const { approvalId } = await liveApproval();
-    const tenant = await asRole(
-      fx.owner,
-      'portal_owner',
-      'UPDATE portal.move_approval SET tenant_id = tenant_id WHERE approval_id = $1',
-      [approvalId]
-    );
-    const badState = await asRole(
-      fx.owner,
-      'portal_owner',
-      "UPDATE portal.move_approval SET state = 'promoted' WHERE approval_id = $1",
-      [approvalId]
-    );
-    expect(tenant.code).toBe(PERMISSION_DENIED);
-    expect(badState.code).toBe(CHECK_VIOLATION);
+  it('every listed step and reason is accepted, and a word outside the list is refused', async () => {
+    for (const [index, step] of CONTROLLER_FAILED_STEPS.entries()) {
+      const { requestId, approvalId } = await liveApproval();
+      const reason = CONTROLLER_FAILED_REASONS[index % CONTROLLER_FAILED_REASONS.length] as string;
+      expect((await failedMark(requestId, approvalId, step, reason)).code).toBeUndefined();
+    }
+    for (const [index, reason] of CONTROLLER_FAILED_REASONS.entries()) {
+      const { requestId, approvalId } = await liveApproval();
+      const step = CONTROLLER_FAILED_STEPS[index % CONTROLLER_FAILED_STEPS.length] as string;
+      expect((await failedMark(requestId, approvalId, step, reason)).code).toBeUndefined();
+    }
+    const { requestId, approvalId } = await liveApproval();
+    expect((await failedMark(requestId, approvalId, 'publish', 'step-failed')).code).toBe(CHECK_VIOLATION);
+    expect((await failedMark(requestId, approvalId, 'import-promotion', 'Not A Word!')).code).toBe(CHECK_VIOLATION);
   });
 });
 
-describe('the controller\'s marks (portal.controller_fact)', () => {
-  it('the controller records a name fact, and the worker reads the latest one', async () => {
+describe('an approval is final once written', () => {
+  it('the owner ends a live approval once, and nothing else about it can change', async () => {
+    const { approvalId } = await liveApproval();
+    for (const column of ['signature', 'approved_at', 'expires_at', 'consent_wording_version', 'demo_id', 'consent_id', 'consent_recorded_at', 'request_id', 'tenant_id', 'approval_id']) {
+      const change = await asRole(fx.owner, 'portal_owner', `UPDATE portal.move_approval SET ${column} = ${column} WHERE approval_id = $1`, [approvalId]);
+      expect(change.code, column).toBe(PERMISSION_DENIED);
+    }
+    expect((await asRole(fx.owner, 'portal_owner', "UPDATE portal.move_approval SET state = 'ended' WHERE approval_id = $1", [approvalId])).code).toBeUndefined();
+    // An ended approval is final: it does not go live again, and nobody deletes it.
+    const revive = await asRole(fx.owner, 'portal_owner', "UPDATE portal.move_approval SET state = 'live' WHERE approval_id = $1", [approvalId]);
+    expect(revive.code).toBe(CHECK_VIOLATION);
+    expect((await asRole(fx.owner, 'portal_owner', 'DELETE FROM portal.move_approval WHERE approval_id = $1', [approvalId])).code).toBe(PERMISSION_DENIED);
+    const state = await fx.admin.query('SELECT state FROM portal.move_approval WHERE approval_id = $1', [approvalId]);
+    expect(state.rows).toEqual([{ state: 'ended' }]);
+  });
+
+  it('not even the database\'s owner changes, deletes or truncates an approval or a fact', async () => {
+    const { requestId, approvalId } = await liveApproval();
+    await failedMark(requestId, approvalId, 'import-promotion', 'import-not-passed');
+    const refused = async (statement: string): Promise<string | undefined> => {
+      try {
+        await fx.admin.query(statement);
+        return undefined;
+      } catch (error) {
+        return (error as { code?: string }).code;
+      }
+    };
+    expect(await refused('DELETE FROM portal.move_approval')).toBe(CHECK_VIOLATION);
+    expect(await refused("UPDATE portal.move_approval SET signature = 'x'")).toBe(CHECK_VIOLATION);
+    expect(await refused('TRUNCATE portal.move_approval')).toBe(CHECK_VIOLATION);
+    expect(await refused('DELETE FROM portal.controller_fact')).toBe(CHECK_VIOLATION);
+    expect(await refused("UPDATE portal.controller_fact SET kind = 'name_withdrawn'")).toBe(CHECK_VIOLATION);
+    expect(await refused('TRUNCATE portal.controller_fact')).toBe(CHECK_VIOLATION);
+  });
+
+  it('a request holds one live approval; a fresh one needs the old one ended', async () => {
+    const { requestId, tenantId } = await liveApproval();
+    const second = await asRole(
+      fx.owner,
+      'portal_owner',
+      `INSERT INTO portal.move_approval (approval_id, request_id, tenant_id, demo_id, consent_id, consent_recorded_at, consent_wording_version, approved_at, expires_at, state)
+       VALUES (gen_random_uuid(), $1, $2, gen_random_uuid(), gen_random_uuid(), '2026-12-21T09:00:00Z', 'w', '2026-12-21T10:00:00Z', '2026-12-22T10:00:00Z', 'live')`,
+      [requestId, tenantId]
+    );
+    expect(second.code).toBe(UNIQUE_VIOLATION);
+  });
+
+  it('times are whole seconds, the expiry is within 24 hours of the approval, and the consent came first', async () => {
+    expect((await liveApproval({ approvedAt: '2026-12-21T10:00:00.5Z' })).code).toBe(CHECK_VIOLATION);
+    expect((await liveApproval({ expiresAt: '2026-12-22T10:00:01Z' })).code).toBe(CHECK_VIOLATION);
+    expect((await liveApproval({ expiresAt: '2026-12-21T10:00:00Z' })).code).toBe(CHECK_VIOLATION);
+    expect((await liveApproval({ consentAt: '2026-12-21T10:00:01Z' })).code).toBe(CHECK_VIOLATION);
+    expect((await liveApproval({ expiresAt: '2026-12-22T09:59:59Z' })).code).toBeUndefined();
+  });
+});
+
+describe('the controller\'s marks', () => {
+  it('a mark names an approval of its own request; PROMOTED needs a live one; nothing follows PROMOTED', async () => {
+    const { requestId, approvalId } = await liveApproval();
+    const other = await liveApproval();
+    const unknown = await failedMark(requestId, randomUUID(), 'import-promotion', 'import-not-passed');
+    const foreign = await failedMark(requestId, other.approvalId, 'import-promotion', 'import-not-passed');
+    expect(unknown.code).toBe(CHECK_VIOLATION);
+    expect(foreign.code).toBe(CHECK_VIOLATION);
+    await asRole(fx.owner, 'portal_owner', "UPDATE portal.move_approval SET state = 'ended' WHERE approval_id = $1", [approvalId]);
+    const ended = await asRole(fx.controller, 'portal_controller', "INSERT INTO portal.controller_fact (kind, request_id, approval_id) VALUES ('promoted', $1, $2)", [requestId, approvalId]);
+    expect(ended.code).toBe(CHECK_VIOLATION);
+    // A failure under an approval that a fresh one has since replaced is still recorded, once.
+    expect((await failedMark(requestId, approvalId, 'import-promotion', 'import-not-passed')).code).toBeUndefined();
+    expect((await failedMark(requestId, approvalId, 'import-promotion', 'import-not-passed')).code).toBe(UNIQUE_VIOLATION);
+  });
+
+  it('a new approval is refused for a request already PROMOTED', async () => {
+    const { requestId, approvalId, tenantId } = await liveApproval();
+    await asRole(fx.controller, 'portal_controller', "INSERT INTO portal.controller_fact (kind, request_id, approval_id) VALUES ('promoted', $1, $2)", [requestId, approvalId]);
+    await asRole(fx.owner, 'portal_owner', "UPDATE portal.move_approval SET state = 'ended' WHERE approval_id = $1", [approvalId]);
+    const fresh = await asRole(
+      fx.owner,
+      'portal_owner',
+      `INSERT INTO portal.move_approval (approval_id, request_id, tenant_id, demo_id, consent_id, consent_recorded_at, consent_wording_version, approved_at, expires_at, state)
+       VALUES (gen_random_uuid(), $1, $2, gen_random_uuid(), gen_random_uuid(), '2026-12-21T09:00:00Z', 'w', '2026-12-21T10:00:00Z', '2026-12-22T10:00:00Z', 'live')`,
+      [requestId, tenantId]
+    );
+    expect(fresh.code).toBe(CHECK_VIOLATION);
+  });
+
+  it('the controller inserts by column: it cannot choose a fact\'s id or time, and cannot change or delete', async () => {
+    const withTime = await asRole(fx.controller, 'portal_controller', "INSERT INTO portal.controller_fact (kind, hostname, recorded_at) VALUES ('name_published', 'abc', '2000-01-01')");
+    const withId = await asRole(fx.controller, 'portal_controller', "INSERT INTO portal.controller_fact (fact_id, kind, hostname) VALUES (gen_random_uuid(), 'name_published', 'abc')");
+    const update = await asRole(fx.controller, 'portal_controller', "UPDATE portal.controller_fact SET kind = 'name_withdrawn'");
+    const remove = await asRole(fx.controller, 'portal_controller', 'DELETE FROM portal.controller_fact');
+    const other = await asRole(fx.controller, 'portal_controller', 'INSERT INTO portal.demo_slot_binding (demo_id, slot) VALUES (gen_random_uuid(), 0)');
+    expect([withTime.code, withId.code, update.code, remove.code, other.code]).toEqual(Array(5).fill(PERMISSION_DENIED));
+  });
+
+  it('a name fact carries a host name and nothing else; a mark carries no host name', async () => {
     const label = `n${randomUUID().slice(0, 8)}`;
-    const published = await asRole(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_published', $1)",
-      [label]
-    );
-    expect(published.code).toBeUndefined();
-    const latest = await asRole(
-      fx.provisioner,
-      'portal_provisioner',
-      "SELECT kind FROM portal.controller_fact WHERE hostname = $1 ORDER BY recorded_at DESC, fact_id DESC LIMIT 1",
-      [label]
-    );
+    expect((await asRole(fx.controller, 'portal_controller', "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_published', $1)", [label])).code).toBeUndefined();
+    expect((await asRole(fx.controller, 'portal_controller', "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_published', 'Not A Name')")).code).toBe(CHECK_VIOLATION);
+    expect((await asRole(fx.controller, 'portal_controller', "INSERT INTO portal.controller_fact (kind) VALUES ('name_withdrawn')")).code).toBe(CHECK_VIOLATION);
+    const latest = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT kind FROM portal.controller_fact WHERE hostname = $1 ORDER BY recorded_at DESC, fact_id DESC LIMIT 1', [label]);
     expect(latest.rows[0]?.['kind']).toBe('name_published');
   });
+});
 
-  it('a PROMOTED mark names a live approval of its request and is recorded', async () => {
-    const { requestId, approvalId } = await liveApproval();
-    const mark = await asRole(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, request_id, approval_id) VALUES ('promoted', $1, $2)",
-      [requestId, approvalId]
-    );
-    expect(mark.code).toBeUndefined();
-    const { rows } = await fx.admin.query(
-      "SELECT count(*)::int AS n FROM portal.controller_fact WHERE request_id = $1 AND kind = 'promoted'",
-      [requestId]
-    );
-    expect(rows[0]?.['n']).toBe(1);
+describe('the columns each login reads and writes', () => {
+  it('the lifecycle worker reads the two columns that map a request to its demo, and writes nothing here', async () => {
+    const { requestId } = await liveApproval();
+    expect((await asRole(fx.provisioner, 'portal_provisioner', 'SELECT request_id, demo_id FROM portal.move_approval WHERE request_id = $1', [requestId])).rows).toHaveLength(1);
+    for (const column of ['signature', 'tenant_id', 'state', 'consent_id', 'approved_at']) {
+      expect((await asRole(fx.provisioner, 'portal_provisioner', `SELECT ${column} FROM portal.move_approval`)).code).toBe(PERMISSION_DENIED);
+    }
+    expect((await asRole(fx.provisioner, 'portal_provisioner', 'SELECT fact_id, kind, request_id, hostname, recorded_at FROM portal.controller_fact')).code).toBeUndefined();
+    for (const column of ['step', 'reason', 'approval_id']) {
+      expect((await asRole(fx.provisioner, 'portal_provisioner', `SELECT ${column} FROM portal.controller_fact`)).code).toBe(PERMISSION_DENIED);
+    }
+    expect((await asRole(fx.provisioner, 'portal_provisioner', "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_published', 'abc')")).code).toBe(PERMISSION_DENIED);
   });
 
-  it('a mark with a dead approval id changes nothing: an ended approval, and an unknown one', async () => {
-    const { requestId, approvalId } = await liveApproval();
-    await asRole(
-      fx.owner,
-      'portal_owner',
-      "UPDATE portal.move_approval SET state = 'ended' WHERE approval_id = $1",
-      [approvalId]
-    );
-    const before = await fx.admin.query('SELECT count(*)::int AS n FROM portal.controller_fact');
-    const ended = await asRole(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, request_id, approval_id) VALUES ('promoted', $1, $2)",
-      [requestId, approvalId]
-    );
-    const unknown = await asRole(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, request_id, approval_id) VALUES ('promoted', $1, gen_random_uuid())",
-      [requestId]
-    );
-    const after = await fx.admin.query('SELECT count(*)::int AS n FROM portal.controller_fact');
-    expect(ended.code).toBe(CHECK_VIOLATION);
-    expect(unknown.code).toBe(CHECK_VIOLATION);
-    expect(after.rows[0]?.['n']).toBe(before.rows[0]?.['n']);
+  it('the controller cannot write an approval, and reads neither the tenant nor a time it does not use', async () => {
+    const insert = await asRole(fx.controller, 'portal_controller', "INSERT INTO portal.move_approval (approval_id, state) VALUES (gen_random_uuid(), 'live')");
+    const update = await asRole(fx.controller, 'portal_controller', "UPDATE portal.move_approval SET state = 'ended'");
+    const tenant = await asRole(fx.controller, 'portal_controller', 'SELECT tenant_id FROM portal.move_approval');
+    const step = await asRole(fx.controller, 'portal_controller', 'SELECT step FROM portal.controller_fact');
+    expect([insert.code, update.code, tenant.code, step.code]).toEqual(Array(4).fill(PERMISSION_DENIED));
   });
 
-  it('a failed mark after PROMOTED for the same request is refused by the table', async () => {
-    const { requestId, approvalId } = await liveApproval();
-    await asRole(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, request_id, approval_id) VALUES ('promoted', $1, $2)",
-      [requestId, approvalId]
-    );
-    const failed = await asRole(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, request_id, approval_id, step, reason) VALUES ('failed', $1, $2, 'publish', 'edge-refused')",
-      [requestId, approvalId]
-    );
-    expect(failed.code).toBe(UNIQUE_VIOLATION);
-  });
-
-  it('a failed mark names a step and a short reason word, and nothing else', async () => {
-    const { requestId, approvalId } = await liveApproval();
-    const ok = await asRole(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, request_id, approval_id, step, reason) VALUES ('failed', $1, $2, 'dump', 'edge-refused')",
-      [requestId, approvalId]
-    );
-    expect(ok.code).toBeUndefined();
-    const { approvalId: other } = await liveApproval();
-    const longReason = await asRole(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, request_id, approval_id, step, reason) VALUES ('failed', gen_random_uuid(), $1, 'dump', 'Not A Word!')",
-      [other]
-    );
-    expect(longReason.code).toBe(CHECK_VIOLATION);
-  });
-
-  it('the controller cannot read, update or delete its marks, nor write any other table', async () => {
-    const read = await asRole(fx.controller, 'portal_controller', 'SELECT * FROM portal.controller_fact');
-    const update = await asRole(
-      fx.controller,
-      'portal_controller',
-      "UPDATE portal.controller_fact SET kind = 'name_withdrawn'"
-    );
-    const remove = await asRole(fx.controller, 'portal_controller', 'DELETE FROM portal.controller_fact');
-    const other = await asRole(
-      fx.controller,
-      'portal_controller',
-      'INSERT INTO portal.demo_slot_binding (demo_id, slot) VALUES (gen_random_uuid(), 0)'
-    );
-    expect(read.code).toBe(PERMISSION_DENIED);
-    expect(update.code).toBe(PERMISSION_DENIED);
-    expect(remove.code).toBe(PERMISSION_DENIED);
-    expect(other.code).toBe(PERMISSION_DENIED);
-  });
-
-  it('the lifecycle worker reads the marks and writes none; the tenant and owner read none', async () => {
-    const worker = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT kind FROM portal.controller_fact');
-    const write = await asRole(
-      fx.provisioner,
-      'portal_provisioner',
-      "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_published', 'abc')"
-    );
-    const owner = await asRole(fx.owner, 'portal_owner', 'SELECT kind FROM portal.controller_fact');
-    const tenant = await asRole(fx.tenant, 'portal_tenant', 'SELECT kind FROM portal.controller_fact');
-    expect(worker.code).toBeUndefined();
-    expect(write.code).toBe(PERMISSION_DENIED);
-    expect(owner.code).toBe(PERMISSION_DENIED);
-    expect(tenant.code).toBe(PERMISSION_DENIED);
+  it('the owner reads a failure\'s step and reason, but no host name, and no other table of the move', async () => {
+    expect((await asRole(fx.owner, 'portal_owner', 'SELECT kind, request_id, approval_id, step, reason FROM portal.controller_fact')).code).toBeUndefined();
+    expect((await asRole(fx.owner, 'portal_owner', 'SELECT hostname FROM portal.controller_fact')).code).toBe(PERMISSION_DENIED);
+    expect((await asRole(fx.owner, 'portal_owner', "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_published', 'abc')")).code).toBe(PERMISSION_DENIED);
+    expect((await asRole(fx.owner, 'portal_owner', 'SELECT signature FROM portal.move_approval')).code).toBe(PERMISSION_DENIED);
   });
 });
 
-describe('the controller\'s reads of the register and the binding', () => {
-  it('the controller reads the binding\'s two columns, and not bound_at', async () => {
-    const two = await asRole(fx.controller, 'portal_controller', 'SELECT demo_id, slot FROM portal.demo_slot_binding');
-    const bound = await asRole(fx.controller, 'portal_controller', 'SELECT bound_at FROM portal.demo_slot_binding');
-    expect(two.code).toBeUndefined();
-    expect(bound.code).toBe(PERMISSION_DENIED);
+describe('the register names a promotion once', () => {
+  it('the owner sets promotion_id for an approved request of the tenant, once; nobody else writes it', async () => {
+    const { requestId, tenantId } = await liveApproval();
+    const stranger = await asRole(fx.owner, 'portal_owner', 'UPDATE portal.tenant_register SET promotion_id = gen_random_uuid() WHERE tenant_id = $1', [tenantId]);
+    expect(stranger.code).toBe(CHECK_VIOLATION);
+    expect((await asRole(fx.owner, 'portal_owner', 'UPDATE portal.tenant_register SET promotion_id = $1 WHERE tenant_id = $2', [requestId, tenantId])).code).toBeUndefined();
+    expect((await asRole(fx.owner, 'portal_owner', 'UPDATE portal.tenant_register SET promotion_id = $1 WHERE tenant_id = $2', [requestId, tenantId])).code).toBeUndefined();
+    const other = await liveApproval();
+    const another = await asRole(fx.owner, 'portal_owner', 'UPDATE portal.tenant_register SET promotion_id = $1 WHERE tenant_id = $2', [other.requestId, tenantId]);
+    expect(another.code).toBe(CHECK_VIOLATION);
+    const elsewhere = await asRole(fx.owner, 'portal_owner', 'UPDATE portal.tenant_register SET promotion_id = $1 WHERE tenant_id = $2', [other.requestId, randomUUID()]);
+    expect(elsewhere.rows).toEqual([]);
+    for (const [pool, role] of [[fx.controller, 'portal_controller'], [fx.provisioner, 'portal_provisioner']] as const) {
+      expect((await asRole(pool, role, 'UPDATE portal.tenant_register SET promotion_id = NULL')).code).toBe(PERMISSION_DENIED);
+    }
+    expect((await asRole(fx.controller, 'portal_controller', 'SELECT promotion_id FROM portal.tenant_register')).code).toBeUndefined();
+    expect((await asRole(fx.controller, 'portal_controller', 'SELECT federation_enabled FROM portal.tenant_register')).code).toBe(PERMISSION_DENIED);
   });
 
-  it('the controller reads the promotion column of the register, and not the federation switch', async () => {
-    const promotion = await asRole(fx.controller, 'portal_controller', 'SELECT promotion_id FROM portal.tenant_register');
-    const name = await asRole(fx.controller, 'portal_controller', 'SELECT federation_enabled FROM portal.tenant_register');
-    expect(promotion.code).toBeUndefined();
-    expect(name.code).toBe(PERMISSION_DENIED);
-  });
-
-  it('the controller cannot write the promotion column', async () => {
-    const write = await asRole(
-      fx.controller,
-      'portal_controller',
-      'UPDATE portal.tenant_register SET promotion_id = gen_random_uuid()'
-    );
-    expect(write.code).toBe(PERMISSION_DENIED);
-  });
-
-  it('the lifecycle worker writes the promotion column, and not the federation switch', async () => {
-    const column = await asRole(fx.provisioner, 'portal_provisioner', 'UPDATE portal.tenant_register SET promotion_id = NULL');
-    const name = await asRole(fx.provisioner, 'portal_provisioner', "UPDATE portal.tenant_register SET tenant_name = 'x'");
-    const binding = await asRole(fx.provisioner, 'portal_provisioner', 'UPDATE portal.demo_slot_binding SET slot = 1');
-    expect(column.code).toBeUndefined();
-    expect(name.code).toBe(PERMISSION_DENIED);
-    expect(binding.code).toBe(PERMISSION_DENIED);
-  });
-
-  it('the owner cannot write the promotion column', async () => {
-    const write = await asRole(fx.owner, 'portal_owner', 'UPDATE portal.tenant_register SET promotion_id = NULL');
-    expect(write.code).toBe(PERMISSION_DENIED);
-  });
-});
-
-describe('the columns each role reads of an approval', () => {
-  it('the controller reads the signed columns, and not recorded_at', async () => {
-    const { requestId } = await liveApproval();
-    const signed = await asRole(
-      fx.controller,
-      'portal_controller',
-      'SELECT approved_at, signature, tenant_id FROM portal.move_approval WHERE request_id = $1',
-      [requestId]
-    );
-    const recorded = await asRole(fx.controller, 'portal_controller', 'SELECT recorded_at FROM portal.move_approval');
-    expect(signed.code).toBeUndefined();
-    expect(signed.rows[0]?.['signature']).toBe('sig-text');
-    expect(recorded.code).toBe(PERMISSION_DENIED);
-  });
-
-  it('the lifecycle worker reads what maps a request to its demo, and not the signature or tenant', async () => {
-    const { requestId } = await liveApproval();
-    const map = await asRole(
-      fx.provisioner,
-      'portal_provisioner',
-      'SELECT request_id, demo_name, state FROM portal.move_approval WHERE request_id = $1',
-      [requestId]
-    );
-    const signature = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT signature FROM portal.move_approval');
-    const tenant = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT tenant_id FROM portal.move_approval');
-    expect(map.code).toBeUndefined();
-    expect(map.rows).toHaveLength(1);
-    expect(signature.code).toBe(PERMISSION_DENIED);
-    expect(tenant.code).toBe(PERMISSION_DENIED);
-  });
-
-  it('the owner reads its own approvals\' state and consent only, and cannot change the signed columns', async () => {
-    const { approvalId } = await liveApproval();
-    const own = await asRole(fx.owner, 'portal_owner', 'SELECT state, consent_recorded_at FROM portal.move_approval WHERE approval_id = $1', [approvalId]);
-    const name = await asRole(fx.owner, 'portal_owner', 'SELECT demo_name FROM portal.move_approval');
-    const sign = await asRole(fx.owner, 'portal_owner', 'UPDATE portal.move_approval SET signature = $2 WHERE approval_id = $1', [approvalId, 'x']);
-    const when = await asRole(fx.owner, 'portal_owner', 'UPDATE portal.move_approval SET approved_at = now() WHERE approval_id = $1', [approvalId]);
-    expect(own.code).toBeUndefined();
-    expect(name.code).toBe(PERMISSION_DENIED);
-    expect(sign.code).toBe(PERMISSION_DENIED);
-    expect(when.code).toBe(PERMISSION_DENIED);
-  });
-
-  it('approved_at is whole seconds: a fraction of a second is refused', async () => {
-    const fraction = await asRole(
-      fx.owner,
-      'portal_owner',
-      `INSERT INTO portal.move_approval (approval_id, request_id, tenant_id, demo_name, state, approved_at)
-       VALUES (gen_random_uuid(), gen_random_uuid(), $1, 'x', 'live', '2026-12-20 10:00:00.5+00')`,
-      [TENANT_A]
-    );
-    expect(fraction.code).toBe(CHECK_VIOLATION);
-  });
-
-  it('the worker reads the mark columns it uses, and not the approval or the step', async () => {
-    const ok = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT kind, request_id, hostname, recorded_at FROM portal.controller_fact');
-    const step = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT step FROM portal.controller_fact');
-    expect(ok.code).toBeUndefined();
-    expect(step.code).toBe(PERMISSION_DENIED);
+  it('the controller reads the slot and the name of a demo, and not when it was bound', async () => {
+    expect((await asRole(fx.controller, 'portal_controller', 'SELECT demo_id, slot FROM portal.demo_slot_binding')).code).toBeUndefined();
+    expect((await asRole(fx.controller, 'portal_controller', 'SELECT bound_at FROM portal.demo_slot_binding')).code).toBe(PERMISSION_DENIED);
+    expect((await asRole(fx.controller, 'portal_controller', 'SELECT demo_id, label FROM portal.hostname_register')).code).toBeUndefined();
+    expect((await asRole(fx.controller, 'portal_controller', 'SELECT allocated_at FROM portal.hostname_register')).code).toBe(PERMISSION_DENIED);
+    expect((await asRole(fx.owner, 'portal_owner', 'SELECT demo_id FROM portal.demo_slot_binding')).code).toBeUndefined();
   });
 });

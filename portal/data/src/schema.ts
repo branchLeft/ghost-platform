@@ -1000,9 +1000,11 @@ export const demoSlotBinding = portal.table(
 );
 
 /**
- * The approvals of a demo's move. The portal service (the owner role) writes a
- * row when the owner approves, moves its state when it ends, and records consent
- * when a customer asks again. The controller reads it and nothing else.
+ * The approvals of a demo's move. The portal service (the owner role) writes a row
+ * when the owner approves and moves it from `live` to `ended` once; a fresh approval
+ * is a new row. Nothing else about a row ever changes and none is deleted (a trigger
+ * holds it). The controller and the lifecycle worker read it; the customer's login
+ * holds nothing on it.
  */
 export const moveApproval = portal.table(
   'move_approval',
@@ -1012,24 +1014,28 @@ export const moveApproval = portal.table(
     tenantId: uuid('tenant_id')
       .notNull()
       .references(() => tenantRegister.tenantId),
-    demoName: text('demo_name').notNull(),
-    state: text('state').notNull(),
-    consentRecordedAt: timestamp('consent_recorded_at', { withTimezone: true }),
+    demoId: uuid('demo_id').notNull(),
+    consentId: uuid('consent_id').notNull(),
+    consentRecordedAt: timestamp('consent_recorded_at', { withTimezone: true }).notNull(),
+    consentWordingVersion: text('consent_wording_version').notNull(),
     approvedAt: timestamp('approved_at', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     signature: text('signature'),
-    recordedAt: timestamp('recorded_at', { withTimezone: true })
-      .notNull()
-      .default(sql`clock_timestamp()`),
+    state: text('state').notNull(),
   },
   (table) => [
     check('move_approval_state_known', sql`${table.state} IN ('live', 'ended')`),
     check(
-      'move_approval_demo_name_shape',
-      sql`length(${table.demoName}) BETWEEN 1 AND 100`
+      'move_approval_whole_seconds',
+      sql`${table.approvedAt} = date_trunc('second', ${table.approvedAt}) AND ${table.expiresAt} = date_trunc('second', ${table.expiresAt}) AND ${table.consentRecordedAt} = date_trunc('second', ${table.consentRecordedAt})`
     ),
     check(
-      'move_approval_approved_whole_seconds',
-      sql`${table.approvedAt} = date_trunc('second', ${table.approvedAt})`
+      'move_approval_window',
+      sql`${table.expiresAt} > ${table.approvedAt} AND ${table.expiresAt} <= ${table.approvedAt} + interval '24 hours' AND ${table.consentRecordedAt} <= ${table.approvedAt}`
+    ),
+    check(
+      'move_approval_wording_version_shape',
+      sql`length(${table.consentWordingVersion}) BETWEEN 1 AND 64`
     ),
     check(
       'move_approval_signature_shape',
@@ -1062,11 +1068,89 @@ export const moveApproval = portal.table(
   .enableRLS();
 
 /**
- * The controller's append-only marks for the lifecycle worker: a terminal mark
- * (promoted, or failed with a step and a reason word) against a live approval of
- * its request, and name facts (published or withdrawn) for a host name. Append-only
- * by grant: the controller inserts, the lifecycle worker reads, nothing updates or
- * deletes. The latest name fact wins.
+ * The step words of a failed mark: the controller's plan steps (`STEP_IDS`, then
+ * `PROMOTION_ONLY_STEP_IDS`) and `unknown`. A test compares this list with the controller's code.
+ */
+export const CONTROLLER_FAILED_STEPS = [
+  'confirm-register-assignment',
+  'create-database',
+  'mint-media-credential',
+  'render-host-secrets',
+  'render-compose-file',
+  'register-host-keys',
+  'create-app-host-slot',
+  'publish-mail-dns',
+  'first-deploy',
+  'create-owner-account',
+  'publish-hostnames',
+  'enrol-backups',
+  'check-promotion',
+  'import-key',
+  'drain-demo',
+  'export-demo',
+  'import-promotion',
+  'confirm-import-status',
+  'record-promoted',
+  'unknown',
+] as const;
+
+/** The reason words of a failed mark: every refusal the controller's promotion code names, and its three fallbacks. */
+export const CONTROLLER_FAILED_REASONS = [
+  'approval-expired',
+  'approval-not-live',
+  'backups-off',
+  'bad-attempt',
+  'bad-document',
+  'bad-field',
+  'bad-instant',
+  'bad-key',
+  'bad-step-key',
+  'bundle-length',
+  'bundle-not-named',
+  'consent-missing',
+  'demo-gone',
+  'demo-not-closed',
+  'direct-sign-up-has-record',
+  'drain-refused',
+  'expired',
+  'host-unavailable',
+  'import-awaiting',
+  'import-none',
+  'import-not-passed',
+  'key-unreadable',
+  'no-approval-id',
+  'no-bundle',
+  'no-demo-binding',
+  'no-demo-hostname',
+  'no-key',
+  'no-promotion-record',
+  'not-a-promotion',
+  'not-approved',
+  'not-built',
+  'not-yet-approved',
+  'promotion-id-not-set',
+  'promotion-mismatch',
+  'promotion-not-approved',
+  'promotion-not-recorded',
+  'publishing-unreadable',
+  'record-changed',
+  'record-mismatch',
+  'refused',
+  'reset-unreadable',
+  'row-incomplete',
+  'stale-import',
+  'status-mismatch',
+  'status-unreadable',
+  'step-failed',
+  'step-not-recorded',
+] as const;
+
+/**
+ * The controller's append-only marks: a failed mark (one per approval) or PROMOTED
+ * (one per request, and nothing after it), and name facts (published or withdrawn)
+ * for a host name. The controller inserts by column, the owner login and the
+ * lifecycle worker read by column, and no login updates or deletes: a trigger holds
+ * that for every role. The latest name fact wins.
  */
 export const controllerFact = portal.table(
   'controller_fact',
@@ -1093,15 +1177,18 @@ export const controllerFact = portal.table(
     ),
     check(
       'controller_fact_failed_shape',
-      sql`(${table.kind} = 'failed' AND ${table.step} ~ '^[a-z]{1,24}$' AND ${table.reason} ~ '^[a-z]{1,32}(-[a-z]{1,32})?$') OR (${table.kind} <> 'failed' AND ${table.step} IS NULL AND ${table.reason} IS NULL)`
+      sql`(${table.kind} = 'failed' AND ${table.step} IN (${sql.raw(CONTROLLER_FAILED_STEPS.map((word) => `'${word}'`).join(', '))}) AND ${table.reason} IN (${sql.raw(CONTROLLER_FAILED_REASONS.map((word) => `'${word}'`).join(', '))})) OR (${table.kind} <> 'failed' AND ${table.step} IS NULL AND ${table.reason} IS NULL)`
     ),
     check(
       'controller_fact_hostname_shape',
       sql`(${table.kind} IN ('name_published', 'name_withdrawn')) = (${table.hostname} IS NOT NULL) AND (${table.hostname} IS NULL OR ${table.hostname} ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')`
     ),
-    uniqueIndex('controller_fact_one_terminal')
-      .on(table.requestId)
+    uniqueIndex('controller_fact_one_final_per_approval')
+      .on(table.approvalId)
       .where(sql`${table.kind} IN ('promoted', 'failed')`),
+    uniqueIndex('controller_fact_one_promoted')
+      .on(table.requestId)
+      .where(sql`${table.kind} = 'promoted'`),
     index('controller_fact_hostname_recorded').on(table.hostname, table.recordedAt),
   ]
 );
