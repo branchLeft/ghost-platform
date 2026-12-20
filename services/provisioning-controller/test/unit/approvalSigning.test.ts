@@ -37,7 +37,7 @@ describe('approve with the portal signature', () => {
     expect(store.approvalSignatureOf(outcome.request.approval?.approval_id ?? '')).toBeUndefined();
   });
 
-  it('signs the five fields with the request, the approval, the demo, the slug and the expiry', () => {
+  it('signs the six fields with the request, the approval, its time, the demo, the slug and the expiry', () => {
     const seen: SignedApproval[] = [];
     const store = storeWith({
       slugOf: () => 'demo-3',
@@ -52,13 +52,30 @@ describe('approve with the portal signature', () => {
     expect(seen).toEqual([
       {
         approval_id: outcome.request.approval.approval_id,
+        approved_at: '2026-12-20T11:00:00Z',
         demo_id: outcome.request.demo_id,
-        expires_at: '2026-12-21T11:00:00.000Z',
+        expires_at: '2026-12-21T11:00:00Z',
         promotion_id: requestId,
         slug: 'demo-3',
       },
     ]);
     expect(store.approvalSignatureOf(outcome.request.approval.approval_id)).toBe('SIG');
+  });
+
+  it('writes every signed time as whole seconds in UTC, with no milliseconds', () => {
+    const seen: SignedApproval[] = [];
+    const store = storeWith({
+      slugOf: () => 'demo-3',
+      sign: (fields) => {
+        seen.push(fields);
+        return 'SIG';
+      },
+    });
+    store.approve(pendingRequest(store), ADDRESS);
+    for (const fields of seen) {
+      expect(fields.approved_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+      expect(fields.expires_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    }
   });
 
   it('is not recorded at all when the signature cannot be made', () => {

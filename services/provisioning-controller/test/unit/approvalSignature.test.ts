@@ -13,6 +13,7 @@ import {
 
 const FIELDS: SignedApproval = {
   approval_id: 'approval-88',
+  approved_at: '2026-12-20T10:00:00Z',
   demo_id: 'demo-uuid-3',
   expires_at: '2026-12-21T11:00:00Z',
   promotion_id: 'promo-2026-12-20a',
@@ -75,9 +76,9 @@ describe('loadSigningConfig', () => {
 });
 
 describe('canonicalApproval', () => {
-  it('holds exactly the five fields, sorted, compact', () => {
+  it('holds exactly the six fields, sorted, compact', () => {
     expect(canonicalApproval(FIELDS)).toBe(
-      '{"approval_id":"approval-88","demo_id":"demo-uuid-3","expires_at":"2026-12-21T11:00:00Z","promotion_id":"promo-2026-12-20a","slug":"demo-3"}',
+      '{"approval_id":"approval-88","approved_at":"2026-12-20T10:00:00Z","demo_id":"demo-uuid-3","expires_at":"2026-12-21T11:00:00Z","promotion_id":"promo-2026-12-20a","slug":"demo-3"}',
     );
   });
 
@@ -94,7 +95,7 @@ describe('signApproval', () => {
     expect(verifies(signature, FIELDS)).toBe(true);
   });
 
-  it.each(['approval_id', 'demo_id', 'expires_at', 'promotion_id', 'slug'] as const)(
+  it.each(['approval_id', 'approved_at', 'demo_id', 'expires_at', 'promotion_id', 'slug'] as const)(
     'fails when %s is changed after signing',
     (field) => {
       const signature = signApproval(FIELDS, key);
