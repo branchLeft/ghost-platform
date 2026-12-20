@@ -6,6 +6,7 @@ import {
   startMock,
   type RunningMock,
 } from '../support/mockHarness.js';
+import { CONSENT } from './consentRecord.js';
 
 let running: RunningMock | undefined;
 
@@ -26,7 +27,7 @@ async function pending(): Promise<{
 }> {
   running = await startMock();
   const { mock, baseUrl } = running;
-  const created = mock.store.createRequest(TENANT_A, 'essentials');
+  const created = mock.store.createRequest(TENANT_A, 'essentials', CONSENT);
   if (created.kind !== 'recorded') throw new Error('no request');
   const handedOver: (string | undefined)[] = [];
   const real = mock.store.approve.bind(mock.store);

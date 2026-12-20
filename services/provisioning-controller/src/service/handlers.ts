@@ -37,7 +37,7 @@ export function createHandlers(
       const { tenant } = request.path;
       const why = authorizeTenant(credentials, context.rawRequest, tenant);
       if (why !== undefined) return Promise.resolve(refused(why));
-      const outcome = store.createRequest(tenant, request.body.tier);
+      const outcome = store.createRequest(tenant, request.body.tier, request.body.consent);
       switch (outcome.kind) {
         case 'recorded':
           return Promise.resolve({ status: 201, body: outcome.request });
@@ -131,7 +131,10 @@ export function createHandlers(
       // store records or changes anything, is that the tenant has accepted the
       // current documents; a read that fails rejects here and records nothing.
       const waiting = store.getRequest(request.path.id);
-      if (waiting?.tier === 'essentials' && waiting.state === 'pending') {
+      if (
+        waiting?.tier === 'essentials' &&
+        (waiting.state === 'pending' || waiting.state === 'failed')
+      ) {
         let pending: readonly AcceptableDocument[];
         try {
           pending = await documents.pending(waiting.tenant_id);
@@ -158,9 +161,15 @@ export function createHandlers(
           return { status: 404, body: { code: 'request-not-found' } };
         case 'not-approvable':
           return { status: 409, body: { code: 'not-approvable' } };
+        case 'consent-missing':
+          // Nothing is recorded: the request has no consent to act on, so it stays pending.
+          return { status: 409, body: { code: 'consent-missing' } };
         case 'signup-address-required':
           // A problem body, the contract's 400 shape. Names the reason, never an address.
           return { status: 400, body: { status: 400, title: 'signup-address-required' } };
+        case 'signing-failed':
+          // Fails closed like an unreadable gate: nothing is recorded, and the generated server answers 500.
+          throw new Error('approval signing failed');
       }
     },
   };

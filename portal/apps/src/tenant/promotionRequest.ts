@@ -1,5 +1,6 @@
 import {
   createPromotionRequest,
+  type ConsentRecord,
   type PromotionTier,
 } from 'ghost-platform-provisioning-controller/provisioning-api';
 import { PromotionError } from './promotionError.js';
@@ -18,7 +19,7 @@ export type PromotionOutcome = 'REQUESTED' | 'OTHER_REQUEST_OPEN' | 'NOT_PROMOTA
 
 /**
  * Asks the provisioning API, through the generated client, to record one
- * promotion request for `tenantId`. Asking again for the tier already open is
+ * promotion request for `tenantId`, with the consent the portal recorded with it. Asking again for the tier already open is
  * the contract's replay: the same 201 with the existing request, nothing new
  * created, so a double submit is `REQUESTED` both times.
  *
@@ -27,7 +28,8 @@ export type PromotionOutcome = 'REQUESTED' | 'OTHER_REQUEST_OPEN' | 'NOT_PROMOTA
 export async function requestPromotion(
   settings: ProvisioningSettings,
   tenantId: string,
-  tier: PromotionTier
+  tier: PromotionTier,
+  consent?: ConsentRecord
 ): Promise<PromotionOutcome> {
   const credential = settings.credentialFor(tenantId);
   // No credential was issued for this tenant: the API would refuse it, so it is not asked.
@@ -40,7 +42,7 @@ export async function requestPromotion(
       throwOnError: false,
       signal: AbortSignal.timeout(PROVISIONING_TIMEOUT_MS),
       path: { tenant: tenantId },
-      body: { tier },
+      body: consent === undefined ? { tier } : { tier, consent },
     });
   } catch (error) {
     throw new PromotionError(
