@@ -321,6 +321,134 @@ describe('every ending has a way out (fifth review)', () => {
   });
 });
 
+describe('the kept bundle is discarded', () => {
+  it('after PROMOTED, and after a reopen that ends an attempt', async () => {
+    const done = new PromotionWorld();
+    expect(await done.runWith(wiredPorts(done, configIn(dir), portal(done)))).toMatchObject({
+      status: 'complete',
+    });
+    expect(done.calls('discard-bundle').length).toBe(1);
+    const root2 = mkdtempSync(join(tmpdir(), 'pc-ends2-'));
+    try {
+      const w = new PromotionWorld();
+      const config = configIn(root2);
+      w.onHostCall = (l) => {
+        if (l === 'import') throw new PermanentStepError('refused: stream-sha256');
+      };
+      await w.runWith(wiredPorts(w, config, portal(w)));
+      expect(w.demoOpen).toBe(true);
+      expect(w.calls('discard-bundle').length).toBe(1);
+    } finally {
+      rmSync(root2, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('killed at every single write, generated', () => {
+  /** Every write the controller makes (ledger facts, the failed mark, the host and broker writes) is a place to die. */
+  async function sweep(
+    arrange: (w: PromotionWorld) => void,
+    ends: (w: PromotionWorld, at: number) => void
+  ): Promise<number> {
+    const probe = new PromotionWorld();
+    probe.countFileWrites = true;
+    arrange(probe);
+    await probe.runWith(
+      wiredPorts(probe, configIn(mkdtempSync(join(tmpdir(), 'pc-probe-'))), portal(probe), NOW, 99)
+    );
+    const total = probe.writes;
+    expect(total).toBeGreaterThan(10);
+    for (let at = 1; at <= total; at += 1) {
+      const root = mkdtempSync(join(tmpdir(), 'pc-kill-'));
+      try {
+        const w = new PromotionWorld();
+        w.countFileWrites = true;
+        arrange(w);
+        const config = configIn(root);
+        w.deathAt = at;
+        await w.runWith(wiredPorts(w, config, portal(w), NOW, 99)).catch(() => undefined);
+        w.revive();
+        // The next passes, as the timer would run them, until nothing more happens.
+        for (let pass = 0; pass < 3; pass += 1)
+          await w.runWith(wiredPorts(w, config, portal(w), NOW, 99)).catch(() => undefined);
+        expect(w.invariants(), `killed at write ${String(at)}`).toEqual([]);
+        ends(w, at);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+    return total;
+  }
+
+  it('a move that fails: whatever write it dies at, it ends with the demo open, the site not public, and at most one failed mark', async () => {
+    const total = await sweep(
+      (w) =>
+        void (w.exportOverride = () => ({
+          code: 2,
+          stdout: '',
+          stderr: 'refused reason=not-drained\n',
+        })),
+      (w, at) => {
+        expect(w.demoOpen, `killed at write ${String(at)}`).toBe(true);
+        expect(w.published).toBe(false);
+        expect(marks(w), `killed at write ${String(at)}`).toBeLessThanOrEqual(1);
+      }
+    );
+    expect(total).toBeGreaterThan(15);
+  });
+
+  it('a move that goes through: whatever write it dies at, it ends PROMOTED, or the demo is open and nothing is public', async () => {
+    await sweep(
+      () => undefined,
+      (w, at) => {
+        expect(w.promoted || (w.demoOpen && !w.published), `killed at write ${String(at)}`).toBe(
+          true
+        );
+      }
+    );
+  });
+});
+
+describe('an error after publishing was attempted: carried forward, never reopened', () => {
+  it('a publish error once: not failed, not reopened, and the next pass reaches PROMOTED', async () => {
+    const w = new PromotionWorld();
+    const config = configIn(dir);
+    let broke = false;
+    w.onHostCall = (label) => {
+      if (label === 'publish-hostnames' && !broke) {
+        broke = true;
+        throw new PermanentStepError('edge refused');
+      }
+    };
+    await w.runWith(wiredPorts(w, config, portal(w), NOW, 99));
+    expect(marks(w)).toBe(0);
+    expect(w.calls('undrain ')).toEqual([]);
+    expect(w.demoOpen).toBe(false);
+    expect(await w.runWith(wiredPorts(w, config, portal(w), NOW, 99))).toMatchObject({
+      status: 'complete',
+    });
+    expect(w.promoted).toBe(true);
+    expect(w.invariants()).toEqual([]);
+  });
+
+  it('a publish error every time: it stops with the step named, never failed and never reopened', async () => {
+    const w = new PromotionWorld();
+    const config = configIn(dir);
+    w.onHostCall = (label) => {
+      if (label === 'publish-hostnames') throw new PermanentStepError('edge refused');
+    };
+    for (let pass = 0; pass < 3; pass += 1) {
+      expect(await w.runWith(wiredPorts(w, config, portal(w), NOW, 99))).toMatchObject({
+        status: 'stopped',
+      });
+    }
+    expect(marks(w)).toBe(0);
+    expect(w.calls('undrain ')).toEqual([]);
+    expect(w.demoOpen).toBe(false);
+    expect(ledger(config)).toContain('publish-attempt');
+  });
+});
+
 describe('before a site is published, its host is told', () => {
   it('the host is told straight before the edge, and the edge goes only on its answer', async () => {
     const w = new PromotionWorld();

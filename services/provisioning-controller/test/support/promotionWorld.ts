@@ -99,7 +99,8 @@ export class PromotionWorld {
   promoted = false;
   readonly failedMarks: Array<[string, string]> = [];
   readonly ledger: Array<Record<string, unknown> & { promotionId: string; step: string }> = [];
-  readonly spool = new Map<string, Uint8Array>();
+  /** The finished bundle the demo host keeps, by attempt, until PROMOTED. */
+  readonly bundlesAtDemo = new Map<string, Uint8Array>();
   readonly history: StateRecord[] = [];
   // ---- what happened ----
   readonly log: string[] = [];
@@ -177,6 +178,14 @@ export class PromotionWorld {
   private guard(): void {
     if (this.dead) throw new Killed();
   }
+
+  /** A write by the controller's own files (ledger, marks): counted, and where a generated death can land. */
+  fileWrite(label: string): void {
+    this.tick(label);
+  }
+
+  /** Whether the controller's own file writes are counted and can be killed. */
+  countFileWrites = false;
 
   private tick(label: string): void {
     this.writes += 1;
@@ -291,6 +300,7 @@ export class PromotionWorld {
     }
     const bytes = new TextEncoder().encode(`BUNDLE-v${this.demoVersion}`);
     this.exportVersions.push(this.demoVersion);
+    this.bundlesAtDemo.set(attemptId, bytes);
     return {
       code: 0,
       stdout: '',
@@ -298,7 +308,6 @@ export class PromotionWorld {
       bundle: {
         length: bytes.byteLength,
         sha256: createHash('sha256').update(bytes).digest('hex'),
-        bytes,
       },
     };
   };
@@ -380,6 +389,36 @@ export class PromotionWorld {
     this.tenantKeyLive = true;
     this.tick('import-key');
     return { code: 0, stdout: `${KEY}\n`, stderr: '' };
+  };
+
+  /** The demo host's discard-bundle: the kept bundle for that attempt goes; repeated is harmless. */
+  readonly discard: string[] = [];
+  readonly discardBundle = async (
+    slot: string,
+    _promotionId: string,
+    attemptId: string
+  ): Promise<void> => {
+    this.guard();
+    this.log.push(`discard-bundle ${slot} ${attemptId}`);
+    this.discard.push(attemptId);
+    this.bundlesAtDemo.delete(attemptId);
+  };
+
+  /** The bundle's journey: the demo host's send-bundle for this attempt, piped into the tenant host's import. */
+  readonly pipe = async (t: {
+    demoSlot: string;
+    attemptId: string;
+    promotionId: string;
+    tenantSlug: string;
+    header: string;
+    length: number;
+  }): Promise<Reply> => {
+    this.guard();
+    this.log.push(`send-bundle ${t.demoSlot} ${t.promotionId} ${t.attemptId}`);
+    const bytes = this.bundlesAtDemo.get(t.attemptId);
+    if (t.promotionId !== PROMO || bytes === undefined)
+      return { code: 2, stdout: '', stderr: 'refused reason=no-finished-bundle\n' };
+    return this.tenantStream(t.tenantSlug, t.header, bytes);
   };
 
   readonly tenantStream = async (
@@ -530,22 +569,6 @@ export class PromotionWorld {
         exportSent: async (attemptId: string) =>
           this.ledger.some((e) => e['attemptId'] === attemptId && e.step === 'export-demo'),
       },
-      spool: {
-        put: async (id: string, bytes: Uint8Array) => {
-          this.guard();
-          this.spool.set(id, bytes);
-          this.tick('spool-put');
-        },
-        take: async (id: string) => {
-          this.guard();
-          return this.spool.get(id);
-        },
-        drop: async (id: string) => {
-          this.guard();
-          this.spool.delete(id);
-          this.tick('spool-drop');
-        },
-      },
       marks: {
         markFailed: async (promotionId: string, step: string) => {
           this.guard();
@@ -562,8 +585,9 @@ export class PromotionWorld {
           return world.markPromotedReply;
         },
       },
-      tenant: { send: this.tenantSend, stream: this.tenantStream },
-      demo: { exportApproved: this.demoExport },
+      tenant: { send: this.tenantSend },
+      transfer: { pipe: this.pipe },
+      demo: { exportApproved: this.demoExport, discardBundle: this.discardBundle },
       ...(this.noDrainClient
         ? {}
         : { drain: { drain: this.brokerDrain, undrain: this.brokerUndrain } }),

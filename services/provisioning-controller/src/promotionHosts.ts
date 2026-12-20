@@ -22,7 +22,7 @@ import {
   isTenantSlug,
   parseImportKeyReply,
   parseImportStatus,
-  receiveBundle,
+  checkBundleNamed,
   type PromotionRecord,
   MAX_APPROVAL_WINDOW_MS,
 } from './promotionImport.js';
@@ -131,6 +131,9 @@ export interface AttemptEvent {
   /** For `drain-asked`: the approval the closing was begun under. */
   readonly approvalId?: string;
   readonly reason?: string;
+  /** The bundle's size and sha256 as the export named them: never the bytes. */
+  readonly bundleLength?: number;
+  readonly bundleSha256?: string;
 }
 
 export interface AttemptLedger {
@@ -139,13 +142,6 @@ export interface AttemptLedger {
   history(promotionId: string): Promise<readonly AttemptEvent[]>;
   /** Every promotion the ledger holds a fact for, so owed reopens can be found before anything is planned. */
   promotions?(): Promise<readonly string[]>;
-}
-
-/** The encrypted bundle, held on the controller's disk until the import has passed. */
-export interface BundleSpool {
-  put(promotionId: string, bytes: Uint8Array): Promise<void>;
-  take(promotionId: string): Promise<Uint8Array | undefined>;
-  drop(promotionId: string): Promise<void>;
 }
 
 /** Marks the promotion failed, with the name of the step that failed; or PROMOTED, the controller's own record. */
@@ -167,20 +163,36 @@ export interface TenantImportTransport {
     slug: string,
     payload?: Readonly<Record<string, unknown>>
   ): Promise<EntryReply>;
-  stream(slug: string, header: string, body: Uint8Array): Promise<EntryReply>;
 }
 
 /** What the demo host's `export-approved` answers: its exit status, and the bundle when it hands one back. */
 export interface DemoExportReply extends EntryReply {
-  readonly bundle?: {
-    readonly length: number;
-    readonly sha256: string;
-    readonly bytes: Uint8Array;
-  };
+  /** The bundle's size and sha256, as the export names them. The bytes stay on the demo host until the import. */
+  readonly bundle?: { readonly length: number; readonly sha256: string };
 }
 
 export interface DemoExportTransport {
   exportApproved(slot: string, attemptId: string, document: string): Promise<DemoExportReply>;
+  /** Deletes the kept bundle for this slot, promotion and attempt; the host checks them against its record. Harmless when repeated. */
+  discardBundle?(slot: string, promotionId: string, attemptId: string): Promise<void>;
+}
+
+/**
+ * The bundle's one journey: the demo host's `send-bundle` piped straight into the tenant host's `import`,
+ * stored nowhere between and never held whole. A broken transfer is a failure and starts again from the first byte.
+ */
+export interface BundlePipe {
+  pipe(transfer: {
+    readonly demoSlot: string;
+    readonly attemptId: string;
+    readonly promotionId: string;
+    /** The sha256 the export named, recorded before the transfer: the host's own account of the send must match it. */
+    readonly sha256: string;
+    readonly tenantSlug: string;
+    /** The import's first line. */
+    readonly header: string;
+    readonly length: number;
+  }): Promise<EntryReply>;
 }
 
 export interface PromotionDeps {
@@ -188,7 +200,7 @@ export interface PromotionDeps {
   readonly alert?: (message: string) => Promise<void>;
   readonly source: PromotionSource;
   readonly ledger: AttemptLedger;
-  readonly spool: BundleSpool;
+  readonly transfer: BundlePipe;
   readonly marks: PromotionMarks;
   readonly tenant: TenantImportTransport;
   readonly demo: DemoExportTransport;
@@ -636,9 +648,17 @@ async function serve(
         await deps.demo.exportApproved(id.binding.exportSlot, attemptId, JSON.stringify(document))
       );
       await reverify(deps, request, id);
-      if (reply.bundle === undefined) throw new ImportRefusal('bundle-not-received');
-      await deps.spool.put(promotionId, receiveBundle(reply.bundle.bytes, reply.bundle));
-      await deps.ledger.append({ promotionId, step: 'bundle-stored', attemptId, at: at() });
+      if (reply.bundle === undefined) throw new ImportRefusal('bundle-not-named');
+      checkBundleNamed(reply.bundle);
+      // The bytes stay on the demo host until PROMOTED: only their size and digest are kept here.
+      await deps.ledger.append({
+        promotionId,
+        step: 'bundle-stored',
+        attemptId,
+        bundleLength: reply.bundle.length,
+        bundleSha256: reply.bundle.sha256,
+        at: at(),
+      });
       return;
     }
     case 'import-promotion': {
@@ -651,18 +671,41 @@ async function serve(
       await reverify(deps, request, id);
       if (state === 'none') throw new ImportRefusal('import-none');
       if (state === 'awaiting') {
-        const bytes = await deps.spool.take(promotionId);
-        if (bytes === undefined || !inEpoch(history, 'bundle-stored'))
+        const stored = history[lastIndexOf(history, ['bundle-stored'])];
+        const recipient = keyOf(history);
+        if (
+          stored === undefined ||
+          !inEpoch(history, 'bundle-stored') ||
+          stored.attemptId === undefined ||
+          stored.bundleLength === undefined ||
+          stored.bundleSha256 === undefined ||
+          recipient === undefined
+        ) {
           throw new ImportRefusal('no-bundle');
+        }
+        const named = { length: stored.bundleLength, sha256: stored.bundleSha256 };
         const header = importHeaderLine({
           promotionId,
           attempt: attemptOf(history, id.record.approval?.approval_id),
           colour: await deps.colourOf(id.slot),
           demoOrigin: await deps.source.demoOriginOf(id.record.demo_id),
-          bytes,
+          named,
         });
+        // `send-bundle` refuses once the approval has expired: so does the controller, before any byte moves.
+        await requireExportWindow(deps, id);
         if (!sent) await deps.ledger.append({ promotionId, step: 'import-sent', at: at() });
-        tenantOk(await deps.tenant.stream(id.slot, header, bytes), 'import');
+        tenantOk(
+          await deps.transfer.pipe({
+            demoSlot: id.binding.exportSlot,
+            attemptId: stored.attemptId,
+            promotionId,
+            tenantSlug: id.slot,
+            header,
+            length: named.length,
+            sha256: named.sha256,
+          }),
+          'import'
+        );
         await reverify(deps, request, id);
         // Passed is what the host says, not what its reply said.
         const after = parseImportStatus(await readStatus(deps, id), promotionId);
@@ -671,7 +714,6 @@ async function serve(
         // Passed in an earlier epoch, or not by this controller: the demo may have changed since.
         throw new ImportRefusal('stale-import');
       }
-      await deps.spool.drop(promotionId);
       await deps.ledger.append({ promotionId, step: 'import-passed', at: at() });
       return;
     }
@@ -725,6 +767,7 @@ async function serve(
           outcome.replace(/[^a-z-]/g, '').slice(0, 40),
         ]);
       }
+      await discardBundle(deps, promotionId, await deps.ledger.history(promotionId));
       return;
     }
     default:
@@ -763,6 +806,27 @@ async function holds(deps: PromotionDeps, request: StepRequest): Promise<boolean
       return false;
     default:
       return true;
+  }
+}
+
+/**
+ * Asks the demo server to delete the kept bundle: after PROMOTED and after every reopen. Best effort and
+ * harmless when repeated; whatever is missed, the demo server's own timer deletes it after 7 days.
+ */
+async function discardBundle(
+  deps: PromotionDeps,
+  promotionId: string,
+  history: History
+): Promise<void> {
+  const stored = history[lastIndexOf(history, ['bundle-stored'])];
+  if (deps.demo.discardBundle === undefined || stored?.attemptId === undefined) return;
+  try {
+    const record = await deps.source.record(promotionId);
+    if (record === undefined) return;
+    const binding = await deps.source.demoBindingOf(record.demo_id);
+    await deps.demo.discardBundle(binding.exportSlot, promotionId, stored.attemptId);
+  } catch {
+    // Not fatal: the demo server's timer deletes any bundle older than 7 days.
   }
 }
 
@@ -809,6 +873,8 @@ export async function settleOne(deps: PromotionDeps, promotionId: string): Promi
   }
   if (closed) {
     await sendUndrain(deps, promotionId, history);
+    // A reopen ends the attempt: its bundle is never used again.
+    await discardBundle(deps, promotionId, history);
     history = await deps.ledger.history(promotionId);
   }
   if (failed && lastIndexOf(history, ['failure-marked']) < failureAt) {

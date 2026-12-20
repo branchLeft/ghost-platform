@@ -33,9 +33,9 @@ function refusingDeps(): PromotionDeps {
   return {
     source: { record: boom, demoBindingOf: boom, demoOriginOf: boom },
     ledger: { append: boom, history: boom },
-    spool: { put: boom, take: boom, drop: boom },
+    transfer: { pipe: boom },
     marks: { markFailed: boom, markPromoted: boom },
-    tenant: { send: boom, stream: boom },
+    tenant: { send: boom },
     demo: { exportApproved: boom },
     drain: { drain: boom, undrain: boom },
     steps: { isComplete: boom },
