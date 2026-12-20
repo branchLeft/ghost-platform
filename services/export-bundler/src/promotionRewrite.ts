@@ -12,19 +12,35 @@ type Json = Record<string, unknown>;
 /** The demo's path under /content/ (exact text, e.g. `images/2026/11/my photo (1).JPG`) to the URL the upload step answered. */
 export type UploadMap = ReadonlyMap<string, string>;
 
-export const DEMO_HOST = 'demo.ghost.test';
 export const PLACEHOLDER = '__GHOST_URL__';
+/** The port Ghost listens on inside its container. */
+const GHOST_INTERNAL_PORT = 2368;
 
-/** Every spelling of the demo's own origin, longest first where they overlap. */
-const HOST_FORMS = [
-  `https://${DEMO_HOST}:2368`,
-  `http://${DEMO_HOST}:2368`,
-  `https://${DEMO_HOST}`,
-  `http://${DEMO_HOST}`,
-] as const;
-
-/** The site-relative placeholder and the demo's origin, each followed by the content path. */
-const CONTENT_PREFIXES = [PLACEHOLDER, ...HOST_FORMS].map((origin) => `${origin}/content/`);
+/**
+ * Every spelling of the demo's own origin, from the demo's address: http and https, with the
+ * port the address names, without a port, and with Ghost's internal port. Refuses an empty address, a non-http(s) one, and
+ * one with a path other than `/`. Longest first where spellings overlap.
+ */
+export function demoOriginForms(demoAddress: string): string[] {
+  if (demoAddress.trim() === '') throw new TypeError('the demo address is empty');
+  let url: URL;
+  try {
+    url = new URL(demoAddress.trim());
+  } catch {
+    throw new TypeError('the demo address is not a URL');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new TypeError('the demo address must be http or https');
+  }
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '') {
+    throw new TypeError('the demo address must be an origin, with at most a trailing slash');
+  }
+  // Ghost writes its own internal port (2368, as the container listens) into some fields, so
+  // that spelling is rewritten whatever the demo's public address names.
+  const hosts = new Set([url.host, url.hostname, `${url.hostname}:${GHOST_INTERNAL_PORT}`]);
+  const forms = [...hosts].flatMap((host) => [`https://${host}`, `http://${host}`]);
+  return forms.sort((a, b) => b.length - a.length);
+}
 
 /** Settings the tenant owns: dropped from the export so Ghost keeps the tenant's own values. */
 export const TENANT_OWNED_SETTINGS = [
@@ -72,6 +88,8 @@ const UNANSWERED = /__GHOST_URL__\/content\/[^"'<>\\]*/g;
 
 export interface RewriteOptions {
   readonly uploads: UploadMap;
+  /** The demo's own address, e.g. `https://demo.example/`. Required: a refused empty one never rewrites nothing silently. */
+  readonly demoAddress: string;
   /** The tenant's owner: every post's author after the rewrite. */
   readonly ownerId: string;
   /** Control only: `table.column` names left exactly as the demo has them. */
@@ -139,11 +157,12 @@ function longestFirst(pairs: Pair[]): Pair[] {
   return pairs.sort((a, b) => b[0].length - a[0].length);
 }
 
-function uploadPairs(uploads: UploadMap): Pair[] {
+function uploadPairs(uploads: UploadMap, origins: readonly string[]): Pair[] {
   const pairs: Pair[] = [];
+  const prefixes = [PLACEHOLDER, ...origins].map((origin) => `${origin}/content/`);
   for (const [path, url] of uploads) {
     for (const spelling of spellings(path)) {
-      for (const prefix of CONTENT_PREFIXES) pairs.push([prefix + spelling, url]);
+      for (const prefix of prefixes) pairs.push([prefix + spelling, url]);
     }
   }
   return longestFirst(pairs);
@@ -164,6 +183,7 @@ function replaceExact(text: string, pairs: readonly Pair[]): string {
  */
 export function rewriteExport(exported: unknown, options: RewriteOptions): RewriteResult {
   if (options.ownerId.trim() === '') throw new TypeError('the tenant owner id is empty');
+  demoOriginForms(options.demoAddress);
   if (!isRecord(exported)) throw new ExportShapeError('the root is not an object');
   const root = structuredClone(exported);
   const data = dataOf(root);
@@ -196,8 +216,9 @@ export function rewriteExport(exported: unknown, options: RewriteOptions): Rewri
     );
   }
 
-  const uploads = uploadPairs(options.uploads);
-  const hosts = longestFirst(HOST_FORMS.map((form) => [form, PLACEHOLDER] as const).slice());
+  const origins = demoOriginForms(options.demoAddress);
+  const uploads = uploadPairs(options.uploads, origins);
+  const hosts = longestFirst(origins.map((form) => [form, PLACEHOLDER] as const));
   const leftOut = new Set(options.leaveOut ?? []);
   const unanswered = new Set<string>();
   for (const { table, column, keys } of REWRITTEN_COLUMNS) {
