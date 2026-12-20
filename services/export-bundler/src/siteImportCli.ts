@@ -24,7 +24,9 @@ function args(argv: readonly string[]): Map<string, string> {
     const name = argv[i];
     const value = argv[i + 1];
     if (!name?.startsWith('--') || value === undefined) {
-      throw new Error('usage: --site-url --media-base --demo-address --bundle --marker');
+      throw new Error(
+        'usage: --site-url --media-base --demo-address --bundle --marker --reader --provisioned-staff (env BRANCHLEFT_READER_STAYS=true|false)'
+      );
     }
     out.set(name.slice(2), value);
   }
@@ -40,6 +42,13 @@ function need(values: Map<string, string>, name: string): string {
 function rowsOf(result: unknown): Rows {
   const list = Array.isArray(result) ? (result[0] as unknown) : undefined;
   return Array.isArray(list) ? (list as Rows) : [];
+}
+
+/** The owner's recorded ruling on the reader: `true` keeps it as a member, `false` leaves it out. */
+function readerStays(): boolean {
+  const value = process.env.BRANCHLEFT_READER_STAYS ?? '';
+  if (value !== 'true' && value !== 'false') throw new Error('the reader ruling is not recorded');
+  return value === 'true';
 }
 
 function firstRow(rows: unknown): Rows[number] | undefined {
@@ -149,6 +158,13 @@ function databaseOf(raw: Raw, inTransaction: InTransaction): SiteDatabase {
       const state = await this.siteState();
       return { posts: state.posts, pages: state.pages, members: state.members };
     },
+    async staffEmails(): Promise<string[]> {
+      // Ghost's own system account is not staff; every other user row is.
+      const rows = await raw("SELECT email FROM users WHERE slug <> 'ghost-internal'");
+      const list = Array.isArray(rows) ? (rows[0] as unknown) : [];
+      if (!Array.isArray(list)) throw new Error('the staff list could not be read');
+      return (list as Rows).map((r) => String(r.email));
+    },
     async readBack(): Promise<string> {
       const posts = await raw('SELECT * FROM posts');
       const tags = await raw('SELECT * FROM tags');
@@ -226,6 +242,10 @@ async function main(): Promise<void> {
       marker,
       mediaBase: need(values, 'media-base'),
       demoAddress: need(values, 'demo-address'),
+      reader: { address: need(values, 'reader'), stays: readerStays() },
+      provisionedStaff: need(values, 'provisioned-staff')
+        .split(',')
+        .filter((a) => a !== ''),
     });
     process.stdout.write(`${JSON.stringify(report)}\n`);
   } finally {

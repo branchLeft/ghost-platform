@@ -11,7 +11,7 @@
  * HTTP client from it and hands over only that client. A failure throws a SiteImportError naming
  * the step; the report carries counts and the upload map and nothing else.
  */
-import { openBundle, readTar, type ContentCounts } from './bundleReader.js';
+import { openBundle, parseCsv, readTar, type ContentCounts } from './bundleReader.js';
 import { MEDIA_ENTRY_PREFIX } from './entryNames.js';
 import { ScannerRefusedError, uploadPromotionMedia, type Uploader } from './promotionUpload.js';
 import { referencedMedia } from './mediaTree.js';
@@ -38,6 +38,8 @@ export interface SiteDatabase {
   counts(): Promise<ContentCounts>;
   /** The site's content as export JSON text. */
   readBack(): Promise<string>;
+  /** The login of every staff account the site holds, after the import. */
+  staffEmails(): Promise<string[]>;
   /** Every member, with the state the import must have carried: complimentary, tiers, newsletters. */
   memberStates(): Promise<ActualMember[]>;
   /** The site's newsletters: the id Ghost gave each one, and its slug. */
@@ -75,6 +77,13 @@ export interface SiteImportOptions {
   readonly mediaBase: string;
   /** The demo's host name. */
   readonly demoAddress: string;
+  /**
+   * The owner's due-diligence reader: a member of the demo. Its row is left out of the members
+   * files unless `stays` is true, which is the owner's recorded ruling. It is counted as left out.
+   */
+  readonly reader: { readonly address: string; readonly stays: boolean };
+  /** Every login the new site's staff list must hold, and no other. Compared, never printed. */
+  readonly provisionedStaff: readonly string[];
   /**
    * Ghost runs its content and members imports as background jobs: the HTTP answer comes before
    * the rows exist. The counts are read until they match the bundle or this time runs out.
@@ -132,14 +141,52 @@ function stepError(step: SiteImportError['step'], error: unknown): SiteImportErr
  * minutes. The default waits up to fifteen minutes before the guard judges what it found.
  */
 function membersOf(
-  bundle: ReturnType<typeof openBundle>,
+  membersCsv: Buffer,
+  members: ReturnType<typeof openBundle>['members'],
   slugOf: ReadonlyMap<string, string>
 ): ImportMembers {
   try {
-    return importMembersFrom(bundle.membersCsv, bundle.members, slugOf);
+    return importMembersFrom(membersCsv, members, slugOf);
   } catch (error) {
     throw stepError('import-members', error);
   }
+}
+
+/** Lower-case, trimmed logins, so comparisons ignore case and stray spaces. */
+function login(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+/**
+ * The members file and the members list with the reader's row removed, and how many rows were
+ * removed (0 or 1). The file is re-written from its parsed rows; nothing else in it changes.
+ */
+export function withoutReader(
+  csv: Buffer,
+  members: ReturnType<typeof openBundle>['members'],
+  address: string
+): { csv: Buffer; members: ReturnType<typeof openBundle>['members']; dropped: number } {
+  const [header, ...records] = parseCsv(csv.toString('utf8').replace(/^\uFEFF/u, ''));
+  const column = header?.map((h) => h.trim().toLowerCase()).indexOf('email') ?? -1;
+  if (column === -1) {
+    throw new SiteImportError('import-members', 'the members CSV has no email column');
+  }
+  const kept = records.filter((r) => login(r[column] ?? '') !== login(address));
+  const dropped = records.length - kept.length;
+  const lines = [header!, ...kept].map((row) =>
+    row
+      .map((field) => (/[",\r\n]/u.test(field) ? `"${field.split('"').join('""')}"` : field))
+      .join(',')
+  );
+  const listed = members.filter((m) => {
+    const email = typeof m.email === 'string' ? login(m.email) : '';
+    return email !== login(address);
+  });
+  return {
+    csv: Buffer.from(`${lines.join('\n')}\n`, 'utf8'),
+    members: listed,
+    dropped,
+  };
 }
 
 /** The members add up or the run fails: every member in the bundle is in the site, or left out on purpose. */
@@ -219,7 +266,10 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
   // Members are translated before anything is written, so a member the import cannot carry refuses
   // the run with no content in the site.
   const slugOf = new Map(bundle.newsletters.map((n) => [n.id, n.slug] as const));
-  const members = membersOf(bundle, slugOf);
+  const reader = options.reader.stays
+    ? { csv: bundle.membersCsv, members: bundle.members, dropped: 0 }
+    : withoutReader(bundle.membersCsv, bundle.members, options.reader.address);
+  const members = membersOf(reader.csv, reader.members, slugOf);
   const contentText = bundle.contentJson.toString('utf8');
   const carriedRels = new Set(
     bundle.mediaFiles.map((file) => file.path.slice(MEDIA_ENTRY_PREFIX.length))
@@ -240,7 +290,7 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
   const expected: ContentCounts = {
     posts: FRESH_SITE.posts + bundle.counts.posts,
     pages: FRESH_SITE.pages + bundle.counts.pages,
-    members: bundle.counts.members,
+    members: bundle.counts.members - reader.dropped,
   };
 
   let mediaKeys: string[] = [];
@@ -409,10 +459,22 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
     in: bundle.counts.members,
     out: counts.members,
     suppressed: importedMembers?.suppressed ?? 0,
-    leftOut: 0,
+    leftOut: reader.dropped,
   };
   if (!membersAddUp(memberReport)) {
     throw new SiteImportError('counts', 'the members in, out and left out do not add up');
+  }
+
+  // The staff list, after the import, must be exactly the provisioned set. Counts only in the refusal.
+  const staff = new Set((await options.db.staffEmails()).map(login));
+  const provisioned = new Set(options.provisionedStaff.map(login));
+  const same =
+    staff.size === provisioned.size && [...provisioned].every((address) => staff.has(address));
+  if (!same) {
+    throw new SiteImportError(
+      'staff',
+      `the staff list holds ${String(staff.size)} logins and the provisioned set ${String(provisioned.size)}; they differ`
+    );
   }
   return { ...reportFor({ counts, uploads }), members: memberReport, missingMedia };
 }
