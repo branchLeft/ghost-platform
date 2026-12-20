@@ -22,10 +22,12 @@ on:
       - '.github/workflows/broker-release-pr.yml'
       - 'scripts/release_commit.py'
 
-# One run per ref, never cancelled: a push to main is its own group.
+# One run per pull request: a newer push cancels the superseded run. A push to main is
+# its own group and is never cancelled, so a release merge's tag cut cannot be dropped
+# by a later push.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
