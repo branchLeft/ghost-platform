@@ -203,7 +203,11 @@ export class ProvisioningStore {
       this.tenants.set(record.tenant.tenant_id, structuredClone(record));
     // A request stored before consent was recorded has no `consent` field: it is read as none, never as consented.
     for (const request of state.requests)
-      this.requests.set(request.request_id, { ...structuredClone(request), consent: request.consent ?? null });
+      this.requests.set(request.request_id, {
+        ...structuredClone(request),
+        consent: request.consent ?? null,
+        repeat_consents: request.repeat_consents ?? [],
+      });
     for (const ticket of state.tickets) this.tickets.set(ticket.ticket_id, structuredClone(ticket));
     for (const departure of state.departures)
       this.departures.set(departure.tenant_id, structuredClone(departure));
@@ -383,9 +387,10 @@ export class ProvisioningStore {
       (request) => request.tenant_id === tenantId && request.state === 'pending'
     );
     if (open !== undefined) {
-      return open.tier === tier
+      if (open.tier !== tier) return { kind: 'other-request-open' };
+      return consent === undefined
         ? { kind: 'recorded', request: open }
-        : { kind: 'other-request-open' };
+        : this.recordAskedAgain(open, consent);
     }
     if (!PROMOTABLE.includes(record.demo.state)) return { kind: 'not-promotable' };
     const request: PromotionRequest = {
@@ -397,6 +402,7 @@ export class ProvisioningStore {
       requested_at: this.now().toISOString(),
       approval: null,
       consent: consent === undefined ? null : { ...consent },
+      repeat_consents: [],
     };
     const ticket = this.newTicket(tenantId, tier, request.requested_at, null, request.request_id);
     this.requests.set(request.request_id, request);
@@ -409,6 +415,25 @@ export class ProvisioningStore {
       throw error;
     }
     return { kind: 'recorded', request };
+  }
+
+  /**
+   * Records consent given on asking again for a pending request. The first consent
+   * is kept as the request's consent; a later one is kept beside it, never in place of it.
+   */
+  private recordAskedAgain(open: PromotionRequest, consent: ConsentRecord): CreateOutcome {
+    const next: PromotionRequest =
+      open.consent === null
+        ? { ...open, consent: { ...consent } }
+        : { ...open, repeat_consents: [...open.repeat_consents, { ...consent }] };
+    this.requests.set(open.request_id, next);
+    try {
+      this.persist();
+    } catch (error) {
+      this.requests.set(open.request_id, open);
+      throw error;
+    }
+    return { kind: 'recorded', request: next };
   }
 
   /**
