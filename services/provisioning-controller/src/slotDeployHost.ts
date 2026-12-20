@@ -124,7 +124,9 @@ export class SlotDeployHost implements HostEntryPoint {
       );
     }
     if (reply.code !== ENTRY_EXIT.done) {
-      throw new Error(`the app host could not say whether it holds the image (exit ${String(reply.code)})`);
+      throw new Error(
+        `the app host could not say whether it holds the image (exit ${String(reply.code)})`
+      );
     }
     const held = hostImageOf(reply.stdout);
     if (held === 'present') return;

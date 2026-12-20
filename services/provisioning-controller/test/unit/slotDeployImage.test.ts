@@ -34,10 +34,7 @@ interface Fake {
   prefetchCalls: string[][];
 }
 
-function fake(
-  stdout: string,
-  opts: { requireImage?: boolean; statusCode?: number } = {}
-): Fake {
+function fake(stdout: string, opts: { requireImage?: boolean; statusCode?: number } = {}): Fake {
   const deploys: string[][] = [];
   const statusCalls: string[][] = [];
   const prefetchCalls: string[][] = [];
@@ -213,20 +210,23 @@ describe('SshEntryTransport image verbs and settings', () => {
     const t = await transport();
     const status = await t.statusWithImage('slot-one', IMAGE);
     expect(status.stdout).toContain('image=yes');
-    expect((await readFile(work.path('args.log'), 'utf8')).trim().endsWith(' status slot-one')).toBe(
-      true
-    );
+    expect(
+      (await readFile(work.path('args.log'), 'utf8')).trim().endsWith(' status slot-one')
+    ).toBe(true);
     expect(await readFile(work.path('stdin.txt'), 'utf8')).toBe(`${IMAGE}\n`);
     await t.prefetch('slot-one', IMAGE);
-    expect((await readFile(work.path('args.log'), 'utf8')).trim().endsWith(' prefetch slot-one')).toBe(
-      true
-    );
+    expect(
+      (await readFile(work.path('args.log'), 'utf8')).trim().endsWith(' prefetch slot-one')
+    ).toBe(true);
     expect(await readFile(work.path('stdin.txt'), 'utf8')).toBe(`${IMAGE}\n`);
   });
 
   it('gives prefetch its own 600 s limit and leaves status at the configured one', async () => {
     const program = work.path('ssh-slow');
-    await writeFile(program, ['#!/bin/sh', 'cat > /dev/null', 'sleep 2', 'echo "prefetch=done"', 'exit 0', ''].join('\n'));
+    await writeFile(
+      program,
+      ['#!/bin/sh', 'cat > /dev/null', 'sleep 2', 'echo "prefetch=done"', 'exit 0', ''].join('\n')
+    );
     await chmod(program, 0o755);
     const t = new SshEntryTransport({
       keyFile: '/etc/controller/entry_key',
@@ -237,7 +237,9 @@ describe('SshEntryTransport image verbs and settings', () => {
       timeoutMs: 1000,
     });
     // The configured limit (1 s) is shorter than the program's 2 s: a status call is cut off ...
-    await expect(t.statusWithImage('slot-one', IMAGE)).rejects.toThrow(/did not answer within 1000 ms/);
+    await expect(t.statusWithImage('slot-one', IMAGE)).rejects.toThrow(
+      /did not answer within 1000 ms/
+    );
     // ... and prefetch, with its own 600 s limit, is not.
     const reply = await t.prefetch('slot-one', IMAGE);
     expect(reply.code).toBe(0);
@@ -248,7 +250,13 @@ describe('SshEntryTransport image verbs and settings', () => {
     const program = work.path('ssh-status');
     await writeFile(
       program,
-      ['#!/bin/sh', `cat > ${work.path('status-stdin.txt')}`, 'echo "claimed-here=no"', 'exit 0', ''].join('\n')
+      [
+        '#!/bin/sh',
+        `cat > ${work.path('status-stdin.txt')}`,
+        'echo "claimed-here=no"',
+        'exit 0',
+        '',
+      ].join('\n')
     );
     await chmod(program, 0o755);
     const t = new SshEntryTransport({
