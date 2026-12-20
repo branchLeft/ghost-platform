@@ -319,7 +319,10 @@ class FirstDumpTemplateMatchesTheNightlyUnit(unittest.TestCase):
 
     def test_it_is_never_enabled_or_scheduled(self) -> None:
         self.assertFalse(self.template_parser.has_section("Install"))
-        self.assertEqual(self.template["CollectMode"], "inactive-or-failed")
+        # CollectMode is a [Unit] setting: in [Service] systemd ignores it ("Unknown key"), and a failed
+        # instance then stays loaded. Seen on a real systemd in the backup enrolment's container test.
+        self.assertEqual(self.template_parser["Unit"]["CollectMode"], "inactive-or-failed")
+        self.assertNotIn("CollectMode", self.template)
         self.assertEqual(self.template["TimeoutStartSec"], "2h")
 
     def test_the_installer_copies_the_template_and_never_starts_or_enables_it(self) -> None:
