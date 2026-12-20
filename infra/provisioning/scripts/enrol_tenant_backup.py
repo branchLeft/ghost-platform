@@ -43,6 +43,8 @@ EXIT_HALF_ENROLLED = 3
 EXIT_WRONG_KEY = 4
 EXIT_FIRST_DUMP = 5
 EXIT_ROLLBACK_INCOMPLETE = 6
+# A store could not be reached: nothing changed, and the next run tries again. Not a refusal.
+EXIT_TRY_AGAIN = 7
 
 DEFAULT_SPARE_CONFIG = "/etc/branchleft/enrol-tenant-backup.env"
 DEFAULT_WORKER_ENV = str(ibw.Paths().env_file)
@@ -425,6 +427,13 @@ def _lexists(path: str) -> bool:
     except FileNotFoundError:
         return False
     return True
+
+
+def _same_file(first: str, second: str) -> bool:
+    try:
+        return os.path.samestat(os.lstat(first), os.lstat(second))
+    except OSError:
+        return False
 
 
 def classify(
@@ -910,13 +919,23 @@ def _enrol(
             list_dump_keys(reader, copies, tenant)
         except Exception as exc:  # noqa: BLE001 -- the credential is probed before any key exists
             raise Refusal(
-                f"the drill credential cannot list the dump copies ({type(exc).__name__}); nothing changed"
+                f"the drill credential cannot list the dump copies ({type(exc).__name__}); nothing changed; "
+                "the next run tries again",
+                EXIT_TRY_AGAIN,
             ) from None
 
         spare_store = store if store is not None else S3SpareStore(spare)
 
         # 4. What is already there.
-        state = classify(tenant, paths=paths, store=spare_store, recipients=recipients, tenants=listed)
+        try:
+            state = classify(tenant, paths=paths, store=spare_store, recipients=recipients, tenants=listed)
+        except Refusal:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- the store is probed before anything is made
+            raise Refusal(
+                f"the spare store could not be read ({type(exc).__name__}); nothing changed; the next run tries again",
+                EXIT_TRY_AGAIN,
+            ) from None
         if state.complete:
             _say(f"{tenant} is already enrolled; checking its dump")
             return _finish(
@@ -927,6 +946,13 @@ def _enrol(
         # the identity file is there; it never replaces a key, and it never rewrites a part that
         # exists. A spare or a list line with no identity file cannot be repaired here (the key
         # is not on this host) and is refused, for the owner to look at.
+        if state.identity_tmp and state.identity and _same_file(
+            identity_tmp_path(paths.identity_dir, tenant), identity_path(paths.identity_dir, tenant)
+        ):
+            # Died between linking the identity to its final name and removing the temp name: one file
+            # under two names. Removing the extra name changes no key; the repair below goes on.
+            os.unlink(identity_tmp_path(paths.identity_dir, tenant))
+            state = dataclasses.replace(state, identity_tmp=False)
         if state.identity_tmp:
             if state.identity or state.spare or state.recipient or state.tenant:
                 raise Refusal(
