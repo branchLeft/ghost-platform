@@ -1,4 +1,5 @@
 import type { ContentCounts } from './bundleReader.js';
+import { demoOriginForms, demoOriginPattern } from './demoOrigin.js';
 import { scanMediaReferences } from './mediaManifest.js';
 
 /**
@@ -61,7 +62,7 @@ export interface SiteImportDeps {
   /** The tenant's media base, origin and prefix, e.g. `https://media.example/tenant-prefix`. */
   readonly mediaBase: string;
   /** The demo's host name, e.g. `demo.example`. Any scheme, letter case or port. */
-  readonly demoHost: string;
+  readonly demoAddress: string;
 }
 
 export class SiteImportError extends Error {
@@ -97,19 +98,16 @@ export function addressProblems(
   readBack: string,
   expectedMediaKeys: readonly string[],
   mediaBase: string,
-  demoHost: string
+  demoAddress: string
 ): string[] {
   const problems: string[] = [];
-  const host = demoHost.trim().toLowerCase();
-  if (host === '' || /[/:@\s]/.test(host)) {
-    throw new SiteImportError('addresses', 'the demo host is empty or not a host name');
+  let origins: string[];
+  try {
+    origins = demoOriginForms(demoAddress);
+  } catch {
+    throw new SiteImportError('addresses', 'the demo address is not usable');
   }
-
-  const demoLink = new RegExp(
-    `(?:https?:)?${SLASHES}${host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9.-])`,
-    'i'
-  );
-  if (demoLink.test(readBack)) problems.push('a link still names the demo host');
+  if (demoOriginPattern(origins).test(readBack)) problems.push('a link still names the demo');
 
   const unresolved = /__GHOST_URL__\/content\/|(?:^|["'\s(=,])\\?\/content\\?\//;
   if (unresolved.test(readBack)) problems.push('a media reference was not rewritten');
@@ -215,6 +213,11 @@ export async function runSiteImportGuard(deps: SiteImportDeps): Promise<void> {
       'the read-back is empty where the bundle expects content'
     );
   }
-  const problems = addressProblems(readBack, deps.expectedMediaKeys, deps.mediaBase, deps.demoHost);
+  const problems = addressProblems(
+    readBack,
+    deps.expectedMediaKeys,
+    deps.mediaBase,
+    deps.demoAddress
+  );
   if (problems.length > 0) throw new SiteImportError('addresses', problems.join('; '));
 }
