@@ -58,6 +58,18 @@ export class HostProofRefusedError extends PermanentStepError {
   }
 }
 
+/** The `offlineAttestation` section of `sshEntry`: where the read-only proof is, and its key file. */
+export interface AttestationStoreSettings {
+  /** The https endpoint of the object storage. */
+  readonly endpoint: string;
+  /** The release-records bucket. */
+  readonly bucket: string;
+  /** The region the endpoint signs for. */
+  readonly region: string;
+  /** Absolute path to an AWS-format credentials file holding the reader key, in its `[default]` profile. */
+  readonly credentialsFile: string;
+}
+
 /** Read-only access to the release-records bucket: the port the proof is read through. */
 export interface ProofObjectStore {
   /** Every key under `prefix`. */
@@ -176,10 +188,7 @@ export function hostRefusalWord(stdout: string, stderr: string): string {
 export class AwsCliProofStore implements ProofObjectStore {
   private readonly scratch: Promise<string>;
 
-  constructor(
-    private readonly options: { readonly endpoint: string; readonly bucket: string },
-    private readonly env: NodeJS.ProcessEnv = process.env
-  ) {
+  constructor(private readonly options: AttestationStoreSettings) {
     this.scratch = mkdtemp(join(tmpdir(), 'proof-read-'));
   }
 
@@ -189,11 +198,13 @@ export class AwsCliProofStore implements ProofObjectStore {
   }
 
   private aws(args: string[]): Promise<string> {
-    const env: Record<string, string> = {};
-    for (const key of ['PATH', 'HOME', 'LANG', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_SHARED_CREDENTIALS_FILE', 'AWS_CONFIG_FILE', 'AWS_DEFAULT_REGION']) {
-      const value = this.env[key];
-      if (value !== undefined) env[key] = value;
-    }
+    // The read key is only the credentials file the settings name; the CLI reads no other key.
+    const env: Record<string, string> = {
+      PATH: process.env['PATH'] ?? '/usr/bin:/bin',
+      AWS_SHARED_CREDENTIALS_FILE: this.options.credentialsFile,
+      AWS_CONFIG_FILE: '/dev/null',
+      AWS_DEFAULT_REGION: this.options.region,
+    };
     return new Promise((resolve, reject) => {
       execFile(
         'aws',

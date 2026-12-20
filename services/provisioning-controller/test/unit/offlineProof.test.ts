@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { PermanentStepError } from '../../src/index.js';
 import {
   ATTESTATIONS_PREFIX,
   HostProofRefusedError,
@@ -225,7 +226,7 @@ describe('SlotDeployHost offline proof', () => {
   });
 
   it('refuses a missing proof before any host call or deploy', async () => {
-    const { h, deploys, proofs } = host({}, { code: 0, stdout: 'prefetch=done\n' });
+    const { h, deploys, proofs } = host({}, { code: 0, stdout: `prefetch=done\nattestation=pass digest=${DIGEST}\n` });
     const error = await h.run(firstDeploy()).catch((e: unknown) => e);
     expect((error as ProofRefusedError).reason).toBe('proof-missing');
     expect(proofs).toEqual([]);
@@ -235,7 +236,7 @@ describe('SlotDeployHost offline proof', () => {
   it('refuses a proof for another digest before any host call or deploy', async () => {
     const s = good();
     s[INDEX_KEY] = indexBody({ digest: `sha256:${'ef'.repeat(32)}` });
-    const { h, deploys, proofs } = host(s, { code: 0, stdout: 'prefetch=done\n' });
+    const { h, deploys, proofs } = host(s, { code: 0, stdout: `prefetch=done\nattestation=pass digest=${DIGEST}\n` });
     const error = await h.run(firstDeploy()).catch((e: unknown) => e);
     expect((error as ProofRefusedError).reason).toBe('proof-digest');
     expect(proofs).toEqual([]);
@@ -263,8 +264,26 @@ describe('SlotDeployHost offline proof', () => {
     expect(deploys).toEqual([]);
   });
 
+  it('refuses prefetch=done alone: the host must print attestation=pass for the digest', async () => {
+    const { h, deploys } = host(good(), { code: 0, stdout: 'prefetch=done\n' });
+    const error = await h.run(firstDeploy()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PermanentStepError);
+    expect((error as Error).message).toContain('attestation=pass');
+    expect(deploys).toEqual([]);
+  });
+
+  it('refuses a pass line for another digest', async () => {
+    const other = `sha256:${'ef'.repeat(32)}`;
+    const { h, deploys } = host(good(), {
+      code: 0,
+      stdout: `prefetch=done\nattestation=pass digest=${other}\n`,
+    });
+    await expect(h.run(firstDeploy())).rejects.toBeInstanceOf(PermanentStepError);
+    expect(deploys).toEqual([]);
+  });
+
   it('deploys only after the host confirms prefetch=done for the proof', async () => {
-    const { h, deploys, proofs } = host(good(), { code: 0, stdout: 'prefetch=done\n' });
+    const { h, deploys, proofs } = host(good(), { code: 0, stdout: `prefetch=done\nattestation=pass digest=${DIGEST}\n` });
     await h.run(firstDeploy());
     expect(proofs).toEqual([`slot-one ${IMAGE} ${String(MANIFEST.length)}`]);
     expect(deploys).toEqual([IMAGE]);

@@ -1,7 +1,11 @@
 import { execFile, spawn } from 'node:child_process';
 import { childEnvironment, type Env } from './commandHost.js';
 import { PermanentStepError } from './errors.js';
-import { proofRequestBody, type OfflineProof } from './offlineProof.js';
+import {
+  proofRequestBody,
+  type AttestationStoreSettings,
+  type OfflineProof,
+} from './offlineProof.js';
 
 /** One forced-command ssh call per request, argument vector only; see the README's SSH section. */
 
@@ -74,7 +78,7 @@ export interface SshEntryConfig {
    * The offline attestation check's switch: present turns it on (the first deploy reads the image's
    * proof from this release-records bucket and sends it to the host). Absent, nothing is read.
    */
-  readonly offlineAttestation?: { readonly endpoint: string; readonly bucket: string };
+  readonly offlineAttestation?: AttestationStoreSettings;
 }
 
 export type SshTransportFailure =
@@ -202,6 +206,12 @@ export function invalidSshSettings(config: SshEntryConfig): string[] {
       }
       if (typeof o.bucket !== 'string' || !/^[a-z0-9][a-z0-9.-]{2,62}$/.test(o.bucket)) {
         bad.push('offlineAttestation.bucket');
+      }
+      if (typeof o.region !== 'string' || !/^[a-z0-9-]{2,32}$/.test(o.region)) {
+        bad.push('offlineAttestation.region');
+      }
+      if (typeof o.credentialsFile !== 'string' || !SAFE_PATH.test(o.credentialsFile) || o.credentialsFile.split('/').includes('..')) {
+        bad.push('offlineAttestation.credentialsFile');
       }
     }
   }

@@ -119,7 +119,7 @@ export async function composeHostPorts(
       requireImage: ssh.requireImageBeforeDeploy === true,
       ...(ssh.offlineAttestation !== undefined && {
         offlineAttestation: {
-          store: new AwsCliProofStore(ssh.offlineAttestation, env),
+          store: new AwsCliProofStore(ssh.offlineAttestation),
           transport,
         },
       }),
