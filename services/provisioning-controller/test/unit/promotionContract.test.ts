@@ -91,26 +91,26 @@ describe(`tenant host rules (branchleft_tenant_entry.py at ${TENANT_ENTRY_SOURCE
   });
 
   it('the import header the controller builds is accepted', () => {
-    const bytes = new TextEncoder().encode('BUNDLE-v1');
+    const named = { length: 9, sha256: 'a'.repeat(64) };
     const line = importHeaderLine({
       promotionId: PROMO,
       attempt: 'attempt-1',
       colour: 'a',
       demoOrigin: 'https://demo3.example.test',
-      bytes,
+      named,
     });
     expect(tenantParseImportHeader(line)).toMatchObject({ ok: true });
   });
 
   it('an origin the host would refuse is refused before it is sent', () => {
-    const bytes = new TextEncoder().encode('BUNDLE-v1');
+    const named = { length: 9, sha256: 'a'.repeat(64) };
     expect(() =>
       importHeaderLine({
         promotionId: PROMO,
         attempt: 'attempt-1',
         colour: 'a',
         demoOrigin: 'https://demo3.example.test/',
-        bytes,
+        named,
       })
     ).toThrow(/demo_origin/);
   });
