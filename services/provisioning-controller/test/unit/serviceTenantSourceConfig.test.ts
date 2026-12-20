@@ -116,6 +116,16 @@ describe('the source of tenants is chosen by explicit configuration', () => {
     expect(ok.registerDatabase?.database.tls).toEqual({ caFile: '/run/ca.pem' });
   });
 
+  it('accepts TLS off for an absolute socket directory as the host', () => {
+    const config = readServiceConfig({
+      ...database,
+      PROVISIONING_REGISTER_DB_HOST: '/run/api-socket',
+      PROVISIONING_REGISTER_DB_TLS: 'off',
+    });
+    expect(config.registerDatabase?.database).toMatchObject({ host: '/run/api-socket' });
+    expect(config.registerDatabase?.database.tls).toBeUndefined();
+  });
+
   it('does not start on the file when the database was asked for, or on nothing', () => {
     const asked = readServiceConfig(database);
     expect(() => createService({ config: asked, documents: NO_DOCUMENTS_PENDING })).toThrow(
