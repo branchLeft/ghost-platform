@@ -70,14 +70,8 @@
     "feature_image_alt",
     "feature_image_caption"
   ],
-  "gift_links": [
-    "token",
-    "post_id"
-  ],
-  "post_gift_links": [
-    "post_id",
-    "gift_link_token"
-  ],
+  "gift_links": ["token", "post_id"],
+  "post_gift_links": ["post_id", "gift_link_token"],
   "users": [
     "id",
     "name",
@@ -106,46 +100,13 @@
     "meta_description",
     "tour"
   ],
-  "posts_authors": [
-    "id",
-    "post_id",
-    "author_id"
-  ],
-  "roles": [
-    "id",
-    "name",
-    "description"
-  ],
-  "roles_users": [
-    "id",
-    "role_id",
-    "user_id"
-  ],
-  "permissions": [
-    "id",
-    "name",
-    "object_type",
-    "action_type",
-    "object_id"
-  ],
-  "permissions_users": [
-    "id",
-    "user_id",
-    "permission_id"
-  ],
-  "permissions_roles": [
-    "id",
-    "role_id",
-    "permission_id"
-  ],
-  "settings": [
-    "id",
-    "group",
-    "key",
-    "value",
-    "type",
-    "flags"
-  ],
+  "posts_authors": ["id", "post_id", "author_id"],
+  "roles": ["id", "name", "description"],
+  "roles_users": ["id", "role_id", "user_id"],
+  "permissions": ["id", "name", "object_type", "action_type", "object_id"],
+  "permissions_users": ["id", "user_id", "permission_id"],
+  "permissions_roles": ["id", "role_id", "permission_id"],
+  "settings": ["id", "group", "key", "value", "type", "flags"],
   "tags": [
     "id",
     "name",
@@ -167,30 +128,11 @@
     "canonical_url",
     "accent_color"
   ],
-  "posts_tags": [
-    "id",
-    "post_id",
-    "tag_id"
-  ],
-  "invites": [
-    "id",
-    "role_id",
-    "status",
-    "token",
-    "email"
-  ],
-  "brute": [
-    "key"
-  ],
-  "rate_limits": [
-    "key"
-  ],
-  "sessions": [
-    "id",
-    "session_id",
-    "user_id",
-    "session_data"
-  ],
+  "posts_tags": ["id", "post_id", "tag_id"],
+  "invites": ["id", "role_id", "status", "token", "email"],
+  "brute": ["key"],
+  "rate_limits": ["key"],
+  "sessions": ["id", "session_id", "user_id", "session_data"],
   "user_accounts": [
     "id",
     "user_id",
@@ -202,33 +144,10 @@
     "scope",
     "password"
   ],
-  "user_sessions": [
-    "id",
-    "user_id",
-    "token",
-    "ip_address",
-    "user_agent",
-    "origin"
-  ],
-  "verifications": [
-    "id",
-    "identifier",
-    "value"
-  ],
-  "user_two_factors": [
-    "id",
-    "user_id",
-    "secret",
-    "backup_codes"
-  ],
-  "integrations": [
-    "id",
-    "type",
-    "name",
-    "slug",
-    "icon_image",
-    "description"
-  ],
+  "user_sessions": ["id", "user_id", "token", "ip_address", "user_agent", "origin"],
+  "verifications": ["id", "identifier", "value"],
+  "user_two_factors": ["id", "user_id", "secret", "backup_codes"],
+  "integrations": ["id", "type", "name", "slug", "icon_image", "description"],
   "webhooks": [
     "id",
     "event",
@@ -240,20 +159,8 @@
     "last_triggered_status",
     "last_triggered_error"
   ],
-  "api_keys": [
-    "id",
-    "type",
-    "secret",
-    "role_id",
-    "integration_id",
-    "user_id",
-    "last_seen_version"
-  ],
-  "mobiledoc_revisions": [
-    "id",
-    "post_id",
-    "mobiledoc"
-  ],
+  "api_keys": ["id", "type", "secret", "role_id", "integration_id", "user_id", "last_seen_version"],
+  "mobiledoc_revisions": ["id", "post_id", "mobiledoc"],
   "post_revisions": [
     "id",
     "post_id",
@@ -305,35 +212,12 @@
     "portal_description",
     "redemption_type"
   ],
-  "benefits": [
-    "id",
-    "name",
-    "slug"
-  ],
-  "products_benefits": [
-    "id",
-    "product_id",
-    "benefit_id"
-  ],
-  "tier_requirements": [
-    "requirement",
-    "tier_scope",
-    "countries"
-  ],
-  "tier_requirement_tiers": [
-    "requirement",
-    "product_id"
-  ],
-  "members_products": [
-    "id",
-    "member_id",
-    "product_id"
-  ],
-  "posts_products": [
-    "id",
-    "post_id",
-    "product_id"
-  ],
+  "benefits": ["id", "name", "slug"],
+  "products_benefits": ["id", "product_id", "benefit_id"],
+  "tier_requirements": ["requirement", "tier_scope", "countries"],
+  "tier_requirement_tiers": ["requirement", "product_id"],
+  "members_products": ["id", "member_id", "product_id"],
+  "posts_products": ["id", "post_id", "product_id"],
   "members_created_events": [
     "id",
     "member_id",
@@ -351,27 +235,10 @@
     "source",
     "batch_id"
   ],
-  "members_cancel_events": [
-    "id",
-    "member_id",
-    "from_plan"
-  ],
-  "members_payment_events": [
-    "id",
-    "member_id",
-    "currency",
-    "source"
-  ],
-  "members_login_events": [
-    "id",
-    "member_id"
-  ],
-  "members_email_change_events": [
-    "id",
-    "member_id",
-    "to_email",
-    "from_email"
-  ],
+  "members_cancel_events": ["id", "member_id", "from_plan"],
+  "members_payment_events": ["id", "member_id", "currency", "source"],
+  "members_login_events": ["id", "member_id"],
+  "members_email_change_events": ["id", "member_id", "to_email", "from_email"],
   "members_metafield_change_events": [
     "id",
     "member_id",
@@ -380,19 +247,8 @@
     "source",
     "metafields"
   ],
-  "members_status_events": [
-    "id",
-    "member_id",
-    "from_status",
-    "to_status",
-    "batch_id"
-  ],
-  "members_product_events": [
-    "id",
-    "member_id",
-    "product_id",
-    "action"
-  ],
+  "members_status_events": ["id", "member_id", "from_status", "to_status", "batch_id"],
+  "members_product_events": ["id", "member_id", "product_id", "action"],
   "members_paid_subscription_events": [
     "id",
     "type",
@@ -403,21 +259,9 @@
     "currency",
     "source"
   ],
-  "labels": [
-    "id",
-    "name",
-    "slug"
-  ],
-  "members_labels": [
-    "id",
-    "member_id",
-    "label_id"
-  ],
-  "segments": [
-    "id",
-    "name",
-    "filter"
-  ],
+  "labels": ["id", "name", "slug"],
+  "members_labels": ["id", "member_id", "label_id"],
+  "segments": ["id", "name", "filter"],
   "members_metafields": [
     "id",
     "namespace",
@@ -428,12 +272,7 @@
     "status",
     "member_access"
   ],
-  "members_metafield_bindings": [
-    "id",
-    "port",
-    "metafield_namespace",
-    "metafield_key"
-  ],
+  "members_metafield_bindings": ["id", "port", "metafield_namespace", "metafield_key"],
   "members_metafield_values": [
     "metafield_namespace",
     "metafield_key",
@@ -443,13 +282,7 @@
     "written_by_type",
     "written_by_id"
   ],
-  "members_stripe_customers": [
-    "id",
-    "member_id",
-    "customer_id",
-    "name",
-    "email"
-  ],
+  "members_stripe_customers": ["id", "member_id", "customer_id", "name", "email"],
   "subscriptions": [
     "id",
     "type",
@@ -478,10 +311,7 @@
     "plan_interval",
     "plan_currency"
   ],
-  "members_current_subscription": [
-    "member_id",
-    "subscription_id"
-  ],
+  "members_current_subscription": ["member_id", "subscription_id"],
   "members_subscription_created_events": [
     "id",
     "member_id",
@@ -499,18 +329,8 @@
     "utm_content",
     "batch_id"
   ],
-  "offer_redemptions": [
-    "id",
-    "offer_id",
-    "member_id",
-    "subscription_id"
-  ],
-  "members_subscribe_events": [
-    "id",
-    "member_id",
-    "source",
-    "newsletter_id"
-  ],
+  "offer_redemptions": ["id", "offer_id", "member_id", "subscription_id"],
+  "members_subscribe_events": ["id", "member_id", "source", "newsletter_id"],
   "machine_payment_events": [
     "id",
     "post_id",
@@ -539,11 +359,7 @@
     "utm_content",
     "donation_message"
   ],
-  "stripe_products": [
-    "id",
-    "product_id",
-    "stripe_product_id"
-  ],
+  "stripe_products": ["id", "product_id", "stripe_product_id"],
   "stripe_prices": [
     "id",
     "stripe_price_id",
@@ -554,20 +370,8 @@
     "interval",
     "description"
   ],
-  "stripe_checkout_config": [
-    "id",
-    "slug",
-    "design"
-  ],
-  "actions": [
-    "id",
-    "resource_id",
-    "resource_type",
-    "actor_id",
-    "actor_type",
-    "event",
-    "context"
-  ],
+  "stripe_checkout_config": ["id", "slug", "design"],
+  "actions": ["id", "resource_id", "resource_type", "actor_id", "actor_type", "event", "context"],
   "emails": [
     "id",
     "post_id",
@@ -613,72 +417,17 @@
     "severity",
     "event_id"
   ],
-  "tokens": [
-    "id",
-    "token",
-    "uuid",
-    "data"
-  ],
-  "snippets": [
-    "id",
-    "name",
-    "mobiledoc",
-    "lexical"
-  ],
-  "custom_theme_settings": [
-    "id",
-    "theme",
-    "key",
-    "type",
-    "value"
-  ],
-  "members_newsletters": [
-    "id",
-    "member_id",
-    "newsletter_id"
-  ],
-  "comments": [
-    "id",
-    "post_id",
-    "member_id",
-    "parent_id",
-    "in_reply_to_id",
-    "status",
-    "html"
-  ],
-  "comment_likes": [
-    "id",
-    "comment_id",
-    "member_id"
-  ],
-  "comment_reports": [
-    "id",
-    "comment_id",
-    "member_id"
-  ],
-  "jobs": [
-    "id",
-    "name",
-    "status",
-    "metadata"
-  ],
-  "members_feedback": [
-    "id",
-    "member_id",
-    "post_id"
-  ],
-  "suppressions": [
-    "id",
-    "email",
-    "email_id",
-    "reason"
-  ],
-  "email_spam_complaint_events": [
-    "id",
-    "member_id",
-    "email_id",
-    "email_address"
-  ],
+  "tokens": ["id", "token", "uuid", "data"],
+  "snippets": ["id", "name", "mobiledoc", "lexical"],
+  "custom_theme_settings": ["id", "theme", "key", "type", "value"],
+  "members_newsletters": ["id", "member_id", "newsletter_id"],
+  "comments": ["id", "post_id", "member_id", "parent_id", "in_reply_to_id", "status", "html"],
+  "comment_likes": ["id", "comment_id", "member_id"],
+  "comment_reports": ["id", "comment_id", "member_id"],
+  "jobs": ["id", "name", "status", "metadata"],
+  "members_feedback": ["id", "member_id", "post_id"],
+  "suppressions": ["id", "email", "email_id", "reason"],
+  "email_spam_complaint_events": ["id", "member_id", "email_id", "email_address"],
   "mentions": [
     "id",
     "source",
@@ -693,51 +442,13 @@
     "resource_type",
     "payload"
   ],
-  "milestones": [
-    "id",
-    "type",
-    "currency"
-  ],
-  "collections": [
-    "id",
-    "title",
-    "slug",
-    "description",
-    "type",
-    "filter",
-    "feature_image"
-  ],
-  "collections_posts": [
-    "id",
-    "collection_id",
-    "post_id"
-  ],
-  "recommendations": [
-    "id",
-    "url",
-    "title",
-    "excerpt",
-    "featured_image",
-    "favicon",
-    "description"
-  ],
-  "recommendation_click_events": [
-    "id",
-    "recommendation_id",
-    "member_id"
-  ],
-  "recommendation_subscribe_events": [
-    "id",
-    "recommendation_id",
-    "member_id"
-  ],
-  "outbox": [
-    "id",
-    "event_type",
-    "status",
-    "payload",
-    "message"
-  ],
+  "milestones": ["id", "type", "currency"],
+  "collections": ["id", "title", "slug", "description", "type", "filter", "feature_image"],
+  "collections_posts": ["id", "collection_id", "post_id"],
+  "recommendations": ["id", "url", "title", "excerpt", "featured_image", "favicon", "description"],
+  "recommendation_click_events": ["id", "recommendation_id", "member_id"],
+  "recommendation_subscribe_events": ["id", "recommendation_id", "member_id"],
+  "outbox": ["id", "event_type", "status", "payload", "message"],
   "email_design_settings": [
     "id",
     "slug",
@@ -760,13 +471,7 @@
     "sender_email",
     "sender_reply_to"
   ],
-  "automations": [
-    "id",
-    "status",
-    "name",
-    "description",
-    "slug"
-  ],
+  "automations": ["id", "status", "name", "description", "slug"],
   "automation_trigger_rules": [
     "id",
     "automation_id",
@@ -776,11 +481,7 @@
     "product_id",
     "label_id"
   ],
-  "automation_actions": [
-    "id",
-    "automation_id",
-    "type"
-  ],
+  "automation_actions": ["id", "automation_id", "type"],
   "automation_action_revisions": [
     "id",
     "action_id",
@@ -788,28 +489,10 @@
     "email_lexical",
     "email_design_setting_id"
   ],
-  "redirects": [
-    "id",
-    "from",
-    "to",
-    "post_id",
-    "automation_action_revision_id"
-  ],
-  "members_click_events": [
-    "id",
-    "member_id",
-    "redirect_id"
-  ],
-  "automation_action_edges": [
-    "source_action_id",
-    "target_action_id"
-  ],
-  "automation_runs": [
-    "id",
-    "automation_id",
-    "member_id",
-    "member_email"
-  ],
+  "redirects": ["id", "from", "to", "post_id", "automation_action_revision_id"],
+  "members_click_events": ["id", "member_id", "redirect_id"],
+  "automation_action_edges": ["source_action_id", "target_action_id"],
+  "automation_runs": ["id", "automation_id", "member_id", "member_email"],
   "automation_run_steps": [
     "id",
     "automation_run_id",
@@ -871,11 +554,7 @@
     "outcome",
     "outcome_error"
   ],
-  "tinybird_syncs": [
-    "id",
-    "table_name",
-    "last_synced_id"
-  ],
+  "tinybird_syncs": ["id", "table_name", "last_synced_id"],
   "app_installations": [
     "id",
     "app_id",
@@ -896,8 +575,5 @@
     "source",
     "changes"
   ],
-  "jobs_outbox": [
-    "id",
-    "envelope"
-  ]
+  "jobs_outbox": ["id", "envelope"]
 }

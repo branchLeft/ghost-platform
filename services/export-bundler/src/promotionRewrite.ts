@@ -149,6 +149,21 @@ function replaceExact(text: string, pairs: readonly Pair[]): string {
   return pairs.reduce((out, [from, to]) => out.split(from).join(to), text);
 }
 
+/** What may follow a demo origin: the end, a path, query or fragment, a port, a quote, a bracket, space, or an escape. */
+const ORIGIN_END = String.raw`(?=$|[/?#"'\s\[\]()<>\\&]|:[0-9])`;
+
+/**
+ * Replaces each demo origin only where it is the whole host. A longer host that begins with the
+ * demo's (`demo.example.com`, `demo.example-two`) is another site and is left alone, and so is a
+ * host that ends with it (`my-demo.example`), because the character before must not extend it.
+ */
+function replaceOrigins(text: string, origins: readonly string[]): string {
+  if (origins.length === 0) return text;
+  const alternatives = origins.map((origin) => origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = new RegExp(`(?<![A-Za-z0-9.-])(?:${alternatives.join('|')})${ORIGIN_END}`, 'g');
+  return text.replace(pattern, PLACEHOLDER);
+}
+
 /**
  * The demo's export, rewritten for a JSON import into the tenant. Every demo
  * spelling of an uploaded file's content path becomes the URL the tenant
@@ -194,7 +209,6 @@ export function rewriteExport(exported: unknown, options: RewriteOptions): Rewri
 
   const origins = demoOriginForms(options.demoAddress);
   const uploads = uploadPairs(options.uploads, origins);
-  const hosts = longestFirst(origins.map((form) => [form, PLACEHOLDER] as const));
   const leftOut = new Set(options.leaveOut ?? []);
   const unanswered = new Set<string>();
   for (const [table, rows] of Object.entries(data)) {
@@ -204,7 +218,7 @@ export function rewriteExport(exported: unknown, options: RewriteOptions): Rewri
         if (leftOut.has(`${table}.${column}`)) continue;
         const value = row[column];
         if (typeof value !== 'string') continue;
-        const rewritten = replaceExact(replaceExact(value, uploads), hosts);
+        const rewritten = replaceOrigins(replaceExact(value, uploads), origins);
         row[column] = rewritten;
         for (const match of rewritten.matchAll(UNANSWERED)) unanswered.add(match[0].trimEnd());
       }
