@@ -142,7 +142,8 @@ export type LedgerStep =
   | 'import-reset'
   | 'publishing-told'
   | 'reopen-refused'
-  | 'stopped-after-publish';
+  | 'stopped-after-publish'
+  | 'person-needed';
 
 /** One fact about a promotion, appended in order. Never a key except the public half. */
 export interface AttemptEvent {
@@ -240,10 +241,24 @@ const DEMO_SLOT = /^demo-[0-9]{1,2}$/;
 const HOSTNAME = /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/;
 
 /** A tenant host reply as the executor needs it: done, a permanent refusal, or a retry. */
+/**
+ * The two refusals of `import-reset` that no controller can settle: somebody used the site while a killed reset was
+ * unfinished (`reset-site-changed`), or a reset is still unfinished (`reset-unfinished`). Nothing may be emptied and a
+ * person must decide. Each ends the attempt under its own word, which is also the failure reason the store is given.
+ */
+export const PERSON_WORDS = ['reset-site-changed', 'reset-unfinished'] as const;
+export class ResetNeedsPerson extends ImportRefusal {
+  constructor(word: string) {
+    super(word);
+    this.name = 'ResetNeedsPerson';
+  }
+}
+
 function tenantOk(reply: EntryReply, verb: string): EntryReply {
   if (reply.code === ENTRY_EXIT.done) return reply;
   const word = reply.stderr.replace(/^refused: /m, '').split('\n')[0] ?? '';
   if (reply.code === ENTRY_EXIT.refused) {
+    if (verb === 'import-reset' && (PERSON_WORDS as readonly string[]).includes(word)) throw new ResetNeedsPerson(word);
     throw new PermanentStepError(`tenant entry refused ${verb} with ${/^[a-z-]{1,40}$/.test(word) ? word : 'unreadable'}`);
   }
   if (reply.code === ENTRY_EXIT.usage) throw new PermanentStepError(`tenant entry did not understand ${verb}`);
@@ -819,10 +834,15 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
         promotionId,
         step: 'failure',
         failedStep: request.id,
-        reason: failure.message.slice(0, 120),
+        reason: error instanceof ResetNeedsPerson ? error.reason : failure.message.slice(0, 120),
         approvalId: text(request.inputs['approval_id']),
         at: deps.now().toISOString(),
       });
+      // A refusal that needs a person tells the owner at its first occurrence, once, by request and word: no customer data.
+      if (error instanceof ResetNeedsPerson && !hasStep(await deps.ledger.history(promotionId), 'person-needed')) {
+        await deps.alert?.(`promotion ${promotionId}: the tenant host refused to reset the earlier import (${error.reason}); a person must decide`);
+        await deps.ledger.append({ promotionId, step: 'person-needed', reason: error.reason, at: deps.now().toISOString() });
+      }
       await settleOne(deps, promotionId);
       throw failure;
     }

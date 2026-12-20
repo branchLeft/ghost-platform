@@ -333,3 +333,42 @@ describe('before a site is published, its host is told', () => {
     expect(await w.tenantStream('site-a', header('attempt-1'), bytes)).toMatchObject({ code: 0 });
   });
 });
+
+describe('a reset that needs a person', () => {
+  const lastFailureReason = (config: { promotionDir: string }): string | undefined => {
+    const events = readFileSync(join(config.promotionDir, `ledger-${PROMO}.jsonl`), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as { step: string; reason?: string });
+    return events.filter((e) => e.step === 'failure').at(-1)?.reason;
+  };
+  const fresh = (): PromotionRecord => ({ ...RECORD, approval: { approval_id: 'approval-2', approved_at: '2026-12-20T10:00:00.000Z' } });
+  const again = (w: PromotionWorld, config: Parameters<typeof wiredPorts>[1]) =>
+    executeOnboarding('approval-2', {
+      ...wiredPorts(w, config, { record: () => fresh() }, NOW, 99),
+      approvals: { find: async () => ({ ...APPROVAL, approvalId: 'approval-2' }) },
+    });
+
+  for (const word of ['reset-site-changed', 'reset-unfinished']) {
+    it(`${word}: the attempt ends under its own reason, the demo is open, the owner is told once by request and word, and a fresh approval fails the same way without a second alert`, async () => {
+      const w = new PromotionWorld();
+      const config = configIn(dir);
+      w.resetRefusal = word;
+      expect(await w.runWith(wiredPorts(w, config, portal(config)))).toMatchObject({ status: 'stopped' });
+      expect(lastFailureReason(config)).toBe(word);
+      expect(w.demoOpen).toBe(true);
+      expect(w.published).toBe(false);
+      expect(marks(config)).toBe(1);
+      expect(w.alerts).toHaveLength(1);
+      expect(w.alerts[0]).toContain(PROMO);
+      expect(w.alerts[0]).toContain(word);
+      expect(w.alerts[0]).not.toContain(TENANT_ID);
+      // The owner approves again: the host still refuses, and the customer still works in the demo.
+      expect(await again(w, config)).toMatchObject({ status: 'stopped' });
+      expect(lastFailureReason(config)).toBe(word);
+      expect(w.demoOpen).toBe(true);
+      expect(w.alerts).toHaveLength(1);
+      expect(w.invariants()).toEqual([]);
+    });
+  }
+});

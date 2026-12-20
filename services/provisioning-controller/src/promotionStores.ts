@@ -84,6 +84,7 @@ const LEDGER_STEPS: readonly LedgerStep[] = [
   'publishing-told',
   'reopen-refused',
   'stopped-after-publish',
+  'person-needed',
   'drain-demo',
   'export-demo',
   'bundle-stored',
