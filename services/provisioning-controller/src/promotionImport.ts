@@ -20,7 +20,6 @@ export const IMPORT_STEP_IDS = [
   'export-demo',
   'import-promotion',
   'confirm-import-status',
-  'take-first-dump',
 ] as const;
 
 /** The fields the approval document carries, in the contract's order. Exactly these, none empty. */
@@ -75,6 +74,43 @@ export class ImportRefusal extends Error {
     );
     this.name = 'ImportRefusal';
   }
+}
+
+/**
+ * The consent a promotion request carries, in the shape the provisioning API stores it (#1531):
+ * the customer's consent id, the time it was recorded, and the version of the words shown.
+ */
+export interface StoredConsent {
+  readonly id: string;
+  readonly recorded_at: string;
+  readonly wording_version: string;
+}
+
+/** A stored promotion request, as the controller's store holds it: consent is `null` or absent until recorded. */
+export interface StoredPromotionRequest {
+  readonly request_id: string;
+  readonly tenant_id: string;
+  readonly demo_id: string;
+  readonly state: string;
+  readonly approval: { readonly approval_id: string; readonly approved_at: string } | null;
+  readonly consent?: StoredConsent | null;
+}
+
+/**
+ * The approval's record, read from the stored request. A request with no consent on it is refused
+ * by name: the approval document is never filled for a customer who did not consent.
+ */
+export function promotionRecordOf(request: StoredPromotionRequest): PromotionRecord {
+  const consent = request.consent;
+  if (consent === null || consent === undefined) throw new ImportRefusal('consent-missing', ['consent']);
+  return {
+    request_id: request.request_id,
+    tenant_id: request.tenant_id,
+    demo_id: request.demo_id,
+    state: request.state,
+    approval: request.approval,
+    consent,
+  };
 }
 
 export interface ApprovalDocument {
