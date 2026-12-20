@@ -43,6 +43,8 @@ const zState = z.strictObject({
   tickets: z.array(zTicket).default([]),
   // A state written before departures existed has none.
   departures: z.array(zDeparture).default([]),
+  // The requests recorded PROMOTED, by request id: written by the store, so read back by it.
+  promoted: z.array(z.string().min(1)).optional(),
 });
 
 export class StateFileError extends Error {
