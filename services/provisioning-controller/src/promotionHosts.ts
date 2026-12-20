@@ -477,18 +477,6 @@ async function settleUndrain(deps: PromotionDeps, promotionId: string): Promise<
   if (lastDrainFact(history)?.step === 'undrain-pending') await sendUndrain(deps, promotionId, history);
 }
 
-/**
- * Undrains the demo after a failure before PROMOTED: exactly what was drained. Not when nothing is
- * closed, and never once publishing may have happened (a `publish-attempt` is in the ledger).
- */
-async function undrainAfterFailure(deps: PromotionDeps, promotionId: string): Promise<void> {
-  const history = await deps.ledger.history(promotionId);
-  if (hasStep(history, 'publish-attempt')) return;
-  const last = lastDrainFact(history)?.step;
-  if (last !== 'drain-asked' && last !== 'drain-demo' && last !== 'undrain-pending') return;
-  await sendUndrain(deps, promotionId, history);
-}
-
 // ---- the tenant host ----
 
 async function readStatus(deps: PromotionDeps, id: Identity) {
