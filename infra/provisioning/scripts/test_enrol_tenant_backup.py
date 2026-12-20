@@ -57,6 +57,7 @@ class FakeSpareStore:
         self.put_error: Exception | None = None
         self.delete_error: Exception | None = None
         self.corrupt_reads = False
+        self.exists_error: Exception | None = None
 
     def put(self, key: str, data: bytes) -> None:
         if self.put_error is not None:
@@ -70,6 +71,8 @@ class FakeSpareStore:
         return data + b"x" if self.corrupt_reads else data
 
     def exists(self, key: str) -> bool:
+        if self.exists_error is not None:
+            raise self.exists_error
         return key in self.objects
 
     def delete(self, key: str) -> None:
@@ -83,11 +86,14 @@ class FakeDumpBucket:
 
     def __init__(self) -> None:
         self.objects: dict[tuple[str, str], bytes] = {}
+        self.list_error: Exception | None = None
 
     def put(self, copy: str, key: str, data: bytes) -> None:
         self.objects[(copy, key)] = data
 
     def list(self, copy: rd.DrillCopy, prefix: str) -> list[str]:
+        if self.list_error is not None:
+            raise self.list_error
         return sorted(key for (name, key) in self.objects if name == copy.name and key.startswith(prefix))
 
     def get(self, copy: rd.DrillCopy, key: str) -> bytes:
@@ -877,6 +883,34 @@ class HealedByTheNextRunTests(WorldCase):
         self.assertEqual(len(world.minted), 2)
 
 
+class TemporaryFaultTests(WorldCase):
+    """A store that cannot be reached for a moment is not a refusal for the owner to look at: nothing
+    changed, and the next run tries again (exit 7, which the controller's side reads as incomplete)."""
+
+    def test_the_dump_listing_being_unreachable_changes_nothing_and_says_try_again(self) -> None:
+        world = self.world
+        world.bucket.list_error = OSError("connection reset")
+        before = world.state()
+        self.assertEqual(world.enrol("bravo"), et.EXIT_TRY_AGAIN, world.stderr)
+        self.assertEqual(world.state(), before)
+        self.assertEqual(world.minted, [])
+
+    def test_the_spare_store_being_unreachable_changes_nothing_and_says_try_again(self) -> None:
+        world = self.world
+        world.store.exists_error = OSError("connection reset")
+        before = world.state()
+        self.assertEqual(world.enrol("bravo"), et.EXIT_TRY_AGAIN, world.stderr)
+        self.assertEqual(world.state(), before)
+        self.assertEqual(world.minted, [])
+
+    def test_once_reachable_the_same_tenant_enrols(self) -> None:
+        world = self.world
+        world.store.exists_error = OSError("connection reset")
+        self.assertEqual(world.enrol("bravo"), et.EXIT_TRY_AGAIN, world.stderr)
+        world.store.exists_error = None
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+
+
 class RepairTests(WorldCase):
     """A kill half way is repaired with the same key; a key is never replaced."""
 
@@ -903,6 +937,32 @@ class RepairTests(WorldCase):
         self.assertEqual(code, 0, world.stderr)
         self.assertEqual(len(world.minted), 1)
         self.assertFalse((world.identity_dir / ".bravo.key.tmp").exists())
+
+    def test_a_death_between_linking_the_identity_and_removing_its_temp_name_is_repaired(self) -> None:
+        """The identity is linked to its final name, then the temp name is removed. A death between the
+        two left both names for one file, and every later run said `half enrolled` (exit 3) for good."""
+        world = self.world
+        world.store.put_error = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            world.enrol("bravo")
+        world.store.put_error = None
+        os.link(world.identity_dir / "bravo.key", world.identity_dir / ".bravo.key.tmp")
+        first_identity = (world.identity_dir / "bravo.key").read_bytes()
+        code = world.enrol("bravo")
+        self.assertEqual(code, 0, world.stderr)
+        self.assertEqual(len(world.minted), 1, "a second key must not be minted")
+        self.assertEqual((world.identity_dir / "bravo.key").read_bytes(), first_identity)
+        self.assertFalse((world.identity_dir / ".bravo.key.tmp").exists())
+
+    def test_a_temp_name_that_is_a_different_file_from_the_identity_is_still_refused(self) -> None:
+        world = self.world
+        world.store.put_error = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            world.enrol("bravo")
+        world.store.put_error = None
+        (world.identity_dir / ".bravo.key.tmp").write_bytes(b"another file")
+        self.assertEqual(world.enrol("bravo"), et.EXIT_HALF_ENROLLED, world.stderr)
+        self.assertEqual(len(world.minted), 1)
 
     def test_a_spare_with_no_identity_is_never_replaced(self) -> None:
         world = self.world
