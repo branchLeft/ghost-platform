@@ -564,7 +564,11 @@ function pinsWithBundle(bytes) {
 }
 
 // A fake npm registry: the packument for the pinned version, and its tarball.
-function fakeRegistry({ tarball = TARBALL, entry = BUNDLE_BYTES, integrity = sha512(TARBALL) } = {}) {
+function fakeRegistry({
+  tarball = TARBALL,
+  entry = BUNDLE_BYTES,
+  integrity = sha512(TARBALL),
+} = {}) {
   return {
     fetchJson: async () => ({ dist: { integrity, tarball: 'https://example.invalid/p.tgz' } }),
     fetchBuffer: async () => tarball,
@@ -574,7 +578,12 @@ function fakeRegistry({ tarball = TARBALL, entry = BUNDLE_BYTES, integrity = sha
 
 test('a bump may change a vendored bundle only when the evaluator accepts the bundle bytes', () => {
   const pins = pinsWithBundle(BUNDLE_BYTES);
-  const r = run({ nameStatus: VENDOR_NAME, patch: patchOf(FROM_OLD, FROM_NEW), pinsAfter: pins, pinsBefore: pins });
+  const r = run({
+    nameStatus: VENDOR_NAME,
+    patch: patchOf(FROM_OLD, FROM_NEW),
+    pinsAfter: pins,
+    pinsBefore: pins,
+  });
   assert.equal(r.ok, true, r.problems.join('; '));
 });
 
@@ -686,7 +695,10 @@ test('the registry is asked for the package with its scope and slash fully encod
 
 test('a bundle whose pinned version is not a plain semantic version is refused before any request', async () => {
   const { vendoredProblems } = await import('./scripts/digest-line-scope.js');
-  const pins = pinsWithBundle(BUNDLE_BYTES).replace('"resolvedVersion":"2.72.67"', '"resolvedVersion":"2.72.67/../../x"');
+  const pins = pinsWithBundle(BUNDLE_BYTES).replace(
+    '"resolvedVersion":"2.72.67"',
+    '"resolvedVersion":"2.72.67/../../x"'
+  );
   let asked = 0;
   const problems = await vendoredProblems({
     paths: ['widgets/dist/portal.min.js'],

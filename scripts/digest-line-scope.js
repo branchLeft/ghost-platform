@@ -99,7 +99,14 @@ const sha512Of = (bytes) => `sha512-${createHash('sha512').update(bytes).digest(
 // its sha384 is the pin's; the npm registry's integrity for the pinned version is the
 // hash of the package tarball; and the tarball's copy of the file is byte-identical.
 // The fetchers and tarEntry are injected so the check can be tested without a network.
-export async function vendoredProblems({ paths, pinsText, readHead, fetchJson, fetchBuffer, tarEntry }) {
+export async function vendoredProblems({
+  paths,
+  pinsText,
+  readHead,
+  fetchJson,
+  fetchBuffer,
+  tarEntry,
+}) {
   const rows = bundleRows(pinsText);
   const problems = [];
   for (const path of paths) {
@@ -471,14 +478,25 @@ export async function runCli(argv, env, cwd = process.cwd(), fetchers = defaultF
     }
   })();
   const vendored = vendoredPaths(pinsAfter);
-  const changed = gitIn(['diff', '--name-status', '--no-renames', '--no-textconv', `${base}...${head}`])
+  const changed = gitIn([
+    'diff',
+    '--name-status',
+    '--no-renames',
+    '--no-textconv',
+    `${base}...${head}`,
+  ])
     .split('\n')
     .filter(Boolean)
     .map((l) => l.split('\t'))
     .filter(([status, path]) => status === 'M' && vendored.has(path))
     .map(([, path]) => path);
   const vendoredProblems = changed.length
-    ? await vendoredProblemsFor(changed, pinsAfter, (path) => gitIn(['show', `${head}:${path}`], null), fetchers)
+    ? await vendoredProblemsFor(
+        changed,
+        pinsAfter,
+        (path) => gitIn(['show', `${head}:${path}`], null),
+        fetchers
+      )
     : [];
   return main(argv, env, cwd, { vendoredProblems });
 }
