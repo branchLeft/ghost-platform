@@ -69,7 +69,7 @@ export interface RewriteOptions {
   /** The tenant's owner: every post's author after the rewrite. */
   readonly ownerId: string;
   /** Control only: `table.column` names left exactly as the demo has them. */
-  readonly leaveOut?: readonly string[];
+  readonly leaveOut?: readonly string[] | undefined;
 }
 
 export interface RewriteResult {
