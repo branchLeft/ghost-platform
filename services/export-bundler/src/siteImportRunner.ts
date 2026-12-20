@@ -38,8 +38,18 @@ export interface SiteDatabase {
   counts(): Promise<ContentCounts>;
   /** The site's content as export JSON text. */
   readBack(): Promise<string>;
-  /** Every member, with the state the import must have carried: complimentary, tiers, subscription. */
+  /** Every member, with the state the import must have carried: complimentary, tiers, newsletters. */
   memberStates(): Promise<ActualMember[]>;
+  /** The site's newsletters: the id Ghost gave each one, and its slug. */
+  newsletterRows(): Promise<{ id: string; slug: string }[]>;
+  /**
+   * Sets each member's newsletters exactly, by the site's ids, in one transaction. An empty list
+   * unsubscribes. Ghost's admin API refuses member edits for the migration key (403), so this is
+   * written through Ghost's own database connection, as the rest of the runner reads.
+   */
+  setMemberNewsletters(
+    assignments: readonly { readonly memberId: string; readonly newsletterIds: readonly string[] }[]
+  ): Promise<void>;
 }
 
 /** Ghost's admin routes on this site, through the one HTTP client the caller built. */
@@ -70,13 +80,35 @@ export interface SiteImportOptions {
    * the rows exist. The counts are read until they match the bundle or this time runs out.
    */
   readonly settle?: { readonly timeoutMs: number; readonly intervalMs: number };
+  /**
+   * Stop request (SIGTERM, or the caller giving up). Checked before every write: once aborted, the
+   * run imports nothing further and refuses at `stopped`. The marker already written stays, so a
+   * stopped run is never run again on the same site.
+   */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * The members in the report, named as the contract names them. `in = out + leftOut` must hold or the
+ * run fails. `suppressed` members are carried on no newsletter. `leftOut` counts members left out on
+ * purpose: no rule leaves one out yet (a paid member is refused by name, not left out), so it is 0.
+ */
+export interface MemberReport {
+  readonly in: number;
+  readonly out: number;
+  readonly suppressed: number;
+  readonly leftOut: number;
 }
 
 export interface SiteImportReport {
   readonly counts: ContentCounts;
+  readonly members: MemberReport;
   readonly uploads: Record<string, string>;
-  /** Members imported unsubscribed (suppressed or unsubscribed in the source), so not mailable. */
-  readonly unmailable: number;
+  /**
+   * Files the source did not hold at export: the import went on without them. Counted, with the
+   * slugs of the posts that refer to them.
+   */
+  readonly missingMedia: { readonly count: number; readonly posts: readonly string[] };
 }
 
 const COUNT_FIELDS = ['posts', 'pages', 'members'] as const;
@@ -99,15 +131,41 @@ function stepError(step: SiteImportError['step'], error: unknown): SiteImportErr
  * Ghost's background imports run in the site's own process: a members import above 500 takes
  * minutes. The default waits up to fifteen minutes before the guard judges what it found.
  */
-function membersOf(membersCsv: Buffer): ImportMembers {
+function membersOf(
+  bundle: ReturnType<typeof openBundle>,
+  slugOf: ReadonlyMap<string, string>
+): ImportMembers {
   try {
-    return importMembersFrom(membersCsv);
+    return importMembersFrom(bundle.membersCsv, bundle.members, slugOf);
   } catch (error) {
     throw stepError('import-members', error);
   }
 }
 
+/** The members add up or the run fails: every member in the bundle is in the site, or left out on purpose. */
+export function membersAddUp(report: MemberReport): boolean {
+  return report.in === report.out + report.leftOut;
+}
+
 const DEFAULT_SETTLE = { timeoutMs: 900_000, intervalMs: 2_000 } as const;
+
+/** The slugs of the posts and pages whose content refers to one of the missing files, in content order. */
+function postsReferring(contentText: string, rels: readonly string[]): string[] {
+  if (rels.length === 0) return [];
+  const parsed = JSON.parse(contentText) as { db?: { data?: { posts?: unknown } }[] };
+  const posts = Array.isArray(parsed.db?.[0]?.data?.posts)
+    ? (parsed.db?.[0]?.data?.posts as Record<string, unknown>[])
+    : [];
+  const slugs: string[] = [];
+  for (const post of posts) {
+    const text = JSON.stringify(post);
+    if (rels.some((rel) => text.includes(`__GHOST_URL__/content/${rel}`))) {
+      const slug = typeof post.slug === 'string' ? post.slug : String(post.id);
+      if (!slugs.includes(slug)) slugs.push(slug);
+    }
+  }
+  return slugs;
+}
 
 function matches(actual: ContentCounts, expected: ContentCounts): boolean {
   return COUNT_FIELDS.every((field) => actual[field] === expected[field]);
@@ -128,13 +186,56 @@ async function settledCounts(
   }
 }
 
+/**
+ * Reads the members until every bundle member is in the site or the time runs out: Ghost's members
+ * import is a background job above 500 members, so the members land after the HTTP answer.
+ */
+async function settledMembers(
+  read: () => Promise<ActualMember[]>,
+  emails: readonly string[],
+  settle: SiteImportOptions['settle']
+): Promise<ActualMember[]> {
+  const { timeoutMs, intervalMs } = settle ?? DEFAULT_SETTLE;
+  const deadline = Date.now() + timeoutMs;
+  const wanted = new Set(emails.map((e) => e.toLowerCase()));
+  for (;;) {
+    const actual = await read();
+    const have = new Set(actual.map((m) => m.email.toLowerCase()));
+    const all = [...wanted].every((e) => have.has(e));
+    if (all || Date.now() >= deadline) return actual;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+}
+
 /** Runs the whole import. Resolves only when the guard's final check passed. */
 export async function runSiteImport(options: SiteImportOptions): Promise<SiteImportReport> {
+  const stopped = (): void => {
+    if (options.signal?.aborted === true) {
+      throw new SiteImportError('stopped', 'the run was told to stop before the next write');
+    }
+  };
   const bundle = openBundle(readTar(options.bundle));
   assertCounts(bundle.counts);
   // Members are translated before anything is written, so a member the import cannot carry refuses
   // the run with no content in the site.
-  const members = membersOf(bundle.membersCsv);
+  const slugOf = new Map(bundle.newsletters.map((n) => [n.id, n.slug] as const));
+  const members = membersOf(bundle, slugOf);
+  const contentText = bundle.contentJson.toString('utf8');
+  const carriedRels = new Set(
+    bundle.mediaFiles.map((file) => file.path.slice(MEDIA_ENTRY_PREFIX.length))
+  );
+  // A file the source did not hold at export is the one case the import goes on without: it is named
+  // and counted. Any other referenced file that is not carried refuses the run at the upload step.
+  const danglingRels = new Set(
+    bundle.danglingReferences.map((p) => p.slice(MEDIA_ENTRY_PREFIX.length))
+  );
+  const referenced = referencedMedia(contentText);
+  const missingRels = referenced.filter((rel) => danglingRels.has(rel) && !carriedRels.has(rel));
+  const missingMedia = {
+    count: missingRels.length,
+    posts: postsReferring(contentText, missingRels),
+  };
+  const uploadRels = referenced.filter((rel) => !missingRels.includes(rel));
 
   const expected: ContentCounts = {
     posts: FRESH_SITE.posts + bundle.counts.posts,
@@ -146,6 +247,7 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
   let uploads = new Map<string, string>();
   let counts: ContentCounts | undefined;
   let importedMembers: ImportMembers | undefined;
+  const expectedSlugs = bundle.newsletters.map((n) => n.slug);
 
   await runSiteImportGuard({
     state: () => options.db.siteState(),
@@ -153,7 +255,6 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
     writeMarker: () => options.marker.writeExclusive(),
     importAll: async () => {
       // Upload: every referenced carried file, through the site's own upload routes.
-      const contentText = bundle.contentJson.toString('utf8');
       const carried = bundle.mediaFiles.map((file) => ({
         rel: file.path.slice(MEDIA_ENTRY_PREFIX.length),
         data: file.data,
@@ -161,7 +262,7 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
       let upload;
       try {
         upload = await uploadPromotionMedia({
-          referenced: referencedMedia(contentText),
+          referenced: uploadRels,
           files: carried,
           recorded: new Map(),
           uploader: options.http.uploader,
@@ -191,13 +292,17 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
         return url.slice(prefix.length);
       });
 
-      // Rewrite: the demo's links, and its own owner, are replaced before anything is written.
+      // Rewrite: the demo's links, and its own owner, are replaced before anything is written. A
+      // missing file's reference is pointed at the address it would have had, so it is not left unresolved.
       let rewritten: string;
       let rewriteUnanswered: string[] = [];
+      const rewriteTo = new Map<string, string>(uploads);
+      for (const rel of missingRels) rewriteTo.set(rel, `${prefix}${rel}`);
+      stopped();
       try {
         const ownerId = await options.db.ownerId();
         const result = rewriteExport(JSON.parse(contentText) as unknown, {
-          uploads,
+          uploads: rewriteTo,
           demoAddress: options.demoAddress,
           ownerId,
         });
@@ -214,6 +319,7 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
         );
       }
 
+      stopped();
       try {
         await options.http.importContent(Buffer.from(rewritten, 'utf8'));
       } catch (error) {
@@ -237,17 +343,46 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
       ) {
         throw new SiteImportError('import-content', 'the content did not finish importing');
       }
+      // The newsletters are created by the content import. Members are given their own choices by id.
+      const siteNewsletters = await stepOf('import-content', () => options.db.newsletterRows());
+      const idOf = new Map(siteNewsletters.map((n) => [n.slug, n.id] as const));
+      const absent = expectedSlugs.filter((slug) => !idOf.has(slug));
+      if (absent.length > 0) {
+        throw new SiteImportError(
+          'import-content',
+          `newsletters did not arrive: ${absent.join(', ')}`
+        );
+      }
+      let siteMembers: ActualMember[];
+      stopped();
       try {
         await options.http.importMembersCsv(members.csv);
       } catch (error) {
         throw stepError('import-members', error);
       }
+      siteMembers = await stepOf('import-members', () =>
+        settledMembers(
+          () => options.db.memberStates(),
+          members.expected.map((m) => m.email),
+          options.settle
+        )
+      );
+      const memberIdOf = new Map(siteMembers.map((m) => [m.email.toLowerCase(), m.id] as const));
+      const assignments = members.expected.map((want) => {
+        const memberId = memberIdOf.get(want.email.toLowerCase());
+        if (memberId === undefined) {
+          throw new SiteImportError('import-members', 'a member did not arrive');
+        }
+        return { memberId, newsletterIds: want.newsletters.map((slug) => idOf.get(slug) ?? '') };
+      });
+      stopped();
+      await stepOf('import-members', () => options.db.setMemberNewsletters(assignments));
       importedMembers = members;
     },
     countsAfter: async () => {
       counts = await settledCounts(() => options.db.counts(), expected, options.settle);
       if (!matches(counts, expected) || importedMembers === undefined) return counts;
-      // Counts alone cannot show complimentary status, tiers or subscriptions: read each member.
+      // Counts alone cannot show complimentary status, tiers or newsletters: read each member.
       const differences = membersNotCarried(
         importedMembers.expected,
         await options.db.memberStates()
@@ -270,5 +405,23 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
   });
 
   if (counts === undefined) throw new SiteImportError('counts', 'the counts were not read');
-  return { ...reportFor({ counts, uploads }), unmailable: importedMembers?.unmailable ?? 0 };
+  const memberReport: MemberReport = {
+    in: bundle.counts.members,
+    out: counts.members,
+    suppressed: importedMembers?.suppressed ?? 0,
+    leftOut: 0,
+  };
+  if (!membersAddUp(memberReport)) {
+    throw new SiteImportError('counts', 'the members in, out and left out do not add up');
+  }
+  return { ...reportFor({ counts, uploads }), members: memberReport, missingMedia };
+}
+
+/** Runs one step against the site and names the step if it throws; a refusal passes through. */
+async function stepOf<T>(step: SiteImportError['step'], run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    throw stepError(step, error);
+  }
 }

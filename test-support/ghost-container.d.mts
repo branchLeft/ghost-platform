@@ -9,6 +9,11 @@ export class GhostContainer {
   readonly name: string;
   readonly port: number;
   static start(extraEnv?: Record<string, string>): Promise<GhostContainer>;
-  request(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<ContainerReply>;
+  request(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers?: Record<string, string>
+  ): Promise<ContainerReply>;
   remove(): void;
 }

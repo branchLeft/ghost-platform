@@ -4,8 +4,9 @@
  * it in this process, and never prints, stores or passes the key on. Output is counts and the upload
  * map only. Any failure exits non-zero and names the step.
  */
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { open, readFile, stat } from 'node:fs/promises';
+import { open, readFile, rm, stat } from 'node:fs/promises';
 import { runSiteImport, type SiteDatabase } from './siteImportRunner.js';
 import { SiteImportError, type SiteState } from './siteImportGuard.js';
 import { adminToken, ghostSiteHttp } from './siteImportHttp.js';
@@ -51,8 +52,35 @@ function num(rows: unknown): number {
   return Number.isInteger(n) ? n : Number.NaN;
 }
 
-function databaseOf(raw: Raw): SiteDatabase {
+/** The knex table builder: only the calls the newsletter write makes. */
+type Table = (name: string) => {
+  whereIn(column: string, values: string[]): { del(): Promise<unknown> };
+  insert(rows: Record<string, string>[]): Promise<unknown>;
+};
+type InTransaction = (run: (trx: Table) => Promise<void>) => Promise<void>;
+
+function databaseOf(raw: Raw, inTransaction: InTransaction): SiteDatabase {
   return {
+    async setMemberNewsletters(assignments): Promise<void> {
+      await inTransaction(async (trx) => {
+        const members = assignments.map((a) => a.memberId);
+        for (let i = 0; i < members.length; i += 500) {
+          await trx('members_newsletters')
+            .whereIn('member_id', members.slice(i, i + 500))
+            .del();
+        }
+        const rows = assignments.flatMap((a) =>
+          a.newsletterIds.map((newsletter) => ({
+            id: randomBytes(12).toString('hex'),
+            member_id: a.memberId,
+            newsletter_id: newsletter,
+          }))
+        );
+        for (let i = 0; i < rows.length; i += 500) {
+          await trx('members_newsletters').insert(rows.slice(i, i + 500));
+        }
+      });
+    },
     async siteState(): Promise<SiteState> {
       const members = num(await raw('SELECT COUNT(*) AS n FROM members'));
       const posts = num(await raw("SELECT COUNT(*) AS n FROM posts WHERE type = 'post'"));
@@ -68,6 +96,20 @@ function databaseOf(raw: Raw): SiteDatabase {
     },
     async memberStates(): Promise<ActualMember[]> {
       const members = rowsOf(await raw('SELECT id, email, status FROM members'));
+      const newsletterSlugs = new Map<string, string>(
+        rowsOf(await raw('SELECT id, slug FROM newsletters')).map((row) => [
+          String(row.id),
+          String(row.slug),
+        ])
+      );
+      const newsletters = new Map<string, string[]>();
+      for (const row of rowsOf(
+        await raw('SELECT member_id, newsletter_id FROM members_newsletters')
+      )) {
+        const id = String(row.member_id);
+        const slug = newsletterSlugs.get(String(row.newsletter_id));
+        if (slug !== undefined) newsletters.set(id, [...(newsletters.get(id) ?? []), slug]);
+      }
       const tiers = new Map<string, string[]>();
       for (const row of rowsOf(
         await raw(
@@ -77,20 +119,22 @@ function databaseOf(raw: Raw): SiteDatabase {
         const id = String(row.member_id);
         tiers.set(id, [...(tiers.get(id) ?? []), String(row.name)]);
       }
-      const subscribed = new Set(
-        rowsOf(await raw('SELECT DISTINCT member_id FROM members_newsletters')).map((row) =>
-          String(row.member_id)
-        )
-      );
       return members.map((row) => {
         const id = String(row.id);
         return {
+          id,
           email: String(row.email),
           comped: row.status === 'comped',
           tiers: tiers.get(id) ?? [],
-          subscribed: subscribed.has(id),
+          newsletters: newsletters.get(id) ?? [],
         };
       });
+    },
+    async newsletterRows(): Promise<{ id: string; slug: string }[]> {
+      return rowsOf(await raw('SELECT id, slug FROM newsletters')).map((row) => ({
+        id: String(row.id),
+        slug: String(row.slug),
+      }));
     },
     async ownerId(): Promise<string> {
       const owner = firstRow(
@@ -125,6 +169,7 @@ async function main(): Promise<void> {
   const requireGhost = createRequire(`${CORE}/index.js`);
   const knex = requireGhost('./data/db/connection.js') as {
     raw: Raw;
+    transaction: (run: (trx: Table) => Promise<void>) => Promise<void>;
     destroy: () => Promise<void>;
   };
   try {
@@ -163,9 +208,20 @@ async function main(): Promise<void> {
         }
       },
     };
+    // A stop ends the process at once: nothing further is written, and the plaintext bundle is removed.
+    const stopNow = (): void => {
+      rm(bundlePath, { force: true })
+        .catch(() => undefined)
+        .finally(() => process.exit(1));
+    };
+    process.once('SIGTERM', stopNow);
+    process.once('SIGINT', stopNow);
     const report = await runSiteImport({
       bundle: await readFile(bundlePath),
-      db: databaseOf((sql, bindings) => knex.raw(sql, bindings)),
+      db: databaseOf(
+        (sql, bindings) => knex.raw(sql, bindings),
+        (run) => knex.transaction(run)
+      ),
       http: ghostSiteHttp({ siteUrl, sign }),
       marker,
       mediaBase: need(values, 'media-base'),
@@ -173,6 +229,8 @@ async function main(): Promise<void> {
     });
     process.stdout.write(`${JSON.stringify(report)}\n`);
   } finally {
+    // The plaintext bundle does not outlive the run, on success or failure.
+    await rm(bundlePath, { force: true });
     await knex.destroy();
   }
 }

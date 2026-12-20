@@ -28,7 +28,8 @@ export type GuardStep =
   | 'counts'
   | 'readback'
   | 'addresses'
-  | 'fresh-site';
+  | 'fresh-site'
+  | 'stopped';
 
 /** What the site holds before any write. */
 export interface SiteState {
