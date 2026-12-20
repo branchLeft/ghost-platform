@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PromotionWorld } from '../support/promotionWorld.js';
+import { NOW, PromotionWorld } from '../support/promotionWorld.js';
 
 // A death after every write, then a second run, against stand-in hosts that keep their own state
 // between runs. Writes counted: the controller's history, its ledger and spool, and each host's own
@@ -44,7 +44,7 @@ async function writesOf(scenario: Scenario): Promise<number> {
 
 function assertEnd(world: PromotionWorld): void {
   expect(world.invariants()).toEqual([]);
-  expect(world.importsRun).toBeLessThanOrEqual(1);
+  expect(world.importsRun).toBeLessThanOrEqual(1 + world.resets);
   if (world.promoted) {
     expect(world.published).toBe(true);
     expect(world.demoOpen).toBe(false);
@@ -71,6 +71,75 @@ for (const scenario of SCENARIOS) {
         assertEnd(world);
         if (first !== 'died' && first.status === 'complete') expect(world.promoted).toBe(true);
         if (second !== 'died' && second.status === 'complete') expect(world.promoted).toBe(true);
+      });
+    }
+  });
+}
+
+// Every end is one of two: published, or reopened and approvable again. The approval runs out at each write
+// (with and without a first deploy that keeps refusing), and a death at each write is followed by a fresh approval.
+
+function assertWayOut(world: PromotionWorld): void {
+  expect(world.invariants()).toEqual([]);
+  if (world.promoted) {
+    expect(world.published).toBe(true);
+    expect(world.demoOpen).toBe(false);
+    return;
+  }
+  // Not published: the demo is the customer's, and the request is marked failed so a new approval can run.
+  expect(world.published).toBe(false);
+  expect(world.demoOpen).toBe(true);
+  expect(world.failedMarks.length).toBeGreaterThan(0);
+}
+
+async function passes(world: PromotionWorld, count: number): Promise<void> {
+  for (let i = 0; i < count; i += 1) await world.run().catch(() => undefined);
+}
+
+for (const scenario of SCENARIOS) {
+  const total = await writesOf(scenario);
+  for (const refusing of [false, true]) {
+    describe(`${scenario.name}${refusing ? ', first-deploy refusing' : ''}: the approval expires at each of its ${total} writes`, () => {
+      for (let at = 1; at <= total; at += 1) {
+        it(`expires at write ${at}`, async () => {
+          const world = new PromotionWorld();
+          scenario.setup(world);
+          world.markEndsApproval = true;
+          world.expireAt = at;
+          if (refusing) {
+            world.onHostCall = (label) => {
+              if (label === 'first-deploy' && world.clock.getTime() > NOW.getTime()) throw new Error('the host is away');
+            };
+          }
+          await passes(world, 6);
+          assertWayOut(world);
+          // And a fresh approval then runs through.
+          if (!world.promoted) {
+            world.onHostCall = undefined;
+            world.freshApproval();
+            await passes(world, 6);
+            expect(world.promoted).toBe(true);
+            expect(world.invariants()).toEqual([]);
+          }
+        });
+      }
+    });
+  }
+
+  describe(`${scenario.name}: a death after each of its ${total} writes, then a fresh approval`, () => {
+    for (let death = 1; death <= total; death += 1) {
+      it(`dies after write ${death}, then the owner approves again`, async () => {
+        const world = new PromotionWorld();
+        scenario.setup(world);
+        world.markEndsApproval = true;
+        world.deathAt = death;
+        await world.run();
+        world.revive();
+        world.freshApproval();
+        await passes(world, 6);
+        expect(world.invariants()).toEqual([]);
+        expect(world.promoted).toBe(true);
+        expect(world.importsRun).toBeLessThanOrEqual(1 + world.resets);
       });
     }
   });
