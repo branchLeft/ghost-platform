@@ -9,7 +9,7 @@ import { statSync } from 'node:fs';
 import { createServer as createContractListener } from '../generated/server.js';
 import { same } from './auth.js';
 import { signApproval } from './approvalSignature.js';
-import { createHandlers, type SiteNameOf } from './handlers.js';
+import { createHandlers, type ApprovalSources } from './handlers.js';
 import { fileCredentials, type CredentialProblem } from './credentials.js';
 import type { DocumentsGate } from './documentsGate.js';
 import { DemoRegisterError, readDemoRegister } from './demoRegister.js';
@@ -54,12 +54,12 @@ export interface ServiceOptions {
   readonly newId?: () => string;
   /**
    * Approval signing (workspace#5359). Given, each approval is signed with the key at `keyPath`,
-   * and names the tenant's site name that `siteNameOf` reads at the approval. Left out, nothing is
+   * and names the tenant's site name and the demo's own id, both read at the approval. Left out, nothing is
    * signed and nothing is read.
    */
   readonly approvalSigning?: {
     readonly keyPath: string;
-    readonly siteNameOf: SiteNameOf;
+    readonly sources: ApprovalSources;
   };
   /** Told of anything the service cannot do, as a short code and never a value. */
   readonly onProblem?: (code: string) => void;
@@ -266,7 +266,7 @@ export function createService(options: ServiceOptions): Service {
     },
     admits
   );
-  const contract = createContractListener(createHandlers(store, credentials, options.documents, signing?.siteNameOf), {
+  const contract = createContractListener(createHandlers(store, credentials, options.documents, signing?.sources), {
     ...(options.onError === undefined ? {} : { onError: options.onError }),
   });
   const serveFromRegister = async (

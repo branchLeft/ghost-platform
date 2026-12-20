@@ -32,6 +32,14 @@ export type SignedField = (typeof SIGNED_FIELDS)[number];
 /** A site name as the register's `tenant_name` column holds it (migration 0008): 3 to 26 characters. */
 const SITE_SLUG = /^[a-z][a-z0-9-]{1,24}[a-z0-9]$/;
 
+/** The demo's id as the demo host's slot record holds it: a lower-case UUID. */
+const DEMO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Whether a value is a demo id the signature may name. */
+export function isDemoId(value: string): boolean {
+  return DEMO_ID.test(value);
+}
+
 /** Whether a value is a site name the signature may name. */
 export function isSiteSlug(value: string): boolean {
   return SITE_SLUG.test(value);
