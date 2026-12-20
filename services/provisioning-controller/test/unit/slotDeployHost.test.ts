@@ -47,6 +47,9 @@ describe('SlotDeployHost', () => {
     fallback: StepRequest[];
   } {
     const deploys: string[][] = [];
+    const statusCalls: string[][] = [];
+    const prefetchCalls: string[][] = [];
+    const imageStdout = 'claimed-here=yes\nimage=yes\n';
     const fb = recorder();
     const keys: Pick<SlotKeys, 'privateKeyPath'> = { privateKeyPath: async () => KEY_FILE };
     const host = new SlotDeployHost({
@@ -57,6 +60,14 @@ describe('SlotDeployHost', () => {
           deploys.push([keyFile, user, image]);
           if (code instanceof Error) throw code;
           return code;
+        },
+        statusWithImage: async (slug, image) => {
+          statusCalls.push([slug, image]);
+          return { code: 0, stdout: imageStdout, stderr: '' };
+        },
+        prefetch: async (slug, image) => {
+          prefetchCalls.push([slug, image]);
+          return { code: 0, stdout: '', stderr: '' };
         },
       },
     });

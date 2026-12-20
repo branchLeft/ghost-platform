@@ -294,6 +294,17 @@ when none is configured.
   (`sha256:` and 64 hex digits), carried into the step's inputs; a step with none is refused, and
   nothing typed at a run reaches it. The wrapper's exit 1 or 2 is permanent; anything else is retried.
   A repeated call re-pins the same digest, which the host handles as the same pin.
+- **The image precondition (off by default).** Set `"requireImageBeforeDeploy": true` in the
+  `sshEntry` section of the run configuration to turn it on. Then, before `first-deploy` starts
+  anything, the controller runs the host's `status SLOT` with the same image line on standard input
+  (`SshEntryTransport.statusWithImage`). The host's reply must carry exactly one `image=yes` line
+  (`hostImageOf`), or the first deploy is refused with a `PermanentStepError` naming the image:
+  `image=no` says the host does not hold it; no `image=` line says it is an older host that does not
+  answer the check; anything else is unreported. An unreported image is never taken as present, and a
+  failed status call is retried, not read as an answer. With the setting off (the default), nothing
+  is asked and the deploy proceeds as before. Turn it on only for hosts that answer `image=`.
+  `prefetchTenantImage` sends the `prefetch` verb with the image line; nothing in the plan calls it,
+  so creating a site never fetches an image.
 - **Placeholder media values** are made by `GeneratedTenantEntryInputs`, the one generator (see
   "The other secrets"). `MEDIA_PLACEHOLDER_NAMES` (in `src/plan.ts`) names the two secrets it fills
   for an `s3` media tenant, and the media step carries those names, never a value; `isPlaceholder`
