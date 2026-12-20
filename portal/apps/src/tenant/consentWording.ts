@@ -7,8 +7,12 @@
  * words is a new version added here, and the old version stays as it was.
  */
 
-/** The version the form shows now. The browser never chooses it: the server writes it onto the request. */
-export const CONSENT_WORDING_VERSION = 'essentials-upgrade-v1';
+/**
+ * The version the form shows now. The browser never chooses it: the server writes it onto the request.
+ * A version is `essentials-upgrade-` and the first 12 hex digits of the SHA-256 of the sentence, a newline
+ * and the line (`test/consentWording.test.ts` checks this), so changed words cannot keep an old version.
+ */
+export const CONSENT_WORDING_VERSION = 'essentials-upgrade-bdfc4915b32d';
 
 export interface ConsentWording {
   /** The text beside the box the customer ticks. */
@@ -19,7 +23,7 @@ export interface ConsentWording {
 
 /** Every version of the words ever shown, by version. Never edited in place: a new version is added. */
 export const CONSENT_WORDINGS: Readonly<Record<string, ConsentWording>> = {
-  'essentials-upgrade-v1': {
+  'essentials-upgrade-bdfc4915b32d': {
     sentence: 'UPGRADE_CONSENT_SENTENCE',
     line: 'UPGRADE_CONSENT_LINE',
   },
