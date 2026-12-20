@@ -181,6 +181,133 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SlotErrorPhase'
+  /demo-drain:
+    post:
+      operationId: demoDrainSlot
+      summary: Close a promotion-bound demo to visitors while its site is copied out
+      description: >-
+        Sets the drain flag of the slot's live colour, and only that colour.
+        Allowed only on a slot that is `running`, holds no frozen evidence and
+        is not locked by a concurrent request. The broker writes its own record
+        of who made the drain (the promotion id, the colour and the host the
+        slot was reconciled for) before it sets the flag, so the drain and its
+        maker survive a restart. It answers 200 only once the colour's sidecar
+        reports `drain_sidecar_drained 1`; otherwise 503. Repeating the same
+        request changes nothing. The broker does not know which demo id a slot
+        holds, so `demoId` is recorded by the caller and not checked here. This
+        route alone may drain the only healthy colour (LLD-4 U3b is unchanged
+        for colour swaps). Requires the broker's signature scheme; the signed
+        bytes are the raw JSON request body.
+      security:
+        - brokerSignature: []
+      parameters:
+        - $ref: '#/components/parameters/BrokerTimestampHeader'
+        - $ref: '#/components/parameters/BrokerNonceHeader'
+        - $ref: '#/components/parameters/BrokerSignatureHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DemoRequest'
+      responses:
+        '200':
+          description: The live colour's sidecar reports drained.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemoDrainSuccess'
+        '400':
+          description: The request body is not valid JSON.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '401':
+          description: The signature does not verify, is missing, or its nonce/timestamp fail the replay checks. Carries no body.
+        '409':
+          description: >-
+            Locked by a concurrent request (`locked`, retry later); holds frozen
+            evidence (`held-evidence`, never retry); not `running`, so a deploy,
+            reset or detach is in progress (`not-running`); no tenancy
+            (`no-tenancy`); or drained for a different promotion
+            (`drained-by-other`). The slot is left untouched.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '413':
+          description: The request body exceeded the broker's fixed 256 KiB limit. Carries no body.
+        '422':
+          description: "`slot` is missing, not a string, not shaped like a slot name, or not one of the host's enumerated slot literals."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '503':
+          description: The flag was set but the colour's sidecar did not report drained within the time limit. The drain record stays; the same promotion may retry, or call `POST /demo-undrain`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemoDrainPending'
+  /demo-undrain:
+    post:
+      operationId: demoUndrainSlot
+      summary: Reopen a demo that the same promotion closed
+      description: >-
+        Clears the drain flag and removes the broker's drain record only when
+        the record was made by the same promotion id. With no record the slot is
+        left untouched and answers `released: false`. A record for another
+        promotion is refused (`drained-by-other`). A drain is never cleared while
+        the slot holds frozen evidence, is not `running`, or has changed colour;
+        those refusals keep the record. A reset clears the record and both
+        flags, so a reset demo is never reopened here. Requires the broker's
+        signature scheme; the signed bytes are the raw JSON request body.
+      security:
+        - brokerSignature: []
+      parameters:
+        - $ref: '#/components/parameters/BrokerTimestampHeader'
+        - $ref: '#/components/parameters/BrokerNonceHeader'
+        - $ref: '#/components/parameters/BrokerSignatureHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DemoRequest'
+      responses:
+        '200':
+          description: The slot's answer. `released` is true only when this call cleared a drain this promotion made.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemoUndrainSuccess'
+        '400':
+          description: The request body is not valid JSON.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '401':
+          description: The signature does not verify, is missing, or its nonce/timestamp fail the replay checks. Carries no body.
+        '409':
+          description: >-
+            Locked by a concurrent request (`locked`, retry later); holds frozen
+            evidence (`held-evidence`); not `running` or colour changed
+            (`not-running`); or drained by a different promotion
+            (`drained-by-other`). The slot and the drain record are left as they were.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '413':
+          description: The request body exceeded the broker's fixed 256 KiB limit. Carries no body.
+        '422':
+          description: "`slot` is missing, not a string, not shaped like a slot name, or not one of the host's enumerated slot literals."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /freeze:
     post:
       operationId: freezeSlot
@@ -569,7 +696,7 @@ components:
           type: string
         reason:
           type: string
-          enum: [locked, held-evidence, occupied, nothing-to-freeze]
+          enum: [locked, held-evidence, occupied, nothing-to-freeze, not-running, no-tenancy, drained-by-other, demo-drained]
           description: >-
             Set by `POST /reset` and `POST /freeze` on a 409, so a caller never
             has to read the English in `error` to tell "retry later"
@@ -688,6 +815,67 @@ components:
         evidence:
           type: string
           enum: [frozen]
+      additionalProperties: false
+    DemoRequest:
+      type: object
+      required: [slot, demoId, promotionId]
+      properties:
+        slot:
+          $ref: '#/components/schemas/SlotName'
+        demoId:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The demo the control plane believes the slot holds. Recorded only; the broker does not know which demo a slot holds.
+        promotionId:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The promotion that makes the drain; only the same promotion may clear it.
+      additionalProperties: false
+    DemoDrainSuccess:
+      type: object
+      required: [slot, phase, colour, drained]
+      properties:
+        slot:
+          $ref: '#/components/schemas/SlotName'
+        phase:
+          type: string
+          enum: [running]
+        colour:
+          $ref: '#/components/schemas/Colour'
+        drained:
+          type: boolean
+          enum: [true]
+      additionalProperties: false
+    DemoDrainPending:
+      type: object
+      required: [slot, phase, colour, drained, error]
+      properties:
+        slot:
+          $ref: '#/components/schemas/SlotName'
+        phase:
+          type: string
+          enum: [running]
+        colour:
+          $ref: '#/components/schemas/Colour'
+        drained:
+          type: boolean
+          enum: [false]
+        error:
+          type: string
+      additionalProperties: false
+    DemoUndrainSuccess:
+      type: object
+      required: [slot, phase, released]
+      properties:
+        slot:
+          $ref: '#/components/schemas/SlotName'
+        phase:
+          $ref: '#/components/schemas/Phase'
+        released:
+          type: boolean
+          description: True only when this call cleared a drain the same promotion made.
       additionalProperties: false
     ResetSuccess:
       type: object
