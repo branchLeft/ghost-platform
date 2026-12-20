@@ -12,7 +12,7 @@ import {
 } from '../../src/siteImportGuard.js';
 
 const MEDIA_BASE = 'https://media.tenant.example/tenant-prefix';
-const DEMO_HOST = 'demo.ghost.test';
+const DEMO_ADDRESS = 'https://demo.ghost.test/';
 const EXPECTED: ContentCounts = { posts: 2, pages: 2, members: 3 };
 /** A set-up site as the owner step leaves it: no posts, the About page kept. */
 const FRESH: SiteState = { members: 0, posts: 0, pages: 1, ownerSignedIn: false };
@@ -53,7 +53,7 @@ function fakeDeps(over: Partial<SiteImportDeps> = {}): Fake {
     },
     expectedMediaKeys: ['images/a.jpg'],
     mediaBase: MEDIA_BASE,
-    demoHost: DEMO_HOST,
+    demoAddress: DEMO_ADDRESS,
     ...over,
   };
   return { deps, events };
@@ -220,7 +220,7 @@ describe('addressProblems: judges only what the import put there', () => {
         `{"body":"see https://www.ft.com/content/0b1c2d3e"}`,
         [],
         MEDIA_BASE,
-        DEMO_HOST
+        DEMO_ADDRESS
       )
     ).toEqual([]);
   });
@@ -230,7 +230,7 @@ describe('addressProblems: judges only what the import put there', () => {
       `{"images":["https://media.tenant.example/other-tenant/images/x.jpg"]}`,
       [],
       MEDIA_BASE,
-      DEMO_HOST
+      DEMO_ADDRESS
     );
     expect(problems).toContain("a media reference is outside this tenant's folder");
   });
@@ -244,21 +244,21 @@ describe('addressProblems: judges only what the import put there', () => {
       'https://demo.ghost.test:2368/about/',
     ];
     for (const form of forms) {
-      expect(addressProblems(`{"u":"${form}"}`, [], MEDIA_BASE, DEMO_HOST)).toContain(
-        'a link still names the demo host'
+      expect(addressProblems(`{"u":"${form}"}`, [], MEDIA_BASE, DEMO_ADDRESS)).toContain(
+        'a link still names the demo'
       );
     }
   });
 
   it('does not refuse a host that only starts with the demo host name', () => {
     expect(
-      addressProblems(`{"u":"https://demo.ghost.test.example.org/x"}`, [], MEDIA_BASE, DEMO_HOST)
+      addressProblems(`{"u":"https://demo.ghost.test.example.org/x"}`, [], MEDIA_BASE, DEMO_ADDRESS)
     ).toEqual([]);
   });
 
   it('refuses an unresolved site-relative content reference', () => {
     expect(
-      addressProblems(`{"u":"__GHOST_URL__/content/images/a.jpg"}`, [], MEDIA_BASE, DEMO_HOST)
+      addressProblems(`{"u":"__GHOST_URL__/content/images/a.jpg"}`, [], MEDIA_BASE, DEMO_ADDRESS)
     ).toContain('a media reference was not rewritten');
   });
 
@@ -267,7 +267,7 @@ describe('addressProblems: judges only what the import put there', () => {
       `{"u":"https://media.tenant.example/other/images/secret-name.jpg"}`,
       [],
       MEDIA_BASE,
-      DEMO_HOST
+      DEMO_ADDRESS
     );
     expect(JSON.stringify(out)).not.toContain('secret-name');
   });
