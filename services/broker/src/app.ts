@@ -932,7 +932,13 @@ async function handleDemoDrain(deps: BrokerDeps, body: DemoBody): Promise<DemoDr
         b: await deps.drainFlags.isSet(slot, 'b'),
       };
       // Record first, then flags: a restart between the two still knows who drained.
-      await writeDemoDrain(deps.stateDir, slot, { slot, colour: live, host, promotionId: body.promotionId, prior });
+      await writeDemoDrain(deps.stateDir, slot, {
+        slot,
+        colour: live,
+        host,
+        promotionId: body.promotionId,
+        prior,
+      });
     }
     await deps.drainFlags.set(slot, live);
     await deps.drainFlags.set(slot, other);

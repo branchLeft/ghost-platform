@@ -16,18 +16,20 @@ function brokerAnswering(status: number, body: unknown) {
 describe('the control plane client for the demo drain routes', () => {
   it('maps a 200 that reports drained to drained, and anything else to refused', async () => {
     expect(
-      await brokerAnswering(200, { slot: '1', phase: 'running', colour: 'a', drained: true }).demoDrain(
-        slot,
-        'demo-x',
-        'P1'
-      )
+      await brokerAnswering(200, {
+        slot: '1',
+        phase: 'running',
+        colour: 'a',
+        drained: true,
+      }).demoDrain(slot, 'demo-x', 'P1')
     ).toBe('drained');
     expect(
-      await brokerAnswering(200, { slot: '2', phase: 'running', colour: 'a', drained: true }).demoDrain(
-        slot,
-        'demo-x',
-        'P1'
-      )
+      await brokerAnswering(200, {
+        slot: '2',
+        phase: 'running',
+        colour: 'a',
+        drained: true,
+      }).demoDrain(slot, 'demo-x', 'P1')
     ).toBe('refused');
   });
 
@@ -42,7 +44,11 @@ describe('the control plane client for the demo drain routes', () => {
       }).demoDrain(slot, 'demo-x', 'P1')
     ).toBe('unconfirmed');
     expect(
-      await brokerAnswering(409, { error: 'locked', reason: 'locked' }).demoDrain(slot, 'demo-x', 'P1')
+      await brokerAnswering(409, { error: 'locked', reason: 'locked' }).demoDrain(
+        slot,
+        'demo-x',
+        'P1'
+      )
     ).toBe('locked');
     expect(
       await brokerAnswering(409, { error: 'other', reason: 'drained-by-other' }).demoDrain(
@@ -55,10 +61,18 @@ describe('the control plane client for the demo drain routes', () => {
 
   it('maps a wrong-demo 409 to mismatch, not refused', async () => {
     expect(
-      await brokerAnswering(409, { error: 'x', reason: 'wrong-demo' }).demoDrain(slot, 'demo-x', 'P1')
+      await brokerAnswering(409, { error: 'x', reason: 'wrong-demo' }).demoDrain(
+        slot,
+        'demo-x',
+        'P1'
+      )
     ).toBe('mismatch');
     expect(
-      await brokerAnswering(409, { error: 'x', reason: 'wrong-demo' }).demoUndrain(slot, 'demo-x', 'P1')
+      await brokerAnswering(409, { error: 'x', reason: 'wrong-demo' }).demoUndrain(
+        slot,
+        'demo-x',
+        'P1'
+      )
     ).toBe('mismatch');
   });
 

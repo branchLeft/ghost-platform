@@ -51,7 +51,10 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
     broker = undefined;
   });
 
-  async function runningSlot(slot: string, overrides: Parameters<typeof descriptorForSlot>[1] = {}): Promise<void> {
+  async function runningSlot(
+    slot: string,
+    overrides: Parameters<typeof descriptorForSlot>[1] = {}
+  ): Promise<void> {
     const res = await broker!.signedFetch('POST', '/reconcile', {
       slot,
       descriptor: descriptorForSlot(slot as SlotName, overrides),
@@ -89,7 +92,9 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
     const res = await broker.signedFetch('POST', '/demo-drain', drainBody('1', 'P1'));
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ slot: '1', colour: 'a', drained: false });
-    expect(await readDemoDrain(broker.stateDir, '1' as SlotName)).toMatchObject({ promotionId: 'P1' });
+    expect(await readDemoDrain(broker.stateDir, '1' as SlotName)).toMatchObject({
+      promotionId: 'P1',
+    });
   });
 
   it('does not answer drained while the other colour still reports open', async () => {
@@ -111,8 +116,12 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
     // Colour "b" was already drained before this drain (the state a colour swap leaves).
     await setFlag(broker, '1', 'b');
 
-    expect((await broker.signedFetch('POST', '/demo-drain', drainBody('1', 'P1'))).status).toBe(200);
-    expect((await broker.signedFetch('POST', '/demo-undrain', drainBody('1', 'P1'))).status).toBe(200);
+    expect((await broker.signedFetch('POST', '/demo-drain', drainBody('1', 'P1'))).status).toBe(
+      200
+    );
+    expect((await broker.signedFetch('POST', '/demo-undrain', drainBody('1', 'P1'))).status).toBe(
+      200
+    );
 
     expect(await flagExists(broker, '1', 'a')).toBe(false);
     expect(await flagExists(broker, '1', 'b')).toBe(true);
@@ -156,7 +165,9 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ reason: 'wrong-demo' });
     expect(await flagExists(broker, '1', 'a')).toBe(true);
-    expect(await readDemoDrain(broker.stateDir, '1' as SlotName)).toMatchObject({ promotionId: 'P1' });
+    expect(await readDemoDrain(broker.stateDir, '1' as SlotName)).toMatchObject({
+      promotionId: 'P1',
+    });
   });
 
   it('after a reset and a new demo on the same slot, the old drain cannot close or reopen the new demo', async () => {
@@ -164,7 +175,9 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
     // close the new customer's demo with 200.
     broker = await startTestBroker();
     await runningSlot('1');
-    expect((await broker.signedFetch('POST', '/demo-drain', drainBody('1', 'P1'))).status).toBe(200);
+    expect((await broker.signedFetch('POST', '/demo-drain', drainBody('1', 'P1'))).status).toBe(
+      200
+    );
     expect((await broker.signedFetch('POST', '/reset', { slot: '1' })).status).toBe(200);
     await runningSlot('1', {
       hostname: { kind: 'ours', sub: 'demo-second', gated: true },
@@ -175,7 +188,11 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
     const oldDrain = await broker.signedFetch('POST', '/demo-drain', drainBody('1', 'P1', HOST_1));
     expect(oldDrain.status).toBe(409);
     expect(await oldDrain.json()).toMatchObject({ reason: 'wrong-demo' });
-    const oldUndrain = await broker.signedFetch('POST', '/demo-undrain', drainBody('1', 'P1', HOST_1));
+    const oldUndrain = await broker.signedFetch(
+      'POST',
+      '/demo-undrain',
+      drainBody('1', 'P1', HOST_1)
+    );
     expect(oldUndrain.status).toBe(409);
     expect(await oldUndrain.json()).toMatchObject({ reason: 'wrong-demo' });
 
@@ -196,14 +213,18 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
       siteUrl: 'https://demo-second.demo-domain.example.test' as AbsoluteUrl,
       gate: { kind: 'passphrase', argon2idHash: ROTATED_HASH },
     });
-    expect((await broker.signedFetch('POST', '/demo-drain', drainBody('1', 'P1'))).status).toBe(200);
+    expect((await broker.signedFetch('POST', '/demo-drain', drainBody('1', 'P1'))).status).toBe(
+      200
+    );
 
     // Sabotage target: deleting the `drained-by-other` check in handleDemoDrain
     // makes this red (the second promotion overwrites the first's maker).
     const takeover = await broker.signedFetch('POST', '/demo-drain', drainBody('1', 'P2'));
     expect(takeover.status).toBe(409);
     expect(await takeover.json()).toMatchObject({ reason: 'drained-by-other' });
-    expect(await readDemoDrain(broker.stateDir, '1' as SlotName)).toMatchObject({ promotionId: 'P1' });
+    expect(await readDemoDrain(broker.stateDir, '1' as SlotName)).toMatchObject({
+      promotionId: 'P1',
+    });
 
     expect(await flagExists(broker, '2', 'a')).toBe(false);
   });
@@ -219,7 +240,9 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ reason: 'drained-by-other' });
     expect(await flagExists(broker, '1', 'a')).toBe(true);
-    expect(await readDemoDrain(broker.stateDir, '1' as SlotName)).toMatchObject({ promotionId: 'P1' });
+    expect(await readDemoDrain(broker.stateDir, '1' as SlotName)).toMatchObject({
+      promotionId: 'P1',
+    });
   });
 
   it('undrain by the maker reopens the demo, and a second undrain changes nothing', async () => {
@@ -296,7 +319,9 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
 
     const res = await broker.signedFetch('POST', '/reconcile', {
       slot: '1',
-      descriptor: descriptorForSlot('1' as SlotName, { ownerEmail: 'other@example.com' as EmailAddress }),
+      descriptor: descriptorForSlot('1' as SlotName, {
+        ownerEmail: 'other@example.com' as EmailAddress,
+      }),
     });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ reason: 'demo-drained' });
@@ -359,13 +384,17 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
     });
     await runningSlot('1');
     await setFlag(broker, '1', 'b'); // prior state: "b" already drained
-    expect((await broker.signedFetch('POST', '/demo-drain', drainBody('1', 'P1'))).status).toBe(200);
+    expect((await broker.signedFetch('POST', '/demo-drain', drainBody('1', 'P1'))).status).toBe(
+      200
+    );
 
     flagOps = 0;
     crashOnFlagOp = 2;
     const cut = await broker.signedFetch('POST', '/demo-undrain', drainBody('1', 'P1'));
     expect(cut.status).toBe(500);
-    expect(await readDemoDrain(broker.stateDir, '1' as SlotName)).toMatchObject({ promotionId: 'P1' });
+    expect(await readDemoDrain(broker.stateDir, '1' as SlotName)).toMatchObject({
+      promotionId: 'P1',
+    });
 
     const retry = await broker.signedFetch('POST', '/demo-undrain', drainBody('1', 'P1'));
     expect(retry.status).toBe(200);
@@ -418,7 +447,13 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
     const { port } = extra.address() as AddressInfo;
     const send = (path: string, body: unknown): Promise<Response> => {
       const raw = Buffer.from(JSON.stringify(body));
-      const headers = signHeaders(broker!.keyPair, 'POST', path, raw, Math.floor(broker!.nowMs() / 1000));
+      const headers = signHeaders(
+        broker!.keyPair,
+        'POST',
+        path,
+        raw,
+        Math.floor(broker!.nowMs() / 1000)
+      );
       return fetch(`http://127.0.0.1:${port}${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
