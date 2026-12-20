@@ -28,7 +28,7 @@ describe('receiveImage: free-space floor (small limits, no real disk)', () => {
     await rm(tmpDir, { recursive: true, force: true });
   });
 
-  function deps(freeBytes: number, minFreeBytes: number): ImagePushDeps {
+  function deps(freeBytes: number, minFreeBytes: number, storeFree?: number): ImagePushDeps {
     const loader: ImageLoader = {
       load: async (path: string) => {
         loads.push(path);
@@ -42,9 +42,22 @@ describe('receiveImage: free-space floor (small limits, no real disk)', () => {
       nowMs: () => 0,
       log: () => undefined,
       minFreeBytes,
-      freeBytes: async () => freeBytes,
+      storeDir: '/var/lib/docker',
+      freeBytes: async (dir: string) =>
+        dir === '/var/lib/docker' && storeFree !== undefined ? storeFree : freeBytes,
     };
   }
+
+  it('REFUSES with 507 when the Docker store, not the spool, is the disk that would fall under the floor', async () => {
+    const bytes = Buffer.alloc(600, 3);
+    const res = await receiveImage(deps(10_000, 1000, 1500), fakeReq(bytes), {
+      digest: digestOf(bytes),
+      declaredBytes: bytes.length,
+    });
+
+    expect(res.status).toBe(507);
+    expect(loads).toHaveLength(0);
+  });
 
   it('REFUSES with 507 when the free space after the image would fall under the floor', async () => {
     const bytes = Buffer.alloc(600, 1);
