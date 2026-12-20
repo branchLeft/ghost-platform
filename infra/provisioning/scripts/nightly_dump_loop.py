@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import backup_recipients as br
 import backup_worker as bw
+import restore_drill as rd
 from dial_in_transport import (
     DialInTransport,
     LocalProcessTransport,
@@ -203,6 +204,25 @@ def _report_line(outcome: TenantOutcome) -> str:
     return f"nightly_dump_loop: {outcome.tenant}: FAILED: {outcome.error}"
 
 
+EXIT_UNLISTED_ESCROW = 2
+
+
+def escrowed_tenants_not_listed(identity_dir: str, tenants: Iterable[str]) -> list[str]:
+    """Tenants whose identity key is escrowed on this host but that this run does not dump.
+
+    The enrolment writes one identity file per tenant into the identity directory. A tenant with
+    such a file and no line in the run's list is a backup that would silently stop, so the run
+    refuses before it dumps anything. A missing directory means nothing is escrowed yet.
+    """
+    try:
+        names = os.listdir(identity_dir)
+    except FileNotFoundError:
+        return []
+    suffix = rd.IDENTITY_SUFFIX
+    escrowed = {n[: -len(suffix)] for n in names if n.endswith(suffix) and not n.startswith(".")}
+    return sorted(escrowed - set(tenants))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -219,6 +239,11 @@ def main(argv: list[str] | None = None) -> int:
         help="one `tenant recipient` line per tenant; each tenant is encrypted to its own recipient only",
     )
     parser.add_argument("--dump-tenant-path", default=str(bw._DUMP_TENANT_SOURCE))
+    parser.add_argument(
+        "--identity-dir",
+        default=rd.DEFAULT_IDENTITY_DIR,
+        help="the escrowed tenant identities; every one must be listed above or the run refuses",
+    )
     parser.add_argument(
         "--run-lock-path",
         default=os.environ.get("NIGHTLY_DUMP_LOOP_RUN_LOCK_PATH", "/run/branchleft/nightly-dump-loop.lock"),
@@ -238,6 +263,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.tenants_file:
         tenants.extend(_read_tenants_file(args.tenants_file))
     tenants = _dedupe_preserving_order(tenants)
+
+    unlisted = escrowed_tenants_not_listed(args.identity_dir, tenants)
+    if unlisted:
+        print(
+            "nightly_dump_loop: ALERT: escrowed tenant(s) not in this run's list, so they would not be backed up: "
+            + ", ".join(unlisted)
+            + "; nothing dumped",
+            file=sys.stderr,
+        )
+        return EXIT_UNLISTED_ESCROW
 
     if not tenants:
         print("nightly_dump_loop: no tenants named (--tenant / --tenants-file) -- nothing to do", file=sys.stderr)
