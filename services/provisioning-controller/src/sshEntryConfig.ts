@@ -57,6 +57,7 @@ const OPTIONAL_KEYS = [
   'connectTimeoutSeconds',
   'maxOutputBytes',
   'maxPayloadBytes',
+  'requireImageBeforeDeploy',
 ] as const;
 const ENDPOINT_KEYS = ['user', 'host', 'port'];
 
@@ -123,6 +124,9 @@ export function parseSshEntry(raw: unknown, problems: string[]): ParsedSshEntry 
     ...(raw['maxOutputBytes'] !== undefined && { maxOutputBytes: raw['maxOutputBytes'] as number }),
     ...(raw['maxPayloadBytes'] !== undefined && {
       maxPayloadBytes: raw['maxPayloadBytes'] as number,
+    }),
+    ...(raw['requireImageBeforeDeploy'] !== undefined && {
+      requireImageBeforeDeploy: raw['requireImageBeforeDeploy'] as boolean,
     }),
   } satisfies SshEntryConfig;
   for (const name of invalidSshSettings(settings)) problems.push(`sshEntry.${name} is not usable`);
