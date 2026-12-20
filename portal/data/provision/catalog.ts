@@ -86,6 +86,7 @@ const PRINCIPALS: readonly Principal[] = [
   'prospectLogin',
   'controllerLogin',
   'documentsReaderLogin',
+  'provisioningApiLogin',
   'migratorLogin',
 ];
 

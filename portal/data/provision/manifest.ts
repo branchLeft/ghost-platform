@@ -4,7 +4,7 @@
 // never repairs. A migration that adds an object needs an entry here, or the
 // migration-sync test fails before the migration can reach a server.
 
-/** The thirteen principals, by the part each plays. */
+/** The fourteen principals, by the part each plays. */
 export type Principal =
   | 'tenantRole'
   | 'ownerRole'
@@ -18,6 +18,7 @@ export type Principal =
   | 'prospectLogin'
   | 'controllerLogin'
   | 'documentsReaderLogin'
+  | 'provisioningApiLogin'
   | 'migratorLogin';
 export type Grantee = Principal | 'PUBLIC';
 
@@ -41,6 +42,7 @@ export interface Names {
   prospectLogin: string;
   controllerLogin: string;
   documentsReaderLogin: string;
+  provisioningApiLogin: string;
   migratorLogin: string;
 }
 
@@ -51,6 +53,7 @@ export function principalNames(
   prospectLogin: string,
   controllerLogin: string,
   documentsReaderLogin: string,
+  provisioningApiLogin: string,
   migratorLogin: string
 ): Names {
   return {
@@ -66,6 +69,7 @@ export function principalNames(
     prospectLogin,
     controllerLogin,
     documentsReaderLogin,
+    provisioningApiLogin,
     migratorLogin,
   };
 }
@@ -96,6 +100,10 @@ export const ROLE_ATTRIBUTES: Record<Principal, RoleAttributes> = {
   prospectLogin: { canLogin: true, bypassRls: false },
   controllerLogin: { canLogin: true, bypassRls: false },
   documentsReaderLogin: { canLogin: true, bypassRls: false },
+  // The provisioning API's own login, a member of the controller role alone: the same reads as the
+  // controller's login, and no more, under a name of its own so the API can be told apart and cut off
+  // without touching the controller's.
+  provisioningApiLogin: { canLogin: true, bypassRls: false },
   // Owns the portal database and everything the migrations create, and applies
   // them. A login like the others: no superuser, no BYPASSRLS, no CREATEROLE,
   // no CREATEDB, no REPLICATION, and a member of no role. The database's
@@ -114,6 +122,7 @@ export const MEMBERSHIPS: readonly (readonly [Principal, Principal])[] = [
   ['prospectLogin', 'prospectRole'],
   ['controllerLogin', 'controllerRole'],
   ['documentsReaderLogin', 'documentsReaderRole'],
+  ['provisioningApiLogin', 'controllerRole'],
 ];
 
 export type ObjectKind = 'database' | 'schema' | 'table' | 'sequence' | 'function';
@@ -276,6 +285,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'prospectLogin', privileges: ['CONNECT'] },
         { grantee: 'controllerLogin', privileges: ['CONNECT'] },
         { grantee: 'documentsReaderLogin', privileges: ['CONNECT'] },
+        { grantee: 'provisioningApiLogin', privileges: ['CONNECT'] },
       ],
     },
     publicSchema(major),
