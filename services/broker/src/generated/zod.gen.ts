@@ -67,7 +67,9 @@ export const zErrorBody = z.object({
         'not-running',
         'no-tenancy',
         'drained-by-other',
-        'demo-drained'
+        'demo-drained',
+        'wrong-demo',
+        'drained-otherwise'
     ]).optional()
 });
 
@@ -269,7 +271,7 @@ export const zDemoDrainSuccess = z.object({
 });
 
 export const zDemoRequest = z.object({
-    demoId: z.string().min(1).max(200),
+    hostname: z.string().min(1).max(253),
     promotionId: z.string().min(1).max(200),
     slot: zSlotName
 });

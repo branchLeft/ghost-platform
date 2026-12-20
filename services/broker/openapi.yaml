@@ -186,18 +186,23 @@ paths:
       operationId: demoDrainSlot
       summary: Close a promotion-bound demo to visitors while its site is copied out
       description: >-
-        Sets the drain flag of the slot's live colour, and only that colour.
-        Allowed only on a slot that is `running`, holds no frozen evidence and
-        is not locked by a concurrent request. The broker writes its own record
-        of who made the drain (the promotion id, the colour and the host the
-        slot was reconciled for) before it sets the flag, so the drain and its
-        maker survive a restart. It answers 200 only once the colour's sidecar
-        reports `drain_sidecar_drained 1`; otherwise 503. Repeating the same
-        request changes nothing. The broker does not know which demo id a slot
-        holds, so `demoId` is recorded by the caller and not checked here. This
-        route alone may drain the only healthy colour (LLD-4 U3b is unchanged
-        for colour swaps). Requires the broker's signature scheme; the signed
-        bytes are the raw JSON request body.
+        Closes both colours of a slot, so the edge has no open colour to send
+        visitors to. Allowed only on a slot that is `running`, holds no frozen
+        evidence, is not locked, and whose current hostname equals the
+        `hostname` the caller names (`wrong-demo` otherwise). The live colour
+        must not already be drained without a broker record (`drained-otherwise`:
+        the broker never adopts a drain it did not make). The broker writes its
+        own record first (promotion id, colour, host, and each colour's flag as
+        it was before this drain), then sets both flags. It answers 200 only
+        once both colours are closed: the live colour's sidecar reports
+        `drain_sidecar_drained 1`, and the other colour's sidecar reports it or
+        its app port answers nothing. A colour that is down closes by not
+        answering. After that it waits the broker's named drain grace
+        (`BROKER_DRAIN_EDGE_GRACE_MS`, default 2500 ms, which must exceed the
+        edge's 2-second health interval), so the edge has stopped sending
+        visitors there. Otherwise 503. Repeating the same request changes
+        nothing. Requires the broker's signature scheme; the signed bytes are the
+        raw JSON request body.
       security:
         - brokerSignature: []
       parameters:
@@ -255,14 +260,18 @@ paths:
       operationId: demoUndrainSlot
       summary: Reopen a demo that the same promotion closed
       description: >-
-        Clears the drain flag and removes the broker's drain record only when
-        the record was made by the same promotion id. With no record the slot is
-        left untouched and answers `released: false`. A record for another
+        Restores each colour's flag to what it was before the drain: the live
+        colour reopens, and a colour that was already drained before stays
+        drained. Only a drain the same promotion made, for the hostname the slot
+        holds now (`wrong-demo` otherwise), is cleared. With no record the slot
+        is left untouched and answers `released: false`. A record for another
         promotion is refused (`drained-by-other`). A drain is never cleared while
         the slot holds frozen evidence, is not `running`, or has changed colour;
         those refusals keep the record. A reset clears the record and both
-        flags, so a reset demo is never reopened here. Requires the broker's
-        signature scheme; the signed bytes are the raw JSON request body.
+        flags, so a reset demo is never reopened here. An undrain cut short by a
+        restart leaves its record in place, and the same request sent again
+        finishes it. Requires the broker's signature scheme; the signed bytes are
+        the raw JSON request body.
       security:
         - brokerSignature: []
       parameters:
@@ -696,7 +705,7 @@ components:
           type: string
         reason:
           type: string
-          enum: [locked, held-evidence, occupied, nothing-to-freeze, not-running, no-tenancy, drained-by-other, demo-drained]
+          enum: [locked, held-evidence, occupied, nothing-to-freeze, not-running, no-tenancy, drained-by-other, demo-drained, wrong-demo, drained-otherwise]
           description: >-
             Set by `POST /reset` and `POST /freeze` on a 409, so a caller never
             has to read the English in `error` to tell "retry later"
@@ -818,15 +827,23 @@ components:
       additionalProperties: false
     DemoRequest:
       type: object
-      required: [slot, demoId, promotionId]
+      required: [slot, hostname, promotionId]
       properties:
         slot:
           $ref: '#/components/schemas/SlotName'
-        demoId:
+          description: >-
+            A slot number on this interface, `0` to `5` only. Any other slot is
+            refused with 422 and the words "slots 0 to 5". This is the slot's
+            number, not the demo's slug.
+        hostname:
           type: string
           minLength: 1
-          maxLength: 200
-          description: The demo the control plane believes the slot holds. Recorded only; the broker does not know which demo a slot holds.
+          maxLength: 253
+          description: >-
+            The demo's public hostname, as the slot's own slots file holds it.
+            Refused with `wrong-demo` unless it equals the hostname the broker
+            holds for the slot now, so a drain or undrain only ever reaches the
+            demo the caller named.
         promotionId:
           type: string
           minLength: 1

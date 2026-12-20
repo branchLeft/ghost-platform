@@ -14,10 +14,23 @@ import { slotHealthPort, slotPort } from './slotPorts.js';
  */
 export interface DemoDrainRecord {
   readonly slot: string;
+  /** The colour that was live when the drain was made. The only colour a drain may close while it was open. */
   readonly colour: Colour;
   /** The host the slot held when the drain was made (the broker's own slots file). */
   readonly host: string;
   readonly promotionId: string;
+  /** Each colour's drain flag as it was before this drain, so undrain restores exactly that. */
+  readonly prior: Readonly<Record<Colour, boolean>>;
+}
+
+/** The edge's health check interval: a closed colour must stay out of rotation for longer than this. */
+export const EDGE_HEALTH_INTERVAL_MS = 2_000;
+
+/** The slots this interface serves. Any other slot is refused by name. */
+export const DEMO_DRAIN_SLOTS: readonly string[] = ['0', '1', '2', '3', '4', '5'];
+
+export function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function recordPath(stateDir: string, slot: SlotName): string {
@@ -31,17 +44,27 @@ function isColour(value: unknown): value is Colour {
 /** Anything not exactly this shape is refused by the caller: a record it cannot read is not a drain it may act on. */
 function parseRecord(text: string): DemoDrainRecord {
   const value = JSON.parse(text) as Partial<DemoDrainRecord> | null;
+  const prior = value?.prior as Partial<Record<Colour, unknown>> | undefined;
   if (
     value === null ||
     typeof value !== 'object' ||
     typeof value.slot !== 'string' ||
     !isColour(value.colour) ||
     typeof value.host !== 'string' ||
-    typeof value.promotionId !== 'string'
+    typeof value.promotionId !== 'string' ||
+    typeof prior !== 'object' ||
+    typeof prior.a !== 'boolean' ||
+    typeof prior.b !== 'boolean'
   ) {
     throw new Error('demo drain record is not the expected shape');
   }
-  return { slot: value.slot, colour: value.colour, host: value.host, promotionId: value.promotionId };
+  return {
+    slot: value.slot,
+    colour: value.colour,
+    host: value.host,
+    promotionId: value.promotionId,
+    prior: { a: prior.a, b: prior.b },
+  };
 }
 
 /** Undefined when no drain is recorded. An unreadable record throws: the caller answers with an error rather than guessing. */

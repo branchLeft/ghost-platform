@@ -92,13 +92,16 @@ export type DemoDrainSuccess = {
 
 export type DemoRequest = {
     /**
-     * The demo the control plane believes the slot holds. Recorded only; the broker does not know which demo a slot holds.
+     * The demo's public hostname, as the slot's own slots file holds it. Refused with `wrong-demo` unless it equals the hostname the broker holds for the slot now, so a drain or undrain only ever reaches the demo the caller named.
      */
-    demoId: string;
+    hostname: string;
     /**
      * The promotion that makes the drain; only the same promotion may clear it.
      */
     promotionId: string;
+    /**
+     * A slot number on this interface, `0` to `5` only. Any other slot is refused with 422 and the words "slots 0 to 5". This is the slot's number, not the demo's slug.
+     */
     slot: SlotName;
 };
 
@@ -121,7 +124,7 @@ export type ErrorBody = {
     /**
      * Set by `POST /reset` and `POST /freeze` on a 409, so a caller never has to read the English in `error` to tell "retry later" (`locked`) from "held evidence, never retry" (`held-evidence`).
      */
-    reason?: 'locked' | 'held-evidence' | 'occupied' | 'nothing-to-freeze' | 'not-running' | 'no-tenancy' | 'drained-by-other' | 'demo-drained';
+    reason?: 'locked' | 'held-evidence' | 'occupied' | 'nothing-to-freeze' | 'not-running' | 'no-tenancy' | 'drained-by-other' | 'demo-drained' | 'wrong-demo' | 'drained-otherwise';
 };
 
 /**
