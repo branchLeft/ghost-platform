@@ -23,7 +23,9 @@ import type { ContainerEnvelope } from './program.js';
  */
 export interface ExportBinding {
   readonly demoSlot: string;
+  readonly demoId: string;
   readonly promotionId: string;
+  readonly attemptId: string;
   readonly recipientKey: string;
 }
 
@@ -56,15 +58,29 @@ export class ContainerExportIncompleteError extends Error {
 }
 
 /** Runs the program in the container and returns its standard output. */
-export type ContainerRunner = (program: string) => Promise<string>;
+export type ContainerRunner = (program: string, gate: object) => Promise<string>;
 
-/** `docker exec -i <container> node ... -`: the program is read from standard input. */
+/**
+ * `docker exec -i <container> node ... -`: the program is read from standard input; the gate travels
+ * as a base64 argument, checked by the program against the container's own identity.
+ */
 export function dockerExecRunner(container: string): ContainerRunner {
-  return (program) =>
+  return (program, gate) =>
     new Promise((resolve, reject) => {
+      const encoded = Buffer.from(JSON.stringify(gate), 'utf8').toString('base64');
       const child = spawn(
         'docker',
-        ['exec', '-i', container, 'node', '--input-type=module', '-', '--container-export'],
+        [
+          'exec',
+          '-i',
+          container,
+          'node',
+          '--input-type=module',
+          '-',
+          '--container-export',
+          '--gate',
+          encoded,
+        ],
         { stdio: ['pipe', 'pipe', 'pipe'] }
       );
       let stdout = '';
@@ -141,7 +157,15 @@ export function createContainerExportClient(options: {
   const read = (): Promise<ContainerEnvelope> => {
     envelope ??= approval
       .verify(options.binding)
-      .then(() => options.run(options.program))
+      .then(() =>
+        options.run(options.program, {
+          slug: options.binding.demoSlot,
+          demoId: options.binding.demoId,
+          promotionId: options.binding.promotionId,
+          attemptId: options.binding.attemptId,
+          recipient: options.binding.recipientKey,
+        })
+      )
       .then(parseEnvelope)
       .catch((err: unknown) => {
         // A run that failed keeps nothing: the next call starts again, from nothing read.
