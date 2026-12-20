@@ -43,7 +43,7 @@ const binding = {
   attemptId: 'attempt-1',
   recipientKey: RECIPIENT,
 };
-const identity = { slug: 'demo-1', demoId: 'demo-uuid-1' };
+const identity = { slug: 'demo-1' };
 const gate = {
   slug: 'demo-1',
   demoId: 'demo-uuid-1',
@@ -242,16 +242,14 @@ describe('the gate the host passes in', () => {
     expect(
       checkGate(
         gate,
-        identityFromEnv({ BRANCHLEFT_DEMO_SLUG: 'demo-1', BRANCHLEFT_DEMO_ID: 'demo-uuid-1' })
+        identityFromEnv({ BRANCHLEFT_DEMO_SLUG: 'demo-1' })
       )
     ).toEqual(gate);
   });
 
-  it('refuses a container with no identity of its own', () => {
-    expect(() => identityFromEnv({ BRANCHLEFT_DEMO_SLUG: 'demo-1' })).toThrow(
-      ContainerExportRefusedError
-    );
-    expect(() => identityFromEnv({ BRANCHLEFT_DEMO_SLUG: ' ', BRANCHLEFT_DEMO_ID: 'x' })).toThrow(
+  it('refuses a container with no slug of its own', () => {
+    expect(() => identityFromEnv({})).toThrow(ContainerExportRefusedError);
+    expect(() => identityFromEnv({ BRANCHLEFT_DEMO_SLUG: ' ' })).toThrow(
       'no-container-identity'
     );
   });
@@ -273,7 +271,7 @@ describe('the gate the host passes in', () => {
 
   it('refuses a demo that is not this container, whatever the gate says', () => {
     expect(() => checkGate({ ...gate, slug: 'demo-2' }, identity)).toThrow('foreign-demo');
-    expect(() => checkGate({ ...gate, demoId: 'other-uuid' }, identity)).toThrow('foreign-demo');
+    expect(() => checkGate({ ...gate, slug: 'demo-2' }, identity)).toThrow('foreign-demo');
   });
 
   it('refuses a gate with a missing or extra field', () => {

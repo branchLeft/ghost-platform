@@ -70,7 +70,6 @@ export class ContainerExportRefusedError extends Error {
 /** The demo the container is, as the container itself says so (its environment). */
 export interface ContainerIdentity {
   readonly slug: string;
-  readonly demoId: string;
 }
 
 /** What the host gives the program: the demo, promotion, attempt and the one key it encrypts to. */
@@ -88,15 +87,16 @@ const SLUG_PATTERN = /^demo-[0-9]{1,2}$/;
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const RECIPIENT_PATTERN = /^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$/;
 
-/** The container's identity from its environment. Refused by name when either value is absent. */
+/**
+ * The container's slug from its environment. Refused by name when absent. The demo's UUID is not in
+ * the environment: the host reader checks it against the approval and the broker's slot record.
+ */
 export function identityFromEnv(
   env: Readonly<Record<string, string | undefined>>
 ): ContainerIdentity {
   const slug = env.BRANCHLEFT_DEMO_SLUG ?? '';
-  const demoId = env.BRANCHLEFT_DEMO_ID ?? '';
-  if (slug.trim() === '' || demoId.trim() === '')
-    throw new ContainerExportRefusedError('no-container-identity');
-  return { slug, demoId };
+  if (slug.trim() === '') throw new ContainerExportRefusedError('no-container-identity');
+  return { slug };
 }
 
 /**
@@ -126,7 +126,7 @@ export function checkGate(value: unknown, identity: ContainerIdentity): Gate {
     throw new ContainerExportRefusedError('bad-gate-field');
   if (!RECIPIENT_PATTERN.test(gate.recipient))
     throw new ContainerExportRefusedError('bad-gate-field');
-  if (gate.slug !== identity.slug || gate.demoId !== identity.demoId)
+  if (gate.slug !== identity.slug)
     throw new ContainerExportRefusedError('foreign-demo');
   return gate;
 }

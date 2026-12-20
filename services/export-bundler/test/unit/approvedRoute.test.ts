@@ -44,29 +44,9 @@ const approval = [
   'promo-1',
   '--approval-recipient',
   RECIPIENT,
+  '--live-colour',
+  'a',
 ];
-
-function inspected(
-  name: string,
-  slug: string,
-  demoId: string,
-  opts: { port?: number; volume?: string } = {}
-): InspectedContainer {
-  return {
-    Name: `/${name}`,
-    Config: {
-      Image: 'ghost-platform:test',
-      User: 'node',
-      Env: [`BRANCHLEFT_DEMO_SLUG=${slug}`, `BRANCHLEFT_DEMO_ID=${demoId}`],
-    },
-    Mounts: [{ Name: opts.volume ?? `${name}-content`, Destination: '/var/lib/ghost/content' }],
-    NetworkSettings: {
-      Ports: {
-        '2368/tcp': opts.port === undefined ? null : [{ HostPort: String(opts.port) }],
-      },
-    },
-  };
-}
 
 const PICK = {
   demoSlot: 'demo-1',
@@ -75,6 +55,29 @@ const PICK = {
   attemptId: 'a',
   recipientKey: RECIPIENT,
 };
+
+/** A running container of a demo slot, as `docker inspect` shows it. */
+function inspected(
+  name: string,
+  opts: { slug?: string; port?: number | null; service?: string; volume?: string } = {}
+): InspectedContainer {
+  const service = opts.service ?? 'ghost-a';
+  return {
+    Name: `/${name}`,
+    Config: {
+      Image: 'ghost-platform:test',
+      User: 'node',
+      Env: [`BRANCHLEFT_DEMO_SLUG=${opts.slug ?? 'demo-1'}`],
+      Labels: { 'com.docker.compose.service': service },
+    },
+    Mounts: [{ Name: opts.volume ?? `${name}-content`, Destination: '/var/lib/ghost/content' }],
+    NetworkSettings: {
+      Ports: {
+        '2368/tcp': opts.port === undefined || opts.port === null ? null : [{ HostPort: String(opts.port) }],
+      },
+    },
+  };
+}
 
 describe('an approved export is encrypted only to the approval, and routed to the container', () => {
   it('refuses an age recipient that is not the approved one', () => {
@@ -94,123 +97,80 @@ describe('an approved export is encrypted only to the approval, and routed to th
     expect(() => parseArgs([...incident, ...approval])).toThrow('a consented grant');
   });
 
+  it('refuses an approved export with no live colour, or a colour other than a or b', () => {
+    const noColour = approval.slice(0, -2);
+    expect(() => parseArgs([...base, ...noColour])).toThrow('--live-colour a or b');
+    const badColour = approval.map((v) => (v === 'a' ? 'c' : v));
+    expect(() => parseArgs([...base, ...badColour])).toThrow('--live-colour a or b');
+  });
+
   it('reads an approved export whose recipient is the approved one', () => {
     const opts = parseArgs([...base, '--promotion-recipient', RECIPIENT, ...approval]);
     expect(opts.approval?.recipientKey).toBe(RECIPIENT);
     expect(opts.ageRecipient).toBe(RECIPIENT);
-  });
-
-  it('picks the one running container whose own identity is the approved demo', () => {
-    const picked = pickDemoContainer(
-      [
-        inspected('demo-1-blue', 'demo-1', 'demo-uuid-1'),
-        inspected('demo-2-blue', 'demo-2', 'demo-uuid-2'),
-      ],
-      {
-        demoSlot: 'demo-1',
-        demoId: 'demo-uuid-1',
-        promotionId: 'promo-1',
-        attemptId: 'a',
-        recipientKey: RECIPIENT,
-      }
-    );
-    expect(picked).toMatchObject({
-      name: 'demo-1-blue',
-      user: 'node',
-      volume: 'demo-1-blue-content',
-    });
-  });
-
-  it('refuses when no running container has the approved identity', () => {
-    expect(() =>
-      pickDemoContainer([inspected('demo-2-blue', 'demo-2', 'demo-uuid-2')], {
-        demoSlot: 'demo-1',
-        demoId: 'demo-uuid-1',
-        promotionId: 'promo-1',
-        attemptId: 'a',
-        recipientKey: RECIPIENT,
-      })
-    ).toThrow('no-demo-container');
-  });
-
-  it("refuses when the approved demo id is not the container's own", () => {
-    expect(() =>
-      pickDemoContainer([inspected('demo-1-blue', 'demo-1', 'demo-uuid-9')], {
-        demoSlot: 'demo-1',
-        demoId: 'demo-uuid-1',
-        promotionId: 'promo-1',
-        attemptId: 'a',
-        recipientKey: RECIPIENT,
-      })
-    ).toThrow('no-demo-container');
-  });
-
-  it('refuses when two running containers carry the same identity', () => {
-    expect(() =>
-      pickDemoContainer(
-        [
-          inspected('demo-1-blue', 'demo-1', 'demo-uuid-1'),
-          inspected('demo-1-green', 'demo-1', 'demo-uuid-1'),
-        ],
-        {
-          demoSlot: 'demo-1',
-          demoId: 'demo-uuid-1',
-          promotionId: 'promo-1',
-          attemptId: 'a',
-          recipientKey: RECIPIENT,
-        }
-      )
-    ).toThrow('ambiguous-demo-container');
+    expect(opts.liveColour).toBe('a');
   });
 });
 
-describe("the approved container: a slot's customer, and a slot's two colours", () => {
-  it('refuses a slot whose container still carries the previous customer demo id', () => {
-    // The slot's uid is shared by every customer of the slot; only the demo's own UUID differs.
+describe('the container is the one that publishes the live port, as its ghost-<colour> service', () => {
+  it('picks the running container of the approved slug that publishes the record port', () => {
+    const picked = pickDemoContainer(
+      [
+        inspected('demo-1-blue', { port: 4002, service: 'ghost-a' }),
+        inspected('demo-2-blue', { slug: 'demo-2', port: 4006, service: 'ghost-b' }),
+      ],
+      PICK,
+      { port: 4002, colour: 'a' }
+    );
+    expect(picked).toMatchObject({ name: 'demo-1-blue', user: 'node', volume: 'demo-1-blue-content' });
+  });
+
+  it('reads the live colour when the slot has two colours running', () => {
+    const picked = pickDemoContainer(
+      [
+        inspected('demo-1-a', { port: 4002, service: 'ghost-a', volume: 'demo-1-content' }),
+        inspected('demo-1-b', { port: 4004, service: 'ghost-b', volume: 'demo-1-content' }),
+      ],
+      PICK,
+      { port: 4004, colour: 'b' }
+    );
+    expect(picked.name).toBe('demo-1-b');
+  });
+
+  it('refuses when no running container publishes the record port', () => {
     expect(() =>
-      pickDemoContainer(
-        [inspected('demo-1-blue', 'demo-1', 'previous-customer-uuid', { port: 4002 })],
-        { ...PICK, demoId: 'new-customer-uuid' },
-        4002
-      )
+      pickDemoContainer([inspected('demo-1-a', { port: 4002 })], PICK, { port: 4999, colour: 'a' })
     ).toThrow('no-demo-container');
   });
 
-  it('reads the live colour when two colours of one slot share a content volume', () => {
-    const picked = pickDemoContainer(
-      [
-        inspected('demo-1-blue', 'demo-1', 'demo-uuid-1', { port: 4002, volume: 'demo-1-content' }),
-        inspected('demo-1-green', 'demo-1', 'demo-uuid-1', { port: 4004, volume: 'demo-1-content' }),
-      ],
-      PICK,
-      4004
-    );
-    expect(picked.name).toBe('demo-1-green');
-  });
-
-  it('refuses two colours when the slot record names neither of them as live', () => {
+  it('refuses when two running containers publish the record port', () => {
     expect(() =>
       pickDemoContainer(
         [
-          inspected('demo-1-blue', 'demo-1', 'demo-uuid-1', { port: 4002, volume: 'demo-1-content' }),
-          inspected('demo-1-green', 'demo-1', 'demo-uuid-1', { port: 4004, volume: 'demo-1-content' }),
+          inspected('demo-1-x', { port: 4002, service: 'ghost-a' }),
+          inspected('demo-1-y', { port: 4002, service: 'ghost-a' }),
         ],
         PICK,
-        4999
+        { port: 4002, colour: 'a' }
       )
     ).toThrow('ambiguous-demo-container');
   });
 
-  it('refuses two containers with the same identity on different volumes, even with a live port', () => {
+  it('refuses when the port matches a container whose service is not the colour', () => {
     expect(() =>
-      pickDemoContainer(
-        [
-          inspected('demo-1-blue', 'demo-1', 'demo-uuid-1', { port: 4002, volume: 'v-one' }),
-          inspected('demo-1-green', 'demo-1', 'demo-uuid-1', { port: 4004, volume: 'v-two' }),
-        ],
-        PICK,
-        4004
-      )
-    ).toThrow('ambiguous-demo-container');
+      pickDemoContainer([inspected('demo-1-a', { port: 4002, service: 'ghost-b' })], PICK, {
+        port: 4002,
+        colour: 'a',
+      })
+    ).toThrow('service-not-colour');
+  });
+
+  it("refuses a slot whose container is another customer's slug, even on the same port", () => {
+    expect(() =>
+      pickDemoContainer([inspected('demo-9-a', { slug: 'demo-9', port: 4002 })], PICK, {
+        port: 4002,
+        colour: 'a',
+      })
+    ).toThrow('no-demo-container');
   });
 });
