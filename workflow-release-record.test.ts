@@ -153,7 +153,7 @@ export function problems(workflow: string): string[] {
 
   // The record is checked as the reader will read it, then written under the one folder.
   const verify = publish.indexOf('cli.ts verify');
-  const put = publish.indexOf('aws s3api put-object');
+  const put = publish.lastIndexOf('aws s3api put-object');
   if (verify === -1 || put === -1 || verify > put) {
     found.push('the record must be verified before it is written');
   }
@@ -164,6 +164,21 @@ export function problems(workflow: string): string[] {
   }
   if (!/--key "\$OBJECT_KEY"/.test(publish))
     found.push('the write must use the verified object key');
+
+  // The attestation objects: checked offline in accept and again in publish, written only where no
+  // object exists yet, and written before the record so a record never lands without its files.
+  if (!/offline_bundle\.py verify/.test(accept) || !/offline_bundle\.py fetch/.test(accept)) {
+    found.push('accept must fetch the attestation objects and verify them offline');
+  }
+  if (!/offline_bundle\.py plan/.test(publish)) {
+    found.push('publish must verify the attestation objects offline before it writes them');
+  }
+  if (!/--if-none-match '\*'/.test(publish)) {
+    found.push('an attestation object must be written only where no object exists');
+  }
+  if (publish.indexOf('--if-none-match') > publish.lastIndexOf('aws s3api put-object')) {
+    found.push('the attestation objects must be written before the record');
+  }
 
   // No input or output is spliced into a script.
   for (const line of workflow.split('\n')) {
@@ -194,7 +209,7 @@ test('the real workflow has no problem', () => {
 test('has the three jobs, each needing the one before', () => {
   assert.ok(!/needs:/.test(jobBlock(text, 'accept')));
   assert.match(jobBlock(text, 'sign'), /\n {4}needs: accept\n/);
-  assert.match(jobBlock(text, 'publish'), /\n {4}needs: sign\n/);
+  assert.match(jobBlock(text, 'publish'), /\n {4}needs: \[accept, sign\]\n/);
 });
 
 // [what breaks, text to find, its replacement, the problem that must be named]
@@ -345,14 +360,14 @@ const sabotage: ReadonlyArray<readonly [string, string, string, RegExp]> = [
   ],
   [
     'the sign job installs a package',
-    '          args=()\n',
-    '          pnpm install\n          args=()\n',
+    '          node services/release-record/src/cli.ts sign \\\n',
+    '          pnpm install\n          node services/release-record/src/cli.ts sign \\\n',
     /install nothing/,
   ],
   [
     'the sign job reaches the bucket',
-    '          args=()\n',
-    '          aws s3 ls\n          args=()\n',
+    '          node services/release-record/src/cli.ts sign \\\n',
+    '          aws s3 ls\n          node services/release-record/src/cli.ts sign \\\n',
     /not reach the bucket/,
   ],
   ['the accept job stops requiring the fast path', 'route=fast-path', 'route=consent', /fast path/],

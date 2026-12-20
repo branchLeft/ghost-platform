@@ -83,6 +83,20 @@ Which record the controller acts on, and refusing one older than the release it
 is already moving, are the controller's rules (its own issue), not this
 package's. `acceptedAt` is in the record for that.
 
+## Attestation objects
+
+Beside the record, the release workflow stores, for each image the record names, two objects
+under `release-records/v1/attestations/<digest hex>/`: `manifest.json` (the image manifest, whose
+sha256 is the digest) and `bundle.jsonl` (the sigstore bundle from `gh attestation download`). A
+host with no registry egress checks an image from these two files and the pinned
+`attestation/trusted_root.jsonl`, with the host's owner, repo, signer and source-ref rules. The
+checks are in `attestation/offline_bundle.py`; `attestation/test_offline_bundle.py` runs a real
+attestation offline. The folder sits inside `release-records/v1/`, the one folder the writer's key
+may write, so the bucket policy is unchanged. A record is `release-records/v1/<name>.json` and
+never matches the attestation folder. Each object is written with `If-None-Match: *`, so an
+existing key is never replaced; a re-run for a digest already stored fails the write rather than
+overwriting it. The release reader refuses any object not stored under its own record key.
+
 ## The command line
 
 ```
