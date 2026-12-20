@@ -46,6 +46,10 @@ export function requestsOf(world: PromotionWorld): PromotionRequests {
     demoAddress: () => DEMO_HOSTNAME,
     markPromoted: () => (world.markPromotedReply === 'promoted' ? world.recordPromoted() : world.markPromotedReply),
     isPromoted: () => world.promoted,
+    markFailed: (_id, step, reason) => {
+      world.failedMarks.push([PROMO, `${step}:${reason}`]);
+      return 'failed';
+    },
   };
 }
 

@@ -25,7 +25,6 @@ import { ImportRefusal, type PromotionRecord, type StoredConsent } from './promo
 import {
   FileAttemptLedger,
   FileBundleSpool,
-  FileFailedMarks,
   PromotionStoreError,
   promotionMarks,
   readDemoBindings,
@@ -54,6 +53,7 @@ export interface PromotionRequests {
   isPromoted(requestId: string): boolean;
   /** Whether the demo id ever stood for a real demo. The store gives every tenant one, a direct sign-up's with no address and no expiry. Absent: yes. */
   hadDemo?(demoId: string): boolean;
+  markFailed(requestId: string, step: string, reason: string): string;
 }
 
 /** The broker key: 32 raw bytes in a file only the controller can reach. */
@@ -126,6 +126,7 @@ export function openPromotion(
     markPromoted: (id) => options.requests.markPromoted(id),
     isPromoted: (id) => options.requests.isPromoted(id),
     ...(options.requests.hadDemo !== undefined && { hadDemo: (demoId: string) => (options.requests.hadDemo as (d: string) => boolean)(demoId) }),
+    markFailed: (id, step, reason) => options.requests.markFailed(id, step, reason),
   };
   const now = options.now ?? ((): Date => new Date());
   const bindings = readDemoBindings(config.bindingsFile);
@@ -134,7 +135,6 @@ export function openPromotion(
     privateKeyRaw: readBrokerKey(config.brokerKeyFile),
     ...(options.fetch !== undefined && { fetch: options.fetch }),
   });
-  const failed = new FileFailedMarks(config.promotionDir);
   const hostnameOf = (demoId: string): string => {
     const hostname = requests.demoAddress(demoId);
     if (hostname === undefined) throw new ImportRefusal('no-demo-hostname');
@@ -152,7 +152,7 @@ export function openPromotion(
     },
     ledger: new FileAttemptLedger(config.promotionDir),
     spool: new FileBundleSpool(config.promotionDir),
-    marks: promotionMarks(failed, requests, now),
+    marks: promotionMarks(requests),
     tenant: transports.tenant,
     demo: transports.demo,
     drain,

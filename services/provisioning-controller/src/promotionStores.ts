@@ -263,39 +263,22 @@ export class FileBundleSpool implements BundleSpool {
   }
 }
 
-/** One line per failed promotion, naming the step. PROMOTED is the store's, passed in. */
-export class FileFailedMarks {
-  constructor(private readonly dir: string) {}
-
-  async markFailed(promotionId: string, step: StepId, at: string): Promise<void> {
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    const fd = openSync(
-      join(this.dir, 'failed.jsonl'),
-      constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
-      0o600
-    );
-    try {
-      writeSync(fd, `${JSON.stringify({ promotionId: requirePromotionId(promotionId), step, at })}\n`);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-  }
-}
-
 /** What a promotion's PROMOTED is recorded in: the store's `markPromoted` outcome. */
 export interface PromotedRecord {
   markPromoted(promotionId: string): string;
   isPromoted(promotionId: string): boolean;
+  /** Records the promotion failed, with the step and a short reason: the store's `markFailed`. */
+  markFailed(promotionId: string, step: string, reason: string): string;
 }
 
-export function promotionMarks(
-  failed: FileFailedMarks,
-  promoted: PromotedRecord,
-  now: () => Date
-): PromotionMarks {
+export function promotionMarks(promoted: PromotedRecord): PromotionMarks {
   return {
-    markFailed: (promotionId, step) => failed.markFailed(promotionId, step, now().toISOString()),
+    markFailed: async (promotionId, step, reason) => {
+      // A promoted request is refused by the store, and stays promoted; any other outcome is recorded.
+      if (promoted.markFailed(promotionId, step, reason) === 'no-request') {
+        throw new PromotionStoreError('the failed promotion has no request in the store');
+      }
+    },
     markPromoted: async (promotionId) => promoted.markPromoted(promotionId),
     isPromoted: async (promotionId) => promoted.isPromoted(promotionId),
   };

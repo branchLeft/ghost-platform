@@ -177,7 +177,7 @@ export interface BundleSpool {
 
 /** Marks the promotion failed, with the name of the step that failed; or PROMOTED, the controller's own record. */
 export interface PromotionMarks {
-  markFailed(promotionId: string, step: StepId): Promise<void>;
+  markFailed(promotionId: string, step: StepId, reason: string): Promise<void>;
   /** The store's outcome: `promoted` or `already-promoted` succeed; anything else is a refusal. */
   markPromoted(promotionId: string): Promise<string>;
   /**
@@ -372,6 +372,9 @@ async function closeDemo(deps: PromotionDeps, request: StepRequest, id: Identity
   if (deps.drain === undefined) throw new ImportRefusal('not-built', [request.id]);
   const history = await deps.ledger.history(id.promotionId);
   if (hasStep(history, 'demo-gone')) throw new ImportRefusal('demo-gone');
+  // Only the drain step may close the demo, and it records that first: a later step that finds the demo
+  // reopened (a failure, a dead approval) must not close it again with no record, or nothing would reopen it.
+  if (request.id !== 'drain-demo' && !isClosed(history)) throw new ImportRefusal('demo-not-closed');
   const reply = await deps.drain.drain(id.binding.drainSlot, id.binding.hostname, id.promotionId);
   if (reply === 'mismatch') {
     // The demo's hostname is not the slot's now: the demo has gone. Never retried.
@@ -719,7 +722,11 @@ export async function settleOne(deps: PromotionDeps, promotionId: string): Promi
     history = await deps.ledger.history(promotionId);
   }
   if (failed && lastIndexOf(history, ['failure-marked']) < failureAt) {
-    await deps.marks.markFailed(promotionId, (history[failureAt]?.failedStep ?? 'unknown') as StepId);
+    await deps.marks.markFailed(
+      promotionId,
+      (history[failureAt]?.failedStep ?? 'unknown') as StepId,
+      history[failureAt]?.reason ?? 'step-failed'
+    );
     await deps.ledger.append({ promotionId, step: 'failure-marked', at: deps.now().toISOString() });
   }
 }
@@ -729,6 +736,13 @@ export async function settleAll(deps: PromotionDeps): Promise<void> {
   for (const promotionId of (await deps.ledger.promotions?.()) ?? []) {
     await settleOne(deps, promotionId).catch(() => undefined);
   }
+}
+
+/** A short word for why a step stopped the promotion: never a message, which could hold a path or an address. */
+function reasonOf(error: unknown): string {
+  if (error instanceof ImportRefusal) return error.reason.replace(/[^a-z-]/g, '').slice(0, 40) || 'refused';
+  if (error instanceof PermanentStepError) return 'step-failed';
+  return 'host-unavailable';
 }
 
 /** Runs one promotion step. A refusal, or a host that stays unavailable, marks the promotion failed and reopens the demo. */
@@ -791,11 +805,16 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
         promotionId,
         step: 'failure',
         failedStep: request.id,
-        reason: failure.message.slice(0, 120),
+        reason: reasonOf(error),
         approvalId: text(request.inputs['approval_id']),
         at: deps.now().toISOString(),
       });
-      await settleOne(deps, promotionId);
+      try {
+        await settleOne(deps, promotionId);
+      } catch {
+        // The reopen is not confirmed or the mark cannot be written: the run ends here and the step is not tried again.
+        throw new PermanentStepError(`${request.id}: the move failed and could not be fully ended; the next pass settles it`);
+      }
       throw failure;
     }
   };
