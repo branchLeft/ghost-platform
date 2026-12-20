@@ -122,9 +122,9 @@ const MEMBER = {
 
 describe('the members read refuses what a demo cannot carry, and counts what it carries', () => {
   it('refuses a redeemed gift, custom field values, and a Stripe customer, each by name', async () => {
-    await expect(
-      readMembers(stubKnex({ gifts: [{ count: 1 }] }))
-    ).rejects.toThrow('refused: redeemed-gifts-not-carried');
+    await expect(readMembers(stubKnex({ gifts: [{ count: 1 }] }))).rejects.toThrow(
+      'refused: redeemed-gifts-not-carried'
+    );
     await expect(
       readMembers(stubKnex({ members_metafield_values: [{ count: '2' }] }))
     ).rejects.toThrow('refused: custom-fields-not-carried');
@@ -138,7 +138,10 @@ describe('the members read refuses what a demo cannot carry, and counts what it 
       gifts: [{ count: 0 }],
       members_metafield_values: [{ count: 0 }],
       members_stripe_customers: [{ count: 0 }],
-      members: [{ ...MEMBER, count: 2 }, { ...MEMBER, id: 'm2', email_disabled: 1 }],
+      members: [
+        { ...MEMBER, count: 2 },
+        { ...MEMBER, id: 'm2', email_disabled: 1 },
+      ],
       members_newsletters: [
         { member_id: 'm1', newsletter_id: 'n1' },
         { member_id: 'm2', newsletter_id: 'n1' },

@@ -239,19 +239,12 @@ describe('the container export client', () => {
 
 describe('the gate the host passes in', () => {
   it('accepts the gate for this container, with its own identity from the environment', () => {
-    expect(
-      checkGate(
-        gate,
-        identityFromEnv({ BRANCHLEFT_DEMO_SLUG: 'demo-1' })
-      )
-    ).toEqual(gate);
+    expect(checkGate(gate, identityFromEnv({ BRANCHLEFT_DEMO_SLUG: 'demo-1' }))).toEqual(gate);
   });
 
   it('refuses a container with no slug of its own', () => {
     expect(() => identityFromEnv({})).toThrow(ContainerExportRefusedError);
-    expect(() => identityFromEnv({ BRANCHLEFT_DEMO_SLUG: ' ' })).toThrow(
-      'no-container-identity'
-    );
+    expect(() => identityFromEnv({ BRANCHLEFT_DEMO_SLUG: ' ' })).toThrow('no-container-identity');
   });
 
   it('refuses a blank slug, promotion, attempt or recipient by name', () => {
