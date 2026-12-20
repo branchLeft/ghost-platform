@@ -13,7 +13,9 @@ export type PromotionRefusal =
   /** The provisioning API answered with something the contract does not allow for this call. */
   | 'UNEXPECTED_ANSWER'
   /** The tenant's own register row could not be read. */
-  | 'READ_FAILED';
+  | 'READ_FAILED'
+  /** The customer did not tick the consent box on the request form, so nothing is asked. */
+  | 'CONSENT_NOT_GIVEN';
 
 const MESSAGES: Readonly<Record<PromotionRefusal, string>> = {
   NOT_A_DEMO: 'the signed-in tenant is not a demo',
@@ -21,6 +23,7 @@ const MESSAGES: Readonly<Record<PromotionRefusal, string>> = {
   PROVISIONING_UNREACHABLE: 'the provisioning API could not be reached',
   UNEXPECTED_ANSWER: 'the provisioning API answered with something the contract does not allow',
   READ_FAILED: 'the tenant data needed for the request could not be read',
+  CONSENT_NOT_GIVEN: 'the customer did not tick the consent box',
 };
 
 export class PromotionError extends Error {
