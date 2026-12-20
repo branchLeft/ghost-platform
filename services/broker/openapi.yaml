@@ -705,7 +705,19 @@ components:
           type: string
         reason:
           type: string
-          enum: [locked, held-evidence, occupied, nothing-to-freeze, not-running, no-tenancy, drained-by-other, demo-drained, wrong-demo, drained-otherwise]
+          enum:
+            [
+              locked,
+              held-evidence,
+              occupied,
+              nothing-to-freeze,
+              not-running,
+              no-tenancy,
+              drained-by-other,
+              demo-drained,
+              wrong-demo,
+              drained-otherwise,
+            ]
           description: >-
             Set by `POST /reset` and `POST /freeze` on a 409, so a caller never
             has to read the English in `error` to tell "retry later"

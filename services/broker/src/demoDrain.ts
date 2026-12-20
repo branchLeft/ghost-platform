@@ -124,7 +124,9 @@ export function createHttpDrainReporter(
         const response = await fetch(
           `http://${host}:${slotHealthPort(healthPortBase, slot)}/metrics`,
           {
-            headers: { [COLOUR_HEADER]: `${COLOUR_UPSTREAM_ADDR}:${slotPort(appPortBase, slot, colour)}` },
+            headers: {
+              [COLOUR_HEADER]: `${COLOUR_UPSTREAM_ADDR}:${slotPort(appPortBase, slot, colour)}`,
+            },
             redirect: 'manual',
             signal: controller.signal,
           }
