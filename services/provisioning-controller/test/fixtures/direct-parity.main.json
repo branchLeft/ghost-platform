@@ -22,9 +22,7 @@
         "order": 2,
         "entryPoint": "db-host",
         "scope": "setup",
-        "dependsOn": [
-          "confirm-register-assignment"
-        ],
+        "dependsOn": ["confirm-register-assignment"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER",
           "deliverSecretTo": "app-host:SLOT_PLACEHOLDER"
@@ -37,9 +35,7 @@
         "order": 3,
         "entryPoint": "storage-gateway",
         "scope": "setup",
-        "dependsOn": [
-          "confirm-register-assignment"
-        ],
+        "dependsOn": ["confirm-register-assignment"],
         "inputs": {
           "bucket": "BUCKET_PLACEHOLDER",
           "prefix": "MEDIA_FOLDER_PLACEHOLDER"
@@ -52,10 +48,7 @@
         "order": 4,
         "entryPoint": "app-host",
         "scope": "setup",
-        "dependsOn": [
-          "create-database",
-          "mint-media-credential"
-        ],
+        "dependsOn": ["create-database", "mint-media-credential"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER"
         },
@@ -68,9 +61,7 @@
         "order": 5,
         "entryPoint": "app-host",
         "scope": "setup",
-        "dependsOn": [
-          "render-host-secrets"
-        ],
+        "dependsOn": ["render-host-secrets"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER"
         },
@@ -83,9 +74,7 @@
         "order": 6,
         "entryPoint": "controller",
         "scope": "setup",
-        "dependsOn": [
-          "confirm-register-assignment"
-        ],
+        "dependsOn": ["confirm-register-assignment"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER"
         },
@@ -97,10 +86,7 @@
         "order": 7,
         "entryPoint": "app-host",
         "scope": "setup",
-        "dependsOn": [
-          "render-compose-file",
-          "register-host-keys"
-        ],
+        "dependsOn": ["render-compose-file", "register-host-keys"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER"
         },
@@ -113,14 +99,9 @@
         "order": 8,
         "entryPoint": "dns",
         "scope": "web-address",
-        "dependsOn": [
-          "create-app-host-slot"
-        ],
+        "dependsOn": ["create-app-host-slot"],
         "inputs": {
-          "hostnames": [
-            "host-one.example.invalid",
-            "host-two.example.invalid"
-          ]
+          "hostnames": ["host-one.example.invalid", "host-two.example.invalid"]
         },
         "inputDigest": "00c4ebe9924538326bf5f4dc8f12922d7db762f32dab21734fbd229acd204a2f"
       },
@@ -130,10 +111,7 @@
         "order": 9,
         "entryPoint": "app-host",
         "scope": "first-deploy",
-        "dependsOn": [
-          "create-app-host-slot",
-          "publish-mail-dns"
-        ],
+        "dependsOn": ["create-app-host-slot", "publish-mail-dns"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER"
         },
@@ -146,9 +124,7 @@
         "order": 10,
         "entryPoint": "app-host",
         "scope": "first-deploy",
-        "dependsOn": [
-          "first-deploy"
-        ],
+        "dependsOn": ["first-deploy"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER",
           "secretName": "OWNER_SETUP_SLOT_PLACEHOLDER"
@@ -161,15 +137,9 @@
         "order": 11,
         "entryPoint": "edge",
         "scope": "web-address",
-        "dependsOn": [
-          "create-app-host-slot",
-          "create-owner-account"
-        ],
+        "dependsOn": ["create-app-host-slot", "create-owner-account"],
         "inputs": {
-          "hostnames": [
-            "host-one.example.invalid",
-            "host-two.example.invalid"
-          ],
+          "hostnames": ["host-one.example.invalid", "host-two.example.invalid"],
           "slot": "SLOT_PLACEHOLDER"
         },
         "inputDigest": "97abd7916c65d700c323bf9684e9d61ac7238e5b319bc582627b5795ad01ab97",
@@ -181,9 +151,7 @@
         "order": 12,
         "entryPoint": "controller",
         "scope": "first-deploy",
-        "dependsOn": [
-          "first-deploy"
-        ],
+        "dependsOn": ["first-deploy"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER",
           "escrowName": "BACKUP_IDENTITY_SLOT_PLACEHOLDER"
@@ -280,10 +248,7 @@
           "id": "publish-mail-dns",
           "idempotencyKey": "TENANT_ID_PLACEHOLDER/publish-mail-dns@00c4ebe9924538326bf5f4dc8f12922d7db762f32dab21734fbd229acd204a2f",
           "inputs": {
-            "hostnames": [
-              "host-one.example.invalid",
-              "host-two.example.invalid"
-            ]
+            "hostnames": ["host-one.example.invalid", "host-two.example.invalid"]
           }
         }
       },
@@ -317,10 +282,7 @@
           "id": "publish-hostnames",
           "idempotencyKey": "TENANT_ID_PLACEHOLDER/publish-hostnames@97abd7916c65d700c323bf9684e9d61ac7238e5b319bc582627b5795ad01ab97",
           "inputs": {
-            "hostnames": [
-              "host-one.example.invalid",
-              "host-two.example.invalid"
-            ],
+            "hostnames": ["host-one.example.invalid", "host-two.example.invalid"],
             "slot": "SLOT_PLACEHOLDER"
           }
         }
@@ -580,9 +542,7 @@
         "order": 2,
         "entryPoint": "db-host",
         "scope": "setup",
-        "dependsOn": [
-          "confirm-register-assignment"
-        ],
+        "dependsOn": ["confirm-register-assignment"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER",
           "deliverSecretTo": "app-host:SLOT_PLACEHOLDER"
@@ -595,17 +555,12 @@
         "order": 3,
         "entryPoint": "storage-gateway",
         "scope": "setup",
-        "dependsOn": [
-          "confirm-register-assignment"
-        ],
+        "dependsOn": ["confirm-register-assignment"],
         "inputs": {
           "bucket": "BUCKET_PLACEHOLDER",
           "prefix": "MEDIA_FOLDER_PLACEHOLDER",
           "notApplicable": "s3-media",
-          "placeholders": [
-            "GHOST_S3_ACCESS_KEY_ID",
-            "GHOST_S3_SECRET_ACCESS_KEY"
-          ]
+          "placeholders": ["GHOST_S3_ACCESS_KEY_ID", "GHOST_S3_SECRET_ACCESS_KEY"]
         },
         "notApplicable": "s3-media",
         "inputDigest": "b8d2a47a30c42c076a9a8635ffa681a88f393286c64dabe2a4da7c4bdbb928e2"
@@ -616,10 +571,7 @@
         "order": 4,
         "entryPoint": "app-host",
         "scope": "setup",
-        "dependsOn": [
-          "create-database",
-          "mint-media-credential"
-        ],
+        "dependsOn": ["create-database", "mint-media-credential"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER"
         },
@@ -632,9 +584,7 @@
         "order": 5,
         "entryPoint": "app-host",
         "scope": "setup",
-        "dependsOn": [
-          "render-host-secrets"
-        ],
+        "dependsOn": ["render-host-secrets"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER"
         },
@@ -647,9 +597,7 @@
         "order": 6,
         "entryPoint": "controller",
         "scope": "setup",
-        "dependsOn": [
-          "confirm-register-assignment"
-        ],
+        "dependsOn": ["confirm-register-assignment"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER"
         },
@@ -661,10 +609,7 @@
         "order": 7,
         "entryPoint": "app-host",
         "scope": "setup",
-        "dependsOn": [
-          "render-compose-file",
-          "register-host-keys"
-        ],
+        "dependsOn": ["render-compose-file", "register-host-keys"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER"
         },
@@ -677,9 +622,7 @@
         "order": 8,
         "entryPoint": "dns",
         "scope": "web-address",
-        "dependsOn": [
-          "create-app-host-slot"
-        ],
+        "dependsOn": ["create-app-host-slot"],
         "inputs": {
           "hostnames": [],
           "notApplicable": "no-hostnames"
@@ -693,10 +636,7 @@
         "order": 9,
         "entryPoint": "app-host",
         "scope": "first-deploy",
-        "dependsOn": [
-          "create-app-host-slot",
-          "publish-mail-dns"
-        ],
+        "dependsOn": ["create-app-host-slot", "publish-mail-dns"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER"
         },
@@ -709,9 +649,7 @@
         "order": 10,
         "entryPoint": "app-host",
         "scope": "first-deploy",
-        "dependsOn": [
-          "first-deploy"
-        ],
+        "dependsOn": ["first-deploy"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER",
           "secretName": "OWNER_SETUP_SLOT_PLACEHOLDER"
@@ -724,10 +662,7 @@
         "order": 11,
         "entryPoint": "edge",
         "scope": "web-address",
-        "dependsOn": [
-          "create-app-host-slot",
-          "create-owner-account"
-        ],
+        "dependsOn": ["create-app-host-slot", "create-owner-account"],
         "inputs": {
           "hostnames": [],
           "slot": "SLOT_PLACEHOLDER",
@@ -743,9 +678,7 @@
         "order": 12,
         "entryPoint": "controller",
         "scope": "first-deploy",
-        "dependsOn": [
-          "first-deploy"
-        ],
+        "dependsOn": ["first-deploy"],
         "inputs": {
           "slot": "SLOT_PLACEHOLDER",
           "escrowName": "BACKUP_IDENTITY_SLOT_PLACEHOLDER",

@@ -11,7 +11,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { executeOnboarding, PermanentStepError } from '../../src/index.js';
 import type { PromotionRecord } from '../../src/promotionImport.js';
 import { configIn, wiredPorts } from '../support/wiredPromotion.js';
-import { APPROVAL, NOW, PROMO, PromotionWorld, RECORD, TENANT_ID } from '../support/promotionWorld.js';
+import {
+  APPROVAL,
+  NOW,
+  PROMO,
+  PromotionWorld,
+  RECORD,
+  TENANT_ID,
+} from '../support/promotionWorld.js';
 
 let dir: string;
 beforeEach(() => {
@@ -30,8 +37,10 @@ const marks = (config: { promotionDir: string }): number => {
 };
 /** The portal's record: approved until the controller has marked the request failed, which ends the approval. */
 const portal = (config: { promotionDir: string }) => ({
-  record: (): PromotionRecord => (marks(config) > 0 ? { ...RECORD, state: 'failed', approval: null } : RECORD),
-  approvedFor: (tenantId: string): string | undefined => (marks(config) > 0 ? undefined : tenantId === TENANT_ID ? PROMO : undefined),
+  record: (): PromotionRecord =>
+    marks(config) > 0 ? { ...RECORD, state: 'failed', approval: null } : RECORD,
+  approvedFor: (tenantId: string): string | undefined =>
+    marks(config) > 0 ? undefined : tenantId === TENANT_ID ? PROMO : undefined,
 });
 const after = (hours: number): Date => new Date(NOW.getTime() + hours * 3_600_000);
 const dead = (): never => {
@@ -41,20 +50,37 @@ const dead = (): never => {
 describe('a move that fails before publishing: reopened first, then marked failed', () => {
   const rows: Array<[string, (w: PromotionWorld) => void]> = [
     ['the broker refuses to close the demo', (w) => void (w.drainReplies = ['refused'])],
-    ['the demo host refuses the export', (w) => void (w.exportOverride = () => ({ code: 2, stdout: '', stderr: 'refused reason=not-drained\n' }))],
-    ['the tenant host refuses the import', (w) => void (w.onHostCall = (l) => { if (l === 'import') throw new PermanentStepError('refused: stream-sha256'); })],
+    [
+      'the demo host refuses the export',
+      (w) =>
+        void (w.exportOverride = () => ({
+          code: 2,
+          stdout: '',
+          stderr: 'refused reason=not-drained\n',
+        })),
+    ],
+    [
+      'the tenant host refuses the import',
+      (w) =>
+        void (w.onHostCall = (l) => {
+          if (l === 'import') throw new PermanentStepError('refused: stream-sha256');
+        }),
+    ],
   ];
   for (const [name, arrange] of rows) {
     it(`${name}: the demo is open, the site is not public, the request is marked failed after the reopen`, async () => {
       const w = new PromotionWorld();
       const config = configIn(dir);
       arrange(w);
-      expect(await w.runWith(wiredPorts(w, config, portal(config)))).toMatchObject({ status: 'stopped' });
+      expect(await w.runWith(wiredPorts(w, config, portal(config)))).toMatchObject({
+        status: 'stopped',
+      });
       expect(w.demoOpen).toBe(true);
       expect(w.published).toBe(false);
       expect(marks(config)).toBe(1);
       const steps = ledger(config);
-      if (steps.includes('drain-asked')) expect(steps.indexOf('undrain')).toBeLessThan(steps.indexOf('failure-marked'));
+      if (steps.includes('drain-asked'))
+        expect(steps.indexOf('undrain')).toBeLessThan(steps.indexOf('failure-marked'));
       expect(steps.indexOf('failure')).toBeLessThan(steps.indexOf('failure-marked'));
       expect(w.invariants()).toEqual([]);
     });
@@ -64,7 +90,8 @@ describe('a move that fails before publishing: reopened first, then marked faile
     const w = new PromotionWorld();
     const config = configIn(dir);
     w.tenantStatusDown = true;
-    for (let i = 0; i < 4 && marks(config) === 0; i += 1) await w.runWith(wiredPorts(w, config, portal(config)));
+    for (let i = 0; i < 4 && marks(config) === 0; i += 1)
+      await w.runWith(wiredPorts(w, config, portal(config)));
     expect(w.demoOpen).toBe(true);
     expect(w.published).toBe(false);
   });
@@ -86,7 +113,9 @@ describe('the controller is killed while a failure is being ended', () => {
     w.revive();
     w.onHostCall = undefined;
     // The request is failed now, so the guard refuses to plan it: what was owed was sent before that.
-    await expect(w.runWith(wiredPorts(w, config, portal(config)))).rejects.toThrow(/promotion-not-approved/);
+    await expect(w.runWith(wiredPorts(w, config, portal(config)))).rejects.toThrow(
+      /promotion-not-approved/
+    );
     expect(w.demoOpen).toBe(true);
     expect(w.published).toBe(false);
     expect(marks(config)).toBe(1);
@@ -157,9 +186,15 @@ describe('the approval ends while the demo is closed', () => {
     expect(await w.runWith(wiredPorts(w, config, portal(config), NOW, 99))).toBe('died');
     w.revive();
     w.onHostCall = undefined;
-    const fresh: PromotionRecord = { ...RECORD, approval: { approval_id: 'approval-2', approved_at: '2026-12-20T09:30:00.000Z' } };
+    const fresh: PromotionRecord = {
+      ...RECORD,
+      approval: { approval_id: 'approval-2', approved_at: '2026-12-20T09:30:00.000Z' },
+    };
     const ports = wiredPorts(w, config, { record: () => fresh }, NOW, 99);
-    const result = await executeOnboarding('approval-2', { ...ports, approvals: { find: async () => ({ ...APPROVAL, approvalId: 'approval-2' }) } });
+    const result = await executeOnboarding('approval-2', {
+      ...ports,
+      approvals: { find: async () => ({ ...APPROVAL, approvalId: 'approval-2' }) },
+    });
     expect(result).toMatchObject({ status: 'complete' });
     expect(w.promoted).toBe(true);
     expect(w.invariants()).toEqual([]);
@@ -172,7 +207,9 @@ describe('the approval ends while the demo is closed', () => {
     const w = new PromotionWorld();
     const config = configIn(dir);
     w.entry = { ...w.entry, promotionId: undefined };
-    await expect(w.runWith(wiredPorts(w, config, { demoAddress: () => undefined }))).rejects.toThrow(/promotion-id-not-set/);
+    await expect(
+      w.runWith(wiredPorts(w, config, { demoAddress: () => undefined }))
+    ).rejects.toThrow(/promotion-id-not-set/);
     expect(w.calls('drain ')).toEqual([]);
     expect(w.demoOpen).toBe(true);
   });
@@ -189,14 +226,19 @@ describe('once publishing was attempted: never failed, never reopened, carried o
     expect(marks(config)).toBe(0);
     expect(w.demoOpen).toBe(false);
     w.markPromotedReply = 'promoted';
-    expect(await w.runWith(wiredPorts(w, config, portal(config)))).toMatchObject({ status: 'complete' });
+    expect(await w.runWith(wiredPorts(w, config, portal(config)))).toMatchObject({
+      status: 'complete',
+    });
     expect(w.promoted).toBe(true);
     expect(w.invariants()).toEqual([]);
   });
 });
 
 describe('every ending has a way out (fifth review)', () => {
-  const fresh = (): PromotionRecord => ({ ...RECORD, approval: { approval_id: 'approval-2', approved_at: '2026-12-20T10:00:00.000Z' } });
+  const fresh = (): PromotionRecord => ({
+    ...RECORD,
+    approval: { approval_id: 'approval-2', approved_at: '2026-12-20T10:00:00.000Z' },
+  });
   const second = (w: PromotionWorld, config: Parameters<typeof wiredPorts>[1]) =>
     executeOnboarding('approval-2', {
       ...wiredPorts(w, config, { record: () => fresh() }, NOW, 99),
@@ -244,7 +286,8 @@ describe('every ending has a way out (fifth review)', () => {
     const config = configIn(dir);
     w.exportOverride = () => ({ code: 2, stdout: '', stderr: 'refused reason=not-drained\n' });
     w.undrainReplies = Array.from({ length: 40 }, () => 'refused');
-    for (let pass = 0; pass < 3; pass += 1) await w.runWith(wiredPorts(w, config, portal(config), NOW, 99)).catch(() => undefined);
+    for (let pass = 0; pass < 3; pass += 1)
+      await w.runWith(wiredPorts(w, config, portal(config), NOW, 99)).catch(() => undefined);
     expect(w.demoOpen).toBe(false);
     expect(marks(config)).toBe(0);
     expect(w.alerts.some((a) => a.includes(PROMO))).toBe(true);
@@ -270,7 +313,8 @@ describe('every ending has a way out (fifth review)', () => {
     w.onHostCall = (label) => {
       if (label === 'publish-hostnames') throw new PermanentStepError('edge refused');
     };
-    for (let pass = 0; pass < 3; pass += 1) await w.runWith(wiredPorts(w, config, portal(config), NOW, 99));
+    for (let pass = 0; pass < 3; pass += 1)
+      await w.runWith(wiredPorts(w, config, portal(config), NOW, 99));
     expect(w.alerts.some((a) => a.includes(PROMO))).toBe(true);
   });
 });
@@ -278,7 +322,9 @@ describe('every ending has a way out (fifth review)', () => {
 describe('before a site is published, its host is told', () => {
   it('the host is told straight before the edge, and the edge goes only on its answer', async () => {
     const w = new PromotionWorld();
-    expect(await w.runWith(wiredPorts(w, configIn(dir), portal(configIn(dir))))).toMatchObject({ status: 'complete' });
+    expect(await w.runWith(wiredPorts(w, configIn(dir), portal(configIn(dir))))).toMatchObject({
+      status: 'complete',
+    });
     const told = w.log.indexOf('write:import-publishing');
     expect(told).toBeGreaterThan(-1);
     expect(told).toBeLessThan(w.log.indexOf('write:published'));
@@ -298,7 +344,9 @@ describe('before a site is published, its host is told', () => {
     expect(marks(config)).toBe(0);
     w.onHostCall = undefined;
     // A fresh approval then carries the move on: no reset, no second import, no reopen.
-    expect(await w.runWith(wiredPorts(w, config, portal(config), NOW, 99))).toMatchObject({ status: 'complete' });
+    expect(await w.runWith(wiredPorts(w, config, portal(config), NOW, 99))).toMatchObject({
+      status: 'complete',
+    });
     expect(w.resets).toBe(0);
     expect(w.importsRun).toBe(1);
     expect(w.promoted).toBe(true);
@@ -314,7 +362,8 @@ describe('before a site is published, its host is told', () => {
         throw new PermanentStepError('edge refused');
       }
     };
-    for (let pass = 0; pass < 3; pass += 1) await w.runWith(wiredPorts(w, config, portal(config), NOW, 99));
+    for (let pass = 0; pass < 3; pass += 1)
+      await w.runWith(wiredPorts(w, config, portal(config), NOW, 99));
     expect(w.tenantRecord).toBe('publishing');
     expect(w.promoted).toBe(true);
     expect(w.demoOpen).toBe(false);
@@ -325,11 +374,18 @@ describe('before a site is published, its host is told', () => {
   it('the fake host imports only under the attempt its key was made for', async () => {
     const w = new PromotionWorld();
     w.tenantRecord = 'awaiting';
-    await w.tenantSend('import-key', 'site-a', { promotion: PROMO, attempt: 'attempt-1', approved_at: '2026-12-20T09:00:00.123Z' });
+    await w.tenantSend('import-key', 'site-a', {
+      promotion: PROMO,
+      attempt: 'attempt-1',
+      approved_at: '2026-12-20T09:00:00.123Z',
+    });
     const bytes = new TextEncoder().encode('BUNDLE-v1');
     const header = (attempt: string): string =>
       `${JSON.stringify({ promotion: PROMO, attempt, colour: 'a', demo_origin: 'https://demo3.example.test', sha256: createHash('sha256').update(bytes).digest('hex'), length: bytes.byteLength })}\n`;
-    expect(await w.tenantStream('site-a', header('attempt-2'), bytes)).toMatchObject({ code: 1, stderr: 'refused: key-missing\n' });
+    expect(await w.tenantStream('site-a', header('attempt-2'), bytes)).toMatchObject({
+      code: 1,
+      stderr: 'refused: key-missing\n',
+    });
     expect(await w.tenantStream('site-a', header('attempt-1'), bytes)).toMatchObject({ code: 0 });
   });
 });
@@ -342,7 +398,10 @@ describe('a reset that needs a person', () => {
       .map((l) => JSON.parse(l) as { step: string; reason?: string });
     return events.filter((e) => e.step === 'failure').at(-1)?.reason;
   };
-  const fresh = (): PromotionRecord => ({ ...RECORD, approval: { approval_id: 'approval-2', approved_at: '2026-12-20T10:00:00.000Z' } });
+  const fresh = (): PromotionRecord => ({
+    ...RECORD,
+    approval: { approval_id: 'approval-2', approved_at: '2026-12-20T10:00:00.000Z' },
+  });
   const again = (w: PromotionWorld, config: Parameters<typeof wiredPorts>[1]) =>
     executeOnboarding('approval-2', {
       ...wiredPorts(w, config, { record: () => fresh() }, NOW, 99),
@@ -354,7 +413,9 @@ describe('a reset that needs a person', () => {
       const w = new PromotionWorld();
       const config = configIn(dir);
       w.resetRefusal = word;
-      expect(await w.runWith(wiredPorts(w, config, portal(config)))).toMatchObject({ status: 'stopped' });
+      expect(await w.runWith(wiredPorts(w, config, portal(config)))).toMatchObject({
+        status: 'stopped',
+      });
       expect(lastFailureReason(config)).toBe(word);
       expect(w.demoOpen).toBe(true);
       expect(w.published).toBe(false);

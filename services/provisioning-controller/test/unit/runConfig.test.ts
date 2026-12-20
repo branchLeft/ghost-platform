@@ -140,6 +140,8 @@ describe('parseRunConfig: where the approvals and the register are read from', (
   it('names a fault inside the database section', () => {
     expect(
       problemsOf({ ...BASE, source: 'database', database: { ...DATABASE, tls: 'maybe' } })
-    ).toEqual(['database.tls is required: "off" for a loopback host or a socket directory, or an object']);
+    ).toEqual([
+      'database.tls is required: "off" for a loopback host or a socket directory, or an object',
+    ]);
   });
 });

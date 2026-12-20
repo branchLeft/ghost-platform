@@ -277,7 +277,10 @@ export class FileFailedMarks {
       0o600
     );
     try {
-      writeSync(fd, `${JSON.stringify({ promotionId: requirePromotionId(promotionId), step, at })}\n`);
+      writeSync(
+        fd,
+        `${JSON.stringify({ promotionId: requirePromotionId(promotionId), step, at })}\n`
+      );
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -328,7 +331,9 @@ export function readDemoBindings(path: string): ReadonlyMap<string, Omit<DemoBin
   try {
     const info = fstatSync(fd);
     if (!info.isFile() || (info.mode & 0o022) !== 0) {
-      throw new PromotionStoreError('the demo bindings file is not a regular file only its owner can write');
+      throw new PromotionStoreError(
+        'the demo bindings file is not a regular file only its owner can write'
+      );
     }
     let json: unknown;
     try {
@@ -337,7 +342,8 @@ export function readDemoBindings(path: string): ReadonlyMap<string, Omit<DemoBin
       throw new PromotionStoreError('the demo bindings file is not JSON');
     }
     const parsed = zBindings.safeParse(json);
-    if (!parsed.success) throw new PromotionStoreError('the demo bindings file has the wrong shape');
+    if (!parsed.success)
+      throw new PromotionStoreError('the demo bindings file has the wrong shape');
     const map = new Map<string, Omit<DemoBinding, 'hostname'>>();
     for (const entry of parsed.data.bindings) {
       if (map.has(entry.demoId)) throw new PromotionStoreError('a demo is bound twice');

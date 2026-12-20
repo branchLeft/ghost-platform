@@ -25,15 +25,22 @@ type Answer = { status: number; json?: unknown } | 'down';
 function broker(answer: (path: string, body: Record<string, unknown>) => Answer) {
   const seen: Seen[] = [];
   let tick = 0;
-  const fetch = (async (url: string, init: RequestInit) => {
+  const fetch = (async (url: string, init: NonNullable<Parameters<typeof globalThis.fetch>[1]>) => {
     const path = new URL(url).pathname;
     const headers = init.headers as Record<string, string>;
     const raw = Buffer.from(init.body as Buffer);
     const payload = Buffer.concat([
-      Buffer.from(`POST\n${path}\n${headers['X-Broker-Timestamp']}\n${headers['X-Broker-Nonce']}\n`),
+      Buffer.from(
+        `POST\n${path}\n${headers['X-Broker-Timestamp']}\n${headers['X-Broker-Nonce']}\n`
+      ),
       raw,
     ]);
-    const signatureOk = verify(null, payload, publicKey, Buffer.from(headers['X-Broker-Signature'] ?? '', 'base64'));
+    const signatureOk = verify(
+      null,
+      payload,
+      publicKey,
+      Buffer.from(headers['X-Broker-Signature'] ?? '', 'base64')
+    );
     const body = JSON.parse(raw.toString('utf8')) as Record<string, unknown>;
     seen.push({ path, body, signatureOk, nonce: headers['X-Broker-Nonce'] ?? '' });
     const reply = answer(path, body);
@@ -58,7 +65,11 @@ describe('the broker drain client', () => {
     expect(await client.drain('3', 'demo3.example.test', 'promo-0001')).toBe('drained');
     expect(await client.drain('3', 'demo3.example.test', 'promo-0001')).toBe('drained');
     expect(seen.map((s) => s.path)).toEqual(['/demo-drain', '/demo-drain']);
-    expect(seen[0]?.body).toEqual({ slot: '3', hostname: 'demo3.example.test', promotionId: 'promo-0001' });
+    expect(seen[0]?.body).toEqual({
+      slot: '3',
+      hostname: 'demo3.example.test',
+      promotionId: 'promo-0001',
+    });
     expect(seen.every((s) => s.signatureOk)).toBe(true);
     expect(new Set(seen.map((s) => s.nonce)).size).toBe(2);
   });
@@ -83,7 +94,9 @@ describe('the broker drain client', () => {
     expect(await reply(401, {})).toBe('refused');
     // A 200 that is not a drained slot is not a success.
     expect(await reply(200, { slot: '3', drained: false })).toBe('refused');
-    expect(await broker(() => 'down').client.drain('3', 'h.example.test', 'promo-0001')).toBe('unanswered');
+    expect(await broker(() => 'down').client.drain('3', 'h.example.test', 'promo-0001')).toBe(
+      'unanswered'
+    );
   });
 
   it('reads each answer of the undrain route; a server error is cut short and sent again', async () => {
@@ -95,12 +108,16 @@ describe('the broker drain client', () => {
     expect(await reply(409, { reason: 'wrong-demo' })).toBe('mismatch');
     expect(await reply(409, { reason: 'drained-by-other' })).toBe('refused');
     expect(await reply(502, {})).toBe('unconfirmed');
-    expect(await broker(() => 'down').client.undrain('3', 'h.example.test', 'promo-0001')).toBe('unanswered');
+    expect(await broker(() => 'down').client.undrain('3', 'h.example.test', 'promo-0001')).toBe(
+      'unanswered'
+    );
   });
 
   it('refuses an address with a path, and one that is not http(s)', () => {
     for (const baseUrl of ['http://127.0.0.1:9/x', 'ftp://127.0.0.1', 'nonsense']) {
-      expect(() => createBrokerDrainClient({ baseUrl, privateKeyRaw: KEY_BYTES })).toThrow(BrokerAddressError);
+      expect(() => createBrokerDrainClient({ baseUrl, privateKeyRaw: KEY_BYTES })).toThrow(
+        BrokerAddressError
+      );
     }
   });
 });

@@ -83,16 +83,11 @@ export class ApprovalNotLive extends ImportRefusal {
 export const UNDRAIN_TRIES = 5;
 
 /** What the broker's `/demo-drain` said: `drained` only when both colours are closed and the edge has noticed. */
-export type DrainReply = 'drained' | 'unconfirmed' | 'locked' | 'unanswered' | 'mismatch' | 'refused';
+export type DrainReply =
+  'drained' | 'unconfirmed' | 'locked' | 'unanswered' | 'mismatch' | 'refused';
 /** What `/demo-undrain` said: `unconfirmed` is an undrain cut short, to be sent again. */
 export type UndrainReply =
-  | 'released'
-  | 'not-held'
-  | 'unconfirmed'
-  | 'locked'
-  | 'unanswered'
-  | 'mismatch'
-  | 'refused';
+  'released' | 'not-held' | 'unconfirmed' | 'locked' | 'unanswered' | 'mismatch' | 'refused';
 
 /**
  * The broker's drain routes for one demo: the broker's slot (`0` to `5`), the demo's current
@@ -201,7 +196,11 @@ export interface TenantImportTransport {
 
 /** What the demo host's `export-approved` answers: its exit status, and the bundle when it hands one back. */
 export interface DemoExportReply extends EntryReply {
-  readonly bundle?: { readonly length: number; readonly sha256: string; readonly bytes: Uint8Array };
+  readonly bundle?: {
+    readonly length: number;
+    readonly sha256: string;
+    readonly bytes: Uint8Array;
+  };
 }
 
 export interface DemoExportTransport {
@@ -258,10 +257,14 @@ function tenantOk(reply: EntryReply, verb: string): EntryReply {
   if (reply.code === ENTRY_EXIT.done) return reply;
   const word = reply.stderr.replace(/^refused: /m, '').split('\n')[0] ?? '';
   if (reply.code === ENTRY_EXIT.refused) {
-    if (verb === 'import-reset' && (PERSON_WORDS as readonly string[]).includes(word)) throw new ResetNeedsPerson(word);
-    throw new PermanentStepError(`tenant entry refused ${verb} with ${/^[a-z-]{1,40}$/.test(word) ? word : 'unreadable'}`);
+    if (verb === 'import-reset' && (PERSON_WORDS as readonly string[]).includes(word))
+      throw new ResetNeedsPerson(word);
+    throw new PermanentStepError(
+      `tenant entry refused ${verb} with ${/^[a-z-]{1,40}$/.test(word) ? word : 'unreadable'}`
+    );
   }
-  if (reply.code === ENTRY_EXIT.usage) throw new PermanentStepError(`tenant entry did not understand ${verb}`);
+  if (reply.code === ENTRY_EXIT.usage)
+    throw new PermanentStepError(`tenant entry did not understand ${verb}`);
   throw new Error(`tenant entry ${verb} ${reply.code === ENTRY_EXIT.busy ? 'is busy' : 'failed'}`);
 }
 
@@ -296,7 +299,8 @@ const lastDrainFact = (history: History): AttemptEvent | undefined =>
 /** Closed by this controller and not reopened since. */
 const isClosed = (history: History): boolean => lastDrainFact(history)?.step === 'drain-demo';
 
-const hasStep = (history: History, step: LedgerStep): boolean => history.some((e) => e.step === step);
+const hasStep = (history: History, step: LedgerStep): boolean =>
+  history.some((e) => e.step === step);
 
 /** Whether a fact was written in the current epoch: after the latest drain. */
 const inEpoch = (history: History, step: LedgerStep): boolean =>
@@ -317,13 +321,16 @@ const keyOfAttempt = (history: History, approvalId: string | undefined): string 
 
 /** The answer of `import-publishing` (golden, shared-infra#1661): the host wrote and synced its record, and only then does the edge go. */
 function parseImportPublishing(stdout: string, promotionId: string): void {
-  if (stdout !== `import-publishing promotion=${promotionId} state=publishing\n`) throw new ImportRefusal('publishing-unreadable');
+  if (stdout !== `import-publishing promotion=${promotionId} state=publishing\n`)
+    throw new ImportRefusal('publishing-unreadable');
 }
 
 /** The attempt of an import: a pattern the host accepts, the same for the same try, new after each failure. */
 const attemptFor = (promotionId: string, approvalId: string, history: History): string =>
   createHash('sha256')
-    .update(`${promotionId}\n${approvalId}\n${String(history.filter((e) => e.step === 'failure').length)}`)
+    .update(
+      `${promotionId}\n${approvalId}\n${String(history.filter((e) => e.step === 'failure').length)}`
+    )
     .digest('hex')
     .slice(0, 40);
 
@@ -331,7 +338,11 @@ const attemptFor = (promotionId: string, approvalId: string, history: History): 
 const attemptOf = (history: History, approvalId: string | undefined): string => {
   const at = lastIndexOf(history, ['import-key']);
   const attempt = at < 0 ? undefined : (history[at] as AttemptEvent).attemptId;
-  if (attempt === undefined || approvalId === undefined || (history[at] as AttemptEvent).approvalId !== approvalId) {
+  if (
+    attempt === undefined ||
+    approvalId === undefined ||
+    (history[at] as AttemptEvent).approvalId !== approvalId
+  ) {
     throw new ImportRefusal('no-key');
   }
   return attempt;
@@ -383,7 +394,11 @@ async function identify(deps: PromotionDeps, request: StepRequest): Promise<Iden
   // Every run carries the approval it began under; it must be the request's live one, now.
   const runApproval = text(request.inputs['approval_id']);
   if (runApproval === undefined) throw new ApprovalNotLive('no-approval-id');
-  if (record.state !== 'approved' || record.approval === null || record.approval.approval_id !== runApproval) {
+  if (
+    record.state !== 'approved' ||
+    record.approval === null ||
+    record.approval.approval_id !== runApproval
+  ) {
     throw new ApprovalNotLive('approval-not-live');
   }
   const binding = await deps.source.demoBindingOf(record.demo_id);
@@ -394,7 +409,11 @@ async function identify(deps: PromotionDeps, request: StepRequest): Promise<Iden
 }
 
 /** Asks again, at a host's answer, and refuses if any name has changed since the step began. */
-async function reverify(deps: PromotionDeps, request: StepRequest, before: Identity): Promise<void> {
+async function reverify(
+  deps: PromotionDeps,
+  request: StepRequest,
+  before: Identity
+): Promise<void> {
   const record = await deps.source.record(before.promotionId);
   if (
     record === undefined ||
@@ -405,7 +424,8 @@ async function reverify(deps: PromotionDeps, request: StepRequest, before: Ident
     throw new ImportRefusal('record-changed');
   }
   const now = await identify(deps, request);
-  if (!sameBinding(now.binding, before.binding)) throw new ImportRefusal('record-changed', ['demo_slot']);
+  if (!sameBinding(now.binding, before.binding))
+    throw new ImportRefusal('record-changed', ['demo_slot']);
 }
 
 // ---- the broker ----
@@ -418,7 +438,11 @@ async function closeDemo(deps: PromotionDeps, request: StepRequest, id: Identity
   const reply = await deps.drain.drain(id.binding.drainSlot, id.binding.hostname, id.promotionId);
   if (reply === 'mismatch') {
     // The demo's hostname is not the slot's now: the demo has gone. Never retried.
-    await deps.ledger.append({ promotionId: id.promotionId, step: 'demo-gone', at: deps.now().toISOString() });
+    await deps.ledger.append({
+      promotionId: id.promotionId,
+      step: 'demo-gone',
+      at: deps.now().toISOString(),
+    });
     throw new ImportRefusal('demo-gone');
   }
   if (reply === 'refused') throw new ImportRefusal('drain-refused');
@@ -431,7 +455,11 @@ async function closeDemo(deps: PromotionDeps, request: StepRequest, id: Identity
  * means sent again, up to `undrainTries`; `pending` stays in the ledger until it is confirmed, so any
  * later run sends it again first.
  */
-async function sendUndrain(deps: PromotionDeps, promotionId: string, history: History): Promise<void> {
+async function sendUndrain(
+  deps: PromotionDeps,
+  promotionId: string,
+  history: History
+): Promise<void> {
   // What was asked of the broker counts as closed, whether or not the broker confirmed it.
   const drained = history[lastIndexOf(history, ['drain-asked', 'drain-demo'])];
   if (deps.drain === undefined || drained === undefined) return;
@@ -455,36 +483,49 @@ async function sendUndrain(deps: PromotionDeps, promotionId: string, history: Hi
     }
     if (reply === 'refused') {
       await deps.ledger.append({ promotionId, step: 'reopen-refused', at: at() });
-      const refusals = (await deps.ledger.history(promotionId)).filter((e) => e.step === 'reopen-refused').length;
+      const refusals = (await deps.ledger.history(promotionId)).filter(
+        (e) => e.step === 'reopen-refused'
+      ).length;
       if (refusals >= 3) {
-        await deps.alert?.(`promotion ${promotionId}: the broker has refused ${String(refusals)} times to reopen the demo; it may still be closed`);
+        await deps.alert?.(
+          `promotion ${promotionId}: the broker has refused ${String(refusals)} times to reopen the demo; it may still be closed`
+        );
       }
-      throw new PermanentStepError('the broker refused to reopen the demo: it may still be drained');
+      throw new PermanentStepError(
+        'the broker refused to reopen the demo: it may still be drained'
+      );
     }
     // Cut short: the broker may still hold its slot lock. Wait it out before the next try.
-    if (attempt < tries) await (deps.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))))(UNDRAIN_WAIT_MS);
+    if (attempt < tries)
+      await (deps.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))))(
+        UNDRAIN_WAIT_MS
+      );
   }
-  throw new PermanentStepError('undrain of the demo was not confirmed: the demo may still be drained');
+  throw new PermanentStepError(
+    'undrain of the demo was not confirmed: the demo may still be drained'
+  );
 }
 
 /** A reopen that was cut short on an earlier run is sent again before anything else goes on. */
 async function settleUndrain(deps: PromotionDeps, promotionId: string): Promise<void> {
   const history = await deps.ledger.history(promotionId);
-  if (lastDrainFact(history)?.step === 'undrain-pending') await sendUndrain(deps, promotionId, history);
+  if (lastDrainFact(history)?.step === 'undrain-pending')
+    await sendUndrain(deps, promotionId, history);
 }
 
 // ---- the tenant host ----
 
 async function readStatus(deps: PromotionDeps, id: Identity) {
-  const reply = tenantOk(
-    await deps.tenant.send('import-status', id.slot),
-    'import-status'
-  );
+  const reply = tenantOk(await deps.tenant.send('import-status', id.slot), 'import-status');
   return reply.stdout;
 }
 
 /** The first dump and the publication rest on the import having passed in this epoch, as the host says. */
-async function requirePassedImport(deps: PromotionDeps, request: StepRequest, id: Identity): Promise<void> {
+async function requirePassedImport(
+  deps: PromotionDeps,
+  request: StepRequest,
+  id: Identity
+): Promise<void> {
   const history = await deps.ledger.history(id.promotionId);
   if (!inEpoch(history, 'import-passed')) throw new ImportRefusal('stale-import');
   const stdout = await readStatus(deps, id);
@@ -493,14 +534,19 @@ async function requirePassedImport(deps: PromotionDeps, request: StepRequest, id
 }
 
 /** The steps a promotion's first dump and publication are recorded under, for PROMOTED. */
-const BEFORE_PROMOTED: readonly StepId[] = ['confirm-import-status', 'enrol-backups', 'publish-hostnames'];
+const BEFORE_PROMOTED: readonly StepId[] = [
+  'confirm-import-status',
+  'enrol-backups',
+  'publish-hostnames',
+];
 
 /** An export is still needed only before publishing was attempted; the approval's 24 hours bind it then, and not after. */
 async function requireExportWindow(deps: PromotionDeps, id: Identity): Promise<void> {
   const history = await deps.ledger.history(id.promotionId);
   if (hasStep(history, 'publish-attempt')) return;
   const approvedAt = id.record.approval === null ? NaN : Date.parse(id.record.approval.approved_at);
-  if (!(deps.now().getTime() <= approvedAt + MAX_APPROVAL_WINDOW_MS)) throw new ApprovalNotLive('approval-expired');
+  if (!(deps.now().getTime() <= approvedAt + MAX_APPROVAL_WINDOW_MS))
+    throw new ApprovalNotLive('approval-expired');
 }
 
 async function serve(
@@ -528,7 +574,11 @@ async function serve(
       const approval = id.record.approval;
       if (approval === null) throw new ApprovalNotLive('no-approval-id');
       // Once publishing was attempted the move is committed: a fresh approval carries it on, and starts no new attempt.
-      if (hasStep(history, 'publish-attempt') || keyOfAttempt(history, approval.approval_id) !== undefined) return;
+      if (
+        hasStep(history, 'publish-attempt') ||
+        keyOfAttempt(history, approval.approval_id) !== undefined
+      )
+        return;
       // Every new attempt begins by asking the tenant host to reset, whatever our own records say. The host decides
       // from its own: nothing imported is a clean answer, an earlier unpublished import of this request is emptied,
       // anything else is refused by name. So our records and the host's can never disagree into a dead end.
@@ -541,16 +591,32 @@ async function serve(
         'import-reset'
       );
       parseImportReset(reset.stdout, promotionId);
-      await deps.ledger.append({ promotionId, step: 'import-reset', approvalId: approval.approval_id, at: at() });
+      await deps.ledger.append({
+        promotionId,
+        step: 'import-reset',
+        approvalId: approval.approval_id,
+        at: at(),
+      });
       // One try at this promotion's import under this approval; a retry after a failure is a new one. The same try asked again gets the same key.
       const attempt = attemptFor(promotionId, approval.approval_id, history);
       const reply = tenantOk(
-        await deps.tenant.send('import-key', id.slot, { promotion: promotionId, attempt, approved_at: approval.approved_at }),
+        await deps.tenant.send('import-key', id.slot, {
+          promotion: promotionId,
+          attempt,
+          approved_at: approval.approved_at,
+        }),
         'import-key'
       );
       const recipient = parseImportKeyReply(reply.stdout);
       await reverify(deps, request, id);
-      await deps.ledger.append({ promotionId, step: 'import-key', recipient, approvalId: approval.approval_id, attemptId: attempt, at: at() });
+      await deps.ledger.append({
+        promotionId,
+        step: 'import-key',
+        recipient,
+        approvalId: approval.approval_id,
+        attemptId: attempt,
+        at: at(),
+      });
       return;
     }
     case 'drain-demo': {
@@ -595,7 +661,13 @@ async function serve(
         recipient,
         now: deps.now(),
       });
-      await deps.ledger.append({ promotionId, step: 'export-demo', attemptId, recipient, at: at() });
+      await deps.ledger.append({
+        promotionId,
+        step: 'export-demo',
+        attemptId,
+        recipient,
+        at: at(),
+      });
       const reply = demoOk(
         await deps.demo.exportApproved(id.binding.exportSlot, attemptId, JSON.stringify(document))
       );
@@ -616,7 +688,8 @@ async function serve(
       if (state === 'none') throw new ImportRefusal('import-none');
       if (state === 'awaiting') {
         const bytes = await deps.spool.take(promotionId);
-        if (bytes === undefined || !inEpoch(history, 'bundle-stored')) throw new ImportRefusal('no-bundle');
+        if (bytes === undefined || !inEpoch(history, 'bundle-stored'))
+          throw new ImportRefusal('no-bundle');
         const header = importHeaderLine({
           promotionId,
           attempt: attemptOf(history, id.record.approval?.approval_id),
@@ -662,12 +735,16 @@ async function serve(
       const approval = id.record.approval;
       if (approval === null) throw new ApprovalNotLive('no-approval-id');
       const told = tenantOk(
-        await deps.tenant.send('import-publishing', id.slot, { promotion: promotionId, approval_id: approval.approval_id }),
+        await deps.tenant.send('import-publishing', id.slot, {
+          promotion: promotionId,
+          approval_id: approval.approval_id,
+        }),
         'import-publishing'
       );
       parseImportPublishing(told.stdout, promotionId);
       history = await deps.ledger.history(promotionId);
-      if (!hasStep(history, 'publishing-told')) await deps.ledger.append({ promotionId, step: 'publishing-told', at: at() });
+      if (!hasStep(history, 'publishing-told'))
+        await deps.ledger.append({ promotionId, step: 'publishing-told', at: at() });
       await delegate.run(request);
       return;
     }
@@ -680,7 +757,9 @@ async function serve(
       }
       const outcome = await deps.marks.markPromoted(promotionId);
       if (outcome !== 'promoted' && outcome !== 'already-promoted') {
-        throw new ImportRefusal('promotion-not-recorded', [outcome.replace(/[^a-z-]/g, '').slice(0, 40)]);
+        throw new ImportRefusal('promotion-not-recorded', [
+          outcome.replace(/[^a-z-]/g, '').slice(0, 40),
+        ]);
       }
       return;
     }
@@ -690,7 +769,8 @@ async function serve(
 }
 
 /** Whether a request is a promotion's: it carries its promotion id. A direct sign-up's never does. */
-const isPromotionRequest = (request: StepRequest): boolean => text(request.inputs['promotion_id']) !== undefined;
+const isPromotionRequest = (request: StepRequest): boolean =>
+  text(request.inputs['promotion_id']) !== undefined;
 
 /** Whether the host recorded this step as done still stands, in the promotion's current epoch. */
 async function holds(deps: PromotionDeps, request: StepRequest): Promise<boolean> {
@@ -703,7 +783,10 @@ async function holds(deps: PromotionDeps, request: StepRequest): Promise<boolean
       // Asked again on every run: a dead or replaced approval must stop the steps after it, whatever was recorded.
       return false;
     case 'import-key':
-      return hasStep(history, 'publish-attempt') || keyOfAttempt(history, text(request.inputs['approval_id'])) !== undefined;
+      return (
+        hasStep(history, 'publish-attempt') ||
+        keyOfAttempt(history, text(request.inputs['approval_id'])) !== undefined
+      );
     case 'drain-demo':
       return isClosed(history);
     case 'export-demo':
@@ -729,9 +812,11 @@ export async function settleOne(deps: PromotionDeps, promotionId: string): Promi
   let history = await deps.ledger.history(promotionId);
   if (hasStep(history, 'publish-attempt')) return;
   const record = await deps.source.record(promotionId);
-  const live = record?.state === 'approved' && record.approval !== null ? record.approval : undefined;
+  const live =
+    record?.state === 'approved' && record.approval !== null ? record.approval : undefined;
   const expired =
-    live !== undefined && !(deps.now().getTime() <= Date.parse(live.approved_at) + MAX_APPROVAL_WINDOW_MS);
+    live !== undefined &&
+    !(deps.now().getTime() <= Date.parse(live.approved_at) + MAX_APPROVAL_WINDOW_MS);
   // An approval that ran out before publishing, and has not been failed yet, ends its attempt now.
   if (live !== undefined && expired) {
     const earlier = history[lastIndexOf(history, ['failure'])];
@@ -754,7 +839,8 @@ export async function settleOne(deps: PromotionDeps, promotionId: string): Promi
   const closed = last === 'drain-asked' || last === 'drain-demo' || last === 'undrain-pending';
   if (closed && !failed) {
     const under = history[askedAt]?.approvalId;
-    const dead = live === undefined || (under !== undefined && live.approval_id !== under) || expired;
+    const dead =
+      live === undefined || (under !== undefined && live.approval_id !== under) || expired;
     if (!dead) return;
   }
   if (closed) {
@@ -762,7 +848,10 @@ export async function settleOne(deps: PromotionDeps, promotionId: string): Promi
     history = await deps.ledger.history(promotionId);
   }
   if (failed && lastIndexOf(history, ['failure-marked']) < failureAt) {
-    await deps.marks.markFailed(promotionId, (history[failureAt]?.failedStep ?? 'unknown') as StepId);
+    await deps.marks.markFailed(
+      promotionId,
+      (history[failureAt]?.failedStep ?? 'unknown') as StepId
+    );
     await deps.ledger.append({ promotionId, step: 'failure-marked', at: deps.now().toISOString() });
   }
 }
@@ -797,12 +886,15 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
       }
       let failure: Error | undefined;
       if (error instanceof PermanentStepError) failure = error;
-      else if (error instanceof ImportRefusal) failure = new PermanentStepError(`${request.id}: ${error.message}`);
+      else if (error instanceof ImportRefusal)
+        failure = new PermanentStepError(`${request.id}: ${error.message}`);
       else {
         const count = (unavailable.get(request.key) ?? 0) + 1;
         unavailable.set(request.key, count);
         if (count >= (deps.unavailableLimit ?? UNAVAILABLE_LIMIT)) {
-          failure = new PermanentStepError(`${request.id}: a host stayed unavailable (${count} tries)`);
+          failure = new PermanentStepError(
+            `${request.id}: a host stayed unavailable (${count} tries)`
+          );
         }
       }
       if (failure === undefined || promotionId === undefined) throw error;
@@ -810,13 +902,22 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
       const history = await deps.ledger.history(promotionId);
       // Once publishing was attempted the move is never failed and the demo not reopened: the next pass carries it on.
       if (hasStep(history, 'publish-attempt')) {
-        await deps.ledger.append({ promotionId, step: 'stopped-after-publish', at: deps.now().toISOString() });
-        const stops = (await deps.ledger.history(promotionId)).filter((e) => e.step === 'stopped-after-publish').length;
+        await deps.ledger.append({
+          promotionId,
+          step: 'stopped-after-publish',
+          at: deps.now().toISOString(),
+        });
+        const stops = (await deps.ledger.history(promotionId)).filter(
+          (e) => e.step === 'stopped-after-publish'
+        ).length;
         if (stops >= 3) {
-          await deps.alert?.(`promotion ${promotionId}: publishing was attempted and the move has stopped ${String(stops)} times at ${request.id}; it needs a person`);
+          await deps.alert?.(
+            `promotion ${promotionId}: publishing was attempted and the move has stopped ${String(stops)} times at ${request.id}; it needs a person`
+          );
         }
       }
-      if (hasStep(history, 'publish-attempt')) throw new Error(`${failure.message} (publishing was attempted: the next pass carries on)`);
+      if (hasStep(history, 'publish-attempt'))
+        throw new Error(`${failure.message} (publishing was attempted: the next pass carries on)`);
       // Reopen first, mark failed second: whatever stops the move, the demo is open before anything can refuse.
       await deps.ledger.append({
         promotionId,
@@ -827,9 +928,19 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
         at: deps.now().toISOString(),
       });
       // A refusal that needs a person tells the owner at its first occurrence, once, by request and word: no customer data.
-      if (error instanceof ResetNeedsPerson && !hasStep(await deps.ledger.history(promotionId), 'person-needed')) {
-        await deps.alert?.(`promotion ${promotionId}: the tenant host refused to reset the earlier import (${error.reason}); a person must decide`);
-        await deps.ledger.append({ promotionId, step: 'person-needed', reason: error.reason, at: deps.now().toISOString() });
+      if (
+        error instanceof ResetNeedsPerson &&
+        !hasStep(await deps.ledger.history(promotionId), 'person-needed')
+      ) {
+        await deps.alert?.(
+          `promotion ${promotionId}: the tenant host refused to reset the earlier import (${error.reason}); a person must decide`
+        );
+        await deps.ledger.append({
+          promotionId,
+          step: 'person-needed',
+          reason: error.reason,
+          at: deps.now().toISOString(),
+        });
       }
       await settleOne(deps, promotionId);
       throw failure;
@@ -853,9 +964,11 @@ export function promotionHostPorts(ports: HostPorts, deps?: PromotionDeps): Host
     return [
       entry,
       {
-        run: (request: StepRequest): Promise<void> => (mine(request) ? run(request) : delegate.run(request)),
+        run: (request: StepRequest): Promise<void> =>
+          mine(request) ? run(request) : delegate.run(request),
         holds: async (request: StepRequest): Promise<boolean> => {
-          if (deps === undefined || !mine(request)) return (await delegate.holds?.(request)) ?? true;
+          if (deps === undefined || !mine(request))
+            return (await delegate.holds?.(request)) ?? true;
           return holds(deps, request);
         },
       },

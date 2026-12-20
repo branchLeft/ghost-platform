@@ -21,9 +21,13 @@ interface Step {
 
 const bytes = readFileSync(new URL('./transcripts/import_verbs.json', import.meta.url));
 if (createHash('sha256').update(bytes).digest('hex') !== TRANSCRIPT_SHA256) {
-  throw new Error('the host transcript is not the recorded one (sha256 differs); copy it byte for byte');
+  throw new Error(
+    'the host transcript is not the recorded one (sha256 differs); copy it byte for byte'
+  );
 }
-const document = JSON.parse(bytes.toString('utf8')) as { scenarios: Record<string, Array<Partial<Step>>> };
+const document = JSON.parse(bytes.toString('utf8')) as {
+  scenarios: Record<string, Array<Partial<Step>>>;
+};
 const STEPS: readonly Step[] = Object.values(document.scenarios)
   .flat()
   .filter((s): s is Step => typeof s.argv === 'string');
@@ -38,11 +42,17 @@ function keysOf(stdin: string | null): string[] {
   return Object.keys(JSON.parse(first) as Record<string, unknown>).sort();
 }
 
-const normalise = (text: string): string => text.replaceAll(PROMO, TRANSCRIPT_PROMOTION).replace(KEY, 'age1KEY');
+const normalise = (text: string): string =>
+  text.replaceAll(PROMO, TRANSCRIPT_PROMOTION).replace(KEY, 'age1KEY');
 
 /** What the stand-in injects to break a call or its reply; no host answer, so none is in the transcript. */
 // The two refusals of `import-reset` that need a person (shared-infra#1686): the transcript holds neither yet.
-const INJECTED = [/^failed: /, /^garbled\n$/, /^refused: stream-sha256\n$/, /^refused: reset-(site-changed|unfinished)\n$/];
+const INJECTED = [
+  /^failed: /,
+  /^garbled\n$/,
+  /^refused: stream-sha256\n$/,
+  /^refused: reset-(site-changed|unfinished)\n$/,
+];
 
 export interface Replied {
   readonly code: number;
@@ -54,23 +64,45 @@ export interface Replied {
  * The transcript's reply to a call: the verb, the shape of its document, and the answer the stand-in decided on
  * must match one recorded step; the recorded reply is what is returned (with the promotion id put back).
  */
-export function answerFromTranscript(verb: string, documentKeys: readonly string[], decided: Replied): Replied {
+export function answerFromTranscript(
+  verb: string,
+  documentKeys: readonly string[],
+  decided: Replied
+): Replied {
   if (INJECTED.some((p) => p.test(decided.stderr) || p.test(decided.stdout))) return decided;
   const wanted = [...documentKeys].sort();
   const candidates = STEPS.filter(
-    (s) => s.argv.split(' ')[0] === verb && JSON.stringify(keysOf(s.stdin)) === JSON.stringify(wanted)
+    (s) =>
+      s.argv.split(' ')[0] === verb && JSON.stringify(keysOf(s.stdin)) === JSON.stringify(wanted)
   );
   const hit =
-    candidates.find((s) => s.exit === decided.code && s.stdout.replaceAll(TRANSCRIPT_PROMOTION, PROMO) === decided.stdout && s.stderr === decided.stderr) ??
-    candidates.find((s) => s.exit === decided.code && normalise(s.stdout) === normalise(decided.stdout) && s.stderr === decided.stderr);
+    candidates.find(
+      (s) =>
+        s.exit === decided.code &&
+        s.stdout.replaceAll(TRANSCRIPT_PROMOTION, PROMO) === decided.stdout &&
+        s.stderr === decided.stderr
+    ) ??
+    candidates.find(
+      (s) =>
+        s.exit === decided.code &&
+        normalise(s.stdout) === normalise(decided.stdout) &&
+        s.stderr === decided.stderr
+    );
   if (hit === undefined) {
     throw new Error(
       `not in the host transcript: ${verb} with [${wanted.join(',')}] answered ${String(decided.code)} ${JSON.stringify(decided.stdout)} ${JSON.stringify(decided.stderr)}`
     );
   }
-  return { code: hit.exit, stdout: hit.stdout.replaceAll(TRANSCRIPT_PROMOTION, PROMO), stderr: hit.stderr };
+  return {
+    code: hit.exit,
+    stdout: hit.stdout.replaceAll(TRANSCRIPT_PROMOTION, PROMO),
+    stderr: hit.stderr,
+  };
 }
 
 /** The keys of a call's document, for the stand-in. */
-export const documentKeys = (payload: Readonly<Record<string, unknown>> | undefined, header?: string): string[] =>
+export const documentKeys = (
+  payload: Readonly<Record<string, unknown>> | undefined,
+  header?: string
+): string[] =>
   header !== undefined ? keysOf(header) : payload === undefined ? [] : Object.keys(payload).sort();

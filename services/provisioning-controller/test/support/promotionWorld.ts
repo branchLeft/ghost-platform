@@ -125,18 +125,31 @@ export class PromotionWorld {
 
   private portalRecord(): PromotionRecord {
     if (this.freshRecord !== undefined) return this.freshRecord;
-    if (this.markEndsApproval && this.failedMarks.length > 0) return { ...RECORD, state: 'failed', approval: null };
+    if (this.markEndsApproval && this.failedMarks.length > 0)
+      return { ...RECORD, state: 'failed', approval: null };
     return RECORD;
   }
 
   /** The owner approves the request again: a new approval, later than the clock. */
   freshApproval(): void {
     this.approvalId = 'approval-2';
-    this.freshRecord = { ...RECORD, approval: { approval_id: 'approval-2', approved_at: new Date(this.clock.getTime() - 60_000).toISOString() } };
+    this.freshRecord = {
+      ...RECORD,
+      approval: {
+        approval_id: 'approval-2',
+        approved_at: new Date(this.clock.getTime() - 60_000).toISOString(),
+      },
+    };
   }
 
   private approvalNow(): RecordedApproval {
-    return this.approvalId === APPROVAL_ID ? APPROVAL : { ...APPROVAL, approvalId: this.approvalId, approvedAt: this.freshRecord?.approval?.approved_at ?? APPROVAL.approvedAt };
+    return this.approvalId === APPROVAL_ID
+      ? APPROVAL
+      : {
+          ...APPROVAL,
+          approvalId: this.approvalId,
+          approvedAt: this.freshRecord?.approval?.approved_at ?? APPROVAL.approvedAt,
+        };
   }
   /** After an import was sent, `import-status` answers nonsense: once, or every time. */
   garbleStatusAfterImport: false | 'once' | 'always' = false;
@@ -173,7 +186,8 @@ export class PromotionWorld {
     this.writes += 1;
     this.log.push(`write:${label}`);
     this.monitor();
-    if (this.expireAt !== undefined && this.writes === this.expireAt) this.clock = new Date(NOW.getTime() + 30 * 3_600_000);
+    if (this.expireAt !== undefined && this.writes === this.expireAt)
+      this.clock = new Date(NOW.getTime() + 30 * 3_600_000);
     if (this.deathAt !== undefined && this.writes === this.deathAt) {
       this.dead = true;
       throw new Killed();
@@ -192,7 +206,11 @@ export class PromotionWorld {
   }
 
   // ---- the stand-in hosts ----
-  readonly brokerDrain = async (slot: string, hostname: string, promotionId: string): Promise<string> => {
+  readonly brokerDrain = async (
+    slot: string,
+    hostname: string,
+    promotionId: string
+  ): Promise<string> => {
     this.guard();
     this.log.push(`drain ${slot} ${hostname} ${promotionId}`);
     this.onHostCall?.('drain');
@@ -217,7 +235,11 @@ export class PromotionWorld {
     return 'drained';
   };
 
-  readonly brokerUndrain = async (slot: string, hostname: string, promotionId: string): Promise<string> => {
+  readonly brokerUndrain = async (
+    slot: string,
+    hostname: string,
+    promotionId: string
+  ): Promise<string> => {
     this.guard();
     this.log.push(`undrain ${slot} ${hostname} ${promotionId}`);
     this.onHostCall?.('undrain');
@@ -226,7 +248,12 @@ export class PromotionWorld {
       return 'refused';
     }
     const scripted = this.undrainReplies.shift();
-    if (scripted === 'unanswered' || scripted === 'locked' || scripted === 'refused' || scripted === 'mismatch') {
+    if (
+      scripted === 'unanswered' ||
+      scripted === 'locked' ||
+      scripted === 'refused' ||
+      scripted === 'mismatch'
+    ) {
       return scripted;
     }
     if (!this.demoOpen) {
@@ -238,7 +265,11 @@ export class PromotionWorld {
     return scripted ?? 'released';
   };
 
-  readonly demoExport = async (slot: string, attemptId: string, document: string): Promise<Reply & { bundle?: unknown }> => {
+  readonly demoExport = async (
+    slot: string,
+    attemptId: string,
+    document: string
+  ): Promise<Reply & { bundle?: unknown }> => {
     this.guard();
     this.log.push(`export-approved ${slot} ${attemptId}`);
     this.onHostCall?.('export');
@@ -268,7 +299,11 @@ export class PromotionWorld {
       code: 0,
       stdout: '',
       stderr: '',
-      bundle: { length: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex'), bytes },
+      bundle: {
+        length: bytes.byteLength,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        bytes,
+      },
     };
   };
 
@@ -290,23 +325,33 @@ export class PromotionWorld {
     this.log.push(`tenant ${verb} ${slug}`);
     this.onHostCall?.(verb);
     if (verb === 'import-publishing') {
-      if (payload?.['promotion'] !== PROMO) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: other-request\n' };
-      if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing') return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: nothing-passed\n' };
+      if (payload?.['promotion'] !== PROMO)
+        return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: other-request\n' };
+      if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing')
+        return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: nothing-passed\n' };
       if (!this.publishingTold) {
         this.publishingTold = true;
         // The host's record moves to `publishing` and never back.
         this.tenantRecord = 'publishing';
         this.tick('import-publishing');
       }
-      return { code: 0, stdout: `import-publishing promotion=${PROMO} state=publishing\n`, stderr: '' };
+      return {
+        code: 0,
+        stdout: `import-publishing promotion=${PROMO} state=publishing\n`,
+        stderr: '',
+      };
     }
     if (verb === 'import-reset') {
       // The tenant host empties an earlier import of this promotion itself, and refuses by name otherwise.
       const promotion = payload?.['promotion'];
-      if (promotion !== PROMO) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: other-request\n' };
-      if (this.resetRefusal !== undefined) return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${this.resetRefusal}\n` };
-      if (this.publishingTold) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: publishing\n' };
-      if (this.published) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: published\n' };
+      if (promotion !== PROMO)
+        return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: other-request\n' };
+      if (this.resetRefusal !== undefined)
+        return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${this.resetRefusal}\n` };
+      if (this.publishingTold)
+        return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: publishing\n' };
+      if (this.published)
+        return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: published\n' };
       // Nothing imported (or only a key asked for): a clean answer, and any key asked for is gone.
       if (this.tenantRecord !== 'passed') {
         this.tenantKeyLive = false;
@@ -319,19 +364,24 @@ export class PromotionWorld {
       return { code: 0, stdout: `import-reset promotion=${PROMO} state=awaiting\n`, stderr: '' };
     }
     const request = tenantParseRequest(verb, slug);
-    if (!request.ok) return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${request.reason}\n` };
+    if (!request.ok)
+      return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${request.reason}\n` };
     const body = tenantParsePromotionPayload(payload, verb);
-    if (!body.ok) return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${body.reason}\n` };
+    if (!body.ok)
+      return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${body.reason}\n` };
     if (verb === 'import-status') {
-      if (this.tenantStatusDown) return { code: TENANT_EXIT.failed, stdout: '', stderr: 'failed: down\n' };
+      if (this.tenantStatusDown)
+        return { code: TENANT_EXIT.failed, stdout: '', stderr: 'failed: down\n' };
       if (this.garbleStatusAfterImport !== false && this.streams.length > 0) {
         if (this.garbleStatusAfterImport === 'once') this.garbleStatusAfterImport = false;
         return { code: 0, stdout: 'garbled\n', stderr: '' };
       }
       return { code: 0, stdout: tenantStatusLine(this.tenantRecord, PROMO), stderr: '' };
     }
-    if (this.tenantRecord === 'none') return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
-    if (this.tenantRecord === 'passed' || this.tenantRecord === 'publishing') return { code: 1, stdout: '', stderr: 'refused: record-passed\n' };
+    if (this.tenantRecord === 'none')
+      return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
+    if (this.tenantRecord === 'passed' || this.tenantRecord === 'publishing')
+      return { code: 1, stdout: '', stderr: 'refused: record-passed\n' };
     // The host retires a failed attempt's key in `import-reset`, which the controller calls first: the same try asked again gets its key.
     this.tenantKeyLive = true;
     this.tenantKeyAttempt = String(payload?.['attempt']);
@@ -339,22 +389,37 @@ export class PromotionWorld {
     return { code: 0, stdout: `${KEY}\n`, stderr: '' };
   };
 
-  readonly tenantStream = async (slug: string, header: string, body: Uint8Array): Promise<Reply> => {
+  readonly tenantStream = async (
+    slug: string,
+    header: string,
+    body: Uint8Array
+  ): Promise<Reply> => {
     const decided = await this.decideStream(slug, header, body);
     return answerFromTranscript('import', documentKeys(undefined, header), decided);
   };
 
-  private readonly decideStream = async (slug: string, header: string, body: Uint8Array): Promise<Reply> => {
+  private readonly decideStream = async (
+    slug: string,
+    header: string,
+    body: Uint8Array
+  ): Promise<Reply> => {
     this.guard();
     this.log.push(`tenant import ${slug}`);
     this.onHostCall?.('import');
     const request = tenantParseRequest('import', slug);
     const parsed = tenantParseImportHeader(header);
     if (!request.ok || !parsed.ok) {
-      return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${request.ok ? parsed.reason : request.reason}\n` };
+      return {
+        code: TENANT_EXIT.refused,
+        stdout: '',
+        stderr: `refused: ${request.ok ? parsed.reason : request.reason}\n`,
+      };
     }
     const fields = JSON.parse(header) as { sha256: string; length: number };
-    if (fields.length !== body.byteLength || fields.sha256 !== createHash('sha256').update(body).digest('hex')) {
+    if (
+      fields.length !== body.byteLength ||
+      fields.sha256 !== createHash('sha256').update(body).digest('hex')
+    ) {
       return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: stream-sha256\n' };
     }
     this.streams.push(this.tenantRecord);
@@ -365,8 +430,12 @@ export class PromotionWorld {
         ? { code: 1, stdout: '', stderr: 'refused: publishing\n' }
         : { code: 0, stdout: COUNTS, stderr: '' };
     }
-    if (this.tenantRecord === 'none') return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
-    if (!this.tenantKeyLive || (JSON.parse(header) as { attempt?: string }).attempt !== this.tenantKeyAttempt) {
+    if (this.tenantRecord === 'none')
+      return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
+    if (
+      !this.tenantKeyLive ||
+      (JSON.parse(header) as { attempt?: string }).attempt !== this.tenantKeyAttempt
+    ) {
       return { code: 1, stdout: '', stderr: 'refused: key-missing\n' };
     }
     const version = Number(/BUNDLE-v(\d+)/.exec(new TextDecoder().decode(body))?.[1] ?? '0');
@@ -399,7 +468,8 @@ export class PromotionWorld {
             }
             return;
           case 'enrol-backups':
-            if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing') this.violations.push('first dump of a site with no import');
+            if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing')
+              this.violations.push('first dump of a site with no import');
             if (!this.dumpTaken) {
               this.dumpTaken = true;
               this.tick('first-dump');
@@ -407,11 +477,13 @@ export class PromotionWorld {
             return;
           case 'publish-hostnames':
             if (promoted) {
-              if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing') this.violations.push('published without a passed import');
+              if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing')
+                this.violations.push('published without a passed import');
               if (!this.dumpTaken) this.violations.push('published without a first dump');
               if (this.demoOpen) this.violations.push('published while the demo was open');
             }
-            if (!this.publishingTold) this.violations.push('published without the tenant host told');
+            if (!this.publishingTold)
+              this.violations.push('published without the tenant host told');
             if (!this.published) {
               this.published = true;
               this.tick('published');
@@ -455,10 +527,13 @@ export class PromotionWorld {
           this.ledger.push(event);
           this.tick(`ledger:${event.step}`);
         },
-        history: async (promotionId: string) => this.ledger.filter((e) => e.promotionId === promotionId),
+        history: async (promotionId: string) =>
+          this.ledger.filter((e) => e.promotionId === promotionId),
         // The shape of the first draft, so the same world can run against it.
         latestKeyed: async (promotionId: string) => {
-          const keyed = this.ledger.filter((e) => e.promotionId === promotionId && e['recipient'] !== undefined);
+          const keyed = this.ledger.filter(
+            (e) => e.promotionId === promotionId && e['recipient'] !== undefined
+          );
           const last = keyed[keyed.length - 1];
           return last === undefined
             ? undefined
@@ -501,10 +576,14 @@ export class PromotionWorld {
       },
       tenant: { send: this.tenantSend, stream: this.tenantStream },
       demo: { exportApproved: this.demoExport },
-      ...(this.noDrainClient ? {} : { drain: { drain: this.brokerDrain, undrain: this.brokerUndrain } }),
+      ...(this.noDrainClient
+        ? {}
+        : { drain: { drain: this.brokerDrain, undrain: this.brokerUndrain } }),
       steps: {
         isComplete: async (key: string) =>
-          this.history.some((r) => (r.event === 'complete' || r.event === 'not-applicable') && r.key === key),
+          this.history.some(
+            (r) => (r.event === 'complete' || r.event === 'not-applicable') && r.key === key
+          ),
       },
       colourOf: async () => 'a',
       sleep: async (ms: number) => {
@@ -540,7 +619,12 @@ export class PromotionWorld {
   }
 
   /** The same world, with the promotion's real parts put in front of its hosts by `wire`. */
-  portsWith(wire: (entries: Record<EntryPoint, HostEntryPoint>, state: StateStore) => { hosts: ExecutePorts['hosts']; register: ExecutePorts['register'] }): ExecutePorts {
+  portsWith(
+    wire: (
+      entries: Record<EntryPoint, HostEntryPoint>,
+      state: StateStore
+    ) => { hosts: ExecutePorts['hosts']; register: ExecutePorts['register'] }
+  ): ExecutePorts {
     const clock: Clock = { now: () => '2026-12-20T10:00:30Z', sleep: async () => undefined };
     const state = this.stateStore();
     const wired = wire(this.entries(), state);
