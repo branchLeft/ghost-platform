@@ -152,6 +152,18 @@ export type ProblemBody = {
     title: string;
 };
 
+export type PromotionFailure = {
+    failed_at: string;
+    /**
+     * A short word naming why, never a secret or an address.
+     */
+    reason: string;
+    /**
+     * The plan step that stopped, by its id.
+     */
+    step: string;
+};
+
 export type PromotionRequest = {
     /**
      * The approval, once there is one; null while `pending`.
@@ -187,18 +199,6 @@ export type PromotionRequest = {
 
 export type PromotionRequestList = {
     items: Array<PromotionRequest>;
-};
-
-export type PromotionFailure = {
-    failed_at: string;
-    /**
-     * A short word naming why, never a secret or an address.
-     */
-    reason: string;
-    /**
-     * The plan step that stopped, by its id.
-     */
-    step: string;
 };
 
 /**

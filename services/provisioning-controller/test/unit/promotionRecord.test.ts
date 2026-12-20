@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ProvisioningStore } from '../../src/service/store.js';
+import { CONSENT as CONSENT_RECORD } from './consentRecord.js';
 import {
   ImportRefusal,
   buildApprovalDocument,
@@ -27,7 +28,7 @@ function storeWithApprovedRequest(): {
   });
   const tenantId = 'tenant-1';
   store.seedDemoTenant(tenantId, 'LIVE');
-  const created = store.createRequest(tenantId, 'essentials');
+  const created = store.createRequest(tenantId, 'essentials', CONSENT_RECORD);
   if (created.kind !== 'recorded') throw new Error('no request');
   const approved = store.approve(created.request.request_id, 'owner@example.test');
   if (approved.kind !== 'approved') throw new Error('not approved');
