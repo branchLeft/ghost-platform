@@ -19,16 +19,26 @@ const APPLY_SCRIPT = path.resolve(SSO_DIR, '../ghost-core-overlay/apply-patch.sh
 const GHOST_FILE = '/var/lib/ghost/current/core/server/auth/session/session-from-token.js';
 
 function pinnedImage() {
-  const froms = fs
-    .readFileSync(DOCKERFILE, 'utf8')
-    .split('\n')
-    .filter((line) => /^FROM\s/i.test(line));
+  const lines = fs.readFileSync(DOCKERFILE, 'utf8').split('\n');
+  const froms = lines.filter((line) => /^FROM\s/i.test(line));
   // The runtime stage is the last FROM; earlier stages (the themes build) are not
   // the image that ships, so the setup reads the final one.
   if (froms.length === 0) {
     throw new Error(`no FROM line in ${DOCKERFILE}`);
   }
-  return froms.at(-1).split(/\s+/)[1];
+  const image = froms.at(-1).split(/\s+/)[1];
+  // The runtime stage names the base through an ARG (`FROM ${GHOST_BASE}`), so
+  // resolve it to that ARG's default, the same value the build uses.
+  const variable = /^\$\{(\w+)\}$/.exec(image);
+  if (!variable) {
+    return image;
+  }
+  const prefix = `ARG ${variable[1]}=`;
+  const arg = lines.find((line) => line.startsWith(prefix));
+  if (!arg) {
+    throw new Error(`no ${prefix}default in ${DOCKERFILE}`);
+  }
+  return arg.slice(prefix.length).trim();
 }
 
 function extractBaselineFromImage(dest) {
