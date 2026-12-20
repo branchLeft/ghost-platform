@@ -219,6 +219,36 @@ describe('the container export client', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
+  it('hands on the content, analytics, comments and reports the envelope holds', async () => {
+    const envelope: ContainerEnvelope = {
+      ...envelopeFor([member()]),
+      contentJson: '{"db":[{"posts":[]}]}',
+      postAnalyticsCsv: 'post_id,opens\np1,3\n',
+      commentsJson: '{"comments":[{"id":"c1"},{"id":"c2"}]}',
+      commentsTotal: 2,
+      commentReportsJson:
+        '{"reports":[{"comment_id":"c1","id":"r1"},{"comment_id":"c2","id":"r2"},{"comment_id":"c2","id":"r3"}]}',
+      commentReportsTotal: 3,
+    };
+    const run = vi.fn(async () => JSON.stringify(envelope));
+    const client = createContainerExportClient({
+      grant,
+      approval: approved,
+      binding,
+      run,
+      program: 'p',
+    });
+    expect((await client.fetchContentAndSettings('x')).filename).toBe('ghost.json');
+    expect((await client.fetchPostAnalytics('x')).body.toString('utf8')).toContain('p1,3');
+    const comments = await client.fetchComments('x');
+    expect(comments.total).toBe(2);
+    expect(comments.items).toHaveLength(2);
+    const reports = await client.fetchCommentReports('x', 'c2');
+    expect(reports.items.map((r) => r.id)).toEqual(['r2', 'r3']);
+    expect(reports.total).toBe(2);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('SABOTAGE: a member missing from the list is refused, not handed on as complete', async () => {
     // The database holds two members; the list holds one. The count says so.
     const short = envelopeFor([member()], 2);
