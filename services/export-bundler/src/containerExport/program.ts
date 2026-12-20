@@ -46,8 +46,21 @@ export interface MemberRow {
   readonly email_disabled: number | boolean;
   readonly created_at: string | Date;
   readonly stripe_customer_id: string | null;
+  /** True when the member is on the newsletter: a row in members_newsletters, as Ghost's exporter reads it. */
+  readonly subscribed: boolean;
   readonly labels: readonly string[];
   readonly tiers: readonly MemberTier[];
+}
+
+/**
+ * A demo that holds something the import format cannot carry, or that must not be exported at all.
+ * The reason is a fixed code, named in the refusal; nothing is dropped or defaulted.
+ */
+export class ContainerExportRefusedError extends Error {
+  constructor(readonly reason: string) {
+    super(`refused: ${reason}`);
+    this.name = 'ContainerExportRefusedError';
+  }
 }
 
 /** One JSON document on stdout: every part the host needs, with its counts. */
@@ -75,7 +88,9 @@ export function ghostKnex(): Knex {
 
 /** Ghost's own "Content & settings" export (`db.exportContent`), run in this process. */
 export async function ghostContentJson(): Promise<string> {
-  const doExport = requireGhost(`${GHOST_ROOT}/core/server/data/exporter/exporter.js`) as () => Promise<unknown>;
+  const doExport = requireGhost(
+    `${GHOST_ROOT}/core/server/data/exporter/exporter.js`
+  ) as () => Promise<unknown>;
   // The admin route wraps the export as { db: [ ... ] }; the bundle reads it in that shape.
   return JSON.stringify({ db: [await doExport()] });
 }
@@ -96,7 +111,7 @@ export function membersCsvOf(members: readonly MemberRow[]): string {
       email: m.email,
       name: m.name,
       note: m.note,
-      subscribed_to_emails: Number(m.email_disabled) === 1 ? 'false' : 'true',
+      subscribed_to_emails: m.subscribed ? 'true' : 'false',
       complimentary_plan: m.status === 'comped' ? 'true' : '',
       stripe_customer_id: m.stripe_customer_id,
       created_at: new Date(m.created_at).toISOString(),
@@ -119,7 +134,9 @@ export function membersJsonOf(members: readonly MemberRow[]): string {
       name: m.name,
       note: m.note,
       status: m.status,
-      subscribed: Number(m.email_disabled) !== 1,
+      subscribed: m.subscribed,
+      // A demo has no Stripe account, so no member has a subscription record (see readMembers).
+      subscriptions: [],
       labels: m.labels.map((name) => ({ name })),
       tiers: m.tiers.map((t) => ({ slug: t.slug, name: t.name })),
       stripe_customer_id: m.stripe_customer_id,
@@ -128,8 +145,31 @@ export function membersJsonOf(members: readonly MemberRow[]): string {
   });
 }
 
-/** Every member, with its labels and tiers, read in full: one query per relation. */
+/**
+ * Every member, with its labels, tiers and newsletter state, read in full. Refuses, by name,
+ * what the members CSV cannot carry: more than one newsletter (the CSV has one subscription flag),
+ * a suppressed member who is subscribed (the import would subscribe them again), redeemed gifts,
+ * custom field values, and any Stripe customer (a demo cannot connect Stripe).
+ */
 export async function readMembers(knex: Knex): Promise<{ rows: MemberRow[]; total: number }> {
+  const newsletters = (await knex('newsletters').select('id')) as { id: string }[];
+  if (newsletters.length > 1) throw new ContainerExportRefusedError('more-than-one-newsletter');
+  const gifts = (await knex('gifts').where('status', 'redeemed').count({ count: '*' })) as {
+    count: number | string;
+  }[];
+  if (Number(gifts[0]?.count ?? 0) > 0)
+    throw new ContainerExportRefusedError('redeemed-gifts-not-carried');
+  const fields = (await knex('members_metafield_values').count({ count: '*' })) as {
+    count: number | string;
+  }[];
+  if (Number(fields[0]?.count ?? 0) > 0)
+    throw new ContainerExportRefusedError('custom-fields-not-carried');
+  const stripe = (await knex('members_stripe_customers').count({ count: '*' })) as {
+    count: number | string;
+  }[];
+  if (Number(stripe[0]?.count ?? 0) > 0)
+    throw new ContainerExportRefusedError('stripe-not-possible-on-demo');
+
   const members = (await knex('members').select(
     'id',
     'email',
@@ -138,15 +178,13 @@ export async function readMembers(knex: Knex): Promise<{ rows: MemberRow[]; tota
     'status',
     'email_disabled',
     'created_at'
-  )) as Omit<MemberRow, 'labels' | 'tiers' | 'stripe_customer_id'>[];
-  // Ghost keeps a Stripe customer in its own table, one per member at most in practice.
-  const stripe = (await knex('members_stripe_customers').select('member_id', 'customer_id')) as {
-    member_id: string;
-    customer_id: string;
-  }[];
-  const stripeBy = new Map<string, string>();
-  for (const s of stripe) if (!stripeBy.has(s.member_id)) stripeBy.set(s.member_id, s.customer_id);
+  )) as Omit<MemberRow, 'labels' | 'tiers' | 'stripe_customer_id' | 'subscribed'>[];
   const [{ count }] = await knex('members').count({ count: '*' });
+  const subscribedIds = new Set(
+    ((await knex('members_newsletters').distinct('member_id')) as { member_id: string }[]).map(
+      (r) => r.member_id
+    )
+  );
   const labels = (await knex('members_labels as ml')
     .join('labels as l', 'l.id', 'ml.label_id')
     .select('ml.member_id', 'l.name')) as { member_id: string; name: string }[];
@@ -157,12 +195,21 @@ export async function readMembers(knex: Knex): Promise<{ rows: MemberRow[]; tota
   for (const l of labels) labelsBy.set(l.member_id, [...(labelsBy.get(l.member_id) ?? []), l.name]);
   const tiersBy = new Map<string, MemberTier[]>();
   for (const t of tiers) tiersBy.set(t.member_id, [...(tiersBy.get(t.member_id) ?? []), t]);
-  const rows: MemberRow[] = members.map((m) => ({
-    ...m,
-    stripe_customer_id: stripeBy.get(m.id) ?? null,
-    labels: labelsBy.get(m.id) ?? [],
-    tiers: tiersBy.get(m.id) ?? [],
-  }));
+  const rows: MemberRow[] = [];
+  for (const m of members) {
+    const subscribed = subscribedIds.has(m.id);
+    // The import sets the subscription from the CSV and cannot also suppress an address.
+    if (subscribed && Number(m.email_disabled) === 1) {
+      throw new ContainerExportRefusedError('suppressed-member-subscribed');
+    }
+    rows.push({
+      ...m,
+      subscribed,
+      stripe_customer_id: null,
+      labels: labelsBy.get(m.id) ?? [],
+      tiers: tiersBy.get(m.id) ?? [],
+    });
+  }
   return { rows, total: Number(count) };
 }
 
@@ -170,16 +217,15 @@ export async function readMembers(knex: Knex): Promise<{ rows: MemberRow[]; tota
 export async function readEnvelope(knex: Knex): Promise<ContainerEnvelope> {
   const contentJson = await ghostContentJson();
   const members = await readMembers(knex);
-  const comments = (await knex('comments').select(
-    'id',
-    'post_id',
-    'member_id',
-    'parent_id',
-    'html',
-    'status',
-    'created_at'
-  )) as Record<string, unknown>[];
-  const [{ count: commentsTotal }] = await knex('comments').count({ count: '*' });
+  const comments = (await knex('comments')
+    .whereNot('status', 'deleted')
+    .select('id', 'post_id', 'member_id', 'parent_id', 'html', 'status', 'created_at')) as Record<
+    string,
+    unknown
+  >[];
+  const [{ count: commentsTotal }] = await knex('comments')
+    .whereNot('status', 'deleted')
+    .count({ count: '*' });
   const reports = (await knex('comment_reports').select(
     'id',
     'comment_id',
@@ -187,6 +233,11 @@ export async function readEnvelope(knex: Knex): Promise<ContainerEnvelope> {
     'created_at'
   )) as Record<string, unknown>[];
   const [{ count: reportsTotal }] = await knex('comment_reports').count({ count: '*' });
+  // Ghost's comment list carries each comment's report count; the bundle checks reports against it.
+  const reportCounts = new Map<string, number>();
+  for (const r of reports)
+    reportCounts.set(String(r.comment_id), (reportCounts.get(String(r.comment_id)) ?? 0) + 1);
+  for (const c of comments) c.count = { likes: 0, reports: reportCounts.get(String(c.id)) ?? 0 };
   const posts = (await knex('posts').select('id', 'slug', 'title', 'type', 'status')) as Record<
     string,
     unknown
@@ -200,10 +251,11 @@ export async function readEnvelope(knex: Knex): Promise<ContainerEnvelope> {
     commentsTotal: Number(commentsTotal),
     commentReportsJson: JSON.stringify({ reports }),
     commentReportsTotal: Number(reportsTotal),
-    postAnalyticsCsv: [
-      ['post_id', 'slug', 'title', 'type', 'status'].join(','),
-      ...posts.map((p) => [p.id, p.slug, p.title, p.type, p.status].map(csvCell).join(',')),
-    ].join('\n') + '\n',
+    postAnalyticsCsv:
+      [
+        ['post_id', 'slug', 'title', 'type', 'status'].join(','),
+        ...posts.map((p) => [p.id, p.slug, p.title, p.type, p.status].map(csvCell).join(',')),
+      ].join('\n') + '\n',
   };
 }
 
@@ -218,6 +270,11 @@ async function main(): Promise<void> {
 
 if (process.argv.includes('--container-export')) {
   main().catch((err: unknown) => {
+    if (err instanceof ContainerExportRefusedError) {
+      process.stderr.write(`${err.message}\n`);
+      process.exitCode = 2;
+      return;
+    }
     process.stderr.write(`container export failed: ${err instanceof Error ? err.name : 'error'}\n`);
     process.exitCode = 1;
   });

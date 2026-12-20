@@ -8,11 +8,34 @@ import type { ContainerEnvelope } from './program.js';
  * client gets from Ghost's admin routes, read without a login. It implements
  * GhostExportClient, so the bundle, its checks and the import are unchanged.
  *
- * Nothing runs without a support grant in force: the grant is parsed again here,
- * and a missing or malformed one refuses before the container is touched.
+ * Nothing is read from the container unless the caller passes an approval gate
+ * and the gate verifies. The gate is the host's check that the owner approved
+ * this exact demo export: the host reads the approval record and supplies a
+ * gate that throws when there is none. This client never accepts a reference
+ * string as proof of approval, and a missing gate refuses before the container
+ * is touched.
  */
 
-/** No grant, or one that does not parse: nothing was read. */
+/**
+ * What the approval must cover, together: this demo, this promotion, and the one-time public key the
+ * bundle is encrypted to (made on the tenant's host for that promotion, read over the controller's
+ * pinned connection). A customer's members leave only under an approval that names all three.
+ */
+export interface ExportBinding {
+  readonly demoSlot: string;
+  readonly promotionId: string;
+  readonly recipientKey: string;
+}
+
+/**
+ * The host's check of the owner's approval record for exactly this binding. It throws when there is
+ * no such record. The program does not verify it: the approval lives in the portal, not on the demo.
+ */
+export interface ApprovalGate {
+  verify(binding: ExportBinding): Promise<void>;
+}
+
+/** No approval, or a grant that does not parse: nothing was read. */
 export class ContainerExportConsentError extends Error {
   constructor(reason: string) {
     super(`refused: ${reason}; nothing was read from the container`);
@@ -92,6 +115,8 @@ function collectionOf(part: string, items: unknown, total: number): Collection {
  */
 export function createContainerExportClient(options: {
   readonly grant: SupportGrant | undefined;
+  readonly approval: ApprovalGate | undefined;
+  readonly binding: ExportBinding;
   readonly run: ContainerRunner;
   readonly program: string;
 }): GhostExportClient {
@@ -101,11 +126,28 @@ export function createContainerExportClient(options: {
   try {
     parseSupportGrant(options.grant.lane, options.grant.reference);
   } catch (err) {
-    throw new ContainerExportConsentError(err instanceof Error ? err.message : 'the grant is malformed');
+    throw new ContainerExportConsentError(
+      err instanceof Error ? err.message : 'the grant is malformed'
+    );
   }
+  if (options.approval === undefined) {
+    throw new ContainerExportConsentError(
+      'no approval gate is wired; the owner approval is not verified'
+    );
+  }
+  const approval = options.approval;
   let envelope: Promise<ContainerEnvelope> | undefined;
+  // Checked before the first read, and once per export: a gate that throws stops the export.
   const read = (): Promise<ContainerEnvelope> => {
-    envelope ??= options.run(options.program).then(parseEnvelope);
+    envelope ??= approval
+      .verify(options.binding)
+      .then(() => options.run(options.program))
+      .then(parseEnvelope)
+      .catch((err: unknown) => {
+        // A run that failed keeps nothing: the next call starts again, from nothing read.
+        envelope = undefined;
+        throw err;
+      });
     return envelope;
   };
   return {
