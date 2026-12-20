@@ -22,12 +22,15 @@ const member = (over: Partial<MemberRow> = {}): MemberRow => ({
   email_disabled: 0,
   created_at: '2026-01-02T03:04:05Z',
   stripe_customer_id: null,
+  subscribed: true,
   labels: ['vip', 'press'],
   tiers: [{ member_id: 'm1', slug: 'paid', name: 'Paid' }],
   ...over,
 });
 
 const grant = { lane: 'consented' as const, reference: 'grant-ref-1' };
+const binding = { demoSlot: 'demo-1', promotionId: 'promo-1', recipientKey: 'age1test' };
+const approved = { verify: async () => undefined };
 
 function envelopeFor(members: MemberRow[], membersTotal = members.length): ContainerEnvelope {
   return {
@@ -45,7 +48,17 @@ function envelopeFor(members: MemberRow[], membersTotal = members.length): Conta
 
 describe('the members CSV and list', () => {
   it('writes Ghost members columns in Ghost order, one row per member, quoting what must be', () => {
-    const csv = membersCsvOf([member(), member({ id: 'm2', email: 'b@example.test', email_disabled: 1, status: 'comped', labels: [], tiers: [] })]);
+    const csv = membersCsvOf([
+      member(),
+      member({
+        id: 'm2',
+        email: 'b@example.test',
+        subscribed: false,
+        status: 'comped',
+        labels: [],
+        tiers: [],
+      }),
+    ]);
     const [header, first, second] = csv.trim().split('\n');
     expect(header).toBe(MEMBERS_CSV_HEADER.join(','));
     expect(first).toContain('"Ada, Lovelace"');
@@ -54,8 +67,27 @@ describe('the members CSV and list', () => {
     expect(second).toContain(',false,true,'); // unsubscribed, comped
   });
 
+  it('an unsubscribed member is exported as unsubscribed, whatever the email flag says', () => {
+    const csv = membersCsvOf([
+      member({ id: 'm3', email: 'c@example.test', subscribed: false, email_disabled: 0 }),
+    ]);
+    const row = csv.trim().split('\n')[1]!;
+    expect(row).toContain(',false,');
+    expect(row).not.toContain(',true,');
+  });
+
+  it('carries each member subscription list, as the bundle requires for every member', () => {
+    const list = JSON.parse(membersJsonOf([member({ subscribed: false })])) as {
+      members: { subscriptions: unknown; subscribed: boolean }[];
+    };
+    expect(Array.isArray(list.members[0]?.subscriptions)).toBe(true);
+    expect(list.members[0]?.subscribed).toBe(false);
+  });
+
   it('carries each member email and tier slug in the list the bundle reads', () => {
-    const list = JSON.parse(membersJsonOf([member()])) as { members: { email: string; tiers: { slug: string }[] }[] };
+    const list = JSON.parse(membersJsonOf([member()])) as {
+      members: { email: string; tiers: { slug: string }[] }[];
+    };
     expect(list.members[0]?.email).toBe('ada@example.test');
     expect(list.members[0]?.tiers[0]?.slug).toBe('paid');
   });
@@ -68,29 +100,95 @@ describe('the members CSV and list', () => {
   });
 });
 
+describe('the container export client, with the approval gate', () => {
+  it('refuses with no approval gate, and never runs the container', () => {
+    const run = vi.fn(async () => '{}');
+    expect(() =>
+      createContainerExportClient({ grant, approval: undefined, binding, run, program: 'p' })
+    ).toThrow(ContainerExportConsentError);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('a container run that dies leaves no part behind, and a later try reads again', async () => {
+    let calls = 0;
+    const run = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('container export exited 137');
+      return JSON.stringify(envelopeFor([member()]));
+    });
+    const client = createContainerExportClient({
+      grant,
+      approval: approved,
+      binding,
+      run,
+      program: 'p',
+    });
+    await expect(client.fetchMembersCsv('x')).rejects.toThrow('exited 137');
+    const csv = await client.fetchMembersCsv('x');
+    expect(csv.body.toString('utf8')).toContain('ada@example.test');
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('a run whose output is cut short is refused, not parsed into a part', async () => {
+    const run = vi.fn(async () => '{"contentJson":"{}","membersCsv":"id,email');
+    const client = createContainerExportClient({
+      grant,
+      approval: approved,
+      binding,
+      run,
+      program: 'p',
+    });
+    await expect(client.fetchMembersCsv('x')).rejects.toThrow();
+  });
+});
+
 describe('the container export client', () => {
   it('refuses with no support grant, and never runs the container', async () => {
     const run = vi.fn(async () => '{}');
-    expect(() => createContainerExportClient({ grant: undefined, run, program: 'p' })).toThrow(
-      ContainerExportConsentError
-    );
+    expect(() =>
+      createContainerExportClient({
+        grant: undefined,
+        approval: approved,
+        binding,
+        run,
+        program: 'p',
+      })
+    ).toThrow(ContainerExportConsentError);
     expect(run).not.toHaveBeenCalled();
   });
 
   it('refuses a grant that does not parse, and never runs the container', () => {
     const run = vi.fn(async () => '{}');
     expect(() =>
-      createContainerExportClient({ grant: { lane: 'nonsense' as never, reference: 'x' }, run, program: 'p' })
+      createContainerExportClient({
+        grant: { lane: 'nonsense' as never, reference: 'x' },
+        approval: approved,
+        binding,
+        run,
+        program: 'p',
+      })
     ).toThrow(ContainerExportConsentError);
     expect(() =>
-      createContainerExportClient({ grant: { lane: 'consented', reference: '' }, run, program: 'p' })
+      createContainerExportClient({
+        grant: { lane: 'consented', reference: '' },
+        approval: approved,
+        binding,
+        run,
+        program: 'p',
+      })
     ).toThrow(ContainerExportConsentError);
     expect(run).not.toHaveBeenCalled();
   });
 
   it('hands the members on as Ghost-shaped files and collections', async () => {
     const run = vi.fn(async () => JSON.stringify(envelopeFor([member()])));
-    const client = createContainerExportClient({ grant, run, program: 'p' });
+    const client = createContainerExportClient({
+      grant,
+      approval: approved,
+      binding,
+      run,
+      program: 'p',
+    });
     const csv = await client.fetchMembersCsv('https://unused');
     expect(csv.filename).toBe('members.csv');
     expect(csv.body.toString('utf8')).toContain('ada@example.test');
@@ -104,7 +202,13 @@ describe('the container export client', () => {
     // The database holds two members; the list holds one. The count says so.
     const short = envelopeFor([member()], 2);
     const run = vi.fn(async () => JSON.stringify(short));
-    const client = createContainerExportClient({ grant, run, program: 'p' });
+    const client = createContainerExportClient({
+      grant,
+      approval: approved,
+      binding,
+      run,
+      program: 'p',
+    });
     await expect(client.fetchMembers('https://unused')).rejects.toBeInstanceOf(
       ContainerExportIncompleteError
     );
