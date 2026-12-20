@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ExportShapeError, rewriteExport, type UploadMap } from '../../src/promotionRewrite.js';
 
+const DEMO = 'https://demo.ghost.test/';
+
 const FIXTURE = new URL('../fixtures/promotionRewrite/', import.meta.url);
 
 function readJson(name: string): unknown {
@@ -22,7 +24,7 @@ function data(exported: unknown): Rows {
 }
 
 function rewrite(leaveOut?: readonly string[]) {
-  return rewriteExport(demo, { uploads, ownerId: OWNER, leaveOut });
+  return rewriteExport(demo, { uploads, demoAddress: DEMO, ownerId: OWNER, leaveOut });
 }
 
 /** Each differing `table.column` (and row id) between two exports, for a golden check to name. */
@@ -110,12 +112,12 @@ describe('rewriteExport', () => {
   });
 
   it('refuses an export without db[0].data, and an empty tenant owner', () => {
-    expect(() => rewriteExport({}, { uploads, ownerId: OWNER })).toThrow(ExportShapeError);
-    expect(() => rewriteExport(null, { uploads, ownerId: OWNER })).toThrow(ExportShapeError);
-    expect(() => rewriteExport({ db: [{}] }, { uploads, ownerId: OWNER })).toThrow(
+    expect(() => rewriteExport({}, { uploads, demoAddress: DEMO, ownerId: OWNER })).toThrow(ExportShapeError);
+    expect(() => rewriteExport(null, { uploads, demoAddress: DEMO, ownerId: OWNER })).toThrow(ExportShapeError);
+    expect(() => rewriteExport({ db: [{}] }, { uploads, demoAddress: DEMO, ownerId: OWNER })).toThrow(
       ExportShapeError
     );
-    expect(() => rewriteExport(demo, { uploads, ownerId: '  ' })).toThrow(TypeError);
+    expect(() => rewriteExport(demo, { uploads, demoAddress: DEMO, ownerId: '  ' })).toThrow(TypeError);
   });
 
   describe('control case: a field left out of the rewrite fails the golden check', () => {
@@ -129,5 +131,40 @@ describe('rewriteExport', () => {
       const golden = readJson('expected.json');
       expect(differingFields(rewrite().export, golden)).not.toContain('posts_meta.og_image');
     });
+  });
+
+  it('refuses an empty demo address rather than rewriting nothing', () => {
+    expect(() => rewriteExport(demo, { uploads, demoAddress: '  ', ownerId: OWNER })).toThrow(
+      TypeError
+    );
+  });
+
+  it('refuses a demo address that is not an http or https origin', () => {
+    for (const bad of ['ftp://demo.ghost.test/', 'demo.ghost.test', 'https://demo.ghost.test/about/']) {
+      expect(() => rewriteExport(demo, { uploads, demoAddress: bad, ownerId: OWNER })).toThrow(
+        TypeError
+      );
+    }
+  });
+
+  // A real-shaped demo: the same export on another host, rewritten from its own address.
+  it.each([
+    'https://demo.example.test/',
+    'https://demo.example.test',
+    'http://demo.example.test/',
+    'http://demo.example.test',
+    'https://demo.example.test:2368/',
+    'http://demo.example.test:2368',
+  ])('rewrites a demo on its own host when its address is %s', (address) => {
+    const onOtherHost = JSON.parse(
+      JSON.stringify(demo).replaceAll('demo.ghost.test', 'demo.example.test')
+    ) as unknown;
+    const { export: out } = rewriteExport(onOtherHost, {
+      uploads,
+      demoAddress: address,
+      ownerId: OWNER,
+    });
+    expect(JSON.stringify(out)).not.toContain('demo.example.test');
+    expect(out).toEqual(readJson('expected.json'));
   });
 });
