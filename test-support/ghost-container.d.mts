@@ -8,6 +8,8 @@ export interface ContainerReply {
 export class GhostContainer {
   readonly name: string;
   readonly port: number;
+  constructor(name: string, port: number);
+  waitForHome(): Promise<{ ok: boolean; detail: string }>;
   static start(extraEnv?: Record<string, string>): Promise<GhostContainer>;
   request(
     method: string,

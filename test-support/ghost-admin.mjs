@@ -43,6 +43,10 @@ export class GhostAdmin {
       }),
       'owner setup'
     );
+    await this.signIn({ email, password });
+  }
+
+  async signIn({ email, password }) {
     const session = ok(
       await this.container.request('POST', `${ADMIN}/session/`, { username: email, password }),
       'owner sign-in'

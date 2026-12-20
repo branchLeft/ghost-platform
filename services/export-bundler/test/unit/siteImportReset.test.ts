@@ -155,15 +155,15 @@ describe('the marker record', () => {
 
 describe('the site state line', () => {
   it('names counts and the newest change, with an offset the host can read', () => {
-    const line = stateLine({ posts: 2, pages: 2, members: 1200 }, [
-      new Date('2026-12-20T10:00:00.000Z'),
-      '2026-12-20 11:30:00',
-      null,
-      undefined,
-    ]);
+    const line = stateLine(
+      { posts: 2, pages: 2, members: 1200 },
+      [new Date('2026-12-20T10:00:00.000Z'), '2026-12-20 11:30:00', null, undefined],
+      { tags: 'ab12' }
+    );
     expect(JSON.parse(line)).toEqual({
       counts: { posts: 2, pages: 2, members: 1200 },
       newest: '2026-12-20T11:30:00.000+00:00',
+      hashes: { tags: 'ab12' },
     });
     expect(line.endsWith('\n')).toBe(true);
   });

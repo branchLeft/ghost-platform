@@ -20,4 +20,10 @@ export class GhostAdmin {
     body?: unknown,
     headers?: Record<string, string>
   ): Promise<AdminReply>;
+  json(path: string): Promise<unknown>;
+  signIn(owner: { email: string; password: string }): Promise<void>;
+  createPost(post: Record<string, unknown>): Promise<void>;
+  createMember(member: Record<string, unknown>): Promise<void>;
+  setSettings(entries: Record<string, unknown>): Promise<void>;
+  createTag(tag: { name: string; slug: string }): Promise<void>;
 }

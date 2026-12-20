@@ -7,9 +7,16 @@
 export interface Query extends PromiseLike<Record<string, unknown>[]> {
   where(columns: Record<string, unknown>): Query;
   whereIn(column: string, values: readonly string[]): Query;
+  join(table: string, left: string, right: string): Query;
+  count(spec: string): Query;
+  first(...columns: string[]): Promise<Record<string, unknown> | undefined>;
+  insert(rows: readonly Record<string, unknown>[]): Promise<unknown>;
   whereNotIn(column: string, values: readonly string[]): Query;
   select(...columns: string[]): Query;
   max(spec: string): Query;
+  orderBy(column: string): Query;
+  limit(rows: number): Query;
+  offset(rows: number): Query;
   del(): Promise<unknown>;
 }
 

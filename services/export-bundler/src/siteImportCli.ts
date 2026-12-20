@@ -6,14 +6,12 @@
  */
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pipeline } from 'node:stream/promises';
 import { markerFile, removeMediaNotIn } from './siteImportFiles.js';
+import { SPOOL_DIR, spoolInto, spoolTarget, sweepSpool } from './siteImportSpool.js';
 import { resetImport, ResetRefusedError } from './siteImportReset.js';
-import { SETTINGS_GHOST_WRITES_ITSELF, stateLine } from './siteImportState.js';
+import { changeTimes, fileTimes, stateLine, tableHashes } from './siteImportState.js';
 import { deleteRowsNotIn, type Builder } from './siteImportRows.js';
 import { finishRun } from './siteImportCleanup.js';
 import { runSiteImport, type SiteDatabase } from './siteImportRunner.js';
@@ -25,9 +23,6 @@ const CORE = '/var/lib/ghost/current/core/server';
 const CONTENT_DIR = '/var/lib/ghost/content';
 const DEFAULT_MARKER = `${CONTENT_DIR}/data/site-import.marker`;
 const MIGRATION_KEY_SLUG = 'self-serve-migration';
-
-type Rows = Record<string, unknown>[];
-type Raw = (sql: string, bindings?: unknown[]) => Promise<unknown>;
 
 /** The mode a call asks for: the host's verbs are flags, and a call with none is the import. */
 const MODES = { '--reset': 'reset', '--site-state': 'state', '--site-private': 'private' } as const;
@@ -71,29 +66,8 @@ function settleOf(seconds: string | undefined): {
   return { settle: { timeoutMs: n * 1000, intervalMs: 1000 } };
 }
 
-function rowsOf(result: unknown): Rows {
-  const list = Array.isArray(result) ? (result[0] as unknown) : undefined;
-  return Array.isArray(list) ? (list as Rows) : [];
-}
-
-function firstRow(rows: unknown): Rows[number] | undefined {
-  const list = Array.isArray(rows) ? (rows[0] as unknown) : undefined;
-  return Array.isArray(list) ? (list[0] as Rows[number] | undefined) : undefined;
-}
-
-function num(rows: unknown): number {
-  const n = Number(firstRow(rows)?.n);
-  return Number.isInteger(n) ? n : Number.NaN;
-}
-
-/** The knex table builder: only the calls the newsletter write makes. */
-type Table = (name: string) => {
-  whereIn(column: string, values: string[]): { del(): Promise<unknown> };
-  whereNotIn(column: string, values: string[]): { del(): Promise<unknown> };
-  select(column: string): Promise<Record<string, unknown>[]>;
-  del(): Promise<unknown>;
-  insert(rows: Record<string, string>[]): Promise<unknown>;
-};
+/** The knex table builder: query-builder calls only, no SQL text. */
+type Table = Builder;
 type InTransaction = (run: (trx: Table) => Promise<void>) => Promise<void>;
 
 /** The rows the import writes, with the tables a reset empties: every member, and what the baseline does not name. */
@@ -106,20 +80,17 @@ async function idsOf(table: Table, name: string): Promise<string[]> {
 type SiteDatabaseHere = SiteDatabase & {
   /** The newest change time of posts, members and settings, as each table holds it. */
   newestChange(): Promise<(Date | string | null | undefined)[]>;
+  /** A hash of each table's whole content. */
+  tableHashes(): Promise<Record<string, string>>;
 };
 
-function databaseOf(raw: Raw, inTransaction: InTransaction, table: Table): SiteDatabaseHere {
+function databaseOf(schema: string, inTransaction: InTransaction, table: Table): SiteDatabaseHere {
   return {
     async newestChange() {
-      const query = table as unknown as Builder;
-      const times = [
-        await query('posts').max('updated_at as t'),
-        await query('members').max('updated_at as t'),
-        await query('settings')
-          .whereNotIn('key', SETTINGS_GHOST_WRITES_ITSELF)
-          .max('updated_at as t'),
-      ];
-      return times.map((rows) => rows[0]?.t as Date | string | null | undefined);
+      return [...(await changeTimes(table, schema)), ...(await fileTimes(CONTENT_DIR))];
+    },
+    async tableHashes() {
+      return tableHashes(table, schema);
     },
     async rowBaseline() {
       return {
@@ -150,40 +121,41 @@ function databaseOf(raw: Raw, inTransaction: InTransaction, table: Table): SiteD
       });
     },
     async siteState(): Promise<SiteState> {
-      const members = num(await raw('SELECT COUNT(*) AS n FROM members'));
-      const posts = num(await raw("SELECT COUNT(*) AS n FROM posts WHERE type = 'post'"));
-      const pages = num(await raw("SELECT COUNT(*) AS n FROM posts WHERE type = 'page'"));
-      const owner = firstRow(
-        await raw(
-          "SELECT u.last_seen AS seen FROM users u JOIN roles_users ru ON ru.user_id = u.id JOIN roles r ON r.id = ru.role_id WHERE r.name = 'Owner' LIMIT 1"
-        )
-      );
+      const total = async (where: Record<string, unknown> | undefined): Promise<number> => {
+        const query = table(where === undefined ? 'members' : 'posts');
+        const found = await (where === undefined ? query : query.where(where)).count('* as n');
+        return Number(found[0]?.n);
+      };
+      const members = await total(undefined);
+      const posts = await total({ type: 'post' });
+      const pages = await total({ type: 'page' });
+      const owner = await table('users as u')
+        .join('roles_users as ru', 'ru.user_id', 'u.id')
+        .join('roles as r', 'r.id', 'ru.role_id')
+        .where({ 'r.name': 'Owner' })
+        .first('u.last_seen as seen');
       // No owner row, or one never seen, is refused by the guard: it is "not known".
       const ownerSignedIn = owner === undefined ? true : owner.seen !== null;
       return { members, posts, pages, ownerSignedIn };
     },
     async memberStates(): Promise<ActualMember[]> {
-      const members = rowsOf(await raw('SELECT id, email, status FROM members'));
+      const members = await table('members').select('id', 'email', 'status');
       const newsletterSlugs = new Map<string, string>(
-        rowsOf(await raw('SELECT id, slug FROM newsletters')).map((row) => [
+        (await table('newsletters').select('id', 'slug')).map((row) => [
           String(row.id),
           String(row.slug),
         ])
       );
       const newsletters = new Map<string, string[]>();
-      for (const row of rowsOf(
-        await raw('SELECT member_id, newsletter_id FROM members_newsletters')
-      )) {
+      for (const row of await table('members_newsletters').select('member_id', 'newsletter_id')) {
         const id = String(row.member_id);
         const slug = newsletterSlugs.get(String(row.newsletter_id));
         if (slug !== undefined) newsletters.set(id, [...(newsletters.get(id) ?? []), slug]);
       }
       const tiers = new Map<string, string[]>();
-      for (const row of rowsOf(
-        await raw(
-          'SELECT mp.member_id AS member_id, p.name AS name FROM members_products mp JOIN products p ON p.id = mp.product_id'
-        )
-      )) {
+      for (const row of await table('members_products as mp')
+        .join('products as p', 'p.id', 'mp.product_id')
+        .select('mp.member_id as member_id', 'p.name as name')) {
         const id = String(row.member_id);
         tiers.set(id, [...(tiers.get(id) ?? []), String(row.name)]);
       }
@@ -199,17 +171,17 @@ function databaseOf(raw: Raw, inTransaction: InTransaction, table: Table): SiteD
       });
     },
     async newsletterRows(): Promise<{ id: string; slug: string }[]> {
-      return rowsOf(await raw('SELECT id, slug FROM newsletters')).map((row) => ({
+      return (await table('newsletters').select('id', 'slug')).map((row) => ({
         id: String(row.id),
         slug: String(row.slug),
       }));
     },
     async ownerId(): Promise<string> {
-      const owner = firstRow(
-        await raw(
-          "SELECT u.id AS id FROM users u JOIN roles_users ru ON ru.user_id = u.id JOIN roles r ON r.id = ru.role_id WHERE r.name = 'Owner' LIMIT 1"
-        )
-      );
+      const owner = await table('users as u')
+        .join('roles_users as ru', 'ru.user_id', 'u.id')
+        .join('roles as r', 'r.id', 'ru.role_id')
+        .where({ 'r.name': 'Owner' })
+        .first('u.id as id');
       if (typeof owner?.id !== 'string') throw new Error('no owner');
       return owner.id;
     },
@@ -218,12 +190,16 @@ function databaseOf(raw: Raw, inTransaction: InTransaction, table: Table): SiteD
       return { posts: state.posts, pages: state.pages, members: state.members };
     },
     async readBack(): Promise<string> {
-      const posts = await raw('SELECT * FROM posts');
-      const tags = await raw('SELECT * FROM tags');
-      const settings = await raw('SELECT * FROM settings');
-      const rows = (r: unknown) => (Array.isArray(r) ? (r[0] as unknown) : []);
       return JSON.stringify({
-        db: [{ data: { posts: rows(posts), tags: rows(tags), settings: rows(settings) } }],
+        db: [
+          {
+            data: {
+              posts: await table('posts').select('*'),
+              tags: await table('tags').select('*'),
+              settings: await table('settings').select('*'),
+            },
+          },
+        ],
       });
     },
   };
@@ -235,11 +211,7 @@ async function resetMain(values: Map<string, string>): Promise<void> {
   const knex = requireGhost('./data/db/connection.js') as KnexConnection;
   const marker = markerFile(values.get('marker') ?? DEFAULT_MARKER, CONTENT_DIR);
   try {
-    const db = databaseOf(
-      (sql, bindings) => knex.raw(sql, bindings),
-      (run) => knex.transaction(run),
-      knex as unknown as Table
-    );
+    const db = databaseOf(knex.client.database(), (run) => knex.transaction(run), knex);
     await resetImport(need(values, 'promotion'), {
       readMarker: () => marker.read(),
       writeMarker: (record) => marker.replace(record),
@@ -247,9 +219,9 @@ async function resetMain(values: Map<string, string>): Promise<void> {
       siteState: () => db.siteState(),
       counts: () => db.counts(),
       removeRows: async (baseline) => {
-        const schema = String(firstRow(await knex.raw('SELECT DATABASE() AS n'))?.n);
+        const schema = knex.client.database();
         await knex.transaction(async (trx) => {
-          const rows = trx as unknown as Builder;
+          const rows = trx;
           await deleteRowsNotIn(rows, schema, 'members', []);
           for (const name of BASELINE_TABLES) {
             await deleteRowsNotIn(rows, schema, name, baseline[name]);
@@ -268,12 +240,10 @@ async function stateMain(): Promise<void> {
   const requireGhost = createRequire(`${CORE}/index.js`);
   const knex = requireGhost('./data/db/connection.js') as KnexConnection;
   try {
-    const db = databaseOf(
-      (sql, bindings) => knex.raw(sql, bindings),
-      (run) => knex.transaction(run),
-      knex as unknown as Table
+    const db = databaseOf(knex.client.database(), (run) => knex.transaction(run), knex);
+    process.stdout.write(
+      stateLine(await db.counts(), await db.newestChange(), await db.tableHashes())
     );
-    process.stdout.write(stateLine(await db.counts(), await db.newestChange()));
   } finally {
     await knex.destroy();
   }
@@ -284,32 +254,15 @@ async function privateMain(): Promise<void> {
   const requireGhost = createRequire(`${CORE}/index.js`);
   const knex = requireGhost('./data/db/connection.js') as KnexConnection;
   try {
-    const db = databaseOf(
-      (sql, bindings) => knex.raw(sql, bindings),
-      (run) => knex.transaction(run),
-      knex as unknown as Table
-    );
+    const db = databaseOf(knex.client.database(), (run) => knex.transaction(run), knex);
     process.stdout.write((await db.siteState()).ownerSignedIn ? 'public\n' : 'private\n');
   } finally {
     await knex.destroy();
   }
 }
 
-/**
- * The bundle as a regular file. The host pipes it in on standard input (`/dev/stdin`), which cannot be
- * read as a stream with a size: it is copied once into a private file inside the container, which the
- * run removes. A bundle that is already a regular file is read where it is.
- */
-async function bundleFile(path: string): Promise<{ path: string; remove: string | undefined }> {
-  const info = await stat(path);
-  if (info.isFile()) return { path, remove: path };
-  const copy = join(tmpdir(), `site-import-${randomBytes(8).toString('hex')}.tar`);
-  await pipeline(createReadStream(path), createWriteStream(copy, { mode: 0o600 }));
-  return { path: copy, remove: copy };
-}
-
-interface KnexConnection {
-  raw: Raw;
+interface KnexConnection extends Builder {
+  client: { database(): string };
   transaction: (run: (trx: Table) => Promise<void>) => Promise<void>;
   destroy: () => Promise<void>;
 }
@@ -317,23 +270,35 @@ interface KnexConnection {
 async function main(): Promise<void> {
   const { mode, rest } = modeOf(process.argv.slice(2));
   const values = args(rest);
+  // First, whatever a process that could not clean up after itself left behind.
+  await sweepSpool(SPOOL_DIR);
   if (mode === 'reset') return resetMain(values);
   if (mode === 'state') return stateMain();
   if (mode === 'private') return privateMain();
   const siteUrl = need(values, 'site-url');
   const markerPath = need(values, 'marker');
   const given = need(values, 'bundle');
-  const spooled = await bundleFile(given);
-  const bundlePath = spooled.path;
+  // The file this run owns is chosen, and a stop made able to remove it, before a byte is copied.
+  const regular = (await stat(given)).isFile();
+  const bundlePath = regular ? given : spoolTarget(SPOOL_DIR);
+  // A stop ends the process at once: the copy is removed first, and nothing further is written.
+  const stopNow = (): void => {
+    try {
+      rmSync(bundlePath, { force: true });
+    } finally {
+      process.kill(process.pid, 'SIGKILL');
+    }
+  };
+  process.once('SIGTERM', stopNow);
+  process.once('SIGINT', stopNow);
   const requireGhost = createRequire(`${CORE}/index.js`);
   const knex = requireGhost('./data/db/connection.js') as KnexConnection;
   try {
-    const keyRow = firstRow(
-      await knex.raw(
-        'SELECT k.id AS id, k.secret AS secret FROM api_keys k JOIN integrations i ON i.id = k.integration_id WHERE i.slug = ? AND k.type = ? LIMIT 1',
-        [MIGRATION_KEY_SLUG, 'admin']
-      )
-    ) as { id?: unknown; secret?: unknown } | undefined;
+    if (!regular) await spoolInto(given, bundlePath, SPOOL_DIR);
+    const keyRow = await knex('api_keys as k')
+      .join('integrations as i', 'i.id', 'k.integration_id')
+      .where({ 'i.slug': MIGRATION_KEY_SLUG, 'k.type': 'admin' })
+      .first('k.id as id', 'k.secret as secret');
     if (typeof keyRow?.id !== 'string' || typeof keyRow.secret !== 'string') {
       throw new Error('the migration key is not in the site');
     }
@@ -342,21 +307,9 @@ async function main(): Promise<void> {
     const keySecret: string = keyRow.secret;
     const sign = () => adminToken(keyId, keySecret, Math.floor(Date.now() / 1000));
     const marker = markerFile(markerPath, CONTENT_DIR);
-    // A stop ends the process at once: nothing further is written, and the plaintext bundle is removed.
-    const stopNow = (): void => {
-      rm(bundlePath, { force: true })
-        .catch(() => undefined)
-        .finally(() => process.exit(1));
-    };
-    process.once('SIGTERM', stopNow);
-    process.once('SIGINT', stopNow);
     const report = await runSiteImport({
       bundle: { file: bundlePath },
-      db: databaseOf(
-        (sql, bindings) => knex.raw(sql, bindings),
-        (run) => knex.transaction(run),
-        knex as unknown as Table
-      ),
+      db: databaseOf(knex.client.database(), (run) => knex.transaction(run), knex),
       http: ghostSiteHttp({ siteUrl, sign }),
       marker,
       identity: { promotion: values.get('promotion') ?? null },
@@ -368,10 +321,8 @@ async function main(): Promise<void> {
   } finally {
     // The plaintext bundle does not outlive the run, on success or failure.
     await finishRun(
-      async () => {
-        // Only a file this run owns is removed: the host's `/dev/stdin` is not one.
-        await rm(spooled.remove ?? bundlePath, { force: true });
-      },
+      // Only a file this run owns is removed: the host's `/dev/stdin` is never the path.
+      () => rm(bundlePath, { force: true }),
       () => knex.destroy()
     );
   }
