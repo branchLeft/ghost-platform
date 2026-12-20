@@ -16,7 +16,7 @@ import time
 from release_watcher import core
 from release_watcher.cli import PR_BASE, line_branch
 from release_watcher.clients import GitHubApi
-from release_watcher.pins import PINS_PATH, regenerate
+from release_watcher.pins import DIST_PREFIX, PINS_PATH, regenerate
 
 DOCKERFILE_PATH = "Dockerfile"
 LINE_SCOPE_CHECK = "Digest-only line scope"
@@ -79,10 +79,16 @@ def verify_digest_only(files, pin):
     """The PR is exactly two modified files: the Dockerfile with its one base line
     swapped on the pinned major, and the pins file the watcher regenerates from it."""
     names = sorted(f.get("filename") or "" for f in files)
-    if len(files) != 2 or names != sorted([DOCKERFILE_PATH, PINS_PATH]):
+    core_names = [n for n in names if not n.startswith(DIST_PREFIX)]
+    if core_names != sorted([DOCKERFILE_PATH, PINS_PATH]):
         raise Refused(
-            f"the PR must change {DOCKERFILE_PATH} and {PINS_PATH} and nothing else; found {names}"
+            f"the PR must change {DOCKERFILE_PATH} and {PINS_PATH}, and may change only "
+            f"{DIST_PREFIX}* beside them; found {names}"
         )
+    for f in files:
+        if (f.get("filename") or "").startswith(DIST_PREFIX) and f.get("status") != "modified":
+            raise Refused(f"{f.get('filename')} must be modified, not {f.get('status')!r}")
+    files = [f for f in files if not (f.get("filename") or "").startswith(DIST_PREFIX)]
     pins_file = next(f for f in files if f.get("filename") == PINS_PATH)
     if pins_file.get("status") != "modified":
         raise Refused(f"{PINS_PATH} must be modified, not {pins_file.get('status')!r}")
