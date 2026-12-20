@@ -47,6 +47,7 @@ const SITE_URL = 'https://tenant.example.test';
 const DEMO = 'https://demo.example.test/';
 const RUNNER = '/opt/branchleft/export-bundler/site-import.cjs';
 const OWNER_EMAIL = 'owner-site-import@example.test';
+const READER = 'reader-one@example.test';
 const PASSWORD = `Pw-${crypto.randomBytes(12).toString('hex')}`;
 const MARKER = '/var/lib/ghost/content/data/site-import.marker';
 
@@ -97,12 +98,48 @@ function bundle(badMember = false): Buffer {
     post('Second Story', '<p>two</p>', 'post'),
     post('About Us', '<p>page</p>', 'page'),
   ];
+  // The demo's own staff: its Owner, three extra staff and the support identity. None may arrive.
+  const demoOwner = id();
+  const staff = [id(), id(), id()];
+  const support = id();
+  const users = [
+    { id: demoOwner, email: 'demo-owner@example.test', slug: 'demo-owner' },
+    ...staff.map((u, i) => ({
+      id: u,
+      email: `staff-${String(i)}@example.test`,
+      slug: `staff-${String(i)}`,
+    })),
+    { id: support, email: 'support-identity@example.test', slug: 'support-identity' },
+  ];
+  // One real role, Administrator, held by every demo staff login.
+  const adminRole = {
+    id: id(),
+    name: 'Administrator',
+    description: 'Administrators',
+    created_at: at,
+    updated_at: at,
+  };
+  const rolesUsers = users.map((u) => ({ id: id(), user_id: u.id, role_id: adminRole.id }));
+  for (const p of posts) (p as Record<string, unknown>).created_by = demoOwner;
+  // The first and the page have a demo author; the second post has no author row in the export.
+  const postsAuthors = [
+    { id: id(), post_id: posts[0]!.id, author_id: staff[0], sort_order: 0 },
+    { id: id(), post_id: posts[2]!.id, author_id: staff[1], sort_order: 0 },
+  ];
   const postTags = [{ post_id: posts[0]!.id, tag_id: tag.id }];
   const content = {
     db: [
       {
         meta: { exported_on: 1, version: '6.0.0' },
-        data: { posts, tags: [tag], posts_tags: postTags },
+        data: {
+          posts,
+          tags: [tag],
+          posts_tags: postTags,
+          users,
+          roles: [adminRole],
+          roles_users: rolesUsers,
+          posts_authors: postsAuthors,
+        },
       },
     ],
   };
@@ -181,7 +218,7 @@ function sqlOn(site: Site, statement: string): string {
 }
 
 /** The runner, run in the site's container. Returns exit status and both streams. */
-function runRunner(site: Site, bundlePath: string) {
+function runRunner(site: Site, bundlePath: string, readerStays = false) {
   return spawnSync(
     'docker',
     [
@@ -199,6 +236,12 @@ function runRunner(site: Site, bundlePath: string) {
       bundlePath,
       '--marker',
       MARKER,
+      '--reader',
+      READER,
+      '--reader-stays',
+      readerStays ? 'true' : 'false',
+      '--provisioned-staff',
+      OWNER_EMAIL,
     ],
     { encoding: 'utf8' }
   );
@@ -358,12 +401,43 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
     const report = JSON.parse(first.stdout) as {
       counts: Record<string, number>;
       uploads: Record<string, string>;
+      leftOut: Record<string, number>;
     };
-    assert.deepEqual(report.counts, { posts: 2, pages: 2, members: 2 });
+    // The reader is left out on purpose: the member count is the bundle's two, less one, and it is counted.
+    assert.deepEqual(report.counts, { posts: 2, pages: 2, members: 1 });
+    assert.deepEqual(report.leftOut, { members: 1 });
     assert.ok(report.uploads['images/2026/11/hero.png']?.startsWith(`${SITE_URL}/content/images/`));
 
     assert.equal(sqlOn(site, "SELECT COUNT(*) FROM posts WHERE type = 'post'"), '2');
-    assert.equal(sqlOn(site, 'SELECT COUNT(*) FROM members'), '2');
+    assert.equal(sqlOn(site, 'SELECT COUNT(*) FROM members'), '1');
+    assert.equal(sqlOn(site, `SELECT COUNT(*) FROM members WHERE email = '${READER}'`), '0');
+    // Only the provisioned staff: the demo's Owner, its extra staff and its support identity are absent.
+    assert.equal(
+      sqlOn(
+        site,
+        "SELECT GROUP_CONCAT(email ORDER BY email) FROM users WHERE slug <> 'ghost-internal'"
+      ),
+      OWNER_EMAIL
+    );
+    // Every post keeps an author, and the author is the tenant's owner.
+    assert.equal(
+      sqlOn(
+        site,
+        'SELECT COUNT(*) FROM posts p WHERE NOT EXISTS (SELECT 1 FROM posts_authors pa WHERE pa.post_id = p.id)'
+      ),
+      '0',
+      'every post has an author'
+    );
+    assert.equal(
+      sqlOn(
+        site,
+        "SELECT COUNT(*) FROM posts_authors pa JOIN users u ON u.id = pa.author_id WHERE u.email <> '" +
+          OWNER_EMAIL +
+          "'"
+      ),
+      '0',
+      'every author is the owner'
+    );
     assert.equal(
       sqlOn(
         site,
@@ -390,6 +464,17 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
       '2',
       'the second run wrote nothing'
     );
+  });
+
+  it('keeps the reader as a member when the recorded approval says it stays', async () => {
+    const site = await startSite('stays');
+    const tar = bundleInSite(site, 'bundle-stays.tar');
+    const run = runRunner(site, tar, true);
+    assert.equal(run.status, 0, `runner failed: ${run.stderr}`);
+    const report = JSON.parse(run.stdout) as { counts: Record<string, number>; leftOut: unknown };
+    assert.deepEqual(report.counts, { posts: 2, pages: 2, members: 2 });
+    assert.deepEqual(report.leftOut, { members: 0 });
+    assert.equal(sqlOn(site, `SELECT COUNT(*) FROM members WHERE email = '${READER}'`), '1');
   });
 
   it('a run that fails between content and members leaves the posts once, and a retry is refused', async () => {

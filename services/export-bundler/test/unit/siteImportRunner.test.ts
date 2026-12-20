@@ -41,6 +41,7 @@ class FakeSite implements SiteDatabase, SiteHttp {
   contentDelay = 0;
   membersDelay = 0;
   dropComped = false;
+  staff: string[] = ['owner@example.test'];
   dropTier = false;
   /** Members imported while content was still landing: a race the runner must not allow. */
   raced = false;
@@ -77,6 +78,9 @@ class FakeSite implements SiteDatabase, SiteHttp {
       pages: this.state.pages,
       members: this.members.size,
     });
+  }
+  staffEmails() {
+    return Promise.resolve([...this.staff]);
   }
   memberStates() {
     return Promise.resolve(
@@ -142,6 +146,9 @@ function options(site: FakeSite, bundle: Buffer = bundleTar({ posts: 3, pages: 2
     marker: markerOf(site),
     mediaBase: MEDIA_BASE,
     demoAddress: DEMO,
+    // Default: no reader in the bundle, so nothing is left out unless a test says so.
+    reader: { address: 'reader-not-in-bundle@example.test', stays: false },
+    provisionedStaff: ['owner@example.test'],
     settle: { timeoutMs: 0, intervalMs: 1 },
   };
 }
@@ -333,5 +340,43 @@ describe('runSiteImport', () => {
       tiers: ['Gold'],
       subscribed: true,
     });
+  });
+});
+
+describe('the reader and the staff list', () => {
+  it('leaves the reader out of the members, counts it, and keeps the rest', async () => {
+    const site = new FakeSite();
+    const report = await runSiteImport({
+      ...options(site),
+      reader: { address: 'member-one@example.test', stays: false },
+    });
+    expect(report.counts.members).toBe(2);
+    expect(report.leftOut).toEqual({ members: 1 });
+    expect(site.members.has('member-one@example.test')).toBe(false);
+  });
+
+  it('keeps the reader as a member when the approval says it stays', async () => {
+    const site = new FakeSite();
+    const report = await runSiteImport({
+      ...options(site),
+      reader: { address: 'member-one@example.test', stays: true },
+    });
+    expect(report.counts.members).toBe(3);
+    expect(report.leftOut).toEqual({ members: 0 });
+  });
+
+  it('refuses a staff list that is not exactly the provisioned set, naming no address', async () => {
+    const site = new FakeSite();
+    site.staff = ['owner@example.test', 'support@example.test'];
+    const error = await refusedAt(runSiteImport(options(site)));
+    expect(error.step).toBe('staff');
+    expect(error.reason).not.toContain('@');
+  });
+
+  it('accepts a staff list equal to the provisioned set in another letter case', async () => {
+    const site = new FakeSite();
+    site.staff = ['Owner@Example.test'];
+    const report = await runSiteImport(options(site));
+    expect(report.leftOut.members).toBe(0);
   });
 });

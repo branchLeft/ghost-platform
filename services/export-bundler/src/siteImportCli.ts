@@ -23,7 +23,9 @@ function args(argv: readonly string[]): Map<string, string> {
     const name = argv[i];
     const value = argv[i + 1];
     if (!name?.startsWith('--') || value === undefined) {
-      throw new Error('usage: --site-url --media-base --demo-address --bundle --marker');
+      throw new Error(
+        'usage: --site-url --media-base --demo-address --bundle --marker --reader --reader-stays --provisioned-staff'
+      );
     }
     out.set(name.slice(2), value);
   }
@@ -105,6 +107,13 @@ function databaseOf(raw: Raw): SiteDatabase {
       const state = await this.siteState();
       return { posts: state.posts, pages: state.pages, members: state.members };
     },
+    async staffEmails(): Promise<string[]> {
+      // Ghost's own system account is not staff; every other user row is.
+      const rows = await raw("SELECT email FROM users WHERE slug <> 'ghost-internal'");
+      const list = Array.isArray(rows) ? (rows[0] as unknown) : [];
+      if (!Array.isArray(list)) throw new Error('the staff list could not be read');
+      return (list as Rows).map((r) => String(r.email));
+    },
     async readBack(): Promise<string> {
       const posts = await raw('SELECT * FROM posts');
       const tags = await raw('SELECT * FROM tags');
@@ -163,6 +172,10 @@ async function main(): Promise<void> {
         }
       },
     };
+    const readerStays = need(values, 'reader-stays');
+    if (readerStays !== 'true' && readerStays !== 'false') {
+      throw new Error('--reader-stays is true or false');
+    }
     const report = await runSiteImport({
       bundle: await readFile(bundlePath),
       db: databaseOf((sql, bindings) => knex.raw(sql, bindings)),
@@ -170,6 +183,10 @@ async function main(): Promise<void> {
       marker,
       mediaBase: need(values, 'media-base'),
       demoAddress: need(values, 'demo-address'),
+      reader: { address: need(values, 'reader'), stays: readerStays === 'true' },
+      provisionedStaff: need(values, 'provisioned-staff')
+        .split(',')
+        .filter((a) => a !== ''),
     });
     process.stdout.write(`${JSON.stringify(report)}\n`);
   } finally {
