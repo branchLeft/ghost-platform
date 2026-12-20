@@ -17,6 +17,12 @@ import { ScannerRefusedError, uploadPromotionMedia, type Uploader } from './prom
 import { referencedMedia } from './mediaTree.js';
 import { rewriteExport } from './promotionRewrite.js';
 import {
+  importMembersFrom,
+  membersNotCarried,
+  type ActualMember,
+  type ImportMembers,
+} from './siteImportMembers.js';
+import {
   FRESH_SITE,
   reportFor,
   runSiteImportGuard,
@@ -32,6 +38,8 @@ export interface SiteDatabase {
   counts(): Promise<ContentCounts>;
   /** The site's content as export JSON text. */
   readBack(): Promise<string>;
+  /** Every member, with the state the import must have carried: complimentary, tiers, subscription. */
+  memberStates(): Promise<ActualMember[]>;
 }
 
 /** Ghost's admin routes on this site, through the one HTTP client the caller built. */
@@ -67,6 +75,8 @@ export interface SiteImportOptions {
 export interface SiteImportReport {
   readonly counts: ContentCounts;
   readonly uploads: Record<string, string>;
+  /** Members imported unsubscribed (suppressed or unsubscribed in the source), so not mailable. */
+  readonly unmailable: number;
 }
 
 const COUNT_FIELDS = ['posts', 'pages', 'members'] as const;
@@ -85,7 +95,19 @@ function stepError(step: SiteImportError['step'], error: unknown): SiteImportErr
   return new SiteImportError(step, error instanceof Error ? error.name : 'unknown failure');
 }
 
-const DEFAULT_SETTLE = { timeoutMs: 120_000, intervalMs: 1_000 } as const;
+/**
+ * Ghost's background imports run in the site's own process: a members import above 500 takes
+ * minutes. The default waits up to fifteen minutes before the guard judges what it found.
+ */
+function membersOf(membersCsv: Buffer): ImportMembers {
+  try {
+    return importMembersFrom(membersCsv);
+  } catch (error) {
+    throw stepError('import-members', error);
+  }
+}
+
+const DEFAULT_SETTLE = { timeoutMs: 900_000, intervalMs: 2_000 } as const;
 
 function matches(actual: ContentCounts, expected: ContentCounts): boolean {
   return COUNT_FIELDS.every((field) => actual[field] === expected[field]);
@@ -110,6 +132,9 @@ async function settledCounts(
 export async function runSiteImport(options: SiteImportOptions): Promise<SiteImportReport> {
   const bundle = openBundle(readTar(options.bundle));
   assertCounts(bundle.counts);
+  // Members are translated before anything is written, so a member the import cannot carry refuses
+  // the run with no content in the site.
+  const members = membersOf(bundle.membersCsv);
 
   const expected: ContentCounts = {
     posts: FRESH_SITE.posts + bundle.counts.posts,
@@ -120,6 +145,7 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
   let mediaKeys: string[] = [];
   let uploads = new Map<string, string>();
   let counts: ContentCounts | undefined;
+  let importedMembers: ImportMembers | undefined;
 
   await runSiteImportGuard({
     state: () => options.db.siteState(),
@@ -193,14 +219,45 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
       } catch (error) {
         throw stepError('import-content', error);
       }
+      // The members import reads no content and writes none, but Ghost runs the content import in
+      // the background: members started before it finishes race it for the same site. So the
+      // content is read to its end first.
+      const contentDone = await settledCounts(
+        () => options.db.counts(),
+        {
+          posts: FRESH_SITE.posts + bundle.counts.posts,
+          pages: FRESH_SITE.pages + bundle.counts.pages,
+          members: FRESH_SITE.members,
+        },
+        options.settle
+      );
+      if (
+        contentDone.posts !== FRESH_SITE.posts + bundle.counts.posts ||
+        contentDone.pages !== FRESH_SITE.pages + bundle.counts.pages
+      ) {
+        throw new SiteImportError('import-content', 'the content did not finish importing');
+      }
       try {
-        await options.http.importMembersCsv(bundle.membersCsv);
+        await options.http.importMembersCsv(members.csv);
       } catch (error) {
         throw stepError('import-members', error);
       }
+      importedMembers = members;
     },
     countsAfter: async () => {
       counts = await settledCounts(() => options.db.counts(), expected, options.settle);
+      if (!matches(counts, expected) || importedMembers === undefined) return counts;
+      // Counts alone cannot show complimentary status, tiers or subscriptions: read each member.
+      const differences = membersNotCarried(
+        importedMembers.expected,
+        await options.db.memberStates()
+      );
+      if (differences.length > 0) {
+        throw new SiteImportError(
+          'import-members',
+          `members not carried exactly: ${differences.join(', ')}`
+        );
+      }
       return counts;
     },
     expected,
@@ -213,5 +270,5 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
   });
 
   if (counts === undefined) throw new SiteImportError('counts', 'the counts were not read');
-  return reportFor({ counts, uploads });
+  return { ...reportFor({ counts, uploads }), unmailable: importedMembers?.unmailable ?? 0 };
 }

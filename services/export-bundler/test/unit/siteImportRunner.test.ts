@@ -7,7 +7,7 @@ import {
   type StartMarker,
 } from '../../src/siteImportRunner.js';
 import { parseCsv } from '../../src/bundleReader.js';
-import { bundleTar } from '../helpers/promotionBundle.ts';
+import { bundleTar, type MemberFixture } from '../helpers/promotionBundle.ts';
 
 const MEDIA_BASE = 'https://tenant.example.test/content';
 const DEMO = 'https://demo.example.test/';
@@ -15,14 +15,52 @@ const DEMO = 'https://demo.example.test/';
 /** A set-up, never-used site, as the owner step leaves it. */
 const FRESH: SiteState = { members: 0, posts: 0, pages: 1, ownerSignedIn: false };
 
+interface Pending {
+  remaining: number;
+  apply: () => void;
+}
+
+/** A member as Ghost's own importer stores them: complimentary status, tier names, one subscription flag. */
+interface Stored {
+  comped: boolean;
+  tiers: string[];
+  subscribed: boolean;
+}
+
+/**
+ * Ghost's import, in-process. Background work (content, members) lands only after `delay` reads of
+ * the counts, as Ghost's own jobs do. `dropComped` and `dropTier` reproduce a site that loses that state.
+ */
 class FakeSite implements SiteDatabase, SiteHttp {
-  state: SiteState = { ...FRESH };
+  state: { members: number; posts: number; pages: number; ownerSignedIn: boolean } = {
+    ...FRESH,
+  };
   readonly calls: string[] = [];
   marker = false;
   failMembers = false;
+  contentDelay = 0;
+  membersDelay = 0;
+  dropComped = false;
+  dropTier = false;
+  /** Members imported while content was still landing: a race the runner must not allow. */
+  raced = false;
+  readonly members = new Map<string, Stored>();
+  private pending: Pending[] = [];
   readonly uploader = async (): Promise<never> => {
     throw new Error('no upload expected');
   };
+
+  private schedule(delay: number, apply: () => void): void {
+    if (delay <= 0) apply();
+    else this.pending.push({ remaining: delay, apply });
+  }
+
+  private tick(): void {
+    for (const job of this.pending) job.remaining -= 1;
+    const due = this.pending.filter((job) => job.remaining <= 0);
+    this.pending = this.pending.filter((job) => job.remaining > 0);
+    for (const job of due) job.apply();
+  }
 
   siteState() {
     this.calls.push('state');
@@ -33,11 +71,17 @@ class FakeSite implements SiteDatabase, SiteHttp {
   }
   counts() {
     this.calls.push('counts');
+    this.tick();
     return Promise.resolve({
       posts: this.state.posts,
       pages: this.state.pages,
-      members: this.state.members,
+      members: this.members.size,
     });
+  }
+  memberStates() {
+    return Promise.resolve(
+      [...this.members].map(([email, m]) => ({ email, ...m, tiers: [...m.tiers] }))
+    );
   }
   readBack() {
     return Promise.resolve(JSON.stringify({ db: [{ data: { posts: [] } }] }));
@@ -47,15 +91,33 @@ class FakeSite implements SiteDatabase, SiteHttp {
     const rows = (
       JSON.parse(bytes.toString('utf8')) as { db: { data: { posts: { type: string }[] } }[] }
     ).db[0]!.data.posts;
-    this.state.pages += rows.filter((r) => r.type === 'page').length;
-    this.state.posts += rows.filter((r) => r.type !== 'page').length;
+    this.schedule(this.contentDelay, () => {
+      this.state.pages += rows.filter((r) => r.type === 'page').length;
+      this.state.posts += rows.filter((r) => r.type !== 'page').length;
+    });
     return Promise.resolve();
   }
   importMembersCsv(bytes: Buffer) {
     this.calls.push('importMembers');
     if (this.failMembers) return Promise.reject(new Error('connection reset'));
-    const [, ...records] = parseCsv(bytes.toString('utf8'));
-    this.state.members += records.length;
+    if (this.pending.some((job) => job.apply !== undefined)) this.raced = true;
+    const [header = [], ...records] = parseCsv(bytes.toString('utf8'));
+    const col = (row: string[], name: string) => row[header.indexOf(name)] ?? '';
+    const stored = records.map((row) => {
+      const tier = col(row, 'import_tier');
+      return [
+        col(row, 'email'),
+        {
+          comped: !this.dropComped && col(row, 'complimentary_plan') === 'true',
+          tiers: !this.dropTier && tier !== '' ? [tier] : [],
+          // Ghost reads any `subscribed` cell other than 'false' as subscribed.
+          subscribed: col(row, 'subscribed') !== 'false',
+        },
+      ] as const;
+    });
+    this.schedule(this.membersDelay, () => {
+      for (const [email, m] of stored) this.members.set(email, m);
+    });
     return Promise.resolve();
   }
 }
@@ -83,6 +145,19 @@ function options(site: FakeSite, bundle: Buffer = bundleTar({ posts: 3, pages: 2
     settle: { timeoutMs: 0, intervalMs: 1 },
   };
 }
+
+function lagging(site: FakeSite, bundle: Buffer) {
+  return { ...options(site, bundle), settle: LAGGING };
+}
+
+function many(count: number): MemberFixture[] {
+  return Array.from({ length: count }, (_, i) => ({
+    email: `member-${String(i)}@example.test`,
+    subscribed: i % 10 !== 0,
+  }));
+}
+
+const LAGGING = { timeoutMs: 60_000, intervalMs: 0 } as const;
 
 async function refusedAt(promise: Promise<unknown>): Promise<SiteImportError> {
   try {
@@ -174,5 +249,89 @@ describe('runSiteImport', () => {
     const error = await refusedAt(runSiteImport(options(site, bundle)));
     expect(error.step).toBe('upload');
     expect(site.calls).not.toContain('importContent');
+  });
+  it('imports 1,200 members whose import runs in the background, and reads the true result', async () => {
+    const site = new FakeSite();
+    site.membersDelay = 4;
+    const bundle = bundleTar({ posts: 1, pages: 0, members: many(1200) });
+    const report = await runSiteImport(lagging(site, bundle));
+    expect(report.counts.members).toBe(1200);
+    expect(report.unmailable).toBe(120);
+    expect(site.members.size).toBe(1200);
+  });
+
+  it('starts the members import only after the content has landed', async () => {
+    const site = new FakeSite();
+    site.contentDelay = 3;
+    const report = await runSiteImport(lagging(site, bundleTar({ posts: 3, pages: 2 })));
+    expect(site.raced).toBe(false);
+    expect(report.counts).toEqual({ posts: 3, pages: 3, members: 3 });
+  });
+
+  it('refuses a run whose content never lands, naming the content step', async () => {
+    const site = new FakeSite();
+    site.contentDelay = 1_000_000;
+    const error = await refusedAt(
+      runSiteImport({ ...options(site), settle: { timeoutMs: 0, intervalMs: 0 } })
+    );
+    expect(error.step).toBe('import-content');
+    expect(site.calls).not.toContain('importMembers');
+  });
+
+  it('refuses a member whose complimentary status the site did not keep', async () => {
+    const site = new FakeSite();
+    site.dropComped = true;
+    const error = await refusedAt(runSiteImport(lagging(site, bundleTar())));
+    expect(error.step).toBe('import-members');
+    expect(error.reason).toContain('complimentary status');
+  });
+
+  it('refuses a member whose tier the site did not keep', async () => {
+    const site = new FakeSite();
+    site.dropTier = true;
+    const error = await refusedAt(runSiteImport(lagging(site, bundleTar())));
+    expect(error.step).toBe('import-members');
+    expect(error.reason).toContain('tier');
+  });
+
+  it('imports a suppressed member unsubscribed, and counts them', async () => {
+    const site = new FakeSite();
+    const bundle = bundleTar({
+      posts: 1,
+      pages: 0,
+      members: [{ email: 'a@example.test' }, { email: 'b@example.test', subscribed: false }],
+    });
+    const report = await runSiteImport(lagging(site, bundle));
+    expect(report.unmailable).toBe(1);
+    expect(site.members.get('b@example.test')?.subscribed).toBe(false);
+    expect(site.members.get('a@example.test')?.subscribed).toBe(true);
+  });
+
+  it('refuses a paid member before any content is written', async () => {
+    const site = new FakeSite();
+    const bundle = bundleTar({
+      posts: 1,
+      pages: 0,
+      members: [{ email: 'paid@example.test', tiers: ['Gold'], comped: false }],
+    });
+    const error = await refusedAt(runSiteImport(lagging(site, bundle)));
+    expect(error.step).toBe('import-members');
+    expect(error.reason).toContain('paid member');
+    expect(site.calls).not.toContain('importContent');
+  });
+
+  it('carries a complimentary member on their tier exactly', async () => {
+    const site = new FakeSite();
+    const bundle = bundleTar({
+      posts: 1,
+      pages: 0,
+      members: [{ email: 'gold@example.test', tiers: ['Gold'], comped: true }],
+    });
+    await runSiteImport(lagging(site, bundle));
+    expect(site.members.get('gold@example.test')).toEqual({
+      comped: true,
+      tiers: ['Gold'],
+      subscribed: true,
+    });
   });
 });
