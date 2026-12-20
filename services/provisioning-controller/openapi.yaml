@@ -120,6 +120,11 @@ paths:
         `demo-not-promotable`. A request that is newly recorded also records
         one ticket of the same kind in state `new`, in the same change (see
         `moveTicket`); a replay records none.
+
+        `consent`, when given, is the portal's record of the customer's consent
+        to the exact words named by its `wording_version`. It is stored with
+        the request and returned with it. An `essentials` request approved
+        without one is refused (409 `consent-missing`).
       security:
         - tenantCredential: []
       parameters:
@@ -324,7 +329,9 @@ paths:
             version of every document, and `pending_documents` names each one
             (nothing is recorded). Or `documents-gate-not-configured`: this
             deployment has no way to read acceptance yet, so no promotion goes
-            ahead (nothing is recorded).
+            ahead (nothing is recorded). Or `consent-missing`: the request holds
+            no consent record, because it was recorded without one, so nothing
+            is recorded and the request stays `pending`.
           content:
             application/json:
               schema:
@@ -595,6 +602,7 @@ components:
         - ticket-limit
         - documents-not-accepted
         - documents-gate-not-configured
+        - consent-missing
       description: >-
         A machine-readable reason. A caller branches on this and never on
         wording; the service sends no prose.
@@ -791,6 +799,29 @@ components:
       properties:
         tier:
           $ref: '#/components/schemas/PromotionTier'
+        consent:
+          $ref: '#/components/schemas/ConsentRecord'
+      additionalProperties: false
+    ConsentRecord:
+      type: object
+      description: >-
+        The customer's consent to one exact text, as the portal recorded it.
+        The portal makes `id` and `recorded_at`; a browser's own values are
+        never used.
+      required: [id, recorded_at, wording_version]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        recorded_at:
+          type: string
+          format: date-time
+        wording_version:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: >-
+            Names the exact words the customer was shown. A change of words is
+            a new version; the old text stays findable under its own version.
       additionalProperties: false
     ApprovePromotionRequest:
       type: object
@@ -817,7 +848,7 @@ components:
       additionalProperties: false
     PromotionRequest:
       type: object
-      required: [request_id, tenant_id, demo_id, tier, state, requested_at, approval]
+      required: [request_id, tenant_id, demo_id, tier, state, requested_at, approval, consent]
       properties:
         request_id:
           $ref: '#/components/schemas/Uuid'
@@ -836,6 +867,13 @@ components:
           description: The approval, once there is one; null while `pending`.
           oneOf:
             - $ref: '#/components/schemas/Approval'
+            - type: 'null'
+        consent:
+          description: >-
+            The consent recorded with the request; null when none was recorded.
+            An `essentials` request with null consent cannot be approved.
+          oneOf:
+            - $ref: '#/components/schemas/ConsentRecord'
             - type: 'null'
       additionalProperties: false
     PromotionRequestList:

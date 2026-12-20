@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
   Approval,
+  ConsentRecord,
   Demo,
   DemoState,
   Departure,
@@ -101,6 +102,7 @@ export type ApproveOutcome =
   | { readonly kind: 'approved'; readonly request: PromotionRequest }
   | { readonly kind: 'no-request' }
   | { readonly kind: 'not-approvable' }
+  | { readonly kind: 'consent-missing' }
   | { readonly kind: 'signup-address-required' };
 
 /** A tenant's Ghost owner address, as the owners file holds it. Never in the state, a response or a log. */
@@ -188,8 +190,9 @@ export class ProvisioningStore {
     this.departures.clear();
     for (const record of state.tenants)
       this.tenants.set(record.tenant.tenant_id, structuredClone(record));
+    // A request stored before consent was recorded has no `consent` field: it is read as none, never as consented.
     for (const request of state.requests)
-      this.requests.set(request.request_id, structuredClone(request));
+      this.requests.set(request.request_id, { ...structuredClone(request), consent: request.consent ?? null });
     for (const ticket of state.tickets) this.tickets.set(ticket.ticket_id, structuredClone(ticket));
     for (const departure of state.departures)
       this.departures.set(departure.tenant_id, structuredClone(departure));
@@ -330,7 +333,7 @@ export class ProvisioningStore {
     return found !== undefined && this.refused(found.tenant_id) ? undefined : found;
   }
 
-  createRequest(tenantId: string, tier: PromotionTier): CreateOutcome {
+  createRequest(tenantId: string, tier: PromotionTier, consent?: ConsentRecord): CreateOutcome {
     this.refresh?.();
     if (this.refused(tenantId)) return { kind: 'no-demo' };
     const record = this.tenants.get(tenantId);
@@ -352,6 +355,7 @@ export class ProvisioningStore {
       state: 'pending',
       requested_at: this.now().toISOString(),
       approval: null,
+      consent: consent === undefined ? null : { ...consent },
     };
     const ticket = this.newTicket(tenantId, tier, request.requested_at, null, request.request_id);
     this.requests.set(request.request_id, request);
@@ -481,6 +485,8 @@ export class ProvisioningStore {
     if (this.refused(existing.tenant_id)) return { kind: 'no-request' };
     if (existing.tier !== 'essentials') return { kind: 'not-approvable' };
     if (existing.state === 'approved') return { kind: 'approved', request: existing };
+    // An essentials request is approved only with the customer's consent on it; none is refused, never assumed.
+    if (existing.consent === null) return { kind: 'consent-missing' };
     if (signupAddress === undefined) return { kind: 'signup-address-required' };
 
     const approved: PromotionRequest = {
