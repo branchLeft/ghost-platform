@@ -5,7 +5,11 @@ import {
   createContainerExportClient,
 } from '../../src/containerExport/client.js';
 import {
+  checkGate,
   csvCell,
+  gateFromArgv,
+  identityFromEnv,
+  ContainerExportRefusedError,
   membersCsvOf,
   membersJsonOf,
   MEMBERS_CSV_HEADER,
@@ -23,13 +27,30 @@ const member = (over: Partial<MemberRow> = {}): MemberRow => ({
   created_at: '2026-01-02T03:04:05Z',
   stripe_customer_id: null,
   subscribed: true,
+  newsletters: ['news-1'],
+  suppressed: false,
   labels: ['vip', 'press'],
   tiers: [{ member_id: 'm1', slug: 'paid', name: 'Paid' }],
   ...over,
 });
 
 const grant = { lane: 'consented' as const, reference: 'grant-ref-1' };
-const binding = { demoSlot: 'demo-1', promotionId: 'promo-1', recipientKey: 'age1test' };
+const RECIPIENT = `age1${'q'.repeat(58)}`;
+const binding = {
+  demoSlot: 'demo-1',
+  demoId: 'demo-uuid-1',
+  promotionId: 'promo-1',
+  attemptId: 'attempt-1',
+  recipientKey: RECIPIENT,
+};
+const identity = { slug: 'demo-1', demoId: 'demo-uuid-1' };
+const gate = {
+  slug: 'demo-1',
+  demoId: 'demo-uuid-1',
+  promotionId: 'promo-1',
+  attemptId: 'attempt-1',
+  recipient: RECIPIENT,
+};
 const approved = { verify: async () => undefined };
 
 function envelopeFor(members: MemberRow[], membersTotal = members.length): ContainerEnvelope {
@@ -212,5 +233,100 @@ describe('the container export client', () => {
     await expect(client.fetchMembers('https://unused')).rejects.toBeInstanceOf(
       ContainerExportIncompleteError
     );
+  });
+});
+
+describe('the gate the host passes in', () => {
+  it('accepts the gate for this container, with its own identity from the environment', () => {
+    expect(
+      checkGate(
+        gate,
+        identityFromEnv({ BRANCHLEFT_DEMO_SLUG: 'demo-1', BRANCHLEFT_DEMO_ID: 'demo-uuid-1' })
+      )
+    ).toEqual(gate);
+  });
+
+  it('refuses a container with no identity of its own', () => {
+    expect(() => identityFromEnv({ BRANCHLEFT_DEMO_SLUG: 'demo-1' })).toThrow(
+      ContainerExportRefusedError
+    );
+    expect(() => identityFromEnv({ BRANCHLEFT_DEMO_SLUG: ' ', BRANCHLEFT_DEMO_ID: 'x' })).toThrow(
+      'no-container-identity'
+    );
+  });
+
+  it('refuses a blank slug, promotion, attempt or recipient by name', () => {
+    for (const field of ['slug', 'promotionId', 'attemptId', 'recipient'] as const) {
+      expect(() => checkGate({ ...gate, [field]: '  ' }, identity)).toThrow('blank-gate-field');
+    }
+  });
+
+  it('refuses a malformed gate field by name', () => {
+    expect(() => checkGate({ ...gate, recipient: 'age1short' }, identity)).toThrow(
+      'bad-gate-field'
+    );
+    expect(() => checkGate({ ...gate, promotionId: 'has space' }, identity)).toThrow(
+      'bad-gate-field'
+    );
+  });
+
+  it('refuses a demo that is not this container, whatever the gate says', () => {
+    expect(() => checkGate({ ...gate, slug: 'demo-2' }, identity)).toThrow('foreign-demo');
+    expect(() => checkGate({ ...gate, demoId: 'other-uuid' }, identity)).toThrow('foreign-demo');
+  });
+
+  it('refuses a gate with a missing or extra field', () => {
+    const { recipient: _omitted, ...missing } = gate;
+    expect(() => checkGate(missing, identity)).toThrow('bad-gate');
+    expect(() => checkGate({ ...gate, extra: 1 }, identity)).toThrow('bad-gate');
+  });
+
+  it('reads the gate from the argument list, and refuses one that is absent or not JSON', () => {
+    const encoded = Buffer.from(JSON.stringify(gate)).toString('base64');
+    expect(gateFromArgv(['node', '-', '--container-export', '--gate', encoded])).toEqual(gate);
+    expect(() => gateFromArgv(['node', '-'])).toThrow('no-gate');
+    expect(() => gateFromArgv(['node', '--gate', Buffer.from('{nope').toString('base64')])).toThrow(
+      'bad-gate'
+    );
+  });
+
+  it('hands the runner the gate built from the binding, with the one recipient', async () => {
+    const run = vi.fn(async () => JSON.stringify(envelopeFor([member()])));
+    const client = createContainerExportClient({
+      grant,
+      approval: approved,
+      binding,
+      run,
+      program: 'p',
+    });
+    await client.fetchMembersCsv('x');
+    expect(run).toHaveBeenCalledWith('p', gate);
+  });
+});
+
+describe('members a demo may hold', () => {
+  it('carries each newsletter a member is on, not one flag', () => {
+    const list = JSON.parse(membersJsonOf([member({ newsletters: ['news-1', 'news-2'] })])) as {
+      members: { subscriptions: { newsletter: { id: string } }[] }[];
+    };
+    expect(list.members[0]?.subscriptions.map((s) => s.newsletter.id)).toEqual([
+      'news-1',
+      'news-2',
+    ]);
+  });
+
+  it('carries a suppressed member on no newsletter, unsubscribed', () => {
+    const row = membersCsvOf([
+      member({ suppressed: true, subscribed: false, newsletters: [], email_disabled: 1 }),
+    ])
+      .trim()
+      .split('\n')[1]!;
+    expect(row).toContain(',false,');
+    const list = JSON.parse(
+      membersJsonOf([
+        member({ suppressed: true, subscribed: false, newsletters: [], email_disabled: 1 }),
+      ])
+    ) as { members: { subscriptions: unknown[] }[] };
+    expect(list.members[0]?.subscriptions).toEqual([]);
   });
 });
