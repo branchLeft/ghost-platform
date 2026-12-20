@@ -1,9 +1,4 @@
-"""Tests for offline_bundle.py. Run from services/release-record:
-    python3 -m unittest discover -s attestation -p 'test_*.py'
-
-The verification tests run the real `gh` offline against a real attestation of the tenant image,
-kept as a fixture. They need no network and no token.
-"""
+"""Tests for offline_bundle.py. Run from services/release-record, see README.md."""
 
 from __future__ import annotations
 
