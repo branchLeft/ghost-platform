@@ -12,8 +12,18 @@
 
 import { randomUUID } from 'node:crypto';
 import { MAX_BUNDLE_BYTES } from './promotionImport.js';
-import type { BundlePipe, DemoExportReply, DemoExportTransport, TenantImportTransport } from './promotionHosts.js';
-import { SshTransportError, SshTransportRefusedError, type SshEntryReply, type SshEntryTransport } from './sshEntryTransport.js';
+import type {
+  BundlePipe,
+  DemoExportReply,
+  DemoExportTransport,
+  TenantImportTransport,
+} from './promotionHosts.js';
+import {
+  SshTransportError,
+  SshTransportRefusedError,
+  type SshEntryReply,
+  type SshEntryTransport,
+} from './sshEntryTransport.js';
 
 export const EXPORT_DOCUMENT_MAX_BYTES = 4096;
 export const IMPORT_HEADER_MAX_BYTES = 1024;
@@ -31,7 +41,8 @@ const SLOT = /^demo-[0-9]{1,2}$/;
 /** The host's own shape for a promotion id (shared-infra#1675). */
 const PROMOTION = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 const ATTEMPT = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
-const refused = (message: string): SshTransportRefusedError => new SshTransportRefusedError('invalid-request', message);
+const refused = (message: string): SshTransportRefusedError =>
+  new SshTransportRefusedError('invalid-request', message);
 
 export interface TenantImportOptions {
   readonly verbTimeoutMs?: number;
@@ -45,8 +56,10 @@ export function createTenantImportTransport(
   return {
     async send(verb, slug, payload): Promise<SshEntryReply> {
       // `import-status` reads no document (the host's transcript, shared-infra#1686); every other verb carries the promotion.
-      if (verb !== 'import-status' && typeof payload?.['promotion'] !== 'string') throw refused('The promotion id is missing.');
-      const body = verb === 'import-status' ? undefined : Buffer.from(JSON.stringify(payload), 'utf8');
+      if (verb !== 'import-status' && typeof payload?.['promotion'] !== 'string')
+        throw refused('The promotion id is missing.');
+      const body =
+        verb === 'import-status' ? undefined : Buffer.from(JSON.stringify(payload), 'utf8');
       const reply = await ssh.runWords([verb, slug], body, {
         timeoutMs: options.verbTimeoutMs ?? TENANT_VERB_TIMEOUT_MS,
         maxOutputBytes: PROMOTION_REPLY_MAX_BYTES,
@@ -76,9 +89,10 @@ export function parseFiguresLine(
   const lines = text.split('\n').filter((l) => l !== '');
   const found = lines.filter((l) => l.startsWith(`${verb} `));
   if (found.length !== 1) return undefined;
-  const m = /^(export-finished|send-bundle) slot=(demo-[0-9]{1,2}) attempt=([A-Za-z0-9][A-Za-z0-9-]{7,63}) bundle_size=([1-9][0-9]{0,11}) bundle_sha256=([0-9a-f]{64})$/.exec(
-    found[0] as string
-  );
+  const m =
+    /^(export-finished|send-bundle) slot=(demo-[0-9]{1,2}) attempt=([A-Za-z0-9][A-Za-z0-9-]{7,63}) bundle_size=([1-9][0-9]{0,11}) bundle_sha256=([0-9a-f]{64})$/.exec(
+      found[0] as string
+    );
   if (m === null || m[1] !== verb || m[2] !== slot || m[3] !== attempt) return undefined;
   const length = Number(m[4]);
   return Number.isSafeInteger(length) ? { length, sha256: m[5] as string } : undefined;
@@ -91,23 +105,33 @@ export function createDemoExportTransport(
 ): DemoExportTransport {
   return {
     async exportApproved(slot, attemptId, document): Promise<DemoExportReply> {
-      if (!SLOT.test(slot) || !ATTEMPT.test(attemptId)) throw refused('The slot or the attempt is not well formed.');
+      if (!SLOT.test(slot) || !ATTEMPT.test(attemptId))
+        throw refused('The slot or the attempt is not well formed.');
       const body = Buffer.from(document, 'utf8');
-      if (body.length === 0 || body.length > EXPORT_DOCUMENT_MAX_BYTES) throw refused('The document is over its limit.');
+      if (body.length === 0 || body.length > EXPORT_DOCUMENT_MAX_BYTES)
+        throw refused('The document is over its limit.');
       const reply = await ssh.runWords(['export-approved', slot, attemptId], body, {
         timeoutMs: options.exportTimeoutMs ?? DEFAULT_EXPORT_TIMEOUT_MS,
         maxOutputBytes: PROMOTION_REPLY_MAX_BYTES,
       });
-      const named = reply.code === 0 ? parseFiguresLine(reply.stdout, 'export-finished', slot, attemptId) : undefined;
+      const named =
+        reply.code === 0
+          ? parseFiguresLine(reply.stdout, 'export-finished', slot, attemptId)
+          : undefined;
       return named === undefined ? reply : { ...reply, bundle: named };
     },
     async discardBundle(slot, promotionId, attemptId): Promise<void> {
-      if (!SLOT.test(slot) || !ATTEMPT.test(attemptId) || !PROMOTION.test(promotionId)) throw refused('The slot, promotion or attempt is not well formed.');
+      if (!SLOT.test(slot) || !ATTEMPT.test(attemptId) || !PROMOTION.test(promotionId))
+        throw refused('The slot, promotion or attempt is not well formed.');
       // The host checks the record it kept for the attempt: no document, no standard input.
-      const reply = await ssh.runWords(['discard-bundle', slot, promotionId, attemptId], Buffer.alloc(0), {
-        timeoutMs: options.discardTimeoutMs ?? DEFAULT_DISCARD_TIMEOUT_MS,
-        maxOutputBytes: PROMOTION_REPLY_MAX_BYTES,
-      });
+      const reply = await ssh.runWords(
+        ['discard-bundle', slot, promotionId, attemptId],
+        Buffer.alloc(0),
+        {
+          timeoutMs: options.discardTimeoutMs ?? DEFAULT_DISCARD_TIMEOUT_MS,
+          maxOutputBytes: PROMOTION_REPLY_MAX_BYTES,
+        }
+      );
       if (reply.code !== 0) throw refused('The demo host did not discard the bundle.');
     },
   };
@@ -136,12 +160,15 @@ export function createBundlePipe(
 ): BundlePipe {
   return {
     pipe(t): Promise<SshEntryReply> {
-      if (!SLOT.test(t.demoSlot) || !ATTEMPT.test(t.attemptId)) throw refused('The slot or the attempt is not well formed.');
+      if (!SLOT.test(t.demoSlot) || !ATTEMPT.test(t.attemptId))
+        throw refused('The slot or the attempt is not well formed.');
       if (!PROMOTION.test(t.promotionId)) throw refused('The promotion id is not well formed.');
       const header = Buffer.from(t.header, 'utf8');
       const oneLine = t.header.endsWith('\n') && t.header.indexOf('\n') === t.header.length - 1;
-      if (!oneLine || header.length > IMPORT_HEADER_MAX_BYTES) throw refused('The import header is not one short line.');
-      if (!Number.isInteger(t.length) || t.length <= 0 || t.length > MAX_BUNDLE_BYTES) throw refused('The bundle length is not usable.');
+      if (!oneLine || header.length > IMPORT_HEADER_MAX_BYTES)
+        throw refused('The import header is not one short line.');
+      if (!Number.isInteger(t.length) || t.length <= 0 || t.length > MAX_BUNDLE_BYTES)
+        throw refused('The bundle length is not usable.');
       const demo = demoSsh.startWords(['send-bundle', t.demoSlot, t.promotionId, t.attemptId]);
       let tenant: ReturnType<SshEntryTransport['startWords']>;
       try {
@@ -170,14 +197,20 @@ export function createBundlePipe(
           } else resolve(result);
         };
         const total = setTimeout(
-          () => finish(new SshTransportError('timeout', 'The bundle transfer ran past its total limit.')),
+          () =>
+            finish(
+              new SshTransportError('timeout', 'The bundle transfer ran past its total limit.')
+            ),
           options.totalMs ?? TRANSFER_TOTAL_MS
         );
         let idle = setTimeout(() => undefined, 0);
         const touch = (): void => {
           clearTimeout(idle);
           idle = setTimeout(
-            () => finish(new SshTransportError('timeout', 'No bundle bytes arrived within the idle limit.')),
+            () =>
+              finish(
+                new SshTransportError('timeout', 'No bundle bytes arrived within the idle limit.')
+              ),
             options.idleMs ?? TRANSFER_IDLE_MS
           );
         };
@@ -192,42 +225,86 @@ export function createBundlePipe(
           if (received >= t.length) clearTimeout(idle);
           else touch();
           if (received > t.length) {
-            finish(new SshTransportRefusedError('output-too-large', 'The demo host sent more than the bundle it named.'));
+            finish(
+              new SshTransportRefusedError(
+                'output-too-large',
+                'The demo host sent more than the bundle it named.'
+              )
+            );
           }
         });
         demo.stdout.pipe(tenant.stdin);
         demo.stderr.on('data', (chunk: Buffer) => {
           if (demoErr.length < PROMOTION_REPLY_MAX_BYTES) demoErr += chunk.toString('utf8');
         });
-        demo.once('error', () => finish(new SshTransportError('not-startable', 'The demo ssh client could not be started.')));
-        tenant.once('error', () => finish(new SshTransportError('not-startable', 'The tenant ssh client could not be started.')));
-        let tenantEnd: { status: number | null; signal: NodeJS.Signals | null } | undefined;
+        demo.once('error', () =>
+          finish(
+            new SshTransportError('not-startable', 'The demo ssh client could not be started.')
+          )
+        );
+        tenant.once('error', () =>
+          finish(
+            new SshTransportError('not-startable', 'The tenant ssh client could not be started.')
+          )
+        );
+        let tenantEnd: { status: number | null; signal: string | null } | undefined;
         const answered = (): boolean =>
-          tenantEnd !== undefined && tenantEnd.status !== null && tenantEnd.status !== 0 && tenantEnd.status !== 255;
+          tenantEnd !== undefined &&
+          tenantEnd.status !== null &&
+          tenantEnd.status !== 0 &&
+          tenantEnd.status !== 255;
         const decide = (): void => {
           if (tenantEnd === undefined) return;
           // A refusal is a reply whatever became of the demo side; a pass is believed only once the stream is whole.
           if (demoStatus === undefined && !answered()) return;
           const { status, signal } = tenantEnd;
-          if (status === null) return finish(new SshTransportError('signal', `The tenant ssh client was ended by ${signal ?? 'a signal'}.`));
-          if (status === 255) return finish(new SshTransportError('connection', 'The tenant host could not be reached or the connection dropped.'));
-          finish({ code: status, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') });
+          if (status === null)
+            return finish(
+              new SshTransportError(
+                'signal',
+                `The tenant ssh client was ended by ${signal ?? 'a signal'}.`
+              )
+            );
+          if (status === 255)
+            return finish(
+              new SshTransportError(
+                'connection',
+                'The tenant host could not be reached or the connection dropped.'
+              )
+            );
+          finish({
+            code: status,
+            stdout: Buffer.concat(out).toString('utf8'),
+            stderr: Buffer.concat(err).toString('utf8'),
+          });
         };
         demo.once('close', (status) => {
           demoStatus = status;
           // The stream is over. Whole and clean, the tenant host is left to finish; anything else is a break.
           // The host's own account of what it sent must be the size and sha256 recorded before the transfer.
           const sent = parseFiguresLine(demoErr, 'send-bundle', t.demoSlot, t.attemptId);
-          const figuresMatch = sent !== undefined && sent.length === t.length && sent.sha256 === t.sha256;
+          const figuresMatch =
+            sent !== undefined && sent.length === t.length && sent.sha256 === t.sha256;
           if (status !== 0 || received !== t.length || !figuresMatch) {
             if (answered()) decide();
-            else finish(new SshTransportError('connection', 'The bundle stream stopped before it was whole; nothing was imported.'));
+            else
+              finish(
+                new SshTransportError(
+                  'connection',
+                  'The bundle stream stopped before it was whole; nothing was imported.'
+                )
+              );
           } else decide();
         });
         tenant.stdout.on('data', (chunk: Buffer) => {
           outBytes += chunk.length;
           if (outBytes > PROMOTION_REPLY_MAX_BYTES) {
-            finish(new SshTransportRefusedError('output-too-large', 'The tenant host answered with too much.'));
+            finish(
+              new SshTransportRefusedError(
+                'output-too-large',
+                'The tenant host answered with too much.'
+              )
+            );
           } else out.push(chunk);
         });
         tenant.stderr.on('data', (chunk: Buffer) => {

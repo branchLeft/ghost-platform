@@ -195,9 +195,12 @@ export function parseRunConfig(value: unknown): RunConfig {
   }
 
   const promotion =
-    value['promotion'] === undefined ? undefined : parsePromotionConfig(value['promotion'], problems);
+    value['promotion'] === undefined
+      ? undefined
+      : parsePromotionConfig(value['promotion'], problems);
 
-  if (promotion !== undefined && ssh === undefined) problems.push('promotion needs sshEntry: the tenant host is reached through it');
+  if (promotion !== undefined && ssh === undefined)
+    problems.push('promotion needs sshEntry: the tenant host is reached through it');
 
   if (problems.length > 0) throw new RunConfigError(problems);
   return {

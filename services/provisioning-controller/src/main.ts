@@ -37,7 +37,12 @@ import type { RunConfig } from './runConfig.js';
 import type { TenantEntryInputs } from './tenantEntryHost.js';
 import { readTrustedJson, TrustedFileError } from './trustedFile.js';
 import { planFromConfigFile } from './planMode.js';
-import { openPromotion, sshPromotionTransports, type PromotionRequests, type PromotionTransports } from './promotionWiring.js';
+import {
+  openPromotion,
+  sshPromotionTransports,
+  type PromotionRequests,
+  type PromotionTransports,
+} from './promotionWiring.js';
 import type { PromotionConfig } from './promotionConfig.js';
 import { PromotionStoreError } from './promotionStores.js';
 import { BrokerAddressError } from './brokerDrainClient.js';

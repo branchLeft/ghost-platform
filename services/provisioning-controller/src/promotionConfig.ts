@@ -34,11 +34,18 @@ function endpoint(name: string, raw: unknown, problems: string[]): SshEndpoint |
     return undefined;
   }
   const port = raw['port'];
-  if (port !== undefined && !(typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536)) {
+  if (
+    port !== undefined &&
+    !(typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536)
+  ) {
     problems.push(`${name}.port is not a port number`);
     return undefined;
   }
-  return { user: raw['user'], host: raw['host'], ...(port !== undefined && { port: port as number }) };
+  return {
+    user: raw['user'],
+    host: raw['host'],
+    ...(port !== undefined && { port: port as number }),
+  };
 }
 
 /** The demo host's ssh settings; each missing or unusable one is named. The transport checks the rest when it is made. */
@@ -48,13 +55,26 @@ function parseDemoSsh(raw: unknown, problems: string[]): SshEntryConfig | undefi
     problems.push('promotion.demoSsh is not set to an object');
     return undefined;
   }
-  const known = ['keyFile', 'knownHostsFile', 'sshConfigFile', 'jumpHops', 'target', 'sshProgram', 'connectTimeoutSeconds'];
+  const known = [
+    'keyFile',
+    'knownHostsFile',
+    'sshConfigFile',
+    'jumpHops',
+    'target',
+    'sshProgram',
+    'connectTimeoutSeconds',
+  ];
   const unknown = Object.keys(raw).filter((k) => !known.includes(k));
-  if (unknown.length > 0) problems.push(`promotion.demoSsh has unknown keys: ${unknown.join(', ')}`);
+  if (unknown.length > 0)
+    problems.push(`promotion.demoSsh has unknown keys: ${unknown.join(', ')}`);
   for (const key of ['keyFile', 'knownHostsFile'] as const) {
-    if (!text(raw[key]) || !isAbsolute(raw[key])) problems.push(`promotion.demoSsh.${key} is not set to an absolute path`);
+    if (!text(raw[key]) || !isAbsolute(raw[key]))
+      problems.push(`promotion.demoSsh.${key} is not set to an absolute path`);
   }
-  const target = raw['target'] === undefined ? undefined : endpoint('promotion.demoSsh.target', raw['target'], problems);
+  const target =
+    raw['target'] === undefined
+      ? undefined
+      : endpoint('promotion.demoSsh.target', raw['target'], problems);
   if (raw['target'] === undefined) problems.push('promotion.demoSsh.target is not set');
   const hops: SshEndpoint[] = [];
   const rawHops = raw['jumpHops'] ?? [];
@@ -73,12 +93,17 @@ function parseDemoSsh(raw: unknown, problems: string[]): SshEntryConfig | undefi
     target,
     ...(text(raw['sshConfigFile']) && { sshConfigFile: raw['sshConfigFile'] }),
     ...(text(raw['sshProgram']) && { sshProgram: raw['sshProgram'] }),
-    ...(typeof raw['connectTimeoutSeconds'] === 'number' && { connectTimeoutSeconds: raw['connectTimeoutSeconds'] }),
+    ...(typeof raw['connectTimeoutSeconds'] === 'number' && {
+      connectTimeoutSeconds: raw['connectTimeoutSeconds'],
+    }),
   };
 }
 
 /** `undefined` when the switch is off. Problems are appended, one per setting, each naming its key. */
-export function parsePromotionConfig(raw: unknown, problems: string[]): PromotionConfig | undefined {
+export function parsePromotionConfig(
+  raw: unknown,
+  problems: string[]
+): PromotionConfig | undefined {
   if (!isRecord(raw)) {
     problems.push('promotion is not an object');
     return undefined;
@@ -105,7 +130,10 @@ export function parsePromotionConfig(raw: unknown, problems: string[]): Promotio
   if (typeof url === 'string') {
     try {
       const parsed = new URL(url);
-      if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.pathname === '/') {
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        parsed.pathname === '/'
+      ) {
         brokerUrl = url;
       }
     } catch {
@@ -113,7 +141,8 @@ export function parsePromotionConfig(raw: unknown, problems: string[]): Promotio
     }
   }
   const demoSsh = parseDemoSsh(raw['demoSsh'], problems);
-  if (brokerUrl === undefined) problems.push('promotion.brokerUrl is not set to an http(s) address with no path');
+  if (brokerUrl === undefined)
+    problems.push('promotion.brokerUrl is not set to an http(s) address with no path');
   if (
     brokerUrl === undefined ||
     demoSsh === undefined ||

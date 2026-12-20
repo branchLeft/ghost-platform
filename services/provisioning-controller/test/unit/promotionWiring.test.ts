@@ -18,12 +18,7 @@ import { promotionMarks } from '../../src/promotionStores.js';
 import { ProvisioningStore } from '../../src/service/store.js';
 import { CONSENT } from './consentRecord.js';
 import { APPROVAL } from '../support/doubles.js';
-import {
-  DEMO_HOSTNAME,
-  DRAIN_SLOT,
-  PROMO,
-  PromotionWorld,
-} from '../support/promotionWorld.js';
+import { DEMO_HOSTNAME, DRAIN_SLOT, PROMO, PromotionWorld } from '../support/promotionWorld.js';
 import { Workdir } from '../support/workdir.js';
 import { configIn, wiredPorts } from '../support/wiredPromotion.js';
 
@@ -55,7 +50,8 @@ describe('a whole move through the real wiring, with stand-in hosts that keep st
     // Where the demo is closed, found on a run with no death.
     const probe = new PromotionWorld();
     await probe.runWith(wiredPorts(probe, configIn(mkdtempSync(join(tmpdir(), 'pc-probe-')))));
-    const closedAt = probe.log.filter((l) => l.startsWith('write:')).indexOf('write:demo-drained') + 1;
+    const closedAt =
+      probe.log.filter((l) => l.startsWith('write:')).indexOf('write:demo-drained') + 1;
     const total = probe.writes;
     expect(closedAt).toBeGreaterThan(0);
     for (let at = 1; at <= total; at += 1) {
@@ -86,7 +82,11 @@ class Host implements EntryTransport {
   claimed = false;
   secrets = false;
   stack = false;
-  async send(verb: EntryVerb, _slug: string, payload?: Readonly<Record<string, unknown>>): Promise<EntryReply> {
+  async send(
+    verb: EntryVerb,
+    _slug: string,
+    payload?: Readonly<Record<string, unknown>>
+  ): Promise<EntryReply> {
     this.sent.push({ verb, payload });
     const ok = (stdout = ''): EntryReply => ({ code: 0, stdout, stderr: '' });
     if (verb === 'status') {
@@ -105,7 +105,8 @@ class Host implements EntryTransport {
       return ok('written\n');
     }
     if (verb === 'await-import') {
-      if (this.stack) return { code: ENTRY_EXIT.refused, stdout: '', stderr: 'refused: stack-exists\n' };
+      if (this.stack)
+        return { code: ENTRY_EXIT.refused, stdout: '', stderr: 'refused: stack-exists\n' };
       return ok('awaiting\n');
     }
     if (verb === 'stack') {
@@ -119,9 +120,18 @@ class Host implements EntryTransport {
 const fallback: HostEntryPoint = { run: async () => undefined };
 const inputs = {
   secrets: async () => ({ template: 'A=\n', values: { A: 'x' } }),
-  stack: async () => ({ size: 'standard' as const, mail: true, environment: { url: 'https://site.example.test' } }),
+  stack: async () => ({
+    size: 'standard' as const,
+    mail: true,
+    environment: { url: 'https://site.example.test' },
+  }),
   deployKey: async () => 'k',
-  owner: async () => ({ colour: 'a' as const, name: 'n', siteUrl: 'https://site.example.test', siteTitle: 't' }),
+  owner: async () => ({
+    colour: 'a' as const,
+    name: 'n',
+    siteUrl: 'https://site.example.test',
+    siteTitle: 't',
+  }),
 };
 const step = (id: StepRequest['id'], extra: Record<string, unknown>): StepRequest => ({
   key: `t/${id}`,
@@ -136,7 +146,12 @@ describe('await-import is sent before the stack, for a promotion only', () => {
     const adapter = new TenantEntryHost({ transport: host, inputs, fallback });
     await adapter.run(step('render-host-secrets', {}));
     await adapter.run(step('render-compose-file', { promotion_id: PROMO }));
-    expect(host.sent.map((s) => s.verb).filter((v) => v !== 'status')).toEqual(['claim', 'secrets', 'await-import', 'stack']);
+    expect(host.sent.map((s) => s.verb).filter((v) => v !== 'status')).toEqual([
+      'claim',
+      'secrets',
+      'await-import',
+      'stack',
+    ]);
     expect(host.sent.find((s) => s.verb === 'await-import')?.payload).toEqual({ promotion: PROMO });
   });
 
@@ -145,7 +160,11 @@ describe('await-import is sent before the stack, for a promotion only', () => {
     const adapter = new TenantEntryHost({ transport: host, inputs, fallback });
     await adapter.run(step('render-host-secrets', {}));
     await adapter.run(step('render-compose-file', {}));
-    expect(host.sent.map((s) => s.verb).filter((v) => v !== 'status')).toEqual(['claim', 'secrets', 'stack']);
+    expect(host.sent.map((s) => s.verb).filter((v) => v !== 'status')).toEqual([
+      'claim',
+      'secrets',
+      'stack',
+    ]);
   });
 });
 
@@ -180,7 +199,11 @@ describe('the switch', () => {
 
   it('off: the start-up, the plan and the host requests of a direct sign-up are the same with the section absent, off, or off with its other settings left unset', async () => {
     const results: Array<{ plan: string[]; calls: string[]; code: number }> = [];
-    for (const section of [undefined, { enabled: false }, { enabled: false, promotionDir: 'not-absolute' }]) {
+    for (const section of [
+      undefined,
+      { enabled: false },
+      { enabled: false, promotionDir: 'not-absolute' },
+    ]) {
       const w = await Workdir.create();
       try {
         const config = await w.deployment(section === undefined ? {} : { promotion: section });
@@ -288,7 +311,11 @@ describe('the failed mark goes to the store, and a promoted request is never mar
     const { store, id } = approved();
     const marks = promotionMarks(storeAsRequests(store));
     await marks.markFailed(id, 'export-demo', 'demo-gone');
-    expect(store.getRequest(id)).toMatchObject({ state: 'failed', approval: null, failure: { step: 'export-demo', reason: 'demo-gone' } });
+    expect(store.getRequest(id)).toMatchObject({
+      state: 'failed',
+      approval: null,
+      failure: { step: 'export-demo', reason: 'demo-gone' },
+    });
   });
 
   it('a promoted request stays promoted and approved when a late failure is marked', async () => {

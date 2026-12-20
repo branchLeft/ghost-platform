@@ -126,7 +126,11 @@ describe('every contact request at every tier is a ticket', () => {
   it('records no second ticket when the same Essentials request is asked for again', async () => {
     const { baseUrl } = await up();
     const client = clientWith(baseUrl, TENANT_A_CREDENTIAL);
-    const options = { client, path: { tenant: TENANT_A }, body: { tier: 'essentials', consent: CONSENT } } as const;
+    const options = {
+      client,
+      path: { tenant: TENANT_A },
+      body: { tier: 'essentials', consent: CONSENT },
+    } as const;
     await createPromotionRequest(options);
     await createPromotionRequest(options);
     expect(await owned(baseUrl)).toHaveLength(1);

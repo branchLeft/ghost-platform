@@ -56,7 +56,9 @@ describe('the consent on a promotion request', () => {
       ...store.snapshot(),
       requests: store
         .snapshot()
-        .requests.map(({ consent: _drop, ...rest }) => rest as unknown as StoreState['requests'][number]),
+        .requests.map(
+          ({ consent: _drop, ...rest }) => rest as unknown as StoreState['requests'][number]
+        ),
     };
     const restored = new ProvisioningStore();
     restored.restore(old);
@@ -92,7 +94,11 @@ describe('asking again for a request still pending', () => {
     const store = demoStore();
     const first = store.createRequest(TENANT, 'essentials', CONSENT);
     if (first.kind !== 'recorded') throw new Error('not recorded');
-    const later = { ...CONSENT, id: '00000000-0000-4000-8000-0000000000c2', recorded_at: '2026-02-01T00:00:00.000Z' };
+    const later = {
+      ...CONSENT,
+      id: '00000000-0000-4000-8000-0000000000c2',
+      recorded_at: '2026-02-01T00:00:00.000Z',
+    };
     const again = store.createRequest(TENANT, 'essentials', later);
     expect(again).toMatchObject({
       kind: 'recorded',

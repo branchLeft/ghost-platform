@@ -99,7 +99,14 @@ export function createBrokerDrainClient(options: BrokerDrainOptions): DemoDrainC
     const rawBody = Buffer.from(JSON.stringify(payload), 'utf8');
     const timestamp = String(nowSeconds());
     const nonce = newNonce();
-    const signature = signBrokerRequest(options.privateKeyRaw, 'POST', path, timestamp, nonce, rawBody);
+    const signature = signBrokerRequest(
+      options.privateKeyRaw,
+      'POST',
+      path,
+      timestamp,
+      nonce,
+      rawBody
+    );
     try {
       return await send(`${baseUrl}${path}`, {
         method: 'POST',
@@ -119,7 +126,11 @@ export function createBrokerDrainClient(options: BrokerDrainOptions): DemoDrainC
     }
   }
 
-  const body = (slot: string, hostname: string, promotionId: string) => ({ slot, hostname, promotionId });
+  const body = (slot: string, hostname: string, promotionId: string) => ({
+    slot,
+    hostname,
+    promotionId,
+  });
 
   return {
     async drain(slot, hostname, promotionId): Promise<DrainReply> {

@@ -17,7 +17,13 @@ export const SSH_ENTRY_VERBS = [
 ] as const;
 
 /** The verbs the tenant host's promotion import adds (shared-infra#1661). `import` takes a header line then the bundle. */
-export const IMPORT_ENTRY_VERBS = ['import-key', 'import-status', 'import-reset', 'import-publishing', 'import'] as const;
+export const IMPORT_ENTRY_VERBS = [
+  'import-key',
+  'import-status',
+  'import-reset',
+  'import-publishing',
+  'import',
+] as const;
 
 /** The verbs the demo host's export program accepts for a promotion: the export, then the bundle's journey (shared-infra#1660). */
 export const EXPORT_ENTRY_VERBS = ['export-approved', 'send-bundle', 'discard-bundle'] as const;
@@ -360,7 +366,12 @@ export class SshEntryTransport {
         new SshTransportRefusedError('invalid-request', 'The words are not one verb and its names.')
       );
     }
-    return this.run([...this.baseArgv(this.config.keyFile, this.config.target.user), ...words], input, limits.timeoutMs, limits.maxOutputBytes);
+    return this.run(
+      [...this.baseArgv(this.config.keyFile, this.config.target.user), ...words],
+      input,
+      limits.timeoutMs,
+      limits.maxOutputBytes
+    );
   }
 
   /**
@@ -371,10 +382,17 @@ export class SshEntryTransport {
   startWords(words: readonly string[]): ChildProcessWithoutNullStreams {
     const [verb, ...rest] = words;
     if (verb === undefined || !this.verbs.includes(verb) || !rest.every((w) => SLUG.test(w))) {
-      throw new SshTransportRefusedError('invalid-request', 'The words are not one verb and its names.');
+      throw new SshTransportRefusedError(
+        'invalid-request',
+        'The words are not one verb and its names.'
+      );
     }
     const argv = [...this.baseArgv(this.config.keyFile, this.config.target.user), ...words];
-    return spawn(this.config.sshProgram ?? 'ssh', argv, { shell: false, stdio: ['pipe', 'pipe', 'pipe'], env: this.env });
+    return spawn(this.config.sshProgram ?? 'ssh', argv, {
+      shell: false,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: this.env,
+    });
   }
 
   private run(

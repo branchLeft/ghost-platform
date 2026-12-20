@@ -77,7 +77,8 @@ export function exportParseDocument(
   if (JSON.stringify(keys) !== JSON.stringify([...DOCUMENT_KEYS].sort())) return no('bad-document');
   if (doc['slug'] !== request.slot || doc['demo_id'] !== record.demoId) return no('wrong-demo');
   if (doc['attempt_id'] !== request.attempt) return no('wrong-attempt');
-  if (typeof doc['recipient'] !== 'string' || !RECIPIENT.test(doc['recipient'])) return no('bad-key');
+  if (typeof doc['recipient'] !== 'string' || !RECIPIENT.test(doc['recipient']))
+    return no('bad-key');
   for (const [name, pattern] of [
     ['promotion_id', EXPORT_PROMOTION],
     ['consent_record_id', ID],
@@ -144,11 +145,21 @@ export function tenantParsePromotionPayload(
   if (payload === undefined) return no('payload-keys');
   const keys = Object.keys(payload).sort();
   // `import-key` names the attempt too (shared-infra#1686: `promotion` and `attempt`, `approved_at` optional).
-  const allowed = verb === 'import-key' ? [['attempt', 'promotion'], ['approved_at', 'attempt', 'promotion']] : [['promotion']];
+  const allowed =
+    verb === 'import-key'
+      ? [
+          ['attempt', 'promotion'],
+          ['approved_at', 'attempt', 'promotion'],
+        ]
+      : [['promotion']];
   if (!allowed.some((a) => JSON.stringify(a) === JSON.stringify(keys))) return no('payload-keys');
   const value = payload['promotion'];
   if (typeof value !== 'string' || !TENANT_PROMOTION.test(value)) return no('field-promotion');
-  if (verb === 'import-key' && !(typeof payload['attempt'] === 'string' && TENANT_ATTEMPT.test(payload['attempt']))) return no('field-attempt');
+  if (
+    verb === 'import-key' &&
+    !(typeof payload['attempt'] === 'string' && TENANT_ATTEMPT.test(payload['attempt']))
+  )
+    return no('field-attempt');
   return ok;
 }
 
@@ -162,10 +173,14 @@ export function tenantParseImportHeader(line: string): Verdict {
   } catch {
     return no('header-json');
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return no('header-keys');
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+    return no('header-keys');
   const header = parsed as Record<string, unknown>;
   const keys = Object.keys(header).sort();
-  if (JSON.stringify(keys) !== JSON.stringify(['attempt', 'colour', 'demo_origin', 'length', 'promotion', 'sha256'])) {
+  if (
+    JSON.stringify(keys) !==
+    JSON.stringify(['attempt', 'colour', 'demo_origin', 'length', 'promotion', 'sha256'])
+  ) {
     return no('header-keys');
   }
   if (header['colour'] !== 'a' && header['colour'] !== 'b') return no('field-colour');
@@ -176,7 +191,12 @@ export function tenantParseImportHeader(line: string): Verdict {
   if (!text('demo_origin', SITE_URL)) return no('field-demo_origin');
   if (!text('sha256', SHA256_HEX)) return no('field-sha256');
   const length = header['length'];
-  if (typeof length !== 'number' || !Number.isInteger(length) || length <= 0 || length > MAX_BUNDLE_BYTES) {
+  if (
+    typeof length !== 'number' ||
+    !Number.isInteger(length) ||
+    length <= 0 ||
+    length > MAX_BUNDLE_BYTES
+  ) {
     return no('field-length');
   }
   return ok;
@@ -193,7 +213,10 @@ export function tenantKeyReply(stdout: string): string | undefined {
 }
 
 /** What `import-status` prints: `state=none`, or `state=<awaiting|passed> promotion=<id>`. */
-export function tenantStatusLine(state: 'none' | 'awaiting' | 'passed' | 'publishing', promotion: string): string {
+export function tenantStatusLine(
+  state: 'none' | 'awaiting' | 'passed' | 'publishing',
+  promotion: string
+): string {
   return state === 'none' ? 'state=none\n' : `state=${state} promotion=${promotion}\n`;
 }
 
