@@ -214,13 +214,24 @@ jobs:
       # An export is verified by using it: Ghost's own export is taken from a
       # seeded Ghost and re-imported into a fresh one, and named posts, tags,
       # members and settings must be there. The same check against a Ghost
-      # that imported nothing must fail. Needs no install -- the test uses
-      # Node built-ins only.
+      # that imported nothing must fail. The .mjs tests use Node built-ins
+      # only; the .image.test.ts files import vitest, so the bundler's own
+      # dependencies are installed and they run under vitest.
+      - name: Set up pnpm and Node for the export bundler
+        uses: ./.github/actions/setup-pnpm-node
+        with:
+          node-version-file: services/export-bundler/.nvmrc
+          cache-dependency-path: services/export-bundler/pnpm-lock.yaml
+
       - name: Export re-import against the built image
         working-directory: services/export-bundler
-        run: node --test test/image/*.test.mjs test/image/*.image.test.ts
+        run: |
+          pnpm install --frozen-lockfile
+          node --test test/image/*.test.mjs
+          pnpm exec vitest run test/image/*.image.test.ts
         env:
           IMAGE: ghost-platform:ci
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # Real Ghost sends a reader's magic link to a listener that never
       # greets, a frozen spool as Ghost sees it. The request must fail inside
