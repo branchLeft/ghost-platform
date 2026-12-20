@@ -58,7 +58,11 @@ async function started(
   tier: 'essentials' | 'professional-enquiry' = 'essentials'
 ) {
   running = await startMock({ documents: gate });
-  const created = running.mock.store.createRequest(TENANT_A, tier, tier === 'essentials' ? CONSENT : undefined);
+  const created = running.mock.store.createRequest(
+    TENANT_A,
+    tier,
+    tier === 'essentials' ? CONSENT : undefined
+  );
   if (created.kind !== 'recorded') throw new Error('no request');
   return { baseUrl: running.baseUrl, id: created.request.request_id, store: running.mock.store };
 }
