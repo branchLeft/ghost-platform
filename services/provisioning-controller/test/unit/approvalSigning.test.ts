@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { SignedApproval } from '../../src/service/approvalSignature.js';
-import { ProvisioningStore, type ApprovalSigning } from '../../src/service/store.js';
+import {
+  ProvisioningStore,
+  type ApprovalSigning,
+  type StoreState,
+} from '../../src/service/store.js';
 import { CONSENT } from './consentRecord.js';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -77,3 +81,56 @@ describe('approve with the portal signature', () => {
     expect(store.getRequest(requestId)).toMatchObject({ state: 'pending', approval: null });
   });
 });
+
+describe('the signature across a restart', () => {
+  const signing = (sig: string): ApprovalSigning => ({ slugOf: () => 'demo-3', sign: () => sig });
+
+  it('is read again after a restart, from the state written with the approval', () => {
+    const store = storeWith(signing('SIG-1'));
+    const requestId = pendingRequest(store);
+    const outcome = store.approve(requestId, ADDRESS);
+    if (outcome.kind !== 'approved' || outcome.request.approval === null) throw new Error('approve');
+    const written = JSON.parse(JSON.stringify(store.snapshot())) as StoreState;
+
+    const restarted = new ProvisioningStore({ now: () => NOW });
+    restarted.restore(written);
+    expect(restarted.liveApprovalSignature(requestId)).toBe('SIG-1');
+    expect(restarted.approvalSignatureOf(outcome.request.approval.approval_id)).toBe('SIG-1');
+  });
+
+  it('is replaced by a fresh approval, and the old one stays on record as dead', () => {
+    let next = 0;
+    const store = storeWith({ slugOf: () => 'demo-3', sign: () => `SIG-${++next}` });
+    const requestId = pendingRequest(store);
+    const first = store.approve(requestId, ADDRESS);
+    if (first.kind !== 'approved' || first.request.approval === null) throw new Error('first');
+    const firstId = first.request.approval.approval_id;
+
+    store.markFailed(requestId, 'first-deploy', 'stopped');
+    expect(store.liveApprovalSignature(requestId)).toBeUndefined();
+    const again = pendingRequest(store);
+    expect(again).toBe(requestId);
+    const second = store.approve(requestId, ADDRESS);
+    if (second.kind !== 'approved' || second.request.approval === null) throw new Error('second');
+
+    const restarted = new ProvisioningStore({ now: () => NOW });
+    restarted.restore(JSON.parse(JSON.stringify(store.snapshot())) as StoreState);
+    expect(restarted.liveApprovalSignature(requestId)).toBe('SIG-2');
+    expect(restarted.approvalSignatureOf(firstId)).toBe('SIG-1');
+    const written = restarted.snapshot().approval_signatures ?? [];
+    expect(written.find((r) => r.approval_id === firstId)?.live).toBe(false);
+    expect(written.find((r) => r.approval_id === second.request.approval?.approval_id)?.live).toBe(
+      true,
+    );
+  });
+
+  it('is none for a state written before signing existed', () => {
+    const store = storeWith(undefined);
+    pendingRequest(store);
+    const old = { ...store.snapshot(), approval_signatures: undefined } as StoreState;
+    const restarted = new ProvisioningStore({ now: () => NOW });
+    restarted.restore(old);
+    expect(restarted.snapshot().approval_signatures).toEqual([]);
+  });
+});
+
