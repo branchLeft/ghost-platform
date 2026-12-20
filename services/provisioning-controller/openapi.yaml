@@ -120,6 +120,13 @@ paths:
         `demo-not-promotable`. A request that is newly recorded also records
         one ticket of the same kind in state `new`, in the same change (see
         `moveTicket`); a replay records none.
+
+        `consent`, when given, is the portal's record of the customer's consent
+        to the exact words named by its `wording_version`. It is stored with
+        the request and returned with it. Asking again while the request is
+        pending, with consent, records it: the first consent stays in
+        `consent`, and a later one is kept in `repeat_consents`. An `essentials` request approved
+        without one is refused (409 `consent-missing`).
       security:
         - tenantCredential: []
       parameters:
@@ -324,7 +331,9 @@ paths:
             version of every document, and `pending_documents` names each one
             (nothing is recorded). Or `documents-gate-not-configured`: this
             deployment has no way to read acceptance yet, so no promotion goes
-            ahead (nothing is recorded).
+            ahead (nothing is recorded). Or `consent-missing`: the request holds
+            no consent record, because it was recorded without one, so nothing
+            is recorded and the request stays `pending`.
           content:
             application/json:
               schema:
@@ -595,6 +604,7 @@ components:
         - ticket-limit
         - documents-not-accepted
         - documents-gate-not-configured
+        - consent-missing
       description: >-
         A machine-readable reason. A caller branches on this and never on
         wording; the service sends no prose.
@@ -677,7 +687,11 @@ components:
         opens the dialogue about the Professional tier and promotes nothing.
     PromotionRequestState:
       type: string
-      enum: [pending, approved]
+      enum: [pending, approved, failed]
+      description: >-
+        `failed`: the promotion stopped and the demo was left as it was. The request keeps its
+        reason in `failure` and every earlier approval in `earlier_approvals`; asking again
+        reopens it as `pending`, and approving it records a fresh approval.
     ApprovalScope:
       type: string
       enum: [setup, web-address, first-deploy, departure]
@@ -791,6 +805,29 @@ components:
       properties:
         tier:
           $ref: '#/components/schemas/PromotionTier'
+        consent:
+          $ref: '#/components/schemas/ConsentRecord'
+      additionalProperties: false
+    ConsentRecord:
+      type: object
+      description: >-
+        The customer's consent to one exact text, as the portal recorded it.
+        The portal makes `id` and `recorded_at`; a browser's own values are
+        never used.
+      required: [id, recorded_at, wording_version]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        recorded_at:
+          type: string
+          format: date-time
+        wording_version:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: >-
+            Names the exact words the customer was shown. A change of words is
+            a new version; the old text stays findable under its own version.
       additionalProperties: false
     ApprovePromotionRequest:
       type: object
@@ -817,7 +854,21 @@ components:
       additionalProperties: false
     PromotionRequest:
       type: object
-      required: [request_id, tenant_id, demo_id, tier, state, requested_at, approval]
+      required:
+        [
+          request_id,
+          tenant_id,
+          demo_id,
+          tier,
+          state,
+          requested_at,
+          approval,
+          consent,
+          repeat_consents,
+          earlier_approvals,
+          failure,
+          earlier_failures,
+        ]
       properties:
         request_id:
           $ref: '#/components/schemas/Uuid'
@@ -837,6 +888,53 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Approval'
             - type: 'null'
+        consent:
+          description: >-
+            The consent recorded with the request; null when none was recorded.
+            An `essentials` request with null consent cannot be approved. The
+            first consent recorded is kept here and is never replaced.
+          oneOf:
+            - $ref: '#/components/schemas/ConsentRecord'
+            - type: 'null'
+        repeat_consents:
+          type: array
+          description: >-
+            Consents the customer gave on asking again while this request was
+            still pending, oldest first. Each is kept on record; none replaces
+            `consent`.
+          items:
+            $ref: '#/components/schemas/ConsentRecord'
+        earlier_approvals:
+          type: array
+          description: >-
+            Every approval this request held before its current one, oldest first. A failed request
+            holds no live approval; a fresh approval of it starts its own 24 hours.
+          items:
+            $ref: '#/components/schemas/Approval'
+        failure:
+          description: Why the promotion stopped, while the request is `failed`; null otherwise.
+          oneOf:
+            - $ref: '#/components/schemas/PromotionFailure'
+            - type: 'null'
+        earlier_failures:
+          type: array
+          description: Every failure this request has had before its current state, oldest first.
+          items:
+            $ref: '#/components/schemas/PromotionFailure'
+      additionalProperties: false
+    PromotionFailure:
+      type: object
+      required: [step, reason, failed_at]
+      properties:
+        step:
+          type: string
+          description: The plan step that stopped, by its id.
+        reason:
+          type: string
+          description: A short word naming why, never a secret or an address.
+        failed_at:
+          type: string
+          format: date-time
       additionalProperties: false
     PromotionRequestList:
       type: object
