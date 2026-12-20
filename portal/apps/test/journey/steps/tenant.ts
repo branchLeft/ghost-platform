@@ -20,7 +20,13 @@ export const askForEssentials: JourneyStep = {
     await pages.tenant.getByRole('link', { name: 'NAV_ESSENTIALS', exact: true }).click();
     await pages.tenant.waitForURL(/\/essentials$/);
   },
-  expect: ['ESSENTIALS_TITLE', 'THIRD_PARTY_OFF_ONBOARDING_LINE', 'REQUEST_ESSENTIALS'],
+  expect: [
+    'ESSENTIALS_TITLE',
+    'THIRD_PARTY_OFF_ONBOARDING_LINE',
+    'UPGRADE_CONSENT_SENTENCE',
+    'UPGRADE_CONSENT_LINE',
+    'REQUEST_ESSENTIALS',
+  ],
   forbid: ['NOT_FOR_THIS_TENANT'],
 };
 
@@ -29,6 +35,8 @@ export const essentialsRequested: JourneyStep = {
   id: 'essentials-requested',
   actor: 'tenant',
   go: async ({ pages }) => {
+    // The customer ticks the consent box themselves; the request is refused without it.
+    await pages.tenant.getByRole('checkbox').check();
     await pages.tenant.getByRole('button', { name: 'REQUEST_ESSENTIALS' }).click();
     await pages.tenant.waitForURL(/\/essentials\/sent$/);
   },
