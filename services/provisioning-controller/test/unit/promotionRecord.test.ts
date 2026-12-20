@@ -27,7 +27,7 @@ function storeWithApprovedRequest(): {
   });
   const tenantId = 'tenant-1';
   store.seedDemoTenant(tenantId, 'LIVE');
-  const created = store.createRequest(tenantId, 'essentials');
+  const created = store.createRequest(tenantId, 'essentials', CONSENT);
   if (created.kind !== 'recorded') throw new Error('no request');
   const approved = store.approve(created.request.request_id, 'owner@example.test');
   if (approved.kind !== 'approved') throw new Error('not approved');
@@ -42,7 +42,7 @@ describe('the controller promotion record (PROMOTED)', () => {
       newId: () => `00000000-0000-4000-8000-00000000000${n++}`,
     });
     store.seedDemoTenant('t', 'LIVE');
-    const created = store.createRequest('t', 'essentials');
+    const created = store.createRequest('t', 'essentials', CONSENT);
     if (created.kind !== 'recorded') throw new Error('no request');
     expect(store.markPromoted(created.request.request_id)).toEqual({ kind: 'not-approved' });
     expect(store.isPromoted(created.request.request_id)).toBe(false);
