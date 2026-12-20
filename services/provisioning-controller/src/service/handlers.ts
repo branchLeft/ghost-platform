@@ -16,16 +16,21 @@ function refused(why: Refusal): { status: 401 | 403; body: { code: Refusal } } {
 }
 
 /**
- * The site name a tenant signs up under, from the register: undefined when the tenant has none.
- * Read only while the approval is signed; it rejects when the register cannot be read.
+ * What a signed approval reads for a tenant, each undefined when the database does not hold it.
+ * Read only while the approval is signed; each rejects when it cannot be read.
+ *  - `siteNameOf`: the site name the tenant signed up under (the register's `tenant_name`).
+ *  - `demoIdOf`: the demo's own id as the demo host's slot record holds it.
  */
-export type SiteNameOf = (tenantId: string) => Promise<string | undefined>;
+export interface ApprovalSources {
+  readonly siteNameOf: (tenantId: string) => Promise<string | undefined>;
+  readonly demoIdOf: (tenantId: string) => Promise<string | undefined>;
+}
 
 export function createHandlers(
   store: ProvisioningStore,
   credentials: Credentials,
   documents: DocumentsGate,
-  siteNameOf?: SiteNameOf
+  sources?: ApprovalSources
 ): Handlers {
   return {
     getDemo(request, context) {
@@ -157,17 +162,28 @@ export function createHandlers(
           };
         }
       }
-      // Signing on, the tenant's site name is read here, in the same place, and signed by the store.
-      // No name, an unreadable register or a name that is not a slug refuses the approval by name.
+      // Signing on, the tenant's site name and the demo's own id are read here, in the same place,
+      // and signed by the store. A value that is missing or unreadable refuses the approval by name.
       let slug: string | undefined;
-      if (siteNameOf !== undefined && waiting !== undefined) {
+      let demoId: string | undefined;
+      if (sources !== undefined && waiting !== undefined) {
         try {
-          slug = await siteNameOf(waiting.tenant_id);
+          slug = await sources.siteNameOf(waiting.tenant_id);
         } catch {
           return { status: 409, body: { code: 'slug-unavailable' } };
         }
+        try {
+          demoId = await sources.demoIdOf(waiting.tenant_id);
+        } catch {
+          return { status: 409, body: { code: 'demo-id-unavailable' } };
+        }
       }
-      const outcome = store.approve(request.path.id, request.body?.signup_address, slug);
+      const outcome = store.approve(
+        request.path.id,
+        request.body?.signup_address,
+        slug,
+        demoId
+      );
       switch (outcome.kind) {
         case 'approved':
           return { status: 200, body: outcome.request };
@@ -183,6 +199,8 @@ export function createHandlers(
           return { status: 400, body: { status: 400, title: 'signup-address-required' } };
         case 'slug-unavailable':
           return { status: 409, body: { code: 'slug-unavailable' } };
+        case 'demo-id-unavailable':
+          return { status: 409, body: { code: 'demo-id-unavailable' } };
         case 'signing-failed':
           // Fails closed like an unreadable gate: nothing is recorded, and the generated server answers 500.
           throw new Error('approval signing failed');

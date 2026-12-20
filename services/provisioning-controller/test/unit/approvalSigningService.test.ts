@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import { raw } from '../support/mockHarness.js';
 import {
   DEMO_A,
@@ -56,6 +57,18 @@ const oj = (): Record<string, string> => ({
 });
 const APPROVE_BODY = JSON.stringify({ signup_address: 'signup-address@example.test' });
 const ask = JSON.stringify({ tier: 'essentials', consent: CONSENT });
+// The demo's own id, as the demo host's slot record holds it (the host refuses any other).
+const DEMO_OWN_ID = DEMO_A;
+const SLUG = 'harbour-news';
+const NOW = '2026-12-20T11:00:00Z';
+// The host's own builder (export_entry.canonical_payload over PORTAL_FIELDS, run in Python) for
+// these exact values, and its sha256. The approval ids are the harness's counter: the first id is
+// the request's, the second the approval's.
+const REQUEST_ID = '00000000-0000-4000-8000-000000000001';
+const APPROVAL_ID = '00000000-0000-4000-8000-000000000002';
+const HOST_GOLDEN =
+  '{"approval_id":"00000000-0000-4000-8000-000000000002","approved_at":"2026-12-20T11:00:00Z","demo_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","expires_at":"2026-12-21T11:00:00Z","promotion_id":"00000000-0000-4000-8000-000000000001","slug":"harbour-news"}';
+const HOST_SHA256 = '1453c563fb5d7c60fdf11cf7c856070419df47cd1c3a3926f640f4abf412a65b';
 
 /** ssh-keygen -Y verify, the way the demo host checks it: principal, namespace and the signed bytes. */
 function verifies(signature: string, bytes: string): boolean {
@@ -86,11 +99,15 @@ describe('approval signing in the real service, on', () => {
   it('answers an approve, and the stored signature verifies over the five fields with the read name', async () => {
     const reads: string[] = [];
     const running = await rig.start({
+      now: () => new Date(NOW),
       approvalSigning: {
         keyPath,
-        siteNameOf: async (tenantId) => {
-          reads.push(tenantId);
-          return 'harbour-news';
+        sources: {
+          siteNameOf: async (tenantId) => {
+            reads.push(tenantId);
+            return SLUG;
+          },
+          demoIdOf: async () => DEMO_OWN_ID,
         },
       },
     });
@@ -101,28 +118,53 @@ describe('approval signing in the real service, on', () => {
     });
     expect(answer.status).toBe(200);
     expect(reads).toEqual([TENANT_A]);
+    expect(requestId).toBe(REQUEST_ID);
+    expect((answer.json as { approval: { approval_id: string } }).approval.approval_id).toBe(
+      APPROVAL_ID
+    );
 
-    const approval = (answer.json as { approval: { approval_id: string; approved_at: string } })
-      .approval;
-    const expires = new Date(Date.parse(approval.approved_at) + 24 * 3600 * 1000)
-      .toISOString()
-      .replace(/\.\d{3}Z$/, 'Z');
+    // One real demo row, through the handler: the bytes are the host's bytes, and its signature verifies.
     const bytes = canonicalApproval({
-      approval_id: approval.approval_id,
-      approved_at: approval.approved_at,
-      demo_id: DEMO_A,
-      expires_at: expires,
-      promotion_id: requestId,
-      slug: 'harbour-news',
+      approval_id: APPROVAL_ID,
+      approved_at: NOW,
+      demo_id: DEMO_OWN_ID,
+      expires_at: '2026-12-21T11:00:00Z',
+      promotion_id: REQUEST_ID,
+      slug: SLUG,
     });
+    expect(bytes).toBe(HOST_GOLDEN);
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(HOST_SHA256);
     const signature = running.service.store.liveApprovalSignature(requestId);
     expect(signature).toBeDefined();
     expect(verifies(signature ?? '', bytes)).toBe(true);
   });
 
+  it('refuses by name, and records nothing, when the demo id is not known', async () => {
+    const running = await rig.start({
+      now: () => new Date(NOW),
+      approvalSigning: {
+        keyPath,
+        sources: { siteNameOf: async () => SLUG, demoIdOf: async () => undefined },
+      },
+    });
+    const requestId = await requestForA(running);
+    const answer = await raw(running.baseUrl, 'POST', `/promotion-requests/${requestId}/approve`, {
+      headers: oj(),
+      body: APPROVE_BODY,
+    });
+    expect([answer.status, answer.json]).toEqual([409, { code: 'demo-id-unavailable' }]);
+    expect(running.service.store.getRequest(requestId)).toMatchObject({
+      state: 'pending',
+      approval: null,
+    });
+  });
+
   it('refuses by name, and records nothing, when the tenant has no site name', async () => {
     const running = await rig.start({
-      approvalSigning: { keyPath, siteNameOf: async () => undefined },
+      approvalSigning: {
+        keyPath,
+        sources: { siteNameOf: async () => undefined, demoIdOf: async () => DEMO_OWN_ID },
+      },
     });
     const requestId = await requestForA(running);
     const answer = await raw(running.baseUrl, 'POST', `/promotion-requests/${requestId}/approve`, {
@@ -140,7 +182,10 @@ describe('approval signing in the real service, on', () => {
     const running = await rig.start({
       approvalSigning: {
         keyPath,
-        siteNameOf: () => Promise.reject(new Error('register unreachable')),
+        sources: {
+          siteNameOf: () => Promise.reject(new Error('register unreachable')),
+          demoIdOf: async () => DEMO_OWN_ID,
+        },
       },
     });
     const requestId = await requestForA(running);
@@ -154,7 +199,10 @@ describe('approval signing in the real service, on', () => {
 
   it('signs the name it read: a different name does not verify with that signature', async () => {
     const running = await rig.start({
-      approvalSigning: { keyPath, siteNameOf: async () => 'harbour-news' },
+      approvalSigning: {
+        keyPath,
+        sources: { siteNameOf: async () => SLUG, demoIdOf: async () => DEMO_OWN_ID },
+      },
     });
     const requestId = await requestForA(running);
     const answer = await raw(running.baseUrl, 'POST', `/promotion-requests/${requestId}/approve`, {
