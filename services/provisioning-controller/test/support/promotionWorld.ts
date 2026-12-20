@@ -152,7 +152,11 @@ export class PromotionWorld {
   }
 
   // ---- the stand-in hosts ----
-  private brokerDrain = async (slot: string, hostname: string, promotionId: string): Promise<string> => {
+  private brokerDrain = async (
+    slot: string,
+    hostname: string,
+    promotionId: string
+  ): Promise<string> => {
     this.guard();
     this.log.push(`drain ${slot} ${hostname} ${promotionId}`);
     this.onHostCall?.('drain');
@@ -177,7 +181,11 @@ export class PromotionWorld {
     return 'drained';
   };
 
-  private brokerUndrain = async (slot: string, hostname: string, promotionId: string): Promise<string> => {
+  private brokerUndrain = async (
+    slot: string,
+    hostname: string,
+    promotionId: string
+  ): Promise<string> => {
     this.guard();
     this.log.push(`undrain ${slot} ${hostname} ${promotionId}`);
     this.onHostCall?.('undrain');
@@ -186,7 +194,12 @@ export class PromotionWorld {
       return 'refused';
     }
     const scripted = this.undrainReplies.shift();
-    if (scripted === 'unanswered' || scripted === 'locked' || scripted === 'refused' || scripted === 'mismatch') {
+    if (
+      scripted === 'unanswered' ||
+      scripted === 'locked' ||
+      scripted === 'refused' ||
+      scripted === 'mismatch'
+    ) {
       return scripted;
     }
     if (!this.demoOpen) {
@@ -198,7 +211,11 @@ export class PromotionWorld {
     return scripted ?? 'released';
   };
 
-  private demoExport = async (slot: string, attemptId: string, document: string): Promise<Reply & { bundle?: unknown }> => {
+  private demoExport = async (
+    slot: string,
+    attemptId: string,
+    document: string
+  ): Promise<Reply & { bundle?: unknown }> => {
     this.guard();
     this.log.push(`export-approved ${slot} ${attemptId}`);
     this.onHostCall?.('export');
@@ -228,7 +245,11 @@ export class PromotionWorld {
       code: 0,
       stdout: '',
       stderr: '',
-      bundle: { length: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex'), bytes },
+      bundle: {
+        length: bytes.byteLength,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        bytes,
+      },
     };
   };
 
@@ -241,19 +262,24 @@ export class PromotionWorld {
     this.log.push(`tenant ${verb} ${slug}`);
     this.onHostCall?.(verb);
     const request = tenantParseRequest(verb, slug);
-    if (!request.ok) return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${request.reason}\n` };
+    if (!request.ok)
+      return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${request.reason}\n` };
     const body = tenantParsePromotionPayload(payload);
-    if (!body.ok) return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${body.reason}\n` };
+    if (!body.ok)
+      return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${body.reason}\n` };
     if (verb === 'import-status') {
-      if (this.tenantStatusDown) return { code: TENANT_EXIT.failed, stdout: '', stderr: 'failed: down\n' };
+      if (this.tenantStatusDown)
+        return { code: TENANT_EXIT.failed, stdout: '', stderr: 'failed: down\n' };
       if (this.garbleStatusAfterImport !== false && this.streams.length > 0) {
         if (this.garbleStatusAfterImport === 'once') this.garbleStatusAfterImport = false;
         return { code: 0, stdout: 'garbled\n', stderr: '' };
       }
       return { code: 0, stdout: tenantStatusLine(this.tenantRecord, PROMO), stderr: '' };
     }
-    if (this.tenantRecord === 'none') return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
-    if (this.tenantRecord === 'passed') return { code: 1, stdout: '', stderr: 'refused: record-passed\n' };
+    if (this.tenantRecord === 'none')
+      return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
+    if (this.tenantRecord === 'passed')
+      return { code: 1, stdout: '', stderr: 'refused: record-passed\n' };
     if (this.tenantKeyLive) return { code: 1, stdout: '', stderr: 'refused: key-in-use\n' };
     this.tenantKeyLive = true;
     this.tick('import-key');
@@ -267,10 +293,17 @@ export class PromotionWorld {
     const request = tenantParseRequest('import', slug);
     const parsed = tenantParseImportHeader(header);
     if (!request.ok || !parsed.ok) {
-      return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${request.ok ? parsed.reason : request.reason}\n` };
+      return {
+        code: TENANT_EXIT.refused,
+        stdout: '',
+        stderr: `refused: ${request.ok ? parsed.reason : request.reason}\n`,
+      };
     }
     const fields = JSON.parse(header) as { sha256: string; length: number };
-    if (fields.length !== body.byteLength || fields.sha256 !== createHash('sha256').update(body).digest('hex')) {
+    if (
+      fields.length !== body.byteLength ||
+      fields.sha256 !== createHash('sha256').update(body).digest('hex')
+    ) {
       return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: stream-sha256\n' };
     }
     this.streams.push(this.tenantRecord);
@@ -279,7 +312,8 @@ export class PromotionWorld {
       this.violations.push('import sent after the record passed');
       return { code: 0, stdout: 'counts posts=1\n', stderr: '' };
     }
-    if (this.tenantRecord === 'none') return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
+    if (this.tenantRecord === 'none')
+      return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
     if (!this.tenantKeyLive) return { code: 1, stdout: '', stderr: 'refused: key-missing\n' };
     const version = Number(/BUNDLE-v(\d+)/.exec(new TextDecoder().decode(body))?.[1] ?? '0');
     if (version < this.demoVersion) this.violations.push('an older bundle was imported');
@@ -311,7 +345,8 @@ export class PromotionWorld {
             }
             return;
           case 'enrol-backups':
-            if (this.tenantRecord !== 'passed') this.violations.push('first dump of a site with no import');
+            if (this.tenantRecord !== 'passed')
+              this.violations.push('first dump of a site with no import');
             if (!this.dumpTaken) {
               this.dumpTaken = true;
               this.tick('first-dump');
@@ -319,7 +354,8 @@ export class PromotionWorld {
             return;
           case 'publish-hostnames':
             if (promoted) {
-              if (this.tenantRecord !== 'passed') this.violations.push('published without a passed import');
+              if (this.tenantRecord !== 'passed')
+                this.violations.push('published without a passed import');
               if (!this.dumpTaken) this.violations.push('published without a first dump');
               if (this.demoOpen) this.violations.push('published while the demo was open');
             }
@@ -366,10 +402,13 @@ export class PromotionWorld {
           this.ledger.push(event);
           this.tick(`ledger:${event.step}`);
         },
-        history: async (promotionId: string) => this.ledger.filter((e) => e.promotionId === promotionId),
+        history: async (promotionId: string) =>
+          this.ledger.filter((e) => e.promotionId === promotionId),
         // The shape of the first draft, so the same world can run against it.
         latestKeyed: async (promotionId: string) => {
-          const keyed = this.ledger.filter((e) => e.promotionId === promotionId && e['recipient'] !== undefined);
+          const keyed = this.ledger.filter(
+            (e) => e.promotionId === promotionId && e['recipient'] !== undefined
+          );
           const last = keyed[keyed.length - 1];
           return last === undefined
             ? undefined
@@ -412,10 +451,14 @@ export class PromotionWorld {
       },
       tenant: { send: this.tenantSend, stream: this.tenantStream },
       demo: { exportApproved: this.demoExport },
-      ...(this.noDrainClient ? {} : { drain: { drain: this.brokerDrain, undrain: this.brokerUndrain } }),
+      ...(this.noDrainClient
+        ? {}
+        : { drain: { drain: this.brokerDrain, undrain: this.brokerUndrain } }),
       steps: {
         isComplete: async (key: string) =>
-          this.history.some((r) => (r.event === 'complete' || r.event === 'not-applicable') && r.key === key),
+          this.history.some(
+            (r) => (r.event === 'complete' || r.event === 'not-applicable') && r.key === key
+          ),
       },
       colourOf: async () => 'a',
       now: () => NOW,
