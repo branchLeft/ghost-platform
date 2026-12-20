@@ -11,7 +11,7 @@
  * HTTP client from it and hands over only that client. A failure throws a SiteImportError naming
  * the step; the report carries counts and the upload map and nothing else.
  */
-import { openBundle, readTar, type ContentCounts } from './bundleReader.js';
+import { openBundle, parseCsv, readTar, type ContentCounts } from './bundleReader.js';
 import { MEDIA_ENTRY_PREFIX } from './entryNames.js';
 import { ScannerRefusedError, uploadPromotionMedia, type Uploader } from './promotionUpload.js';
 import { referencedMedia } from './mediaTree.js';
@@ -32,6 +32,8 @@ export interface SiteDatabase {
   counts(): Promise<ContentCounts>;
   /** The site's content as export JSON text. */
   readBack(): Promise<string>;
+  /** The login of every staff account the site holds, after the import. */
+  staffEmails(): Promise<string[]>;
 }
 
 /** Ghost's admin routes on this site, through the one HTTP client the caller built. */
@@ -58,6 +60,13 @@ export interface SiteImportOptions {
   /** The demo's host name. */
   readonly demoAddress: string;
   /**
+   * The owner's due-diligence reader: a member of the demo. Its row is left out of the members
+   * file unless `stays` is true, which is the owner's recorded ruling. Counts say what was left out.
+   */
+  readonly reader: { readonly address: string; readonly stays: boolean };
+  /** Every login the new site's staff list must hold, and no other. Compared, never printed. */
+  readonly provisionedStaff: readonly string[];
+  /**
    * Ghost runs its content and members imports as background jobs: the HTTP answer comes before
    * the rows exist. The counts are read until they match the bundle or this time runs out.
    */
@@ -67,6 +76,32 @@ export interface SiteImportOptions {
 export interface SiteImportReport {
   readonly counts: ContentCounts;
   readonly uploads: Record<string, string>;
+  /** People the run left out on purpose, counted so they are not read as lost. */
+  readonly leftOut: { readonly members: number };
+}
+
+/** Lower-case, trimmed logins, so comparisons ignore case and stray spaces. */
+function login(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+/**
+ * The members file with the reader's row removed, and how many rows were removed (0 or 1). The
+ * file is re-written from its parsed rows; nothing else in it changes.
+ */
+export function withoutReader(csv: Buffer, address: string): { csv: Buffer; dropped: number } {
+  const [header, ...records] = parseCsv(csv.toString('utf8').replace(/^\uFEFF/u, ''));
+  const column = header?.map((h) => h.trim().toLowerCase()).indexOf('email') ?? -1;
+  if (column === -1)
+    throw new SiteImportError('import-members', 'the members file has no email column');
+  const kept = records.filter((r) => login(r[column] ?? '') !== login(address));
+  const dropped = records.length - kept.length;
+  const lines = [header!, ...kept].map((row) =>
+    row
+      .map((field) => (/[",\r\n]/u.test(field) ? `"${field.split('"').join('""')}"` : field))
+      .join(',')
+  );
+  return { csv: Buffer.from(`${lines.join('\n')}\n`, 'utf8'), dropped };
 }
 
 const COUNT_FIELDS = ['posts', 'pages', 'members'] as const;
@@ -111,10 +146,13 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
   const bundle = openBundle(readTar(options.bundle));
   assertCounts(bundle.counts);
 
+  const reader = options.reader.stays
+    ? { csv: bundle.membersCsv, dropped: 0 }
+    : withoutReader(bundle.membersCsv, options.reader.address);
   const expected: ContentCounts = {
     posts: FRESH_SITE.posts + bundle.counts.posts,
     pages: FRESH_SITE.pages + bundle.counts.pages,
-    members: bundle.counts.members,
+    members: bundle.counts.members - reader.dropped,
   };
 
   let mediaKeys: string[] = [];
@@ -194,7 +232,7 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
         throw stepError('import-content', error);
       }
       try {
-        await options.http.importMembersCsv(bundle.membersCsv);
+        await options.http.importMembersCsv(reader.csv);
       } catch (error) {
         throw stepError('import-members', error);
       }
@@ -213,5 +251,17 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
   });
 
   if (counts === undefined) throw new SiteImportError('counts', 'the counts were not read');
-  return reportFor({ counts, uploads });
+
+  // The staff list, after the import, must be exactly the provisioned set. Counts only in the refusal.
+  const staff = new Set((await options.db.staffEmails()).map(login));
+  const provisioned = new Set(options.provisionedStaff.map(login));
+  const same =
+    staff.size === provisioned.size && [...provisioned].every((address) => staff.has(address));
+  if (!same) {
+    throw new SiteImportError(
+      'staff',
+      `the staff list holds ${String(staff.size)} logins and the provisioned set ${String(provisioned.size)}; they differ`
+    );
+  }
+  return { ...reportFor({ counts, uploads }), leftOut: { members: reader.dropped } };
 }
