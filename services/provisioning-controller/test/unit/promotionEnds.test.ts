@@ -259,6 +259,7 @@ describe('every ending has a way out (fifth review)', () => {
     const ports = wiredPorts(w, configIn(dir), { hadDemo: () => false }, NOW, 99);
     expect(await w.runWith(ports)).toMatchObject({ status: 'complete' });
     expect(w.calls('drain ')).toEqual([]);
+    expect(w.calls('tenant import-publishing')).toEqual([]);
     expect(w.published).toBe(true);
   });
 
@@ -270,5 +271,35 @@ describe('every ending has a way out (fifth review)', () => {
     };
     for (let pass = 0; pass < 3; pass += 1) await w.runWith(wiredPorts(w, config, portal(config), NOW, 99));
     expect(w.alerts.some((a) => a.includes(PROMO))).toBe(true);
+  });
+});
+
+describe('before a site is published, its host is told', () => {
+  it('the host is told straight before the edge, and the edge goes only on its answer', async () => {
+    const w = new PromotionWorld();
+    expect(await w.runWith(wiredPorts(w, configIn(dir), portal(configIn(dir))))).toMatchObject({ status: 'complete' });
+    const told = w.log.indexOf('write:import-publishing');
+    expect(told).toBeGreaterThan(-1);
+    expect(told).toBeLessThan(w.log.indexOf('write:published'));
+    expect(w.publishingTold).toBe(true);
+  });
+
+  it('a host that refuses the call: publishing counts as attempted; the demo stays closed, nothing is reset or failed, the edge is not asked', async () => {
+    const w = new PromotionWorld();
+    const config = configIn(dir);
+    w.onHostCall = (label) => {
+      if (label === 'import-publishing') throw new PermanentStepError('refused: not-ready');
+    };
+    await w.runWith(wiredPorts(w, config, portal(config), NOW, 99));
+    expect(ledger(config)).toContain('publish-attempt');
+    expect(w.published).toBe(false);
+    expect(w.demoOpen).toBe(false);
+    expect(marks(config)).toBe(0);
+    w.onHostCall = undefined;
+    // A fresh approval then carries the move on: no reset, no second import, no reopen.
+    expect(await w.runWith(wiredPorts(w, config, portal(config), NOW, 99))).toMatchObject({ status: 'complete' });
+    expect(w.resets).toBe(0);
+    expect(w.importsRun).toBe(1);
+    expect(w.promoted).toBe(true);
   });
 });

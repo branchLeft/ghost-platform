@@ -89,6 +89,8 @@ export class PromotionWorld {
   /** The approval a fresh one replaced it with: the record and the run carry it. */
   approvalId = APPROVAL_ID;
   resets = 0;
+  /** The tenant host was told publishing has begun. */
+  publishingTold = false;
   importedVersion = 0;
   published = false;
   dumpTaken = false;
@@ -265,18 +267,27 @@ export class PromotionWorld {
   };
 
   readonly tenantSend = async (
-    verb: 'import-key' | 'import-status' | 'import-reset',
+    verb: 'import-key' | 'import-status' | 'import-reset' | 'import-publishing',
     slug: string,
     payload?: Readonly<Record<string, unknown>>
   ): Promise<Reply> => {
     this.guard();
     this.log.push(`tenant ${verb} ${slug}`);
     this.onHostCall?.(verb);
+    if (verb === 'import-publishing') {
+      if (payload?.['promotion'] !== PROMO) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: other-request\n' };
+      if (this.tenantRecord !== 'passed') return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: no-passed-import\n' };
+      if (!this.publishingTold) {
+        this.publishingTold = true;
+        this.tick('import-publishing');
+      }
+      return { code: 0, stdout: `import-publishing promotion=${PROMO} state=publishing\n`, stderr: '' };
+    }
     if (verb === 'import-reset') {
       // The tenant host empties an earlier import of this promotion itself, and refuses by name otherwise.
       const promotion = payload?.['promotion'];
       if (promotion !== PROMO) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: other-request\n' };
-      if (this.published) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: site-published\n' };
+      if (this.published || this.publishingTold) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: site-published\n' };
       // Nothing imported (or only a key asked for): a clean answer, and any key asked for is gone.
       if (this.tenantRecord !== 'passed') {
         this.tenantKeyLive = false;
@@ -371,6 +382,7 @@ export class PromotionWorld {
               if (!this.dumpTaken) this.violations.push('published without a first dump');
               if (this.demoOpen) this.violations.push('published while the demo was open');
             }
+            if (!this.publishingTold) this.violations.push('published without the tenant host told');
             if (!this.published) {
               this.published = true;
               this.tick('published');
