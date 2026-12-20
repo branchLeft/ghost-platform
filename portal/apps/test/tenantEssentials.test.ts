@@ -1,3 +1,4 @@
+import { ESSENTIALS_CONSENT } from './essentialsConsent.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { TenantDb } from 'ghost-platform-portal-data/tenant';
 import {
@@ -239,7 +240,7 @@ describe('Ask for Essentials: the consent', () => {
 
 describe('Ask for Essentials: asking again while pending', () => {
   it('records the box ticked on asking again, on the request made before consent was recorded', async () => {
-    api.mock.store.createRequest(TENANT_B, 'essentials');
+    api.mock.store.createRequest(TENANT_B, 'essentials', ESSENTIALS_CONSENT);
     const browser = await signedIn(app.origin, ORG_B);
     const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.location).toBe('/essentials/sent');
