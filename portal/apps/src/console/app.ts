@@ -24,6 +24,7 @@ import {
   type ProvisioningOptions,
   type WaitingStep,
 } from './requestsScreen.js';
+import { moveRecorder } from './moveRecord.js';
 import { createSignupLock, type SignupLock } from './signupLock.js';
 import { createTicketsScreen } from './ticketsScreen.js';
 
@@ -105,7 +106,8 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     recorder,
     (tenantIds) => options.db.registeredAmong(tenantIds),
     signupLock,
-    checks
+    checks,
+    moveRecorder(options.db)
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(
