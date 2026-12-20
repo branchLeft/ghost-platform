@@ -157,6 +157,7 @@ database is bounded.
 | 4 | The stored first dump does not open with the tenant's own key, or another identity opens it; the listing is retracted |
 | 5 | Enrolled, but the first dump failed, was deferred, timed out or produced no new object; `ALERT` on stderr |
 | 6 | Rollback incomplete; `ALERT` names what is left behind |
+| 7 | The drill's listing or the spare store could not be reached; nothing changed; the next run tries again |
 
 ## Seams
 
