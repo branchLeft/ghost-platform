@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { join } from 'node:path';
 import {
   createServer as createGeneratedListener,
   routes,
@@ -46,6 +47,7 @@ import type { RealTrafficChecker } from './realTraffic.js';
 import type { Renderer } from './render.js';
 import { type SlotLock } from './slotLock.js';
 import { slotAllocation, slotPort } from './slotPorts.js';
+import { publishSlotRecords, type SlotRecordsConfig } from './slotRecords.js';
 import { compareParsed } from './parsedDifference.js';
 import { HostConflictError, hostHeldByAnotherSlot, hostOfSlotEntry } from './slotsFile.js';
 import {
@@ -98,6 +100,8 @@ export interface BrokerDeps {
   readonly uidBase: number;
   readonly slotDirBase: string;
   readonly stateDir: string;
+  /** Where `slot-records.json` is written. Defaults to `<stateDir>/records`. */
+  readonly slotRecordsDir?: string;
   readonly slotLock: SlotLock;
   readonly drainPollTimeoutMs: number;
   readonly nowMs: () => number;
@@ -168,6 +172,18 @@ type SlotBody = Parameters<Handlers['resetSlot']>[0]['body'];
 type DemoDrainResult = Awaited<ReturnType<Handlers['demoDrainSlot']>>;
 type DemoUndrainResult = Awaited<ReturnType<Handlers['demoUndrainSlot']>>;
 type DemoBody = Parameters<Handlers['demoDrainSlot']>[0]['body'];
+
+/** The slot record file's config for this broker, from its deps. */
+function recordsConfig(deps: BrokerDeps): SlotRecordsConfig {
+  return {
+    stateDir: deps.stateDir,
+    recordsDir: deps.slotRecordsDir ?? join(deps.stateDir, 'records'),
+    slotLiterals: deps.slotLiterals,
+    appPortBase: deps.appPortBase,
+    freshColour: FRESH_COLOUR,
+    now: () => new Date(),
+  };
+}
 
 async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<ReconcileResult> {
   // `body` has already passed the request gate (`createGate`): signed, JSON,
@@ -242,6 +258,13 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
     // Idempotent replay: LLD-2 §04. No side effect runs a second time for
     // an identical (slot, descriptorHash) pair.
     if (state.phase === 'running' && state.descriptorHash === hash && state.colour !== undefined) {
+      // The same descriptor for a different demo is refused, not replayed: the
+      // record would then name a demo the slot is not running.
+      if (state.demoId !== body.demoId) {
+        return reply(409, {
+          error: `slot "${slot}" is running a different demo for this descriptor`,
+        });
+      }
       return reply(200, { slot, phase: state.phase, colour: state.colour });
     }
     // A new descriptor for a slot that is already `running` a different
@@ -259,7 +282,8 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
         host,
         argon2idHash,
         hash,
-        newHashId
+        newHashId,
+        body.demoId
       );
     }
     if (state.phase !== 'free') {
@@ -285,7 +309,10 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
     await writeSlotState(deps.stateDir, slot, {
       phase: 'preparing' satisfies Phase,
       lastHashId: state.lastHashId,
+      demoId: body.demoId,
+      hostname: host,
     });
+    await publishSlotRecords(recordsConfig(deps));
 
     async function attempt(): Promise<void> {
       await deps.drainFlags.set(slot, FRESH_COLOUR);
@@ -369,7 +396,10 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
       colour: FRESH_COLOUR,
       descriptorHash: hash,
       lastHashId: newHashId,
+      demoId: body.demoId,
+      hostname: host,
     });
+    await publishSlotRecords(recordsConfig(deps));
     return reply(200, { slot, phase: 'running', colour: FRESH_COLOUR });
   } finally {
     deps.slotLock.release(slot);
@@ -408,7 +438,8 @@ async function attemptColourSwap(
   host: string,
   argon2idHash: string,
   hash: string,
-  newHashId: HashId
+  newHashId: HashId,
+  demoId: string | undefined
 ): Promise<ReconcileResult> {
   const liveColour = state.colour as Colour;
   const target = otherColour(liveColour);
@@ -436,6 +467,11 @@ async function attemptColourSwap(
     return reply(409, {
       error: `slot "${slot}" is running a different tenancy (host "${runningHost ?? 'none'}") -- /reset it first`,
     });
+  }
+  // The same host with another demo is another customer's data under the same
+  // host name: only `/reset`, which wipes the data, may change it.
+  if (demoId !== state.demoId) {
+    return reply(409, { error: `slot "${slot}" holds a different demo -- /reset it first` });
   }
 
   // Drained before the marker below is written, never after. Recovery reads
@@ -467,6 +503,8 @@ async function attemptColourSwap(
     swapTarget: target,
     swapDescriptorHash: hash,
     swapHashId: newHashId,
+    swapDemoId: demoId,
+    swapHostname: host,
     lastHashId: state.lastHashId,
   });
 
@@ -555,7 +593,10 @@ async function attemptColourSwap(
     descriptorHash: hash,
     lastHashId: newHashId,
     trafficBaseline,
+    demoId,
+    hostname: host,
   });
+  await publishSlotRecords(recordsConfig(deps));
   return reply(200, { slot, phase: 'running', colour: target });
 }
 
@@ -720,7 +761,10 @@ async function handleReset(deps: BrokerDeps, body: SlotBody): Promise<ResetResul
     await writeSlotState(deps.stateDir, slot, {
       phase: 'free' satisfies Phase,
       lastHashId: state.lastHashId,
+      demoId: undefined,
+      hostname: undefined,
     });
+    await publishSlotRecords(recordsConfig(deps));
     return reply(200, { slot, phase: 'free' });
   } finally {
     deps.slotLock.release(slot);
@@ -965,6 +1009,7 @@ async function handleDemoDrain(deps: BrokerDeps, body: DemoBody): Promise<DemoDr
     }
     // Drained means visitors no longer reach it: the edge checks health every
     // EDGE_SETTLE_FLOOR_MS or more, so wait out the named grace before answering.
+    await publishSlotRecords(recordsConfig(deps));
     await sleepMs(deps.drainEdgeGraceMs);
     return reply(200, { slot, phase: 'running', colour: live, drained: true });
   } finally {
@@ -1031,6 +1076,7 @@ async function handleDemoUndrain(deps: BrokerDeps, body: DemoBody): Promise<Demo
       }
     }
     await clearDemoDrain(deps.stateDir, slot);
+    await publishSlotRecords(recordsConfig(deps));
     return reply(200, { slot, phase: 'running', released: true });
   } finally {
     deps.slotLock.release(slot);

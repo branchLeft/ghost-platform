@@ -74,7 +74,7 @@ export interface SlotReading {
 }
 
 export interface DemoBroker {
-  reconcile(slot: SlotName, descriptor: TenantDescriptor): Promise<ReconcileReply>;
+  reconcile(slot: SlotName, descriptor: TenantDescriptor, demoId?: string): Promise<ReconcileReply>;
   /** Undefined when the host did not give a usable answer: unreachable, refused or malformed. */
   status(slot: SlotName): Promise<SlotReading | undefined>;
   reset(slot: SlotName): Promise<ResetReply>;
@@ -187,8 +187,8 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
   }
 
   return {
-    async reconcile(slot, descriptor) {
-      const response = await signedPost('/reconcile', { slot, descriptor });
+    async reconcile(slot, descriptor, demoId) {
+      const response = await signedPost('/reconcile', { slot, descriptor, demoId });
       if (response === undefined) return { kind: 'unanswered' };
       const body = await readJson(response);
       if (response.status === 200) {
