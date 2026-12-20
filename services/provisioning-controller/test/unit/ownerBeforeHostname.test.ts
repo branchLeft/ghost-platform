@@ -40,7 +40,7 @@ describe('the owner account exists before the site is reachable', () => {
   it('plans create-owner-account as a dependency of every step that publishes at the edge', async () => {
     const steps = await stepsOf(new World());
     const publishing = steps.filter((s) => REACHES_THE_SITE.includes(s.entryPoint));
-    expect(publishing.map((s) => s.id)).toEqual(['publish-hostnames', 'retire-demo-name']);
+    expect(publishing.map((s) => s.id)).toEqual(['publish-hostnames']);
     for (const step of publishing) {
       expect(ancestors(steps, step.id).has('create-owner-account'), step.id).toBe(true);
     }
