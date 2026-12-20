@@ -15,6 +15,7 @@ Subcommands:
   fetch   network: download the bundle and the raw manifest of each image into a staging folder
   verify  offline: check every staged image as the host will; any refusal exits 1
   plan    offline: verify, then print `object-key<TAB>local-path` for each file to store
+  publish store the planned files write-once; an identical object already there counts as done
 
 Standard library only, so the release job runs it with the runner's own Python.
 """
@@ -31,6 +32,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 REPO = "branchLeft/ghost-platform"
 REGISTRY_PREFIX = "ghcr.io/branchleft"
@@ -227,6 +229,95 @@ def plan(entries: Sequence[ImageEntry], root: Path, run: Runner = subprocess.run
     return pairs
 
 
+class StoreError(Exception):
+    """The store refused or failed a request, for a reason other than the object already existing."""
+
+
+class ObjectStore(Protocol):
+    def put_if_absent(self, key: str, body: bytes) -> bool:
+        """Store the object only where no object exists. True if stored, False if one already exists."""
+        ...
+
+    def read(self, key: str) -> bytes:
+        """Return the stored bytes. Raises StoreError when the caller may not read them."""
+        ...
+
+
+def publish_objects(items: Sequence[tuple[str, bytes]], store: ObjectStore) -> list[str]:
+    """Write each object once. Resumable: an object already stored with the same bytes counts as done.
+
+    An object already stored with different bytes stops the run at once, and nothing further is
+    written. When the writer cannot read an existing object, the run stops, because the bytes cannot
+    be compared. The caller writes the release record only after this returns.
+    """
+    done: list[str] = []
+    for key, body in items:
+        if not allowed_object_key(key):
+            raise RefusedError(f"object key outside the attestation folder: {key}")
+        if store.put_if_absent(key, body):
+            done.append(f"wrote {key}")
+            continue
+        try:
+            existing = store.read(key)
+        except StoreError as error:
+            raise RefusedError(
+                f"{key} already exists and this writer cannot read it to compare; "
+                f"nothing further is written: {error}"
+            ) from None
+        if existing != body:
+            raise RefusedError(f"{key} already exists with different bytes; nothing further is written")
+        done.append(f"already stored, identical: {key}")
+    return done
+
+
+class AwsCliStore:
+    """The bucket through the aws CLI, with the environment's writer credentials."""
+
+    def __init__(self, endpoint: str, bucket: str, run: Runner = subprocess.run) -> None:
+        self._endpoint = endpoint
+        self._bucket = bucket
+        self._run = run
+
+    def put_if_absent(self, key: str, body: bytes) -> bool:
+        with tempfile.TemporaryDirectory(prefix="attest-put-") as scratch:
+            source = Path(scratch, "body")
+            source.write_bytes(body)
+            result = self._run(
+                ["aws", "s3api", "put-object", "--endpoint-url", self._endpoint, "--bucket", self._bucket,
+                 "--key", key, "--body", str(source), "--if-none-match", "*",
+                 "--content-type", "application/octet-stream", "--query", "ETag", "--output", "text"],
+                check=False, capture_output=True, stdin=subprocess.DEVNULL,
+            )
+        if result.returncode == 0:
+            if result.stdout.decode(errors="replace").strip() in ("", "None"):
+                raise StoreError(f"the bucket gave no receipt for {key}")
+            return True
+        message = result.stderr.decode(errors="replace")
+        if "PreconditionFailed" in message:
+            return False
+        raise StoreError(f"put of {key} failed: {message.strip()}")
+
+    def read(self, key: str) -> bytes:
+        with tempfile.TemporaryDirectory(prefix="attest-get-") as scratch:
+            target = Path(scratch, "body")
+            result = self._run(
+                ["aws", "s3api", "get-object", "--endpoint-url", self._endpoint, "--bucket", self._bucket,
+                 "--key", key, str(target)],
+                check=False, capture_output=True, stdin=subprocess.DEVNULL,
+            )
+            if result.returncode != 0:
+                raise StoreError(result.stderr.decode(errors="replace").strip())
+            return target.read_bytes()
+
+
+def read_plan(path: Path) -> list[tuple[str, bytes]]:
+    items: list[tuple[str, bytes]] = []
+    for line in path.read_text().splitlines():
+        key, _, file_name = line.partition("\t")
+        items.append((key, Path(file_name).read_bytes()))
+    return items
+
+
 def _entries(values: Sequence[str]) -> list[ImageEntry]:
     return [parse_image(value) for value in values]
 
@@ -238,8 +329,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         p = sub.add_parser(name)
         p.add_argument("--image", action="append", required=True, help="name=sha256:<64 hex>")
         p.add_argument("--dir", required=True, type=Path, help="the staging folder")
+    publish_parser = sub.add_parser("publish", help="store the planned objects, resumably")
+    publish_parser.add_argument("--plan", required=True, type=Path, help="the plan's TSV file")
+    publish_parser.add_argument("--endpoint", required=True)
+    publish_parser.add_argument("--bucket", required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == "publish":
+            store = AwsCliStore(args.endpoint, args.bucket)
+            for line in publish_objects(read_plan(args.plan), store):
+                print(line, file=sys.stderr)
+            return 0
         entries = _entries(args.image)
         if args.command == "fetch":
             fetch(entries, args.dir)

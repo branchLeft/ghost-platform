@@ -94,8 +94,12 @@ checks are in `attestation/offline_bundle.py`; `attestation/test_offline_bundle.
 attestation offline. The folder sits inside `release-records/v1/`, the one folder the writer's key
 may write, so the bucket policy is unchanged. A record is `release-records/v1/<name>.json` and
 never matches the attestation folder. Each object is written with `If-None-Match: *`, so an
-existing key is never replaced; a re-run for a digest already stored fails the write rather than
-overwriting it. The release reader refuses any object not stored under its own record key.
+existing key is never replaced. The publish step is resumable: an object already stored with the
+same bytes counts as done, and one stored with different bytes stops the run before anything else
+is written. That comparison needs to read the object, and the writer's key may not read (the
+policy's `DenyReadExceptReaderAndOperator` in shared-infra `hetzner/releaseRecordsBucket.ts`), so
+today an object already present stops the run and is compared by no one. The record is written last.
+The release reader refuses any object not stored under its own record key.
 
 ## The command line
 

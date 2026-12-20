@@ -308,20 +308,11 @@ jobs:
           esac
           aws configure set default.s3.addressing_style path
 
-          # The attestation objects first, write once: the bucket refuses a put over an existing key,
-          # so a digest's files are never replaced, and a failed put fails the job before the record.
-          while IFS=$'\t' read -r key file; do
-            receipt="$(aws s3api put-object \
-              --endpoint-url "$S3_ENDPOINT" \
-              --bucket "$S3_BUCKET" \
-              --key "$key" \
-              --body "$file" \
-              --if-none-match '*' \
-              --content-type application/octet-stream \
-              --query ETag --output text)"
-            test -n "$receipt" && test "$receipt" != "None"
-            echo "Wrote \`$key\`" >> "$GITHUB_STEP_SUMMARY"
-          done < "$RUNNER_TEMP/attestation-plan.tsv"
+          # The attestation objects first, resumable and write once: an object already stored with the
+          # same bytes counts as done; one stored with different bytes stops the run. The record is
+          # written only after every one of them is stored.
+          python3 services/release-record/attestation/offline_bundle.py publish \
+            --plan "$RUNNER_TEMP/attestation-plan.tsv" --endpoint "$S3_ENDPOINT" --bucket "$S3_BUCKET"
 
           file="$RUNNER_TEMP/record/${OBJECT_KEY##*/}"
           receipt="$(aws s3api put-object \

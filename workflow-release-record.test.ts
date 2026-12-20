@@ -17,6 +17,7 @@ import { jobBlock, swap, uncommented } from './test-support/workflow-text.ts';
 const text = uncommented('release-record.yml');
 
 const SIGNING_SECRET = 'RELEASE_RECORD_SIGNING_KEY';
+const ATTESTATION_MODULE = 'services/release-record/attestation/offline_bundle.py';
 const BUCKET_SECRETS = ['RELEASE_RECORD_S3_ACCESS_KEY_ID', 'RELEASE_RECORD_S3_SECRET_ACCESS_KEY'];
 
 function triggers(workflow: string): string[] {
@@ -173,11 +174,15 @@ export function problems(workflow: string): string[] {
   if (!/offline_bundle\.py plan/.test(publish)) {
     found.push('publish must verify the attestation objects offline before it writes them');
   }
-  if (!/--if-none-match '\*'/.test(publish)) {
+  // The write-once header and the resumable compare live in the module, which the workflow calls.
+  if (!/offline_bundle\.py publish/.test(publish)) {
+    found.push('the attestation objects must be stored by the resumable publish command');
+  }
+  if (!fs.readFileSync(path.resolve(ATTESTATION_MODULE), 'utf8').includes('"--if-none-match", "*"')) {
     found.push('an attestation object must be written only where no object exists');
   }
-  if (publish.indexOf('--if-none-match') > publish.lastIndexOf('aws s3api put-object')) {
-    found.push('the attestation objects must be written before the record');
+  if (publish.indexOf('offline_bundle.py publish') > publish.lastIndexOf('aws s3api put-object')) {
+    found.push('the attestation objects must be stored before the record');
   }
 
   // No input or output is spliced into a script.

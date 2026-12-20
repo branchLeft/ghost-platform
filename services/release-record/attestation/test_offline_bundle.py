@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -122,6 +123,99 @@ class VerifyOffline(unittest.TestCase):
         for key, path in pairs:
             self.assertTrue(ob.allowed_object_key(key))
             self.assertTrue(path.is_file())
+
+
+class FakeStore:
+    """An in-memory bucket. `readable` False models a writer key that may not read objects."""
+
+    def __init__(self, readable: bool = True, fail_on_put: int | None = None) -> None:
+        self.objects: dict[str, bytes] = {}
+        self.readable = readable
+        self.puts = 0
+        self.fail_on_put = fail_on_put
+
+    def put_if_absent(self, key: str, body: bytes) -> bool:
+        self.puts += 1
+        if self.fail_on_put is not None and self.puts == self.fail_on_put:
+            raise ob.StoreError("connection dropped mid-run")
+        if key in self.objects:
+            return False
+        self.objects[key] = body
+        return True
+
+    def read(self, key: str) -> bytes:
+        if not self.readable:
+            raise ob.StoreError("AccessDenied")
+        return self.objects[key]
+
+
+def _items(count: int) -> list[tuple[str, bytes]]:
+    return [
+        (ob.object_key(hashlib.sha256(str(i).encode()).hexdigest(), ob.MANIFEST_NAME), f"body {i}".encode())
+        for i in range(count)
+    ]
+
+
+class Publish(unittest.TestCase):
+    def test_an_identical_existing_object_passes(self) -> None:
+        store = FakeStore()
+        items = _items(1)
+        store.objects[items[0][0]] = items[0][1]
+        done = ob.publish_objects(items, store)
+        self.assertEqual(len(done), 1)
+        self.assertTrue(done[0].startswith("already stored, identical"))
+
+    def test_an_existing_object_with_different_bytes_fails_and_writes_nothing_further(self) -> None:
+        store = FakeStore()
+        items = _items(3)
+        store.objects[items[0][0]] = b"something else"
+        with self.assertRaises(ob.RefusedError):
+            ob.publish_objects(items, store)
+        self.assertEqual(store.puts, 1)  # the first put was refused; the other two never ran
+        self.assertNotIn(items[1][0], store.objects)
+
+    def test_an_existing_object_the_writer_cannot_read_fails(self) -> None:
+        store = FakeStore(readable=False)
+        items = _items(1)
+        store.objects[items[0][0]] = items[0][1]
+        with self.assertRaises(ob.RefusedError):
+            ob.publish_objects(items, store)
+
+    def test_a_run_stopped_after_the_first_of_three_is_completed_by_a_rerun(self) -> None:
+        items = _items(3)
+        store = FakeStore(fail_on_put=2)  # the second upload fails after the first has stored
+        with self.assertRaises(ob.StoreError):
+            ob.publish_objects(items, store)
+        self.assertEqual(len(store.objects), 1)
+        store.fail_on_put = None
+        done = ob.publish_objects(items, store)
+        self.assertEqual(len(done), 3)
+        self.assertEqual(len(store.objects), 3)
+        self.assertTrue(done[0].startswith("already stored, identical"))
+        self.assertTrue(done[1].startswith("wrote"))
+
+    def test_a_key_outside_the_attestation_folder_is_refused_before_any_put(self) -> None:
+        store = FakeStore()
+        with self.assertRaises(ob.RefusedError):
+            ob.publish_objects([("release-records/v1/x.json", b"{}")], store)
+        self.assertEqual(store.puts, 0)
+
+    def test_the_aws_store_reads_a_precondition_refusal_as_already_stored(self) -> None:
+        refused = subprocess.CompletedProcess(
+            args=[], returncode=255, stdout=b"",
+            stderr=b"An error occurred (PreconditionFailed) when calling the PutObject operation",
+        )
+        store = ob.AwsCliStore("https://example.invalid", "bucket", run=lambda *a, **k: refused)
+        self.assertFalse(store.put_if_absent("release-records/v1/attestations/" + TENANT_HEX + "/manifest.json", b"x"))
+
+    def test_the_aws_store_reports_any_other_refusal_as_an_error(self) -> None:
+        denied = subprocess.CompletedProcess(
+            args=[], returncode=255, stdout=b"",
+            stderr=b"An error occurred (AccessDenied) when calling the PutObject operation",
+        )
+        store = ob.AwsCliStore("https://example.invalid", "bucket", run=lambda *a, **k: denied)
+        with self.assertRaises(ob.StoreError):
+            store.put_if_absent("release-records/v1/attestations/" + TENANT_HEX + "/manifest.json", b"x")
 
 
 if __name__ == "__main__":
