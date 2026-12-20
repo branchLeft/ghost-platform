@@ -2,9 +2,10 @@ name: Render core release
 
 # Keeps one "Version Packages" pull request open for render-core/, built from its
 # pending changesets (render-core/.changeset/). Merging that pull request consumes
-# the changesets and bumps render-core/package.json. It does not tag, publish or
-# create a release: the signed render-core-vX.Y.Z tag that publish-render-core.yml
-# needs is still cut by hand.
+# the changesets and bumps render-core/package.json. The cut-tag job then cuts the
+# annotated render-core-vX.Y.Z tag on that merge commit, with the App's token, and the
+# tag starts publish-render-core.yml. Only the merge of that release pull request cuts
+# a tag; any other push to main cuts nothing. No person pushes the tag.
 #
 # Plain shell steps, not changesets/action: that action is not on this repo's
 # allowed-actions list, so a run that uses it never gets a job.
@@ -28,6 +29,7 @@ on:
       - 'render-core/**'
       - '.github/workflows/render-core-release.yml'
       - 'scripts/release_commit.py'
+      - 'scripts/render_core_release_tag.py'
 
 permissions:
   contents: read
@@ -115,10 +117,78 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
         run: |
-          body='Opened by the render-core release workflow from the pending changesets under render-core/.changeset. Merging it consumes them and bumps the render-core version. It does not tag or publish: the render-core tag is still cut by hand.'
+          body='Opened by the render-core release workflow from the pending changesets under render-core/.changeset. Merging it consumes them and bumps the render-core version. Its merge cuts the tag render-core-vX.Y.Z, which starts the publish workflow.'
           existing=$(gh pr list --head "$RELEASE_BRANCH" --base main --state open --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
             gh pr edit "$existing" --title 'chore(render-core): version packages' --body "$body"
           else
             gh pr create --base main --head "$RELEASE_BRANCH" --title 'chore(render-core): version packages' --body "$body"
           fi
+
+  # Its own job, so it never runs version-packages. It runs on every push to main that touches
+  # the package; it cuts only when the commit is the merge of the release pull request.
+  cut-tag:
+    name: Cut the render-core tag on a merged release pull request
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    timeout-minutes: 10
+    environment: release-pr
+    concurrency:
+      group: render-core-release-tag-${{ github.sha }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the release-pr environment is set up
+        id: ready
+        env:
+          APP_ID: ${{ vars.RELEASE_APP_ID }}
+        run: |
+          if [ -z "$APP_ID" ]; then
+            echo "::notice::render-core tag cut skipped: the release-pr environment has no RELEASE_APP_ID yet (owner step)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Reads with GITHUB_TOKEN only. cut=true only when this commit is the merge of the release
+      # pull request into main, and it stops if any changeset is still pending or the tag exists.
+      - name: Detect a merged release pull request
+        id: released
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: python3 scripts/render_core_release_tag.py detect --repo "$REPOSITORY" --sha "$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Mint the release token
+        if: steps.ready.outputs.ready == 'true' && steps.released.outputs.cut == 'true'
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Cuts render-core-vX.Y.Z on this merge commit, annotated, through the App token. Refuses
+      # unless HEAD is this commit, the commit is the release merge into main, and the tag is the
+      # one package.json names.
+      - name: Cut the release tag
+        if: steps.ready.outputs.ready == 'true' && steps.released.outputs.cut == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          TAG: ${{ steps.released.outputs.tag }}
+        run: python3 scripts/render_core_release_tag.py cut --repo "$REPOSITORY" --sha "$SHA" --tag "$TAG"
