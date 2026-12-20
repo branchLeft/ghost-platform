@@ -112,12 +112,18 @@ describe('rewriteExport', () => {
   });
 
   it('refuses an export without db[0].data, and an empty tenant owner', () => {
-    expect(() => rewriteExport({}, { uploads, demoAddress: DEMO, ownerId: OWNER })).toThrow(ExportShapeError);
-    expect(() => rewriteExport(null, { uploads, demoAddress: DEMO, ownerId: OWNER })).toThrow(ExportShapeError);
-    expect(() => rewriteExport({ db: [{}] }, { uploads, demoAddress: DEMO, ownerId: OWNER })).toThrow(
+    expect(() => rewriteExport({}, { uploads, demoAddress: DEMO, ownerId: OWNER })).toThrow(
       ExportShapeError
     );
-    expect(() => rewriteExport(demo, { uploads, demoAddress: DEMO, ownerId: '  ' })).toThrow(TypeError);
+    expect(() => rewriteExport(null, { uploads, demoAddress: DEMO, ownerId: OWNER })).toThrow(
+      ExportShapeError
+    );
+    expect(() =>
+      rewriteExport({ db: [{}] }, { uploads, demoAddress: DEMO, ownerId: OWNER })
+    ).toThrow(ExportShapeError);
+    expect(() => rewriteExport(demo, { uploads, demoAddress: DEMO, ownerId: '  ' })).toThrow(
+      TypeError
+    );
   });
 
   describe('control case: a field left out of the rewrite fails the golden check', () => {
@@ -140,7 +146,11 @@ describe('rewriteExport', () => {
   });
 
   it('refuses a demo address that is not an http or https origin', () => {
-    for (const bad of ['ftp://demo.ghost.test/', 'demo.ghost.test', 'https://demo.ghost.test/about/']) {
+    for (const bad of [
+      'ftp://demo.ghost.test/',
+      'demo.ghost.test',
+      'https://demo.ghost.test/about/',
+    ]) {
       expect(() => rewriteExport(demo, { uploads, demoAddress: bad, ownerId: OWNER })).toThrow(
         TypeError
       );
@@ -166,5 +176,27 @@ describe('rewriteExport', () => {
     });
     expect(JSON.stringify(out)).not.toContain('demo.example.test');
     expect(out).toEqual(readJson('expected.json'));
+  });
+
+  // Every text field of every Ghost table holds a demo link; none may survive the rewrite.
+  it('leaves no demo link in any text field of any table Ghost 6.79.0 has', () => {
+    const { _source: _unused, ...fields } = readJson('ghost-text-fields.json') as Record<
+      string,
+      string[] | string
+    >;
+    const link = 'https://demo.ghost.test/content/images/2026/11/x.png';
+    const tables: Rows = {};
+    for (const [table, columns] of Object.entries(fields)) {
+      if (!Array.isArray(columns)) continue;
+      tables[table] = [Object.fromEntries(columns.map((column) => [column, link]))];
+    }
+    tables.settings = [
+      { id: 'nav', key: 'secondary_navigation', value: `[{"label":"Home","url":"${link}"}]` },
+    ];
+    const { export: out } = rewriteExport(
+      { db: [{ data: tables }] },
+      { uploads, demoAddress: DEMO, ownerId: OWNER }
+    );
+    expect(JSON.stringify(out)).not.toContain('demo.ghost.test');
   });
 });
