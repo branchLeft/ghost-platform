@@ -206,6 +206,7 @@ export async function main(argv: readonly string[], deps: MainDeps = {}): Promis
         erasureDate: opts.erasureDate,
         carryMediaFiles: opts.carryMediaFiles,
         uploadCeilingBytes: opts.uploadCeilingBytes,
+        livePort: opts.loopbackPort,
       }
     );
     reportExport(result, (line) => console.log(line));
