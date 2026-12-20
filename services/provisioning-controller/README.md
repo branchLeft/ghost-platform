@@ -306,17 +306,20 @@ when none is configured.
   `prefetchTenantImage` sends the `prefetch` verb with the image line; nothing in the plan calls it,
   so creating a site never fetches an image.
 - **The offline attestation check (off by default; workspace#3133).** Set
-  `"offlineAttestation": {"endpoint": "https://...", "bucket": "..."}` in the `sshEntry` section to
-  turn it on. Then `first-deploy` first reads the image's proof from the release-records bucket
-  (`readOfflineProof`, through the read-only `AwsCliProofStore`: the controller's own environment
-  holds the credentials, and nothing from them is logged): the index for the release, the manifest
+  `"offlineAttestation": {"endpoint": "https://...", "bucket": "...", "region": "...",
+  "credentialsFile": "/abs/path"}` in the `sshEntry` section to turn it on. `credentialsFile` is an
+  AWS-format file whose `[default]` profile holds the reader key; the controller reads nothing else
+  and never logs it. Then `first-deploy` first reads the image's proof from the release-records bucket
+  (`readOfflineProof`, through the read-only `AwsCliProofStore`): the index for the release, the manifest
   and bundle it lists, each checked for size and sha256, the manifest's sha256 equal to the digest.
   It then sends them in one JSON object, `{image, manifest, bundle}` with base64 parts, as the host's
   `prefetch` (`SshEntryTransport.prefetchWithProof`), which the host verifies offline and records.
   Refusals stop the plan by name before anything is deployed: `proof-missing`, `proof-ambiguous`,
   `proof-too-large` (also when the request would exceed the host's 64 KiB), `proof-digest`,
   `proof-mismatch`, `proof-index`; a host that answers `refused: WORD` stops it as
-  `HostProofRefusedError`; any other failure is retried. The host must run its matching switch
+  `HostProofRefusedError`; any other failure is retried. A pass needs the host's exit 0 with both
+  `prefetch=done` and the line `attestation=pass digest=sha256:HEX` for this digest; `prefetch=done`
+  alone refuses the deploy. The host must run its matching switch
   (`/etc/branchleft/tenant-attestation/enabled`), or its `prefetch` reads the one-line form and
   refuses. With the section absent, nothing is read and the deploy proceeds as before.
   The index is found by listing `release-records/v1/attestations/index/` for this digest, because

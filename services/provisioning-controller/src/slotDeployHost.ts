@@ -146,7 +146,14 @@ export class SlotDeployHost implements HostEntryPoint {
   ): Promise<void> {
     const proof = await readOfflineProof(attestation.store, digest);
     const reply = await attestation.transport.prefetchWithProof(slot, image, proof);
-    if (reply.code === 0 && reply.stdout.split('\n').includes('prefetch=done')) return;
+    const lines = reply.stdout.split('\n').map((line) => line.replace(/\r$/, ''));
+    if (reply.code === 0 && lines.includes('prefetch=done')) {
+      // A pass is the host's own line for this digest; `prefetch=done` alone is not a pass.
+      if (lines.includes(`attestation=pass digest=${digest}`)) return;
+      throw new PermanentStepError(
+        `the app host did not print attestation=pass for ${digest}; the first deploy was not started.`
+      );
+    }
     if (reply.code === 1) {
       throw new HostProofRefusedError(hostRefusalWord(reply.stdout, reply.stderr));
     }
