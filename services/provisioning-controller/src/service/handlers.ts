@@ -164,6 +164,9 @@ export function createHandlers(
         case 'signup-address-required':
           // A problem body, the contract's 400 shape. Names the reason, never an address.
           return { status: 400, body: { status: 400, title: 'signup-address-required' } };
+        case 'signing-failed':
+          // Fails closed like an unreadable gate: nothing is recorded, and the generated server answers 500.
+          throw new Error('approval signing failed');
       }
     },
   };
