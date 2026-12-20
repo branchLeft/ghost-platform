@@ -958,7 +958,7 @@ async function handleDemoDrain(deps: BrokerDeps, body: DemoBody): Promise<DemoDr
       });
     }
     // Drained means visitors no longer reach it: the edge checks health every
-    // EDGE_HEALTH_INTERVAL_MS, so wait out the named grace before answering.
+    // EDGE_SETTLE_FLOOR_MS or more, so wait out the named grace before answering.
     await sleepMs(deps.drainEdgeGraceMs);
     return reply(200, { slot, phase: 'running', colour: live, drained: true });
   } finally {

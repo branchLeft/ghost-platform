@@ -198,9 +198,9 @@ paths:
         `drain_sidecar_drained 1`, and the other colour's sidecar reports it or
         its app port answers nothing. A colour that is down closes by not
         answering. After that it waits the broker's named drain grace
-        (`BROKER_DRAIN_EDGE_GRACE_MS`, default 2500 ms, which must exceed the
-        edge's 2-second health interval), so the edge has stopped sending
-        visitors there. Otherwise 503. Repeating the same request changes
+        (`BROKER_DRAIN_EDGE_GRACE_MS`, default and minimum 4000 ms: the edge
+        checks health every 2 s and still sent a visitor through at 3.16 s), so
+        the edge has stopped sending visitors there. Otherwise 503. Repeating the same request changes
         nothing. Requires the broker's signature scheme; the signed bytes are the
         raw JSON request body.
       security:

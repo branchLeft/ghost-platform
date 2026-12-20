@@ -231,7 +231,7 @@ export function loadConfig(
       30_000,
       120_000
     ),
-    drainEdgeGraceMs: positiveInteger(env, 'BROKER_DRAIN_EDGE_GRACE_MS', 2_500, 60_000),
+    drainEdgeGraceMs: positiveInteger(env, 'BROKER_DRAIN_EDGE_GRACE_MS', 4_000, 60_000),
     healthCheckTimeoutMs: positiveInteger(env, 'BROKER_HEALTH_TIMEOUT_MS', 2_000, 30_000),
     ghostReadyPollTimeoutMs: positiveInteger(env, 'BROKER_GHOST_READY_TIMEOUT_MS', 30_000, 300_000),
     healthPortBase: positiveInteger(

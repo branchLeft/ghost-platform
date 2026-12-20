@@ -320,7 +320,7 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
     let deps: BrokerDeps | undefined;
     broker = await startTestBroker({
       wrapDeps: (d) => {
-        deps = { ...d, drainEdgeGraceMs: 2100 };
+        deps = { ...d, drainEdgeGraceMs: 4000 };
         return deps;
       },
     });
@@ -329,7 +329,7 @@ describe('demo drain and undrain (promotion-bound, broker-signed)', () => {
     const started = Date.now();
     const res = await broker.signedFetch('POST', '/demo-drain', drainBody('1', 'P1'));
     expect(res.status).toBe(200);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(2000);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(3900);
   });
 
   it('an undrain cut short by a restart is safe to send again, and ends in the same state', async () => {

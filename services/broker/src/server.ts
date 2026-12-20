@@ -10,7 +10,7 @@ import { createDrainFlagStore } from './drainFlag.js';
 import type { DrainSource } from './drainSource.js';
 import { createSudoEmailBatchChecker, type EmailBatchChecker } from './emailBatchChecker.js';
 import { createHttpGhostReadinessChecker } from './ghostReadiness.js';
-import { createHttpDrainReporter, EDGE_HEALTH_INTERVAL_MS } from './demoDrain.js';
+import { createHttpDrainReporter, EDGE_SETTLE_FLOOR_MS } from './demoDrain.js';
 import { createHttpHealthChecker } from './healthCheck.js';
 import type { ImageLoader } from './imagePush.js';
 import { createFileRealTrafficChecker, createZeroRealTrafficChecker } from './realTraffic.js';
@@ -119,11 +119,11 @@ export function buildDeps(
     drainConfirmTimeoutMs: config.drainConfirmTimeoutMs,
     // Refused at startup, not per request: a grace that does not outlast the edge's health interval is not a drain.
     drainEdgeGraceMs:
-      config.drainEdgeGraceMs > EDGE_HEALTH_INTERVAL_MS
+      config.drainEdgeGraceMs >= EDGE_SETTLE_FLOOR_MS
         ? config.drainEdgeGraceMs
         : (() => {
             throw new Error(
-              `BROKER_DRAIN_EDGE_GRACE_MS (${config.drainEdgeGraceMs}) must exceed the edge health interval (${EDGE_HEALTH_INTERVAL_MS} ms)`
+              `BROKER_DRAIN_EDGE_GRACE_MS (${config.drainEdgeGraceMs}) must be at least the edge settle floor (${EDGE_SETTLE_FLOOR_MS} ms)`
             );
           })(),
     imagePush: {

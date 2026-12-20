@@ -51,9 +51,11 @@ export type FreezeReply =
  * What `/demo-drain` said. `drained` is the sidecar's own report, not any 200.
  * `unconfirmed`: 503, the flag is set but the sidecar did not report drained in
  * time; the same promotion may send it again or undrain. `locked`: a request is
- * already running on the slot, retry later. Everything else is `refused`.
+ * already running on the slot, retry later. `mismatch`: the slot does not hold the
+ * hostname named (`wrong-demo`), so nothing was touched. Everything else is `refused`.
  */
-export type DemoDrainReply = 'drained' | 'unconfirmed' | 'locked' | 'refused' | 'unanswered';
+export type DemoDrainReply =
+  'drained' | 'unconfirmed' | 'locked' | 'mismatch' | 'refused' | 'unanswered';
 
 /**
  * What `/demo-undrain` said. `released` only when this call cleared a drain the
@@ -61,7 +63,8 @@ export type DemoDrainReply = 'drained' | 'unconfirmed' | 'locked' | 'refused' | 
  * touched). `refused` covers another promotion's drain, held evidence and a
  * slot that is not running on the drained colour.
  */
-export type DemoUndrainReply = 'released' | 'not-held' | 'locked' | 'refused' | 'unanswered';
+export type DemoUndrainReply =
+  'released' | 'not-held' | 'locked' | 'mismatch' | 'refused' | 'unanswered';
 
 /** `GET /status/{slot}`, reduced to the two facts provisioning is judged on. */
 export interface SlotReading {
@@ -78,9 +81,9 @@ export interface DemoBroker {
   /** Moves the slot's evidence out of the slot before a reset; never resets and never destroys. */
   freeze(slot: SlotName): Promise<FreezeReply>;
   /** Closes a promotion-bound demo's live colour to visitors; the broker answers only once its sidecar reports drained. */
-  demoDrain(slot: SlotName, demoId: string, promotionId: string): Promise<DemoDrainReply>;
+  demoDrain(slot: SlotName, hostname: string, promotionId: string): Promise<DemoDrainReply>;
   /** Reopens the demo only if the same promotion made the drain; never a reset or held demo. */
-  demoUndrain(slot: SlotName, demoId: string, promotionId: string): Promise<DemoUndrainReply>;
+  demoUndrain(slot: SlotName, hostname: string, promotionId: string): Promise<DemoUndrainReply>;
 }
 
 export interface TunnelBrokerOptions {
@@ -214,8 +217,8 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
       return isLockedConflict(response.status, await readJson(response)) ? 'locked' : 'refused';
     },
 
-    async demoDrain(slot, demoId, promotionId) {
-      const response = await signedPost('/demo-drain', { slot, demoId, promotionId });
+    async demoDrain(slot, hostname, promotionId) {
+      const response = await signedPost('/demo-drain', { slot, hostname, promotionId });
       if (response === undefined) return 'unanswered';
       const body = await readJson(response);
       if (response.status === 200) {
@@ -227,11 +230,12 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
         return isRecord(body) && body['drained'] === false ? 'unconfirmed' : 'refused';
       }
       if (isLockedConflict(response.status, body)) return 'locked';
+      if (isConflict(response.status, body, 'wrong-demo')) return 'mismatch';
       return 'refused';
     },
 
-    async demoUndrain(slot, demoId, promotionId) {
-      const response = await signedPost('/demo-undrain', { slot, demoId, promotionId });
+    async demoUndrain(slot, hostname, promotionId) {
+      const response = await signedPost('/demo-undrain', { slot, hostname, promotionId });
       if (response === undefined) return 'unanswered';
       const body = await readJson(response);
       if (response.status === 200 && isRecord(body) && body['slot'] === slot) {
@@ -239,6 +243,7 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
         if (body['released'] === false) return 'not-held';
       }
       if (isLockedConflict(response.status, body)) return 'locked';
+      if (isConflict(response.status, body, 'wrong-demo')) return 'mismatch';
       return 'refused';
     },
 

@@ -53,6 +53,15 @@ describe('the control plane client for the demo drain routes', () => {
     ).toBe('refused');
   });
 
+  it('maps a wrong-demo 409 to mismatch, not refused', async () => {
+    expect(
+      await brokerAnswering(409, { error: 'x', reason: 'wrong-demo' }).demoDrain(slot, 'demo-x', 'P1')
+    ).toBe('mismatch');
+    expect(
+      await brokerAnswering(409, { error: 'x', reason: 'wrong-demo' }).demoUndrain(slot, 'demo-x', 'P1')
+    ).toBe('mismatch');
+  });
+
   it('maps undrain answers: released true to released, released false to not-held, refusals to refused', async () => {
     expect(
       await brokerAnswering(200, { slot: '1', phase: 'running', released: true }).demoUndrain(

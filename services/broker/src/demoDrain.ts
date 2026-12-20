@@ -23,8 +23,12 @@ export interface DemoDrainRecord {
   readonly prior: Readonly<Record<Colour, boolean>>;
 }
 
-/** The edge's health check interval: a closed colour must stay out of rotation for longer than this. */
-export const EDGE_HEALTH_INTERVAL_MS = 2_000;
+/**
+ * The shortest drain grace the broker accepts. The edge checks health every 2 s,
+ * and on real Caddy a visitor still got through at 3.16 s, so a grace under
+ * this is not a drain. The default is this value.
+ */
+export const EDGE_SETTLE_FLOOR_MS = 4_000;
 
 /** The slots this interface serves. Any other slot is refused by name. */
 export const DEMO_DRAIN_SLOTS: readonly string[] = ['0', '1', '2', '3', '4', '5'];
