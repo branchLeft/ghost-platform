@@ -265,7 +265,7 @@ export class ProvisioningStore {
     this.promoted.clear();
     for (const requestId of state.promoted ?? []) this.promoted.add(requestId);
     this.approvalSignatures = new Map(
-      (state.approval_signatures ?? []).map((record) => [record.approval_id, { ...record }]),
+      (state.approval_signatures ?? []).map((record) => [record.approval_id, { ...record }])
     );
     this.sequence = state.sequence;
   }
@@ -449,7 +449,10 @@ export class ProvisioningStore {
     // After a failure the customer may ask again: the failed request is reopened as pending, with
     // every earlier approval, consent and failure still on it, and the owner gets a new ticket.
     const failed = [...this.requests.values()]
-      .filter((request) => request.tenant_id === tenantId && request.state === 'failed' && request.tier === tier)
+      .filter(
+        (request) =>
+          request.tenant_id === tenantId && request.state === 'failed' && request.tier === tier
+      )
       .sort((a, b) => b.requested_at.localeCompare(a.requested_at))[0];
     if (failed !== undefined) return this.reopen(failed, consent);
     if (!PROMOTABLE.includes(record.demo.state)) return { kind: 'not-promotable' };
@@ -485,14 +488,23 @@ export class ProvisioningStore {
       ...failed,
       state: 'pending',
       failure: null,
-      earlier_failures: failed.failure === null ? failed.earlier_failures : [...failed.earlier_failures, failed.failure],
+      earlier_failures:
+        failed.failure === null
+          ? failed.earlier_failures
+          : [...failed.earlier_failures, failed.failure],
       ...(consent === undefined
         ? {}
         : failed.consent === null
           ? { consent: { ...consent } }
           : { repeat_consents: [...failed.repeat_consents, { ...consent }] }),
     };
-    const ticket = this.newTicket(failed.tenant_id, failed.tier, this.now().toISOString(), null, failed.request_id);
+    const ticket = this.newTicket(
+      failed.tenant_id,
+      failed.tier,
+      this.now().toISOString(),
+      null,
+      failed.request_id
+    );
     this.requests.set(failed.request_id, asked);
     this.tickets.set(ticket.ticket_id, ticket);
     try {
@@ -516,7 +528,8 @@ export class ProvisioningStore {
     const existing = this.requests.get(requestId);
     if (existing === undefined || this.refused(existing.tenant_id)) return { kind: 'no-request' };
     if (existing.state === 'failed') return { kind: 'failed', request: existing };
-    if (existing.state !== 'approved' || existing.approval === null) return { kind: 'not-failable' };
+    if (existing.state !== 'approved' || existing.approval === null)
+      return { kind: 'not-failable' };
     const failed: PromotionRequest = {
       ...existing,
       state: 'failed',
@@ -725,7 +738,12 @@ export class ProvisioningStore {
       const next = new Map<string, ApprovalSignatureRecord>();
       for (const [id, record] of previousSignatures)
         next.set(id, record.request_id === requestId ? { ...record, live: false } : record);
-      next.set(approvalId, { request_id: requestId, approval_id: approvalId, signature, live: true });
+      next.set(approvalId, {
+        request_id: requestId,
+        approval_id: approvalId,
+        signature,
+        live: true,
+      });
       this.approvalSignatures = next;
     }
 
@@ -734,10 +752,14 @@ export class ProvisioningStore {
       state: 'approved',
       // A request failed earlier holds no live approval; any it does hold is kept as an earlier one.
       earlier_approvals:
-        existing.approval === null ? existing.earlier_approvals : [...existing.earlier_approvals, existing.approval],
+        existing.approval === null
+          ? existing.earlier_approvals
+          : [...existing.earlier_approvals, existing.approval],
       failure: null,
       earlier_failures:
-        existing.failure === null ? existing.earlier_failures : [...existing.earlier_failures, existing.failure],
+        existing.failure === null
+          ? existing.earlier_failures
+          : [...existing.earlier_failures, existing.failure],
       approval: {
         approval_id: approvalId,
         tenant_id: existing.tenant_id,

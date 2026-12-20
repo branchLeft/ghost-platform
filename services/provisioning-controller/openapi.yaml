@@ -856,7 +856,21 @@ components:
       additionalProperties: false
     PromotionRequest:
       type: object
-      required: [request_id, tenant_id, demo_id, tier, state, requested_at, approval, consent, repeat_consents, earlier_approvals, failure, earlier_failures]
+      required:
+        [
+          request_id,
+          tenant_id,
+          demo_id,
+          tier,
+          state,
+          requested_at,
+          approval,
+          consent,
+          repeat_consents,
+          earlier_approvals,
+          failure,
+          earlier_failures,
+        ]
       properties:
         request_id:
           $ref: '#/components/schemas/Uuid'
