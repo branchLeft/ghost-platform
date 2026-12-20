@@ -477,6 +477,8 @@ export class ProvisioningStore {
     this.refresh?.();
     const existing = this.requests.get(requestId);
     if (existing === undefined || this.refused(existing.tenant_id)) return { kind: 'no-request' };
+    // A promoted request is finished: nothing marks it failed.
+    if (this.promoted.has(requestId)) return { kind: 'not-failable' };
     if (existing.state === 'failed') return { kind: 'failed', request: existing };
     if (existing.state !== 'approved' || existing.approval === null) return { kind: 'not-failable' };
     const failed: PromotionRequest = {

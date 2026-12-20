@@ -24,7 +24,6 @@ import { ImportRefusal, type PromotionRecord, type StoredConsent } from './promo
 import {
   FileAttemptLedger,
   FileBundleSpool,
-  FileFailedMarks,
   PromotionStoreError,
   promotionMarks,
   readDemoBindings,
@@ -49,6 +48,7 @@ export interface PromotionRequests {
   /** The store's outcome word: `promoted` and `already-promoted` succeed. */
   markPromoted(requestId: string): string;
   isPromoted(requestId: string): boolean;
+  markFailed(requestId: string, step: string, reason: string): string;
 }
 
 /**
@@ -116,6 +116,7 @@ export function storeRequests(stateDir: string, existing?: ProvisioningStore): P
     },
     markPromoted: (requestId) => store.markPromoted(requestId).kind,
     isPromoted: (requestId) => store.isPromoted(requestId),
+    markFailed: (requestId, step, reason) => store.markFailed(requestId, step, reason).kind,
   };
 }
 
@@ -172,7 +173,6 @@ export function openPromotion(
     privateKeyRaw: readBrokerKey(config.brokerKeyFile),
     ...(options.fetch !== undefined && { fetch: options.fetch }),
   });
-  const failed = new FileFailedMarks(config.promotionDir);
   const hostnameOf = (demoId: string): string => {
     const hostname = requests.demoAddress(demoId);
     if (hostname === undefined) throw new ImportRefusal('no-demo-hostname');
@@ -190,7 +190,7 @@ export function openPromotion(
     },
     ledger: new FileAttemptLedger(config.promotionDir),
     spool: new FileBundleSpool(config.promotionDir),
-    marks: promotionMarks(failed, requests, now),
+    marks: promotionMarks(requests),
     tenant: transports.tenant,
     demo: transports.demo,
     drain,
