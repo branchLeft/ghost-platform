@@ -165,7 +165,7 @@ export interface BundleSpool {
 
 /** Marks the promotion failed, with the name of the step that failed; or PROMOTED, the controller's own record. */
 export interface PromotionMarks {
-  markFailed(promotionId: string, step: StepId): Promise<void>;
+  markFailed(promotionId: string, step: StepId, reason: string): Promise<void>;
   /** The store's outcome: `promoted` or `already-promoted` succeed; anything else is a refusal. */
   markPromoted(promotionId: string): Promise<string>;
   /**
@@ -623,6 +623,13 @@ async function holds(deps: PromotionDeps, request: StepRequest): Promise<boolean
   }
 }
 
+/** A short word for why a step stopped the promotion: never a message, which could hold a path or an address. */
+function reasonOf(error: unknown): string {
+  if (error instanceof ImportRefusal) return error.reason.replace(/[^a-z-]/g, '').slice(0, 40) || 'refused';
+  if (error instanceof PermanentStepError) return 'step-failed';
+  return 'host-unavailable';
+}
+
 /** Runs one promotion step. A refusal, or a host that stays unavailable, marks the promotion failed and reopens the demo. */
 function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): HostEntryPoint['run'] {
   const unavailable = new Map<string, number>();
@@ -652,7 +659,7 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
       }
       if (failure === undefined || promotionId === undefined) throw error;
       unavailable.delete(request.key);
-      await deps.marks.markFailed(promotionId, request.id);
+      await deps.marks.markFailed(promotionId, request.id, reasonOf(error));
       await undrainAfterFailure(deps, promotionId);
       throw failure;
     }
