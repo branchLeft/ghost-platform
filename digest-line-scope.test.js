@@ -665,3 +665,21 @@ test('bytes equal to the published package pass the check', async () => {
   });
   assert.deepEqual(problems, []);
 });
+
+test('the registry is asked for the package with its scope and slash fully encoded', async () => {
+  const { vendoredProblems } = await import('./scripts/digest-line-scope.js');
+  const pins = pinsWithBundle(BUNDLE_BYTES);
+  const asked = [];
+  await vendoredProblems({
+    paths: ['widgets/dist/portal.min.js'],
+    pinsText: pins,
+    readHead: () => BUNDLE_BYTES,
+    fetchJson: async (url) => {
+      asked.push(url);
+      return { dist: { integrity: sha512(TARBALL), tarball: 'https://example.invalid/p.tgz' } };
+    },
+    fetchBuffer: async () => TARBALL,
+    tarEntry: () => BUNDLE_BYTES,
+  });
+  assert.deepEqual(asked, ['https://registry.npmjs.org/%40tryghost%2Fportal/2.72.67']);
+});

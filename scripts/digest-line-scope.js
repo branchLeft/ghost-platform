@@ -120,7 +120,7 @@ export async function vendoredProblems({ paths, pinsText, readHead, fetchJson, f
       continue;
     }
     const version = `${source.pkg}@${row.resolvedVersion}`;
-    const packument = await fetchJson(`https://registry.npmjs.org/${source.pkg.replace('/', '%2f')}/${row.resolvedVersion}`);
+    const packument = await fetchJson(`https://registry.npmjs.org/${encodeURIComponent(source.pkg)}/${row.resolvedVersion}`);
     const integrity = packument?.dist?.integrity;
     const tarball = packument?.dist?.tarball;
     if (!integrity || !tarball) {
