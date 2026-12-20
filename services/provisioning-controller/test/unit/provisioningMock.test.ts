@@ -182,7 +182,8 @@ describe('asking for a tier', () => {
       body: { tier: 'essentials', consent: CONSENT },
     });
     expect(again.response?.status).toBe(201);
-    expect(again.data).toEqual(first.data);
+    // The repeat's consent is kept beside the first, which is not replaced.
+    expect(again.data).toEqual({ ...first.data, repeat_consents: [CONSENT] });
     const other = await createPromotionRequest({
       client: tenant,
       path: { tenant: TENANT_A },
