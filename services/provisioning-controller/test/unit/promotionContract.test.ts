@@ -81,13 +81,13 @@ describe(`tenant host rules (branchleft_tenant_entry.py at ${TENANT_ENTRY_SOURCE
 
   it('the import header the controller builds is accepted', () => {
     const bytes = new TextEncoder().encode('BUNDLE-v1');
-    const line = importHeaderLine({ promotionId: PROMO, colour: 'a', demoOrigin: 'https://demo3.example.test', bytes });
+    const line = importHeaderLine({ promotionId: PROMO, attempt: 'attempt-1', colour: 'a', demoOrigin: 'https://demo3.example.test', bytes });
     expect(tenantParseImportHeader(line)).toMatchObject({ ok: true });
   });
 
   it('an origin the host would refuse is refused before it is sent', () => {
     const bytes = new TextEncoder().encode('BUNDLE-v1');
-    expect(() => importHeaderLine({ promotionId: PROMO, colour: 'a', demoOrigin: 'https://demo3.example.test/', bytes })).toThrow(/demo_origin/);
+    expect(() => importHeaderLine({ promotionId: PROMO, attempt: 'attempt-1', colour: 'a', demoOrigin: 'https://demo3.example.test/', bytes })).toThrow(/demo_origin/);
   });
 
   it('import-key: the reply is the public key alone, and that is what the controller reads', () => {
