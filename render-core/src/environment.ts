@@ -573,15 +573,17 @@ function hostStripeEnvironment(kind: TenantKind): Record<string, boolean> {
 
 /**
  * A demo's own identity, for the export that runs inside its container: the program refuses unless
- * the gate names the container's slug and id. Demos only; a paying tenant's environment is unchanged.
+ * the gate names the container's slug and the demo's UUID. The UUID is the demo's own (descriptor
+ * demoId), never the slot's uid. Without it no id is set, and the export refuses by name.
+ * Demos only; a paying tenant's environment is unchanged.
  */
 function demoIdentityEnvironment(
-  descriptor: Pick<TenantDescriptor, 'kind' | 'slug' | 'uid'>
+  descriptor: Pick<TenantDescriptor, 'kind' | 'slug' | 'demoId'>
 ): Record<string, string> {
-  if (descriptor.kind !== 'demo') {
+  if (descriptor.kind !== 'demo' || descriptor.demoId === undefined) {
     return {};
   }
-  return { BRANCHLEFT_DEMO_SLUG: descriptor.slug, BRANCHLEFT_DEMO_ID: String(descriptor.uid) };
+  return { BRANCHLEFT_DEMO_SLUG: descriptor.slug, BRANCHLEFT_DEMO_ID: descriptor.demoId };
 }
 
 /** True only for an explicit `on`; an absent analytics field is off. */
