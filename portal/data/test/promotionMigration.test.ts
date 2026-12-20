@@ -55,14 +55,12 @@ describe('migration 0031', () => {
 
   it("applies over a database holding today's data, and leaves every old row as it was", async () => {
     const extra = randomUUID();
-    await fx.adminDb
-      .insert(tenantRegister)
-      .values({
-        tenantId: extra,
-        zitadelOrgId: `org-${extra}`,
-        kind: 'REAL',
-        accountId: await newAccount(fx.adminDb, `org-${extra}`),
-      });
+    await fx.adminDb.insert(tenantRegister).values({
+      tenantId: extra,
+      zitadelOrgId: `org-${extra}`,
+      kind: 'REAL',
+      accountId: await newAccount(fx.adminDb, `org-${extra}`),
+    });
     // Today's database: the two new tables and the new column are not there.
     await fx.admin.query('DROP TABLE portal.controller_fact, portal.move_approval CASCADE');
     for (const name of [
