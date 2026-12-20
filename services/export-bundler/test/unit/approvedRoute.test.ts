@@ -6,6 +6,8 @@ import {
 } from '../../src/containerExport/approvedExport.js';
 
 const RECIPIENT = `age1${'q'.repeat(58)}`;
+const HOST = 'demo1.example';
+const PREVIOUS_HOST = 'demo1-earlier.example';
 const OTHER = `age1${'z'.repeat(58)}`;
 
 const base = [
@@ -46,6 +48,8 @@ const approval = [
   RECIPIENT,
   '--live-colour',
   'a',
+  '--live-hostname',
+  HOST,
 ];
 
 const PICK = {
@@ -59,7 +63,14 @@ const PICK = {
 /** A running container of a demo slot, as `docker inspect` shows it. */
 function inspected(
   name: string,
-  opts: { slug?: string; port?: number | null; service?: string; volume?: string; project?: string } = {}
+  opts: {
+    slug?: string;
+    port?: number | null;
+    service?: string;
+    volume?: string;
+    project?: string;
+    host?: string;
+  } = {}
 ): InspectedContainer {
   const service = opts.service ?? 'ghost-a';
   return {
@@ -67,7 +78,10 @@ function inspected(
     Config: {
       Image: 'ghost-platform:test',
       User: 'node',
-      Env: [`BRANCHLEFT_DEMO_SLUG=${opts.slug ?? 'demo-1'}`],
+      Env: [
+        `BRANCHLEFT_DEMO_SLUG=${opts.slug ?? 'demo-1'}`,
+        `url=https://${opts.host ?? HOST}`,
+      ],
       Labels: {
         'com.docker.compose.service': service,
         'com.docker.compose.project': opts.project ?? opts.slug ?? 'demo-1',
@@ -101,7 +115,7 @@ describe('an approved export is encrypted only to the approval, and routed to th
   });
 
   it('refuses an approved export with no live colour, or a colour other than a or b', () => {
-    const noColour = approval.slice(0, -2);
+    const noColour = approval.slice(0, -4);
     expect(() => parseArgs([...base, ...noColour])).toThrow('--live-colour a or b');
     const badColour = approval.map((v) => (v === 'a' ? 'c' : v));
     expect(() => parseArgs([...base, ...badColour])).toThrow('--live-colour a or b');
@@ -123,9 +137,17 @@ describe('the container is the one that publishes the live port, as its ghost-<c
         inspected('demo-2-blue', { slug: 'demo-2', port: 4006, service: 'ghost-b' }),
       ],
       PICK,
-      { port: 4002, colour: 'a' }
+      { port: 4002, colour: 'a', hostname: HOST }
     );
     expect(picked).toMatchObject({ name: 'demo-1-blue', user: 'node', volume: 'demo-1-blue-content' });
+  });
+
+  it("refuses a previous customer's container in the same slot on the same port", () => {
+    // Same slug, project and port as the current customer; only the public address differs.
+    const previous = inspected('demo-1-previous', { port: 4002, service: 'ghost-a', host: PREVIOUS_HOST });
+    expect(() => pickDemoContainer([previous], PICK, { port: 4002, colour: 'a', hostname: HOST })).toThrow(
+      'no-demo-container'
+    );
   });
 
   it('reads the live colour when the slot has two colours running', () => {
@@ -135,14 +157,14 @@ describe('the container is the one that publishes the live port, as its ghost-<c
         inspected('demo-1-b', { port: 4004, service: 'ghost-b', volume: 'demo-1-content' }),
       ],
       PICK,
-      { port: 4004, colour: 'b' }
+      { port: 4004, colour: 'b', hostname: HOST }
     );
     expect(picked.name).toBe('demo-1-b');
   });
 
   it('refuses when no running container publishes the record port', () => {
     expect(() =>
-      pickDemoContainer([inspected('demo-1-a', { port: 4002 })], PICK, { port: 4999, colour: 'a' })
+      pickDemoContainer([inspected('demo-1-a', { port: 4002 })], PICK, { port: 4999, colour: 'a', hostname: HOST })
     ).toThrow('no-demo-container');
   });
 
@@ -154,7 +176,7 @@ describe('the container is the one that publishes the live port, as its ghost-<c
           inspected('demo-1-y', { port: 4002, service: 'ghost-a' }),
         ],
         PICK,
-        { port: 4002, colour: 'a' }
+        { port: 4002, colour: 'a', hostname: HOST }
       )
     ).toThrow('ambiguous-demo-container');
   });
@@ -163,7 +185,7 @@ describe('the container is the one that publishes the live port, as its ghost-<c
     expect(() =>
       pickDemoContainer([inspected('demo-1-a', { port: 4002, service: 'ghost-b' })], PICK, {
         port: 4002,
-        colour: 'a',
+        colour: 'a', hostname: HOST,
       })
     ).toThrow('service-not-colour');
   });
@@ -172,7 +194,7 @@ describe('the container is the one that publishes the live port, as its ghost-<c
     expect(() =>
       pickDemoContainer([inspected('other-a', { port: 4002, project: 'demo-9' })], PICK, {
         port: 4002,
-        colour: 'a',
+        colour: 'a', hostname: HOST,
       })
     ).toThrow('no-demo-container');
   });
@@ -181,7 +203,7 @@ describe('the container is the one that publishes the live port, as its ghost-<c
     expect(() =>
       pickDemoContainer([inspected('demo-9-a', { slug: 'demo-9', port: 4002 })], PICK, {
         port: 4002,
-        colour: 'a',
+        colour: 'a', hostname: HOST,
       })
     ).toThrow('no-demo-container');
   });
