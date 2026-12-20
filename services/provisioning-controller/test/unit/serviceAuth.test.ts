@@ -14,6 +14,7 @@ import {
   type Rig,
   type RunningService,
 } from '../support/serviceHarness.js';
+import { CONSENT } from './consentRecord.js';
 
 /**
  * The credential rules of the real service, call by call. This is the file the
@@ -28,7 +29,7 @@ const tenant = (credential: string | undefined): Record<string, string> =>
 const owner = (credential: string | undefined): Record<string, string> =>
   credential === undefined ? {} : { 'x-owner-credential': credential };
 const JSON_HEADER = { 'content-type': 'application/json' };
-const ASK = JSON.stringify({ tier: 'essentials' });
+const ASK = JSON.stringify({ tier: 'essentials', consent: CONSENT });
 
 beforeEach(async () => {
   rig = makeRig();
