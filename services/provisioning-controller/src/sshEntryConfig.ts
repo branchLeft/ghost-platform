@@ -58,6 +58,7 @@ const OPTIONAL_KEYS = [
   'maxOutputBytes',
   'maxPayloadBytes',
   'requireImageBeforeDeploy',
+  'offlineAttestation',
 ] as const;
 const ENDPOINT_KEYS = ['user', 'host', 'port'];
 
@@ -124,6 +125,9 @@ export function parseSshEntry(raw: unknown, problems: string[]): ParsedSshEntry 
     ...(raw['maxOutputBytes'] !== undefined && { maxOutputBytes: raw['maxOutputBytes'] as number }),
     ...(raw['maxPayloadBytes'] !== undefined && {
       maxPayloadBytes: raw['maxPayloadBytes'] as number,
+    }),
+    ...(raw['offlineAttestation'] !== undefined && {
+      offlineAttestation: raw['offlineAttestation'] as { endpoint: string; bucket: string },
     }),
     ...(raw['requireImageBeforeDeploy'] !== undefined && {
       requireImageBeforeDeploy: raw['requireImageBeforeDeploy'] as boolean,

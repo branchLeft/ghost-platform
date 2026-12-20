@@ -305,6 +305,23 @@ when none is configured.
   is asked and the deploy proceeds as before. Turn it on only for hosts that answer `image=`.
   `prefetchTenantImage` sends the `prefetch` verb with the image line; nothing in the plan calls it,
   so creating a site never fetches an image.
+- **The offline attestation check (off by default; workspace#3133).** Set
+  `"offlineAttestation": {"endpoint": "https://...", "bucket": "..."}` in the `sshEntry` section to
+  turn it on. Then `first-deploy` first reads the image's proof from the release-records bucket
+  (`readOfflineProof`, through the read-only `AwsCliProofStore`: the controller's own environment
+  holds the credentials, and nothing from them is logged): the index for the release, the manifest
+  and bundle it lists, each checked for size and sha256, the manifest's sha256 equal to the digest.
+  It then sends them in one JSON object, `{image, manifest, bundle}` with base64 parts, as the host's
+  `prefetch` (`SshEntryTransport.prefetchWithProof`), which the host verifies offline and records.
+  Refusals stop the plan by name before anything is deployed: `proof-missing`, `proof-ambiguous`,
+  `proof-too-large` (also when the request would exceed the host's 64 KiB), `proof-digest`,
+  `proof-mismatch`, `proof-index`; a host that answers `refused: WORD` stops it as
+  `HostProofRefusedError`; any other failure is retried. The host must run its matching switch
+  (`/etc/branchleft/tenant-attestation/enabled`), or its `prefetch` reads the one-line form and
+  refuses. With the section absent, nothing is read and the deploy proceeds as before.
+  The index is found by listing `release-records/v1/attestations/index/` for this digest, because
+  the controller's register holds no release version. The controller holds no storage key in code
+  today: the read key is a deployment step not yet provided.
 - **Placeholder media values** are made by `GeneratedTenantEntryInputs`, the one generator (see
   "The other secrets"). `MEDIA_PLACEHOLDER_NAMES` (in `src/plan.ts`) names the two secrets it fills
   for an `s3` media tenant, and the media step carries those names, never a value; `isPlaceholder`
