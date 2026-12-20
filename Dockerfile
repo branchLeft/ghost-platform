@@ -201,6 +201,23 @@ COPY --chown=node:node adapters/scanning-storage/ghost-core-overlay/theme-storag
 # can write to content.
 COPY --chown=node:node services/export-bundler/ghost-adapter/SchedulingDisabled.js services/export-bundler/ghost-adapter/scheduling-disabled.js /var/lib/ghost/current/core/server/adapters/scheduling/
 
+# The promotion import runner (services/export-bundler/src/siteImportCli.ts): one file, bundled from
+# the package's own TypeScript with the same pinned esbuild as the verdict host above. It runs
+# inside a promoted site's container (`node /opt/branchleft/export-bundler/site-import.cjs`) and
+# reads the site's migration key through Ghost's own database connection. Both are removed below.
+COPY services/export-bundler/src/ /tmp/site-import-build/services/export-bundler/src/
+RUN set -eux; \
+    mkdir -p /tmp/esbuild /opt/branchleft/export-bundler; \
+    cd /tmp/esbuild; \
+    wget -q -O esbuild.tgz https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.2.tgz; \
+    echo "e314d9af5154992a105b85c85a68addedcd0ad44d933e3773f45d5f3144e298179d177c8ef178ef74fb56d9bcdc3122e7d0f610d0551247e588603d517c03f1d  esbuild.tgz" | sha512sum -c -; \
+    tar -xzf esbuild.tgz; \
+    chmod +x /tmp/esbuild/package/bin/esbuild; \
+    /tmp/esbuild/package/bin/esbuild /tmp/site-import-build/services/export-bundler/src/siteImportCli.ts --bundle --platform=node --format=cjs --target=node22 --outfile=/opt/branchleft/export-bundler/site-import.cjs --log-level=warning; \
+    test -s /opt/branchleft/export-bundler/site-import.cjs; \
+    chown -R node:node /opt/branchleft/export-bundler; \
+    cd /; rm -rf /tmp/esbuild /tmp/site-import-build
+
 # The image editor for the admin post editor (vendor/kalotyp/README.md): Kalotyp
 # 0.2.6, MIT, vendored byte-for-byte. Guard first, copy second, as above: the
 # build fails if either pinned hash no longer matches the vendored bytes. No
