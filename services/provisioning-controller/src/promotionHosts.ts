@@ -5,10 +5,15 @@
  * `tenantEntryHost.ts`: a reply's exit status becomes a permanent refusal or a retry.
  *
  * Switched off by default: `promotionHostPorts` without `deps` makes every promotion step refuse
- * by name. Steps with no host yet (`drain-demo`, `take-first-dump`, `record-promoted`,
- * `retire-demo-name`, `reset-demo-slot`) refuse `not-built` with their name. A failure before the
- * promotion is recorded PROMOTED marks the promotion failed with the step's name, and nothing is
- * published: `publish-hostnames` is never reached.
+ * by name. `drain-demo` refuses `not-built` until a drain client is passed in `deps.drain`: the
+ * demo host's `/demo-drain` route is another change's. `record-promoted` is the controller's own
+ * record (`ProvisioningStore.markPromoted`), taken only when the import passed and the first dump
+ * and the publication are recorded. The portal's lifecycle retires the demo's name and resets its
+ * slot after it reads PROMOTED; this module does neither.
+ *
+ * A permanent refusal in a served step before PROMOTED marks the promotion failed with the step's
+ * name, undrains the demo (`/demo-undrain`), and nothing is published: `publish-hostnames` is
+ * never reached without the import passed.
  *
  * No bundle byte or key goes into a log, an error or a state record. The controller holds only
  * the one-time public key and the encrypted bundle, which it spools to disk until the import step
@@ -37,20 +42,23 @@ export const PROMOTION_STEP_IDS: readonly StepId[] = [
   'export-demo',
   'import-promotion',
   'confirm-import-status',
-  'take-first-dump',
   'record-promoted',
-  'retire-demo-name',
-  'reset-demo-slot',
 ];
 
-/** The steps with no host verb anywhere yet: they refuse by name. */
-const NOT_BUILT: ReadonlySet<StepId> = new Set<StepId>([
-  'drain-demo',
-  'take-first-dump',
-  'record-promoted',
-  'retire-demo-name',
-  'reset-demo-slot',
-]);
+/**
+ * The demo host's drain routes for one slot, as the broker will have them (`/demo-drain`,
+ * `/demo-undrain`). Each names the slot, the demo and the promotion; both are idempotent. The
+ * broker refuses a slot whose binding does not name the demo.
+ */
+export interface DemoDrainClient {
+  drain(slot: string, demoId: string, promotionId: string): Promise<void>;
+  undrain(slot: string, demoId: string, promotionId: string): Promise<void>;
+}
+
+/** Whether a plan step was recorded complete (not merely not applicable) under the run's history. */
+export interface StepRecords {
+  isComplete(stepKey: string): Promise<boolean>;
+}
 
 /** The controller's own promotion record and the demo facts the approval and the import need. */
 export interface PromotionSource {
@@ -86,9 +94,10 @@ export interface BundleSpool {
   drop(promotionId: string): Promise<void>;
 }
 
-/** Marks the promotion failed, with the name of the step that failed. */
+/** Marks the promotion failed, with the name of the step that failed; or PROMOTED, the controller's own record. */
 export interface PromotionMarks {
   markFailed(promotionId: string, step: StepId): Promise<void>;
+  markPromoted(promotionId: string): Promise<void>;
 }
 
 /** The tenant host's import verbs, as shared-infra#1661 has them: JSON for `import-key` and `import-status`, a header line then the bytes for `import`. */
@@ -117,6 +126,9 @@ export interface PromotionDeps {
   readonly marks: PromotionMarks;
   readonly tenant: TenantImportTransport;
   readonly demo: DemoExportTransport;
+  /** The drain client. Absent: `drain-demo` refuses `not-built` by name. */
+  readonly drain?: DemoDrainClient;
+  readonly steps: StepRecords;
   /** The colour the tenant's running site is on, for the import header. */
   colourOf(slug: string): Promise<'a' | 'b'>;
   now(): Date;
@@ -156,15 +168,33 @@ async function requirePromotion(deps: PromotionDeps, promotionId: string): Promi
   return record;
 }
 
+/** The steps a promotion's first dump and publication are recorded under, for PROMOTED. */
+const BEFORE_PROMOTED: readonly StepId[] = ['confirm-import-status', 'enrol-backups', 'publish-hostnames'];
+
 async function serve(deps: PromotionDeps, request: StepRequest): Promise<void> {
   const slot = text(request.inputs['slot']);
   if (slot === undefined) throw new PermanentStepError(`step ${request.id} has no slot to act on`);
   const promotionId = text(request.inputs['promotion_id']);
   const at = (): string => deps.now().toISOString();
-  if (NOT_BUILT.has(request.id)) throw new ImportRefusal('not-built', [request.id]);
   // A direct sign-up has no promotion steps in its plan, so none is asked of any host.
   if (promotionId === undefined) throw new ImportRefusal('not-a-promotion', [request.id]);
   switch (request.id) {
+    case 'drain-demo': {
+      const record = await requirePromotion(deps, promotionId);
+      if (deps.drain === undefined) throw new ImportRefusal('not-built', [request.id]);
+      await deps.drain.drain(slot, record.demo_id, promotionId);
+      return;
+    }
+    case 'record-promoted': {
+      const record = await requirePromotion(deps, promotionId);
+      for (const id of BEFORE_PROMOTED) {
+        if (!(await deps.steps.isComplete(`${record.tenant_id}/${id}`))) {
+          throw new ImportRefusal('step-not-recorded', [id]);
+        }
+      }
+      await deps.marks.markPromoted(promotionId);
+      return;
+    }
     case 'import-key': {
       await requirePromotion(deps, promotionId);
       const attemptId = (deps.newAttemptId ?? randomUUID)();
@@ -234,6 +264,21 @@ async function serve(deps: PromotionDeps, request: StepRequest): Promise<void> {
   }
 }
 
+/**
+ * Undrains the demo after a failure before PROMOTED. Nothing is undrained when the promotion has no
+ * record (then nothing was drained for it). A failed undrain is said by name: the demo may still be drained.
+ */
+async function undrainAfterFailure(deps: PromotionDeps, slot: string, promotionId: string): Promise<void> {
+  if (deps.drain === undefined) return;
+  const record = await deps.source.record(promotionId);
+  if (record === undefined) return;
+  try {
+    await deps.drain.undrain(slot, record.demo_id, promotionId);
+  } catch {
+    throw new PermanentStepError('undrain of the demo failed after a promotion failure: the demo may still be drained');
+  }
+}
+
 /** Runs one promotion step, and marks the promotion failed with the step's name on a refusal. */
 async function runStep(deps: PromotionDeps | undefined, request: StepRequest): Promise<void> {
   if (deps === undefined) {
@@ -245,6 +290,8 @@ async function runStep(deps: PromotionDeps | undefined, request: StepRequest): P
     const promotionId = text(request.inputs['promotion_id']);
     if (promotionId !== undefined && (error instanceof PermanentStepError || error instanceof ImportRefusal)) {
       await deps.marks.markFailed(promotionId, request.id);
+      const slot = text(request.inputs['slot']);
+      if (slot !== undefined) await undrainAfterFailure(deps, slot, promotionId);
     }
     if (error instanceof ImportRefusal) {
       throw new PermanentStepError(`${request.id}: ${error.message}`);
