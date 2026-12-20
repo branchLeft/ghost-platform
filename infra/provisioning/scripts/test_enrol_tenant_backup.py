@@ -788,15 +788,18 @@ class RefusalGateTests(WorldCase):
 
 
 class StateTests(WorldCase):
-    def test_already_enrolled_changes_nothing_and_mints_no_second_key(self) -> None:
+    def test_a_second_run_with_a_verified_dump_changes_nothing_and_answers_enrolled(self) -> None:
         world = self.world
         self.assertEqual(world.enrol("bravo"), 0, world.stderr)
         before = world.state()
         minted = len(world.minted)
+        starts = [a for a in world.runner.systemctl_calls() if a[1] == "start"]
         self.assertEqual(world.enrol("bravo"), 0, world.stderr)
-        self.assertIn("already enrolled", world.stdout)
+        self.assertIn('"status": "enrolled"', world.stdout)
+        self.assertIn("dumps/bravo/", world.stdout)
         self.assertEqual(len(world.minted), minted)
         self.assertEqual(world.state(), before)
+        self.assertEqual([a for a in world.runner.systemctl_calls() if a[1] == "start"], starts)
 
     def test_each_half_enrolled_shape_is_refused_with_exit_three_and_overwrites_nothing(self) -> None:
         world = self.world
@@ -819,6 +822,59 @@ class StateTests(WorldCase):
                 self.assertEqual(world.minted, [])
                 self.assertEqual(world.state(), before)
                 self.assertIn("half enrolled", world.stderr)
+
+
+class HealedByTheNextRunTests(WorldCase):
+    """A customer whose first dump failed is completed by the next run, not stranded.
+
+    Written first, red at a19c3e37: the second run found everything in place, said
+    `already-enrolled` and never asked for, or checked, a dump.
+    """
+
+    def _fail_the_first_dump(self, how) -> None:
+        world = self.world
+        world.runner.on_start = how
+        self.assertEqual(world.enrol("bravo"), et.EXIT_FIRST_DUMP, world.stderr)
+        world.runner.on_start = world.service_dump
+
+    def test_after_a_failed_unit_the_next_run_takes_the_dump_and_answers_enrolled(self) -> None:
+        world = self.world
+        self._fail_the_first_dump(lambda unit: 1)
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+        self.assertIn('"status": "enrolled"', world.stdout)
+        self.assertNotIn("already-enrolled", world.stdout)
+        self.assertEqual(len(world.minted), 1, "no second key")
+        self.assertIn("opens with the tenant's own key", world.stdout)
+
+    def test_after_a_unit_that_made_nothing_the_next_run_takes_the_dump(self) -> None:
+        world = self.world
+        self._fail_the_first_dump(lambda unit: 0)
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+        self.assertIn('"status": "enrolled"', world.stdout)
+
+    def test_after_a_run_that_waited_for_the_nightly_the_next_run_uses_the_nightly_dump(self) -> None:
+        world = self.world
+        world.runner.nightly_state = "activating"
+        self.assertEqual(world.enrol("bravo"), et.EXIT_FIRST_DUMP, world.stderr)
+        world.runner.nightly_state = "inactive"
+        world.service_dump("branchleft-backup-worker-first-dump@bravo.service")  # the nightly run's dump
+        starts = [a for a in world.runner.systemctl_calls() if a[1] == "start"]
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+        self.assertIn('"status": "enrolled"', world.stdout)
+        self.assertEqual([a for a in world.runner.systemctl_calls() if a[1] == "start"], starts)
+
+    def test_a_dump_that_opens_with_another_key_is_still_refused(self) -> None:
+        world = self.world
+        self._fail_the_first_dump(lambda unit: 1)
+        world.dump_to("bravo", world.alpha_recipient, stamp="29990101T000000Z")
+        self.assertEqual(world.enrol("bravo"), et.EXIT_WRONG_KEY, world.stderr)
+        self.assertEqual(world.enrolled_in_lists("bravo"), (False, False))
+
+    def test_a_second_customer_after_the_first_is_enrolled_the_same_way(self) -> None:
+        world = self.world
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+        self.assertEqual(world.enrol("charlie"), 0, world.stderr)
+        self.assertEqual(len(world.minted), 2)
 
 
 class RepairTests(WorldCase):

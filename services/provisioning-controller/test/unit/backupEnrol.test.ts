@@ -12,6 +12,8 @@ import {
 } from '../../src/backupEnrol.js';
 import { PermanentStepError, StepPendingError } from '../../src/errors.js';
 import type { StepRequest } from '../../src/executePorts.js';
+import { ControllerHost } from '../../src/controllerHost.js';
+import { RunConfigError, parseRunConfig } from '../../src/index.js';
 
 const GOLDEN = join(import.meta.dirname, '..', 'contract', 'backup-enrol.golden.json');
 /** The same hash is pinned in shared-infra's contract test: both sides read the same bytes. */
@@ -148,6 +150,15 @@ describe('BackupEnrolHost', () => {
     expect(receipts.got).toEqual([]);
   });
 
+  it('an already-enrolled result asks again with a new request id: nothing is stranded', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const id = await requestId('demo-tenant');
+    await writeResult('demo-tenant', { code: 0, id, status: 'already-enrolled' });
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    expect(await requestId('demo-tenant')).not.toBe(id);
+  });
+
   it('an enrolled result without a dump is refused: no receipt', async () => {
     const receipts = new Receipts();
     const { host } = hostWith(receipts);
@@ -237,5 +248,51 @@ describe('FileBackupReceipts', () => {
       dump: 'drill:spares/x.dump',
     });
     expect((await readFile(path, 'utf8')).trim().split('\n')).toHaveLength(1);
+  });
+});
+
+describe('the exchange directory belongs to the root side', () => {
+  it('never makes the requests directory: root made it, with the controller as its owner', async () => {
+    await rm(join(base, 'requests'), { recursive: true });
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toThrow();
+    expect(await readdir(base)).not.toContain('requests');
+  });
+
+  it('a missing requests directory is a wait that names it, not a refusal', async () => {
+    await rm(join(base, 'requests'), { recursive: true });
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toThrow(/requests directory/);
+  });
+});
+
+describe('the controller side is off unless the configuration names the exchange', () => {
+  const GOOD_CONFIG = {
+    stateFile: '/STATE_DIR_PLACEHOLDER/state.jsonl',
+    approvalsFile: '/FILES_PLACEHOLDER/approvals.json',
+    registerFile: '/FILES_PLACEHOLDER/register.json',
+    hosts: {},
+  };
+
+  it('has no exchange by default', () => {
+    expect(parseRunConfig(GOOD_CONFIG).backupEnrolDir).toBeUndefined();
+  });
+
+  it('takes an absolute directory and refuses a relative one', () => {
+    expect(
+      parseRunConfig({ ...GOOD_CONFIG, backupEnrolDir: '/var/lib/branchleft/backup-enrol' })
+        .backupEnrolDir
+    ).toBe('/var/lib/branchleft/backup-enrol');
+    expect(() => parseRunConfig({ ...GOOD_CONFIG, backupEnrolDir: 'relative/dir' })).toThrow(
+      RunConfigError
+    );
+  });
+
+  it('with no exchange the step waits and says why, instead of waiting silently', async () => {
+    const fallback = { run: async () => undefined };
+    const keys = { ensure: async () => undefined } as never;
+    const host = new ControllerHost(keys, fallback);
+    await expect(host.run(step('demo-tenant'))).rejects.toThrow(/backupEnrolDir/);
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
   });
 });

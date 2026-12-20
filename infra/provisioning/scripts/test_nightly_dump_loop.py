@@ -140,56 +140,30 @@ class TenantSourceTests(unittest.TestCase):
         self.assertEqual(loop.main([]), 1)
 
 
-class UnlistedEscrowTests(unittest.TestCase):
-    """An escrowed identity missing from the list is reported after the listed tenants are dumped,
-    unless its enrolment is still in progress."""
+class NightlyDoesNotReadTheKeyDirectoryTests(unittest.TestCase):
+    """The nightly run is the service account's. The escrowed-identity directory is root's alone
+    (0700), so reading it there crashes the run before any customer is dumped. Written first, red
+    at a19c3e37, where main() listed that directory and died on PermissionError."""
 
-    DAY = 24 * 3600
+    def test_the_run_dumps_the_listed_tenants_with_the_identity_directory_closed(self) -> None:
+        real_listdir = os.listdir
 
-    def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.identity_dir = pathlib.Path(tmp.name)
+        def closed(path: str | os.PathLike[str] = ".") -> list[str]:
+            if "restore-drill" in str(path):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_listdir(path)
 
-    def escrow(self, tenant: str, *, age_s: float = DAY) -> None:
-        path = self.identity_dir / f"{tenant}.key"
-        path.write_text("not a real identity")
-        past = time.time() - age_s
-        os.utime(path, (past, past))
-
-    def test_an_escrowed_tenant_missing_from_the_list_is_reported(self) -> None:
-        self.escrow("bravo")
-        self.escrow("alpha")
-        self.assertEqual(
-            loop.escrowed_tenants_not_listed(str(self.identity_dir), ["alpha"], now=time.time()),
-            ["bravo"],
-        )
-
-    def test_an_enrolment_in_progress_is_not_an_alarm(self) -> None:
-        self.escrow("bravo", age_s=60)
-        self.assertEqual(loop.escrowed_tenants_not_listed(str(self.identity_dir), [], now=time.time()), [])
-
-    def test_a_partial_or_temporary_file_is_not_an_escrow(self) -> None:
-        (self.identity_dir / ".bravo.key.tmp").write_text("x")
-        self.assertEqual(loop.escrowed_tenants_not_listed(str(self.identity_dir), [], now=time.time()), [])
-
-    def test_no_directory_means_nothing_is_escrowed(self) -> None:
-        missing = str(self.identity_dir / "absent")
-        self.assertEqual(loop.escrowed_tenants_not_listed(missing, ["alpha"], now=time.time()), [])
-
-    def test_listed_tenants_are_dumped_before_the_alert_and_the_run_alerts(self) -> None:
-        self.escrow("bravo")
         with mock.patch.object(loop, "run_nightly_loop", return_value=[]) as dumped, mock.patch.object(
             loop, "RemoteMysqldumpTransport"
         ), mock.patch.object(loop, "_RunLock"), mock.patch.dict(
             os.environ,
             {"BACKUP_WORKER_DB_HOST": "h", "BACKUP_WORKER_MYSQL_USER": "u", "BACKUP_WORKER_MYSQL_SSL_CA": "c", "DB_DUMP_MYSQL_PWD": "p"},
-        ), mock.patch.object(loop.br, "load_recipients", return_value={}), mock.patch("sys.stderr", new=io.StringIO()) as err:
-            code = loop.main(["--tenant", "alpha", "--identity-dir", str(self.identity_dir)])
+        ), mock.patch.object(loop.br, "load_recipients", return_value={}), mock.patch.object(
+            os, "listdir", closed
+        ), mock.patch("sys.stderr", new=io.StringIO()):
+            code = loop.main(["--tenant", "alpha"])
         dumped.assert_called_once()
-        self.assertEqual(list(dumped.call_args.kwargs["tenants"]), ["alpha"])
-        self.assertEqual(code, loop.EXIT_UNLISTED_ESCROW)
-        self.assertIn("bravo", err.getvalue())
+        self.assertEqual(code, 0)
 
 
 class _RealProducerLoopTestCase(unittest.TestCase):
