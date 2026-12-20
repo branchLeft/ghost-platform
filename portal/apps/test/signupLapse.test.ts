@@ -1,3 +1,4 @@
+import { CONSENT } from './consentFixture.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb, TenantNotRegisteredError } from 'ghost-platform-portal-data/owner';
 import {
@@ -64,7 +65,7 @@ const ADDRESS = 'someone@example.test';
 
 /** Asks the mock for an essentials request for `tenantId` and returns its id. */
 function requestFor(tenantId: string): string {
-  const outcome = rig!.mock.store.createRequest(tenantId, 'essentials');
+  const outcome = rig!.mock.store.createRequest(tenantId, 'essentials', CONSENT);
   if (outcome.kind !== 'recorded') throw new Error(`the mock refused a request: ${outcome.kind}`);
   return outcome.request.request_id;
 }

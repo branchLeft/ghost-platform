@@ -1,3 +1,4 @@
+import { CONSENT } from './consentFixture.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import {
@@ -36,7 +37,7 @@ describe('an approval waiting for payment holds the expiry back', () => {
   it('frees nothing while an API-held approval for an unpaid sign-up is waiting', async () => {
     rig = await startRig({ registered: [TENANT_A] });
     await makeLapsedSignup(fx, TENANT_THREE, '45 days');
-    const outcome = rig.mock.store.createRequest(TENANT_THREE, 'essentials');
+    const outcome = rig.mock.store.createRequest(TENANT_THREE, 'essentials', CONSENT);
     if (outcome.kind !== 'recorded') throw new Error(`the mock refused a request: ${outcome.kind}`);
     rig.mock.store.approve(outcome.request.request_id, ADDRESS);
     const lines: string[] = [];

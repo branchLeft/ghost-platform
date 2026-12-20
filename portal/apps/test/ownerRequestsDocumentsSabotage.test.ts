@@ -1,3 +1,4 @@
+import { CONSENT } from './consentFixture.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { DocumentsGate } from 'ghost-platform-provisioning-controller/documents-gate';
 import { createDocumentsGate } from '../src/provisioning/documentsGate.js';
@@ -31,7 +32,7 @@ async function refusalShown(
   readonly page: string;
 }> {
   rig = await startRig({ documents });
-  rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+  rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
   const screen = make(
     { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
     OWNER_ORG,

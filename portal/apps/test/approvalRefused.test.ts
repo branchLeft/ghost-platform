@@ -1,3 +1,4 @@
+import { CONSENT } from './consentFixture.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   NoPlacementCapacityError,
@@ -36,7 +37,7 @@ async function refusing(refusal: Error, lands: string): Promise<{ calls: () => n
     },
   });
   rig = started;
-  started.mock.store.createRequest(TENANT_ONE, 'essentials');
+  started.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
   const reply = await started.post(await started.ownerBrowser(), '/requests/approve', {
     request_id: requestId(1),
   });

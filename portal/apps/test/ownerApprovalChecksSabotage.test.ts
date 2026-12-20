@@ -1,3 +1,4 @@
+import { CONSENT } from './consentFixture.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { TenantNotPaidError, type ApprovalReadiness } from 'ghost-platform-portal-data/owner';
 import { createApprovalReconciler } from '../src/console/approvalReconcile.js';
@@ -65,7 +66,7 @@ async function drive(
   record?: () => Promise<unknown>
 ): Promise<Drive> {
   rig = await startRig();
-  rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+  rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
   let paid = 0;
   const screen = make(
     { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
@@ -192,7 +193,7 @@ describe('sabotage: the one click pays only when nothing else stands in the way'
 describe('sabotage: Approve is off when a rule stands in the way', () => {
   const queue = async (make: typeof createRequestsScreen): Promise<string> => {
     rig = await startRig();
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
     const screen = make(
       { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
       OWNER_ORG,
@@ -228,7 +229,7 @@ describe('sabotage: an approval the database holds back is waiting, not failed',
     reconcile: typeof createApprovalReconciler
   ): Promise<{ readonly click: string; readonly pass: unknown }> => {
     rig = await startRig({ recordFails: true });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
     const refuse = () => Promise.reject(new TenantNotPaidError());
     const screen = make(
       { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
@@ -296,7 +297,7 @@ describe('sabotage: the rules hold with no estate settings', () => {
   ): Promise<{ readonly approveCalls: number; readonly location: string | null }> => {
     // No estate; the tenant is unpaid as far as the database's own look is concerned.
     rig = await startRig({ build, readiness: () => Promise.resolve(UNPAID) });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
     const reply = await rig.post(await rig.ownerBrowser(), '/requests/approve', {
       request_id: requestId(1),
     });

@@ -1,3 +1,4 @@
+import { CONSENT } from './consentFixture.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { OWNER_ORG } from './idp.js';
 import {
@@ -34,7 +35,7 @@ function demoOf(r: Rig): string {
 describe('Approve sends the verified sign-up address with the call', () => {
   it('the API receives the address of the demo the request came from, and the owner presses once', async () => {
     rig = await startRig();
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const demo = demoOf(rig);
     const browser = await rig.ownerBrowser();
     const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
@@ -46,8 +47,8 @@ describe('Approve sends the verified sign-up address with the call', () => {
 
   it('each request carries its own demo address, never another request’s', async () => {
     rig = await startRig();
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const [one, two] = rig.mock.store.listRequests('pending');
     const browser = await rig.ownerBrowser();
     await rig.post(browser, '/requests/approve', { request_id: requestId(2) });
@@ -60,7 +61,7 @@ describe('Approve sends the verified sign-up address with the call', () => {
 
   it('a replayed Approve for an approved request still answers the same page and sends no address', async () => {
     rig = await startRig();
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const browser = await rig.ownerBrowser();
     await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
     const replay = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
@@ -73,12 +74,12 @@ describe('Approve sends the verified sign-up address with the call', () => {
   it('a request whose demo has no address on record is not approved, and the log names no address', async () => {
     rig = undefined;
     const probe = await startRig();
-    probe.mock.store.createRequest(TENANT_TWO, 'essentials');
+    probe.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const demo = demoOf(probe);
     await probe.close();
 
     rig = await startRig({ demosWithoutRequest: [demo] });
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const browser = await rig.ownerBrowser();
     const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.status).toBe(400);
@@ -104,7 +105,7 @@ describe('Approve sends the verified sign-up address with the call', () => {
       make: typeof createRequestsScreen
     ): Promise<{ seen: (string | undefined)[]; refused: boolean }> => {
       rig = await startRig();
-      rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+      rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
       const screen = make(
         { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
         OWNER_ORG,
