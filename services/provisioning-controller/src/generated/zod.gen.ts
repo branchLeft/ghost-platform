@@ -128,7 +128,7 @@ export const zProblemBody = z.object({
     title: z.string()
 });
 
-export const zPromotionRequestState = z.enum(['pending', 'approved']);
+export const zPromotionRequestState = z.enum(['pending', 'approved', 'failed']);
 
 /**
  * `essentials` asks for the Essentials tier. `professional-enquiry` opens the dialogue about the Professional tier and promotes nothing.
@@ -217,10 +217,19 @@ export const zDepartureList = z.object({
     items: z.array(zDeparture)
 });
 
+export const zPromotionFailure = z.object({
+    failed_at: z.iso.datetime(),
+    reason: z.string(),
+    step: z.string()
+});
+
 export const zPromotionRequest = z.object({
     approval: zApproval.nullable(),
     consent: zConsentRecord.nullable(),
     demo_id: zUuid,
+    earlier_approvals: z.array(zApproval),
+    earlier_failures: z.array(zPromotionFailure),
+    failure: zPromotionFailure.nullable(),
     repeat_consents: z.array(zConsentRecord),
     request_id: zUuid,
     requested_at: z.iso.datetime(),

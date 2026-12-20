@@ -34,11 +34,20 @@ export const APPROVALS_FILE = 'approvals.json';
  */
 export const OWNERS_FILE = 'owners.json';
 
+// A request written by an earlier release lacks the fields added since: each reads as none, never as an error.
+const zStoredRequest = zPromotionRequest.extend({
+  consent: zPromotionRequest.shape.consent.default(null),
+  repeat_consents: zPromotionRequest.shape.repeat_consents.default([]),
+  earlier_approvals: zPromotionRequest.shape.earlier_approvals.default([]),
+  failure: zPromotionRequest.shape.failure.default(null),
+  earlier_failures: zPromotionRequest.shape.earlier_failures.default([]),
+});
+
 const zState = z.strictObject({
   version: z.literal(1),
   sequence: z.number().int().nonnegative(),
   tenants: z.array(z.strictObject({ tenant: zTenant, demo: zDemo })),
-  requests: z.array(zPromotionRequest),
+  requests: z.array(zStoredRequest),
   // A state written before tickets existed has none.
   tickets: z.array(zTicket).default([]),
   // A state written before departures existed has none.
