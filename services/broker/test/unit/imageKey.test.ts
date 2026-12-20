@@ -86,4 +86,51 @@ describe('the image-only key (ops1 pushes images, nothing else)', () => {
     expect(res.status).toBe(401);
     expect(broker.imageLoader.calls).toHaveLength(0);
   });
+
+  it('RED-GUARD: an image-key push under the free-space floor is refused by name (507)', async () => {
+    const imageKey = generateTestKeyPair();
+    broker = await startTestBroker({
+      imageKey: imageKey.publicKeyRaw,
+      wrapDeps: (deps) => ({
+        ...deps,
+        imagePush: { ...deps.imagePush, minFreeBytes: 1000, freeBytes: async () => 1000 },
+      }),
+    });
+    const now = Math.floor(broker.nowMs() / 1000);
+    const headers = signHeaders(imageKey, 'POST', '/image', imagePushManifest(DIGEST, SIZE), now);
+    const res = await fetch(`${broker.baseUrl}/image`, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'X-Image-Digest': DIGEST,
+        'X-Image-Size': SIZE,
+        'Content-Type': 'application/octet-stream',
+      },
+      body: TAR,
+    });
+    expect(res.status).toBe(507);
+    expect(broker.imageLoader.calls).toHaveLength(0);
+  });
+
+  it('the main key is not floored: the same low disk still takes its push (as on main)', async () => {
+    broker = await startTestBroker({
+      imageKey: generateTestKeyPair().publicKeyRaw,
+      wrapDeps: (deps) => ({
+        ...deps,
+        imagePush: { ...deps.imagePush, minFreeBytes: 1000, freeBytes: async () => 1000 },
+      }),
+    });
+    const headers = broker.signImagePushHeaders(DIGEST, SIZE);
+    const res = await fetch(`${broker.baseUrl}/image`, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'X-Image-Digest': DIGEST,
+        'X-Image-Size': SIZE,
+        'Content-Type': 'application/octet-stream',
+      },
+      body: TAR,
+    });
+    expect(res.status).toBe(200);
+  });
 });

@@ -146,8 +146,10 @@ export type ImageHeaders =
     }
   | { readonly ok: false; readonly status: 400 | 413; readonly body: { readonly error: string } };
 
+/** Which key signed the push: the floor applies to the image-only key, never to the main key. */
 export type ImageAuthResult =
-  { readonly ok: true } | { readonly ok: false; readonly reason: string };
+  | { readonly ok: true; readonly key: 'main' | 'image' }
+  | { readonly ok: false; readonly reason: string };
 
 /** What `receiveImage` ends in: the status and JSON body to send, nothing written yet. */
 export type ImageReceipt =
@@ -210,7 +212,7 @@ export function authenticateImagePush(
   const method = req.method ?? '';
   const manifest = imagePushManifest(headers.digest, headers.size);
   const result = verifyRequest(auth, method, IMAGE_PUSH_PATH, authHeaders(req), manifest);
-  if (result.ok) return { ok: true };
+  if (result.ok) return { ok: true, key: 'main' };
   if (auth.imageVerifyKey !== undefined) {
     const imageOnly = verifyRequest(
       { ...auth, verifyKey: auth.imageVerifyKey },
@@ -219,7 +221,7 @@ export function authenticateImagePush(
       authHeaders(req),
       manifest
     );
-    if (imageOnly.ok) return { ok: true };
+    if (imageOnly.ok) return { ok: true, key: 'image' };
   }
   return { ok: false, reason: result.reason };
 }
@@ -231,6 +233,37 @@ export function authenticateImagePush(
  * on exactly one path below, and only after the freshly computed digest of
  * every byte received equals the digest the caller declared and signed for.
  */
+/**
+ * The free-space floor for a push that the image-only key signed. Returns the refusal (507, by
+ * name) when the image would leave under the floor on the spool's disk or on Docker's data root,
+ * or when either cannot be read; null when the push may proceed. The main key's pushes are never
+ * checked here: they are as they are on main.
+ */
+export async function floorRefusal(
+  deps: ImagePushDeps,
+  declaredBytes: number
+): Promise<{ readonly status: 507; readonly body: { readonly error: string } } | null> {
+  const floor = deps.minFreeBytes ?? IMAGE_MIN_FREE_BYTES;
+  const freeBytes = deps.freeBytes ?? statfsFreeBytes;
+  const dirs = deps.storeDir === undefined ? [deps.tmpDir] : [deps.tmpDir, deps.storeDir];
+  let free: number;
+  try {
+    free = Math.min(...(await Promise.all(dirs.map((dir) => freeBytes(dir)))));
+  } catch {
+    return {
+      status: 507,
+      body: { error: 'refused: the free space could not be read for the image key' },
+    };
+  }
+  if (free - declaredBytes < floor) {
+    return {
+      status: 507,
+      body: { error: 'refused: the free space after this image would fall under the floor' },
+    };
+  }
+  return null;
+}
+
 export async function receiveImage(
   deps: ImagePushDeps,
   req: IncomingMessage,
@@ -255,21 +288,6 @@ export async function receiveImage(
   try {
     // Refused before a byte is written: the image must leave the floor's
     // worth of disk free, so a stolen key cannot fill the demo host's disk.
-    const floor = deps.minFreeBytes ?? IMAGE_MIN_FREE_BYTES;
-    const freeBytes = deps.freeBytes ?? statfsFreeBytes;
-    const dirs = deps.storeDir === undefined ? [deps.tmpDir] : [deps.tmpDir, deps.storeDir];
-    const free = Math.min(...(await Promise.all(dirs.map((dir) => freeBytes(dir)))));
-    if (free - declaredBytes < floor) {
-      req.resume();
-      deps.log(
-        `image push refused: ${declaredBytes} bytes would leave under the ${floor}-byte floor`
-      );
-      return {
-        status: 507,
-        body: { error: 'refused: the free space after this image would fall under the floor' },
-      };
-    }
-
     const tarPath = join(deps.tmpDir, IMAGE_STAGING_FILENAME);
     const hash = createHash('sha256');
     let received = 0;
@@ -357,6 +375,14 @@ export async function handleImagePush(
     deps.log(`refused POST ${IMAGE_PUSH_PATH}: ${authResult.reason}`);
     sendJson(res, 401, { error: authResult.reason });
     return;
+  }
+  if (authResult.key === 'image') {
+    const refusal = await floorRefusal(deps, headers.declaredBytes);
+    if (refusal !== null) {
+      req.resume();
+      sendJson(res, refusal.status, refusal.body);
+      return;
+    }
   }
   const receipt = await receiveImage(deps, req, headers);
   sendJson(res, receipt.status, receipt.body);
