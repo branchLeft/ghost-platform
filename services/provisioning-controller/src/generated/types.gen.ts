@@ -39,7 +39,20 @@ export type ApprovePromotionRequest = {
     signup_address?: string;
 };
 
+/**
+ * The customer's consent to one exact text, as the portal recorded it. The portal makes `id` and `recorded_at`; a browser's own values are never used.
+ */
+export type ConsentRecord = {
+    id: Uuid;
+    recorded_at: string;
+    /**
+     * Names the exact words the customer was shown. A change of words is a new version; the old text stays findable under its own version.
+     */
+    wording_version: string;
+};
+
 export type CreatePromotionRequest = {
+    consent?: ConsentRecord;
     tier: PromotionTier;
 };
 
@@ -124,7 +137,7 @@ export type ErrorBody = {
 /**
  * A machine-readable reason. A caller branches on this and never on wording; the service sends no prose.
  */
-export type ErrorCode = 'unauthenticated' | 'forbidden' | 'tenant-not-found' | 'demo-not-found' | 'request-not-found' | 'demo-not-promotable' | 'request-already-open' | 'not-approvable' | 'ticket-not-found' | 'illegal-transition' | 'ticket-limit' | 'documents-not-accepted' | 'documents-gate-not-configured';
+export type ErrorCode = 'unauthenticated' | 'forbidden' | 'tenant-not-found' | 'demo-not-found' | 'request-not-found' | 'demo-not-promotable' | 'request-already-open' | 'not-approvable' | 'ticket-not-found' | 'illegal-transition' | 'ticket-limit' | 'documents-not-accepted' | 'documents-gate-not-configured' | 'consent-missing';
 
 export type MoveTicket = {
     state: TicketState;
@@ -144,6 +157,10 @@ export type PromotionRequest = {
      * The approval, once there is one; null while `pending`.
      */
     approval: Approval | null;
+    /**
+     * The consent recorded with the request; null when none was recorded. An `essentials` request with null consent cannot be approved.
+     */
+    consent: ConsentRecord | null;
     demo_id: Uuid;
     request_id: Uuid;
     requested_at: string;
@@ -331,7 +348,7 @@ export type ApprovePromotionRequestErrors = {
      */
     404: ErrorBody;
     /**
-     * `not-approvable`: the request is a `professional-enquiry`. Or `documents-not-accepted`: the tenant has not accepted the current version of every document, and `pending_documents` names each one (nothing is recorded). Or `documents-gate-not-configured`: this deployment has no way to read acceptance yet, so no promotion goes ahead (nothing is recorded).
+     * `not-approvable`: the request is a `professional-enquiry`. Or `documents-not-accepted`: the tenant has not accepted the current version of every document, and `pending_documents` names each one (nothing is recorded). Or `documents-gate-not-configured`: this deployment has no way to read acceptance yet, so no promotion goes ahead (nothing is recorded). Or `consent-missing`: the request holds no consent record, because it was recorded without one, so nothing is recorded and the request stays `pending`.
      */
     409: ErrorBody;
 };
