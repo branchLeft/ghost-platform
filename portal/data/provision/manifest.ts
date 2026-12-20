@@ -515,7 +515,11 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: CONTROLLER_FACT,
       grants: [
         { grantee: 'controllerRole', privileges: ['INSERT'] },
-        { grantee: 'provisionerRole', privileges: ['SELECT'] },
+        {
+          grantee: 'provisionerRole',
+          privileges: ['SELECT'],
+          columns: ['fact_id', 'kind', 'request_id', 'hostname', 'recorded_at'],
+        },
       ],
     },
     // The controller's read of the approvals of a move. The portal service (the
@@ -525,8 +529,31 @@ export function manifest(major: number, database: string): readonly ManifestObje
       identity: 'portal.move_approval',
       since: CONTROLLER_FACT,
       grants: [
-        { grantee: 'controllerRole', privileges: ['SELECT'] },
-        { grantee: 'ownerRole', privileges: ['INSERT', 'SELECT'] },
+        {
+          grantee: 'controllerRole',
+          privileges: ['SELECT'],
+          columns: [
+            'approval_id',
+            'request_id',
+            'tenant_id',
+            'demo_name',
+            'state',
+            'consent_recorded_at',
+            'approved_at',
+            'signature',
+          ],
+        },
+        {
+          grantee: 'provisionerRole',
+          privileges: ['SELECT'],
+          columns: ['request_id', 'demo_name', 'state'],
+        },
+        { grantee: 'ownerRole', privileges: ['INSERT'] },
+        {
+          grantee: 'ownerRole',
+          privileges: ['SELECT'],
+          columns: ['approval_id', 'request_id', 'state', 'consent_recorded_at'],
+        },
         { grantee: 'ownerRole', privileges: ['UPDATE'], columns: ['state', 'consent_recorded_at'] },
       ],
     },
@@ -1103,6 +1130,7 @@ export const POLICIES: readonly PolicyEntry[] = [
   policy('portal.health_reading', 'tenant_isolation', HEALTH, '*', `(${BOUND})`, `(${BOUND})`),
   policy('portal.move_approval', 'tenant_isolation', CONTROLLER_FACT, '*', `(${BOUND})`, `(${BOUND})`),
   policy('portal.move_approval', 'controller_read', CONTROLLER_FACT, 'r', 'true', 'null', 'controllerRole'),
+  policy('portal.move_approval', 'provisioner_read', CONTROLLER_FACT, 'r', 'true', 'null', 'provisionerRole'),
   policy(
     'portal.support_access_reading',
     'tenant_isolation',
@@ -1623,6 +1651,10 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'default recorded_at clock_timestamp()',
       "constraint move_approval_demo_name_shape CHECK (((length(demo_name) >= 1) AND (length(demo_name) <= 100)))",
       "constraint move_approval_state_known CHECK ((state = ANY (ARRAY['live'::text, 'ended'::text])))",
+      "constraint move_approval_approved_whole_seconds CHECK ((approved_at = date_trunc('second'::text, approved_at)))",
+      'constraint move_approval_signature_shape CHECK (((signature IS NULL) OR ((length(signature) >= 1) AND (length(signature) <= 4096))))',
+      'column approved_at timestamp with time zone notnull=true ' + PLAIN,
+      'column signature text notnull=false ' + PLAIN,
       'constraint move_approval_pkey PRIMARY KEY (approval_id)',
       'constraint move_approval_tenant_id_tenant_register_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES portal.tenant_register(tenant_id)',
       "index portal.move_approval_one_live CREATE UNIQUE INDEX move_approval_one_live ON portal.move_approval USING btree (request_id) WHERE (state = 'live'::text)",

@@ -24,10 +24,16 @@ CREATE TABLE "portal"."move_approval" (
 	"demo_name" text NOT NULL,
 	"state" text NOT NULL,
 	"consent_recorded_at" timestamp with time zone,
+	"approved_at" timestamp with time zone NOT NULL,
+	"signature" text,
 	"recorded_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
 	CONSTRAINT "move_approval_tenant_id_tenant_register_tenant_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "portal"."tenant_register"("tenant_id"),
 	CONSTRAINT "move_approval_state_known" CHECK ("portal"."move_approval"."state" IN ('live', 'ended')),
-	CONSTRAINT "move_approval_demo_name_shape" CHECK (length("portal"."move_approval"."demo_name") BETWEEN 1 AND 100)
+	CONSTRAINT "move_approval_demo_name_shape" CHECK (length("portal"."move_approval"."demo_name") BETWEEN 1 AND 100),
+	-- Whole seconds: the signed expiry is approved_at plus 24 hours, computed from this value.
+	CONSTRAINT "move_approval_approved_whole_seconds" CHECK ("portal"."move_approval"."approved_at" = date_trunc('second', "portal"."move_approval"."approved_at")),
+	-- The approval's signature (SSHSIG text, public); null only where signing is off.
+	CONSTRAINT "move_approval_signature_shape" CHECK ("portal"."move_approval"."signature" IS NULL OR length("portal"."move_approval"."signature") BETWEEN 1 AND 4096)
 );--> statement-breakpoint
 CREATE UNIQUE INDEX "move_approval_one_live" ON "portal"."move_approval" ("request_id") WHERE "state" = 'live';--> statement-breakpoint
 CREATE TABLE "portal"."controller_fact" (
@@ -72,11 +78,18 @@ ALTER TABLE "portal"."tenant_register" ADD COLUMN "promotion_id" uuid;--> statem
 ALTER TABLE "portal"."move_approval" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "portal"."move_approval" AS PERMISSIVE FOR ALL TO portal_tenant USING ("tenant_id" = public.bound_tenant()) WITH CHECK ("tenant_id" = public.bound_tenant());--> statement-breakpoint
 CREATE POLICY "controller_read" ON "portal"."move_approval" AS PERMISSIVE FOR SELECT TO portal_controller USING (true);--> statement-breakpoint
-GRANT SELECT ON "portal"."move_approval" TO portal_controller, portal_owner;--> statement-breakpoint
+CREATE POLICY "provisioner_read" ON "portal"."move_approval" AS PERMISSIVE FOR SELECT TO portal_provisioner USING (true);--> statement-breakpoint
+-- Column grants on move_approval, each to the one reader or writer that uses it:
+-- the owner writes an approval, reads its own to ask again, and moves its state and
+-- consent; the controller reads the columns of a move (not recorded_at); the lifecycle
+-- worker reads only what maps a request to its demo.
 GRANT INSERT ON "portal"."move_approval" TO portal_owner;--> statement-breakpoint
+GRANT SELECT ("approval_id", "request_id", "state", "consent_recorded_at") ON "portal"."move_approval" TO portal_owner;--> statement-breakpoint
 GRANT UPDATE ("state", "consent_recorded_at") ON "portal"."move_approval" TO portal_owner;--> statement-breakpoint
+GRANT SELECT ("approval_id", "request_id", "tenant_id", "demo_name", "state", "consent_recorded_at", "approved_at", "signature") ON "portal"."move_approval" TO portal_controller;--> statement-breakpoint
+GRANT SELECT ("request_id", "demo_name", "state") ON "portal"."move_approval" TO portal_provisioner;--> statement-breakpoint
 GRANT INSERT ON "portal"."controller_fact" TO portal_controller;--> statement-breakpoint
-GRANT SELECT ON "portal"."controller_fact" TO portal_provisioner;--> statement-breakpoint
+GRANT SELECT ("fact_id", "kind", "request_id", "hostname", "recorded_at") ON "portal"."controller_fact" TO portal_provisioner;--> statement-breakpoint
 GRANT UPDATE ("promotion_id") ON "portal"."tenant_register" TO portal_provisioner;--> statement-breakpoint
 GRANT SELECT ("promotion_id") ON "portal"."tenant_register" TO portal_controller;--> statement-breakpoint
 GRANT SELECT ("demo_id", "slot") ON "portal"."demo_slot_binding" TO portal_controller;
