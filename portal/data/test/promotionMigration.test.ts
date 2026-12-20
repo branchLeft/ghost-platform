@@ -1,12 +1,37 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { count, eq, isNotNull } from 'drizzle-orm';
+import { pgSchema, text, uuid } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { tenantRegister } from '../src/schema.js';
-import { TENANT_A, TENANT_B, createFixture, newAccount, type Fixture } from './helpers.js';
+import { connect, enterRole } from '../src/db.js';
+import { migrateSchema } from '../src/migrate.js';
+import {
+  demoRequest,
+  moveApproval,
+  tenantRegister,
+} from '../src/schema.js';
+import {
+  ORG_A,
+  ORG_B,
+  TENANT_A,
+  TENANT_B,
+  createDatabase,
+  createFixture,
+  dropDatabase,
+  newAccount,
+  testPool,
+  type Fixture,
+} from './helpers.js';
 
 // Migration 0031 runs twice without harm, and over a database that holds today's kind of
 // data: tenants, a demo's binding, and none of the new tables or the new column yet.
+//
+// "Today's database" is built by the real migrator over a copy of the migrations folder whose
+// journal stops before 0031, into a database of its own; then the real migrator runs over the
+// full folder. No DDL is written here.
 
 let fx: Fixture;
 
@@ -18,14 +43,30 @@ afterAll(async () => {
   await fx.close();
 });
 
-const migration = fileURLToPath(new URL('../drizzle/0031_controller_fact.sql', import.meta.url));
-const statements = readFileSync(migration, 'utf8')
+const MIGRATIONS = fileURLToPath(new URL('../drizzle/', import.meta.url));
+const MIGRATION_TAG = '0031_controller_fact';
+const statements = readFileSync(join(MIGRATIONS, `${MIGRATION_TAG}.sql`), 'utf8')
   .split('--> statement-breakpoint')
   .map((part) => part.trim())
   .filter((part) => part.length > 0);
 
+/** Runs the migration file's own statements again, as the file is written. */
 async function apply(): Promise<void> {
   for (const statement of statements) await fx.admin.query(statement);
+}
+
+/** A copy of the migrations folder whose journal stops just before 0031. */
+function migrationsBefore0031(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'pre0031-'));
+  cpSync(MIGRATIONS, dir, { recursive: true });
+  rmSync(join(dir, `${MIGRATION_TAG}.sql`));
+  const journalPath = join(dir, 'meta', '_journal.json');
+  const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as {
+    entries: { tag: string }[];
+  };
+  journal.entries = journal.entries.filter((entry) => entry.tag !== MIGRATION_TAG);
+  writeFileSync(journalPath, JSON.stringify(journal, null, 2));
+  return dir;
 }
 
 /** Every column privilege of the four logins' roles on the tables the migration touches, as the server says. */
@@ -41,85 +82,119 @@ async function grantsSnapshot(): Promise<string[]> {
   return rows.map((row) => String(row['g']));
 }
 
+class Rollback extends Error {}
+
+/**
+ * The register as the migrations before 0031 left it: the columns this test writes or reads, and
+ * none of the columns 0031 adds. The shipped table has those, so the ORM would name them in every insert.
+ */
+const oldTenantRegister = pgSchema('portal').table('tenant_register', {
+  tenantId: uuid('tenant_id').primaryKey(),
+  zitadelOrgId: text('zitadel_org_id').notNull(),
+  kind: text('kind').notNull(),
+  accountId: uuid('account_id').notNull(),
+});
+
 describe('migration 0031', () => {
   it('run again changes nothing: the same grants, the same rows', async () => {
     const before = await grantsSnapshot();
-    const tenants = await fx.admin.query('SELECT count(*)::int AS n FROM portal.tenant_register');
+    const [tenantsBefore] = await fx.adminDb.select({ n: count() }).from(tenantRegister);
     await apply();
     await apply();
     expect(await grantsSnapshot()).toEqual(before);
-    expect(
-      (await fx.admin.query('SELECT count(*)::int AS n FROM portal.tenant_register')).rows
-    ).toEqual(tenants.rows);
+    const [tenantsAfter] = await fx.adminDb.select({ n: count() }).from(tenantRegister);
+    expect(tenantsAfter).toEqual(tenantsBefore);
   });
 
   it("applies over a database holding today's data, and leaves every old row as it was", async () => {
-    const extra = randomUUID();
-    await fx.adminDb.insert(tenantRegister).values({
-      tenantId: extra,
-      zitadelOrgId: `org-${extra}`,
-      kind: 'REAL',
-      accountId: await newAccount(fx.adminDb, `org-${extra}`),
-    });
-    // Today's database: the two new tables and the new column are not there.
-    await fx.admin.query('DROP TABLE portal.controller_fact, portal.move_approval CASCADE');
-    for (const name of [
-      'controller_fact_insert_guard',
-      'controller_fact_frozen',
-      'move_approval_guard',
-    ]) {
-      await fx.admin.query(`DROP FUNCTION IF EXISTS portal.${name}() CASCADE`);
-    }
-    await fx.admin.query(
-      'DROP FUNCTION IF EXISTS portal.tenant_register_promotion_guard() CASCADE'
-    );
-    await fx.admin.query('DROP FUNCTION IF EXISTS portal.tenant_register_demo_link() CASCADE');
-    await fx.admin.query(
-      'ALTER TABLE portal.tenant_register DROP COLUMN promotion_id, DROP COLUMN demo_id'
-    );
-    const before = await fx.admin.query(
-      'SELECT tenant_id, kind, zitadel_org_id FROM portal.tenant_register ORDER BY tenant_id'
-    );
-    expect(before.rows.length).toBeGreaterThanOrEqual(3);
-
-    await apply();
-
-    const after = await fx.admin.query(
-      'SELECT tenant_id, kind, zitadel_org_id FROM portal.tenant_register ORDER BY tenant_id'
-    );
-    expect(after.rows).toEqual(before.rows);
-    const promotions = await fx.admin.query(
-      'SELECT count(*)::int AS n FROM portal.tenant_register WHERE promotion_id IS NOT NULL'
-    );
-    expect(promotions.rows).toEqual([{ n: 0 }]);
-    // Both seeded tenants of the fixture are still there, and the owner can approve for one.
-    expect(after.rows.map((row) => row['tenant_id'])).toEqual(
-      expect.arrayContaining([TENANT_A, TENANT_B])
-    );
-    // The tenant came from a demo; an approval names that demo and no other.
-    const demo = randomUUID();
-    await fx.admin.query(
-      `INSERT INTO portal.demo_request (demo_id, verified_subject, verified_address, publication_name, new_to_ghost, outlet_type, consent_wording, explainer_wording)
-       VALUES ($1::uuid, $1::text, $1::text || '@example.invalid', 'PUBLICATION_NAME', false, 'outlet-type', 'CONSENT_CONTACT_WORDING', 'SIGN_IN_LIMITATION_EXPLAINER')`,
-      [demo]
-    );
-    await fx.admin.query('UPDATE portal.tenant_register SET demo_id = $1 WHERE tenant_id = $2', [
-      demo,
-      extra,
-    ]);
-    const client = await fx.owner.connect();
+    const preDatabase = `portal_fixture_pre0031_${randomUUID().slice(0, 8)}`;
+    await createDatabase(fx.admin, preDatabase);
+    const pre = testPool(preDatabase, undefined, undefined, 2);
+    const preMigrations = migrationsBefore0031();
     try {
-      await client.query('BEGIN');
-      await client.query('SET LOCAL ROLE portal_owner');
-      await client.query(
-        `INSERT INTO portal.move_approval
-           (approval_id, request_id, tenant_id, demo_id, consent_id, consent_recorded_at, consent_wording_version, approved_at, expires_at, state)
-         VALUES (gen_random_uuid(), gen_random_uuid(), $1, $2, gen_random_uuid(), '2026-12-21T09:00:00Z', 'w', '2026-12-21T10:00:00Z', '2026-12-22T10:00:00Z', 'live')`,
-        [extra, demo]
-      );
-      await client.query('ROLLBACK');
+      // Today's database: every migration before 0031, and none of the new tables or the new column.
+      await migrateSchema(pre, {
+        migrationsFolder: preMigrations,
+        migrationsTable: '__pre0031_migrations',
+      });
+      const db = connect(pre);
+      const extra = randomUUID();
+      const accountA = await newAccount(db, ORG_A);
+      const accountB = await newAccount(db, ORG_B);
+      const accountExtra = await newAccount(db, `org-${extra}`);
+      await db.insert(oldTenantRegister).values([
+        { tenantId: TENANT_A, zitadelOrgId: ORG_A, kind: 'REAL', accountId: accountA },
+        { tenantId: TENANT_B, zitadelOrgId: ORG_B, kind: 'DEMO', accountId: accountB },
+        { tenantId: extra, zitadelOrgId: `org-${extra}`, kind: 'REAL', accountId: accountExtra },
+      ]);
+      const oldColumns = {
+        tenantId: oldTenantRegister.tenantId,
+        kind: oldTenantRegister.kind,
+        zitadelOrgId: oldTenantRegister.zitadelOrgId,
+      };
+      const before = await db.select(oldColumns).from(oldTenantRegister).orderBy(oldTenantRegister.tenantId);
+      expect(before.length).toBeGreaterThanOrEqual(3);
+
+      // The real migrator, over the full folder: applies 0031 and nothing else.
+      await migrateSchema(pre, { migrationsTable: '__pre0031_migrations' });
+
+      const after = await db.select(oldColumns).from(oldTenantRegister).orderBy(oldTenantRegister.tenantId);
+      expect(after).toEqual(before);
+      const [promotions] = await db
+        .select({ n: count() })
+        .from(tenantRegister)
+        .where(isNotNull(tenantRegister.promotionId));
+      expect(promotions).toEqual({ n: 0 });
+      // Both seeded tenants of the fixture are still there, and the owner can approve for one.
+      expect(after.map((row) => row.tenantId)).toEqual(expect.arrayContaining([TENANT_A, TENANT_B]));
     } finally {
-      client.release();
+      await pre.end();
+      await dropDatabase(fx.admin, preDatabase);
+      rmSync(preMigrations, { recursive: true, force: true });
+    }
+
+    // The tenant came from a demo; an approval names that demo and no other. Schema-level grants
+    // come from provisioning, not the migrations, so the owner's insert runs on the provisioned
+    // fixture, which holds the same schema as the migrated database above.
+    const extraTenant = randomUUID();
+    const demo = randomUUID();
+    const accountDemo = await newAccount(fx.adminDb, `org-${extraTenant}`);
+    await fx.adminDb.insert(demoRequest).values({
+      demoId: demo,
+      verifiedSubject: demo,
+      verifiedAddress: `${demo}@example.invalid`,
+      publicationName: 'PUBLICATION_NAME',
+      newToGhost: false,
+      outletType: 'outlet-type',
+      consentWording: 'CONSENT_CONTACT_WORDING',
+      explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
+    });
+    await fx.adminDb.insert(tenantRegister).values({
+      tenantId: extraTenant,
+      zitadelOrgId: `org-${extraTenant}`,
+      kind: 'REAL',
+      accountId: accountDemo,
+      demoId: demo,
+    });
+    try {
+      await fx.adminDb.transaction(async (tx) => {
+        await enterRole(tx, 'portal_owner');
+        await tx.insert(moveApproval).values({
+          approvalId: randomUUID(),
+          requestId: randomUUID(),
+          tenantId: extraTenant,
+          demoId: demo,
+          consentId: randomUUID(),
+          consentRecordedAt: new Date('2026-12-21T09:00:00Z'),
+          consentWordingVersion: 'w',
+          approvedAt: new Date('2026-12-21T10:00:00Z'),
+          expiresAt: new Date('2026-12-22T10:00:00Z'),
+          state: 'live',
+        });
+        throw new Rollback();
+      });
+    } catch (error) {
+      if (!(error instanceof Rollback)) throw error;
     }
   });
 });

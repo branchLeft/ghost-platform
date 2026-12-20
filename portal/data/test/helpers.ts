@@ -149,6 +149,11 @@ export function testPool(database: string, user?: string, password?: string, max
 
 const FIXTURE_MIGRATIONS = fileURLToPath(new URL('./drizzle/', import.meta.url));
 
+/** An empty database on the test server, for a test that builds its own schema state. The caller drops it. */
+export async function createDatabase(admin: pg.Pool, name: string): Promise<void> {
+  await admin.query(`CREATE DATABASE "${name}"`);
+}
+
 /** Retries: `Pool.end()` resolves before the server has seen every socket close. */
 export async function dropDatabase(admin: pg.Pool, name: string): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
