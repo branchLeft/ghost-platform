@@ -53,6 +53,8 @@ export interface CliOptions {
   readonly grant: SupportGrant;
   /** The approval the host passed, when the export is the approved, container-side kind. */
   readonly approval?: ApprovalBinding;
+  /** The live colour (`a` or `b`) the host read from the slot record; an approved export needs it. */
+  readonly liveColour?: string;
   readonly descriptorPath: string;
   /** Defaults to render-core's stackDirectory(): /opt/branchleft/<slug>. */
   readonly stackDir: string | undefined;
@@ -137,6 +139,9 @@ export function parseArgs(argv: readonly string[]): CliOptions {
   }
   const approval = approvalFromArgv(argv, flagValue);
   const ageRecipient = requireFlag(argv, 'age-recipient');
+  const liveColour = flagValue(argv, 'live-colour');
+  if (approval !== undefined && liveColour !== 'a' && liveColour !== 'b')
+    throw new TenantConfigError('an approved export needs --live-colour a or b');
   if (approval !== undefined) {
     // An approved export is encrypted only to the approval's recipient, under a consented grant.
     if (grant.lane !== 'consented')
@@ -149,6 +154,7 @@ export function parseArgs(argv: readonly string[]): CliOptions {
   return {
     grant,
     ...(approval === undefined ? {} : { approval }),
+    ...(liveColour === undefined ? {} : { liveColour }),
     descriptorPath: requireFlag(argv, 'descriptor'),
     stackDir: flagValue(argv, 'stack-dir'),
     secretsEnv: flagValue(argv, 'secrets-env'),
@@ -206,7 +212,7 @@ export async function main(argv: readonly string[], deps: MainDeps = {}): Promis
         erasureDate: opts.erasureDate,
         carryMediaFiles: opts.carryMediaFiles,
         uploadCeilingBytes: opts.uploadCeilingBytes,
-        livePort: opts.loopbackPort,
+        live: { port: opts.loopbackPort, colour: opts.liveColour ?? '' },
       }
     );
     reportExport(result, (line) => console.log(line));
