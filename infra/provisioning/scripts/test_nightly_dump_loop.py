@@ -140,6 +140,42 @@ class TenantSourceTests(unittest.TestCase):
         self.assertEqual(loop.main([]), 1)
 
 
+class UnlistedEscrowTests(unittest.TestCase):
+    """An escrowed identity whose tenant is not in the list stops the run before any dump."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.identity_dir = pathlib.Path(tmp.name)
+
+    def escrow(self, tenant: str) -> None:
+        (self.identity_dir / f"{tenant}.key").write_text("not a real identity")
+
+    def test_an_escrowed_tenant_missing_from_the_list_is_reported(self) -> None:
+        self.escrow("bravo")
+        self.escrow("alpha")
+        self.assertEqual(loop.escrowed_tenants_not_listed(str(self.identity_dir), ["alpha"]), ["bravo"])
+
+    def test_a_partial_or_temporary_file_is_not_an_escrow(self) -> None:
+        (self.identity_dir / ".bravo.key.tmp").write_text("x")
+        (self.identity_dir / "charlie.key.tmp").write_text("x")
+        self.assertEqual(loop.escrowed_tenants_not_listed(str(self.identity_dir), []), [])
+
+    def test_no_directory_means_nothing_is_escrowed(self) -> None:
+        missing = str(self.identity_dir / "absent")
+        self.assertEqual(loop.escrowed_tenants_not_listed(missing, ["alpha"]), [])
+
+    def test_main_refuses_before_dumping_when_an_escrowed_tenant_is_unlisted(self) -> None:
+        self.escrow("bravo")
+        with mock.patch.object(loop, "RemoteMysqldumpTransport") as remote, mock.patch.object(
+            loop, "LocalProcessTransport"
+        ) as local:
+            code = loop.main(["--tenant", "alpha", "--identity-dir", str(self.identity_dir)])
+        self.assertEqual(code, loop.EXIT_UNLISTED_ESCROW)
+        remote.assert_not_called()
+        local.assert_not_called()
+
+
 class _RealProducerLoopTestCase(unittest.TestCase):
     """Shared setup for tests that run the real db/provision/dump_tenant.py
     through LocalProcessTransport, mirroring test_backup_worker.py."""
