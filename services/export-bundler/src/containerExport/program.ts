@@ -82,7 +82,8 @@ export interface Gate {
   readonly recipient: string;
 }
 
-const GATE_KEYS = ['slug', 'demoId', 'promotionId', 'attemptId', 'recipient'] as const;
+/** The gate's fields. Defined once in approval.ts; a test holds this list equal to it. */
+export const GATE_KEYS = ['slug', 'demoId', 'promotionId', 'attemptId', 'recipient'] as const;
 const SLUG_PATTERN = /^demo-[0-9]{1,2}$/;
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const RECIPIENT_PATTERN = /^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$/;
@@ -131,11 +132,34 @@ export function checkGate(value: unknown, identity: ContainerIdentity): Gate {
 }
 
 /** One JSON document on stdout: every part the host needs, with its counts. */
+export interface MembersReport {
+  readonly read: number;
+  readonly carried: number;
+  readonly suppressed: number;
+  readonly leftOut: number;
+}
+
+/** The report counts must add up: every member read is carried or left out on purpose. */
+export function membersReportOf(
+  rows: readonly MemberRow[],
+  read: number,
+  leftOut = 0
+): MembersReport {
+  return {
+    read,
+    carried: rows.length,
+    suppressed: rows.filter((r) => r.suppressed).length,
+    leftOut,
+  };
+}
+
 export interface ContainerEnvelope {
   readonly contentJson: string;
   readonly membersCsv: string;
   readonly membersJson: string;
   readonly membersTotal: number;
+  /** The members report: read, carried, suppressed (carried, on no newsletter), and left out on purpose. */
+  readonly membersReport: MembersReport;
   readonly commentsJson: string;
   readonly commentsTotal: number;
   readonly commentReportsJson: string;
@@ -315,6 +339,7 @@ export async function readEnvelope(knex: Knex): Promise<ContainerEnvelope> {
     membersCsv: membersCsvOf(members.rows),
     membersJson: membersJsonOf(members.rows),
     membersTotal: members.total,
+    membersReport: membersReportOf(members.rows, members.total),
     commentsJson: JSON.stringify({ comments }),
     commentsTotal: Number(commentsTotal),
     commentReportsJson: JSON.stringify({ reports }),

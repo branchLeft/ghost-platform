@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { rmSync } from 'node:fs';
+import { approvalFromArgv, type ApprovalBinding } from './containerExport/approval.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createFileDrainFlag } from './drainFlag.js';
@@ -48,6 +49,8 @@ import {
  */
 export interface CliOptions {
   readonly grant: SupportGrant;
+  /** The approval the host passed, when the export is the approved, container-side kind. */
+  readonly approval?: ApprovalBinding;
   readonly descriptorPath: string;
   /** Defaults to render-core's stackDirectory(): /opt/branchleft/<slug>. */
   readonly stackDir: string | undefined;
@@ -130,8 +133,10 @@ export function parseArgs(argv: readonly string[]): CliOptions {
   ) {
     throw new TenantConfigError('--promotion-recipient has no value');
   }
+  const approval = approvalFromArgv(argv, flagValue);
   return {
     grant,
+    ...(approval === undefined ? {} : { approval }),
     descriptorPath: requireFlag(argv, 'descriptor'),
     stackDir: flagValue(argv, 'stack-dir'),
     secretsEnv: flagValue(argv, 'secrets-env'),
@@ -164,6 +169,12 @@ export async function main(argv: readonly string[], deps: MainDeps = {}): Promis
   // refused. test/unit/cli.test.ts proves this call is made and made first.
   await startup({ dockerCommand, signalTarget: deps.signalTarget });
   const opts = parseArgs(argv);
+  if (opts.approval !== undefined) {
+    // An approved export is not routed from this CLI yet: refused, not run on the support path.
+    throw new TenantConfigError(
+      'the approved export is not routed from the CLI yet; it is refused, not run on the support path'
+    );
+  }
 
   let descriptorJson: unknown;
   try {

@@ -143,6 +143,7 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
         ['images/2026/12/hero.png', 'HERO'],
         ['files/2026/12/guide.pdf', 'GUIDE'],
         ['media/2026/12/clip.mp4', 'CLIP'],
+        ['media/2026/12/voice.mp3', 'VOICE'],
         ['images/2026/12/unused.png', 'UNUSED'],
         ['images/size/w600/hero.png', 'RESIZED'],
       ];
@@ -188,7 +189,7 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
               slug: 'cb-post',
               title: 'CB_POST',
               status: 'published',
-              html: `<p>CB_BODY</p><a href="__GHOST_URL__/content/files/2026/12/guide.pdf">guide</a><video src="__GHOST_URL__/content/media/2026/12/clip.mp4"></video>`,
+              html: `<p>CB_BODY</p><a href="__GHOST_URL__/content/files/2026/12/guide.pdf">guide</a><a href="__GHOST_URL__/content/media/2026/12/clip.mp4">clip</a><a href="__GHOST_URL__/content/media/2026/12/voice.mp3">voice</a>`,
               feature_image: '__GHOST_URL__/content/images/2026/12/hero.png',
               tags: [{ slug: 'cb-tag' }],
             },
@@ -455,8 +456,8 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
       );
       sqlRun(`DELETE FROM members_stripe_customers WHERE customer_id = 'cus_test'`);
       const sidecar = sidecarOf(manifest);
-      expect(sidecar.mediaFiles?.carried).toBe(2); // hero image and the guide file
-      expect(sidecar.mediaFiles?.notSent).toBe(1); // the clip under media
+      expect(sidecar.mediaFiles?.carried).toBe(4); // hero image, the guide file, the video and the audio
+      expect(sidecar.mediaFiles?.notSent).toBe(0); // media of every kind is carried, none is left out
       expect(sidecar.mediaFiles?.unreferenced).toBe(1); // unused.png, not carried, counted
     }, 300_000);
   }
