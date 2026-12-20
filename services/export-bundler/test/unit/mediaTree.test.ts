@@ -216,6 +216,22 @@ describe('readMediaTree', () => {
     );
   });
 
+  it('lists a media file the host read only by size and checksum, with the checksum it was given', async () => {
+    const sha = 'f'.repeat(64);
+    const listing = await readMediaTree({
+      source: fakeSource([
+        { rel: 'media/big.mp4', size: 9, data: null, sha256: sha },
+        { rel: 'images/huge.png', size: 7, data: null, sha256: sha },
+      ]),
+      uploadCeilingBytes: 4,
+      contentJson: '{"a":"__GHOST_URL__/content/images/huge.png"}',
+    });
+    expect(listing.listing.files).toEqual([
+      { path: 'content/images/huge.png', size: 7, sha256: sha, status: 'oversized' },
+      { path: 'content/media/big.mp4', size: 9, sha256: sha, status: 'not-sent' },
+    ]);
+  });
+
   it('a refusal by the source ends the read; nothing is turned into a listing', async () => {
     const refusing = fakeSource(async () => {
       throw new MediaTreeRefusedError('content/images/planted.png', 'a symbolic link');
