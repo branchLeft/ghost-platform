@@ -317,6 +317,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorBody'
+        '503':
+          description: The drain was cleared but the slot record could not be written, so the export still refuses this slot until a retry writes it. Ask again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemoUndrainRetry'
   /freeze:
     post:
       operationId: freezeSlot
@@ -913,6 +919,17 @@ components:
         released:
           type: boolean
           description: True only when this call cleared a drain the same promotion made.
+      additionalProperties: false
+    DemoUndrainRetry:
+      type: object
+      required: [slot, phase, error]
+      properties:
+        slot:
+          $ref: '#/components/schemas/SlotName'
+        phase:
+          $ref: '#/components/schemas/Phase'
+        error:
+          type: string
       additionalProperties: false
     ResetSuccess:
       type: object

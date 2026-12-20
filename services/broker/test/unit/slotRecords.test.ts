@@ -191,7 +191,6 @@ describe('a demo id is stored once and then kept (reviewer findings on #1551)', 
   });
 
   const ROTATED = { gate: { kind: 'passphrase' as const, argon2idHash: ROTATED_HASH } };
-  const ROTATED_2 = { gate: { kind: 'passphrase' as const, argon2idHash: ROTATED_HASH_2 } };
 
   it('an existing demo gets its id at its next reconcile (same descriptor, id now sent)', async () => {
     broker = await startTestBroker();
