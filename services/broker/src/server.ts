@@ -10,6 +10,7 @@ import { createDrainFlagStore } from './drainFlag.js';
 import type { DrainSource } from './drainSource.js';
 import { createSudoEmailBatchChecker, type EmailBatchChecker } from './emailBatchChecker.js';
 import { createHttpGhostReadinessChecker } from './ghostReadiness.js';
+import { createHttpDrainReporter, EDGE_SETTLE_FLOOR_MS } from './demoDrain.js';
 import { createHttpHealthChecker } from './healthCheck.js';
 import type { ImageLoader } from './imagePush.js';
 import { createFileRealTrafficChecker, createZeroRealTrafficChecker } from './realTraffic.js';
@@ -109,6 +110,22 @@ export function buildDeps(
       nowMs: config.nowMs,
     },
     drainFlags: createDrainFlagStore(config.drainFlagDir),
+    drainReporter: createHttpDrainReporter(
+      '127.0.0.1',
+      config.healthCheckTimeoutMs,
+      config.healthPortBase,
+      config.appPortBase
+    ),
+    drainConfirmTimeoutMs: config.drainConfirmTimeoutMs,
+    // Refused at startup, not per request: a grace that does not outlast the edge's health interval is not a drain.
+    drainEdgeGraceMs:
+      config.drainEdgeGraceMs >= EDGE_SETTLE_FLOOR_MS
+        ? config.drainEdgeGraceMs
+        : (() => {
+            throw new Error(
+              `BROKER_DRAIN_EDGE_GRACE_MS (${config.drainEdgeGraceMs}) must be at least the edge settle floor (${EDGE_SETTLE_FLOOR_MS} ms)`
+            );
+          })(),
     imagePush: {
       loader: imageLoader,
       tmpDir: config.imageTmpDir,
@@ -215,7 +232,11 @@ export async function main(): Promise<Server> {
   const server = createServer((req, res) => void handler(req, res));
   applyRequestTimeouts(server, {
     headersTimeoutMs: 10_000,
-    requestTimeoutMs: Math.max(60_000, config.drainPollTimeoutMs + 10_000),
+    requestTimeoutMs: Math.max(
+      60_000,
+      config.drainPollTimeoutMs + 10_000,
+      config.drainConfirmTimeoutMs + 10_000
+    ),
   });
   server.listen(config.port, config.host, () => {
     console.log(`broker listening on ${config.host}:${config.port}`);

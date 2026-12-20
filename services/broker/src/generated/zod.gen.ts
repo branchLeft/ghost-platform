@@ -63,7 +63,13 @@ export const zErrorBody = z.object({
         'locked',
         'held-evidence',
         'occupied',
-        'nothing-to-freeze'
+        'nothing-to-freeze',
+        'not-running',
+        'no-tenancy',
+        'drained-by-other',
+        'demo-drained',
+        'wrong-demo',
+        'drained-otherwise'
     ]).optional()
 });
 
@@ -249,6 +255,33 @@ export const zMailSpec = z.object({
  */
 export const zSlotName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 
+export const zDemoDrainPending = z.object({
+    colour: zColour,
+    drained: z.literal(false),
+    error: z.string(),
+    phase: z.enum(['running']),
+    slot: zSlotName
+});
+
+export const zDemoDrainSuccess = z.object({
+    colour: zColour,
+    drained: z.literal(true),
+    phase: z.enum(['running']),
+    slot: zSlotName
+});
+
+export const zDemoRequest = z.object({
+    hostname: z.string().min(1).max(253),
+    promotionId: z.string().min(1).max(200),
+    slot: zSlotName
+});
+
+export const zDemoUndrainSuccess = z.object({
+    phase: zPhase,
+    released: z.boolean(),
+    slot: zSlotName
+});
+
 export const zFreezePending = z.object({
     evidence: z.enum(['frozen']),
     phase: z.enum(['detaching']),
@@ -381,6 +414,32 @@ export const zBrokerSignatureHeader = z.string();
  * The signing time, whole seconds since the Unix epoch, as a decimal string -- never an ISO-8601 timestamp. Part of the signed bytes; checked against the host's own clock for staleness and forward skew, and against the process's own start time to refuse a request replayed after a restart.
  */
 export const zBrokerTimestampHeader = z.string().regex(/^[0-9]{1,20}$/);
+
+export const zDemoDrainSlotBody = zDemoRequest;
+
+export const zDemoDrainSlotHeaders = z.object({
+    'X-Broker-Timestamp': z.string().regex(/^[0-9]{1,20}$/),
+    'X-Broker-Nonce': z.string().regex(/^[A-Za-z0-9._-]{16,128}$/),
+    'X-Broker-Signature': z.string()
+});
+
+/**
+ * The live colour's sidecar reports drained.
+ */
+export const zDemoDrainSlotResponse = zDemoDrainSuccess;
+
+export const zDemoUndrainSlotBody = zDemoRequest;
+
+export const zDemoUndrainSlotHeaders = z.object({
+    'X-Broker-Timestamp': z.string().regex(/^[0-9]{1,20}$/),
+    'X-Broker-Nonce': z.string().regex(/^[A-Za-z0-9._-]{16,128}$/),
+    'X-Broker-Signature': z.string()
+});
+
+/**
+ * The slot's answer. `released` is true only when this call cleared a drain this promotion made.
+ */
+export const zDemoUndrainSlotResponse = zDemoUndrainSuccess;
 
 export const zPollDrainQueueHeaders = z.object({
     'X-Broker-Timestamp': z.string().regex(/^[0-9]{1,20}$/),

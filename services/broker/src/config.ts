@@ -43,6 +43,10 @@ export interface BrokerConfig {
   readonly slotLiterals: readonly string[];
   /** How long `GET /drain` holds an open request with nothing to hand over. */
   readonly drainPollTimeoutMs: number;
+  /** How long `POST /demo-drain` waits for the colour's sidecar to report drained. */
+  readonly drainConfirmTimeoutMs: number;
+  /** How long a drain waits after both colours report closed; must exceed the edge's health interval. */
+  readonly drainEdgeGraceMs: number;
   readonly healthCheckTimeoutMs: number;
   /** How long a colour swap waits for the freshly started colour to answer 200 before giving up on it. */
   readonly ghostReadyPollTimeoutMs: number;
@@ -221,6 +225,8 @@ export function loadConfig(
       .map((s) => s.trim())
       .filter(Boolean),
     drainPollTimeoutMs: positiveInteger(env, 'BROKER_DRAIN_POLL_TIMEOUT_MS', 30_000, 120_000),
+    drainConfirmTimeoutMs: positiveInteger(env, 'BROKER_DRAIN_CONFIRM_TIMEOUT_MS', 30_000, 120_000),
+    drainEdgeGraceMs: positiveInteger(env, 'BROKER_DRAIN_EDGE_GRACE_MS', 4_000, 60_000),
     healthCheckTimeoutMs: positiveInteger(env, 'BROKER_HEALTH_TIMEOUT_MS', 2_000, 30_000),
     ghostReadyPollTimeoutMs: positiveInteger(env, 'BROKER_GHOST_READY_TIMEOUT_MS', 30_000, 300_000),
     healthPortBase: positiveInteger(
