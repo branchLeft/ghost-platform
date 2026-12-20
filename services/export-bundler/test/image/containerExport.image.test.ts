@@ -96,6 +96,8 @@ describe.skipIf(!IMAGE || !PROGRAM)(
         ) => typeof admin & { setupOwner: (o: unknown) => Promise<void> };
       };
       ghost = await GhostContainer.start({
+        BRANCHLEFT_DEMO_SLUG: 'demo-1',
+        BRANCHLEFT_DEMO_ID: 'demo-uuid-1',
         database__client: 'mysql2',
         database__connection__host: ip,
         database__connection__user: 'root',
@@ -137,7 +139,15 @@ describe.skipIf(!IMAGE || !PROGRAM)(
           labels: m.labels.map((name) => ({ name })),
         });
       const program = readFileSync(PROGRAM as string, 'utf8');
-      envelope = JSON.parse(await dockerExecRunner(ghost.name)(program)) as ContainerEnvelope;
+      envelope = JSON.parse(
+        await dockerExecRunner(ghost.name)(program, {
+          slug: 'demo-1',
+          demoId: 'demo-uuid-1',
+          promotionId: 'promo-1',
+          attemptId: 'attempt-1',
+          recipient: `age1${'q'.repeat(58)}`,
+        })
+      ) as ContainerEnvelope;
     }, 900_000);
 
     afterAll(() => {
