@@ -14,6 +14,7 @@ import type {
   TicketKind,
   TicketState,
 } from '../generated/index.js';
+import type { SignedApproval } from './approvalSignature.js';
 import { canMoveTicket, OPEN_TICKET_LIMIT } from './ticketLifecycle.js';
 
 /**
@@ -45,6 +46,8 @@ const KEY_DESTROYED_STEP: NonNullable<DepartureProgress['step']> = 'erase-backup
 
 const DEMO_TERM_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** An approval is good for this long after the owner gave it, at most (the demo host refuses more). */
+const APPROVAL_WINDOW_MS = DAY_MS;
 
 /** One tenant's side of the state: the tenant as the API reports it, and its demo. */
 export interface TenantRecord {
@@ -64,9 +67,22 @@ export interface StoreState {
   readonly promoted?: readonly string[];
 }
 
+/**
+ * How an approval is signed for the demo host (workspace#5359). Absent, nothing is signed: the
+ * switch is off. Present, an approval that cannot be signed is not recorded at all.
+ */
+export interface ApprovalSigning {
+  /** The demo's site slug, from the portal database by demo id. Undefined refuses the approval. */
+  readonly slugOf: (demoId: string) => string | undefined;
+  /** Signs the fields and returns the SSHSIG text. Throws when it cannot. */
+  readonly sign: (fields: SignedApproval) => string;
+}
+
 export interface StoreOptions {
   /** Time source; a test passes a fixed one. */
   readonly now?: () => Date;
+  /** Signs each promotion approval when set; see ApprovalSigning. */
+  readonly approvalSigning?: ApprovalSigning;
   /** Id source; a test passes a counter. */
   readonly newId?: () => string;
   /** Id source for tickets alone, so recording one never moves the ids of requests. */
@@ -110,7 +126,8 @@ export type ApproveOutcome =
   | { readonly kind: 'no-request' }
   | { readonly kind: 'not-approvable' }
   | { readonly kind: 'consent-missing' }
-  | { readonly kind: 'signup-address-required' };
+  | { readonly kind: 'signup-address-required' }
+  | { readonly kind: 'signing-failed' };
 
 /** A tenant's Ghost owner address, as the owners file holds it. Never in the state, a response or a log. */
 export interface OwnerEntry {
@@ -165,6 +182,9 @@ export class ProvisioningStore {
   private readonly newId: () => string;
   private readonly newTicketId: () => string;
   private readonly settleOnApprove: boolean;
+  private readonly approvalSigning: ApprovalSigning | undefined;
+  /** Approval id to its signature. Held in memory only: see approvalSignatureOf. */
+  private readonly approvalSignatures = new Map<string, string>();
   private readonly onChange:
     ((state: StoreState, owners: readonly OwnerEntry[]) => void) | undefined;
   private readonly refresh: (() => void) | undefined;
@@ -176,6 +196,7 @@ export class ProvisioningStore {
     this.newId = options.newId ?? randomUUID;
     this.newTicketId = options.newTicketId ?? randomUUID;
     this.settleOnApprove = options.settleOnApprove ?? true;
+    this.approvalSigning = options.approvalSigning;
     this.onChange = options.onChange;
     this.refresh = options.refresh;
     this.admits = options.admits;
@@ -614,6 +635,15 @@ export class ProvisioningStore {
    * closed). The address is held apart from the state, in the owner addresses,
    * and goes to the owners file only. It reaches no response or log line.
    */
+  /**
+   * The SSHSIG text the portal made for an approval, or undefined when it was not signed (the
+   * switch is off). Kept in memory only: a restart loses it, so the signing switch must not be
+   * turned on until the signature is written with the state.
+   */
+  approvalSignatureOf(approvalId: string): string | undefined {
+    return this.approvalSignatures.get(approvalId);
+  }
+
   approve(requestId: string, signupAddress?: string): ApproveOutcome {
     this.refresh?.();
     const existing = this.requests.get(requestId);
@@ -626,6 +656,26 @@ export class ProvisioningStore {
     if (existing.consent === null) return { kind: 'consent-missing' };
     if (signupAddress === undefined) return { kind: 'signup-address-required' };
 
+    const approvalId = this.newId();
+    const approvedAt = this.now().toISOString();
+    // Signed before anything changes: if the signature cannot be made, the approval is not recorded.
+    let signature: string | undefined;
+    if (this.approvalSigning !== undefined) {
+      const slug = this.approvalSigning.slugOf(existing.demo_id);
+      if (slug === undefined) return { kind: 'signing-failed' };
+      try {
+        signature = this.approvalSigning.sign({
+          approval_id: approvalId,
+          demo_id: existing.demo_id,
+          expires_at: new Date(Date.parse(approvedAt) + APPROVAL_WINDOW_MS).toISOString(),
+          promotion_id: requestId,
+          slug,
+        });
+      } catch {
+        return { kind: 'signing-failed' };
+      }
+    }
+
     const approved: PromotionRequest = {
       ...existing,
       state: 'approved',
@@ -636,9 +686,9 @@ export class ProvisioningStore {
       earlier_failures:
         existing.failure === null ? existing.earlier_failures : [...existing.earlier_failures, existing.failure],
       approval: {
-        approval_id: this.newId(),
+        approval_id: approvalId,
         tenant_id: existing.tenant_id,
-        approved_at: this.now().toISOString(),
+        approved_at: approvedAt,
         scopes: [...APPROVAL_SCOPES],
       },
     };
@@ -668,6 +718,7 @@ export class ProvisioningStore {
       this.sequence = sequenceBefore;
       throw error;
     }
+    if (signature !== undefined) this.approvalSignatures.set(approvalId, signature);
     return { kind: 'approved', request: approved };
   }
 
