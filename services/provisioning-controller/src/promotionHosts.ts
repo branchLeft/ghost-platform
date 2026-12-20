@@ -300,10 +300,7 @@ const keyOfAttempt = (history: History, approvalId: string | undefined): string 
   return approvalId !== undefined && event.approvalId === approvalId ? event.recipient : undefined;
 };
 
-/**
- * The answer of `import-publishing`: the host knows publishing has begun. PROVISIONAL: the golden line is to come
- * from shared-infra#1661; this one parser is the only place to change.
- */
+/** The answer of `import-publishing` (golden, shared-infra#1661): the host wrote and synced its record, and only then does the edge go. */
 function parseImportPublishing(stdout: string, promotionId: string): void {
   if (stdout !== `import-publishing promotion=${promotionId} state=publishing\n`) throw new ImportRefusal('publishing-unreadable');
 }
@@ -311,9 +308,7 @@ function parseImportPublishing(stdout: string, promotionId: string): void {
 /** The two clean answers of `import-reset`: an earlier import emptied, or nothing imported to empty. */
 function parseImportReset(stdout: string, promotionId: string): 'emptied' | 'nothing' {
   if (stdout === `import-reset promotion=${promotionId} state=awaiting\n`) return 'emptied';
-  for (const state of ['awaiting', 'none']) {
-    if (stdout === `import-reset promotion=${promotionId} state=${state} nothing-to-reset\n`) return 'nothing';
-  }
+  if (stdout === `import-reset promotion=${promotionId} state=none\n`) return 'nothing';
   throw new ImportRefusal('reset-unreadable');
 }
 
