@@ -63,18 +63,28 @@ export interface SlotDeployHostOptions {
 }
 
 /**
- * Asks one app host to fetch a tenant image ahead of time, by digest. It has no caller yet: site
- * creation must not fetch, so nothing in the plan calls this.
+ * Asks one app host to fetch a tenant image ahead of time, by digest. Resolves only on the host's
+ * `prefetch=done` with exit 0; `refused: image-reference` (exit 1) is permanent, `failed: pull`
+ * (exit 4) is retried. It has no caller yet: site creation must not fetch, so nothing in the plan
+ * calls this.
  */
 export function prefetchTenantImage(
   transport: Pick<DeployTransport, 'prefetch'>,
   slot: string,
   digest: string
-): Promise<SshEntryReply> {
+): Promise<void> {
   if (!IMAGE_DIGEST.test(digest)) {
-    return Promise.reject(new PermanentStepError('the image digest is not sha256 with 64 hex digits'));
+    return Promise.reject(
+      new PermanentStepError('the image digest is not sha256 with 64 hex digits')
+    );
   }
-  return transport.prefetch(slot, `${TENANT_IMAGE}@${digest}`);
+  return transport.prefetch(slot, `${TENANT_IMAGE}@${digest}`).then((reply) => {
+    if (reply.code === 0 && reply.stdout.split('\n').includes('prefetch=done')) return;
+    if (reply.code === 1) {
+      throw new PermanentStepError('the host refused the image reference (exit 1)');
+    }
+    throw new Error(`the host did not confirm the prefetch (exit ${String(reply.code)})`);
+  });
 }
 
 export class SlotDeployHost implements HostEntryPoint {
@@ -108,6 +118,11 @@ export class SlotDeployHost implements HostEntryPoint {
   /** Refuses, before any deploy starts, unless the host reports that it holds `image`. */
   private async requireHeldImage(slot: string, image: string): Promise<void> {
     const reply = await this.options.transport.statusWithImage(slot, image);
+    if (reply.code === 1) {
+      throw new PermanentStepError(
+        'the app host refused the image reference in its status check (exit 1); nothing has been started.'
+      );
+    }
     if (reply.code !== ENTRY_EXIT.done) {
       throw new Error(`the app host could not say whether it holds the image (exit ${String(reply.code)})`);
     }

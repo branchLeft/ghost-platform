@@ -130,13 +130,34 @@ describe('SlotDeployHost image precondition', () => {
 describe('prefetchTenantImage', () => {
   it('sends the image line for the slot to the prefetch verb', async () => {
     const calls: string[][] = [];
-    const reply = await prefetchTenantImage(
-      { prefetch: async (slug, image) => (calls.push([slug, image]), { code: 0, stdout: 'ok\n', stderr: '' }) },
+    await prefetchTenantImage(
+      {
+        prefetch: async (slug, image) => (
+          calls.push([slug, image]),
+          { code: 0, stdout: 'prefetch=done\n', stderr: '' }
+        ),
+      },
       'slot-one',
       DIGEST
     );
     expect(calls).toEqual([['slot-one', IMAGE]]);
-    expect(reply.code).toBe(0);
+  });
+
+  it('is done only on prefetch=done with exit 0; refused is permanent, a failed pull is retried', async () => {
+    const reply = (code: number, stdout: string) => ({
+      prefetch: async () => ({ code, stdout, stderr: '' }),
+    });
+    await expect(prefetchTenantImage(reply(0, 'nothing\n'), 'slot-one', DIGEST)).rejects.toThrow(
+      'did not confirm'
+    );
+    await expect(
+      prefetchTenantImage(reply(1, 'refused: image-reference\n'), 'slot-one', DIGEST)
+    ).rejects.toBeInstanceOf(PermanentStepError);
+    const pull = await prefetchTenantImage(reply(4, 'failed: pull\n'), 'slot-one', DIGEST).catch(
+      (e: unknown) => e
+    );
+    expect(pull).toBeInstanceOf(Error);
+    expect(pull).not.toBeInstanceOf(PermanentStepError);
   });
 
   it('refuses a digest that is not sha256 with 64 hex digits, before any call', async () => {
@@ -201,6 +222,25 @@ describe('SshEntryTransport image verbs and settings', () => {
       true
     );
     expect(await readFile(work.path('stdin.txt'), 'utf8')).toBe(`${IMAGE}\n`);
+  });
+
+  it('a status with no payload still closes standard input, so the host reads to its end', async () => {
+    const program = work.path('ssh-status');
+    await writeFile(
+      program,
+      ['#!/bin/sh', `cat > ${work.path('status-stdin.txt')}`, 'echo "claimed-here=no"', 'exit 0', ''].join('\n')
+    );
+    await chmod(program, 0o755);
+    const t = new SshEntryTransport({
+      keyFile: '/etc/controller/entry_key',
+      knownHostsFile: '/etc/controller/known_hosts',
+      jumpHops: [],
+      target: { user: 'tenant-entry', host: 'app1.example.test' },
+      sshProgram: program,
+    });
+    const reply = await t.send('status', 'slot-one');
+    expect(reply.code).toBe(0);
+    expect(await readFile(work.path('status-stdin.txt'), 'utf8')).toBe('');
   });
 
   it('refuses a non-digest image before any process starts', async () => {
