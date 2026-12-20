@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import type { Collection, ExportFile, GhostExportClient } from '../ghostExportClient.js';
 import { parseSupportGrant, type SupportGrant } from '../supportGrant.js';
 import type { ContainerEnvelope } from './program.js';
+import type { ApprovalBinding } from './approval.js';
 
 /**
  * The export that runs inside the demo's own container: the same parts the HTTP
@@ -21,13 +22,7 @@ import type { ContainerEnvelope } from './program.js';
  * bundle is encrypted to (made on the tenant's host for that promotion, read over the controller's
  * pinned connection). A customer's members leave only under an approval that names all three.
  */
-export interface ExportBinding {
-  readonly demoSlot: string;
-  readonly demoId: string;
-  readonly promotionId: string;
-  readonly attemptId: string;
-  readonly recipientKey: string;
-}
+export type ExportBinding = ApprovalBinding;
 
 /**
  * The host's check of the owner's approval record for exactly this binding. It throws when there is
@@ -96,6 +91,28 @@ export function dockerExecRunner(container: string): ContainerRunner {
     });
 }
 
+/**
+ * The members report, checked before any part is written: the counts must add up. Every member read
+ * is carried or left out on purpose, and the suppressed ones are a part of those carried.
+ *
+ * Raises:
+ *   ContainerExportIncompleteError: the report is absent, or its counts do not add up.
+ */
+export function checkMembersReport(report: unknown, read: number): void {
+  const r = report as
+    Partial<Record<'read' | 'carried' | 'suppressed' | 'leftOut', unknown>> | undefined;
+  const numbers =
+    r &&
+    ['read', 'carried', 'suppressed', 'leftOut'].every(
+      (k) => typeof r[k as keyof typeof r] === 'number'
+    );
+  if (!numbers) throw new ContainerExportIncompleteError('members-report', 0, read);
+  const counts = r as { read: number; carried: number; suppressed: number; leftOut: number };
+  const { read: reported, carried, suppressed, leftOut } = counts;
+  if (reported !== read || carried + leftOut !== reported || suppressed > carried)
+    throw new ContainerExportIncompleteError('members-report', carried + leftOut, reported);
+}
+
 function parseEnvelope(text: string): ContainerEnvelope {
   const parsed = JSON.parse(text) as Partial<ContainerEnvelope>;
   for (const key of [
@@ -111,6 +128,7 @@ function parseEnvelope(text: string): ContainerEnvelope {
   for (const key of ['membersTotal', 'commentsTotal', 'commentReportsTotal'] as const) {
     if (typeof parsed[key] !== 'number') throw new Error(`container envelope has no ${key}`);
   }
+  checkMembersReport(parsed.membersReport, parsed.membersTotal ?? -1);
   return parsed as ContainerEnvelope;
 }
 

@@ -70,7 +70,6 @@ export class ContainerExportRefusedError extends Error {
 /** The demo the container is, as the container itself says so (its environment). */
 export interface ContainerIdentity {
   readonly slug: string;
-  readonly demoId: string;
 }
 
 /** What the host gives the program: the demo, promotion, attempt and the one key it encrypts to. */
@@ -82,20 +81,22 @@ export interface Gate {
   readonly recipient: string;
 }
 
-const GATE_KEYS = ['slug', 'demoId', 'promotionId', 'attemptId', 'recipient'] as const;
+/** The gate's fields. Defined once in approval.ts; a test holds this list equal to it. */
+export const GATE_KEYS = ['slug', 'demoId', 'promotionId', 'attemptId', 'recipient'] as const;
 const SLUG_PATTERN = /^demo-[0-9]{1,2}$/;
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const RECIPIENT_PATTERN = /^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$/;
 
-/** The container's identity from its environment. Refused by name when either value is absent. */
+/**
+ * The container's slug from its environment. Refused by name when absent. The demo's UUID is not in
+ * the environment: the host reader checks it against the approval and the broker's slot record.
+ */
 export function identityFromEnv(
   env: Readonly<Record<string, string | undefined>>
 ): ContainerIdentity {
   const slug = env.BRANCHLEFT_DEMO_SLUG ?? '';
-  const demoId = env.BRANCHLEFT_DEMO_ID ?? '';
-  if (slug.trim() === '' || demoId.trim() === '')
-    throw new ContainerExportRefusedError('no-container-identity');
-  return { slug, demoId };
+  if (slug.trim() === '') throw new ContainerExportRefusedError('no-container-identity');
+  return { slug };
 }
 
 /**
@@ -125,17 +126,39 @@ export function checkGate(value: unknown, identity: ContainerIdentity): Gate {
     throw new ContainerExportRefusedError('bad-gate-field');
   if (!RECIPIENT_PATTERN.test(gate.recipient))
     throw new ContainerExportRefusedError('bad-gate-field');
-  if (gate.slug !== identity.slug || gate.demoId !== identity.demoId)
-    throw new ContainerExportRefusedError('foreign-demo');
+  if (gate.slug !== identity.slug) throw new ContainerExportRefusedError('foreign-demo');
   return gate;
 }
 
 /** One JSON document on stdout: every part the host needs, with its counts. */
+export interface MembersReport {
+  readonly read: number;
+  readonly carried: number;
+  readonly suppressed: number;
+  readonly leftOut: number;
+}
+
+/** The report counts must add up: every member read is carried or left out on purpose. */
+export function membersReportOf(
+  rows: readonly MemberRow[],
+  read: number,
+  leftOut = 0
+): MembersReport {
+  return {
+    read,
+    carried: rows.length,
+    suppressed: rows.filter((r) => r.suppressed).length,
+    leftOut,
+  };
+}
+
 export interface ContainerEnvelope {
   readonly contentJson: string;
   readonly membersCsv: string;
   readonly membersJson: string;
   readonly membersTotal: number;
+  /** The members report: read, carried, suppressed (carried, on no newsletter), and left out on purpose. */
+  readonly membersReport: MembersReport;
   readonly commentsJson: string;
   readonly commentsTotal: number;
   readonly commentReportsJson: string;
@@ -315,6 +338,7 @@ export async function readEnvelope(knex: Knex): Promise<ContainerEnvelope> {
     membersCsv: membersCsvOf(members.rows),
     membersJson: membersJsonOf(members.rows),
     membersTotal: members.total,
+    membersReport: membersReportOf(members.rows, members.total),
     commentsJson: JSON.stringify({ comments }),
     commentsTotal: Number(commentsTotal),
     commentReportsJson: JSON.stringify({ reports }),

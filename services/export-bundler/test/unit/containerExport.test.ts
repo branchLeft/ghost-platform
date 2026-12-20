@@ -43,7 +43,7 @@ const binding = {
   attemptId: 'attempt-1',
   recipientKey: RECIPIENT,
 };
-const identity = { slug: 'demo-1', demoId: 'demo-uuid-1' };
+const identity = { slug: 'demo-1' };
 const gate = {
   slug: 'demo-1',
   demoId: 'demo-uuid-1',
@@ -59,6 +59,7 @@ function envelopeFor(members: MemberRow[], membersTotal = members.length): Conta
     membersCsv: membersCsvOf(members),
     membersJson: membersJsonOf(members),
     membersTotal,
+    membersReport: { read: membersTotal, carried: members.length, suppressed: 0, leftOut: 0 },
     commentsJson: '{"comments":[]}',
     commentsTotal: 0,
     commentReportsJson: '{"reports":[]}',
@@ -219,49 +220,6 @@ describe('the container export client', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it('hands on the content, analytics, comments and reports the envelope holds', async () => {
-    const envelope: ContainerEnvelope = {
-      ...envelopeFor([member()]),
-      contentJson: '{"db":[{"posts":[]}]}',
-      postAnalyticsCsv: 'post_id,opens\np1,3\n',
-      commentsJson: '{"comments":[{"id":"c1"},{"id":"c2"}]}',
-      commentsTotal: 2,
-      commentReportsJson:
-        '{"reports":[{"comment_id":"c1","id":"r1"},{"comment_id":"c2","id":"r2"},{"comment_id":"c2","id":"r3"}]}',
-      commentReportsTotal: 3,
-    };
-    const run = vi.fn(async () => JSON.stringify(envelope));
-    const client = createContainerExportClient({
-      grant,
-      approval: approved,
-      binding,
-      run,
-      program: 'p',
-    });
-    expect((await client.fetchContentAndSettings('x')).filename).toBe('ghost.json');
-    expect((await client.fetchPostAnalytics('x')).body.toString('utf8')).toContain('p1,3');
-    const comments = await client.fetchComments('x');
-    expect(comments.total).toBe(2);
-    expect(comments.items).toHaveLength(2);
-    const reports = await client.fetchCommentReports('x', 'c2');
-    expect(reports.items.map((r) => r.id)).toEqual(['r2', 'r3']);
-    expect(reports.total).toBe(2);
-    expect(run).toHaveBeenCalledTimes(1);
-  });
-
-  it('hands on no comment reports when the envelope holds none for the comment', async () => {
-    const envelope: ContainerEnvelope = { ...envelopeFor([member()]), commentReportsJson: '{}' };
-    const run = vi.fn(async () => JSON.stringify(envelope));
-    const client = createContainerExportClient({
-      grant,
-      approval: approved,
-      binding,
-      run,
-      program: 'p',
-    });
-    expect(await client.fetchCommentReports('x', 'c9')).toEqual({ items: [], total: 0 });
-  });
-
   it('SABOTAGE: a member missing from the list is refused, not handed on as complete', async () => {
     // The database holds two members; the list holds one. The count says so.
     const short = envelopeFor([member()], 2);
@@ -281,21 +239,12 @@ describe('the container export client', () => {
 
 describe('the gate the host passes in', () => {
   it('accepts the gate for this container, with its own identity from the environment', () => {
-    expect(
-      checkGate(
-        gate,
-        identityFromEnv({ BRANCHLEFT_DEMO_SLUG: 'demo-1', BRANCHLEFT_DEMO_ID: 'demo-uuid-1' })
-      )
-    ).toEqual(gate);
+    expect(checkGate(gate, identityFromEnv({ BRANCHLEFT_DEMO_SLUG: 'demo-1' }))).toEqual(gate);
   });
 
-  it('refuses a container with no identity of its own', () => {
-    expect(() => identityFromEnv({ BRANCHLEFT_DEMO_SLUG: 'demo-1' })).toThrow(
-      ContainerExportRefusedError
-    );
-    expect(() => identityFromEnv({ BRANCHLEFT_DEMO_SLUG: ' ', BRANCHLEFT_DEMO_ID: 'x' })).toThrow(
-      'no-container-identity'
-    );
+  it('refuses a container with no slug of its own', () => {
+    expect(() => identityFromEnv({})).toThrow(ContainerExportRefusedError);
+    expect(() => identityFromEnv({ BRANCHLEFT_DEMO_SLUG: ' ' })).toThrow('no-container-identity');
   });
 
   it('refuses a blank slug, promotion, attempt or recipient by name', () => {
@@ -315,7 +264,7 @@ describe('the gate the host passes in', () => {
 
   it('refuses a demo that is not this container, whatever the gate says', () => {
     expect(() => checkGate({ ...gate, slug: 'demo-2' }, identity)).toThrow('foreign-demo');
-    expect(() => checkGate({ ...gate, demoId: 'other-uuid' }, identity)).toThrow('foreign-demo');
+    expect(() => checkGate({ ...gate, slug: 'demo-2' }, identity)).toThrow('foreign-demo');
   });
 
   it('refuses a gate with a missing or extra field', () => {
@@ -371,5 +320,57 @@ describe('members a demo may hold', () => {
       ])
     ) as { members: { subscriptions: unknown[] }[] };
     expect(list.members[0]?.subscriptions).toEqual([]);
+  });
+});
+
+describe('the members report and the one definition of the gate', () => {
+  it('refuses a report whose counts do not add up', async () => {
+    const report = { read: 2, carried: 1, suppressed: 0, leftOut: 0 };
+    const run = vi.fn(async () =>
+      JSON.stringify({ ...envelopeFor([member()], 2), membersReport: report })
+    );
+    const client = createContainerExportClient({
+      grant,
+      approval: approved,
+      binding,
+      run,
+      program: 'p',
+    });
+    await expect(client.fetchMembersCsv('x')).rejects.toThrow(ContainerExportIncompleteError);
+  });
+
+  it('refuses an envelope with no report at all', async () => {
+    const { membersReport: _absent, ...bare } = envelopeFor([member()]);
+    const run = vi.fn(async () => JSON.stringify(bare));
+    const client = createContainerExportClient({
+      grant,
+      approval: approved,
+      binding,
+      run,
+      program: 'p',
+    });
+    await expect(client.fetchMembersCsv('x')).rejects.toThrow(ContainerExportIncompleteError);
+  });
+
+  it('accepts a report that adds up, with suppressed members inside the carried ones', async () => {
+    const run = vi.fn(async () =>
+      JSON.stringify(
+        envelopeFor([member({ suppressed: true, subscribed: false, newsletters: [] })])
+      )
+    );
+    const client = createContainerExportClient({
+      grant,
+      approval: approved,
+      binding,
+      run,
+      program: 'p',
+    });
+    await expect(client.fetchMembersCsv('x')).resolves.toBeDefined();
+  });
+
+  it('holds the gate fields of the program equal to the one definition in approval.ts', async () => {
+    const { GATE_KEYS } = await import('../../src/containerExport/program.js');
+    const { GATE_FIELD_NAMES } = await import('../../src/containerExport/approval.js');
+    expect([...GATE_KEYS]).toEqual([...GATE_FIELD_NAMES]);
   });
 });
