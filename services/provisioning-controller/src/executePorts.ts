@@ -122,7 +122,7 @@ export interface RunOptions {
   readonly reportTimeoutMs?: number;
 }
 
-export type StopReason = 'step-failed' | 'input-changed';
+export type StopReason = 'step-failed' | 'input-changed' | 'step-pending';
 
 export interface RunResult {
   readonly status: 'complete' | 'stopped';

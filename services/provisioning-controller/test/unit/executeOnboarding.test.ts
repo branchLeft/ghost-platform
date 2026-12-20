@@ -217,6 +217,24 @@ describe('executeOnboarding: retry', () => {
     );
   });
 
+  it('a step the host says is not complete yet ends the pass, is not retried in it, and is not recorded as done', async () => {
+    const world = new World();
+    world.pending.add(target);
+    const result = await executeOnboarding(APPROVAL.approvalId, world.ports());
+    expect(result.status).toBe('stopped');
+    expect(result.stoppedAt).toEqual({ key: target, reason: 'step-pending' });
+    expect(world.callCount(target)).toBe(1);
+    expect(world.sleeps).toEqual([]);
+    expect(world.state.records.some((r) => r.event === 'step-failed')).toBe(false);
+    expect(world.state.records.some((r) => r.event === 'complete' && r.key === target)).toBe(false);
+    expect(world.events.at(-1)?.type).toBe('step-retrying');
+    // The steps before the pending one ran; nothing after it was started.
+    expect(world.calls.map((c) => c.request.key)).toEqual([
+      key('confirm-register-assignment'),
+      target,
+    ]);
+  });
+
   it('resumes a stopped run with fresh attempts and finishes once the host recovers', async () => {
     const world = new World();
     world.failAlways.add(target);
