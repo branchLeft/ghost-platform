@@ -12,35 +12,9 @@ type Json = Record<string, unknown>;
 /** The demo's path under /content/ (exact text, e.g. `images/2026/11/my photo (1).JPG`) to the URL the upload step answered. */
 export type UploadMap = ReadonlyMap<string, string>;
 
-export const PLACEHOLDER = '__GHOST_URL__';
-/** The port Ghost listens on inside its container. */
-const GHOST_INTERNAL_PORT = 2368;
+import { demoOriginForms, replaceDemoOrigins } from './demoOrigin.js';
 
-/**
- * Every spelling of the demo's own origin, from the demo's address: http and https, with the
- * port the address names, without a port, and with Ghost's internal port. Refuses an empty address, a non-http(s) one, and
- * one with a path other than `/`. Longest first where spellings overlap.
- */
-export function demoOriginForms(demoAddress: string): string[] {
-  if (demoAddress.trim() === '') throw new TypeError('the demo address is empty');
-  let url: URL;
-  try {
-    url = new URL(demoAddress.trim());
-  } catch {
-    throw new TypeError('the demo address is not a URL');
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new TypeError('the demo address must be http or https');
-  }
-  if (url.pathname !== '/' || url.search !== '' || url.hash !== '') {
-    throw new TypeError('the demo address must be an origin, with at most a trailing slash');
-  }
-  // Ghost writes its own internal port (2368, as the container listens) into some fields, so
-  // that spelling is rewritten whatever the demo's public address names.
-  const hosts = new Set([url.host, url.hostname, `${url.hostname}:${GHOST_INTERNAL_PORT}`]);
-  const forms = [...hosts].flatMap((host) => [`https://${host}`, `http://${host}`]);
-  return forms.sort((a, b) => b.length - a.length);
-}
+export const PLACEHOLDER = '__GHOST_URL__';
 
 /** Settings the tenant owns: dropped from the export so Ghost keeps the tenant's own values. */
 export const TENANT_OWNED_SETTINGS = [
@@ -149,21 +123,6 @@ function replaceExact(text: string, pairs: readonly Pair[]): string {
   return pairs.reduce((out, [from, to]) => out.split(from).join(to), text);
 }
 
-/** What may follow a demo origin: the end, a path, query or fragment, a port, a quote, a bracket, space, or an escape. */
-const ORIGIN_END = String.raw`(?=$|[/?#"'\s\[\]()<>\\&]|:[0-9])`;
-
-/**
- * Replaces each demo origin only where it is the whole host. A longer host that begins with the
- * demo's (`demo.example.com`, `demo.example-two`) is another site and is left alone, and so is a
- * host that ends with it (`my-demo.example`), because the character before must not extend it.
- */
-function replaceOrigins(text: string, origins: readonly string[]): string {
-  if (origins.length === 0) return text;
-  const alternatives = origins.map((origin) => origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const pattern = new RegExp(`(?<![A-Za-z0-9.-])(?:${alternatives.join('|')})${ORIGIN_END}`, 'g');
-  return text.replace(pattern, PLACEHOLDER);
-}
-
 /**
  * The demo's export, rewritten for a JSON import into the tenant. Every demo
  * spelling of an uploaded file's content path becomes the URL the tenant
@@ -218,7 +177,7 @@ export function rewriteExport(exported: unknown, options: RewriteOptions): Rewri
         if (leftOut.has(`${table}.${column}`)) continue;
         const value = row[column];
         if (typeof value !== 'string') continue;
-        const rewritten = replaceOrigins(replaceExact(value, uploads), origins);
+        const rewritten = replaceDemoOrigins(replaceExact(value, uploads), origins, PLACEHOLDER);
         row[column] = rewritten;
         for (const match of rewritten.matchAll(UNANSWERED)) unanswered.add(match[0].trimEnd());
       }
