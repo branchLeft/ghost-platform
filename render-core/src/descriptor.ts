@@ -316,12 +316,6 @@ export interface TenantDescriptor {
   /** The one piece of prospect data this schema carries: the address Ghost creates the owner account with. */
   readonly ownerEmail: EmailAddress;
   readonly uid: TenantUid;
-  /**
-   * A demo's own UUID, as the portal names the demo. It is the demo's identity for its approved
-   * export; the slot's uid is not, since the next customer of the slot gets the same uid. Demos
-   * only; absent means the container carries no demo identity and its export refuses by name.
-   */
-  readonly demoId?: string;
   readonly ports: PortTriple;
   readonly appHostIp: PrivateIpV4;
   readonly database: DatabaseSpec;
