@@ -78,6 +78,18 @@ function envOf(entries: readonly string[] | undefined): Record<string, string> {
 export interface LiveColour {
   readonly port: number;
   readonly colour: string;
+  /** The hostname the broker's record holds for this slot's current customer. */
+  readonly hostname: string;
+}
+
+/** The host part of a container's own public address, or `undefined` when it has none. */
+function hostOf(url: string | undefined): string | undefined {
+  if (url === undefined) return undefined;
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -104,6 +116,8 @@ export function pickDemoContainer(
     if (content?.Name === undefined || content.Name === '')
       throw new ApprovedExportRefusedError('no-content-volume');
     if (c.Config.Labels?.['com.docker.compose.project'] !== project) continue;
+    // Every customer of a slot shares the slot's name, project and port; the hostname is what differs.
+    if (hostOf(env.url) !== live.hostname) continue;
     if (c.Config.Labels?.['com.docker.compose.service'] !== `ghost-${live.colour}`)
       throw new ApprovedExportRefusedError('service-not-colour');
     matches.push({
