@@ -282,7 +282,8 @@ describe('every ending has a way out (fifth review)', () => {
 describe('before a site is published, its host is told', () => {
   it('the host is told straight before the edge, and the edge goes only on its answer', async () => {
     const w = new PromotionWorld();
-    expect(await w.runWith(wiredPorts(w, configIn(dir), portal(configIn(dir))))).toMatchObject({ status: 'complete' });
+    const config = configIn(dir);
+    expect(await w.runWith(wiredPorts(w, config, portal(w)))).toMatchObject({ status: 'complete' });
     const told = w.log.indexOf('write:import-publishing');
     expect(told).toBeGreaterThan(-1);
     expect(told).toBeLessThan(w.log.indexOf('write:published'));
@@ -295,14 +296,14 @@ describe('before a site is published, its host is told', () => {
     w.onHostCall = (label) => {
       if (label === 'import-publishing') throw new PermanentStepError('refused: not-ready');
     };
-    await w.runWith(wiredPorts(w, config, portal(config), NOW, 99));
+    await w.runWith(wiredPorts(w, config, portal(w), NOW, 99));
     expect(ledger(config)).toContain('publish-attempt');
     expect(w.published).toBe(false);
     expect(w.demoOpen).toBe(false);
-    expect(marks(config)).toBe(0);
+    expect(marks(w)).toBe(0);
     w.onHostCall = undefined;
     // A fresh approval then carries the move on: no reset, no second import, no reopen.
-    expect(await w.runWith(wiredPorts(w, config, portal(config), NOW, 99))).toMatchObject({ status: 'complete' });
+    expect(await w.runWith(wiredPorts(w, config, portal(w), NOW, 99))).toMatchObject({ status: 'complete' });
     expect(w.resets).toBe(0);
     expect(w.importsRun).toBe(1);
     expect(w.promoted).toBe(true);
