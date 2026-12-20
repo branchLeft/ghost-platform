@@ -1,32 +1,24 @@
-import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 
 /**
- * The owner's approval of a promotion, signed once at the moment of approval so the demo host can
- * check the owner gave it without trusting the controller. The format is OpenSSH's own signature
- * (SSHSIG, `ssh-keygen -Y sign`), Ed25519, in the namespace below. The demo host checks it with
- * `ssh-keygen -Y verify` against its allowed-signers line for the principal below.
+ * The portal's signature on a promotion approval (workspace#5359, "Who signs what"). The owner's
+ * approval names the request, the approval, the demo and the new site's slug, and expires. The
+ * portal signs exactly those five fields; the recipient key is not known yet and is signed by the
+ * tenant host instead.
  *
- * The signed bytes are the canonical JSON of the fields in SIGNED_FIELDS: keys sorted, no spaces,
- * ASCII. `attempt_id` is not signed: a retry is a new attempt under the same approval, and the
- * demo host counts attempts itself.
+ * The format is OpenSSH's own signature (SSHSIG, `ssh-keygen -Y sign`), Ed25519. The demo host
+ * checks it with `ssh-keygen -Y verify` against its allowed-signers line for the principal below,
+ * in the namespace below, so one signing format serves both signers and each has its own namespace.
+ *
+ * The signed bytes are the canonical JSON of the fields in SIGNED_FIELDS: keys sorted, compact,
+ * ASCII. The demo host builds the same bytes from the same fields.
  */
 export const SIGNING_NAMESPACE = 'branchleft-promotion-approval';
 export const SIGNING_PRINCIPAL = 'portal-approval';
-export const SIGNED_FIELDS = [
-  'slug',
-  'demo_id',
-  'promotion_id',
-  'consent_record_id',
-  'consent_recorded_at',
-  'approval_id',
-  'approved_at',
-  'recipient',
-  'expires_at',
-] as const;
+export const SIGNED_FIELDS = ['approval_id', 'demo_id', 'expires_at', 'promotion_id', 'slug'] as const;
 
 export type SignedField = (typeof SIGNED_FIELDS)[number];
 export type SignedApproval = Readonly<Record<SignedField, string>>;
@@ -43,12 +35,14 @@ export interface SigningConfig {
 
 /**
  * The signing switch from the environment. Off by default. On without a key file it refuses by
- * name, so a release cannot sign with a missing key and fail quietly.
+ * name, so a release cannot run with a missing key and fail quietly.
  *
  * Raises:
  *   Error naming APPROVAL_SIGNING_KEY_FILE: the switch is on and no key file is given.
  */
-export function loadSigningConfig(environment: Readonly<Record<string, string | undefined>>): SigningConfig {
+export function loadSigningConfig(
+  environment: Readonly<Record<string, string | undefined>>,
+): SigningConfig {
   const enabled = environment[SIGNING_ENABLED_VARIABLE] === 'on';
   const keyPath = environment[SIGNING_KEY_VARIABLE];
   if (enabled && (keyPath === undefined || keyPath === '')) {
@@ -69,34 +63,35 @@ export function canonicalApproval(fields: SignedApproval): string {
     }
     sorted[name] = value;
   }
-  return JSON.stringify(sorted).replace(/[\u007f-\uffff]/g, (c) =>
-    `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  return JSON.stringify(sorted).replace(
+    /[\u007f-\uffff]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
   );
 }
 
-const run = promisify(execFile);
-
 /**
  * The SSHSIG text for an approval, made with the private key at `keyPath`. The key is read by
- * ssh-keygen and never copied; the temporary directory is made 0700 by mkdtemp and removed after.
- * Errors do not carry ssh-keygen's output: it can name the key's path.
+ * ssh-keygen and never copied. The temporary directory is made 0700 by mkdtemp and removed after.
+ * Errors never carry ssh-keygen's output: it can name the key's path.
  *
  * Raises:
  *   Error `approval signing failed`: ssh-keygen could not sign.
  */
-export async function signApproval(fields: SignedApproval, keyPath: string): Promise<string> {
+export function signApproval(fields: SignedApproval, keyPath: string): string {
   const message = canonicalApproval(fields);
-  const directory = await mkdtemp(join(tmpdir(), 'approval-sign-'));
+  const directory = mkdtempSync(join(tmpdir(), 'approval-sign-'));
   try {
     const file = join(directory, 'approval.json');
-    await writeFile(file, message, { mode: 0o600 });
+    writeFileSync(file, message, { mode: 0o600 });
     try {
-      await run('ssh-keygen', ['-Y', 'sign', '-f', keyPath, '-n', SIGNING_NAMESPACE, file]);
+      execFileSync('ssh-keygen', ['-Y', 'sign', '-f', keyPath, '-n', SIGNING_NAMESPACE, file], {
+        stdio: 'ignore',
+      });
     } catch {
       throw new Error('approval signing failed');
     }
-    return await readFile(`${file}.sig`, 'utf8');
+    return readFileSync(`${file}.sig`, 'utf8');
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true });
   }
 }

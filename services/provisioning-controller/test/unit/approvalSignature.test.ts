@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   canonicalApproval,
   loadSigningConfig,
@@ -12,19 +11,50 @@ import {
   type SignedApproval,
 } from '../../src/service/approvalSignature.js';
 
-const run = promisify(execFile);
-
 const FIELDS: SignedApproval = {
-  slug: 'demo-3',
-  demo_id: 'demo-uuid-3',
-  promotion_id: 'promo-2026-12-20a',
-  consent_record_id: 'consent/2026-12-19#4',
-  consent_recorded_at: '2026-12-20T09:00:00Z',
   approval_id: 'approval-88',
-  approved_at: '2026-12-20T11:00:00Z',
-  recipient: 'age1' + 'q'.repeat(58),
+  demo_id: 'demo-uuid-3',
   expires_at: '2026-12-21T11:00:00Z',
+  promotion_id: 'promo-2026-12-20a',
+  slug: 'demo-3',
 };
+
+let dir = '';
+let key = '';
+let otherKey = '';
+
+/** Verifies a signature the way the demo host does: ssh-keygen -Y verify, principal, namespace. */
+function verifies(signature: string, fields: SignedApproval, signerKey: string = key): boolean {
+  const signers = join(dir, `signers-${Math.random().toString(36).slice(2)}`);
+  writeFileSync(
+    signers,
+    `portal-approval ${readFileSync(`${signerKey}.pub`, 'utf8').trim()}\n`,
+  );
+  const sig = join(dir, `sig-${Math.random().toString(36).slice(2)}`);
+  writeFileSync(sig, signature);
+  try {
+    execFileSync(
+      'ssh-keygen',
+      ['-Y', 'verify', '-f', signers, '-I', 'portal-approval', '-n', SIGNING_NAMESPACE, '-s', sig],
+      { input: canonicalApproval(fields), stdio: ['pipe', 'ignore', 'ignore'] },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'approval-key-test-'));
+  key = join(dir, 'key');
+  otherKey = join(dir, 'other');
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', key]);
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', otherKey]);
+});
+
+afterAll(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
 
 describe('loadSigningConfig', () => {
   it('is off when the switch is not set', () => {
@@ -45,52 +75,39 @@ describe('loadSigningConfig', () => {
 });
 
 describe('canonicalApproval', () => {
-  it('sorts the fields by name, compact, with no attempt field', () => {
-    const text = canonicalApproval(FIELDS);
-    expect(text.startsWith('{"approval_id":"approval-88","approved_at"')).toBe(true);
-    expect(text).not.toContain(' ');
-    expect(text).not.toContain('attempt_id');
+  it('holds exactly the five fields, sorted, compact', () => {
+    expect(canonicalApproval(FIELDS)).toBe(
+      '{"approval_id":"approval-88","demo_id":"demo-uuid-3","expires_at":"2026-12-21T11:00:00Z","promotion_id":"promo-2026-12-20a","slug":"demo-3"}',
+    );
   });
 
   it('is the same whatever order the fields were given in', () => {
     const reversed = Object.fromEntries(Object.entries(FIELDS).reverse()) as SignedApproval;
     expect(canonicalApproval(reversed)).toBe(canonicalApproval(FIELDS));
   });
-
-  it('changes when any byte of a field changes', () => {
-    expect(canonicalApproval({ ...FIELDS, demo_id: 'demo-uuid-4' })).not.toBe(
-      canonicalApproval(FIELDS),
-    );
-  });
 });
 
 describe('signApproval', () => {
-  it('signs with an ssh-keygen Ed25519 key in the approval namespace', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'approval-key-test-'));
-    try {
-      const key = join(dir, 'key');
-      await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', key]);
-      const signature = await signApproval(FIELDS, key);
-      expect(signature.startsWith('-----BEGIN SSH SIGNATURE-----')).toBe(true);
-      const sigFile = join(dir, 'sig');
-      await writeFile(sigFile, signature);
-      const publicLine = (await readFile(`${key}.pub`, 'utf8')).trim();
-      const signers = join(dir, 'allowed');
-      await writeFile(signers, `portal-approval ${publicLine}\n`);
-      const verify = run('ssh-keygen', [
-        '-Y', 'verify', '-f', signers, '-I', 'portal-approval',
-        '-n', SIGNING_NAMESPACE, '-s', sigFile,
-      ]);
-      verify.child.stdin?.end(canonicalApproval(FIELDS));
-      await expect(verify).resolves.toBeDefined();
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+  it('makes an SSHSIG that the demo host verifies for these fields', () => {
+    const signature = signApproval(FIELDS, key);
+    expect(signature.startsWith('-----BEGIN SSH SIGNATURE-----')).toBe(true);
+    expect(verifies(signature, FIELDS)).toBe(true);
   });
 
-  it('fails without naming the key when the key cannot be read', async () => {
-    await expect(signApproval(FIELDS, '/nonexistent/key')).rejects.toThrow(
-      /^approval signing failed$/,
-    );
+  it.each(['approval_id', 'demo_id', 'expires_at', 'promotion_id', 'slug'] as const)(
+    'fails when %s is changed after signing',
+    (field) => {
+      const signature = signApproval(FIELDS, key);
+      const changed = { ...FIELDS, [field]: `${FIELDS[field]}x` };
+      expect(verifies(signature, changed)).toBe(false);
+    },
+  );
+
+  it('fails under another key', () => {
+    expect(verifies(signApproval(FIELDS, otherKey), FIELDS, key)).toBe(false);
+  });
+
+  it('fails without naming the key when the key cannot be read', () => {
+    expect(() => signApproval(FIELDS, '/nonexistent/key')).toThrow(/^approval signing failed$/);
   });
 });
