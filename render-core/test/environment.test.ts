@@ -122,6 +122,27 @@ describe('tenantEnvironment() — Stripe connect limit', () => {
   });
 });
 
+describe("tenantEnvironment() — a demo's own identity", () => {
+  it("names the demo's slug and id for a demo, so its export can check them", () => {
+    const descriptor = demoDescriptor();
+    const rendered = env(descriptor);
+    expect(rendered.BRANCHLEFT_DEMO_SLUG).toBe(descriptor.slug);
+    expect(rendered.BRANCHLEFT_DEMO_ID).toBe(String(descriptor.uid));
+  });
+
+  it.each([
+    ['entry tenant', entryTenantDescriptor],
+    ['professional tenant', professionalTenantDescriptor],
+    ['tenant fixture', tenantDescriptor],
+  ] as const)(
+    'renders no demo identity for a paying %s, so its files are unchanged',
+    (_label, fixture) => {
+      const keys = Object.keys(env(fixture()));
+      expect(keys.filter((key) => key.startsWith('BRANCHLEFT_'))).toEqual([]);
+    }
+  );
+});
+
 describe('tenantEnvironment() — Ghost mail transport timeouts', () => {
   it.each([
     ['tenant', tenantDescriptor],
