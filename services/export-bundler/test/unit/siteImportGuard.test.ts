@@ -164,7 +164,7 @@ describe('runSiteImportGuard: counts and media', () => {
   // High 2: an empty read must not pass.
   it('refuses an empty read-back when the bundle expects media', async () => {
     const { deps } = fakeDeps({ readBack: async () => '' });
-    await expect(runSiteImportGuard(deps)).rejects.toMatchObject({ step: 'addresses' });
+    await expect(runSiteImportGuard(deps)).rejects.toMatchObject({ step: 'readback' });
   });
 
   it('refuses a read-back that is missing one of the expected media', async () => {
@@ -175,9 +175,19 @@ describe('runSiteImportGuard: counts and media', () => {
     await expect(runSiteImportGuard(deps)).rejects.toMatchObject({ step: 'addresses' });
   });
 
-  it('passes an empty read-back when the bundle truly holds no media', async () => {
-    const { deps } = fakeDeps({ expectedMediaKeys: [], readBack: async () => '' });
+  it('passes a read-back with content and no media when the bundle holds no media', async () => {
+    const { deps } = fakeDeps({
+      expectedMediaKeys: [],
+      readBack: async () => '{"posts":[{"html":"<p>hello</p>"}]}',
+    });
     await expect(runSiteImportGuard(deps)).resolves.toBeUndefined();
+  });
+
+  // Review of 11df0063: a site with posts but no media expected must not pass on an empty read.
+  it('refuses an empty read-back when the site has posts but no media is expected', async () => {
+    const { deps, events } = fakeDeps({ expectedMediaKeys: [], readBack: async () => '' });
+    await expect(runSiteImportGuard(deps)).rejects.toMatchObject({ step: 'readback' });
+    expect(events).toContain('import');
   });
 
   it('names the step when the read-back fails', async () => {
@@ -215,7 +225,7 @@ describe('addressProblems: judges only what the import put there', () => {
     ).toEqual([]);
   });
 
-  it('refuses another tenant\'s folder on our own media origin', () => {
+  it("refuses another tenant's folder on our own media origin", () => {
     const problems = addressProblems(
       `{"images":["https://media.tenant.example/other-tenant/images/x.jpg"]}`,
       [],

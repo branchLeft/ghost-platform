@@ -127,7 +127,9 @@ export function addressProblems(
   const found = new Set(scan.keys);
   const missing = expectedMediaKeys.filter((key) => !found.has(key));
   if (missing.length > 0) {
-    problems.push(`${missing.length} of ${expectedMediaKeys.length} expected media are not in the read-back`);
+    problems.push(
+      `${missing.length} of ${expectedMediaKeys.length} expected media are not in the read-back`
+    );
   }
   return [...new Set(problems)];
 }
@@ -136,10 +138,10 @@ export function addressProblems(
  * The report may carry only counts and the upload map. Any other field passed in, such as a
  * key or a token, is dropped here so it cannot be printed by mistake.
  */
-export function reportFor(input: {
+export function reportFor(input: { counts: ContentCounts; uploads: ReadonlyMap<string, string> }): {
   counts: ContentCounts;
-  uploads: ReadonlyMap<string, string>;
-}): { counts: ContentCounts; uploads: Record<string, string> } {
+  uploads: Record<string, string>;
+} {
   return {
     counts: { posts: input.counts.posts, pages: input.counts.pages, members: input.counts.members },
     uploads: Object.fromEntries(input.uploads),
@@ -160,10 +162,14 @@ function freshProblems(state: SiteState): string[] {
   if (state.members !== 0) problems.push(`the site already holds ${state.members} members`);
   if (state.ownerSignedIn !== false) problems.push('the owner has signed in, or that is not known');
   if (state.posts !== FRESH_SITE.posts) {
-    problems.push(`the site holds ${String(state.posts)} posts, a set-up site holds ${FRESH_SITE.posts}`);
+    problems.push(
+      `the site holds ${String(state.posts)} posts, a set-up site holds ${FRESH_SITE.posts}`
+    );
   }
   if (state.pages !== FRESH_SITE.pages) {
-    problems.push(`the site holds ${String(state.pages)} pages, a set-up site holds ${FRESH_SITE.pages}`);
+    problems.push(
+      `the site holds ${String(state.pages)} pages, a set-up site holds ${FRESH_SITE.pages}`
+    );
   }
   return problems;
 }
@@ -177,13 +183,19 @@ export async function runSiteImportGuard(deps: SiteImportDeps): Promise<void> {
   }
 
   if ((await at('marker-check', deps.markerExists)) !== false) {
-    throw new SiteImportError('marker-check', 'an import was already started on this site, or that is not known');
+    throw new SiteImportError(
+      'marker-check',
+      'an import was already started on this site, or that is not known'
+    );
   }
 
   // The marker is created before the first write and never after.
   const created = await at('marker-write', deps.writeMarker);
   if (created !== true) {
-    throw new SiteImportError('marker-write', 'the marker was not created by this run: another run started first');
+    throw new SiteImportError(
+      'marker-write',
+      'the marker was not created by this run: another run started first'
+    );
   }
 
   await at('import', deps.importAll);
@@ -195,6 +207,13 @@ export async function runSiteImportGuard(deps: SiteImportDeps): Promise<void> {
   const readBack = await at('readback', deps.readBack);
   if (typeof readBack !== 'string') {
     throw new SiteImportError('readback', 'the read-back was not text');
+  }
+  const expectedContent = deps.expected.posts + deps.expected.pages + deps.expected.members;
+  if (readBack.trim() === '' && (expectedContent > 0 || deps.expectedMediaKeys.length > 0)) {
+    throw new SiteImportError(
+      'readback',
+      'the read-back is empty where the bundle expects content'
+    );
   }
   const problems = addressProblems(readBack, deps.expectedMediaKeys, deps.mediaBase, deps.demoHost);
   if (problems.length > 0) throw new SiteImportError('addresses', problems.join('; '));
