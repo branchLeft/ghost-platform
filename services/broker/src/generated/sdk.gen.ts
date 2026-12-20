@@ -4,7 +4,7 @@
 
 import { client } from './client.gen.js';
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client/index.js';
-import type { FreezeSlotData, FreezeSlotErrors, FreezeSlotResponses, GetSlotStatusData, GetSlotStatusErrors, GetSlotStatusResponses, PollDrainQueueData, PollDrainQueueErrors, PollDrainQueueResponses, PushImageData, PushImageErrors, PushImageResponses, ReconcileSlotData, ReconcileSlotErrors, ReconcileSlotResponses, ResetSlotData, ResetSlotErrors, ResetSlotResponses, StopSlotData, StopSlotErrors, StopSlotResponses } from './types.gen.js';
+import type { DemoDrainSlotData, DemoDrainSlotErrors, DemoDrainSlotResponses, DemoUndrainSlotData, DemoUndrainSlotErrors, DemoUndrainSlotResponses, FreezeSlotData, FreezeSlotErrors, FreezeSlotResponses, GetSlotStatusData, GetSlotStatusErrors, GetSlotStatusResponses, PollDrainQueueData, PollDrainQueueErrors, PollDrainQueueResponses, PushImageData, PushImageErrors, PushImageResponses, ReconcileSlotData, ReconcileSlotErrors, ReconcileSlotResponses, ResetSlotData, ResetSlotErrors, ResetSlotResponses, StopSlotData, StopSlotErrors, StopSlotResponses } from './types.gen.js';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -19,6 +19,36 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
      */
     meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
 };
+
+/**
+ * Close a promotion-bound demo to visitors while its site is copied out
+ *
+ * Sets the drain flag of the slot's live colour, and only that colour. Allowed only on a slot that is `running`, holds no frozen evidence and is not locked by a concurrent request. The broker writes its own record of who made the drain (the promotion id, the colour and the host the slot was reconciled for) before it sets the flag, so the drain and its maker survive a restart. It answers 200 only once the colour's sidecar reports `drain_sidecar_drained 1`; otherwise 503. Repeating the same request changes nothing. The broker does not know which demo id a slot holds, so `demoId` is recorded by the caller and not checked here. This route alone may drain the only healthy colour (LLD-4 U3b is unchanged for colour swaps). Requires the broker's signature scheme; the signed bytes are the raw JSON request body.
+ */
+export const demoDrainSlot = <ThrowOnError extends boolean = false>(options: Options<DemoDrainSlotData, ThrowOnError>): RequestResult<DemoDrainSlotResponses, DemoDrainSlotErrors, ThrowOnError> => (options.client ?? client).post<DemoDrainSlotResponses, DemoDrainSlotErrors, ThrowOnError>({
+    security: [{ name: 'X-Broker-Signature', type: 'apiKey' }],
+    url: '/demo-drain',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Reopen a demo that the same promotion closed
+ *
+ * Clears the drain flag and removes the broker's drain record only when the record was made by the same promotion id. With no record the slot is left untouched and answers `released: false`. A record for another promotion is refused (`drained-by-other`). A drain is never cleared while the slot holds frozen evidence, is not `running`, or has changed colour; those refusals keep the record. A reset clears the record and both flags, so a reset demo is never reopened here. Requires the broker's signature scheme; the signed bytes are the raw JSON request body.
+ */
+export const demoUndrainSlot = <ThrowOnError extends boolean = false>(options: Options<DemoUndrainSlotData, ThrowOnError>): RequestResult<DemoUndrainSlotResponses, DemoUndrainSlotErrors, ThrowOnError> => (options.client ?? client).post<DemoUndrainSlotResponses, DemoUndrainSlotErrors, ThrowOnError>({
+    security: [{ name: 'X-Broker-Signature', type: 'apiKey' }],
+    url: '/demo-undrain',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
 
 /**
  * Long-poll queued mail and media hashes for hand-over

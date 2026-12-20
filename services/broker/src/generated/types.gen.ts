@@ -75,6 +75,42 @@ export type DatabaseSpec = {
     user: string;
 };
 
+export type DemoDrainPending = {
+    colour: Colour;
+    drained: false;
+    error: string;
+    phase: 'running';
+    slot: SlotName;
+};
+
+export type DemoDrainSuccess = {
+    colour: Colour;
+    drained: true;
+    phase: 'running';
+    slot: SlotName;
+};
+
+export type DemoRequest = {
+    /**
+     * The demo the control plane believes the slot holds. Recorded only; the broker does not know which demo a slot holds.
+     */
+    demoId: string;
+    /**
+     * The promotion that makes the drain; only the same promotion may clear it.
+     */
+    promotionId: string;
+    slot: SlotName;
+};
+
+export type DemoUndrainSuccess = {
+    phase: Phase;
+    /**
+     * True only when this call cleared a drain the same promotion made.
+     */
+    released: boolean;
+    slot: SlotName;
+};
+
 export type DrainPayload = {
     mail: Array<QueuedMailItem>;
     mediaHashes: Array<MediaHashItem>;
@@ -85,7 +121,7 @@ export type ErrorBody = {
     /**
      * Set by `POST /reset` and `POST /freeze` on a 409, so a caller never has to read the English in `error` to tell "retry later" (`locked`) from "held evidence, never retry" (`held-evidence`).
      */
-    reason?: 'locked' | 'held-evidence' | 'occupied' | 'nothing-to-freeze';
+    reason?: 'locked' | 'held-evidence' | 'occupied' | 'nothing-to-freeze' | 'not-running' | 'no-tenancy' | 'drained-by-other' | 'demo-drained';
 };
 
 /**
@@ -393,6 +429,120 @@ export type BrokerSignatureHeader = string;
  * The signing time, whole seconds since the Unix epoch, as a decimal string -- never an ISO-8601 timestamp. Part of the signed bytes; checked against the host's own clock for staleness and forward skew, and against the process's own start time to refuse a request replayed after a restart.
  */
 export type BrokerTimestampHeader = string;
+
+export type DemoDrainSlotData = {
+    body: DemoRequest;
+    headers: {
+        /**
+         * The signing time, whole seconds since the Unix epoch, as a decimal string -- never an ISO-8601 timestamp. Part of the signed bytes; checked against the host's own clock for staleness and forward skew, and against the process's own start time to refuse a request replayed after a restart.
+         */
+        'X-Broker-Timestamp': string;
+        /**
+         * A caller-chosen, per-request value, 16-128 characters from `[A-Za-z0-9._-]`. Part of the signed bytes; claimed exactly once against the host's in-memory nonce store, only after the signature has verified.
+         */
+        'X-Broker-Nonce': string;
+        /**
+         * Base64-encoded, 64-byte raw Ed25519 signature. See the `brokerSignature` security scheme for exactly which bytes it covers.
+         */
+        'X-Broker-Signature': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/demo-drain';
+};
+
+export type DemoDrainSlotErrors = {
+    /**
+     * The request body is not valid JSON.
+     */
+    400: ErrorBody;
+    /**
+     * The signature does not verify, is missing, or its nonce/timestamp fail the replay checks. Carries no body.
+     */
+    401: unknown;
+    /**
+     * Locked by a concurrent request (`locked`, retry later); holds frozen evidence (`held-evidence`, never retry); not `running`, so a deploy, reset or detach is in progress (`not-running`); no tenancy (`no-tenancy`); or drained for a different promotion (`drained-by-other`). The slot is left untouched.
+     */
+    409: ErrorBody;
+    /**
+     * The request body exceeded the broker's fixed 256 KiB limit. Carries no body.
+     */
+    413: unknown;
+    /**
+     * `slot` is missing, not a string, not shaped like a slot name, or not one of the host's enumerated slot literals.
+     */
+    422: ErrorBody;
+    /**
+     * The flag was set but the colour's sidecar did not report drained within the time limit. The drain record stays; the same promotion may retry, or call `POST /demo-undrain`.
+     */
+    503: DemoDrainPending;
+};
+
+export type DemoDrainSlotError = DemoDrainSlotErrors[keyof DemoDrainSlotErrors];
+
+export type DemoDrainSlotResponses = {
+    /**
+     * The live colour's sidecar reports drained.
+     */
+    200: DemoDrainSuccess;
+};
+
+export type DemoDrainSlotResponse = DemoDrainSlotResponses[keyof DemoDrainSlotResponses];
+
+export type DemoUndrainSlotData = {
+    body: DemoRequest;
+    headers: {
+        /**
+         * The signing time, whole seconds since the Unix epoch, as a decimal string -- never an ISO-8601 timestamp. Part of the signed bytes; checked against the host's own clock for staleness and forward skew, and against the process's own start time to refuse a request replayed after a restart.
+         */
+        'X-Broker-Timestamp': string;
+        /**
+         * A caller-chosen, per-request value, 16-128 characters from `[A-Za-z0-9._-]`. Part of the signed bytes; claimed exactly once against the host's in-memory nonce store, only after the signature has verified.
+         */
+        'X-Broker-Nonce': string;
+        /**
+         * Base64-encoded, 64-byte raw Ed25519 signature. See the `brokerSignature` security scheme for exactly which bytes it covers.
+         */
+        'X-Broker-Signature': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/demo-undrain';
+};
+
+export type DemoUndrainSlotErrors = {
+    /**
+     * The request body is not valid JSON.
+     */
+    400: ErrorBody;
+    /**
+     * The signature does not verify, is missing, or its nonce/timestamp fail the replay checks. Carries no body.
+     */
+    401: unknown;
+    /**
+     * Locked by a concurrent request (`locked`, retry later); holds frozen evidence (`held-evidence`); not `running` or colour changed (`not-running`); or drained by a different promotion (`drained-by-other`). The slot and the drain record are left as they were.
+     */
+    409: ErrorBody;
+    /**
+     * The request body exceeded the broker's fixed 256 KiB limit. Carries no body.
+     */
+    413: unknown;
+    /**
+     * `slot` is missing, not a string, not shaped like a slot name, or not one of the host's enumerated slot literals.
+     */
+    422: ErrorBody;
+};
+
+export type DemoUndrainSlotError = DemoUndrainSlotErrors[keyof DemoUndrainSlotErrors];
+
+export type DemoUndrainSlotResponses = {
+    /**
+     * The slot's answer. `released` is true only when this call cleared a drain this promotion made.
+     */
+    200: DemoUndrainSuccess;
+};
+
+export type DemoUndrainSlotResponse = DemoUndrainSlotResponses[keyof DemoUndrainSlotResponses];
 
 export type PollDrainQueueData = {
     body?: never;

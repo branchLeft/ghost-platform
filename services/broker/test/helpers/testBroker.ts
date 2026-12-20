@@ -12,7 +12,8 @@ import { createBrokerHandler, type BrokerDeps } from '../../src/app.js';
 import type { AdminApiClient } from '../../src/adminApi.js';
 import { imagePushManifest } from '../../src/imagePush.js';
 import { createInMemoryNonceStore } from '../../src/nonceStore.js';
-import { createDrainFlagStore } from '../../src/drainFlag.js';
+import { createDrainFlagStore, type DrainFlagStore } from '../../src/drainFlag.js';
+import type { DrainReporter } from '../../src/demoDrain.js';
 import type { DrainPayload, DrainSource } from '../../src/drainSource.js';
 import { createHttpHealthChecker } from '../../src/healthCheck.js';
 import type { EmailBatchChecker } from '../../src/emailBatchChecker.js';
@@ -81,8 +82,26 @@ export interface ControllableEmailBatchChecker extends EmailBatchChecker {
   setSubmitting(slot: SlotName, submitting: boolean): void;
 }
 
+export interface ControllableDrainReporter extends DrainReporter {
+  /** When true the sidecar never reports drained, whatever the flag says. */
+  silent: boolean;
+}
+
+/** Reports drained exactly when the drain flag is set, as the real sidecar does, unless `silent`. */
+function createControllableDrainReporter(flags: DrainFlagStore): ControllableDrainReporter {
+  const reporter: ControllableDrainReporter = {
+    silent: false,
+    async isReportedDrained(slot, colour) {
+      if (reporter.silent) return false;
+      return flags.isSet(slot, colour);
+    },
+  };
+  return reporter;
+}
+
 export interface TestBroker {
   readonly baseUrl: string;
+  readonly drainReporter: ControllableDrainReporter;
   readonly keyPair: TestKeyPair;
   readonly zones: ZoneConfig;
   readonly renderer: RecordingRenderer;
@@ -280,6 +299,8 @@ export async function startTestBroker(options: TestBrokerOptions = {}): Promise<
   const ghostReadiness = createControllableGhostReadiness();
   const realTraffic = createControllableRealTraffic();
   const emailBatchChecker = createControllableEmailBatchChecker();
+  const drainFlags: DrainFlagStore = createDrainFlagStore(drainFlagDir);
+  const drainReporter = createControllableDrainReporter(drainFlags);
 
   const deps: BrokerDeps = {
     auth: {
@@ -301,7 +322,9 @@ export async function startTestBroker(options: TestBrokerOptions = {}): Promise<
     drainSource,
     seamReadiness: { notReal: [], interim: [] },
     leaseStoreConfig: { slotsPath, leaseDir, nowMs: () => nowMs },
-    drainFlags: createDrainFlagStore(drainFlagDir),
+    drainFlags: drainFlags,
+    drainReporter: drainReporter,
+    drainConfirmTimeoutMs: 300,
     imagePush: {
       loader: imageLoader,
       tmpDir: imageTmpDir,
@@ -337,6 +360,7 @@ export async function startTestBroker(options: TestBrokerOptions = {}): Promise<
 
   return {
     baseUrl,
+    drainReporter,
     keyPair,
     zones: TEST_ZONES,
     renderer,

@@ -20,6 +20,13 @@ import { type AuthDeps, verifyRequest } from './auth.js';
 import { descriptorHash } from './descriptorHash.js';
 import { EMPTY_DRAIN_PAYLOAD, type DrainPayload, type DrainSource } from './drainSource.js';
 import type { DrainFlagStore } from './drainFlag.js';
+import {
+  clearDemoDrain,
+  readDemoDrain,
+  waitUntilDrained,
+  writeDemoDrain,
+  type DrainReporter,
+} from './demoDrain.js';
 import type { EmailBatchChecker } from './emailBatchChecker.js';
 import type { GhostReadinessChecker } from './ghostReadiness.js';
 import { waitUntilReady } from './ghostReadiness.js';
@@ -69,6 +76,10 @@ export interface BrokerDeps {
   readonly seamReadiness: SeamReadiness;
   readonly leaseStoreConfig: LeaseStoreConfig;
   readonly drainFlags: DrainFlagStore;
+  /** Whether a colour's own sidecar reports drained (the demo drain route waits on it). */
+  readonly drainReporter: DrainReporter;
+  /** How long the demo drain route waits for the sidecar to report drained before answering 503. */
+  readonly drainConfirmTimeoutMs: number;
   readonly imagePush: ImagePushDeps;
   readonly healthChecker: HealthChecker;
   readonly ghostReadiness: GhostReadinessChecker;
@@ -150,6 +161,9 @@ type DrainResult = Awaited<ReturnType<Handlers['pollDrainQueue']>>;
 type PushResult = Awaited<ReturnType<Handlers['pushImage']>>;
 type ReconcileBody = Parameters<Handlers['reconcileSlot']>[0]['body'];
 type SlotBody = Parameters<Handlers['resetSlot']>[0]['body'];
+type DemoDrainResult = Awaited<ReturnType<Handlers['demoDrainSlot']>>;
+type DemoUndrainResult = Awaited<ReturnType<Handlers['demoUndrainSlot']>>;
+type DemoBody = Parameters<Handlers['demoDrainSlot']>[0]['body'];
 
 async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<ReconcileResult> {
   // `body` has already passed the request gate (`createGate`): signed, JSON,
@@ -394,6 +408,16 @@ async function attemptColourSwap(
 ): Promise<ReconcileResult> {
   const liveColour = state.colour as Colour;
   const target = otherColour(liveColour);
+
+  // A demo drained for a promotion stays closed: deploying into it would move
+  // the drain onto a colour the record does not name. Only the drain routes
+  // and reset change that drain.
+  if ((await readDemoDrain(deps.stateDir, slot)) !== undefined) {
+    return reply(409, {
+      error: `slot "${slot}" has its demo drained for a promotion -- refusing to deploy into it`,
+      reason: 'demo-drained',
+    });
+  }
 
   const heldBy = await hostHeldByAnotherSlot(deps.leaseStoreConfig.slotsPath, host, slot);
   if (heldBy !== null) {
@@ -686,6 +710,9 @@ async function handleReset(deps: BrokerDeps, body: SlotBody): Promise<ResetResul
     // establish it.
     await deps.drainFlags.set(slot, 'a');
     await deps.drainFlags.set(slot, 'b');
+    // A reset ends any demo drain: the record goes, so no later undrain can
+    // reopen what this reset closed.
+    await clearDemoDrain(deps.stateDir, slot);
     await writeSlotState(deps.stateDir, slot, {
       phase: 'free' satisfies Phase,
       lastHashId: state.lastHashId,
@@ -833,6 +860,126 @@ async function handleStatus(deps: BrokerDeps, slotParam: string): Promise<Status
   });
 }
 
+/**
+ * `POST /demo-drain`: closes a demo while its site is copied out. Drains the
+ * live colour only, and only on a `running` slot with no held evidence. The
+ * record names the promotion, the colour and the slot's own host, and is
+ * written before the flag, so a restart still knows the drain and its maker.
+ * The demo id is recorded from the caller but not checked: the broker does
+ * not know which demo a slot holds. Unlike a colour swap, this may drain the
+ * only healthy colour, which is the point of closing a demo for a move.
+ */
+async function handleDemoDrain(deps: BrokerDeps, body: DemoBody): Promise<DemoDrainResult> {
+  const slot: SlotName = validateSlotLiteral(body.slot, deps.slotLiterals);
+
+  if (!deps.slotLock.claim(slot)) {
+    return reply(409, {
+      error: `slot "${slot}" is locked by a concurrent request`,
+      reason: 'locked',
+    });
+  }
+  try {
+    const state = await readSlotState(deps.stateDir, slot);
+    const refusal = resetRefusal(state, slot);
+    if (refusal !== undefined) return reply(409, { error: refusal, reason: 'held-evidence' });
+    if (state.phase !== 'running' || state.colour === undefined) {
+      return reply(409, {
+        error: `slot "${slot}" is not running (phase "${state.phase}") -- refusing to drain its demo`,
+        reason: 'not-running',
+      });
+    }
+    const host = await hostOfSlotEntry(deps.leaseStoreConfig.slotsPath, slot);
+    if (host === null) {
+      return reply(409, {
+        error: `slot "${slot}" has no tenancy on its slots file -- refusing to drain it`,
+        reason: 'no-tenancy',
+      });
+    }
+    const colour = state.colour;
+    const existing = await readDemoDrain(deps.stateDir, slot);
+    if (
+      existing !== undefined &&
+      (existing.promotionId !== body.promotionId || existing.colour !== colour)
+    ) {
+      return reply(409, {
+        error: `slot "${slot}" is already drained for another promotion -- refusing to take it over`,
+        reason: 'drained-by-other',
+      });
+    }
+    // Record first, then flag: a restart between the two still knows who drained.
+    if (existing === undefined) {
+      await writeDemoDrain(deps.stateDir, slot, {
+        slot,
+        colour,
+        host,
+        promotionId: body.promotionId,
+      });
+    }
+    await deps.drainFlags.set(slot, colour);
+    const drained = await waitUntilDrained(
+      () => deps.drainReporter.isReportedDrained(slot, colour),
+      deps.drainConfirmTimeoutMs
+    );
+    if (!drained) {
+      deps.log(`demo drain for slot "${slot}" not reported drained within the time limit`);
+      return reply(503, {
+        slot,
+        phase: 'running',
+        colour,
+        drained: false,
+        error: `colour "${colour}" of slot "${slot}" did not report drained within ${deps.drainConfirmTimeoutMs}ms`,
+      });
+    }
+    return reply(200, { slot, phase: 'running', colour, drained: true });
+  } finally {
+    deps.slotLock.release(slot);
+  }
+}
+
+/**
+ * `POST /demo-undrain`: reopens a demo, but only one the same promotion
+ * drained. No record means nothing to clear and nothing is touched. Held
+ * evidence, a phase other than `running`, or a changed colour keeps the
+ * record and the flag: a demo closed for another reason is never reopened.
+ */
+async function handleDemoUndrain(deps: BrokerDeps, body: DemoBody): Promise<DemoUndrainResult> {
+  const slot: SlotName = validateSlotLiteral(body.slot, deps.slotLiterals);
+
+  if (!deps.slotLock.claim(slot)) {
+    return reply(409, {
+      error: `slot "${slot}" is locked by a concurrent request`,
+      reason: 'locked',
+    });
+  }
+  try {
+    const state = await readSlotState(deps.stateDir, slot);
+    const record = await readDemoDrain(deps.stateDir, slot);
+    if (record === undefined) {
+      return reply(200, { slot, phase: state.phase, released: false });
+    }
+    if (record.promotionId !== body.promotionId) {
+      return reply(409, {
+        error: `slot "${slot}" was drained by another promotion -- refusing to reopen it`,
+        reason: 'drained-by-other',
+      });
+    }
+    const refusal = resetRefusal(state, slot);
+    if (refusal !== undefined) return reply(409, { error: refusal, reason: 'held-evidence' });
+    if (state.phase !== 'running' || state.colour !== record.colour) {
+      return reply(409, {
+        error: `slot "${slot}" is not running on the drained colour (phase "${state.phase}") -- leaving it drained`,
+        reason: 'not-running',
+      });
+    }
+    // Flag first, then the record: a restart between the two retries cleanly.
+    await deps.drainFlags.clear(slot, record.colour);
+    await clearDemoDrain(deps.stateDir, slot);
+    return reply(200, { slot, phase: 'running', released: true });
+  } finally {
+    deps.slotLock.release(slot);
+  }
+}
+
 /** The generated body type holds mutable arrays; the seam's payload holds readonly ones. */
 function drainBody(payload: DrainPayload) {
   return reply(200, { mail: payload.mail.slice(), mediaHashes: payload.mediaHashes.slice() });
@@ -879,6 +1026,8 @@ function createHandlers(deps: BrokerDeps): Handlers {
     pushImage: (_request, { rawRequest }) => handlePush(deps, rawRequest),
     reconcileSlot: ({ body }) => handleReconcile(deps, body),
     resetSlot: ({ body }) => handleReset(deps, body),
+    demoDrainSlot: ({ body }) => handleDemoDrain(deps, body),
+    demoUndrainSlot: ({ body }) => handleDemoUndrain(deps, body),
     freezeSlot: ({ body }) => handleFreeze(deps, body),
     getSlotStatus: ({ path }) => handleStatus(deps, path.slot),
     stopSlot: ({ body }) => handleStop(deps, body),

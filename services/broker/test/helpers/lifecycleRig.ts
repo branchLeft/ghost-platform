@@ -30,6 +30,12 @@ export function slotRecordingBroker(): SlotRecordingBroker {
     async freeze() {
       return 'detached';
     },
+    async demoDrain() {
+      return 'drained';
+    },
+    async demoUndrain() {
+      return 'released';
+    },
   };
 }
 
