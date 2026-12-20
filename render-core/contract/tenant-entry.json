@@ -2,7 +2,6 @@
   "description": "Contract between render-core and its consumers. environmentNames: every environment name tenantEnvironment() produces (test/helpers/environmentMatrix.ts), sorted. resourceCaps: the three size tiers, each a cpus/cpuShares/pidsLimit/nofile set that render-core test fixtures use. Read by test/contract.test.ts, which fails on any drift. Other repos vendor this file as a copy; they must not edit it in place.",
   "environmentNames": [
     "BRANCHLEFT_ALLOW_LOCAL_STORAGE",
-    "BRANCHLEFT_DEMO_ID",
     "BRANCHLEFT_DEMO_SLUG",
     "VERDICT_HOST_INBOUND_PORT",
     "VERDICT_HOST_INBOUND_TLS",

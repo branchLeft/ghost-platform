@@ -198,7 +198,6 @@ const DESCRIPTOR_KEYS = [
   'image',
   'ownerEmail',
   'uid',
-  'demoId',
   'ports',
   'appHostIp',
   'database',
@@ -1711,26 +1710,6 @@ type OwnerEmailPlacement = 'inline' | 'secret';
 const LOWER_CASE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * A demo's own id, when the descriptor carries one, is a lower-case UUID; a paying tenant carries
- * none. The id is what the approved export matches, so an odd spelling would never match.
- */
-function validateDemoId(descriptor: TenantStackDescriptor): void {
-  const demoId = descriptor.demoId;
-  if (demoId === undefined) {
-    return;
-  }
-  if (descriptor.kind !== 'demo') {
-    throw new FieldValidationError('demoId', 'only a demo descriptor may carry a demo id.');
-  }
-  if (!LOWER_CASE_UUID.test(demoId)) {
-    throw new FieldValidationError(
-      'demoId',
-      'demoId must be a lower-case UUID (8-4-4-4-12 hex, no upper-case letters).'
-    );
-  }
-}
-
-/**
  * Analytics is off unless the descriptor says `on`. An `on` tenant needs a
  * lower-case UUID site identifier (upper case would boot cleanly and then
  * file every row under a value the database policy never matches), and a
@@ -1835,7 +1814,6 @@ function validateFields(
   validateHostname(descriptor.hostname, zones, descriptor.slug, record);
   validateGate(descriptor.gate);
   validateAnalytics(descriptor);
-  validateDemoId(descriptor);
   validateActivityPub(descriptor);
   validateCodeInjection(descriptor.codeInjection);
   validateBreakGlass(descriptor.breakGlass);
