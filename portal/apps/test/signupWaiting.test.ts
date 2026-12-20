@@ -11,6 +11,7 @@ import { createApprovalReconciler } from '../src/console/approvalReconcile.js';
 import { createSignupExpiry } from '../src/console/signupExpiry.js';
 import { createSignupLock } from '../src/console/signupLock.js';
 import { OWNER_CREDENTIAL, startRig, TENANT_THREE, type Rig } from './ownerRequestsRig.js';
+import { CONSENT } from './consentRecord.js';
 
 // An approval the API holds that the database holds back for now (here: the sign-up is not paid)
 // is waiting, not written. Nothing of that sign-up may be freed while it waits: the expiry holds
@@ -36,7 +37,7 @@ describe('an approval waiting for payment holds the expiry back', () => {
   it('frees nothing while an API-held approval for an unpaid sign-up is waiting', async () => {
     rig = await startRig({ registered: [TENANT_A] });
     await makeLapsedSignup(fx, TENANT_THREE, '45 days');
-    const outcome = rig.mock.store.createRequest(TENANT_THREE, 'essentials');
+    const outcome = rig.mock.store.createRequest(TENANT_THREE, 'essentials', CONSENT);
     if (outcome.kind !== 'recorded') throw new Error(`the mock refused a request: ${outcome.kind}`);
     rig.mock.store.approve(outcome.request.request_id, ADDRESS);
     const lines: string[] = [];

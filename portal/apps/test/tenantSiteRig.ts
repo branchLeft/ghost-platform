@@ -16,6 +16,7 @@ import { createSiteRoutes, SITE_PATH } from '../src/tenant/site.js';
 import type { ProvisioningSettings } from '../src/tenant/provisioningSettings.js';
 import { Browser } from './browser.js';
 import { CLIENT_PORTAL, FakeIssuer, ISSUER, jwks, mint, NOW, PROJECT_ID } from './idp.js';
+import { CONSENT } from './consentRecord.js';
 
 /** Test values only: the mock refuses to run without credentials of its own. */
 export const CREDENTIAL_A = 'TEST_TENANT_A_CREDENTIAL';
@@ -73,7 +74,7 @@ export async function promote(
 ): Promise<void> {
   const asked = await createPromotionRequest({
     path: { tenant },
-    body: { tier: 'essentials' },
+    body: { tier: 'essentials', consent: CONSENT },
     baseUrl: running.baseUrl,
     auth: () => credential,
     throwOnError: true,

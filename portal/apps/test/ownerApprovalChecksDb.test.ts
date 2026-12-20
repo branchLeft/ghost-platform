@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
 import { createFixture, nameTenant, TENANT_A, type Fixture } from '../../data/test/helpers.js';
 import { requestId, startRig, TENANT_ONE, TENANT_THREE, type Rig } from './ownerRequestsRig.js';
+import { CONSENT } from './consentRecord.js';
 
 // The console against the real owner role and the real tables: an unpaid customer is not
 // approved, the one click that pays and approves leaves one record however often it is repeated,
@@ -43,7 +44,7 @@ async function start(
     approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
     ...extra,
   });
-  for (const tenant of tenants) rig.mock.store.createRequest(tenant, 'essentials');
+  for (const tenant of tenants) rig.mock.store.createRequest(tenant, 'essentials', CONSENT);
   return rig;
 }
 

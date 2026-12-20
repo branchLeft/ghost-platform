@@ -8,6 +8,7 @@ import {
 } from '../../../services/provisioning-controller/src/dbReaders.js';
 import { parseRegisterEntry, registerEntry } from '../src/register/registerEntry.js';
 import { requestId, startRig, TENANT_THREE, type Rig } from './ownerRequestsRig.js';
+import { CONSENT } from './consentRecord.js';
 
 // Why the console shows APPROVALS_NOT_RECORDED for a tenant the register file holds and the
 // portal's register does not, proven against the real owner role and the real tables. The claim:
@@ -49,7 +50,7 @@ async function approve(): Promise<{ status: number; open: () => Promise<string> 
     registered: [],
     recordApproval: (approval) => seedApproval(owner, approval),
   });
-  rig.mock.store.createRequest(TENANT_THREE, 'essentials');
+  rig.mock.store.createRequest(TENANT_THREE, 'essentials', CONSENT);
   const browser = await rig.ownerBrowser();
   const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
   return { status: reply.status, open: async () => (await browser.request('/requests')).body };

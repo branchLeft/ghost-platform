@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Browser } from './browser.js';
 import { mint } from './idp.js';
 import { NOT_THE_OWNER, requestId, startRig, TENANT_TWO, type Rig } from './ownerRequestsRig.js';
+import { CONSENT } from './consentRecord.js';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -11,7 +12,7 @@ afterEach(async () => {
 
 const up = async (): Promise<Rig> => {
   rig = await startRig();
-  rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+  rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
   return rig;
 };
 

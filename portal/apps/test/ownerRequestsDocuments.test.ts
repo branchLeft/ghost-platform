@@ -4,6 +4,7 @@ import type { AcceptableDocument } from 'ghost-platform-provisioning-controller/
 import { documentsRefusalPath } from '../src/console/requestsScreen.js';
 import { createDocumentsGate } from '../src/provisioning/documentsGate.js';
 import { requestId, startRig, TENANT_TWO, type Rig } from './ownerRequestsRig.js';
+import { CONSENT } from './consentRecord.js';
 
 // The owner presses Approve for a tenant that has not accepted the current
 // documents: the controller refuses by name and the console shows the refusal.
@@ -29,7 +30,7 @@ describe('the console shows an approval refused for documents not accepted', () 
   it('sends the owner to a page that names each document, and the request still waits', async () => {
     const steer = steerable(['terms', 'usage']);
     rig = await startRig({ documents: steer.gate });
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const browser = await rig.ownerBrowser();
     const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.status).toBe(303);
@@ -51,7 +52,7 @@ describe('the console shows an approval refused for documents not accepted', () 
 
   it('names a deployment that has no documents gate configured, and the request still waits', async () => {
     rig = await startRig({ documents: createDocumentsGate({}) });
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const browser = await rig.ownerBrowser();
     const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.status).toBe(303);
@@ -69,7 +70,7 @@ describe('the console shows an approval refused for documents not accepted', () 
 
   it('names only the document still pending', async () => {
     rig = await startRig({ documents: steerable(['usage']).gate });
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const browser = await rig.ownerBrowser();
     const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(reply.location).toBe('/requests/documents-not-accepted/usage');
@@ -81,7 +82,7 @@ describe('the console shows an approval refused for documents not accepted', () 
   it('approves the same request once the tenant has accepted', async () => {
     const steer = steerable(['terms', 'usage']);
     rig = await startRig({ documents: steer.gate });
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const browser = await rig.ownerBrowser();
     const refused = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
     expect(refused.location).toContain('/requests/documents-not-accepted');

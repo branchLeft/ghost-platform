@@ -13,6 +13,7 @@ import {
 import { CONSOLE, clearMutants, importSabotaged, REQUESTS } from './sourceSabotage.js';
 import { createOwnerConsole } from '../src/console/app.js';
 import { createRequestsScreen } from '../src/console/requestsScreen.js';
+import { CONSENT } from './consentRecord.js';
 
 interface ConsoleModule {
   readonly createOwnerConsole: typeof createOwnerConsole;
@@ -35,7 +36,7 @@ async function tryApproving(build: typeof createOwnerConsole): Promise<{
   readonly approved: number;
 }> {
   rig = await startRig({ build });
-  rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+  rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
   const browser = new Browser(rig.console_.origin);
   const token = mint({ org: OWNER_ORG, client: CLIENT_CONSOLE, role: 'tenant-admin' });
   const signIn = (await browser.finish(rig.issuer.issue(token))).status;
@@ -75,7 +76,7 @@ describe('sabotage: the Approve action checks the organisation itself', () => {
     readonly approved: number;
   }> => {
     rig = await startRig();
-    rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+    rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const screen = make(
       { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
       OWNER_ORG,

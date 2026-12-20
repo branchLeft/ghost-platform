@@ -34,6 +34,7 @@ import {
   type Rig,
 } from './ownerRequestsRig.js';
 import { OWNER_ORG } from './idp.js';
+import { CONSENT } from './consentRecord.js';
 
 // An abandoned sign-up frees its name after 30 days (portal/data, migration 0030). The database
 // function sees only the approvals the database holds, so this side owes it three things, held
@@ -64,7 +65,7 @@ const ADDRESS = 'someone@example.test';
 
 /** Asks the mock for an essentials request for `tenantId` and returns its id. */
 function requestFor(tenantId: string): string {
-  const outcome = rig!.mock.store.createRequest(tenantId, 'essentials');
+  const outcome = rig!.mock.store.createRequest(tenantId, 'essentials', CONSENT);
   if (outcome.kind !== 'recorded') throw new Error(`the mock refused a request: ${outcome.kind}`);
   return outcome.request.request_id;
 }

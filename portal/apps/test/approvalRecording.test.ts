@@ -7,6 +7,7 @@ import {
   TENANT_TWO,
   type Rig,
 } from './ownerRequestsRig.js';
+import { CONSENT } from './consentRecord.js';
 
 // The owner's approval is recorded in the portal database as well as with the
 // provisioning API: the controller reads it there. What is written is what the
@@ -26,7 +27,7 @@ const up = async (options?: Parameters<typeof startRig>[0]): Promise<Rig> => {
 describe('approving a request records the approval the API returned', () => {
   it('writes the approval id, tenant, time and the three onboarding scopes, and nothing else', async () => {
     const r = await up();
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const reply = await r.post(await r.ownerBrowser(), '/requests/approve', {
       request_id: requestId(1),
     });
@@ -44,7 +45,7 @@ describe('approving a request records the approval the API returned', () => {
 
   it('a repeat sends the same approval again, for the table to keep as one', async () => {
     const r = await up();
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const browser = await r.ownerBrowser();
     await r.post(browser, '/requests/approve', { request_id: requestId(1) });
     await r.post(browser, '/requests/approve', { request_id: requestId(1) });
@@ -64,7 +65,7 @@ describe('approving a request records the approval the API returned', () => {
 
   it('a refused write is a ProvisioningError and says nothing of the table, with the approval already with the API', async () => {
     const r = await up({ recordFails: true });
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
     const reply = await r.post(await r.ownerBrowser(), '/requests/approve', {
       request_id: requestId(1),
     });

@@ -5,6 +5,7 @@ import { createRequestsScreen } from '../src/console/requestsScreen.js';
 import { OWNER_CREDENTIAL, requestId, startRig, TENANT_TWO, type Rig } from './ownerRequestsRig.js';
 import { clearMutants, importSabotaged, REQUESTS } from './sourceSabotage.js';
 import { OWNER_ORG } from './idp.js';
+import { CONSENT } from './consentRecord.js';
 
 // Sabotage: the console must say which documents are pending. A console that
 // answers every 409 as "not approvable" tells the owner the wrong thing.
@@ -31,7 +32,7 @@ async function refusalShown(
   readonly page: string;
 }> {
   rig = await startRig({ documents });
-  rig.mock.store.createRequest(TENANT_TWO, 'essentials');
+  rig.mock.store.createRequest(TENANT_TWO, 'essentials', CONSENT);
   const screen = make(
     { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
     OWNER_ORG,

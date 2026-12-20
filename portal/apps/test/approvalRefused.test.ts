@@ -6,6 +6,7 @@ import {
 } from 'ghost-platform-portal-data/owner';
 import { createApprovalReconciler } from '../src/console/approvalReconcile.js';
 import { OWNER_CREDENTIAL, requestId, startRig, TENANT_ONE, type Rig } from './ownerRequestsRig.js';
+import { CONSENT } from './consentRecord.js';
 
 // An approval for a tenant that has left is refused for good, and the reconcile does not ask
 // again; an estate with no room is refused too, but only for now, so it is tried every pass.
@@ -36,7 +37,7 @@ async function refusing(refusal: Error, lands: string): Promise<{ calls: () => n
     },
   });
   rig = started;
-  started.mock.store.createRequest(TENANT_ONE, 'essentials');
+  started.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
   const reply = await started.post(await started.ownerBrowser(), '/requests/approve', {
     request_id: requestId(1),
   });
