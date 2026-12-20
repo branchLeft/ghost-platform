@@ -74,6 +74,15 @@ InvalidTenantName = _naming.InvalidTenantName
 validate_tenant_name = _naming.validate_tenant_name
 
 
+def tenant_database_name(tenant: str) -> str:
+    """The one name a tenant's database has: the name the controller creates it under
+    (dbEntryHost.ts `databaseNameOf`) and the name `dump_tenant.py` dumps. A slug with
+    no underscore maps to one database name only, so the controller's record can be
+    matched back to the slug exactly."""
+    validate_tenant_name(tenant)
+    return _naming.database_and_user_name(_naming.sql_identifier(tenant))
+
+
 class _FloorWatcher:
     """Watches the plaintext dump go past on its way into `age`'s stdin,
     for exactly the same reason `dump_tenant.py`'s own `run_mysqldump`
