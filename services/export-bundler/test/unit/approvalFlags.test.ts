@@ -37,6 +37,8 @@ const approval = [
   'promo-1',
   '--approval-recipient',
   `age1${'q'.repeat(58)}`,
+  '--live-colour',
+  'a',
 ];
 
 describe('the approval flags, read by the CLI', () => {
