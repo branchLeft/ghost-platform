@@ -123,18 +123,10 @@ describe('tenantEnvironment() — Stripe connect limit', () => {
 });
 
 describe("tenantEnvironment() — a demo's own identity", () => {
-  it("names the demo's slug and its own UUID, never the slot's uid, so its export can check them", () => {
+  it("names the demo's slug, and never its UUID or the slot's uid", () => {
     const descriptor = demoDescriptor();
     const rendered = env(descriptor);
     expect(rendered.BRANCHLEFT_DEMO_SLUG).toBe(descriptor.slug);
-    expect(rendered.BRANCHLEFT_DEMO_ID).toBe(descriptor.demoId);
-    expect(rendered.BRANCHLEFT_DEMO_ID).not.toBe(String(descriptor.uid));
-  });
-
-  it('sets no demo id for a demo whose descriptor carries none (its export refuses by name)', () => {
-    const descriptor = demoDescriptor();
-    delete (descriptor as { demoId?: string }).demoId;
-    const rendered = env(descriptor);
     expect(rendered).not.toHaveProperty('BRANCHLEFT_DEMO_ID');
   });
 
