@@ -669,3 +669,5 @@ function carried(tx: Tx, latest: DemoEventView): Term {
     endsAt: previous(demoStateEvent.leaseEndsAt),
   };
 }
+
+export { ControllerFactStore, type ControllerFact } from '../controllerFactStore.js';
