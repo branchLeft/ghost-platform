@@ -12,7 +12,7 @@ import type { ManifestMediaFile, MediaFilesListing } from './manifest.js';
  *
  * - An original no content references is counted and left out; its path is
  *   named in the manifest inside the archive only.
- * - A file under `media` is listed with its size and checksum, never sent.
+ * - A referenced file under `media` (video, audio) is carried like an image or a file.
  * - Resized variants (`images/size/...`), the quarantine directory and
  *   anything a hold has not released are never carried; a non-file refuses
  *   the export by name.
@@ -124,19 +124,6 @@ export async function readMediaTree(options: ReadMediaTreeOptions): Promise<Medi
       continue;
     }
     const path = `${MEDIA_ENTRY_PREFIX}${file.rel}`;
-    if (file.rel.startsWith('media/')) {
-      listed.push({
-        path,
-        size: file.data?.length ?? file.size,
-        sha256:
-          file.sha256 ??
-          createHash('sha256')
-            .update(file.data ?? '')
-            .digest('hex'),
-        status: 'not-sent',
-      });
-      continue;
-    }
     if (!referenced.has(file.rel)) {
       unreferenced.push(path);
       continue;

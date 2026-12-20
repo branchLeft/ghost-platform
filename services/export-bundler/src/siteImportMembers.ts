@@ -8,11 +8,17 @@
  *   - a paid member (a tier without complimentary status): Ghost needs a Stripe customer for it;
  *   - a member on more than one tier: Ghost's import takes one tier per member.
  *
- * Suppressed members (`subscribed_to_emails` false: bounced, complained, or unsubscribed) are
- * imported unsubscribed, so they are not mailable, and are counted in the report.
+ * Newsletters: the import cannot set them (Ghost's CSV reads no newsletter column), so each member's
+ * own newsletters are written after the import, by the site's id for each newsletter's slug. This
+ * module names each member's newsletters by slug, from the bundle's own subscriptions.
+ *
+ * Suppressed members (`subscribed_to_emails` false: bounced, complained, or unsubscribed) are on no
+ * newsletter, so they are not mailable, and are counted in the report.
  */
 import { parseCsv } from './bundleReader.js';
 import { SiteImportError } from './siteImportGuard.js';
+
+type Row = Record<string, unknown>;
 
 /** The columns the import reads from the source's members CSV. The others are optional. */
 const REQUIRED_SOURCE_COLUMNS = [
@@ -39,31 +45,51 @@ export interface MemberExpectation {
   readonly comped: boolean;
   /** The tier by name, or null when the member carries none. */
   readonly tier: string | null;
-  readonly subscribed: boolean;
+  /** The newsletters the member is on, by slug; empty when suppressed or unsubscribed. */
+  readonly newsletters: readonly string[];
 }
 
 export interface ImportMembers {
   /** Ghost's import CSV: one row per member, in the import dialect. */
   readonly csv: Buffer;
   readonly expected: readonly MemberExpectation[];
-  /** Members imported unsubscribed, so not mailable. */
-  readonly unmailable: number;
+  /** Members carried on no newsletter (suppressed or unsubscribed), so not mailable. */
+  readonly suppressed: number;
 }
 
 /** A member as the site's database holds them after the import. */
 export interface ActualMember {
+  /** The site's own id for the member. */
+  readonly id: string;
   readonly email: string;
   readonly comped: boolean;
   readonly tiers: readonly string[];
-  readonly subscribed: boolean;
+  /** The slugs of the newsletters the member is on. */
+  readonly newsletters: readonly string[];
+}
+
+/** Each member's newsletter ids, from the members list the export wrote (members.json). */
+function newsletterIdsOf(row: Row): string[] {
+  const subscriptions = Array.isArray(row.subscriptions) ? (row.subscriptions as Row[]) : [];
+  return subscriptions.flatMap((sub) => {
+    const newsletter = sub.newsletter as Row | undefined;
+    return typeof newsletter?.id === 'string' ? [newsletter.id] : [];
+  });
 }
 
 function cell(value: string): string {
   return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
-/** Translates the source members CSV, refusing by name what the import cannot carry. */
-export function importMembersFrom(membersCsv: Buffer): ImportMembers {
+/**
+ * Translates the source members CSV, refusing by name what the import cannot carry. `members` is the
+ * members list the export wrote, and `slugOf` maps each source newsletter id to its slug.
+ */
+export function importMembersFrom(
+  membersCsv: Buffer,
+  members: readonly Row[],
+  slugOf: ReadonlyMap<string, string>
+): ImportMembers {
   const [header = [], ...records] = parseCsv(membersCsv.toString('utf8'));
   const column = new Map(header.map((name, index) => [name, index]));
   const missing = REQUIRED_SOURCE_COLUMNS.find((name) => !column.has(name));
@@ -72,9 +98,25 @@ export function importMembersFrom(membersCsv: Buffer): ImportMembers {
   }
   const read = (row: readonly string[], name: string): string => row[column.get(name) ?? -1] ?? '';
 
+  const newslettersByEmail = new Map<string, string[]>();
+  for (const member of members) {
+    const email = typeof member.email === 'string' ? member.email.trim().toLowerCase() : '';
+    const slugs = newsletterIdsOf(member).map((id) => {
+      const slug = slugOf.get(id);
+      if (slug === undefined) {
+        throw new SiteImportError(
+          'import-members',
+          'a member is on a newsletter the bundle does not carry'
+        );
+      }
+      return slug;
+    });
+    newslettersByEmail.set(email, [...new Set(slugs)].sort());
+  }
+
   const expected: MemberExpectation[] = [];
   const lines = [IMPORT_COLUMNS.join(',')];
-  let unmailable = 0;
+  let suppressed = 0;
   for (const row of records) {
     const tiers = read(row, 'tiers')
       .split(',')
@@ -94,9 +136,10 @@ export function importMembersFrom(membersCsv: Buffer): ImportMembers {
       );
     }
     const tier = tiers[0] ?? null;
-    if (!subscribed) unmailable += 1;
     const email = read(row, 'email');
-    expected.push({ email, comped, tier, subscribed });
+    if (!subscribed) suppressed += 1;
+    const newsletters = subscribed ? (newslettersByEmail.get(email.toLowerCase()) ?? []) : [];
+    expected.push({ email, comped, tier, newsletters });
     // Ghost reads any `subscribed` cell other than 'false' as subscribed, so write both values.
     lines.push(
       [
@@ -116,7 +159,7 @@ export function importMembersFrom(membersCsv: Buffer): ImportMembers {
   return {
     csv: Buffer.from(`${lines.join('\n')}\n`, 'utf8'),
     expected,
-    unmailable,
+    suppressed,
   };
 }
 
@@ -132,7 +175,7 @@ export function membersNotCarried(
   let missing = 0;
   let comped = 0;
   let tier = 0;
-  let subscribed = 0;
+  let newsletters = 0;
   const seen = new Set<string>();
   for (const want of expected) {
     seen.add(want.email);
@@ -143,7 +186,8 @@ export function membersNotCarried(
     }
     if (got.comped !== want.comped) comped += 1;
     if (want.tier !== null && !got.tiers.includes(want.tier)) tier += 1;
-    if (got.subscribed !== want.subscribed) subscribed += 1;
+    const have = [...new Set(got.newsletters)].sort();
+    if (have.join('\n') !== [...want.newsletters].join('\n')) newsletters += 1;
   }
   const extra = actual.filter((member) => !seen.has(member.email)).length;
   const parts: string[] = [];
@@ -151,6 +195,6 @@ export function membersNotCarried(
   if (extra > 0) parts.push(`${String(extra)} not in the bundle`);
   if (comped > 0) parts.push(`${String(comped)} complimentary status`);
   if (tier > 0) parts.push(`${String(tier)} tier`);
-  if (subscribed > 0) parts.push(`${String(subscribed)} subscription`);
+  if (newsletters > 0) parts.push(`${String(newsletters)} newsletters`);
   return parts;
 }

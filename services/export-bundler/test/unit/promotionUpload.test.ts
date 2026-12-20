@@ -42,7 +42,11 @@ describe('uploadPromotionMedia', () => {
   it('uploads referenced files in order, images to the images route and others to files', async () => {
     const { uploader, calls } = fakeUploader();
     const result = await uploadPromotionMedia({
-      referenced: ['images/2026/11/hero.jpg', 'images/2026/11/my photo (1).JPG', 'files/report.pdf'],
+      referenced: [
+        'images/2026/11/hero.jpg',
+        'images/2026/11/my photo (1).JPG',
+        'files/report.pdf',
+      ],
       files: FILES,
       recorded: new Map(),
       uploader,
@@ -100,7 +104,10 @@ describe('uploadPromotionMedia', () => {
       answersAt: alwaysAnswers,
     });
     expect(result.failed).toEqual([
-      { rel: 'images/missing.png', reason: 'referenced by the export but not in the carried media' },
+      {
+        rel: 'images/missing.png',
+        reason: 'referenced by the export but not in the carried media',
+      },
     ]);
   });
 
@@ -145,7 +152,11 @@ describe('uploadPromotionMedia', () => {
   it('a scanner refusal stops the run with the file name and the answer', async () => {
     const { uploader, calls } = fakeUploader(['images/2026/11/hero.jpg']);
     const run = uploadPromotionMedia({
-      referenced: ['files/report.pdf', 'images/2026/11/hero.jpg', 'images/2026/11/my photo (1).JPG'],
+      referenced: [
+        'files/report.pdf',
+        'images/2026/11/hero.jpg',
+        'images/2026/11/my photo (1).JPG',
+      ],
       files: FILES,
       recorded: new Map(),
       uploader,

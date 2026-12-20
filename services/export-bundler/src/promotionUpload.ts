@@ -15,7 +15,7 @@
 
 import type { UploadMap } from './promotionRewrite.js';
 
-export type UploadRoute = 'images' | 'files';
+export type UploadRoute = 'images' | 'media' | 'files';
 
 /** One carried media file: its path under the demo's content folder, e.g. `images/2026/11/hero.jpg`. */
 export interface MediaFile {
@@ -94,8 +94,11 @@ export class ScannerRefusedError extends Error {
   }
 }
 
+/** Images to the images route, video and audio to the media route, every other file to the files route. */
 function routeOf(rel: string): UploadRoute {
-  return rel.startsWith('images/') ? 'images' : 'files';
+  if (rel.startsWith('images/')) return 'images';
+  if (rel.startsWith('media/')) return 'media';
+  return 'files';
 }
 
 function filenameOf(rel: string): string {

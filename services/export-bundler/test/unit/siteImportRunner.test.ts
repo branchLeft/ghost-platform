@@ -7,6 +7,7 @@ import {
   type StartMarker,
 } from '../../src/siteImportRunner.js';
 import { parseCsv } from '../../src/bundleReader.js';
+import type { UploadAnswer, UploadRequest } from '../../src/promotionUpload.js';
 import { bundleTar, type MemberFixture } from '../helpers/promotionBundle.ts';
 
 const MEDIA_BASE = 'https://tenant.example.test/content';
@@ -20,11 +21,11 @@ interface Pending {
   apply: () => void;
 }
 
-/** A member as Ghost's own importer stores them: complimentary status, tier names, one subscription flag. */
+/** A member as Ghost's own importer stores them: complimentary status, tier names, newsletters by slug. */
 interface Stored {
   comped: boolean;
   tiers: string[];
-  subscribed: boolean;
+  newsletters: string[];
 }
 
 /**
@@ -45,9 +46,18 @@ class FakeSite implements SiteDatabase, SiteHttp {
   /** Members imported while content was still landing: a race the runner must not allow. */
   raced = false;
   readonly members = new Map<string, Stored>();
+  /** The site's newsletters: Ghost keeps its own ids, so the runner must map by slug. */
+  newsletters: { id: string; slug: string }[] = [
+    { id: 'site-default', slug: 'default-newsletter' },
+  ];
+  /** Every upload request, by route and path. */
+  readonly uploads: { route: string; rel: string }[] = [];
+  /** The content as the site last imported it: what the read-back shows. */
+  private importedContent = JSON.stringify({ db: [{ data: { posts: [] } }] });
   private pending: Pending[] = [];
-  readonly uploader = async (): Promise<never> => {
-    throw new Error('no upload expected');
+  readonly uploader = (request: UploadRequest): Promise<UploadAnswer> => {
+    this.uploads.push({ route: request.route, rel: request.rel });
+    return Promise.resolve({ ok: true, url: `${MEDIA_BASE}/${request.rel}` });
   };
 
   private schedule(delay: number, apply: () => void): void {
@@ -78,22 +88,57 @@ class FakeSite implements SiteDatabase, SiteHttp {
       members: this.members.size,
     });
   }
+  newsletterRows() {
+    return Promise.resolve(this.newsletters.map((n) => ({ ...n })));
+  }
   memberStates() {
+    this.tick();
     return Promise.resolve(
-      [...this.members].map(([email, m]) => ({ email, ...m, tiers: [...m.tiers] }))
+      [...this.members].map(([email, m]) => ({
+        id: email,
+        email,
+        comped: m.comped,
+        tiers: [...m.tiers],
+        newsletters: [...m.newsletters],
+      }))
     );
   }
+  setMemberNewsletters(
+    assignments: readonly { memberId: string; newsletterIds: readonly string[] }[]
+  ) {
+    this.calls.push('setNewsletters');
+    for (const { memberId, newsletterIds } of assignments) {
+      const member = this.members.get(memberId);
+      if (member === undefined) return Promise.reject(new Error('no such member'));
+      member.newsletters = newsletterIds.map((id) => {
+        const found = this.newsletters.find((n) => n.id === id);
+        if (found === undefined) throw new Error('no such newsletter');
+        return found.slug;
+      });
+    }
+    return Promise.resolve();
+  }
   readBack() {
-    return Promise.resolve(JSON.stringify({ db: [{ data: { posts: [] } }] }));
+    return Promise.resolve(this.importedContent);
   }
   importContent(bytes: Buffer) {
     this.calls.push('importContent');
-    const rows = (
-      JSON.parse(bytes.toString('utf8')) as { db: { data: { posts: { type: string }[] } }[] }
-    ).db[0]!.data.posts;
+    this.importedContent = bytes.toString('utf8');
+    const data = (
+      JSON.parse(bytes.toString('utf8')) as {
+        db: { data: { posts: { type: string }[]; newsletters?: { slug: string }[] } }[];
+      }
+    ).db[0]!.data;
+    const rows = data.posts;
     this.schedule(this.contentDelay, () => {
       this.state.pages += rows.filter((r) => r.type === 'page').length;
       this.state.posts += rows.filter((r) => r.type !== 'page').length;
+      // Ghost creates the newsletters with its own ids, not the source's.
+      for (const n of data.newsletters ?? []) {
+        if (!this.newsletters.some((have) => have.slug === n.slug)) {
+          this.newsletters.push({ id: `site-${n.slug}`, slug: n.slug });
+        }
+      }
     });
     return Promise.resolve();
   }
@@ -105,13 +150,14 @@ class FakeSite implements SiteDatabase, SiteHttp {
     const col = (row: string[], name: string) => row[header.indexOf(name)] ?? '';
     const stored = records.map((row) => {
       const tier = col(row, 'import_tier');
+      // Ghost reads any `subscribed` cell other than 'false' as subscribed, on the default newsletter.
+      const subscribed = col(row, 'subscribed') !== 'false';
       return [
         col(row, 'email'),
         {
           comped: !this.dropComped && col(row, 'complimentary_plan') === 'true',
           tiers: !this.dropTier && tier !== '' ? [tier] : [],
-          // Ghost reads any `subscribed` cell other than 'false' as subscribed.
-          subscribed: col(row, 'subscribed') !== 'false',
+          newsletters: subscribed ? ['default-newsletter'] : [],
         },
       ] as const;
     });
@@ -250,13 +296,29 @@ describe('runSiteImport', () => {
     expect(error.step).toBe('upload');
     expect(site.calls).not.toContain('importContent');
   });
+  it('a stop told during the content import imports no members, and refuses at stopped', async () => {
+    const site = new FakeSite();
+    const stop = new AbortController();
+    const importContent = site.importContent.bind(site);
+    site.importContent = (bytes: Buffer) => {
+      const done = importContent(bytes);
+      stop.abort();
+      return done;
+    };
+    const error = await refusedAt(
+      runSiteImport({ ...lagging(site, bundleTar()), signal: stop.signal })
+    );
+    expect(error.step).toBe('stopped');
+    expect(site.calls).not.toContain('importMembers');
+  });
+
   it('imports 1,200 members whose import runs in the background, and reads the true result', async () => {
     const site = new FakeSite();
     site.membersDelay = 4;
     const bundle = bundleTar({ posts: 1, pages: 0, members: many(1200) });
     const report = await runSiteImport(lagging(site, bundle));
     expect(report.counts.members).toBe(1200);
-    expect(report.unmailable).toBe(120);
+    expect(report.members.suppressed).toBe(120);
     expect(site.members.size).toBe(1200);
   });
 
@@ -299,12 +361,16 @@ describe('runSiteImport', () => {
     const bundle = bundleTar({
       posts: 1,
       pages: 0,
-      members: [{ email: 'a@example.test' }, { email: 'b@example.test', subscribed: false }],
+      newsletters: [{ id: 'src-default', slug: 'default-newsletter' }],
+      members: [
+        { email: 'a@example.test', newsletters: ['src-default'] },
+        { email: 'b@example.test', subscribed: false },
+      ],
     });
     const report = await runSiteImport(lagging(site, bundle));
-    expect(report.unmailable).toBe(1);
-    expect(site.members.get('b@example.test')?.subscribed).toBe(false);
-    expect(site.members.get('a@example.test')?.subscribed).toBe(true);
+    expect(report.members).toEqual({ in: 2, out: 2, suppressed: 1, leftOut: 0 });
+    expect(site.members.get('b@example.test')?.newsletters).toEqual([]);
+    expect(site.members.get('a@example.test')?.newsletters).toEqual(['default-newsletter']);
   });
 
   it('refuses a paid member before any content is written', async () => {
@@ -325,13 +391,130 @@ describe('runSiteImport', () => {
     const bundle = bundleTar({
       posts: 1,
       pages: 0,
-      members: [{ email: 'gold@example.test', tiers: ['Gold'], comped: true }],
+      newsletters: [{ id: 'src-default', slug: 'default-newsletter' }],
+      members: [
+        { email: 'gold@example.test', tiers: ['Gold'], comped: true, newsletters: ['src-default'] },
+      ],
     });
     await runSiteImport(lagging(site, bundle));
     expect(site.members.get('gold@example.test')).toEqual({
       comped: true,
       tiers: ['Gold'],
-      subscribed: true,
+      newsletters: ['default-newsletter'],
     });
+  });
+
+  it("gives each member exactly their own newsletters, set by the site's ids", async () => {
+    const site = new FakeSite();
+    const bundle = bundleTar({
+      posts: 1,
+      pages: 0,
+      newsletters: [
+        { id: 'src-weekly', slug: 'weekly' },
+        { id: 'src-daily', slug: 'daily' },
+      ],
+      members: [
+        { email: 'both@example.test', newsletters: ['src-weekly', 'src-daily'] },
+        { email: 'weekly@example.test', newsletters: ['src-weekly'] },
+        { email: 'none@example.test', subscribed: false },
+      ],
+    });
+    const report = await runSiteImport(lagging(site, bundle));
+    expect(site.members.get('both@example.test')?.newsletters.sort()).toEqual(['daily', 'weekly']);
+    expect(site.members.get('weekly@example.test')?.newsletters).toEqual(['weekly']);
+    expect(site.members.get('none@example.test')?.newsletters).toEqual([]);
+    expect(site.calls.filter((c) => c === 'setNewsletters')).toHaveLength(1);
+    expect(report.members).toEqual({ in: 3, out: 3, suppressed: 1, leftOut: 0 });
+  });
+
+  it('refuses a member on a newsletter the bundle does not carry, before any write', async () => {
+    const site = new FakeSite();
+    const bundle = bundleTar({
+      posts: 1,
+      pages: 0,
+      newsletters: [{ id: 'src-weekly', slug: 'weekly' }],
+      members: [{ email: 'lost@example.test', newsletters: ['src-gone'] }],
+    });
+    const error = await refusedAt(runSiteImport(lagging(site, bundle)));
+    expect(error.step).toBe('import-members');
+    expect(error.reason).toContain('newsletter');
+    expect(site.calls).not.toContain('importContent');
+  });
+
+  it('uploads video, audio and file media through the route each kind goes to', async () => {
+    const site = new FakeSite();
+    const bundle = bundleTar({
+      posts: 1,
+      pages: 0,
+      media: [
+        { rel: 'media/2026/11/clip.mp4', data: Buffer.from('VIDEO') },
+        { rel: 'media/2026/11/theme.mp3', data: Buffer.from('AUDIO') },
+        { rel: 'files/2026/11/a.pdf', data: Buffer.from('PDF') },
+        { rel: 'images/2026/11/hero.png', data: Buffer.from('PNG') },
+      ],
+      override: {
+        'content_and_settings.json': JSON.stringify({
+          db: [
+            {
+              meta: {},
+              data: {
+                posts: [
+                  {
+                    id: 'p',
+                    type: 'post',
+                    slug: 'media-post',
+                    html:
+                      '<video src="__GHOST_URL__/content/media/2026/11/clip.mp4"></video>' +
+                      '<audio src="__GHOST_URL__/content/media/2026/11/theme.mp3"></audio>' +
+                      '<a href="__GHOST_URL__/content/files/2026/11/a.pdf">pdf</a>' +
+                      '<img src="__GHOST_URL__/content/images/2026/11/hero.png">',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      },
+    });
+    const report = await runSiteImport(lagging(site, bundle));
+    expect(site.uploads.map((u) => `${u.route}:${u.rel}`).sort()).toEqual([
+      'files:files/2026/11/a.pdf',
+      'images:images/2026/11/hero.png',
+      'media:media/2026/11/clip.mp4',
+      'media:media/2026/11/theme.mp3',
+    ]);
+    expect(Object.keys(report.uploads)).toHaveLength(4);
+    expect(site.calls).toContain('importContent');
+  });
+
+  it('imports on past a file the source did not hold, and reports it by count and post', async () => {
+    const site = new FakeSite();
+    const bundle = bundleTar({
+      posts: 0,
+      pages: 0,
+      danglingReferences: ['content/images/2026/11/gone.png'],
+      override: {
+        'content_and_settings.json': JSON.stringify({
+          db: [
+            {
+              meta: {},
+              data: {
+                posts: [
+                  {
+                    id: 'p',
+                    type: 'post',
+                    slug: 'gone-post',
+                    html: '<img src="__GHOST_URL__/content/images/2026/11/gone.png">',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      },
+    });
+    const report = await runSiteImport(lagging(site, bundle));
+    expect(report.missingMedia).toEqual({ count: 1, posts: ['gone-post'] });
+    expect(site.calls).toContain('importContent');
   });
 });

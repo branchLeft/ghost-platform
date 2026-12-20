@@ -157,6 +157,12 @@ export interface ExportBundle {
   readonly memberTiers: readonly ExpectedMemberTiers[];
   /** The media files the bundle carries, each checked against the manifest's path, size and checksum. */
   readonly mediaFiles: readonly CarriedMediaFile[];
+  /** The members as the export read them (members.json), with each member's newsletter ids. */
+  readonly members: readonly Row[];
+  /** The source's newsletters, from the content export: the id the source gave and the slug. */
+  readonly newsletters: readonly { readonly id: string; readonly slug: string }[];
+  /** Referenced files the source did not hold at export, as `content/<path>`. Named, not carried. */
+  readonly danglingReferences: readonly string[];
 }
 
 export interface CarriedMediaFile extends ManifestMediaFile {
@@ -177,6 +183,22 @@ function parseJson(buffer: Buffer, name: string): unknown {
   } catch {
     throw new BundleRefusedError(`${name} is not JSON`);
   }
+}
+
+function newslettersOf(contentJson: Buffer): { id: string; slug: string }[] {
+  const parsed = parseJson(contentJson, CONTENT_ENTRY) as {
+    db?: { data?: { newsletters?: unknown } }[];
+  };
+  const rows = parsed?.db?.[0]?.data?.newsletters;
+  if (rows === undefined) return [];
+  if (!Array.isArray(rows))
+    throw new BundleRefusedError(`${CONTENT_ENTRY} holds no newsletter list`);
+  return (rows as Row[]).map((row) => {
+    if (typeof row.id !== 'string' || typeof row.slug !== 'string') {
+      throw new BundleRefusedError(`${CONTENT_ENTRY} has a newsletter with no id or slug`);
+    }
+    return { id: row.id, slug: row.slug };
+  });
 }
 
 function contentRows(contentJson: Buffer): { posts: number; pages: number } {
@@ -306,11 +328,18 @@ export function openBundle(files: readonly ArchiveFile[]): ExportBundle {
       ? []
       : [{ sourceId: typeof m.id === 'string' ? m.id : '', email: emailOf(m), tierSlugs }];
   });
+  const dangling = (manifest as { mediaFiles?: { danglingReferences?: unknown } }).mediaFiles
+    ?.danglingReferences;
   return {
     contentJson,
     membersCsv,
     counts: { ...contentRows(contentJson), members: members.length },
     memberTiers,
     mediaFiles: verifyMediaEntries(files, manifest),
+    members,
+    newsletters: newslettersOf(contentJson),
+    danglingReferences: Array.isArray(dangling)
+      ? dangling.filter((d): d is string => typeof d === 'string')
+      : [],
   };
 }

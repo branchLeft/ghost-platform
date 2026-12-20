@@ -7,7 +7,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -159,24 +159,21 @@ interface Site {
   readonly dbRoot: string;
 }
 
-function sqlOn(site: Site, statement: string): string {
-  const out = spawnSync(
-    'docker',
-    [
-      'exec',
-      site.mysql,
-      'mysql',
-      '-N',
-      '-B',
-      '-uroot',
-      `-p${site.dbRoot}`,
-      'ghost',
-      '-e',
-      statement,
-    ],
-    { encoding: 'utf8' }
-  );
-  if (out.status !== 0) throw new Error(`mysql query failed with status ${String(out.status)}`);
+/**
+ * A knex expression run inside the site's container, on Ghost's own database connection (the same one
+ * the runner reads through). Returns the expression's value as text. No SQL string is written here.
+ */
+function ghostQuery(site: Site, expression: string): string {
+  const script = [
+    "const r = require('module').createRequire('/var/lib/ghost/current/package.json');",
+    "const k = r('/var/lib/ghost/current/core/server/data/db/connection.js');",
+    `(async () => { const out = await (${expression}); process.stdout.write(String(out) + '\\n'); await k.destroy(); })()`,
+    '.catch((e) => { console.error(e.message); process.exit(1); });',
+  ].join(' ');
+  const out = spawnSync('docker', ['exec', site.container.name, 'node', '-e', script], {
+    encoding: 'utf8',
+  });
+  if (out.status !== 0) throw new Error(`ghost query failed with status ${String(out.status)}`);
   return out.stdout.trim();
 }
 
@@ -200,7 +197,7 @@ function runRunner(site: Site, bundlePath: string) {
       '--marker',
       MARKER,
     ],
-    { encoding: 'utf8' }
+    { encoding: 'utf8', timeout: 900_000 }
   );
 }
 
@@ -218,7 +215,7 @@ async function waitForMysql(name: string, dbRoot: string): Promise<void> {
   }
 }
 
-async function startSite(tag: string): Promise<Site> {
+async function startSite(tag: string, memory?: string): Promise<Site> {
   const id = `${RUN}-${tag}`;
   const net = `site-import-net-${id}`;
   const mysqlName = `site-import-mysql-${id}`;
@@ -252,6 +249,7 @@ async function startSite(tag: string): Promise<Site> {
   const name = `site-import-ghost-${id}`;
   docker(
     'create',
+    ...(memory === undefined ? [] : ['--memory', memory, '--memory-swap', memory]),
     '--name',
     name,
     '--network',
@@ -293,6 +291,8 @@ async function startSite(tag: string): Promise<Site> {
     '-e',
     'storage__media__quarantinePath=/var/lib/ghost/content/quarantine',
     '-e',
+    'storage__media__verdictSource=in-process-fake',
+    '-e',
     'storage__files__adapter=ScanningStorageAdapter',
     '-e',
     'storage__files__wraps=LocalFilesStorage',
@@ -311,18 +311,18 @@ async function startSite(tag: string): Promise<Site> {
   const admin = new GhostAdmin(container);
   await admin.setupOwner({ email: OWNER_EMAIL, password: PASSWORD, siteTitle: 'SITE_IMPORT_TEST' });
   // A set-up site as the owner step leaves it: the seeded post is removed, the owner has not signed in.
-  sqlOn(
+  ghostQuery(
     site,
-    "DELETE FROM posts_authors WHERE post_id IN (SELECT id FROM posts WHERE slug = 'coming-soon')"
+    "k('posts_authors').whereIn('post_id', k('posts').select('id').where({ slug: 'coming-soon' })).del()"
   );
-  sqlOn(
+  ghostQuery(
     site,
-    "DELETE FROM posts_tags WHERE post_id IN (SELECT id FROM posts WHERE slug = 'coming-soon')"
+    "k('posts_tags').whereIn('post_id', k('posts').select('id').where({ slug: 'coming-soon' })).del()"
   );
-  sqlOn(site, "DELETE FROM posts WHERE slug = 'coming-soon'");
-  sqlOn(
+  ghostQuery(site, "k('posts').where({ slug: 'coming-soon' }).del()");
+  ghostQuery(
     site,
-    "UPDATE users SET last_seen = NULL WHERE id IN (SELECT user_id FROM roles_users ru JOIN roles r ON r.id = ru.role_id WHERE r.name = 'Owner')"
+    "k('users').whereIn('id', k('roles_users as ru').join('roles as r', 'r.id', 'ru.role_id').where({ 'r.name': 'Owner' }).select('ru.user_id')).update({ last_seen: null })"
   );
   return site;
 }
@@ -362,19 +362,28 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
     assert.deepEqual(report.counts, { posts: 2, pages: 2, members: 2 });
     assert.ok(report.uploads['images/2026/11/hero.png']?.startsWith(`${SITE_URL}/content/images/`));
 
-    assert.equal(sqlOn(site, "SELECT COUNT(*) FROM posts WHERE type = 'post'"), '2');
-    assert.equal(sqlOn(site, 'SELECT COUNT(*) FROM members'), '2');
     assert.equal(
-      sqlOn(
+      ghostQuery(
         site,
-        "SELECT COUNT(*) FROM posts_tags pt JOIN tags t ON t.id = pt.tag_id WHERE t.slug = 'local'"
+        "k('posts').where({ type: 'post' }).count({ n: '*' }).then((r) => Number(r[0].n))"
+      ),
+      '2'
+    );
+    assert.equal(
+      ghostQuery(site, "k('members').count({ n: '*' }).then((r) => Number(r[0].n))"),
+      '2'
+    );
+    assert.equal(
+      ghostQuery(
+        site,
+        "k('posts_tags as pt').join('tags as t', 't.id', 'pt.tag_id').where({ 't.slug': 'local' }).count({ n: '*' }).then((r) => Number(r[0].n))"
       ),
       '1'
     );
 
-    const secret = sqlOn(
+    const secret = ghostQuery(
       site,
-      "SELECT k.secret FROM api_keys k JOIN integrations i ON i.id = k.integration_id WHERE i.slug = 'self-serve-migration'"
+      "k('api_keys as ak').join('integrations as i', 'i.id', 'ak.integration_id').where({ 'i.slug': 'self-serve-migration' }).select('ak.secret').then((r) => r[0]?.secret ?? '')"
     );
     assert.ok(secret.length > 0, 'the site holds its migration key');
     assert.ok(
@@ -386,7 +395,10 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
     assert.notEqual(second.status, 0, 'a second run is refused');
     assert.match(second.stderr, /site import refused at fresh-site/);
     assert.equal(
-      sqlOn(site, "SELECT COUNT(*) FROM posts WHERE type = 'post'"),
+      ghostQuery(
+        site,
+        "k('posts').where({ type: 'post' }).count({ n: '*' }).then((r) => Number(r[0].n))"
+      ),
       '2',
       'the second run wrote nothing'
     );
@@ -400,7 +412,10 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
     assert.notEqual(failed.status, 0, 'the run that cannot import its members fails');
     assert.match(failed.stderr, /site import refused at (import-members|counts)/);
     assert.equal(
-      sqlOn(site, "SELECT COUNT(*) FROM posts WHERE type = 'post'"),
+      ghostQuery(
+        site,
+        "k('posts').where({ type: 'post' }).count({ n: '*' }).then((r) => Number(r[0].n))"
+      ),
       '2',
       'the posts arrived once'
     );
@@ -415,9 +430,256 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
     assert.notEqual(retry.status, 0, 'a retry is refused');
     assert.match(retry.stderr, /site import refused at fresh-site/);
     assert.equal(
-      sqlOn(site, "SELECT COUNT(*) FROM posts WHERE type = 'post'"),
+      ghostQuery(
+        site,
+        "k('posts').where({ type: 'post' }).count({ n: '*' }).then((r) => Number(r[0].n))"
+      ),
       '2',
       'the retry imported nothing'
     );
   });
 });
+
+/** Fake media bytes of a stated size: the proof is about the import's memory and time, not about codecs. */
+function blob(size: number, fill: number): Buffer {
+  return Buffer.alloc(size, fill);
+}
+
+const SCALE_MEMBERS = 1200;
+const SCALE_SUPPRESSED = 60;
+/** The video's size; SCALE_VIDEO_MB sets it, to find the largest bundle the tenant limit proves. */
+const SCALE_VIDEO_BYTES = Number(process.env.SCALE_VIDEO_MB ?? '24') * 1024 * 1024;
+
+/**
+ * 1,200 members on two newsletters (60 suppressed, on none), a post that refers to a video, an
+ * audio file, a PDF and an image. The newsletters and each member's choices are the source's.
+ */
+function scaleBundle(): { tar: Buffer; expectedWeekly: number; expectedDaily: number } {
+  const id = () => crypto.randomBytes(12).toString('hex');
+  const at = '2026-11-01T00:00:00.000Z';
+  const newsletters = [
+    { id: 'src-weekly', slug: 'weekly', name: 'Weekly' },
+    { id: 'src-daily', slug: 'daily', name: 'Daily' },
+  ];
+  const members = Array.from({ length: SCALE_MEMBERS }, (_, i) => {
+    const suppressed = i < SCALE_SUPPRESSED;
+    const newsletterIds = suppressed
+      ? []
+      : i % 3 === 0
+        ? ['src-weekly', 'src-daily']
+        : ['src-weekly'];
+    return {
+      id: id(),
+      email: `scale-${String(i)}@example.test`,
+      name: `Scale ${String(i)}`,
+      subscribed: !suppressed,
+      subscriptions: newsletterIds.map((n) => ({ status: 'active', newsletter: { id: n } })),
+    };
+  });
+  const expectedWeekly = members.filter((m) => m.subscribed).length;
+  const expectedDaily = members.filter((m) =>
+    m.subscriptions.some((x) => x.newsletter.id === 'src-daily')
+  ).length;
+  const video = blob(SCALE_VIDEO_BYTES, 0x56);
+  const audio = blob(4 * 1024 * 1024, 0x41);
+  const pdf = blob(2 * 1024 * 1024, 0x50);
+  const image = png();
+  const post = {
+    id: id(),
+    title: 'Media Story',
+    slug: 'media-story',
+    status: 'published',
+    type: 'post',
+    visibility: 'public',
+    html:
+      '<video src="__GHOST_URL__/content/media/2026/11/clip.mp4"></video>' +
+      '<audio src="__GHOST_URL__/content/media/2026/11/theme.mp3"></audio>' +
+      '<a href="__GHOST_URL__/content/files/2026/11/report.pdf">report</a>' +
+      '<img src="__GHOST_URL__/content/images/2026/11/hero.png">',
+    lexical: null,
+    created_at: at,
+    updated_at: at,
+    published_at: at,
+  };
+  const content = {
+    db: [
+      {
+        meta: { exported_on: 1, version: '6.0.0' },
+        data: { posts: [post], newsletters, posts_tags: [] },
+      },
+    ],
+  };
+  const carried = [
+    { path: 'content/media/2026/11/clip.mp4', data: video },
+    { path: 'content/media/2026/11/theme.mp3', data: audio },
+    { path: 'content/files/2026/11/report.pdf', data: pdf },
+    { path: 'content/images/2026/11/hero.png', data: image },
+  ];
+  const listed = carried.map((f) => ({
+    path: f.path,
+    size: f.data.length,
+    sha256: crypto.createHash('sha256').update(f.data).digest('hex'),
+    status: 'carried',
+  }));
+  const csv =
+    [
+      'id,email,name,note,subscribed_to_emails,complimentary_plan,labels,tiers,created_at',
+      ...members.map(
+        (m) => `${m.id},${m.email},${m.name},,${m.subscribed ? 'true' : 'false'},,,,${at}`
+      ),
+    ].join('\n') + '\n';
+  const manifest = {
+    complete: true,
+    extensions: [
+      {
+        name: 'members_and_subscriptions',
+        status: 'complete',
+        expected: SCALE_MEMBERS,
+        present: SCALE_MEMBERS,
+        notes: [],
+        info: [],
+      },
+    ],
+    mediaFiles: { files: listed, danglingReferences: [] },
+  };
+  const tar = tarOf([
+    { name: 'content_and_settings.json', data: JSON.stringify(content) },
+    { name: 'members.json', data: JSON.stringify({ members }) },
+    { name: 'members.csv', data: csv },
+    { name: 'post_analytics.csv', data: 'post_id,visits\n' },
+    { name: 'manifest.json', data: JSON.stringify(manifest) },
+    ...carried.map((f) => ({ name: f.path, data: f.data })),
+  ]);
+  return { tar, expectedWeekly, expectedDaily };
+}
+
+/** The runner, run asynchronously so the caller can sample the container's memory while it runs. */
+function runRunnerAsync(
+  site: Site,
+  bundlePath: string
+): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn('docker', [
+      'exec',
+      site.container.name,
+      'node',
+      RUNNER,
+      '--site-url',
+      SITE_URL,
+      '--media-base',
+      `${SITE_URL}/content`,
+      '--demo-address',
+      DEMO,
+      '--bundle',
+      bundlePath,
+      '--marker',
+      MARKER,
+    ]);
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d: Buffer) => (stdout += d.toString('utf8')));
+    child.stderr.on('data', (d: Buffer) => (stderr += d.toString('utf8')));
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+/** The container's memory in use, in MiB, from docker stats. */
+function memoryMiB(name: string): number {
+  const out = spawnSync('docker', ['stats', '--no-stream', '--format', '{{.MemUsage}}', name], {
+    encoding: 'utf8',
+  });
+  const match = /([\d.]+)(MiB|GiB)/.exec(out.stdout);
+  if (match === null) return 0;
+  const value = Number(match[1]);
+  return match[2] === 'GiB' ? value * 1024 : value;
+}
+
+describe(
+  'the runner at the tenant limit: 1,200 members, newsletters and media, in a 640 MiB container',
+  { timeout: 1_800_000 },
+  () => {
+    it('carries newsletters, members and media whole, and reports the time and the peak memory', async () => {
+      const site = await startSite('scale', '640m');
+      const { tar, expectedWeekly, expectedDaily } = scaleBundle();
+      const dir = mkdtempSync(join(tmpdir(), 'site-import-scale-'));
+      const local = join(dir, 'bundle.tar');
+      writeFileSync(local, tar);
+      const target = '/tmp/bundle-scale.tar';
+      assert.equal(
+        spawnSync('docker', ['cp', local, `${site.container.name}:${target}`], { encoding: 'utf8' })
+          .status,
+        0
+      );
+
+      let peak = 0;
+      const sampler = setInterval(() => {
+        peak = Math.max(peak, memoryMiB(site.container.name));
+      }, 1000);
+      const started = Date.now();
+      const run = await runRunnerAsync(site, target);
+      const seconds = (Date.now() - started) / 1000;
+      clearInterval(sampler);
+      peak = Math.max(peak, memoryMiB(site.container.name));
+
+      assert.equal(run.status, 0, `runner failed: ${run.stderr}`);
+      const report = JSON.parse(run.stdout) as {
+        counts: Record<string, number>;
+        members: Record<string, number>;
+        uploads: Record<string, string>;
+        missingMedia: { count: number };
+      };
+      assert.deepEqual(report.members, {
+        in: SCALE_MEMBERS,
+        out: SCALE_MEMBERS,
+        suppressed: SCALE_SUPPRESSED,
+        leftOut: 0,
+      });
+      assert.equal(report.missingMedia.count, 0);
+      assert.equal(
+        Object.keys(report.uploads).length,
+        4,
+        'video, audio, file and image are uploaded'
+      );
+      assert.equal(
+        ghostQuery(site, "k('members').count({ n: '*' }).then((r) => Number(r[0].n))"),
+        String(SCALE_MEMBERS)
+      );
+      assert.equal(
+        ghostQuery(
+          site,
+          "k('members_newsletters as mn').join('newsletters as n', 'n.id', 'mn.newsletter_id').where({ 'n.slug': 'weekly' }).count({ n: '*' }).then((r) => Number(r[0].n))"
+        ),
+        String(expectedWeekly)
+      );
+      assert.equal(
+        ghostQuery(
+          site,
+          "k('members_newsletters as mn').join('newsletters as n', 'n.id', 'mn.newsletter_id').where({ 'n.slug': 'daily' }).count({ n: '*' }).then((r) => Number(r[0].n))"
+        ),
+        String(expectedDaily)
+      );
+      assert.equal(
+        ghostQuery(
+          site,
+          "k('members as m').leftJoin('members_newsletters as mn', 'mn.member_id', 'm.id').whereNull('mn.id').count({ n: '*' }).then((r) => Number(r[0].n))"
+        ),
+        String(SCALE_SUPPRESSED),
+        'the suppressed members are on no newsletter'
+      );
+      const left = spawnSync('docker', ['exec', site.container.name, 'test', '-f', target], {
+        encoding: 'utf8',
+      });
+      assert.notEqual(left.status, 0, 'no plaintext bundle is left in the container');
+      const oom = spawnSync(
+        'docker',
+        ['inspect', '--format', '{{.State.OOMKilled}}', site.container.name],
+        { encoding: 'utf8' }
+      );
+      assert.equal(oom.stdout.trim(), 'false', 'the container was not killed for memory');
+      // The measured figures, for the PR body.
+      console.log(
+        `SCALE_RESULT seconds=${seconds.toFixed(1)} peakMiB=${peak.toFixed(0)} bundleMiB=${(tar.length / 1048576).toFixed(1)} counts=${JSON.stringify(report.counts)}`
+      );
+    });
+  }
+);

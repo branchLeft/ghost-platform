@@ -11,6 +11,8 @@ import type { SiteHttp } from './siteImportRunner.js';
 
 export const GHOST_PORT = 2368;
 export const ADMIN_TOKEN_LIFETIME_SECONDS = 300;
+/** A single admin request (one upload, one member) that takes longer than this fails the run. */
+export const REQUEST_TIMEOUT_MS = 600_000;
 
 /**
  * Ghost answers 200 or 201 when an import is done, and 202 when it has accepted an import that
@@ -85,7 +87,17 @@ function ghostRequest(
         );
       }
     );
-    req.on('error', reject);
+    // A request Ghost never answers fails the run. A plain timer, cleared when the answer or an error
+    // arrives, so no socket timeout is left holding the process open after the run's last request.
+    const timer = setTimeout(
+      () => req.destroy(new Error('ghost did not answer in time')),
+      REQUEST_TIMEOUT_MS
+    );
+    req.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    req.on('response', (res) => res.on('end', () => clearTimeout(timer)));
     req.end(body);
   });
 }
@@ -114,6 +126,18 @@ const MIME: Record<string, string> = {
   webp: 'image/webp',
   svg: 'image/svg+xml',
   pdf: 'application/pdf',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  flac: 'audio/flac',
+  aac: 'audio/aac',
 };
 
 function mimeOf(filename: string): string {
