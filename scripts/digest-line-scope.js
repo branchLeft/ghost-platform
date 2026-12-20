@@ -3,14 +3,19 @@
 // machine identity named in MACHINE_LOGIN (form: <slug>[bot]), it allows exactly
 // two changed files: the Dockerfile, changed only on its one ARG GHOST_BASE line, and
 // widgets/pins.json, changed only in the fields that describe the Ghost version,
-// the source image and the pinned assets, and consistent with the new base.
+// the source image and the pinned assets, and consistent with the new base. It may
+// also change the vendored bundles the pins name (widgets/dist/), and only bytes the
+// published npm package holds: see vendoredProblems.
 // A pull request by any other author passes, except that a change to
 // widgets/pins.json by any other author is refused. Every run with no identity
 // configured passes.
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // The one line a bump swaps is the ARG GHOST_BASE line, on both sides.
@@ -54,6 +59,94 @@ function maskedSourceUrl(text) {
 export function parseFromLine(line) {
   const m = BASE_LINE.exec(line);
   return m ? { image: m[1], tag: m[2], digest: m[3] } : null;
+}
+
+// The bundle rows the pins file names, or [] when it does not parse.
+export function bundleRows(pinsText) {
+  try {
+    const pins = JSON.parse(pinsText ?? '');
+    return Array.isArray(pins?.bundles) ? pins.bundles : [];
+  } catch {
+    return [];
+  }
+}
+
+// The repo paths of the vendored bundles the pins file names (widgets/dist/...).
+export function vendoredPaths(pinsText) {
+  return new Set(bundleRows(pinsText).map((row) => `widgets/${row.vendoredFile}`));
+}
+
+// A bundle's npm package and its file in that package, from its jsDelivr sourceUrl:
+// https://cdn.jsdelivr.net/ghost/<name>@<range>/<path> is @tryghost/<name> at <path>.
+export function npmSource(row) {
+  let url;
+  try {
+    url = new URL(row.sourceUrl);
+  } catch {
+    return null;
+  }
+  const m = /^\/ghost\/([a-z0-9-]+)@[^/]+\/(.+)$/.exec(url.pathname);
+  return url.host === 'cdn.jsdelivr.net' && m ? { pkg: `@tryghost/${m[1]}`, umdPath: m[2] } : null;
+}
+
+// A version the check will put in a URL: three numbers, nothing else.
+const PLAIN_SEMVER = /^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$/;
+
+const sha384Of = (bytes) => `sha384-${createHash('sha384').update(bytes).digest('base64')}`;
+const sha512Of = (bytes) => `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+
+// Problems with the vendored bundles a pull request changes. Each file passes only when:
+// its sha384 is the pin's; the npm registry's integrity for the pinned version is the
+// hash of the package tarball; and the tarball's copy of the file is byte-identical.
+// The fetchers and tarEntry are injected so the check can be tested without a network.
+export async function vendoredProblems({ paths, pinsText, readHead, fetchJson, fetchBuffer, tarEntry }) {
+  const rows = bundleRows(pinsText);
+  const problems = [];
+  for (const path of paths) {
+    const row = rows.find((r) => `widgets/${r.vendoredFile}` === path);
+    if (!row) {
+      problems.push(`${path} is not a bundle the pins file names`);
+      continue;
+    }
+    const bytes = readHead(path);
+    if (!bytes) {
+      problems.push(`${path} could not be read at the head`);
+      continue;
+    }
+    if (sha384Of(bytes) !== row.sha384) {
+      problems.push(`${path} does not match its pinned sha384`);
+      continue;
+    }
+    const source = npmSource(row);
+    if (!source) {
+      problems.push(`${path} has a sourceUrl this check does not understand: ${row.sourceUrl}`);
+      continue;
+    }
+    if (!PLAIN_SEMVER.test(String(row.resolvedVersion))) {
+      problems.push(`${path} pins ${row.resolvedVersion}, which is not a plain semantic version`);
+      continue;
+    }
+    const version = `${source.pkg}@${row.resolvedVersion}`;
+    const packument = await fetchJson(
+      `https://registry.npmjs.org/${encodeURIComponent(source.pkg)}/${encodeURIComponent(row.resolvedVersion)}`
+    );
+    const integrity = packument?.dist?.integrity;
+    const tarball = packument?.dist?.tarball;
+    if (!integrity || !tarball) {
+      problems.push(`the registry gives no integrity for ${version}`);
+      continue;
+    }
+    const tgz = await fetchBuffer(tarball);
+    if (sha512Of(tgz) !== integrity) {
+      problems.push(`${version} tarball does not match the registry integrity`);
+      continue;
+    }
+    const entry = tarEntry(tgz, `package/${source.umdPath}`);
+    if (!entry || !entry.equals(bytes)) {
+      problems.push(`${path} is not byte-identical to ${source.umdPath} in ${version}`);
+    }
+  }
+  return problems;
 }
 
 const SAME_LOGIN = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -125,7 +218,15 @@ export function checkPins(beforeText, afterText, from) {
 // nameStatus: output of `git diff --name-status --no-renames BASE...HEAD`.
 // patch: output of `git diff -U0 --no-renames --no-ext-diff --no-textconv BASE...HEAD -- Dockerfile`.
 // pinsBefore, pinsAfter: widgets/pins.json at the merge base and at the head.
-export function evaluate({ author, machineLogin, nameStatus, patch, pinsBefore, pinsAfter }) {
+export function evaluate({
+  author,
+  machineLogin,
+  nameStatus,
+  patch,
+  pinsBefore,
+  pinsAfter,
+  vendoredProblems: bundleProblems = [],
+}) {
   const identity = (machineLogin ?? '').trim();
   if (!identity) {
     return { applies: false, ok: true, problems: [], identity: '', reason: NO_OP_REASON };
@@ -142,6 +243,8 @@ export function evaluate({ author, machineLogin, nameStatus, patch, pinsBefore, 
   }
   const files = nameStatus.split('\n').filter(Boolean);
   const pinsTouched = files.some((l) => l.split('\t')[1] === PINS);
+  const vendored = vendoredPaths(pinsAfter);
+  const vendoredTouched = files.some((l) => vendored.has(l.split('\t')[1]));
   if (!author || !author.trim()) {
     return {
       applies: true,
@@ -159,6 +262,14 @@ export function evaluate({ author, machineLogin, nameStatus, patch, pinsBefore, 
         problems: [`${PINS} may change only by ${identity}; author ${author} changed it`],
       };
     }
+    if (vendoredTouched) {
+      return {
+        applies: true,
+        ok: false,
+        identity,
+        problems: [`a vendored bundle may change only by ${identity}; author ${author} changed it`],
+      };
+    }
     return {
       applies: false,
       ok: true,
@@ -170,11 +281,17 @@ export function evaluate({ author, machineLogin, nameStatus, patch, pinsBefore, 
 
   const problems = [];
   const expected = [`M\t${DOCKERFILE}`, `M\t${PINS}`].sort();
-  if (files.length !== 2 || [...files].sort().join('\n') !== expected.join('\n')) {
+  const others = files.filter((l) => !vendored.has(l.split('\t')[1]));
+  const vendoredLines = files.filter((l) => vendored.has(l.split('\t')[1]));
+  if (others.length !== 2 || [...others].sort().join('\n') !== expected.join('\n')) {
     problems.push(
       `changed files must be exactly one modified Dockerfile and one modified ${PINS}; found: ${files.join(', ') || 'none'}`
     );
   }
+  if (vendoredLines.some((l) => !l.startsWith('M\t'))) {
+    problems.push('a vendored bundle may only be modified, not added or removed');
+  }
+  problems.push(...bundleProblems);
 
   let newFrom = null;
   const lines = patch.split('\n');
@@ -233,7 +350,7 @@ function report(lines, env) {
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, text);
 }
 
-export function main(argv, env, cwd = process.cwd()) {
+export function main(argv, env, cwd = process.cwd(), extra = {}) {
   const opt = (name) => {
     const i = argv.indexOf(name);
     return i === -1 ? '' : (argv[i + 1] ?? '');
@@ -273,6 +390,7 @@ export function main(argv, env, cwd = process.cwd()) {
     ]),
     pinsBefore: gitShowOrNull(mergeBase),
     pinsAfter: gitShowOrNull(head),
+    vendoredProblems: extra.vendoredProblems ?? [],
   });
   if (!result.applies && !result.identity) {
     process.stdout.write(`::warning title=Digest-only line scope::${NO_OP_REASON}\n`);
@@ -307,6 +425,68 @@ export function main(argv, env, cwd = process.cwd()) {
   return 1;
 }
 
+// The network side of the vendored-bundle check: the npm registry and the tarball.
+const defaultFetchers = {
+  fetchJson: async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${url} answered ${res.status}`);
+    return res.json();
+  },
+  fetchBuffer: async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${url} answered ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  },
+  tarEntry: (tgz, entry) => {
+    const dir = mkdtempSync(join(tmpdir(), 'npm-tarball-'));
+    try {
+      const file = join(dir, 'package.tgz');
+      writeFileSync(file, tgz);
+      return execFileSync('tar', ['-xzOf', file, entry], { maxBuffer: 64 * 1024 * 1024 });
+    } catch {
+      return null;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+};
+
+// The entry point: finds the vendored bundles the pull request changes, checks their
+// bytes against the registry, then runs the gate with those problems.
+export async function runCli(argv, env, cwd = process.cwd(), fetchers = defaultFetchers) {
+  const opt = (name) => {
+    const i = argv.indexOf(name);
+    return i === -1 ? '' : (argv[i + 1] ?? '');
+  };
+  const base = opt('--base');
+  const head = opt('--head');
+  if (!base || !head) return main(argv, env, cwd);
+  const gitIn = (args, encoding = 'utf8') =>
+    execFileSync('git', args, { cwd, encoding, maxBuffer: 64 * 1024 * 1024 });
+  const pinsAfter = (() => {
+    try {
+      return gitIn(['show', `${head}:${PINS}`]);
+    } catch {
+      return null;
+    }
+  })();
+  const vendored = vendoredPaths(pinsAfter);
+  const changed = gitIn(['diff', '--name-status', '--no-renames', '--no-textconv', `${base}...${head}`])
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => l.split('\t'))
+    .filter(([status, path]) => status === 'M' && vendored.has(path))
+    .map(([, path]) => path);
+  const vendoredProblems = changed.length
+    ? await vendoredProblemsFor(changed, pinsAfter, (path) => gitIn(['show', `${head}:${path}`], null), fetchers)
+    : [];
+  return main(argv, env, cwd, { vendoredProblems });
+}
+
+function vendoredProblemsFor(paths, pinsText, readHead, fetchers) {
+  return vendoredProblems({ paths, pinsText, readHead, ...fetchers });
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  process.exitCode = main(process.argv.slice(2), process.env);
+  process.exitCode = await runCli(process.argv.slice(2), process.env);
 }
