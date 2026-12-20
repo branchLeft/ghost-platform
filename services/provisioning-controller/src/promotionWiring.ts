@@ -29,8 +29,6 @@ import {
   promotionMarks,
   readDemoBindings,
 } from './promotionStores.js';
-import { ProvisioningStore } from './service/store.js';
-import { readState, writeApprovals, writeState } from './service/stateFile.js';
 
 /** What the deployment supplies: the two transports and which colour a tenant's site is on. */
 export interface PromotionTransports {
@@ -39,7 +37,11 @@ export interface PromotionTransports {
   colourOf(slug: string): Promise<'a' | 'b'>;
 }
 
-/** The controller's own promotion requests, as the promotion needs them. */
+/**
+ * The promotion requests, as the promotion needs them. The deployment supplies this over a route the
+ * controller already has to the portal (its database login); it is never the provisioning service's own
+ * state file, which belongs to another account.
+ */
 export interface PromotionRequests {
   record(requestId: string): PromotionRecord | undefined;
   /** The id of the tenant's approved promotion (a finished one too, so a rerun finds it); more than one open is refused. */
@@ -49,74 +51,6 @@ export interface PromotionRequests {
   /** The store's outcome word: `promoted` and `already-promoted` succeed. */
   markPromoted(requestId: string): string;
   isPromoted(requestId: string): boolean;
-}
-
-/**
- * The service's own state file, opened for the run: its requests are re-read before each use, and
- * PROMOTED is written back to the same file (the service takes the mark in before its next write).
- * Consent is read from the request when it carries one (ghost-platform#1531); until then none is
- * there and every approval is refused for it.
- */
-export function storeRequests(stateDir: string, existing?: ProvisioningStore): PromotionRequests {
-  const store: ProvisioningStore =
-    existing ??
-    new ProvisioningStore({
-      settleOnApprove: false,
-      refresh: () => {
-        const saved = readState(stateDir);
-        if (saved !== undefined) store.restore(saved);
-      },
-      onChange: (state) => {
-        writeState(stateDir, state);
-        try {
-          writeApprovals(stateDir, state);
-        } catch {
-          // The ledger is derived from the state; the next write makes it right.
-        }
-      },
-    });
-  if (existing === undefined) {
-    const saved = readState(stateDir);
-    if (saved !== undefined) store.restore(saved);
-  }
-  return {
-    record(requestId) {
-      const request = store.getRequest(requestId);
-      if (request === undefined) return undefined;
-      const consent = (request as { consent?: StoredConsent | null }).consent;
-      return {
-        request_id: request.request_id,
-        tenant_id: request.tenant_id,
-        demo_id: request.demo_id,
-        state: request.state,
-        approval:
-          request.approval === null
-            ? null
-            : { approval_id: request.approval.approval_id, approved_at: request.approval.approved_at },
-        ...(consent !== undefined && { consent }),
-      };
-    },
-    approvedFor(tenantId) {
-      const approved = store
-        .listRequests('approved')
-        .filter((request) => request.tenant_id === tenantId);
-      const open = approved.filter((request) => !store.isPromoted(request.request_id));
-      if (open.length > 1) throw new ImportRefusal('promotion-ambiguous');
-      if (open[0] !== undefined) return open[0].request_id;
-      // Every approval is promoted: the rerun finds its finished promotion, and does nothing.
-      return approved.length === 1 ? approved[0]?.request_id : undefined;
-    },
-    demoAddress(demoId) {
-      for (const request of store.listRequests(undefined)) {
-        if (request.demo_id !== demoId) continue;
-        const demo = store.getDemo(request.tenant_id);
-        return demo?.demo_id === demoId ? (demo.address ?? undefined) : undefined;
-      }
-      return undefined;
-    },
-    markPromoted: (requestId) => store.markPromoted(requestId).kind,
-    isPromoted: (requestId) => store.isPromoted(requestId),
-  };
 }
 
 /** The broker key: 32 raw bytes in a file only the controller can reach. */
@@ -151,8 +85,8 @@ export interface OpenedPromotion {
 export interface OpenPromotionOptions {
   /** The run's own history, which says which steps are recorded complete. */
   readonly state: StateStore;
-  /** For a test: the requests, in place of the service's state file. */
-  readonly requests?: PromotionRequests;
+  /** Where the requests are read and PROMOTED and failed are recorded. */
+  readonly requests: PromotionRequests;
   readonly fetch?: typeof globalThis.fetch;
   readonly now?: () => Date;
   readonly newAttemptId?: () => string;
@@ -164,7 +98,21 @@ export function openPromotion(
   transports: PromotionTransports,
   options: OpenPromotionOptions
 ): OpenedPromotion {
-  const requests = options.requests ?? storeRequests(config.stateDir);
+  // Only a request that names a demo (one with a hostname now) is a move. Every other approved request
+  // is a direct sign-up and runs exactly as without the promotion.
+  const requests: PromotionRequests = {
+    ...options.requests,
+    record: (id) => options.requests.record(id),
+    approvedFor: (tenantId) => {
+      const id = options.requests.approvedFor(tenantId);
+      if (id === undefined) return undefined;
+      const record = options.requests.record(id);
+      return record !== undefined && options.requests.demoAddress(record.demo_id) !== undefined ? id : undefined;
+    },
+    demoAddress: (demoId) => options.requests.demoAddress(demoId),
+    markPromoted: (id) => options.requests.markPromoted(id),
+    isPromoted: (id) => options.requests.isPromoted(id),
+  };
   const now = options.now ?? ((): Date => new Date());
   const bindings = readDemoBindings(config.bindingsFile);
   const drain = createBrokerDrainClient({

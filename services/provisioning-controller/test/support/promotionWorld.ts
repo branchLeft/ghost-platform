@@ -115,6 +115,8 @@ export class PromotionWorld {
   /** A visitor writes to the demo as soon as it is open again. */
   visitorsWriteWhenOpen = false;
   markPromotedReply: string = 'promoted';
+  /** The waits the promotion asked for between cut-short undrains, in ms. */
+  readonly waits: number[] = [];
   /** The demo's slot was reset after PROMOTED: no binding is found for the demo any more. */
   bindingGone = false;
   /** The demo host answers this instead of a bundle (after it recorded the attempt and read the document). */
@@ -419,6 +421,9 @@ export class PromotionWorld {
           this.history.some((r) => (r.event === 'complete' || r.event === 'not-applicable') && r.key === key),
       },
       colourOf: async () => 'a',
+      sleep: async (ms: number) => {
+        this.waits.push(ms);
+      },
       now: () => NOW,
       newAttemptId: () => {
         this.attemptCounter += 1;

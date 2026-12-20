@@ -7,8 +7,6 @@ import { isAbsolute } from 'node:path';
  * named (by its key in the configuration, never by what it held) and the controller does not start.
  */
 export interface PromotionConfig {
-  /** The provisioning service's state directory: `state.json` is read from it and PROMOTED written to it. */
-  readonly stateDir: string;
   /** The controller's own directory for the promotion's ledger, spooled bundles and failed marks. */
   readonly promotionDir: string;
   /** The broker's address, with no path. */
@@ -19,8 +17,8 @@ export interface PromotionConfig {
   readonly bindingsFile: string;
 }
 
-const KEYS = ['enabled', 'stateDir', 'promotionDir', 'brokerUrl', 'brokerKeyFile', 'bindingsFile'];
-const PATHS = ['stateDir', 'promotionDir', 'brokerKeyFile', 'bindingsFile'] as const;
+const KEYS = ['enabled', 'promotionDir', 'brokerUrl', 'brokerKeyFile', 'bindingsFile'];
+const PATHS = ['promotionDir', 'brokerKeyFile', 'bindingsFile'] as const;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -63,7 +61,6 @@ export function parsePromotionConfig(raw: unknown, problems: string[]): Promotio
   if (brokerUrl === undefined) problems.push('promotion.brokerUrl is not set to an http(s) address with no path');
   if (
     brokerUrl === undefined ||
-    found.stateDir === undefined ||
     found.promotionDir === undefined ||
     found.brokerKeyFile === undefined ||
     found.bindingsFile === undefined
@@ -71,7 +68,6 @@ export function parsePromotionConfig(raw: unknown, problems: string[]): Promotio
     return undefined;
   }
   return {
-    stateDir: found.stateDir,
     promotionDir: found.promotionDir,
     brokerUrl,
     brokerKeyFile: found.brokerKeyFile,

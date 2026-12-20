@@ -18,7 +18,12 @@ import { createPrivateKey, randomBytes, sign } from 'node:crypto';
 import type { DemoDrainClient, DrainReply, UndrainReply } from './promotionHosts.js';
 
 const PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
-const DEFAULT_TIMEOUT_MS = 30_000;
+/**
+ * The broker's longest answer is 34 s (30 s to confirm the drain and 4 s for the edge, its slot lock held
+ * throughout). The client waits well past that, as the broker's own client does (#1535): a client that
+ * gives up first leaves the demo closed with nobody to say so.
+ */
+export const DEFAULT_BROKER_TIMEOUT_MS = 120_000;
 const SLOT = /^[0-5]$/;
 
 export interface BrokerDrainOptions {
@@ -88,7 +93,7 @@ export function createBrokerDrainClient(options: BrokerDrainOptions): DemoDrainC
   const send = options.fetch ?? globalThis.fetch;
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
   const newNonce = options.nonce ?? (() => randomBytes(16).toString('hex'));
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_BROKER_TIMEOUT_MS;
 
   async function signedPost(path: string, payload: unknown): Promise<Response | undefined> {
     const rawBody = Buffer.from(JSON.stringify(payload), 'utf8');

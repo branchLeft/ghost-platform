@@ -7,7 +7,7 @@ import { PromotionWorld, KEY, PROMO, SITE, TENANT_ID } from '../support/promotio
 
 // The promotion's steps one at a time, on the stand-in hosts of `promotionWorld.ts`.
 
-const req = (id: StepRequest['id'], inputs: Record<string, string> = { slot: SITE, promotion_id: PROMO }): StepRequest => ({
+const req = (id: StepRequest['id'], inputs: Record<string, string> = { slot: SITE, promotion_id: PROMO, approval_id: 'approval-1' }): StepRequest => ({
   key: `${TENANT_ID}/${id}`,
   id,
   idempotencyKey: `${TENANT_ID}/${id}@x`,
@@ -68,7 +68,7 @@ describe('promotion steps', () => {
   it('the approval document comes from the record and the attempt only, never the request', async () => {
     const world = new PromotionWorld();
     await readyToExport(world);
-    await host(world).run({ ...req('export-demo'), inputs: { slot: SITE, promotion_id: PROMO, demo_id: 'evil', slug: 'demo-9' } });
+    await host(world).run({ ...req('export-demo'), inputs: { slot: SITE, promotion_id: PROMO, approval_id: 'approval-1', demo_id: 'evil', slug: 'demo-9' } });
     const doc = JSON.parse(world.documents[0]?.raw ?? '{}') as Record<string, string>;
     expect(doc['demo_id']).toBe('demo-id-7');
     expect(doc['slug']).toBe('demo-3');

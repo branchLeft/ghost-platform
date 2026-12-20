@@ -13,6 +13,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  ftruncateSync,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -120,10 +121,17 @@ export class FileAttemptLedger implements AttemptLedger {
     })();
     const fd = openSync(
       path,
-      constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
+      constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
       0o600
     );
     try {
+      // A line cut short by a crash was never confirmed: cut it off, or the next line joins onto it.
+      const held = readFileSync(fd, 'utf8');
+      const whole = held.endsWith('\n') ? held.length : held.lastIndexOf('\n') + 1;
+      if (whole < held.length) {
+        ftruncateSync(fd, Buffer.byteLength(held.slice(0, whole), 'utf8'));
+        fsyncSync(fd);
+      }
       writeSync(fd, `${JSON.stringify(parsed.data)}\n`);
       fsyncSync(fd);
     } finally {

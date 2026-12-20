@@ -36,7 +36,7 @@ import type { RunConfig } from './runConfig.js';
 import type { TenantEntryInputs } from './tenantEntryHost.js';
 import { readTrustedJson, TrustedFileError } from './trustedFile.js';
 import { planFromConfigFile } from './planMode.js';
-import { openPromotion, type PromotionTransports } from './promotionWiring.js';
+import { openPromotion, type PromotionRequests, type PromotionTransports } from './promotionWiring.js';
 import type { PromotionConfig } from './promotionConfig.js';
 import { PromotionStoreError } from './promotionStores.js';
 import { BrokerAddressError } from './brokerDrainClient.js';
@@ -62,6 +62,8 @@ export interface CliIo {
    * switches the promotion on: with it on and none supplied, the controller refuses to start.
    */
   readonly promotionTransports?: (config: PromotionConfig) => PromotionTransports;
+  /** The promotion requests, over the controller's own route to the portal: never the service's state file. */
+  readonly promotionRequests?: (config: PromotionConfig) => PromotionRequests;
 }
 
 const APPROVAL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -259,13 +261,14 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     let hosts = await composeHostPorts(config, childEnvironment(io.env), composition(config, io));
     // The promotion is off unless the configuration says so, and then nothing of it is built.
     if (config.promotion !== undefined) {
-      if (io.promotionTransports === undefined) {
+      if (io.promotionTransports === undefined || io.promotionRequests === undefined) {
         throw new RunConfigError([
-          'promotion.enabled is on but the deployment supplied no tenant or demo transport for it',
+          'promotion.enabled is on but the deployment supplied no tenant or demo transport, or no route to the requests, for it',
         ]);
       }
       const promotion = openPromotion(config.promotion, io.promotionTransports(config.promotion), {
         state,
+        requests: io.promotionRequests(config.promotion),
       });
       reads = { ...reads, register: promotion.guard(reads.register) };
       hosts = promotion.hosts(hosts);

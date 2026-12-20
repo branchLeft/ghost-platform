@@ -370,12 +370,16 @@ export const digestOf = (inputs: StepInputs): string => {
   return createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
 };
 
-export function buildSteps(entry: RegisterEntry): PlannedStep[] {
-  return buildFromSpecs(entry, SPECS);
+export function buildSteps(entry: RegisterEntry, approvalId?: string): PlannedStep[] {
+  return buildFromSpecs(entry, SPECS, approvalId);
 }
 
 /** The one place a step's key, order, reason and digest are made, for any list of specs. */
-export function buildFromSpecs(entry: RegisterEntry, all: readonly StepSpec[]): PlannedStep[] {
+export function buildFromSpecs(
+  entry: RegisterEntry,
+  all: readonly StepSpec[],
+  approvalId?: string
+): PlannedStep[] {
   // A direct sign-up has no promotion: its steps are the others, with their dependencies on the
   // promotion's steps dropped, so its plan, requests and order are the plan without the promotion.
   const promoted = entry.promotionId !== undefined;
@@ -385,6 +389,8 @@ export function buildFromSpecs(entry: RegisterEntry, all: readonly StepSpec[]): 
     const reason = spec.notApplicable?.(entry);
     const inputs: StepInputs = {
       ...spec.inputs(entry),
+      // A move's steps carry the approval the run is under, so a step can check it is still the live one.
+      ...(promoted && approvalId !== undefined && { approval_id: approvalId }),
       ...(reason !== undefined && { notApplicable: reason }),
       ...(reason !== undefined &&
         spec.placeholders !== undefined && { placeholders: spec.placeholders }),

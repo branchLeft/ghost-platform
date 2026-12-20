@@ -42,7 +42,7 @@ function configIn(root: string): PromotionConfig {
   writeFileSync(bindingsFile, JSON.stringify({ bindings: [{ demoId: DEMO_ID, exportSlot: EXPORT_SLOT, drainSlot: DRAIN_SLOT }] }), { mode: 0o600 });
   const brokerKeyFile = join(root, 'broker.key');
   writeFileSync(brokerKeyFile, randomBytes(32), { mode: 0o600 });
-  return { stateDir: root, promotionDir: join(root, 'promo'), brokerUrl: 'http://127.0.0.1:9', brokerKeyFile, bindingsFile };
+  return { promotionDir: join(root, 'promo'), brokerUrl: 'http://127.0.0.1:9', brokerKeyFile, bindingsFile };
 }
 
 /** The broker as the world has it, answering over the routes of ghost-platform#1535. */
@@ -81,7 +81,7 @@ function requestsOf(world: PromotionWorld): PromotionRequests {
 }
 
 /** One run through the real wiring: broker client, file ledger, file spool, bindings, guard; stand-in hosts. */
-function wiredPorts(world: PromotionWorld, config: PromotionConfig) {
+function wiredPorts(world: PromotionWorld, config: PromotionConfig, over: Partial<PromotionRequests> = {}) {
   return world.portsWith((entries, state) => {
     const opened = openPromotion(
       config,
@@ -92,7 +92,7 @@ function wiredPorts(world: PromotionWorld, config: PromotionConfig) {
       },
       {
         state,
-        requests: requestsOf(world),
+        requests: { ...requestsOf(world), ...over },
         fetch: brokerFetch(world),
         now: () => NOW,
         newAttemptId: () => `00000000-0000-4000-8000-${String(world.attemptsUsed.size + 1).padStart(12, '0')}`,
@@ -252,7 +252,7 @@ describe('the switch', () => {
 
   it('off: the start-up, the plan and the host requests of a direct sign-up are the same with the section absent, off, or off with its other settings left unset', async () => {
     const results: Array<{ plan: string[]; calls: string[]; code: number }> = [];
-    for (const section of [undefined, { enabled: false }, { enabled: false, stateDir: 'not-absolute' }]) {
+    for (const section of [undefined, { enabled: false }, { enabled: false, promotionDir: 'not-absolute' }]) {
       const w = await Workdir.create();
       try {
         const config = await w.deployment(section === undefined ? {} : { promotion: section });
@@ -279,7 +279,7 @@ describe('the switch', () => {
   });
 
   it('on: every missing setting is named, and the controller does not start', async () => {
-    for (const key of ['stateDir', 'promotionDir', 'brokerUrl', 'brokerKeyFile', 'bindingsFile']) {
+    for (const key of ['promotionDir', 'brokerUrl', 'brokerKeyFile', 'bindingsFile']) {
       const w = await Workdir.create();
       try {
         const section: Record<string, unknown> = { ...configIn(w.dir), enabled: true };
@@ -309,5 +309,18 @@ describe('the switch', () => {
     expect(out.code).toBe(EXIT.usage);
     expect(out.stderr.join('\n')).toContain('promotion');
     expect(await work.calledIds()).toEqual([]);
+  });
+});
+
+describe('1. a direct sign-up approved through the store runs as on main, with the switch on', () => {
+  it('a request that names no demo is not a move: no guard refusal, no broker, no demo host, no import', async () => {
+    const world = new PromotionWorld();
+    world.entry = { ...world.entry, promotionId: undefined };
+    const ports = wiredPorts(world, configIn(dir), { demoAddress: () => undefined });
+    expect(await world.runWith(ports)).toMatchObject({ status: 'complete' });
+    expect(world.calls('drain ')).toEqual([]);
+    expect(world.calls('export-approved')).toEqual([]);
+    expect(world.calls('tenant ')).toEqual([]);
+    expect(world.published).toBe(true);
   });
 });

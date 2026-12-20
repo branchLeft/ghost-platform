@@ -47,6 +47,7 @@ import {
   parseImportStatus,
   receiveBundle,
   type PromotionRecord,
+  MAX_APPROVAL_WINDOW_MS,
 } from './promotionImport.js';
 import { ENTRY_EXIT, type EntryReply } from './tenantEntryHost.js';
 import type { StepId } from './plan.js';
@@ -68,6 +69,17 @@ const GUARDED_STEP_IDS: readonly StepId[] = ['enrol-backups', 'publish-hostnames
 /** How many unavailable answers in a row end a step: the executor's own default tries. */
 export const UNAVAILABLE_LIMIT = 3;
 /** How many times a cut-short undrain is sent before the step stops and says the demo may be drained. */
+/** Between cut-short undrains: past the broker's longest answer (34 s), so its slot lock can have ended. */
+export const UNDRAIN_WAIT_MS = 40_000;
+
+/** The run's approval is not the request's live one, or it has expired for an export: nothing is touched, and nothing is marked. */
+export class ApprovalNotLive extends ImportRefusal {
+  constructor(reason: string) {
+    super(reason);
+    this.name = 'ApprovalNotLive';
+  }
+}
+
 export const UNDRAIN_TRIES = 5;
 
 /** What the broker's `/demo-drain` said: `drained` only when both colours are closed and the edge has noticed. */
@@ -200,6 +212,8 @@ export interface PromotionDeps {
   readonly unavailableLimit?: number;
   /** Tries of a cut-short undrain. Default `UNDRAIN_TRIES`. */
   readonly undrainTries?: number;
+  /** Waits between cut-short undrains; a test passes a recorder. Default a real timer. */
+  sleep?(ms: number): Promise<void>;
 }
 
 const text = (value: unknown): string | undefined =>
@@ -299,6 +313,12 @@ async function identify(deps: PromotionDeps, request: StepRequest): Promise<Iden
   if (record === undefined) throw new ImportRefusal('no-promotion-record');
   if (record.request_id !== promotionId) throw new ImportRefusal('record-mismatch', ['request']);
   if (record.tenant_id !== tenantId) throw new ImportRefusal('record-mismatch', ['tenant']);
+  // Every run carries the approval it began under; it must be the request's live one, now.
+  const runApproval = text(request.inputs['approval_id']);
+  if (runApproval === undefined) throw new ApprovalNotLive('no-approval-id');
+  if (record.state !== 'approved' || record.approval === null || record.approval.approval_id !== runApproval) {
+    throw new ApprovalNotLive('approval-not-live');
+  }
   const binding = await deps.source.demoBindingOf(record.demo_id);
   if (!DEMO_SLOT.test(binding.exportSlot)) throw new ImportRefusal('bad-field', ['demo_slot']);
   if (!DRAIN_SLOT.test(binding.drainSlot)) throw new ImportRefusal('bad-field', ['drain_slot']);
@@ -369,6 +389,8 @@ async function sendUndrain(deps: PromotionDeps, promotionId: string, history: Hi
     if (reply === 'refused') {
       throw new PermanentStepError('the broker refused to reopen the demo: it may still be drained');
     }
+    // Cut short: the broker may still hold its slot lock. Wait it out before the next try.
+    if (attempt < tries) await (deps.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))))(UNDRAIN_WAIT_MS);
   }
   throw new PermanentStepError('undrain of the demo was not confirmed: the demo may still be drained');
 }
@@ -413,6 +435,14 @@ async function requirePassedImport(deps: PromotionDeps, request: StepRequest, id
 /** The steps a promotion's first dump and publication are recorded under, for PROMOTED. */
 const BEFORE_PROMOTED: readonly StepId[] = ['confirm-import-status', 'enrol-backups', 'publish-hostnames'];
 
+/** An export is still needed only before publishing was attempted; the approval's 24 hours bind it then, and not after. */
+async function requireExportWindow(deps: PromotionDeps, id: Identity): Promise<void> {
+  const history = await deps.ledger.history(id.promotionId);
+  if (hasStep(history, 'publish-attempt')) return;
+  const approvedAt = id.record.approval === null ? NaN : Date.parse(id.record.approval.approved_at);
+  if (!(deps.now().getTime() <= approvedAt + MAX_APPROVAL_WINDOW_MS)) throw new ApprovalNotLive('approval-expired');
+}
+
 async function serve(
   deps: PromotionDeps,
   request: StepRequest,
@@ -444,6 +474,7 @@ async function serve(
       return;
     }
     case 'drain-demo': {
+      await requireExportWindow(deps, id);
       const before = await deps.ledger.history(promotionId);
       // Recorded before the first call: a broker that closes the demo and then fails to answer
       // leaves the demo closed, and any later stop must still reopen it.
@@ -469,6 +500,7 @@ async function serve(
       return;
     }
     case 'export-demo': {
+      await requireExportWindow(deps, id);
       await closeDemo(deps, request, id);
       const history = await deps.ledger.history(promotionId);
       if (!isClosed(history)) throw new ImportRefusal('demo-not-closed');
@@ -603,6 +635,10 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
       unavailable.delete(request.key);
       return;
     } catch (error) {
+      // A dead approval is closed for good: no mark, no reopen, no timer pass touches the demo for it.
+      if (error instanceof ApprovalNotLive) {
+        throw new PermanentStepError(`${request.id}: ${error.message}`);
+      }
       const promotionId = text(request.inputs['promotion_id']);
       let failure: Error | undefined;
       if (error instanceof PermanentStepError) failure = error;
