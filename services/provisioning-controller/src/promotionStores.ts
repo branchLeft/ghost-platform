@@ -17,10 +17,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  renameSync,
-  rmSync,
   readdirSync,
-  statfsSync,
   writeSync,
 } from 'node:fs';
 import { join } from 'node:path';

@@ -3,7 +3,6 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ImportRefusal } from '../../src/promotionImport.js';
 import {
   EXPORT_DOCUMENT_MAX_BYTES,
   createBundlePipe,

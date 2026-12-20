@@ -11,7 +11,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { MAX_BUNDLE_BYTES, ImportRefusal } from './promotionImport.js';
+import { MAX_BUNDLE_BYTES } from './promotionImport.js';
 import type { BundlePipe, DemoExportReply, DemoExportTransport, TenantImportTransport } from './promotionHosts.js';
 import { SshTransportError, SshTransportRefusedError, type SshEntryReply, type SshEntryTransport } from './sshEntryTransport.js';
 
