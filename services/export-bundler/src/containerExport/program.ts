@@ -46,8 +46,12 @@ export interface MemberRow {
   readonly email_disabled: number | boolean;
   readonly created_at: string | Date;
   readonly stripe_customer_id: string | null;
-  /** True when the member is on the newsletter: a row in members_newsletters, as Ghost's exporter reads it. */
+  /** True when the member is on at least one newsletter (a row in members_newsletters). */
   readonly subscribed: boolean;
+  /** The ids of the newsletters the member is on. Empty for a suppressed member. */
+  readonly newsletters: readonly string[];
+  /** Bounced or complained: carried as a member, on no newsletter, counted in the report. */
+  readonly suppressed: boolean;
   readonly labels: readonly string[];
   readonly tiers: readonly MemberTier[];
 }
@@ -61,6 +65,69 @@ export class ContainerExportRefusedError extends Error {
     super(`refused: ${reason}`);
     this.name = 'ContainerExportRefusedError';
   }
+}
+
+/** The demo the container is, as the container itself says so (its environment). */
+export interface ContainerIdentity {
+  readonly slug: string;
+  readonly demoId: string;
+}
+
+/** What the host gives the program: the demo, promotion, attempt and the one key it encrypts to. */
+export interface Gate {
+  readonly slug: string;
+  readonly demoId: string;
+  readonly promotionId: string;
+  readonly attemptId: string;
+  readonly recipient: string;
+}
+
+const GATE_KEYS = ['slug', 'demoId', 'promotionId', 'attemptId', 'recipient'] as const;
+const SLUG_PATTERN = /^demo-[0-9]{1,2}$/;
+const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const RECIPIENT_PATTERN = /^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$/;
+
+/** The container's identity from its environment. Refused by name when either value is absent. */
+export function identityFromEnv(
+  env: Readonly<Record<string, string | undefined>>
+): ContainerIdentity {
+  const slug = env.BRANCHLEFT_DEMO_SLUG ?? '';
+  const demoId = env.BRANCHLEFT_DEMO_ID ?? '';
+  if (slug.trim() === '' || demoId.trim() === '')
+    throw new ContainerExportRefusedError('no-container-identity');
+  return { slug, demoId };
+}
+
+/**
+ * The gate the host passed in, checked before anything is read. Refused: a gate that is not exactly
+ * the five fields (`bad-gate`), a blank field (`blank-gate-field`), a malformed one (`bad-gate-field`),
+ * or a demo that is not this container (`foreign-demo`). The recipient is one well-formed age key.
+ */
+export function checkGate(value: unknown, identity: ContainerIdentity): Gate {
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    throw new ContainerExportRefusedError('bad-gate');
+  const fields = value as Record<string, unknown>;
+  const keys = Object.keys(fields).sort();
+  if (keys.join(',') !== [...GATE_KEYS].sort().join(','))
+    throw new ContainerExportRefusedError('bad-gate');
+  for (const key of GATE_KEYS) {
+    const field = fields[key];
+    if (typeof field !== 'string') throw new ContainerExportRefusedError('bad-gate-field');
+    if (field.trim() === '') throw new ContainerExportRefusedError('blank-gate-field');
+  }
+  const gate = fields as unknown as Gate;
+  if (!SLUG_PATTERN.test(gate.slug)) throw new ContainerExportRefusedError('bad-gate-field');
+  if (
+    !ID_PATTERN.test(gate.demoId) ||
+    !ID_PATTERN.test(gate.promotionId) ||
+    !ID_PATTERN.test(gate.attemptId)
+  )
+    throw new ContainerExportRefusedError('bad-gate-field');
+  if (!RECIPIENT_PATTERN.test(gate.recipient))
+    throw new ContainerExportRefusedError('bad-gate-field');
+  if (gate.slug !== identity.slug || gate.demoId !== identity.demoId)
+    throw new ContainerExportRefusedError('foreign-demo');
+  return gate;
 }
 
 /** One JSON document on stdout: every part the host needs, with its counts. */
@@ -135,8 +202,11 @@ export function membersJsonOf(members: readonly MemberRow[]): string {
       note: m.note,
       status: m.status,
       subscribed: m.subscribed,
-      // A demo has no Stripe account, so no member has a subscription record (see readMembers).
-      subscriptions: [],
+      // One entry per newsletter the member is on; each is set by its newsletter's id on the new site.
+      subscriptions: m.newsletters.map((newsletter) => ({
+        status: 'active',
+        newsletter: { id: newsletter },
+      })),
       labels: m.labels.map((name) => ({ name })),
       tiers: m.tiers.map((t) => ({ slug: t.slug, name: t.name })),
       stripe_customer_id: m.stripe_customer_id,
@@ -146,14 +216,11 @@ export function membersJsonOf(members: readonly MemberRow[]): string {
 }
 
 /**
- * Every member, with its labels, tiers and newsletter state, read in full. Refuses, by name,
- * what the members CSV cannot carry: more than one newsletter (the CSV has one subscription flag),
- * a suppressed member who is subscribed (the import would subscribe them again), redeemed gifts,
- * custom field values, and any Stripe customer (a demo cannot connect Stripe).
+ * Every member, with its labels, tiers and newsletter state, read in full. A member who is suppressed
+ * (bounced or complained) is carried on no newsletter. Refuses, by name, what cannot be carried:
+ * redeemed gifts, custom field values, and any Stripe customer (a demo cannot connect Stripe).
  */
 export async function readMembers(knex: Knex): Promise<{ rows: MemberRow[]; total: number }> {
-  const newsletters = (await knex('newsletters').select('id')) as { id: string }[];
-  if (newsletters.length > 1) throw new ContainerExportRefusedError('more-than-one-newsletter');
   const gifts = (await knex('gifts').where('status', 'redeemed').count({ count: '*' })) as {
     count: number | string;
   }[];
@@ -180,11 +247,13 @@ export async function readMembers(knex: Knex): Promise<{ rows: MemberRow[]; tota
     'created_at'
   )) as Omit<MemberRow, 'labels' | 'tiers' | 'stripe_customer_id' | 'subscribed'>[];
   const [{ count }] = await knex('members').count({ count: '*' });
-  const subscribedIds = new Set(
-    ((await knex('members_newsletters').distinct('member_id')) as { member_id: string }[]).map(
-      (r) => r.member_id
-    )
-  );
+  const subscriptions = (await knex('members_newsletters').select(
+    'member_id',
+    'newsletter_id'
+  )) as { member_id: string; newsletter_id: string }[];
+  const newslettersBy = new Map<string, string[]>();
+  for (const s of subscriptions)
+    newslettersBy.set(s.member_id, [...(newslettersBy.get(s.member_id) ?? []), s.newsletter_id]);
   const labels = (await knex('members_labels as ml')
     .join('labels as l', 'l.id', 'ml.label_id')
     .select('ml.member_id', 'l.name')) as { member_id: string; name: string }[];
@@ -197,14 +266,13 @@ export async function readMembers(knex: Knex): Promise<{ rows: MemberRow[]; tota
   for (const t of tiers) tiersBy.set(t.member_id, [...(tiersBy.get(t.member_id) ?? []), t]);
   const rows: MemberRow[] = [];
   for (const m of members) {
-    const subscribed = subscribedIds.has(m.id);
-    // The import sets the subscription from the CSV and cannot also suppress an address.
-    if (subscribed && Number(m.email_disabled) === 1) {
-      throw new ContainerExportRefusedError('suppressed-member-subscribed');
-    }
+    const suppressed = Number(m.email_disabled) === 1;
+    const newsletterIds = suppressed ? [] : (newslettersBy.get(m.id) ?? []);
     rows.push({
       ...m,
-      subscribed,
+      subscribed: newsletterIds.length > 0,
+      newsletters: newsletterIds,
+      suppressed,
       stripe_customer_id: null,
       labels: labelsBy.get(m.id) ?? [],
       tiers: tiersBy.get(m.id) ?? [],
@@ -259,7 +327,21 @@ export async function readEnvelope(knex: Knex): Promise<ContainerEnvelope> {
   };
 }
 
+/** The gate from the argument list: `--gate <base64 JSON>`. Anything else is a refusal. */
+export function gateFromArgv(argv: readonly string[]): unknown {
+  const at = argv.indexOf('--gate');
+  const encoded = at === -1 ? undefined : argv[at + 1];
+  if (encoded === undefined) throw new ContainerExportRefusedError('no-gate');
+  try {
+    return JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+  } catch {
+    throw new ContainerExportRefusedError('bad-gate');
+  }
+}
+
 async function main(): Promise<void> {
+  // The gate is checked against the container's own identity before the database is opened.
+  checkGate(gateFromArgv(process.argv), identityFromEnv(process.env));
   const knex = ghostKnex();
   try {
     process.stdout.write(JSON.stringify(await readEnvelope(knex)));

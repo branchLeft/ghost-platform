@@ -26,6 +26,21 @@ import { recipientFingerprint } from '../../src/ageEncryption.js';
 
 const IMAGE = process.env.IMAGE;
 const AGE_IMAGE = process.env.AGE_IMAGE;
+// The container's own identity, set on its environment and checked by the program against the gate.
+const DEMO_ID = 'demo-uuid-1';
+
+/** The gate the host would pass for this export, with one field changed when a probe needs it. */
+function gateFor(recipient: string, over: Record<string, string> = {}): object {
+  return {
+    slug: 'demo-1',
+    demoId: DEMO_ID,
+    promotionId: `cb-${RUN}`,
+    attemptId: `attempt-${RUN}`,
+    recipient,
+    ...over,
+  };
+}
+
 const PROGRAM = process.env.PROGRAM;
 const HARNESS = new URL('../../../../test-support/ghost-container.mjs', import.meta.url).pathname;
 const ADMIN_HARNESS = new URL('../../../../test-support/ghost-admin.mjs', import.meta.url).pathname;
@@ -101,6 +116,8 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
       };
       const adminHarness = (await import(ADMIN_HARNESS)) as { GhostAdmin: new (c: unknown) => any };
       ghost = await harness.GhostContainer.start({
+        BRANCHLEFT_DEMO_SLUG: 'demo-1',
+        BRANCHLEFT_DEMO_ID: DEMO_ID,
         database__client: 'mysql2',
         database__connection__host: ip,
         database__connection__user: 'root',
@@ -235,14 +252,32 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
 
     it('exports every part, carries and reports every media kind, and opens through openBundle', async () => {
       const program = readFileSync(PROGRAM as string, 'utf8');
+      // The demo's one-time recipient is made in the test image before the export: the export is bound to it.
+      const keyDir = join(work, 'age');
+      mkdirSync(keyDir, { recursive: true });
+      sh('docker', [
+        'run',
+        '--rm',
+        '-v',
+        `${keyDir}:/w`,
+        AGE_IMAGE as string,
+        'age-keygen',
+        '-o',
+        '/w/key.txt',
+      ]);
+      const recipient =
+        readFileSync(join(keyDir, 'key.txt'), 'utf8').match(/public key: (age1\S+)/)?.[1] ?? '';
+      expect(recipient).toMatch(/^age1/);
       // The host's approval gate is stood in for here; the real one reads the owner's record on the demo host.
       const client = createContainerExportClient({
         grant: { lane: 'consented', reference: `cb-${RUN}` },
         approval: { verify: async () => undefined },
         binding: {
           demoSlot: 'demo-1',
+          demoId: DEMO_ID,
           promotionId: `cb-${RUN}`,
-          recipientKey: 'age1-test-recipient',
+          attemptId: `attempt-${RUN}`,
+          recipientKey: recipient,
         },
         run: dockerExecRunner(ghostName),
         program,
@@ -274,23 +309,6 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
       const mediaExt = extensions.find((e) => e.mediaFiles !== undefined);
       expect(mediaExt, 'the media list was read').toBeDefined();
       const extensionFiles = extensions.flatMap((e) => e.files);
-
-      // The demo's age recipient is made in the test image; the archive is encrypted and decrypted there.
-      const keyDir = join(work, 'age');
-      mkdirSync(keyDir, { recursive: true });
-      sh('docker', [
-        'run',
-        '--rm',
-        '-v',
-        `${keyDir}:/w`,
-        AGE_IMAGE as string,
-        'age-keygen',
-        '-o',
-        '/w/key.txt',
-      ]);
-      const recipient =
-        readFileSync(join(keyDir, 'key.txt'), 'utf8').match(/public key: (age1\S+)/)?.[1] ?? '';
-      expect(recipient).toMatch(/^age1/);
 
       const manifest = buildManifest(
         'cbdemo',
@@ -396,8 +414,15 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
       ]);
       expect(comments.comments.filter((c) => c.count.reports > 0).length).toBe(1);
 
-      // A run that the import format cannot carry is refused by name, with nothing read.
+      // The program refuses a gate for another demo, before it reads anything.
       const probe = dockerExecRunner(ghostName);
+      await expect(probe(program, gateFor(recipient, { slug: 'demo-2' }))).rejects.toThrow(
+        'foreign-demo'
+      );
+      await expect(probe(program, gateFor(recipient, { recipient: '' }))).rejects.toThrow(
+        'blank-gate-field'
+      );
+      // A suppressed member and a second newsletter are carried, not refused.
       docker(
         'exec',
         mysqlName,
@@ -408,7 +433,7 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
         '-e',
         `UPDATE members SET email_disabled = 1 WHERE email LIKE 'cb-free-%'`
       );
-      await expect(probe(program)).rejects.toThrow('suppressed-member-subscribed');
+      await expect(probe(program, gateFor(recipient))).resolves.toEqual(expect.any(String));
       docker(
         'exec',
         mysqlName,
@@ -419,18 +444,15 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
         '-e',
         `UPDATE members SET email_disabled = 0 WHERE email LIKE 'cb-free-%'`
       );
-      // A second newsletter, and a Stripe customer, are each refused by name, and nothing else is read.
+      // A Stripe customer is refused by name: a demo cannot connect Stripe.
       const sqlRun = (q: string) =>
         docker('exec', mysqlName, 'mysql', '-uroot', `-p${MYSQL_ROOT}`, 'ghost', '-e', q);
       sqlRun(
-        `INSERT INTO newsletters (id, name, slug, status, created_at, updated_at, sender_name, sender_email, sender_reply_to, title_font_category, body_font_category, show_header_icon, show_header_title, show_header_name, show_feature_image, show_badge, show_post_title_section, show_excerpt, feedback_enabled, uuid) VALUES ('${hex(RUN, 7)}', 'CB_SECOND', 'cb-second', 'active', NOW(), NOW(), NULL, NULL, 'newsletter', 'sans_serif', 'sans_serif', 1, 1, 1, 1, 1, 1, 1, 0, 'cb-second-uuid')`
-      );
-      await expect(probe(program)).rejects.toThrow('more-than-one-newsletter');
-      sqlRun(`DELETE FROM newsletters WHERE name = 'CB_SECOND'`);
-      sqlRun(
         `INSERT INTO members_stripe_customers (id, member_id, customer_id, name, email, created_at, updated_at) VALUES ('${hex(RUN, 8)}', '${freeId}', 'cus_test', 'x', 'x', NOW(), NOW())`
       );
-      await expect(probe(program)).rejects.toThrow('stripe-not-possible-on-demo');
+      await expect(probe(program, gateFor(recipient))).rejects.toThrow(
+        'stripe-not-possible-on-demo'
+      );
       sqlRun(`DELETE FROM members_stripe_customers WHERE customer_id = 'cus_test'`);
       const sidecar = sidecarOf(manifest);
       expect(sidecar.mediaFiles?.carried).toBe(2); // hero image and the guide file
