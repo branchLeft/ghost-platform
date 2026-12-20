@@ -139,5 +139,38 @@ class CutTest(unittest.TestCase):
         self.assertNotIn(("POST", "repos/branchLeft/ghost-platform/git/refs"), calls)
 
 
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/render-core-release.yml"
+
+
+class WorkflowConcurrencyTest(unittest.TestCase):
+    """A newer push must never cancel a pending cut-tag run, so the tag cut is never lost."""
+
+    def _workflow(self) -> dict[str, object]:
+        import yaml
+
+        loaded = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.assertIsInstance(loaded, dict)
+        return loaded
+
+    def test_workflow_level_group_is_per_run_not_shared(self) -> None:
+        group = str(self._workflow()["concurrency"]["group"])
+        self.assertIn("github.run_id", group)
+        self.assertNotIn("render-core-release-pr", group)
+
+    def test_cut_tag_is_per_sha_and_never_cancelled(self) -> None:
+        cut = self._workflow()["jobs"]["cut-tag"]["concurrency"]
+        self.assertIn("github.sha", str(cut["group"]))
+        self.assertIs(cut["cancel-in-progress"], False)
+
+    def test_release_pr_job_has_its_own_group_that_is_never_cancelled(self) -> None:
+        release = self._workflow()["jobs"]["release-pr"]["concurrency"]
+        self.assertEqual(release["group"], "render-core-release-pr")
+        self.assertIs(release["cancel-in-progress"], False)
+
+    def test_no_job_shares_a_group_with_cut_tag(self) -> None:
+        jobs = self._workflow()["jobs"]
+        self.assertNotEqual(jobs["release-pr"]["concurrency"]["group"], jobs["cut-tag"]["concurrency"]["group"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -34,9 +34,12 @@ on:
 permissions:
   contents: read
 
+# Workflow-level concurrency is per run, so a newer push never cancels a pending cut-tag run.
+# Each job names its own group; the release-pr group is not cancelled, so two release-pr runs
+# never overlap, and a queued one just waits.
 concurrency:
-  group: render-core-release-pr
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   release-pr:
@@ -47,6 +50,9 @@ jobs:
       contents: read
     timeout-minutes: 10
     environment: release-pr
+    concurrency:
+      group: render-core-release-pr
+      cancel-in-progress: false
 
     env:
       RELEASE_BRANCH: changeset-release/render-core
