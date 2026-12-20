@@ -52,36 +52,12 @@ export const TENANT_OWNED_SETTINGS = [
   'timezone',
 ] as const;
 
-/** Settings whose value holds an image or a link that can point at the demo. */
-const SETTING_LINK_KEYS = [
-  'logo',
-  'icon',
-  'cover_image',
-  'og_image',
-  'twitter_image',
-  'navigation',
-] as const;
-
-export interface RewrittenColumn {
-  readonly table: string;
-  readonly column: string;
-  /** For a settings table: only the rows with these keys. */
-  readonly keys?: readonly string[];
-}
-
-/** Every field class that can hold a link to an uploaded file or to the demo's origin. */
-export const REWRITTEN_COLUMNS: readonly RewrittenColumn[] = [
-  { table: 'posts', column: 'lexical' },
-  { table: 'posts', column: 'html' },
-  { table: 'posts', column: 'feature_image' },
-  { table: 'posts_meta', column: 'og_image' },
-  { table: 'posts_meta', column: 'twitter_image' },
-  { table: 'tags', column: 'feature_image' },
-  { table: 'tags', column: 'og_image' },
-  { table: 'tags', column: 'twitter_image' },
-  { table: 'newsletters', column: 'header_image' },
-  { table: 'settings', column: 'value', keys: SETTING_LINK_KEYS },
-];
+/*
+ * Every text field of every table is rewritten, not a list of known link fields. Ghost keeps
+ * links in fields the list would miss (secondary_navigation, a card's JSON, an author's bio), and
+ * a list goes stale when Ghost adds one. The rewrite replaces exact text only, so a field with no
+ * link is unchanged. `leaveOut` (`table.column`) is the one exception, for the control case.
+ */
 
 /** A content path left unanswered: the placeholder form, up to a quote, angle bracket or backslash. */
 const UNANSWERED = /__GHOST_URL__\/content\/[^"'<>\\]*/g;
@@ -122,13 +98,13 @@ function dataOf(root: Json): Json {
   return data;
 }
 
+function includesKey(keys: readonly string[], value: unknown): boolean {
+  return typeof value === 'string' && keys.includes(value);
+}
+
 function rowsOf(data: Json, table: string): Json[] {
   const raw = data[table];
   return Array.isArray(raw) ? raw.filter(isRecord) : [];
-}
-
-function includesKey(keys: readonly string[], value: unknown): boolean {
-  return typeof value === 'string' && keys.includes(value);
 }
 
 /** Percent-encoding that also escapes the characters encodeURIComponent leaves alone. */
@@ -221,15 +197,17 @@ export function rewriteExport(exported: unknown, options: RewriteOptions): Rewri
   const hosts = longestFirst(origins.map((form) => [form, PLACEHOLDER] as const));
   const leftOut = new Set(options.leaveOut ?? []);
   const unanswered = new Set<string>();
-  for (const { table, column, keys } of REWRITTEN_COLUMNS) {
-    if (leftOut.has(`${table}.${column}`)) continue;
-    for (const row of rowsOf(data, table)) {
-      if (keys !== undefined && !includesKey(keys, row.key)) continue;
-      const value = row[column];
-      if (typeof value !== 'string') continue;
-      const rewritten = replaceExact(replaceExact(value, uploads), hosts);
-      row[column] = rewritten;
-      for (const match of rewritten.matchAll(UNANSWERED)) unanswered.add(match[0].trimEnd());
+  for (const [table, rows] of Object.entries(data)) {
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows.filter(isRecord)) {
+      for (const column of Object.keys(row)) {
+        if (leftOut.has(`${table}.${column}`)) continue;
+        const value = row[column];
+        if (typeof value !== 'string') continue;
+        const rewritten = replaceExact(replaceExact(value, uploads), hosts);
+        row[column] = rewritten;
+        for (const match of rewritten.matchAll(UNANSWERED)) unanswered.add(match[0].trimEnd());
+      }
     }
   }
 
