@@ -276,6 +276,12 @@ export const zDemoRequest = z.object({
     slot: zSlotName
 });
 
+export const zDemoUndrainRetry = z.object({
+    error: z.string(),
+    phase: zPhase,
+    slot: zSlotName
+});
+
 export const zDemoUndrainSuccess = z.object({
     phase: zPhase,
     released: z.boolean(),
@@ -396,6 +402,7 @@ export const zTenantDescriptor = z.object({
 });
 
 export const zReconcileRequest = z.object({
+    demoId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).optional(),
     descriptor: zTenantDescriptor,
     slot: zSlotName
 });
