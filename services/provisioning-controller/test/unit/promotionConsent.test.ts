@@ -74,3 +74,43 @@ describe('the consent on a promotion request', () => {
     expect(store.approve(outcome.request.request_id, ADDRESS)).toEqual({ kind: 'not-approvable' });
   });
 });
+
+describe('asking again for a request still pending', () => {
+  it('records the consent on a pending request made before consent was recorded', () => {
+    const store = demoStore();
+    const first = store.createRequest(TENANT, 'essentials');
+    if (first.kind !== 'recorded') throw new Error('not recorded');
+    const again = store.createRequest(TENANT, 'essentials', CONSENT);
+    expect(again).toMatchObject({
+      kind: 'recorded',
+      request: { request_id: first.request.request_id, consent: CONSENT },
+    });
+    expect(store.approve(first.request.request_id, ADDRESS)).toMatchObject({ kind: 'approved' });
+  });
+
+  it('never replaces an earlier consent: a repeat with a later one keeps both on record', () => {
+    const store = demoStore();
+    const first = store.createRequest(TENANT, 'essentials', CONSENT);
+    if (first.kind !== 'recorded') throw new Error('not recorded');
+    const later = { ...CONSENT, id: '00000000-0000-4000-8000-0000000000c2', recorded_at: '2026-02-01T00:00:00.000Z' };
+    const again = store.createRequest(TENANT, 'essentials', later);
+    expect(again).toMatchObject({
+      kind: 'recorded',
+      request: { consent: CONSENT, repeat_consents: [later] },
+    });
+    const held = store.getRequest(first.request.request_id);
+    expect(held?.consent).toEqual(CONSENT);
+    expect(held?.repeat_consents).toEqual([later]);
+  });
+
+  it('a repeat with no box ticked changes nothing', () => {
+    const store = demoStore();
+    const first = store.createRequest(TENANT, 'essentials');
+    if (first.kind !== 'recorded') throw new Error('not recorded');
+    store.createRequest(TENANT, 'essentials');
+    expect(store.getRequest(first.request.request_id)).toMatchObject({
+      consent: null,
+      repeat_consents: [],
+    });
+  });
+});

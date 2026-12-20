@@ -227,11 +227,22 @@ describe('Ask for Essentials: the consent', () => {
     });
     expect(reply.location).toBe('/essentials/sent');
     const [only] = requests();
-    expect(only?.consent).toMatchObject({ wording_version: 'essentials-upgrade-v1' });
+    expect(only?.consent).toMatchObject({ wording_version: 'essentials-upgrade-bdfc4915b32d' });
     expect(only?.consent?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-/);
     expect(only?.consent?.id).not.toBe(forged);
     expect(only?.consent?.recorded_at).not.toBe('1999-01-01T00:00:00.000Z');
     expect(Math.abs(Date.parse(only?.consent?.recorded_at ?? '') - Date.now())).toBeLessThan(60_000);
+  });
+});
+
+describe('Ask for Essentials: asking again while pending', () => {
+  it('records the box ticked on asking again, on the request made before consent was recorded', async () => {
+    api.mock.store.createRequest(TENANT_B, 'essentials');
+    const browser = await signedIn(app.origin, ORG_B);
+    const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
+    expect(reply.location).toBe('/essentials/sent');
+    expect(requests()).toHaveLength(1);
+    expect(requests()[0]?.consent).toMatchObject({ wording_version: 'essentials-upgrade-bdfc4915b32d' });
   });
 });
 
