@@ -128,7 +128,20 @@ export const zProblemBody = z.object({
     title: z.string()
 });
 
-export const zPromotionRequestState = z.enum(['pending', 'approved', 'failed']);
+export const zPromotionFailure = z.object({
+    failed_at: z.iso.datetime(),
+    reason: z.string(),
+    step: z.string()
+});
+
+/**
+ * `failed`: the promotion stopped and the demo was left as it was. The request keeps its reason in `failure` and every earlier approval in `earlier_approvals`; asking again reopens it as `pending`, and approving it records a fresh approval.
+ */
+export const zPromotionRequestState = z.enum([
+    'pending',
+    'approved',
+    'failed'
+]);
 
 /**
  * `essentials` asks for the Essentials tier. `professional-enquiry` opens the dialogue about the Professional tier and promotes nothing.
@@ -215,12 +228,6 @@ export const zDeparture = z.object({
 
 export const zDepartureList = z.object({
     items: z.array(zDeparture)
-});
-
-export const zPromotionFailure = z.object({
-    failed_at: z.iso.datetime(),
-    reason: z.string(),
-    step: z.string()
 });
 
 export const zPromotionRequest = z.object({
