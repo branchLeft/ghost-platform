@@ -85,6 +85,8 @@ const PLAN_COLUMNS = [
   'mail_enabled',
   'backups_enabled',
   'media_mode',
+  // The promotion the tenant came from (migration 0031).
+  'promotion_id',
 ];
 
 /**
@@ -117,8 +119,15 @@ async function held(client: pg.Pool | pg.PoolClient): Promise<string[]> {
   ].sort();
 }
 
+// Added with the controller's facts (migration 0031): the approvals of a move,
+// the promotion column of the register, the two binding columns of a demo's
+// slot, and INSERT on its append-only marks. Nothing else.
 const EXPECTED_HELD = [
   'approval:SELECT',
+  'move_approval:SELECT',
+  'controller_fact:INSERT',
+  'demo_slot_binding.demo_id:SELECT',
+  'demo_slot_binding.slot:SELECT',
   'connected_domain.fqdn:SELECT',
   'connected_domain.tenant_id:SELECT',
   ...PLAN_COLUMNS.map((c) => `tenant_register.${c}:SELECT`),
