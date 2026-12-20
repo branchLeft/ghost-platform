@@ -228,7 +228,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           node --test test/image/*.test.mjs
-          pnpm exec vitest run test/image/*.image.test.ts
+          pnpm exec vitest run --config vitest.image.config.ts
         env:
           IMAGE: ghost-platform:ci
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
