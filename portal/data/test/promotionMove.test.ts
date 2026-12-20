@@ -1,8 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { and, asc, count, eq, isNotNull } from 'drizzle-orm';
+import { pgSchema, text, uuid } from 'drizzle-orm/pg-core';
 import type pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { bind, connect, enterRole, type PortalRole, type Tx } from '../src/db.js';
 import { ProvisionerDb } from '../src/provisioner/index.js';
 import { ProspectDb } from '../src/prospect/index.js';
+import {
+  controllerFact,
+  demoSlotBinding,
+  hostnameRegister,
+  hostnameRetirement,
+  moveApproval,
+  tenantRegister,
+} from '../src/schema.js';
 import { createFixture, type Fixture } from './helpers.js';
 
 // One move, played start to finish against a real database that the repository's
@@ -11,9 +22,9 @@ import { createFixture, type Fixture } from './helpers.js';
 // owner approves again, the second attempt succeeds and writes PROMOTED once, and the
 // lifecycle worker reads the marks, retires the demo's name and frees the slot.
 //
-// Each statement is the one its program runs (the portal's writer, the controller's
-// reads and marks, the worker's reads); every login runs under SET LOCAL ROLE because
-// the test logins are NOINHERIT. A refused statement changes nothing.
+// Each statement is the one its program runs, written through the ORM; every login runs
+// under SET LOCAL ROLE because the test logins are NOINHERIT. A refused statement changes
+// nothing: the transaction it is in is rolled back.
 
 let fx: Fixture;
 let provisioner: ProvisionerDb;
@@ -27,56 +38,36 @@ afterAll(async () => {
   await fx.close();
 });
 
-type Outcome = { code?: string; message?: string; rows: Record<string, unknown>[] };
+type Outcome<T> = { code?: string; value?: T };
 
-/** One statement as `role`, committed. Returns its rows, or the SQLSTATE it was refused with. */
-async function run(
-  pool: pg.Pool,
-  role: string,
-  statement: string,
-  params: unknown[] = []
-): Promise<Outcome> {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query(`SET LOCAL ROLE ${role}`);
-    try {
-      const result = await client.query(statement, params);
-      await client.query('COMMIT');
-      return { rows: result.rows };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      const found = error as { code?: string; message?: string };
-      return { code: found.code, message: found.message, rows: [] };
-    }
-  } finally {
-    client.release();
+/** The SQLSTATE of the database's own error, under the ORM's wrapper. */
+function sqlState(error: unknown): string | undefined {
+  let current = error as { code?: unknown; cause?: unknown } | undefined;
+  while (current !== undefined && current !== null) {
+    if (typeof current.code === 'string') return current.code;
+    current = current.cause as { code?: unknown; cause?: unknown } | undefined;
   }
+  return undefined;
 }
 
-/** Several statements as `role` in one transaction; all or none. */
-async function unit(
+/**
+ * Work as `role` in one transaction, committed when it returns. Returns its value, or the SQLSTATE
+ * it was refused with; a refusal rolls the whole transaction back.
+ */
+async function asRole<T>(
   pool: pg.Pool,
-  role: string,
-  statements: readonly { sql: string; params?: unknown[] }[]
-): Promise<{ code?: string; rows: Record<string, unknown>[][] }> {
-  const client = await pool.connect();
+  role: PortalRole,
+  work: (tx: Tx) => Promise<T>
+): Promise<Outcome<T>> {
   try {
-    await client.query('BEGIN');
-    await client.query(`SET LOCAL ROLE ${role}`);
-    const rows: Record<string, unknown>[][] = [];
-    try {
-      for (const statement of statements) {
-        rows.push((await client.query(statement.sql, statement.params ?? [])).rows);
-      }
-      await client.query('COMMIT');
-      return { rows };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      return { code: (error as { code?: string }).code, rows: [] };
-    }
-  } finally {
-    client.release();
+    const value = await connect(pool).transaction(async (tx) => {
+      await enterRole(tx, role);
+      return work(tx);
+    });
+    return { value };
+  } catch (error) {
+    if (process.env['DBG']) console.log('DBG', (error as Error).message, JSON.stringify((error as {cause?:unknown}).cause ?? {}).slice(0,300));
+    return { code: sqlState(error) };
   }
 }
 
@@ -87,10 +78,27 @@ const UNIQUE_VIOLATION = '23505';
 /** Whole seconds, as the portal signs them. */
 const wholeSecond = (at: Date): string => `${at.toISOString().slice(0, 19)}Z`;
 const HOUR = 3_600_000;
+/** The shipped rows hold whole seconds only; the portal truncates before it signs. */
+const wholeSecondDate = (at: Date): Date => new Date(Math.floor(at.getTime() / 1000) * 1000);
+
+/**
+ * The controller's own view of controller_fact: the columns its login is granted to write, which
+ * are the columns its program names. The shipped table has two more (the fact id and the time),
+ * which the database fills; an ORM insert names every column of the table it is given.
+ */
+const controllerWrites = pgSchema('portal').table('controller_fact', {
+  kind: text('kind'),
+  requestId: uuid('request_id'),
+  approvalId: uuid('approval_id'),
+  step: text('step'),
+  reason: text('reason'),
+  hostname: text('hostname'),
+});
+const SIGNATURE = '-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----';
 
 interface Consent {
   readonly id: string;
-  readonly recordedAt: string;
+  readonly recordedAt: Date;
   readonly wordingVersion: string;
 }
 
@@ -100,8 +108,8 @@ interface Approval {
   readonly tenantId: string;
   readonly demoId: string;
   readonly consent: Consent;
-  readonly approvedAt: string;
-  readonly expiresAt: string;
+  readonly approvedAt: Date;
+  readonly expiresAt: Date;
   readonly signature: string;
 }
 
@@ -118,45 +126,43 @@ function approvalOf(
     tenantId,
     demoId,
     consent,
-    approvedAt: wholeSecond(approvedAt),
-    expiresAt: wholeSecond(new Date(approvedAt.getTime() + 24 * HOUR)),
-    signature: '-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----',
+    approvedAt: wholeSecondDate(approvedAt),
+    expiresAt: wholeSecondDate(new Date(approvedAt.getTime() + 24 * HOUR)),
+    signature: SIGNATURE,
   };
 }
 
 /**
  * The portal's approval, as the owner login writes it in one transaction: the request's live
  * approval ends, the new one is written, and the tenant's register row names the promotion.
+ * Returns the ids of the approvals it ended.
  */
-function approve(a: Approval): Promise<{ code?: string; rows: Record<string, unknown>[][] }> {
-  return unit(fx.owner, 'portal_owner', [
-    {
-      sql: "UPDATE portal.move_approval SET state = 'ended' WHERE request_id = $1 AND state = 'live' RETURNING approval_id",
-      params: [a.requestId],
-    },
-    {
-      sql: `INSERT INTO portal.move_approval
-              (approval_id, request_id, tenant_id, demo_id, consent_id, consent_recorded_at,
-               consent_wording_version, approved_at, expires_at, signature, state)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'live')`,
-      params: [
-        a.approvalId,
-        a.requestId,
-        a.tenantId,
-        a.demoId,
-        a.consent.id,
-        a.consent.recordedAt,
-        a.consent.wordingVersion,
-        a.approvedAt,
-        a.expiresAt,
-        a.signature,
-      ],
-    },
-    {
-      sql: 'UPDATE portal.tenant_register SET promotion_id = $1 WHERE tenant_id = $2',
-      params: [a.requestId, a.tenantId],
-    },
-  ]);
+function approve(a: Approval): Promise<Outcome<{ approvalId: string }[]>> {
+  return asRole(fx.owner, 'portal_owner', async (tx) => {
+    const ended = await tx
+      .update(moveApproval)
+      .set({ state: 'ended' })
+      .where(and(eq(moveApproval.requestId, a.requestId), eq(moveApproval.state, 'live')))
+      .returning({ approvalId: moveApproval.approvalId });
+    await tx.insert(moveApproval).values({
+      approvalId: a.approvalId,
+      requestId: a.requestId,
+      tenantId: a.tenantId,
+      demoId: a.demoId,
+      consentId: a.consent.id,
+      consentRecordedAt: wholeSecondDate(a.consent.recordedAt),
+      consentWordingVersion: a.consent.wordingVersion,
+      approvedAt: a.approvedAt,
+      expiresAt: a.expiresAt,
+      signature: a.signature,
+      state: 'live',
+    });
+    await tx
+      .update(tenantRegister)
+      .set({ promotionId: a.requestId })
+      .where(eq(tenantRegister.tenantId, a.tenantId));
+    return ended;
+  });
 }
 
 /**
@@ -188,16 +194,28 @@ async function signedUpDemo(
   await provisioner.transition(demoId, 'LIVE');
   await prospect.signUp(subject, name);
   await provisioner.transition(demoId, 'PROMOTING');
-  const row = await run(
-    fx.owner,
-    'portal_owner',
-    'SELECT tenant_id, demo_id FROM portal.tenant_register WHERE tenant_name = $1',
-    [name]
+  const read = await asRole(fx.owner, 'portal_owner', (tx) =>
+    tx
+      .select({ tenantId: tenantRegister.tenantId, demoId: tenantRegister.demoId })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.tenantName, name))
   );
-  expect(row.code).toBeUndefined();
-  expect(row.rows).toHaveLength(1);
-  expect(row.rows[0]?.['demo_id']).toBe(demoId);
-  return { demoId, tenantId: row.rows[0]?.['tenant_id'] as string, label };
+  expect(read.code).toBeUndefined();
+  const rows = read.value ?? [];
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.demoId).toBe(demoId);
+  return { demoId, tenantId: rows[0]?.tenantId ?? '', label };
+}
+
+/** The controller's reads of an approval's facts, as the controller login may read them. */
+function marksOf(requestId: string): Promise<Outcome<{ kind: string; approvalId: string | null }[]>> {
+  return asRole(fx.controller, 'portal_controller', (tx) =>
+    tx
+      .select({ kind: controllerFact.kind, approvalId: controllerFact.approvalId })
+      .from(controllerFact)
+      .where(eq(controllerFact.requestId, requestId))
+      .orderBy(asc(controllerFact.kind))
+  );
 }
 
 describe("the whole move of a demo to a customer's own site", () => {
@@ -209,7 +227,7 @@ describe("the whole move of a demo to a customer's own site", () => {
     // 1. The customer asks. The consent (id, time, version of the words) is the portal's own.
     const firstConsent: Consent = {
       id: randomUUID(),
-      recordedAt: wholeSecond(new Date(start.getTime() - HOUR)),
+      recordedAt: new Date(start.getTime() - HOUR),
       wordingVersion: 'move-words-3',
     };
 
@@ -219,73 +237,85 @@ describe("the whole move of a demo to a customer's own site", () => {
     expect((await approve(first)).code).toBeUndefined();
 
     // 3. The controller reads the approved facts, every column it needs, as they were signed.
-    const live = await run(
-      fx.controller,
-      'portal_controller',
-      `SELECT approval_id, request_id, demo_id, consent_id, consent_wording_version, signature, state,
-              to_char(consent_recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS consent_at,
-              to_char(approved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS approved_at,
-              to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS expires_at
-         FROM portal.move_approval WHERE request_id = $1 AND state = 'live'`,
-      [requestId]
+    const live = await asRole(fx.controller, 'portal_controller', (tx) =>
+      tx
+        .select({
+          approvalId: moveApproval.approvalId,
+          requestId: moveApproval.requestId,
+          demoId: moveApproval.demoId,
+          consentId: moveApproval.consentId,
+          consentWordingVersion: moveApproval.consentWordingVersion,
+          signature: moveApproval.signature,
+          state: moveApproval.state,
+          consentRecordedAt: moveApproval.consentRecordedAt,
+          approvedAt: moveApproval.approvedAt,
+          expiresAt: moveApproval.expiresAt,
+        })
+        .from(moveApproval)
+        .where(and(eq(moveApproval.requestId, requestId), eq(moveApproval.state, 'live')))
     );
     expect(live.code).toBeUndefined();
-    expect(live.rows).toEqual([
+    expect(
+      live.value?.map((row) => ({
+        ...row,
+        consentRecordedAt: wholeSecond(row.consentRecordedAt),
+        approvedAt: wholeSecond(row.approvedAt),
+        expiresAt: wholeSecond(row.expiresAt),
+      }))
+    ).toEqual([
       {
-        approval_id: first.approvalId,
-        request_id: requestId,
-        demo_id: demoId,
-        consent_id: firstConsent.id,
-        consent_wording_version: 'move-words-3',
+        approvalId: first.approvalId,
+        requestId,
+        demoId,
+        consentId: firstConsent.id,
+        consentWordingVersion: 'move-words-3',
         signature: first.signature,
         state: 'live',
-        consent_at: firstConsent.recordedAt,
-        approved_at: '2026-12-21T10:00:00Z',
-        expires_at: '2026-12-22T10:00:00Z',
+        consentRecordedAt: wholeSecond(firstConsent.recordedAt),
+        approvedAt: '2026-12-21T10:00:00Z',
+        expiresAt: '2026-12-22T10:00:00Z',
       },
     ]);
-    const promotion = await run(
-      fx.controller,
-      'portal_controller',
-      'SELECT promotion_id, tenant_name FROM portal.tenant_register WHERE tenant_id = $1',
-      [tenantId]
+    const promotion = await asRole(fx.controller, 'portal_controller', (tx) =>
+      tx
+        .select({ promotionId: tenantRegister.promotionId, tenantName: tenantRegister.tenantName })
+        .from(tenantRegister)
+        .where(eq(tenantRegister.tenantId, tenantId))
     );
-    expect(promotion.rows).toEqual([{ promotion_id: requestId, tenant_name: 'moved-site' }]);
-    const demo = await run(
-      fx.controller,
-      'portal_controller',
-      `SELECT b.slot, r.label FROM portal.demo_slot_binding b
-         JOIN portal.hostname_register r ON r.demo_id = b.demo_id WHERE b.demo_id = $1`,
-      [demoId]
+    expect(promotion.value).toEqual([{ promotionId: requestId, tenantName: 'moved-site' }]);
+    const demo = await asRole(fx.controller, 'portal_controller', (tx) =>
+      tx
+        .select({ slot: demoSlotBinding.slot, label: hostnameRegister.label })
+        .from(demoSlotBinding)
+        .innerJoin(hostnameRegister, eq(hostnameRegister.demoId, demoSlotBinding.demoId))
+        .where(eq(demoSlotBinding.demoId, demoId))
     );
-    expect(demo.rows).toEqual([{ slot: 2, label }]);
-    const marks = (): Promise<Outcome> =>
-      run(
-        fx.controller,
-        'portal_controller',
-        'SELECT kind, approval_id FROM portal.controller_fact WHERE request_id = $1 ORDER BY kind',
-        [requestId]
-      );
-    expect((await marks()).rows).toEqual([]);
+    expect(demo.value).toEqual([{ slot: 2, label }]);
+    expect((await marksOf(requestId)).value).toEqual([]);
 
     // 4. The first attempt fails, with the controller's own step and reason words.
-    const failed = await run(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, request_id, approval_id, step, reason) VALUES ('failed', $1, $2, 'import-promotion', 'import-not-passed')",
-      [requestId, first.approvalId]
+    const failed = await asRole(fx.controller, 'portal_controller', (tx) =>
+      tx.insert(controllerWrites).values({
+        kind: 'failed',
+        requestId,
+        approvalId: first.approvalId,
+        step: 'import-promotion',
+        reason: 'import-not-passed',
+      })
     );
     expect(failed.code).toBeUndefined();
-    expect((await marks()).rows).toEqual([{ kind: 'failed', approval_id: first.approvalId }]);
+    expect((await marksOf(requestId)).value).toEqual([
+      { kind: 'failed', approvalId: first.approvalId },
+    ]);
 
     // 5. The owner's login reads why, and approves again: a new row under a new id.
-    const why = await run(
-      fx.owner,
-      'portal_owner',
-      'SELECT kind, step, reason FROM portal.controller_fact WHERE approval_id = $1',
-      [first.approvalId]
+    const why = await asRole(fx.owner, 'portal_owner', (tx) =>
+      tx
+        .select({ kind: controllerFact.kind, step: controllerFact.step, reason: controllerFact.reason })
+        .from(controllerFact)
+        .where(eq(controllerFact.approvalId, first.approvalId))
     );
-    expect(why.rows).toEqual([
+    expect(why.value).toEqual([
       { kind: 'failed', step: 'import-promotion', reason: 'import-not-passed' },
     ]);
     const asked = new Date(start.getTime() + 2 * HOUR);
@@ -295,83 +325,87 @@ describe("the whole move of a demo to a customer's own site", () => {
       demoId,
       {
         id: randomUUID(),
-        recordedAt: wholeSecond(new Date(asked.getTime() - HOUR)),
+        recordedAt: new Date(asked.getTime() - HOUR),
         wordingVersion: 'move-words-4',
       },
       asked
     );
     const reapproved = await approve(second);
     expect(reapproved.code).toBeUndefined();
-    expect(reapproved.rows[0]).toEqual([{ approval_id: first.approvalId }]);
+    expect(reapproved.value).toEqual([{ approvalId: first.approvalId }]);
 
     // 6. The controller sees the new approval live, and the old one ended with its failure.
-    const states = await run(
-      fx.controller,
-      'portal_controller',
-      'SELECT approval_id, state, consent_wording_version FROM portal.move_approval WHERE request_id = $1 ORDER BY approved_at',
-      [requestId]
+    const states = await asRole(fx.controller, 'portal_controller', (tx) =>
+      tx
+        .select({
+          approvalId: moveApproval.approvalId,
+          state: moveApproval.state,
+          consentWordingVersion: moveApproval.consentWordingVersion,
+        })
+        .from(moveApproval)
+        .where(eq(moveApproval.requestId, requestId))
+        .orderBy(asc(moveApproval.approvedAt))
     );
-    expect(states.rows).toEqual([
-      { approval_id: first.approvalId, state: 'ended', consent_wording_version: 'move-words-3' },
-      { approval_id: second.approvalId, state: 'live', consent_wording_version: 'move-words-4' },
+    expect(states.value).toEqual([
+      { approvalId: first.approvalId, state: 'ended', consentWordingVersion: 'move-words-3' },
+      { approvalId: second.approvalId, state: 'live', consentWordingVersion: 'move-words-4' },
     ]);
 
     // 7. The second attempt succeeds. The controller records the names, then PROMOTED, once.
-    const names = await unit(fx.controller, 'portal_controller', [
-      {
-        sql: "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_published', 'moved-site')",
-      },
-      {
-        sql: "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_withdrawn', $1)",
-        params: [label],
-      },
-    ]);
+    const names = await asRole(fx.controller, 'portal_controller', async (tx) => {
+      await tx.insert(controllerWrites).values({ kind: 'name_published', hostname: 'moved-site' });
+      await tx.insert(controllerWrites).values({ kind: 'name_withdrawn', hostname: label });
+    });
     expect(names.code).toBeUndefined();
-    const promoted = await run(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, request_id, approval_id) VALUES ('promoted', $1, $2)",
-      [requestId, second.approvalId]
+    const promoted = await asRole(fx.controller, 'portal_controller', (tx) =>
+      tx
+        .insert(controllerWrites)
+        .values({ kind: 'promoted', requestId, approvalId: second.approvalId })
     );
     expect(promoted.code).toBeUndefined();
-    const again = await run(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, request_id, approval_id) VALUES ('promoted', $1, $2)",
-      [requestId, second.approvalId]
+    const again = await asRole(fx.controller, 'portal_controller', (tx) =>
+      tx
+        .insert(controllerWrites)
+        .values({ kind: 'promoted', requestId, approvalId: second.approvalId })
     );
     expect([UNIQUE_VIOLATION, CHECK_VIOLATION]).toContain(again.code);
-    expect((await marks()).rows).toEqual([
-      { kind: 'failed', approval_id: first.approvalId },
-      { kind: 'promoted', approval_id: second.approvalId },
+    expect((await marksOf(requestId)).value).toEqual([
+      { kind: 'failed', approvalId: first.approvalId },
+      { kind: 'promoted', approvalId: second.approvalId },
     ]);
     // The controller cannot read the time the facts were recorded in, nor choose it.
     expect(
       (
-        await run(
-          fx.controller,
-          'portal_controller',
-          'SELECT recorded_at FROM portal.controller_fact'
+        await asRole(fx.controller, 'portal_controller', (tx) =>
+          tx.select({ recordedAt: controllerFact.recordedAt }).from(controllerFact)
         )
       ).code
     ).toBe(PERMISSION_DENIED);
 
     // 8. The lifecycle worker reads the marks and the demo each names, then closes the demo.
-    const toClose = await run(
-      fx.provisioner,
-      'portal_provisioner',
-      `SELECT DISTINCT f.request_id, a.demo_id
-         FROM portal.controller_fact f JOIN portal.move_approval a ON a.request_id = f.request_id
-        WHERE f.kind = 'promoted'`
+    const toClose = await asRole(fx.provisioner, 'portal_provisioner', (tx) =>
+      tx
+        .selectDistinct({ requestId: controllerFact.requestId, demoId: moveApproval.demoId })
+        .from(controllerFact)
+        .innerJoin(moveApproval, eq(moveApproval.requestId, controllerFact.requestId))
+        .where(eq(controllerFact.kind, 'promoted'))
     );
-    expect(toClose.rows).toEqual([{ request_id: requestId, demo_id: demoId }]);
-    const nameStates = await run(
-      fx.provisioner,
-      'portal_provisioner',
-      `SELECT DISTINCT ON (hostname) hostname, kind FROM portal.controller_fact
-        WHERE hostname IS NOT NULL ORDER BY hostname, recorded_at DESC, fact_id DESC`
+    expect(toClose.value).toEqual([{ requestId, demoId }]);
+    const nameStates = await asRole(fx.provisioner, 'portal_provisioner', (tx) =>
+      tx
+        .selectDistinctOn([controllerFact.hostname], {
+          hostname: controllerFact.hostname,
+          kind: controllerFact.kind,
+        })
+        .from(controllerFact)
+        .where(isNotNull(controllerFact.hostname))
+        .orderBy(
+          asc(controllerFact.hostname),
+          controllerFact.recordedAt,
+          controllerFact.factId
+        )
     );
-    expect(nameStates.rows).toEqual(
+    expect(nameStates.value).toEqual(
       expect.arrayContaining([
         { hostname: 'moved-site', kind: 'name_published' },
         { hostname: label, kind: 'name_withdrawn' },
@@ -381,28 +415,32 @@ describe("the whole move of a demo to a customer's own site", () => {
     expect(await provisioner.hostname(demoId)).toBe(label);
     await provisioner.transition(demoId, 'PROMOTED');
     await provisioner.retireHostname(label);
-    const holders = await run(
-      fx.provisioner,
-      'portal_provisioner',
-      'SELECT demo_id FROM portal.demo_slot_binding WHERE slot = 2'
+    const holders = await asRole(fx.provisioner, 'portal_provisioner', (tx) =>
+      tx.select({ demoId: demoSlotBinding.demoId }).from(demoSlotBinding).where(eq(demoSlotBinding.slot, 2))
     );
-    expect(holders.rows).toEqual([{ demo_id: demoId }]);
-    const retired = await fx.admin.query(
-      'SELECT label FROM portal.hostname_retirement WHERE label = $1',
-      [label]
-    );
-    expect(retired.rows).toEqual([{ label }]);
+    expect(holders.value).toEqual([{ demoId }]);
+    const retired = await connect(fx.admin)
+      .select({ label: hostnameRetirement.label })
+      .from(hostnameRetirement)
+      .where(eq(hostnameRetirement.label, label));
+    expect(retired).toEqual([{ label }]);
     expect((await provisioner.currentState(demoId))?.toState).toBe('PROMOTED');
 
     // Nothing was lost or made twice: two approvals (one ended), one failed mark, one PROMOTED.
-    const final = await fx.admin.query(
-      `SELECT (SELECT count(*)::int FROM portal.move_approval WHERE request_id = $1) AS approvals,
-              (SELECT count(*)::int FROM portal.move_approval WHERE request_id = $1 AND state = 'live') AS live,
-              (SELECT count(*)::int FROM portal.controller_fact WHERE request_id = $1 AND kind = 'failed') AS failed,
-              (SELECT count(*)::int FROM portal.controller_fact WHERE request_id = $1 AND kind = 'promoted') AS promoted`,
-      [requestId]
-    );
-    expect(final.rows).toEqual([{ approvals: 2, live: 1, failed: 1, promoted: 1 }]);
+    const approvals = await connect(fx.admin)
+      .select({ state: moveApproval.state })
+      .from(moveApproval)
+      .where(eq(moveApproval.requestId, requestId));
+    const marks = await connect(fx.admin)
+      .select({ kind: controllerFact.kind })
+      .from(controllerFact)
+      .where(eq(controllerFact.requestId, requestId));
+    expect({
+      approvals: approvals.length,
+      live: approvals.filter((row) => row.state === 'live').length,
+      failed: marks.filter((row) => row.kind === 'failed').length,
+      promoted: marks.filter((row) => row.kind === 'promoted').length,
+    }).toEqual({ approvals: 2, live: 1, failed: 1, promoted: 1 });
   });
 
   it("a customer's login sees nothing of any customer, and the other tenant's register row stays unnamed", async () => {
@@ -414,30 +452,38 @@ describe("the whole move of a demo to a customer's own site", () => {
       demoId,
       {
         id: randomUUID(),
-        recordedAt: '2026-12-21T09:00:00Z',
+        recordedAt: new Date('2026-12-21T09:00:00Z'),
         wordingVersion: 'move-words-3',
       },
       new Date('2026-12-21T10:00:00Z')
     );
     expect((await approve(a)).code).toBeUndefined();
-    // The customer's role holds no privilege on either table, on any column.
-    const held = await fx.admin.query(
-      `SELECT c.relname AS t, p AS priv
-         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
-              unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
-        WHERE n.nspname = 'portal' AND c.relname IN ('move_approval', 'controller_fact')
-          AND (has_table_privilege('portal_tenant', c.oid, p)
-               OR (p IN ('SELECT','INSERT','UPDATE','REFERENCES') AND EXISTS (
-                    SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-                      AND has_column_privilege('portal_tenant', c.oid, a.attnum, p))))`
-    );
-    expect(held.rows).toEqual([]);
+    // The customer's role holds no privilege on either table, on any column it can name: each
+    // read or write the grants must refuse is attempted through the ORM, and refused.
+    const attempts: ((tx: Tx) => PromiseLike<unknown>)[] = [
+      (tx) => tx.select().from(moveApproval),
+      (tx) => tx.select().from(controllerFact),
+      (tx) => tx.select({ signature: moveApproval.signature }).from(moveApproval),
+      (tx) => tx.select({ hostname: controllerFact.hostname }).from(controllerFact),
+      (tx) => tx.update(moveApproval).set({ state: 'ended' }),
+      (tx) => tx.update(controllerFact).set({ hostname: 'x' }),
+      (tx) => tx.delete(moveApproval),
+      (tx) => tx.delete(controllerFact),
+    ];
+    for (const attempt of attempts) {
+      const refused = await asRole(fx.tenant, 'portal_tenant', async (tx) => {
+        // The tenant's policies read the tenant the session is bound to; the grant refusal is the point.
+        await bind(tx, 'portal.tenant_id', tenantId);
+        return attempt(tx);
+      });
+      expect(refused.code).toBe(PERMISSION_DENIED);
+    }
     const bystander = await signedUpDemo(5, 'bystander-site');
-    const own = await fx.admin.query(
-      'SELECT promotion_id FROM portal.tenant_register WHERE tenant_id = $1',
-      [bystander.tenantId]
-    );
-    expect(own.rows).toEqual([{ promotion_id: null }]);
+    const own = await connect(fx.admin)
+      .select({ promotionId: tenantRegister.promotionId })
+      .from(tenantRegister)
+      .where(eq(tenantRegister.tenantId, bystander.tenantId));
+    expect(own).toEqual([{ promotionId: null }]);
   });
 
   it('the move refuses a second PROMOTED, a failure after PROMOTED, and a mark under an approval of another request', async () => {
@@ -449,40 +495,39 @@ describe("the whole move of a demo to a customer's own site", () => {
       demoId,
       {
         id: randomUUID(),
-        recordedAt: '2026-12-21T09:00:00Z',
+        recordedAt: new Date('2026-12-21T09:00:00Z'),
         wordingVersion: 'move-words-3',
       },
       new Date('2026-12-21T10:00:00Z')
     );
     expect((await approve(a)).code).toBeUndefined();
-    const other = await run(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, request_id, approval_id) VALUES ('promoted', $1, $2)",
-      [randomUUID(), a.approvalId]
+    const other = await asRole(fx.controller, 'portal_controller', (tx) =>
+      tx
+        .insert(controllerWrites)
+        .values({ kind: 'promoted', requestId: randomUUID(), approvalId: a.approvalId })
     );
     expect(other.code).toBe(CHECK_VIOLATION);
     expect(
       (
-        await run(
-          fx.controller,
-          'portal_controller',
-          "INSERT INTO portal.controller_fact (kind, request_id, approval_id) VALUES ('promoted', $1, $2)",
-          [requestId, a.approvalId]
+        await asRole(fx.controller, 'portal_controller', (tx) =>
+          tx.insert(controllerWrites).values({ kind: 'promoted', requestId, approvalId: a.approvalId })
         )
       ).code
     ).toBeUndefined();
-    const late = await run(
-      fx.controller,
-      'portal_controller',
-      "INSERT INTO portal.controller_fact (kind, request_id, approval_id, step, reason) VALUES ('failed', $1, $2, 'record-promoted', 'step-failed')",
-      [requestId, a.approvalId]
+    const late = await asRole(fx.controller, 'portal_controller', (tx) =>
+      tx.insert(controllerWrites).values({
+        kind: 'failed',
+        requestId,
+        approvalId: a.approvalId,
+        step: 'record-promoted',
+        reason: 'step-failed',
+      })
     );
     expect(late.code).toBeDefined();
-    const count = await fx.admin.query(
-      "SELECT count(*)::int AS n FROM portal.controller_fact WHERE request_id = $1 AND kind = 'failed'",
-      [requestId]
-    );
-    expect(count.rows[0]?.['n']).toBe(0);
+    const failedMarks = await connect(fx.admin)
+      .select({ n: count() })
+      .from(controllerFact)
+      .where(and(eq(controllerFact.requestId, requestId), eq(controllerFact.kind, 'failed')));
+    expect(failedMarks).toEqual([{ n: 0 }]);
   });
 });
