@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
+import { removeFileIfPresent } from './atomicFile.js';
 import {
   createServer as createGeneratedListener,
   routes,
@@ -47,7 +48,7 @@ import type { RealTrafficChecker } from './realTraffic.js';
 import type { Renderer } from './render.js';
 import { type SlotLock } from './slotLock.js';
 import { slotAllocation, slotPort } from './slotPorts.js';
-import { publishSlotRecords, type SlotRecordsConfig } from './slotRecords.js';
+import { publishSlotRecords, SLOT_RECORDS_FILE, type SlotRecordsConfig } from './slotRecords.js';
 import { compareParsed } from './parsedDifference.js';
 import { HostConflictError, hostHeldByAnotherSlot, hostOfSlotEntry } from './slotsFile.js';
 import {
@@ -102,6 +103,8 @@ export interface BrokerDeps {
   readonly stateDir: string;
   /** Where `slot-records.json` is written. Defaults to `<stateDir>/records`. */
   readonly slotRecordsDir?: string;
+  /** Writes the slot record file. A test may inject a failing writer here. */
+  readonly slotRecordWrite?: (path: string, content: string) => Promise<void>;
   readonly slotLock: SlotLock;
   readonly drainPollTimeoutMs: number;
   readonly nowMs: () => number;
@@ -182,7 +185,45 @@ function recordsConfig(deps: BrokerDeps): SlotRecordsConfig {
     appPortBase: deps.appPortBase,
     freshColour: FRESH_COLOUR,
     now: () => new Date(),
+    write: deps.slotRecordWrite,
   };
+}
+
+/**
+ * Publishes the slot record file. When the write fails, the slot is left out of
+ * the file (or the whole file removed if even that write fails), so the export
+ * refuses it rather than reading a colour the slot may no longer run. Returns
+ * whether the record was written; a caller that returns to a client answers 503,
+ * and the client's retry writes it again.
+ */
+async function publishOrWithhold(deps: BrokerDeps, slot: SlotName): Promise<boolean> {
+  const config = recordsConfig(deps);
+  try {
+    await publishSlotRecords(config);
+    return true;
+  } catch (err) {
+    deps.log(`slot record for "${slot}" not written: ${errorLogText(err)}`);
+    try {
+      await publishSlotRecords({ ...config, withhold: slot });
+    } catch {
+      await removeFileIfPresent(join(config.recordsDir, SLOT_RECORDS_FILE));
+    }
+    return false;
+  }
+}
+
+/**
+ * Which demo id a claim keeps. Sent and stored differ: refused. Only one is
+ * present: that one (an existing demo gets its id, and a reconcile that sends
+ * none keeps the stored one). Both absent: none.
+ */
+function demoForClaim(
+  stored: string | undefined,
+  sent: string | undefined
+): { readonly demoId: string | undefined } | undefined {
+  if (sent === undefined) return { demoId: stored };
+  if (stored === undefined || stored === sent) return { demoId: sent };
+  return undefined;
 }
 
 async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<ReconcileResult> {
@@ -260,9 +301,28 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
     if (state.phase === 'running' && state.descriptorHash === hash && state.colour !== undefined) {
       // The same descriptor for a different demo is refused, not replayed: the
       // record would then name a demo the slot is not running.
-      if (state.demoId !== body.demoId) {
+      const claim = demoForClaim(state.demoId, body.demoId);
+      if (claim === undefined) {
         return reply(409, {
           error: `slot "${slot}" is running a different demo for this descriptor`,
+        });
+      }
+      // A stored id is kept; an id sent for a slot that has none is stored now. The
+      // descriptor hash matched, so this is the host the slot already holds.
+      if (claim.demoId !== state.demoId || state.hostname !== host) {
+        await writeSlotState(deps.stateDir, slot, {
+          ...state,
+          demoId: claim.demoId,
+          hostname: host,
+        });
+      }
+      // A replay writes the record again: that is how a failed record write is retried.
+      if (!(await publishOrWithhold(deps, slot))) {
+        return reply(503, {
+          slot,
+          phase: state.phase,
+          colour: state.colour,
+          error: `slot "${slot}": record not written -- retry the reconcile`,
         });
       }
       return reply(200, { slot, phase: state.phase, colour: state.colour });
@@ -312,7 +372,8 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
       demoId: body.demoId,
       hostname: host,
     });
-    await publishSlotRecords(recordsConfig(deps));
+    // Not fatal: a claim whose record is not written stays withheld until its running write.
+    await publishOrWithhold(deps, slot);
 
     async function attempt(): Promise<void> {
       await deps.drainFlags.set(slot, FRESH_COLOUR);
@@ -399,7 +460,14 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
       demoId: body.demoId,
       hostname: host,
     });
-    await publishSlotRecords(recordsConfig(deps));
+    if (!(await publishOrWithhold(deps, slot))) {
+      return reply(503, {
+        slot,
+        phase: 'running',
+        colour: FRESH_COLOUR,
+        error: `slot "${slot}": record not written -- retry the reconcile`,
+      });
+    }
     return reply(200, { slot, phase: 'running', colour: FRESH_COLOUR });
   } finally {
     deps.slotLock.release(slot);
@@ -470,7 +538,8 @@ async function attemptColourSwap(
   }
   // The same host with another demo is another customer's data under the same
   // host name: only `/reset`, which wipes the data, may change it.
-  if (demoId !== state.demoId) {
+  const claim = demoForClaim(state.demoId, demoId);
+  if (claim === undefined) {
     return reply(409, { error: `slot "${slot}" holds a different demo -- /reset it first` });
   }
 
@@ -503,7 +572,7 @@ async function attemptColourSwap(
     swapTarget: target,
     swapDescriptorHash: hash,
     swapHashId: newHashId,
-    swapDemoId: demoId,
+    swapDemoId: claim.demoId,
     swapHostname: host,
     lastHashId: state.lastHashId,
   });
@@ -593,10 +662,17 @@ async function attemptColourSwap(
     descriptorHash: hash,
     lastHashId: newHashId,
     trafficBaseline,
-    demoId,
+    demoId: claim.demoId,
     hostname: host,
   });
-  await publishSlotRecords(recordsConfig(deps));
+  if (!(await publishOrWithhold(deps, slot))) {
+    return reply(503, {
+      slot,
+      phase: 'running',
+      colour: target,
+      error: `slot "${slot}": record not written -- retry the reconcile`,
+    });
+  }
   return reply(200, { slot, phase: 'running', colour: target });
 }
 
@@ -764,7 +840,10 @@ async function handleReset(deps: BrokerDeps, body: SlotBody): Promise<ResetResul
       demoId: undefined,
       hostname: undefined,
     });
-    await publishSlotRecords(recordsConfig(deps));
+    if (!(await publishOrWithhold(deps, slot))) {
+      // The reset itself is done; the record is not. The reset contract's 503 is the slot-error shape, and the retry writes the record.
+      return reply(503, { slot, phase: 'error' satisfies Phase });
+    }
     return reply(200, { slot, phase: 'free' });
   } finally {
     deps.slotLock.release(slot);
@@ -1009,7 +1088,14 @@ async function handleDemoDrain(deps: BrokerDeps, body: DemoBody): Promise<DemoDr
     }
     // Drained means visitors no longer reach it: the edge checks health every
     // EDGE_SETTLE_FLOOR_MS or more, so wait out the named grace before answering.
-    await publishSlotRecords(recordsConfig(deps));
+    if (!(await publishOrWithhold(deps, slot))) {
+      return reply(503, {
+        slot,
+        phase: 'running',
+        colour: live,
+        error: `slot "${slot}": record not written -- retry the drain`,
+      });
+    }
     await sleepMs(deps.drainEdgeGraceMs);
     return reply(200, { slot, phase: 'running', colour: live, drained: true });
   } finally {
@@ -1076,7 +1162,13 @@ async function handleDemoUndrain(deps: BrokerDeps, body: DemoBody): Promise<Demo
       }
     }
     await clearDemoDrain(deps.stateDir, slot);
-    await publishSlotRecords(recordsConfig(deps));
+    if (!(await publishOrWithhold(deps, slot))) {
+      return reply(503, {
+        slot,
+        phase: 'running',
+        error: `slot "${slot}": record not written -- retry the undrain`,
+      });
+    }
     return reply(200, { slot, phase: 'running', released: true });
   } finally {
     deps.slotLock.release(slot);

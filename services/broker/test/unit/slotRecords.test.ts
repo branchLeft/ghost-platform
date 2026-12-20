@@ -182,6 +182,110 @@ describe('slot records (the file the export reads)', () => {
   });
 });
 
+describe('a demo id is stored once and then kept (reviewer findings on #1551)', () => {
+  let broker: TestBroker | undefined;
+
+  afterEach(async () => {
+    await broker?.close();
+    broker = undefined;
+  });
+
+  const ROTATED = { gate: { kind: 'passphrase' as const, argon2idHash: ROTATED_HASH } };
+  const ROTATED_2 = { gate: { kind: 'passphrase' as const, argon2idHash: ROTATED_HASH_2 } };
+
+  it('an existing demo gets its id at its next reconcile (same descriptor, id now sent)', async () => {
+    broker = await startTestBroker();
+    await reconcile(broker, '1');
+    expect(((await readRecords(broker))['demo-1'] as RecordEntry).demo_id).toBeUndefined();
+
+    await reconcile(broker, '1', { demoId: D1 });
+    expect(((await readRecords(broker))['demo-1'] as RecordEntry).demo_id).toBe(D1);
+  });
+
+  it('a stored id is kept when a reconcile sends none, on replay and on a swap', async () => {
+    broker = await startTestBroker();
+    await reconcile(broker, '1', { demoId: D1 });
+    await reconcile(broker, '1');
+    expect(((await readRecords(broker))['demo-1'] as RecordEntry).demo_id).toBe(D1);
+
+    await reconcile(broker, '1', { overrides: ROTATED });
+    const swapped = (await readRecords(broker))['demo-1'] as RecordEntry;
+    expect(swapped).toMatchObject({ demo_id: D1, colour: 'b' });
+  });
+
+  it('a different id for the same claim is refused, on replay and on a swap; the record keeps the first', async () => {
+    broker = await startTestBroker();
+    await reconcile(broker, '1', { demoId: D1 });
+    const replay = await broker.signedFetch('POST', '/reconcile', {
+      slot: '1',
+      descriptor: descriptorForSlot('1' as SlotName),
+      demoId: D2,
+    });
+    expect(replay.status).toBe(409);
+    const swap = await broker.signedFetch('POST', '/reconcile', {
+      slot: '1',
+      descriptor: descriptorForSlot('1' as SlotName, ROTATED),
+      demoId: D2,
+    });
+    expect(swap.status).toBe(409);
+    expect((await readRecords(broker))['demo-1'] as RecordEntry).toMatchObject({
+      demo_id: D1,
+      colour: 'a',
+    });
+  });
+
+  it('an existing demo that is first given its id by a swap keeps it on the new colour', async () => {
+    broker = await startTestBroker();
+    await reconcile(broker, '1');
+    await reconcile(broker, '1', { demoId: D1, overrides: ROTATED });
+    expect((await readRecords(broker))['demo-1'] as RecordEntry).toMatchObject({
+      demo_id: D1,
+      colour: 'b',
+    });
+  });
+
+  it('a failed record write after a swap: 503, the record names no colour, and the retry writes it', async () => {
+    let failNext = false;
+    broker = await startTestBroker({
+      wrapDeps: (deps) => ({
+        ...deps,
+        slotRecordWrite: async (path, content) => {
+          if (failNext) {
+            failNext = false;
+            throw new Error('disk full (injected)');
+          }
+          const { writeFile } = await import('node:fs/promises');
+          await writeFile(path, content);
+        },
+      }),
+    });
+    await reconcile(broker, '1', { demoId: D1 });
+
+    failNext = true;
+    const failed = await broker.signedFetch('POST', '/reconcile', {
+      slot: '1',
+      descriptor: descriptorForSlot('1' as SlotName, ROTATED),
+      demoId: D1,
+    });
+    expect(failed.status).toBe(503);
+    // The swap ran: colour b is live. The record must not name colour a, which is no longer what the slot runs.
+    expect((await readRecords(broker))['demo-1']).toBeUndefined();
+
+    // The retry replays the same reconcile and writes the record again.
+    const retry = await broker.signedFetch('POST', '/reconcile', {
+      slot: '1',
+      descriptor: descriptorForSlot('1' as SlotName, ROTATED),
+      demoId: D1,
+    });
+    expect(retry.status).toBe(200);
+    expect((await readRecords(broker))['demo-1'] as RecordEntry).toMatchObject({
+      demo_id: D1,
+      colour: 'b',
+      port: PORT_1_B,
+    });
+  });
+});
+
 describe('the slot state keeps the demo with its colour', () => {
   it('a write that omits demoId carries it forward; one that sets it undefined clears it', async () => {
     const dir = await makeTempDir('slot-state-demo-');
