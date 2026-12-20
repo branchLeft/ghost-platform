@@ -67,10 +67,13 @@ function readBrokerKey(path: string): Buffer {
   try {
     const info = fstatSync(fd);
     if (!info.isFile() || (info.mode & 0o077) !== 0) {
-      throw new PromotionStoreError('promotion.brokerKeyFile is not a file only its owner can reach');
+      throw new PromotionStoreError(
+        'promotion.brokerKeyFile is not a file only its owner can reach'
+      );
     }
     const key = readFileSync(fd);
-    if (key.length !== 32) throw new PromotionStoreError('promotion.brokerKeyFile is not 32 raw bytes');
+    if (key.length !== 32)
+      throw new PromotionStoreError('promotion.brokerKeyFile is not 32 raw bytes');
     return key;
   } finally {
     closeSync(fd);
@@ -125,7 +128,9 @@ export function openPromotion(
     demoAddress: (demoId) => options.requests.demoAddress(demoId),
     markPromoted: (id) => options.requests.markPromoted(id),
     isPromoted: (id) => options.requests.isPromoted(id),
-    ...(options.requests.hadDemo !== undefined && { hadDemo: (demoId: string) => (options.requests.hadDemo as (d: string) => boolean)(demoId) }),
+    ...(options.requests.hadDemo !== undefined && {
+      hadDemo: (demoId: string) => (options.requests.hadDemo as (d: string) => boolean)(demoId),
+    }),
     markFailed: (id, step, reason) => options.requests.markFailed(id, step, reason),
   };
   const now = options.now ?? ((): Date => new Date());
@@ -159,20 +164,24 @@ export function openPromotion(
     steps: {
       isComplete: async (key) =>
         (await options.state.readAll()).some(
-          (record) => (record.event === 'complete' || record.event === 'not-applicable') && record.key === key
+          (record) =>
+            (record.event === 'complete' || record.event === 'not-applicable') && record.key === key
         ),
     },
     colourOf: transports.colourOf,
     now,
     ...(options.newAttemptId !== undefined && { newAttemptId: options.newAttemptId }),
-    alert: options.alert ?? (async (message: string) => void process.stderr.write(`ALERT ${message}\n`)),
+    alert:
+      options.alert ?? (async (message: string) => void process.stderr.write(`ALERT ${message}\n`)),
     ...(options.sleep !== undefined && { sleep: options.sleep }),
     ...(options.unavailableLimit !== undefined && { unavailableLimit: options.unavailableLimit }),
   };
   return {
     deps,
     guard: (register) =>
-      guardPromotionRegister(register, { approvedFor: async (tenantId) => requests.approvedFor(tenantId) }),
+      guardPromotionRegister(register, {
+        approvedFor: async (tenantId) => requests.approvedFor(tenantId),
+      }),
     hosts: (ports) => promotionHostPorts(ports, deps),
     settle: () => settleAll(deps),
   };

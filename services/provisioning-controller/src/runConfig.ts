@@ -195,7 +195,9 @@ export function parseRunConfig(value: unknown): RunConfig {
   }
 
   const promotion =
-    value['promotion'] === undefined ? undefined : parsePromotionConfig(value['promotion'], problems);
+    value['promotion'] === undefined
+      ? undefined
+      : parsePromotionConfig(value['promotion'], problems);
 
   if (problems.length > 0) throw new RunConfigError(problems);
   return {

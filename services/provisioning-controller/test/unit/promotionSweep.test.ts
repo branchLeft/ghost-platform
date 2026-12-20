@@ -108,7 +108,8 @@ for (const scenario of SCENARIOS) {
           world.expireAt = at;
           if (refusing) {
             world.onHostCall = (label) => {
-              if (label === 'first-deploy' && world.clock.getTime() > NOW.getTime()) throw new Error('the host is away');
+              if (label === 'first-deploy' && world.clock.getTime() > NOW.getTime())
+                throw new Error('the host is away');
             };
           }
           await passes(world, 6);

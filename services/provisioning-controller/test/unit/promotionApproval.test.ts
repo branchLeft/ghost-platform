@@ -20,7 +20,10 @@ const noBrokerNoHost = (w: PromotionWorld): void => {
 describe('2. an approval other than the request’s live one never starts or carries on a run', () => {
   it('a run under an old approval, after a fresh one was recorded, does nothing at all', async () => {
     const w = new PromotionWorld();
-    w.record = () => ({ ...RECORD, approval: { approval_id: 'approval-2', approved_at: '2026-12-20T09:30:00.000Z' } });
+    w.record = () => ({
+      ...RECORD,
+      approval: { approval_id: 'approval-2', approved_at: '2026-12-20T09:30:00.000Z' },
+    });
     expect(await w.run()).toMatchObject({ status: 'stopped' });
     noBrokerNoHost(w);
   });
@@ -36,7 +39,10 @@ describe('2. an approval other than the request’s live one never starts or car
     const w = new PromotionWorld();
     w.onHostCall = (label) => {
       if (label === 'export') {
-        w.record = () => ({ ...RECORD, approval: { approval_id: 'approval-2', approved_at: '2026-12-20T09:45:00.000Z' } });
+        w.record = () => ({
+          ...RECORD,
+          approval: { approval_id: 'approval-2', approved_at: '2026-12-20T09:45:00.000Z' },
+        });
       }
     };
     await w.run();
@@ -47,7 +53,10 @@ describe('2. an approval other than the request’s live one never starts or car
 
   it('an approval older than 24 hours starts no export; but once publishing was attempted the run finishes', async () => {
     const stale = new PromotionWorld();
-    stale.record = () => ({ ...RECORD, approval: { approval_id: APPROVAL_ID, approved_at: '2026-12-18T09:00:00.000Z' } });
+    stale.record = () => ({
+      ...RECORD,
+      approval: { approval_id: APPROVAL_ID, approved_at: '2026-12-18T09:00:00.000Z' },
+    });
     await stale.run();
     expect(stale.calls('drain ')).toEqual([]);
     expect(stale.calls('export-approved')).toEqual([]);
@@ -55,7 +64,10 @@ describe('2. an approval other than the request’s live one never starts or car
     const late = new PromotionWorld();
     late.onHostCall = (label) => {
       if (label === 'publish-hostnames') {
-        late.record = () => ({ ...RECORD, approval: { approval_id: APPROVAL_ID, approved_at: '2026-12-18T09:00:00.000Z' } });
+        late.record = () => ({
+          ...RECORD,
+          approval: { approval_id: APPROVAL_ID, approved_at: '2026-12-18T09:00:00.000Z' },
+        });
       }
     };
     await late.run();
@@ -86,9 +98,22 @@ describe('the ledger', () => {
       const ledger = new FileAttemptLedger(dir);
       await ledger.append({ promotionId: PROMO, step: 'import-key', recipient: 'age1x', at: 'T1' });
       appendFileSync(join(dir, `ledger-${PROMO}.jsonl`), '{"promotionId":"x","ste');
-      await ledger.append({ promotionId: PROMO, step: 'drain-asked', drainSlot: '3', hostname: 'd.example.test', at: 'T2' });
-      expect((await ledger.history(PROMO)).map((e) => e.step)).toEqual(['import-key', 'drain-asked']);
-      expect(readFileSync(join(dir, `ledger-${PROMO}.jsonl`), 'utf8').split('\n').filter(Boolean)).toHaveLength(2);
+      await ledger.append({
+        promotionId: PROMO,
+        step: 'drain-asked',
+        drainSlot: '3',
+        hostname: 'd.example.test',
+        at: 'T2',
+      });
+      expect((await ledger.history(PROMO)).map((e) => e.step)).toEqual([
+        'import-key',
+        'drain-asked',
+      ]);
+      expect(
+        readFileSync(join(dir, `ledger-${PROMO}.jsonl`), 'utf8')
+          .split('\n')
+          .filter(Boolean)
+      ).toHaveLength(2);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

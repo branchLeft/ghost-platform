@@ -77,9 +77,11 @@ export interface PromotionRecord {
   readonly demo_id: string;
   readonly state: string;
   readonly approval: { readonly approval_id: string; readonly approved_at: string } | null;
-  readonly consent?:
-    | { readonly id: string; readonly recorded_at: string; readonly wording_version: string }
-    | null;
+  readonly consent?: {
+    readonly id: string;
+    readonly recorded_at: string;
+    readonly wording_version: string;
+  } | null;
 }
 
 /** A refusal with a fixed reason, and the names of any fields it concerns. */
@@ -121,7 +123,8 @@ export interface StoredPromotionRequest {
  */
 export function promotionRecordOf(request: StoredPromotionRequest): PromotionRecord {
   const consent = request.consent;
-  if (consent === null || consent === undefined) throw new ImportRefusal('consent-missing', ['consent']);
+  if (consent === null || consent === undefined)
+    throw new ImportRefusal('consent-missing', ['consent']);
   return {
     request_id: request.request_id,
     tenant_id: request.tenant_id,
@@ -191,7 +194,8 @@ export function checkPromotionRecord(record: PromotionRecord): CheckedRecord {
   }
   if (!isPromotionId(record.request_id)) throw new ImportRefusal('bad-field', ['promotion_id']);
   if (!RECORD_ID.test(record.demo_id)) throw new ImportRefusal('bad-field', ['demo_id']);
-  if (!RECORD_ID.test(record.approval.approval_id)) throw new ImportRefusal('bad-field', ['approval_id']);
+  if (!RECORD_ID.test(record.approval.approval_id))
+    throw new ImportRefusal('bad-field', ['approval_id']);
   if (!RECORD_ID.test(consent.id)) throw new ImportRefusal('bad-field', ['consent_record_id']);
   const approvedAt = instant(record.approval.approved_at, 'approved_at');
   const consentAt = instant(consent.recorded_at, 'consent_recorded_at');
@@ -274,8 +278,13 @@ export function parseImportStatus(stdout: string, promotionId: string): ImportSt
   ) {
     throw new ImportRefusal('status-unreadable');
   }
-  if (promotion.slice('promotion='.length) !== promotionId) throw new ImportRefusal('status-mismatch');
-  return state === 'state=passed' ? 'passed' : state === 'state=publishing' ? 'publishing' : 'awaiting';
+  if (promotion.slice('promotion='.length) !== promotionId)
+    throw new ImportRefusal('status-mismatch');
+  return state === 'state=passed'
+    ? 'passed'
+    : state === 'state=publishing'
+      ? 'publishing'
+      : 'awaiting';
 }
 
 /**
@@ -325,7 +334,8 @@ export function importHeaderLine(fields: {
   readonly demoOrigin: string;
   readonly bytes: Uint8Array;
 }): string {
-  if (!PROMOTION_ID_TENANT.test(fields.promotionId)) throw new ImportRefusal('bad-field', ['promotion']);
+  if (!PROMOTION_ID_TENANT.test(fields.promotionId))
+    throw new ImportRefusal('bad-field', ['promotion']);
   if (!SITE_URL.test(fields.demoOrigin)) throw new ImportRefusal('bad-field', ['demo_origin']);
   if (fields.bytes.byteLength <= 0 || fields.bytes.byteLength > MAX_BUNDLE_BYTES) {
     throw new ImportRefusal('bundle-length');
@@ -340,7 +350,8 @@ export function importHeaderLine(fields: {
     length: fields.bytes.byteLength,
   };
   const line = `${JSON.stringify(header)}\n`;
-  if (Buffer.byteLength(line, 'utf8') > HEADER_LIMIT) throw new ImportRefusal('bad-field', ['header']);
+  if (Buffer.byteLength(line, 'utf8') > HEADER_LIMIT)
+    throw new ImportRefusal('bad-field', ['header']);
   return line;
 }
 

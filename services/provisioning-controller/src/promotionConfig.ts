@@ -24,7 +24,10 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** `undefined` when the switch is off. Problems are appended, one per setting, each naming its key. */
-export function parsePromotionConfig(raw: unknown, problems: string[]): PromotionConfig | undefined {
+export function parsePromotionConfig(
+  raw: unknown,
+  problems: string[]
+): PromotionConfig | undefined {
   if (!isRecord(raw)) {
     problems.push('promotion is not an object');
     return undefined;
@@ -51,14 +54,18 @@ export function parsePromotionConfig(raw: unknown, problems: string[]): Promotio
   if (typeof url === 'string') {
     try {
       const parsed = new URL(url);
-      if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.pathname === '/') {
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        parsed.pathname === '/'
+      ) {
         brokerUrl = url;
       }
     } catch {
       brokerUrl = undefined;
     }
   }
-  if (brokerUrl === undefined) problems.push('promotion.brokerUrl is not set to an http(s) address with no path');
+  if (brokerUrl === undefined)
+    problems.push('promotion.brokerUrl is not set to an http(s) address with no path');
   if (
     brokerUrl === undefined ||
     found.promotionDir === undefined ||
