@@ -251,7 +251,13 @@ const SPECS: readonly StepSpec[] = [
     entryPoint: 'controller',
     scope: 'first-deploy',
     dependsOn: ['first-deploy'],
-    inputs: (e) => ({ slot: e.appHostSlot, escrowName: `BACKUP_IDENTITY_${e.appHostSlot}` }),
+    // The tenant's slug is the key the root enrolment looks the tenant up by (its own record on ops1);
+    // a tenant the register holds no slug for is refused by the host, never guessed.
+    inputs: (e) => ({
+      slot: e.appHostSlot,
+      escrowName: `BACKUP_IDENTITY_${e.appHostSlot}`,
+      ...(e.slug !== undefined && { tenantSlug: e.slug }),
+    }),
     notApplicable: (e) => (e.backups === false ? 'backups-off' : undefined),
   },
 ];

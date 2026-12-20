@@ -15,6 +15,7 @@ import datetime
 import fcntl
 import hashlib
 import io
+import json
 import os
 import pathlib
 import re
@@ -815,6 +816,97 @@ class StateTests(WorldCase):
                 self.assertEqual(world.minted, [])
                 self.assertEqual(world.state(), before)
                 self.assertIn("half enrolled", world.stderr)
+
+
+class ControllerRecordTests(WorldCase):
+    """The second way in: the controller's own record (stack.json, keyed by slot)
+    names the tenant. Every refusal here must leave the host unchanged."""
+
+    def record(self, entries: dict, mode: int = 0o644) -> pathlib.Path:
+        path = self.world.root / "controller-stack.json"
+        path.write_text(json.dumps(entries))
+        os.chmod(path, mode)
+        return path
+
+    def enrol_record(self, tenant: str, path: pathlib.Path, **overrides) -> int:
+        world = self.world
+        kwargs = dict(
+            tenant=tenant,
+            tenant_config=None,
+            controller_record=str(path),
+            paths=world.paths,
+            euid=0,
+            owner_uid=world.uid,
+            group_gid=lambda: world.gid,
+            store=world.store,
+            keygen=world.keygen,
+            runner=world.runner,
+            dump_reader=world.bucket,
+        )
+        kwargs.update(overrides)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = et.enrol(**kwargs)
+        world.stdout, world.stderr = out.getvalue(), err.getvalue()
+        return code
+
+    @staticmethod
+    def entry(database: str, metrics: str | None = None) -> dict:
+        env = {"database__connection__database": database}
+        if metrics is not None:
+            env["storage__images__metricsTenant"] = metrics
+        return {"environment": env}
+
+    def test_the_database_name_is_the_one_the_controller_creates(self) -> None:
+        # dbEntryHost.ts databaseNameOf: `ghost_${name.replace(/-/g, '_')}`.
+        self.assertEqual(bw.tenant_database_name("demo-tenant"), "ghost_demo_tenant")
+        self.assertEqual(bw.tenant_database_name("bravo"), "ghost_bravo")
+        self.assertRaises(bw.InvalidTenantName, bw.tenant_database_name, "Bad_Name")
+
+    def test_a_record_with_one_matching_entry_enrols(self) -> None:
+        path = self.record({"slot-a": self.entry("ghost_bravo", metrics="bravo")})
+        self.assertEqual(self.enrol_record("bravo", path), 0, self.world.stderr)
+        self.assertEqual(self.world.enrolled_in_lists("bravo"), (True, True))
+
+    def test_a_wrong_or_ambiguous_record_is_refused_and_changes_nothing(self) -> None:
+        cases = [
+            ("no entry for the tenant", "bravo", {"slot-a": self.entry("ghost_other")}),
+            (
+                "two entries for one database",
+                "bravo",
+                {"slot-a": self.entry("ghost_bravo"), "slot-b": self.entry("ghost_bravo")},
+            ),
+            ("metrics tenant names another tenant", "bravo", {"slot-a": self.entry("ghost_bravo", metrics="alpha")}),
+            # A hyphenated slug must map to the underscore name only; the raw hyphen name is another database.
+            ("hyphen kept in the database name", "demo-tenant", {"slot-a": self.entry("ghost_demo-tenant")}),
+        ]
+        for name, tenant, entries in cases:
+            with self.subTest(case=name):
+                world = self.world
+                before = world.state()
+                code = self.enrol_record(tenant, self.record(entries))
+                self.assertEqual(code, 1, world.stderr)
+                self.assertEqual(world.state(), before)
+
+    def test_a_record_the_controller_could_have_pointed_elsewhere_is_refused(self) -> None:
+        path = self.record({"slot-a": self.entry("ghost_bravo")}, mode=0o664)
+        before = self.world.state()
+        self.assertEqual(self.enrol_record("bravo", path), 1, self.world.stderr)
+        self.assertEqual(self.world.state(), before)
+        with self.subTest(case="not the owner the host expects"):
+            code = self.enrol_record("bravo", self.record({"slot-a": self.entry("ghost_bravo")}), owner_uid=self.world.uid + 1)
+            self.assertEqual(code, 1, self.world.stderr)
+
+    def test_exactly_one_source_is_required(self) -> None:
+        path = self.record({"slot-a": self.entry("ghost_bravo")})
+        self.assertEqual(self.enrol_record("bravo", path, tenant_config=str(path)), 2, self.world.stderr)
+        self.assertEqual(self.enrol_record("bravo", path, controller_record=None), 2, self.world.stderr)
+
+    def test_a_slug_with_a_path_or_option_never_reaches_the_lookup(self) -> None:
+        path = self.record({"slot-a": self.entry("ghost_bravo")})
+        for slug in ("../bravo", "-bravo", "bravo/x", "bra vo"):
+            with self.subTest(slug=slug):
+                self.assertEqual(self.enrol_record(slug, path), 1, self.world.stderr)
 
 
 class TiesTests(unittest.TestCase):
