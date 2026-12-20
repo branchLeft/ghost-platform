@@ -49,7 +49,7 @@ function assertEnd(world: PromotionWorld): void {
     expect(world.published).toBe(true);
     expect(world.demoOpen).toBe(false);
     expect(world.dumpTaken).toBe(true);
-    expect(world.tenantRecord).toBe('passed');
+    expect(['passed', 'publishing']).toContain(world.tenantRecord);
   } else if (!world.published) {
     // Not promoted and not published: the demo is the customer's again, not closed for good.
     expect(world.demoOpen).toBe(true);

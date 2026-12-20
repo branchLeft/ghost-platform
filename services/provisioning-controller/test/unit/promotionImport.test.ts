@@ -104,9 +104,9 @@ describe('bundle receipt and import header', () => {
     expect(() => receiveBundle(bytes, { length: bytes.byteLength, sha256: '0'.repeat(64) })).toThrow(/bundle-sha256/);
   });
 
-  it('writes the five header fields the tenant host reads', () => {
-    const line = JSON.parse(importHeaderLine({ promotionId: 'promo-1', colour: 'a', demoOrigin: 'https://d.example.test', named: { length: bytes.byteLength, sha256: sha } })) as Record<string, unknown>;
-    expect(Object.keys(line).sort()).toEqual(['colour', 'demo_origin', 'length', 'promotion', 'sha256']);
+  it('writes the six header fields the tenant host reads', () => {
+    const line = JSON.parse(importHeaderLine({ promotionId: 'promo-1', attempt: 'attempt-1', colour: 'a', demoOrigin: 'https://d.example.test', named: { length: bytes.byteLength, sha256: sha } })) as Record<string, unknown>;
+    expect(Object.keys(line).sort()).toEqual(['attempt', 'colour', 'demo_origin', 'length', 'promotion', 'sha256']);
     expect(line['sha256']).toBe(sha);
   });
 });

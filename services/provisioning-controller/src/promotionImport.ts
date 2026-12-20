@@ -252,10 +252,11 @@ export function parseImportKeyReply(stdout: string): string {
 }
 
 /** What the tenant host's `import-status` says about the record for a slug. */
-export type ImportState = 'none' | 'awaiting' | 'passed';
+/** `publishing`: the host was told publishing has begun (`import-publishing`); its record never moves back. */
+export type ImportState = 'none' | 'awaiting' | 'passed' | 'publishing';
 
 /**
- * Reads `state=none`, or `state=<awaiting|passed> promotion=<id>`, on one line. A reply of any
+ * Reads `state=none`, or `state=<awaiting|passed|publishing> promotion=<id>`, on one line. A reply of any
  * other shape is unreadable, and a record for another promotion is a mismatch: both are refused.
  */
 export function parseImportStatus(stdout: string, promotionId: string): ImportState {
@@ -267,14 +268,14 @@ export function parseImportStatus(stdout: string, promotionId: string): ImportSt
   const promotion = words[1];
   if (
     words.length !== 2 ||
-    (state !== 'state=awaiting' && state !== 'state=passed') ||
+    (state !== 'state=awaiting' && state !== 'state=passed' && state !== 'state=publishing') ||
     promotion === undefined ||
     !promotion.startsWith('promotion=')
   ) {
     throw new ImportRefusal('status-unreadable');
   }
   if (promotion.slice('promotion='.length) !== promotionId) throw new ImportRefusal('status-mismatch');
-  return state === 'state=passed' ? 'passed' : 'awaiting';
+  return state === 'state=passed' ? 'passed' : state === 'state=publishing' ? 'publishing' : 'awaiting';
 }
 
 /**
@@ -292,7 +293,7 @@ export function assertImportAllowsPublish(
     throw new ImportRefusal('status-unreadable');
   }
   const state = parseImportStatus(stdout, expect.promotionId);
-  if (state === 'passed') return;
+  if (state === 'passed' || state === 'publishing') return;
   throw new ImportRefusal(state === 'awaiting' ? 'import-awaiting' : 'import-none');
 }
 
@@ -321,9 +322,13 @@ export function checkBundleNamed(named: { readonly length: number; readonly sha2
   if (!/^[0-9a-f]{64}$/.test(named.sha256)) throw new ImportRefusal('bundle-sha256');
 }
 
+/** The tenant host's attempt pattern: one try at one promotion's import. */
+export const TENANT_ATTEMPT = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
 /** The first line of the import stream, the fields the tenant host reads (`IMPORT_HEADER_KEYS`). */
 export function importHeaderLine(fields: {
   readonly promotionId: string;
+  readonly attempt: string;
   readonly colour: 'a' | 'b';
   readonly demoOrigin: string;
   /** The size and sha256 the export named; the tenant host checks the stream against them before it decrypts anything. */
@@ -332,8 +337,10 @@ export function importHeaderLine(fields: {
   if (!PROMOTION_ID_TENANT.test(fields.promotionId)) throw new ImportRefusal('bad-field', ['promotion']);
   if (!SITE_URL.test(fields.demoOrigin)) throw new ImportRefusal('bad-field', ['demo_origin']);
   checkBundleNamed(fields.named);
+  if (!TENANT_ATTEMPT.test(fields.attempt)) throw new ImportRefusal('bad-field', ['attempt']);
   const header = {
     promotion: fields.promotionId,
+    attempt: fields.attempt,
     colour: fields.colour,
     demo_origin: fields.demoOrigin,
     sha256: fields.named.sha256,

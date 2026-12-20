@@ -33,7 +33,7 @@
  * one-time public key; the encrypted bundle is piped from the demo host to the tenant host and never stored here.
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PermanentStepError } from './errors.js';
 import type { HostEntryPoint, HostPorts, StepRequest } from './executePorts.js';
 import {
@@ -321,6 +321,23 @@ function parseImportPublishing(stdout: string, promotionId: string): void {
   if (stdout !== `import-publishing promotion=${promotionId} state=publishing\n`) throw new ImportRefusal('publishing-unreadable');
 }
 
+/** The attempt of an import: a pattern the host accepts, the same for the same try, new after each failure. */
+const attemptFor = (promotionId: string, approvalId: string, history: History): string =>
+  createHash('sha256')
+    .update(`${promotionId}\n${approvalId}\n${String(history.filter((e) => e.step === 'failure').length)}`)
+    .digest('hex')
+    .slice(0, 40);
+
+/** The attempt the key of this approval was made for: the import is sent under it. */
+const attemptOf = (history: History, approvalId: string | undefined): string => {
+  const at = lastIndexOf(history, ['import-key']);
+  const attempt = at < 0 ? undefined : (history[at] as AttemptEvent).attemptId;
+  if (attempt === undefined || approvalId === undefined || (history[at] as AttemptEvent).approvalId !== approvalId) {
+    throw new ImportRefusal('no-key');
+  }
+  return attempt;
+};
+
 /** The two clean answers of `import-reset`: an earlier import emptied, or nothing imported to empty. */
 function parseImportReset(stdout: string, promotionId: string): 'emptied' | 'nothing' {
   if (stdout === `import-reset promotion=${promotionId} state=awaiting\n`) return 'emptied';
@@ -541,13 +558,15 @@ async function serve(
       );
       parseImportReset(reset.stdout, promotionId);
       await deps.ledger.append({ promotionId, step: 'import-reset', approvalId: approval.approval_id, at: at() });
+      // One try at this promotion's import under this approval; a retry after a failure is a new one. The same try asked again gets the same key.
+      const attempt = attemptFor(promotionId, approval.approval_id, history);
       const reply = tenantOk(
-        await deps.tenant.send('import-key', id.slot, { promotion: promotionId }),
+        await deps.tenant.send('import-key', id.slot, { promotion: promotionId, attempt }),
         'import-key'
       );
       const recipient = parseImportKeyReply(reply.stdout);
       await reverify(deps, request, id);
-      await deps.ledger.append({ promotionId, step: 'import-key', recipient, approvalId: approval.approval_id, at: at() });
+      await deps.ledger.append({ promotionId, step: 'import-key', recipient, approvalId: approval.approval_id, attemptId: attempt, at: at() });
       return;
     }
     case 'drain-demo': {
@@ -635,6 +654,7 @@ async function serve(
         const named = { length: stored.bundleLength, sha256: stored.bundleSha256 };
         const header = importHeaderLine({
           promotionId,
+          attempt: attemptOf(history, id.record.approval?.approval_id),
           colour: await deps.colourOf(id.slot),
           demoOrigin: await deps.source.demoOriginOf(id.record.demo_id),
           named,

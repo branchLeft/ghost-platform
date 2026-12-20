@@ -79,7 +79,7 @@ export class PromotionWorld {
   demoVersion = 1;
   readonly attemptsUsed = new Set<string>();
   readonly exportVersions: number[] = [];
-  tenantRecord: 'none' | 'awaiting' | 'passed' = 'none';
+  tenantRecord: 'none' | 'awaiting' | 'passed' | 'publishing' = 'none';
   tenantKeyLive = false;
   importsRun = 0;
   /** The deps' clock: a test moves it to let an approval run out. */
@@ -286,9 +286,11 @@ export class PromotionWorld {
     this.onHostCall?.(verb);
     if (verb === 'import-publishing') {
       if (payload?.['promotion'] !== PROMO) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: other-request\n' };
-      if (this.tenantRecord !== 'passed') return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: no-passed-import\n' };
+      if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing') return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: nothing-passed\n' };
       if (!this.publishingTold) {
         this.publishingTold = true;
+        // The host's record moves to `publishing` and never back.
+        this.tenantRecord = 'publishing';
         this.tick('import-publishing');
       }
       return { code: 0, stdout: `import-publishing promotion=${PROMO} state=publishing\n`, stderr: '' };
@@ -312,7 +314,7 @@ export class PromotionWorld {
     }
     const request = tenantParseRequest(verb, slug);
     if (!request.ok) return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${request.reason}\n` };
-    const body = tenantParsePromotionPayload(payload);
+    const body = tenantParsePromotionPayload(payload, verb);
     if (!body.ok) return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${body.reason}\n` };
     if (verb === 'import-status') {
       if (this.tenantStatusDown) return { code: TENANT_EXIT.failed, stdout: '', stderr: 'failed: down\n' };
@@ -323,7 +325,7 @@ export class PromotionWorld {
       return { code: 0, stdout: tenantStatusLine(this.tenantRecord, PROMO), stderr: '' };
     }
     if (this.tenantRecord === 'none') return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
-    if (this.tenantRecord === 'passed') return { code: 1, stdout: '', stderr: 'refused: record-passed\n' };
+    if (this.tenantRecord === 'passed' || this.tenantRecord === 'publishing') return { code: 1, stdout: '', stderr: 'refused: record-passed\n' };
     if (this.tenantKeyLive) return { code: 1, stdout: '', stderr: 'refused: key-in-use\n' };
     this.tenantKeyLive = true;
     this.tick('import-key');
@@ -369,7 +371,7 @@ export class PromotionWorld {
       return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: stream-sha256\n' };
     }
     this.streams.push(this.tenantRecord);
-    if (this.tenantRecord === 'passed') {
+    if (this.tenantRecord === 'passed' || this.tenantRecord === 'publishing') {
       // A repeated import after a pass changes nothing; the controller should not have sent it.
       this.violations.push('import sent after the record passed');
       return { code: 0, stdout: 'counts posts=1\n', stderr: '' };
@@ -406,7 +408,7 @@ export class PromotionWorld {
             }
             return;
           case 'enrol-backups':
-            if (this.tenantRecord !== 'passed') this.violations.push('first dump of a site with no import');
+            if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing') this.violations.push('first dump of a site with no import');
             if (!this.dumpTaken) {
               this.dumpTaken = true;
               this.tick('first-dump');
@@ -414,7 +416,7 @@ export class PromotionWorld {
             return;
           case 'publish-hostnames':
             if (promoted) {
-              if (this.tenantRecord !== 'passed') this.violations.push('published without a passed import');
+              if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing') this.violations.push('published without a passed import');
               if (!this.dumpTaken) this.violations.push('published without a first dump');
               if (this.demoOpen) this.violations.push('published while the demo was open');
             }
