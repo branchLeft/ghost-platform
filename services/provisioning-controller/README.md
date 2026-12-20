@@ -294,6 +294,17 @@ when none is configured.
   (`sha256:` and 64 hex digits), carried into the step's inputs; a step with none is refused, and
   nothing typed at a run reaches it. The wrapper's exit 1 or 2 is permanent; anything else is retried.
   A repeated call re-pins the same digest, which the host handles as the same pin.
+- **The image precondition (off by default).** Set `"requireImageBeforeDeploy": true` in the
+  `sshEntry` section of the run configuration to turn it on. Then, before `first-deploy` starts
+  anything, the controller runs the host's `status SLOT` with the same image line on standard input
+  (`SshEntryTransport.statusWithImage`). The host's reply must carry exactly one `image=yes` line
+  (`hostImageOf`), or the first deploy is refused with a `PermanentStepError` naming the image:
+  `image=no` says the host does not hold it; no `image=` line says it is an older host that does not
+  answer the check; anything else is unreported. An unreported image is never taken as present, and a
+  failed status call is retried, not read as an answer. With the setting off (the default), nothing
+  is asked and the deploy proceeds as before. Turn it on only for hosts that answer `image=`.
+  `prefetchTenantImage` sends the `prefetch` verb with the image line; nothing in the plan calls it,
+  so creating a site never fetches an image.
 - **Placeholder media values** are made by `GeneratedTenantEntryInputs`, the one generator (see
   "The other secrets"). `MEDIA_PLACEHOLDER_NAMES` (in `src/plan.ts`) names the two secrets it fills
   for an `s3` media tenant, and the media step carries those names, never a value; `isPlaceholder`
@@ -589,7 +600,7 @@ or to the step that stopped it. The approval id is the only per-run input.
   never a question of which the controller trusted. A `database` section then names `host`, `name`,
   `user`, `passwordFile` (absolute; refused if another user could read or write it; the secret is
   never in the configuration or the repository), `tls` (`{}` for the system's authorities, `{
-  "caFile": path }`, or `"off"` for a loopback host alone) and optionally `port` (5432). The login is
+  "caFile": path }`, or `"off"` for a loopback host or a socket directory alone: an absolute path as `host`, which the driver reads as the directory of the server's Unix socket, and a socket has no TLS) and optionally `port` (5432). The login is
   a member of the portal database's `portal_controller` role and inherits nothing: each read is one
   read-only transaction that first drops to that role, which holds SELECT on the approvals, the
   register columns a plan takes and two columns of the connected domains, and nothing else. The

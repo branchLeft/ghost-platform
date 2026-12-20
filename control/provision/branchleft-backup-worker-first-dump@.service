@@ -8,6 +8,9 @@
 Description=branchLeft per-tenant backup worker (first dump of %i)
 Wants=network-online.target
 After=network-online.target
+# Lets a failed instance be collected and started again by a re-run of the enrolment. A [Unit]
+# setting: in [Service] systemd ignores it.
+CollectMode=inactive-or-failed
 
 [Service]
 Type=oneshot
@@ -26,8 +29,6 @@ UMask=0077
 
 # One tenant's dump is bounded at 30 minutes by the transport itself.
 TimeoutStartSec=2h
-# Lets a failed instance be started again by a re-run of the enrolment.
-CollectMode=inactive-or-failed
 MemoryMax=1G
 
 NoNewPrivileges=yes

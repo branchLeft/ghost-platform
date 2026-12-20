@@ -4,7 +4,7 @@
 
 import { client } from './client.gen.js';
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client/index.js';
-import type { FreezeSlotData, FreezeSlotErrors, FreezeSlotResponses, GetSlotStatusData, GetSlotStatusErrors, GetSlotStatusResponses, PollDrainQueueData, PollDrainQueueErrors, PollDrainQueueResponses, PushImageData, PushImageErrors, PushImageResponses, ReconcileSlotData, ReconcileSlotErrors, ReconcileSlotResponses, ResetSlotData, ResetSlotErrors, ResetSlotResponses, StopSlotData, StopSlotErrors, StopSlotResponses } from './types.gen.js';
+import type { DemoDrainSlotData, DemoDrainSlotErrors, DemoDrainSlotResponses, DemoUndrainSlotData, DemoUndrainSlotErrors, DemoUndrainSlotResponses, FreezeSlotData, FreezeSlotErrors, FreezeSlotResponses, GetSlotStatusData, GetSlotStatusErrors, GetSlotStatusResponses, PollDrainQueueData, PollDrainQueueErrors, PollDrainQueueResponses, PushImageData, PushImageErrors, PushImageResponses, ReconcileSlotData, ReconcileSlotErrors, ReconcileSlotResponses, ResetSlotData, ResetSlotErrors, ResetSlotResponses, StopSlotData, StopSlotErrors, StopSlotResponses } from './types.gen.js';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -19,6 +19,36 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
      */
     meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
 };
+
+/**
+ * Close a promotion-bound demo to visitors while its site is copied out
+ *
+ * Closes both colours of a slot, so the edge has no open colour to send visitors to. Allowed only on a slot that is `running`, holds no frozen evidence, is not locked, and whose current hostname equals the `hostname` the caller names (`wrong-demo` otherwise). The live colour must not already be drained without a broker record (`drained-otherwise`: the broker never adopts a drain it did not make). The broker writes its own record first (promotion id, colour, host, and each colour's flag as it was before this drain), then sets both flags. It answers 200 only once both colours are closed: the live colour's sidecar reports `drain_sidecar_drained 1`, and the other colour's sidecar reports it or its app port answers nothing. A colour that is down closes by not answering. After that it waits the broker's named drain grace (`BROKER_DRAIN_EDGE_GRACE_MS`, default and minimum 4000 ms: the edge checks health every 2 s and still sent a visitor through at 3.16 s), so the edge has stopped sending visitors there. Otherwise 503. Repeating the same request changes nothing. Requires the broker's signature scheme; the signed bytes are the raw JSON request body.
+ */
+export const demoDrainSlot = <ThrowOnError extends boolean = false>(options: Options<DemoDrainSlotData, ThrowOnError>): RequestResult<DemoDrainSlotResponses, DemoDrainSlotErrors, ThrowOnError> => (options.client ?? client).post<DemoDrainSlotResponses, DemoDrainSlotErrors, ThrowOnError>({
+    security: [{ name: 'X-Broker-Signature', type: 'apiKey' }],
+    url: '/demo-drain',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Reopen a demo that the same promotion closed
+ *
+ * Restores each colour's flag to what it was before the drain: the live colour reopens, and a colour that was already drained before stays drained. Only a drain the same promotion made, for the hostname the slot holds now (`wrong-demo` otherwise), is cleared. With no record the slot is left untouched and answers `released: false`. A record for another promotion is refused (`drained-by-other`). A drain is never cleared while the slot holds frozen evidence, is not `running`, or has changed colour; those refusals keep the record. A reset clears the record and both flags, so a reset demo is never reopened here. An undrain cut short by a restart leaves its record in place, and the same request sent again finishes it. Requires the broker's signature scheme; the signed bytes are the raw JSON request body.
+ */
+export const demoUndrainSlot = <ThrowOnError extends boolean = false>(options: Options<DemoUndrainSlotData, ThrowOnError>): RequestResult<DemoUndrainSlotResponses, DemoUndrainSlotErrors, ThrowOnError> => (options.client ?? client).post<DemoUndrainSlotResponses, DemoUndrainSlotErrors, ThrowOnError>({
+    security: [{ name: 'X-Broker-Signature', type: 'apiKey' }],
+    url: '/demo-undrain',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
 
 /**
  * Long-poll queued mail and media hashes for hand-over

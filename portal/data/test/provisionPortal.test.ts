@@ -17,7 +17,9 @@ import {
   CONTROLLER,
   CONTROLLER_PW,
   DOCUMENTS_READER,
+  PROVISIONING_API,
   DOCUMENTS_READER_PW,
+  PROVISIONING_API_PW,
   MIGRATOR,
   MIGRATOR_PW,
   OWNER,
@@ -89,7 +91,7 @@ describe('the provisioning lifecycle', () => {
     expect(result.code).toBe(0);
     expect(result.out).toEqual([
       'pre-check passed: no difference from the manifest',
-      `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_documents_reader, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${MIGRATOR}`,
+      `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_documents_reader, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${PROVISIONING_API}, ${MIGRATOR}`,
       `created database ${PROV_DB}`,
       'applied migration 0000_binding_functions',
       'applied migration 0001_tenant_register',
@@ -300,9 +302,16 @@ describe('the provisioning lifecycle', () => {
     const strip = (lines: string[]): string[] =>
       lines.filter(
         (line) =>
-          ![TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, DOCUMENTS_READER, MIGRATOR].some(
-            (login) => line.startsWith(`${login} `)
-          )
+          ![
+            TENANT,
+            OWNER,
+            PROVISIONER,
+            PROSPECT,
+            CONTROLLER,
+            DOCUMENTS_READER,
+            PROVISIONING_API,
+            MIGRATOR,
+          ].some((login) => line.startsWith(`${login} `))
       );
     expect(strip(after)).toEqual(strip(before));
     expect(after).not.toEqual(before);
@@ -356,9 +365,16 @@ describe('the provisioning lifecycle', () => {
     const strip = (lines: string[]): string[] =>
       lines.filter(
         (line) =>
-          ![TENANT, OWNER, PROVISIONER, PROSPECT, CONTROLLER, DOCUMENTS_READER, MIGRATOR].some(
-            (login) => line.startsWith(`${login} `)
-          )
+          ![
+            TENANT,
+            OWNER,
+            PROVISIONER,
+            PROSPECT,
+            CONTROLLER,
+            DOCUMENTS_READER,
+            PROVISIONING_API,
+            MIGRATOR,
+          ].some((login) => line.startsWith(`${login} `))
       );
     expect(strip(await stateSnapshot())).toEqual(strip(state));
 
@@ -422,6 +438,60 @@ describe('the provisioning lifecycle', () => {
         },
       },
       { documentsReader: null }
+    );
+    expect(result.code).toBe(0);
+    expect(seen.length).toBeGreaterThan(0);
+    const output = [...result.out, ...result.err].join('\n');
+    for (const password of seen) expect(output).not.toContain(password);
+  });
+
+  async function apiVerifier(): Promise<string> {
+    const [result] = await admin(
+      'postgres',
+      `SELECT coalesce(rolpassword, '-') AS v FROM pg_authid WHERE rolname = '${PROVISIONING_API}'`
+    );
+    return result!.rows[0].v as string;
+  }
+
+  it('needs no provisioning API password file: it creates the login with a password no one holds, leaves it on a second run, and sets it when the file is named', async () => {
+    const first = await run({}, { provisioningApi: null });
+    expect(first.err).toEqual([]);
+    expect(first.code).toBe(0);
+    expect(first.out).toContain(
+      `${PROVISIONING_API} created with a password no one holds: PORTAL_PROVISIONING_API_PASSWORD_FILE was not named; the delivery that keeps the login's password file makes the login itself`
+    );
+    expect(first.out).toContain('boundary verified');
+    const made = await apiVerifier();
+    expect(made).toMatch(/^SCRAM-SHA-256\$/);
+    await expect(connectAs(PROVISIONING_API, PROVISIONING_API_PW)).rejects.toThrow();
+    const second = await run({}, { provisioningApi: null });
+    expect(second.err).toEqual([]);
+    expect(second.out).toContain(
+      `${PROVISIONING_API} password left as it is: PORTAL_PROVISIONING_API_PASSWORD_FILE was not named`
+    );
+    expect(second.out).toContain(
+      'provisioning API login not smoke-tested: this run holds no password for it'
+    );
+    expect(await apiVerifier()).toBe(made);
+    const third = await run();
+    expect(third.err).toEqual([]);
+    expect(third.code).toBe(0);
+    expect(third.out).not.toContain(
+      'provisioning API login not smoke-tested: this run holds no password for it'
+    );
+    await connectAs(PROVISIONING_API, PROVISIONING_API_PW);
+  });
+
+  it('never prints the password it makes for a new provisioning API login', async () => {
+    const seen: string[] = [];
+    const result = await run(
+      {
+        attempt: async (_database, login, password) => {
+          if (login === PROVISIONING_API) seen.push(password);
+          return '28000';
+        },
+      },
+      { provisioningApi: null }
     );
     expect(result.code).toBe(0);
     expect(seen.length).toBeGreaterThan(0);
@@ -539,8 +609,8 @@ describe('the provisioning lifecycle', () => {
     );
     const major = await serverMajor();
     expect(result.err.at(-1)).toBe(
-      'provision failed: refused: 14 difference(s) from the manifest; already done by this run: ' +
-        `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_documents_reader, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${MIGRATOR}; ` +
+      'provision failed: refused: 16 difference(s) from the manifest; already done by this run: ' +
+        `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_documents_reader, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${PROVISIONING_API}, ${MIGRATOR}; ` +
         `created database ${PROV_DB} (empty)` +
         (major < 15 ? `; handed schema public of ${PROV_DB} to ${MIGRATOR}` : '')
     );
@@ -845,6 +915,7 @@ describe('the compiled command', () => {
           PORTAL_PROSPECT_LOGIN: PROSPECT,
           PORTAL_CONTROLLER_LOGIN: CONTROLLER,
           PORTAL_DOCUMENTS_READER_LOGIN: DOCUMENTS_READER,
+          PORTAL_PROVISIONING_API_LOGIN: PROVISIONING_API,
           PORTAL_MIGRATOR_LOGIN: MIGRATOR,
         },
         encoding: 'utf8',

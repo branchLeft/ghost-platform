@@ -55,5 +55,10 @@ jobs:
       - name: Test
         run: pnpm run coverage
 
+      # The attestation objects' offline check: standard library only, run by the runner's Python. It
+      # verifies a real attestation with gh and no network.
+      - name: Test the attestation objects
+        run: python3 -m unittest discover -s attestation -p 'test_*.py'
+
       - name: Build
         run: pnpm run build

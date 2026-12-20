@@ -19,7 +19,21 @@ const FIXTURE_DIR = process.env.FIXTURE_DIR || '/fixtures';
 // the import manager is loaded.
 fs.mkdirSync(path.join(process.env.paths__contentPath, 'logs'), { recursive: true });
 
-const adapterManager = require(`${CORE}/services/adapter-manager`).default;
+// Ghost 6.85 builds its adapter manager in boot and reads it through the legacy
+// registry, which throws until boot registers it. This script does not boot Ghost,
+// so where the registry exists it does the two steps boot does, with the same
+// bootstrap functions, before it loads any importer. Older Ghost keeps the
+// manager as a plain singleton module, which needs no registration.
+const LEGACY_REGISTRY = `${CORE}/../legacy-registry`;
+let adapterManager;
+if (fs.existsSync(LEGACY_REGISTRY)) {
+  const { provideAdapterManager } = require(`${CORE}/../../bootstrap/adapters`);
+  require(LEGACY_REGISTRY).registerAdapterManager(provideAdapterManager());
+  const { getAdapterManager } = require(`${LEGACY_REGISTRY}/adapter-manager`);
+  adapterManager = { getAdapter: (name) => getAdapterManager().getAdapter(name) };
+} else {
+  adapterManager = require(`${CORE}/services/adapter-manager`).default;
+}
 
 // The handlers and content-file importers a content import uses. Older Ghost
 // kept them on a singleton import manager; newer Ghost builds an ImportManager

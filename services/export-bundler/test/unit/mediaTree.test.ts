@@ -31,7 +31,7 @@ describe('readMediaTree', () => {
 
   it('lists a referenced original with its path, size and checksum, and carries the bytes', async () => {
     const { listing, files } = await read(entriesOf(SERVED_FILES), REFERENCES_ALL);
-    const carried = Object.entries(SERVED_FILES).filter(([rel]) => !rel.startsWith('media/'));
+    const carried = Object.entries(SERVED_FILES);
     expect(listing.treeFileCount).toBe(Object.keys(SERVED_FILES).length);
     expect(
       listing.files.filter((f) => f.status === 'carried').map((f) => [f.path, f.size, f.sha256])
@@ -78,6 +78,8 @@ describe('readMediaTree', () => {
           'content/images/2026/11/used_o.png',
           'content/images/stray.svg',
           'content/files/2026/11/unused.pdf',
+          'content/media/2026/11/referenced.mp4',
+          'content/media/2026/11/unreferenced.mp3',
         ].sort()
       );
       expect(listing.treeFileCount).toBe(Object.keys(tree).length);
@@ -95,31 +97,21 @@ describe('readMediaTree', () => {
     it('carries nothing when nothing is referenced, and everything else is counted', async () => {
       const { files, listing } = await readTree([]);
       expect(files).toEqual([]);
-      expect(listing.unreferenced).toHaveLength(6);
+      expect(listing.unreferenced).toHaveLength(8);
       expect(listing.files.every((f) => f.status === 'not-sent')).toBe(true);
     });
 
-    it('lists every file under media with its size and checksum, referenced or not, and never carries one', async () => {
+    it('carries a referenced file under media, video and audio alike, and counts an unreferenced one', async () => {
       const { files, listing } = await readTree([
         'media/2026/11/referenced.mp4',
         'images/2026/11/used.png',
       ]);
-      expect(listing.files.filter((f) => f.status === 'not-sent')).toEqual([
-        {
-          path: 'content/media/2026/11/referenced.mp4',
-          size: 7,
-          sha256: sha('VIDEO-1'),
-          status: 'not-sent',
-        },
-        {
-          path: 'content/media/2026/11/unreferenced.mp3',
-          size: 8,
-          sha256: sha('AUDIO-22'),
-          status: 'not-sent',
-        },
+      expect(files.map((f) => f.name).sort()).toEqual([
+        'content/images/2026/11/used.png',
+        'content/media/2026/11/referenced.mp4',
       ]);
-      expect(files.map((f) => f.name)).toEqual(['content/images/2026/11/used.png']);
-      expect(listing.unreferenced.some((n) => n.startsWith('content/media/'))).toBe(false);
+      expect(listing.files.filter((f) => f.status === 'not-sent')).toEqual([]);
+      expect(listing.unreferenced).toContain('content/media/2026/11/unreferenced.mp3');
     });
 
     it('lists a media file the reader did not send bytes for by the size and checksum it gave', async () => {
@@ -139,7 +131,7 @@ describe('readMediaTree', () => {
           path: 'content/media/big.mp4',
           size: CEILING + 5,
           sha256: sha('V'.repeat(CEILING + 5)),
-          status: 'not-sent',
+          status: 'oversized',
         },
       ]);
       expect(files).toEqual([]);
@@ -214,6 +206,24 @@ describe('readMediaTree', () => {
     await expect(read(undefined, REFERENCES_ALL, { maxCarriedBytes: 20 })).rejects.toBeInstanceOf(
       MediaTreeTooLargeError
     );
+  });
+
+  it('lists a referenced media file the host read only by size and checksum, with the checksum it was given', async () => {
+    const sha = 'f'.repeat(64);
+    const listing = await readMediaTree({
+      source: fakeSource([
+        { rel: 'media/big.mp4', size: 9, data: null, sha256: sha },
+        { rel: 'images/huge.png', size: 7, data: null, sha256: sha },
+      ]),
+      uploadCeilingBytes: 4,
+      // Referenced media is carried like images and files; over the ceiling it is listed, not carried.
+      contentJson:
+        '{"a":"__GHOST_URL__/content/images/huge.png","b":"__GHOST_URL__/content/media/big.mp4"}',
+    });
+    expect(listing.listing.files).toEqual([
+      { path: 'content/images/huge.png', size: 7, sha256: sha, status: 'oversized' },
+      { path: 'content/media/big.mp4', size: 9, sha256: sha, status: 'oversized' },
+    ]);
   });
 
   it('a refusal by the source ends the read; nothing is turned into a listing', async () => {

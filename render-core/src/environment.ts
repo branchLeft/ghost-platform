@@ -571,6 +571,20 @@ function hostStripeEnvironment(kind: TenantKind): Record<string, boolean> {
   return kind === 'demo' ? { hostSettings__limits__limitStripeConnect__disabled: true } : {};
 }
 
+/**
+ * A demo's own slug, for the export that runs inside its container. The demo's UUID is not in the
+ * environment: the broker's slot record is the only source of a demo's identity and live colour,
+ * and the host's reader checks the UUID against the approval. Demos only.
+ */
+function demoIdentityEnvironment(
+  descriptor: Pick<TenantDescriptor, 'kind' | 'slug'>
+): Record<string, string> {
+  if (descriptor.kind !== 'demo') {
+    return {};
+  }
+  return { BRANCHLEFT_DEMO_SLUG: descriptor.slug };
+}
+
 /** True only for an explicit `on`; an absent analytics field is off. */
 function analyticsOn(
   descriptor: Pick<TenantDescriptor, 'analytics'>
@@ -662,6 +676,7 @@ export function tenantEnvironment(
     // not part of `hostLimitsEnvironment`.
     ...federationEnvironment(descriptor),
     ...hostStripeEnvironment(descriptor.kind),
+    ...demoIdentityEnvironment(descriptor),
 
     theme__uploadLimits__compressedBytes: limits.themeCompressedBytes,
     theme__uploadLimits__entryUncompressedBytes: limits.themeEntryUncompressedBytes,

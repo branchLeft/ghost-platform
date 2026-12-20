@@ -724,8 +724,8 @@ describe('runExport', () => {
 
   describe("a demo slot's media files", () => {
     // The content references three originals to carry (one by a resized address),
-    // a video under media (listed, never sent), and a file the tree does not hold.
-    // `hero-..._o.png` is in the tree and referenced by nothing.
+    // a referenced video under media (carried like any referenced file), and a file the
+    // tree does not hold. `hero-..._o.png` is in the tree and referenced by nothing.
     const REFERENCED = [
       'images/size/w600/2026/11/hero-AAAAAAAAAAAAAAAAAAAAAA.png',
       'images/logo.svg',
@@ -740,6 +740,8 @@ describe('runExport', () => {
       'images/2026/11/hero-AAAAAAAAAAAAAAAAAAAAAA.png':
         SERVED_FILES['images/2026/11/hero-AAAAAAAAAAAAAAAAAAAAAA.png']!,
       'images/logo.svg': SERVED_FILES['images/logo.svg']!,
+      'media/2026/11/clip-BBBBBBBBBBBBBBBBBBBBBB.mp4':
+        SERVED_FILES['media/2026/11/clip-BBBBBBBBBBBBBBBBBBBBBB.mp4']!,
       'files/2026/11/guide-CCCCCCCCCCCCCCCCCCCCCC.pdf':
         SERVED_FILES['files/2026/11/guide-CCCCCCCCCCCCCCCCCCCCCC.pdf']!,
     };
@@ -763,10 +765,10 @@ describe('runExport', () => {
       }
       const inArchive = JSON.parse(tarMember(tar, 'manifest.json').toString('utf8'));
       expect(inArchive.mediaFiles.treeFileCount).toBe(Object.keys(SERVED_FILES).length);
-      expect(inArchive.mediaFiles.files).toHaveLength(carried.length + 1);
+      expect(inArchive.mediaFiles.files).toHaveLength(carried.length);
       expect(
-        inArchive.mediaFiles.files.find((f: { status: string }) => f.status === 'not-sent')
-      ).toMatchObject({ path: 'content/media/2026/11/clip-BBBBBBBBBBBBBBBBBBBBBB.mp4', size: 9 });
+        inArchive.mediaFiles.files.filter((f: { status: string }) => f.status === 'not-sent')
+      ).toEqual([]);
       expect(inArchive.mediaFiles.unreferenced).toEqual([
         'content/images/2026/11/hero-AAAAAAAAAAAAAAAAAAAAAA_o.png',
       ]);
@@ -789,7 +791,7 @@ describe('runExport', () => {
         carried: Object.keys(CARRIED_FILES).length,
         carriedBytes: Object.values(CARRIED_FILES).reduce((n, d) => n + d.length, 0),
         oversized: 0,
-        notSent: 1,
+        notSent: 0,
         unreferenced: 1,
         unrepresentable: 0,
         danglingReferences: 1,

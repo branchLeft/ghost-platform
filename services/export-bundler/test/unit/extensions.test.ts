@@ -3,9 +3,12 @@ import {
   collectComments,
   collectExtensions,
   collectMedia,
+  collectMediaFiles,
   collectMembers,
   type ExtensionDeps,
 } from '../../src/extensions.js';
+import { MediaTreeRefusedError } from '../../src/mediaTree.js';
+import { entriesOf, fakeSource } from '../helpers/mediaTree.js';
 import {
   GhostExportError,
   type Collection,
@@ -156,6 +159,16 @@ describe('collectMembers', () => {
 });
 
 describe('collectComments', () => {
+  it('for a promotion carries the number of comments, never their text or who wrote them', async () => {
+    const out = await collectComments(deps({ commentsAsCount: true }));
+    expect(out.report).toMatchObject({ status: 'complete', expected: 2, present: 2 });
+    const text = String(out.files[0]?.data);
+    expect(text).not.toContain('html');
+    expect(text).not.toContain('member');
+    const body = JSON.parse(text) as { comments: unknown[]; count: number };
+    expect(body).toEqual({ comments: [], count: 2 });
+  });
+
   it("carries each comment's moderation state alongside its text, including hidden", async () => {
     const out = await collectComments(deps());
     expect(out.report).toMatchObject({ status: 'complete', expected: 2, present: 2 });
@@ -347,6 +360,57 @@ describe('collectMedia', () => {
     const body = JSON.parse(String(out.files[0]?.data));
     expect(body.addresses.map((a: { key: string }) => a.key)).toEqual(['a.png']);
     expect(JSON.stringify(body)).not.toContain('x.png');
+  });
+});
+
+describe('collectMediaFiles', () => {
+  const treeDeps = (
+    source: Parameters<typeof fakeSource>[0],
+    over: Partial<ExtensionDeps> = {}
+  ): ExtensionDeps =>
+    deps({
+      mediaTree: { source: fakeSource(source), uploadCeilingBytes: 1024 },
+      contentJson: '{"a":"__GHOST_URL__/content/images/a.png"}',
+      ...over,
+    });
+
+  it('refuses to run without a media tree', async () => {
+    await expect(collectMediaFiles(deps())).rejects.toThrow('needs a media tree');
+  });
+
+  it('reports a failure to read the tree as its own outcome', async () => {
+    const outcome = await collectMediaFiles(
+      treeDeps(async () => {
+        throw new Error('volume gone');
+      })
+    );
+    expect(outcome.report.name).toBe('media_files');
+    expect(outcome.report.status).not.toBe('ok');
+  });
+
+  it('lets a refusal of the tree end the export instead of reporting it', async () => {
+    await expect(
+      collectMediaFiles(
+        treeDeps(async () => {
+          throw new MediaTreeRefusedError('images/link', 'a link');
+        })
+      )
+    ).rejects.toThrow(MediaTreeRefusedError);
+  });
+
+  it('notes names the bundle cannot carry and counts files under media as not sent', async () => {
+    const outcome = await collectMediaFiles(
+      treeDeps(
+        entriesOf({
+          'images/a.png': 'A',
+          'images/bad\\name.png': 'B',
+          'media/clip.mp4': 'MP4',
+        })
+      )
+    );
+    expect(outcome.report.notes?.join(' ')).toMatch(/names the bundle cannot carry/);
+    // Referenced media is carried under this PR; an unreferenced one is not listed as not sent.
+    expect(outcome.report.info?.join(' ')).toMatch(/0 files under media listed, not sent/);
   });
 });
 

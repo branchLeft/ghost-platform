@@ -52,6 +52,8 @@ describe('the shipped drain source refuses openly', () => {
           ...deps,
           drainSource: refusingDrainSource,
           drainPollTimeoutMs: 10_000,
+          drainConfirmTimeoutMs: 10_000,
+          drainEdgeGraceMs: 4000,
           log: (line) => logged.push(line),
         }),
       });
@@ -123,6 +125,8 @@ function fakeConfig(): BrokerConfig {
     zones: TEST_ZONES,
     slotLiterals: ['0'],
     drainPollTimeoutMs: 1000,
+    drainConfirmTimeoutMs: 1000,
+    drainEdgeGraceMs: 4000,
     healthCheckTimeoutMs: 1000,
     ghostReadyPollTimeoutMs: 1000,
     healthPortBase: 10100,

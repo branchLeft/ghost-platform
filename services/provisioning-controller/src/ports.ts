@@ -79,6 +79,11 @@ export interface RegisterEntry {
    * typed at a run; the first deploy is refused without it.
    */
   readonly imageDigest?: string;
+  /**
+   * The approved promotion this site was made for, read from the portal's own row. Absent for a
+   * direct sign-up, and absence is the only thing that makes the import steps not apply.
+   */
+  readonly promotionId?: string;
 }
 
 export const MEDIA_MODES = ['gateway', 's3'] as const;
