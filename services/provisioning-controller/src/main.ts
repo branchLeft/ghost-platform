@@ -74,11 +74,14 @@ function composition(config: RunConfig, io: CliIo): HostComposition {
   return {
     tenantEntryInputs: build(config.tenantEntryFiles, slotKeys),
     slotKeys,
-    // The backup enrolment: requests and results under the controller's state, receipts beside them.
-    backupRequests: new FileBackupRequests(join(dirname(config.stateFile), 'backup-enrol')),
-    backupReceipts: new FileBackupReceipts(
-      join(dirname(config.stateFile), 'backup-receipts.jsonl')
-    ),
+    // The backup enrolment, only when the configuration names its exchange directory (root's, on
+    // ops1); receipts are recorded beside the state file.
+    ...(config.backupEnrolDir !== undefined && {
+      backupRequests: new FileBackupRequests(config.backupEnrolDir),
+      backupReceipts: new FileBackupReceipts(
+        join(dirname(config.stateFile), 'backup-receipts.jsonl')
+      ),
+    }),
     ...(ownersFile !== undefined && { ownerAddresses: new FileOwnerAddresses(ownersFile) }),
     // Beside the slot keys, in the controller's own state directory.
     ...(config.edgeEntry !== undefined && {

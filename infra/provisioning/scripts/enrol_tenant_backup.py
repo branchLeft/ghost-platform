@@ -695,6 +695,74 @@ def retract_listing(paths: Paths, tenant: str) -> list[str]:
     return leftovers
 
 
+def check_dumps(
+    fresh: Sequence[tuple[rd.DrillCopy, str]],
+    *,
+    tenant: str,
+    paths: Paths,
+    reader: DumpReader,
+    run: Runner,
+) -> int | None:
+    """Each dump opens with the tenant's own identity and no other. On a dump that opens with
+    the wrong key the tenant's listing is retracted (both key copies are kept) and the wrong-key
+    exit is returned; otherwise None."""
+    for copy, key in fresh:
+        what = f"{copy.name}:{key}"
+        try:
+            verify_dump(data=reader.get(copy, key), what=what, tenant=tenant, identity_dir=paths.identity_dir, run=run)
+        except Refusal as exc:
+            if exc.code != EXIT_WRONG_KEY:
+                raise
+            leftovers = retract_listing(paths, tenant)
+            if leftovers:
+                raise RollbackIncomplete(f"{exc}; retracting the listing also failed: {', '.join(leftovers)}") from None
+            _alert(f"{exc}; {tenant} is no longer listed, both key copies are kept, nothing will dump it until resolved")
+            return EXIT_WRONG_KEY
+    return None
+
+
+def receipt_for(fresh: Sequence[tuple[rd.DrillCopy, str]], *, tenant: str, paths: Paths) -> None:
+    """Says the dumps open, and prints the one receipt line the controller reads."""
+    for copy, key in fresh:
+        _say(f"first dump {copy.name}:{key} opens with the tenant's own key and with no other identity")
+    recipient = br.load_recipients(paths.recipients_file).get(tenant, "")
+    dumps = [f"{copy.name}:{key}" for copy, key in fresh]
+    _receipt({"tenant": tenant, "status": "enrolled", "recipient": recipient, "dump": dumps[0]})
+
+
+def newest_existing_dump(copy: rd.DrillCopy, tenant: str, keys: set[str]) -> str | None:
+    """The newest dump object of the tenant on this copy, or None."""
+    prefix = rd.tenant_prefix(copy, tenant)
+    found = [key for key in keys if key.startswith(prefix) and rd.OBJECT_NAME.match(key[len(prefix) :])]
+    return max(found) if found else None
+
+
+def verified_dump_or_first_dump(
+    *,
+    tenant: str,
+    paths: Paths,
+    copies: Sequence[rd.DrillCopy],
+    reader: DumpReader,
+    run: Runner,
+    start_dump: Callable[[str], int],
+) -> int:
+    """A tenant whose parts are all in place: answer `enrolled` from a dump that already exists on
+    every copy and opens with its own key, or else take and check the first dump. This completes a
+    customer whose first dump failed or was deferred; it never mints or replaces a key."""
+    existing = list_dump_keys(reader, copies, tenant)
+    newest = [(copy, newest_existing_dump(copy, tenant, existing[copy.name])) for copy in copies]
+    if newest and all(key is not None for _, key in newest):
+        have = [(copy, key) for copy, key in newest if key is not None]
+        refused = check_dumps(have, tenant=tenant, paths=paths, reader=reader, run=run)
+        if refused is not None:
+            return refused
+        receipt_for(have, tenant=tenant, paths=paths)
+        return EXIT_OK
+    return first_dump_and_verify(
+        tenant=tenant, paths=paths, copies=copies, reader=reader, run=run, start_dump=start_dump
+    )
+
+
 def first_dump_and_verify(
     *,
     tenant: str,
@@ -721,18 +789,9 @@ def first_dump_and_verify(
         key = newest_new_dump(copy, tenant, before[copy.name], after[copy.name])
         if key is not None:
             fresh.append((copy, key))
-    for copy, key in fresh:
-        what = f"{copy.name}:{key}"
-        try:
-            verify_dump(data=reader.get(copy, key), what=what, tenant=tenant, identity_dir=paths.identity_dir, run=run)
-        except Refusal as exc:
-            if exc.code != EXIT_WRONG_KEY:
-                raise
-            leftovers = retract_listing(paths, tenant)
-            if leftovers:
-                raise RollbackIncomplete(f"{exc}; retracting the listing also failed: {', '.join(leftovers)}") from None
-            _alert(f"{exc}; {tenant} is no longer listed, both key copies are kept, nothing will dump it until resolved")
-            return EXIT_WRONG_KEY
+    refused = check_dumps(fresh, tenant=tenant, paths=paths, reader=reader, run=run)
+    if refused is not None:
+        return refused
 
     if timed_out:
         _alert(f"{tenant} is enrolled but its first dump timed out; the nightly run will retry")
@@ -744,11 +803,7 @@ def first_dump_and_verify(
     if missing:
         _alert(f"{tenant} is enrolled but no new dump appeared on {', '.join(missing)}; the nightly run will retry")
         return EXIT_FIRST_DUMP
-    for copy, key in fresh:
-        _say(f"first dump {copy.name}:{key} opens with the tenant's own key and with no other identity")
-    recipient = br.load_recipients(paths.recipients_file).get(tenant, "")
-    dumps = [f"{copy.name}:{key}" for copy, key in fresh]
-    _receipt({"tenant": tenant, "status": "enrolled", "recipient": recipient, "dump": dumps[0]})
+    receipt_for(fresh, tenant=tenant, paths=paths)
     return EXIT_OK
 
 
@@ -863,10 +918,11 @@ def _enrol(
         # 4. What is already there.
         state = classify(tenant, paths=paths, store=spare_store, recipients=recipients, tenants=listed)
         if state.complete:
-            _say(f"{tenant} is already enrolled; nothing changed")
-            recipient = br.load_recipients(paths.recipients_file).get(tenant, "")
-            _receipt({"tenant": tenant, "status": "already-enrolled", "recipient": recipient})
-            return EXIT_OK
+            _say(f"{tenant} is already enrolled; checking its dump")
+            return _finish(
+                tenant=tenant, paths=paths, copies=copies, reader=reader, run=run, start_dump=start_dump,
+                all_parts_in_place=True,
+            )
         # A kill half way leaves some of the parts. Repair completes them with the SAME key, when
         # the identity file is there; it never replaces a key, and it never rewrites a part that
         # exists. A spare or a list line with no identity file cannot be repaired here (the key
@@ -950,26 +1006,39 @@ def _enrol(
         _say(f"{tenant}: key placed in the spare store and the identity directory, and listed for the backup worker")
 
         # 10. First dump, as the service account, then check it.
-        try:
-            return first_dump_and_verify(
-                tenant=tenant,
-                paths=paths,
-                copies=copies,
-                reader=reader,
-                run=run,
-                start_dump=start_dump or (lambda name: systemctl_start_first_dump(name, run)),
-            )
-        except RollbackIncomplete:
-            raise
-        except Refusal as exc:
-            _alert(f"{tenant} is enrolled but its first dump could not be checked: {exc}")
-            return EXIT_FIRST_DUMP
-        except Exception as exc:  # noqa: BLE001 -- the tenant stays enrolled; the class is enough to start from
-            _alert(
-                f"{tenant} is enrolled but its first dump could not be checked ({type(exc).__name__}); "
-                "the nightly run will retry"
-            )
-            return EXIT_FIRST_DUMP
+        return _finish(
+            tenant=tenant, paths=paths, copies=copies, reader=reader, run=run, start_dump=start_dump,
+            all_parts_in_place=False,
+        )
+
+
+def _finish(
+    *,
+    tenant: str,
+    paths: Paths,
+    copies: Sequence[rd.DrillCopy],
+    reader: DumpReader,
+    run: Runner,
+    start_dump: Callable[[str], int] | None,
+    all_parts_in_place: bool,
+) -> int:
+    """The dump step. A failure leaves the tenant enrolled and answers exit 5; the next run
+    completes it from a dump that exists or takes one."""
+    dumper = start_dump or (lambda name: systemctl_start_first_dump(name, run))
+    step = verified_dump_or_first_dump if all_parts_in_place else first_dump_and_verify
+    try:
+        return step(tenant=tenant, paths=paths, copies=copies, reader=reader, run=run, start_dump=dumper)
+    except RollbackIncomplete:
+        raise
+    except Refusal as exc:
+        _alert(f"{tenant} is enrolled but its first dump could not be checked: {exc}")
+        return EXIT_FIRST_DUMP
+    except Exception as exc:  # noqa: BLE001 -- the tenant stays enrolled; the class is enough to start from
+        _alert(
+            f"{tenant} is enrolled but its first dump could not be checked ({type(exc).__name__}); "
+            "the next run will retry"
+        )
+        return EXIT_FIRST_DUMP
 
 
 def enrol(

@@ -1,3 +1,4 @@
+import { StepPendingError } from './errors.js';
 import { PermanentStepError } from './errors.js';
 import type { HostEntryPoint, StepRequest } from './executePorts.js';
 import type { SlotKeys } from './slotKeys.js';
@@ -16,7 +17,12 @@ export class ControllerHost implements HostEntryPoint {
   ) {}
 
   async run(request: StepRequest): Promise<void> {
-    if (request.id === 'enrol-backups' && this.backupEnrol !== undefined) {
+    if (request.id === 'enrol-backups') {
+      if (this.backupEnrol === undefined) {
+        throw new StepPendingError(
+          'backup enrolment is off on this controller (its configuration has no backupEnrolDir); the step waits'
+        );
+      }
       return this.backupEnrol.run(request);
     }
     if (request.id !== 'register-host-keys') return this.fallback.run(request);
