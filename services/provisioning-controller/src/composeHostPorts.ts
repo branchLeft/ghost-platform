@@ -115,6 +115,7 @@ export async function composeHostPorts(
       transport,
       keys: composition.slotKeys,
       fallback: commands['app-host'],
+      requireImage: ssh.requireImageBeforeDeploy === true,
     }),
   });
   // The edge's steps go over the same transport class, to its own account, behind a closed list of
