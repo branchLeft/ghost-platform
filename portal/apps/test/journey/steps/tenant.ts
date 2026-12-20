@@ -29,6 +29,8 @@ export const essentialsRequested: JourneyStep = {
   id: 'essentials-requested',
   actor: 'tenant',
   go: async ({ pages }) => {
+    // The customer ticks the consent box first: the form refuses an Essentials request without it.
+    await pages.tenant.getByRole('checkbox').check();
     await pages.tenant.getByRole('button', { name: 'REQUEST_ESSENTIALS' }).click();
     await pages.tenant.waitForURL(/\/essentials\/sent$/);
   },
