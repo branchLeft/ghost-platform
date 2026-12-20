@@ -19,7 +19,6 @@ import {
   TENANT_EXIT,
   exportParseCommand,
   exportParseDocument,
-  tenantKeyReply,
   tenantParseImportHeader,
   tenantParsePromotionPayload,
   tenantParseRequest,
