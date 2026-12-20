@@ -1,6 +1,7 @@
 import type { OpenedPool } from '../dbConfig.js';
 import { ServiceConfigError, readServiceConfig } from './config.js';
 import { loadDocumentsGate } from './documentsGateLoader.js';
+import { approvalSigningFrom } from './approvalWiring.js';
 import { createService } from './service.js';
 import { StateFileError } from './stateFile.js';
 import { openDatabaseTenantSource } from './tenantSource.js';
@@ -23,10 +24,13 @@ async function main(): Promise<void> {
         ? undefined
         : await openDatabaseTenantSource(config.registerDatabase);
     pool = opened?.pool;
+    // Approval signing is off unless the switch is on; on, it needs the register (see approvalWiring.ts).
+    const approvalSigning = approvalSigningFrom(process.env, opened?.reader);
     service = createService({
       config,
       documents,
       ...(opened === undefined ? {} : { tenants: opened.source }),
+      ...(approvalSigning === undefined ? {} : { approvalSigning }),
       onProblem: (code) => write(code),
       onError: (error) => write(error instanceof Error ? error.name : 'error'),
     });

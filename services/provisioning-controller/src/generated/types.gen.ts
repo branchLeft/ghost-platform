@@ -137,7 +137,7 @@ export type ErrorBody = {
 /**
  * A machine-readable reason. A caller branches on this and never on wording; the service sends no prose.
  */
-export type ErrorCode = 'unauthenticated' | 'forbidden' | 'tenant-not-found' | 'demo-not-found' | 'request-not-found' | 'demo-not-promotable' | 'request-already-open' | 'not-approvable' | 'ticket-not-found' | 'illegal-transition' | 'ticket-limit' | 'documents-not-accepted' | 'documents-gate-not-configured' | 'consent-missing';
+export type ErrorCode = 'unauthenticated' | 'forbidden' | 'tenant-not-found' | 'demo-not-found' | 'request-not-found' | 'demo-not-promotable' | 'request-already-open' | 'not-approvable' | 'ticket-not-found' | 'illegal-transition' | 'ticket-limit' | 'documents-not-accepted' | 'documents-gate-not-configured' | 'consent-missing' | 'slug-unavailable';
 
 export type MoveTicket = {
     state: TicketState;
@@ -150,6 +150,18 @@ export type ProblemBody = {
     errors?: Array<unknown>;
     status: number;
     title: string;
+};
+
+export type PromotionFailure = {
+    failed_at: string;
+    /**
+     * A short word naming why, never a secret or an address.
+     */
+    reason: string;
+    /**
+     * The plan step that stopped, by its id.
+     */
+    step: string;
 };
 
 export type PromotionRequest = {
@@ -187,18 +199,6 @@ export type PromotionRequest = {
 
 export type PromotionRequestList = {
     items: Array<PromotionRequest>;
-};
-
-export type PromotionFailure = {
-    failed_at: string;
-    /**
-     * A short word naming why, never a secret or an address.
-     */
-    reason: string;
-    /**
-     * The plan step that stopped, by its id.
-     */
-    step: string;
 };
 
 /**
@@ -379,7 +379,7 @@ export type ApprovePromotionRequestErrors = {
      */
     404: ErrorBody;
     /**
-     * `not-approvable`: the request is a `professional-enquiry`. Or `documents-not-accepted`: the tenant has not accepted the current version of every document, and `pending_documents` names each one (nothing is recorded). Or `documents-gate-not-configured`: this deployment has no way to read acceptance yet, so no promotion goes ahead (nothing is recorded). Or `consent-missing`: the request holds no consent record, because it was recorded without one, so nothing is recorded and the request stays `pending`.
+     * `not-approvable`: the request is a `professional-enquiry`. Or `documents-not-accepted`: the tenant has not accepted the current version of every document, and `pending_documents` names each one (nothing is recorded). Or `documents-gate-not-configured`: this deployment has no way to read acceptance yet, so no promotion goes ahead (nothing is recorded). Or `slug-unavailable`: the tenant's site name cannot be read as a valid name, so the approval it would sign is refused (nothing is recorded). Or `consent-missing`: the request holds no consent record, because it was recorded without one, so nothing is recorded and the request stays `pending`.
      */
     409: ErrorBody;
 };
