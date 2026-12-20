@@ -389,13 +389,14 @@ export function buildFromSpecs(
     const reason = spec.notApplicable?.(entry);
     const inputs: StepInputs = {
       ...spec.inputs(entry),
-      // A move's steps carry the approval the run is under, so a step can check it is still the live one.
-      ...(promoted && approvalId !== undefined && { approval_id: approvalId }),
       ...(reason !== undefined && { notApplicable: reason }),
       ...(reason !== undefined &&
         spec.placeholders !== undefined && { placeholders: spec.placeholders }),
     };
     const prior = priorInputs(entry, spec, inputs);
+    // A move's steps carry the approval the run is under, so a step can check it is still the live one. It is
+    // sent with the request and left out of the digest: a fresh approval must be able to run the steps an older one completed.
+    const carried: StepInputs = promoted && approvalId !== undefined ? { ...inputs, approval_id: approvalId } : inputs;
     return {
       key: `${entry.tenantId}/${spec.id}`,
       id: spec.id,
@@ -406,7 +407,7 @@ export function buildFromSpecs(
         ...spec.dependsOn,
         ...(promoted && spec.promotionDependsOn !== undefined ? spec.promotionDependsOn : []),
       ].filter((dep) => present.has(dep)),
-      inputs,
+      inputs: carried,
       ...(reason !== undefined && { notApplicable: reason }),
       inputDigest: digestOf(inputs),
       ...(prior !== undefined && { priorDigest: digestOf(prior) }),

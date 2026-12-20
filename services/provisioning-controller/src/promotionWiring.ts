@@ -16,6 +16,7 @@ import { guardPromotionRegister } from './promotionRegister.js';
 import type { PromotionConfig } from './promotionConfig.js';
 import {
   promotionHostPorts,
+  settleAll,
   type DemoExportTransport,
   type PromotionDeps,
   type TenantImportTransport,
@@ -79,6 +80,8 @@ export interface OpenedPromotion {
   guard(register: TenantRegisterReader): TenantRegisterReader;
   /** The host ports with the promotion's steps served. */
   hosts(ports: HostPorts): HostPorts;
+  /** Sends every reopen and failed mark still owed. Run before anything is planned, so nothing can refuse it. */
+  settle(): Promise<void>;
   readonly deps: PromotionDeps;
 }
 
@@ -90,6 +93,8 @@ export interface OpenPromotionOptions {
   readonly fetch?: typeof globalThis.fetch;
   readonly now?: () => Date;
   readonly newAttemptId?: () => string;
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly unavailableLimit?: number;
 }
 
 /** Opens every part, refusing by name any that is not usable. */
@@ -106,8 +111,11 @@ export function openPromotion(
     approvedFor: (tenantId) => {
       const id = options.requests.approvedFor(tenantId);
       if (id === undefined) return undefined;
+      // A request is a move if it names a demo, whether or not the demo has a hostname now; a move whose
+      // facts are missing refuses by name and is never taken for a direct sign-up.
       const record = options.requests.record(id);
-      return record !== undefined && options.requests.demoAddress(record.demo_id) !== undefined ? id : undefined;
+      if (record === undefined) throw new ImportRefusal('no-promotion-record');
+      return typeof record.demo_id === 'string' && record.demo_id !== '' ? id : undefined;
     },
     demoAddress: (demoId) => options.requests.demoAddress(demoId),
     markPromoted: (id) => options.requests.markPromoted(id),
@@ -151,12 +159,15 @@ export function openPromotion(
     colourOf: transports.colourOf,
     now,
     ...(options.newAttemptId !== undefined && { newAttemptId: options.newAttemptId }),
+    ...(options.sleep !== undefined && { sleep: options.sleep }),
+    ...(options.unavailableLimit !== undefined && { unavailableLimit: options.unavailableLimit }),
   };
   return {
     deps,
     guard: (register) =>
       guardPromotionRegister(register, { approvedFor: async (tenantId) => requests.approvedFor(tenantId) }),
     hosts: (ports) => promotionHostPorts(ports, deps),
+    settle: () => settleAll(deps),
   };
 }
 

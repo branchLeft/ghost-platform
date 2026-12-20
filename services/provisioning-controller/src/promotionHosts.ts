@@ -136,7 +136,9 @@ export type LedgerStep =
   | 'undrain-pending'
   | 'undrain'
   | 'demo-gone'
-  | 'publish-attempt';
+  | 'publish-attempt'
+  | 'failure'
+  | 'failure-marked';
 
 /** One fact about a promotion, appended in order. Never a key except the public half. */
 export interface AttemptEvent {
@@ -148,12 +150,19 @@ export interface AttemptEvent {
   /** On a drain: what was drained, so an undrain closes exactly that. */
   readonly drainSlot?: string;
   readonly hostname?: string;
+  /** For `failure`: the step that stopped the move and a short word for why. */
+  readonly failedStep?: string;
+  /** For `drain-asked`: the approval the closing was begun under. */
+  readonly approvalId?: string;
+  readonly reason?: string;
 }
 
 export interface AttemptLedger {
   /** Durable before it resolves. */
   append(event: AttemptEvent): Promise<void>;
   history(promotionId: string): Promise<readonly AttemptEvent[]>;
+  /** Every promotion the ledger holds a fact for, so owed reopens can be found before anything is planned. */
+  promotions?(): Promise<readonly string[]>;
 }
 
 /** The encrypted bundle, held on the controller's disk until the import has passed. */
@@ -482,6 +491,7 @@ async function serve(
         await deps.ledger.append({
           promotionId,
           step: 'drain-asked',
+          approvalId: id.record.approval?.approval_id,
           drainSlot: id.binding.drainSlot,
           hostname: id.binding.hostname,
           at: at(),
@@ -606,6 +616,9 @@ async function holds(deps: PromotionDeps, request: StepRequest): Promise<boolean
   if ((await deps.marks.isPromoted?.(promotionId)) === true) return true;
   const history = await deps.ledger.history(promotionId);
   switch (request.id) {
+    case 'check-promotion':
+      // Asked again on every run: a dead or replaced approval must stop the steps after it, whatever was recorded.
+      return false;
     case 'import-key':
       return keyOf(history) !== undefined;
     case 'drain-demo':
@@ -623,6 +636,49 @@ async function holds(deps: PromotionDeps, request: StepRequest): Promise<boolean
   }
 }
 
+/**
+ * What is still owed for one promotion, settled in this order: the demo reopened if this controller closed it
+ * and the move has ended (a failure is recorded, the approval is dead, replaced or expired); then the failed
+ * mark. Never once publishing was attempted. A reopen that is not confirmed ends it with the mark unwritten.
+ */
+export async function settleOne(deps: PromotionDeps, promotionId: string): Promise<void> {
+  if ((await deps.marks.isPromoted?.(promotionId)) === true) return;
+  let history = await deps.ledger.history(promotionId);
+  if (hasStep(history, 'publish-attempt')) return;
+  const failureAt = lastIndexOf(history, ['failure']);
+  const askedAt = lastIndexOf(history, ['drain-asked']);
+  const failed = failureAt >= 0 && failureAt > askedAt;
+  const last = lastDrainFact(history)?.step;
+  const closed = last === 'drain-asked' || last === 'drain-demo' || last === 'undrain-pending';
+  if (closed && !failed) {
+    const record = await deps.source.record(promotionId);
+    const approvedAt = record?.approval == null ? NaN : Date.parse(record.approval.approved_at);
+    const under = history[askedAt]?.approvalId;
+    const dead =
+      record === undefined ||
+      record.state !== 'approved' ||
+      record.approval === null ||
+      (under !== undefined && record.approval.approval_id !== under) ||
+      !(deps.now().getTime() <= approvedAt + MAX_APPROVAL_WINDOW_MS);
+    if (!dead) return;
+  }
+  if (closed) {
+    await sendUndrain(deps, promotionId, history);
+    history = await deps.ledger.history(promotionId);
+  }
+  if (failed && lastIndexOf(history, ['failure-marked']) < failureAt) {
+    await deps.marks.markFailed(promotionId, (history[failureAt]?.failedStep ?? 'unknown') as StepId);
+    await deps.ledger.append({ promotionId, step: 'failure-marked', at: deps.now().toISOString() });
+  }
+}
+
+/** Settles everything owed, for every promotion the ledger holds, before anything is planned. One that cannot be settled is left for the next pass. */
+export async function settleAll(deps: PromotionDeps): Promise<void> {
+  for (const promotionId of (await deps.ledger.promotions?.()) ?? []) {
+    await settleOne(deps, promotionId).catch(() => undefined);
+  }
+}
+
 /** Runs one promotion step. A refusal, or a host that stays unavailable, marks the promotion failed and reopens the demo. */
 function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): HostEntryPoint['run'] {
   const unavailable = new Map<string, number>();
@@ -635,11 +691,12 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
       unavailable.delete(request.key);
       return;
     } catch (error) {
-      // A dead approval is closed for good: no mark, no reopen, no timer pass touches the demo for it.
+      const promotionId = text(request.inputs['promotion_id']);
+      // A dead approval starts nothing. A reopen still owed (and no publishing attempted) is sent first.
       if (error instanceof ApprovalNotLive) {
+        if (promotionId !== undefined) await settleOne(deps, promotionId).catch(() => undefined);
         throw new PermanentStepError(`${request.id}: ${error.message}`);
       }
-      const promotionId = text(request.inputs['promotion_id']);
       let failure: Error | undefined;
       if (error instanceof PermanentStepError) failure = error;
       else if (error instanceof ImportRefusal) failure = new PermanentStepError(`${request.id}: ${error.message}`);
@@ -652,8 +709,18 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
       }
       if (failure === undefined || promotionId === undefined) throw error;
       unavailable.delete(request.key);
-      await deps.marks.markFailed(promotionId, request.id);
-      await undrainAfterFailure(deps, promotionId);
+      const history = await deps.ledger.history(promotionId);
+      // Once publishing was attempted the move is never failed and the demo not reopened: the next pass carries it on.
+      if (hasStep(history, 'publish-attempt')) throw new Error(`${failure.message} (publishing was attempted: the next pass carries on)`);
+      // Reopen first, mark failed second: whatever stops the move, the demo is open before anything can refuse.
+      await deps.ledger.append({
+        promotionId,
+        step: 'failure',
+        failedStep: request.id,
+        reason: failure.message.slice(0, 120),
+        at: deps.now().toISOString(),
+      });
+      await settleOne(deps, promotionId);
       throw failure;
     }
   };

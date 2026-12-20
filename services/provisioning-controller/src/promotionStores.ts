@@ -20,6 +20,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  readdirSync,
   statfsSync,
   writeSync,
 } from 'node:fs';
@@ -77,6 +78,8 @@ function openOwn(path: string, flags: number): number {
 const LEDGER_STEPS: readonly LedgerStep[] = [
   'import-key',
   'drain-asked',
+  'failure',
+  'failure-marked',
   'drain-demo',
   'export-demo',
   'bundle-stored',
@@ -96,11 +99,26 @@ const zEvent = z.strictObject({
   recipient: z.string().min(1).optional(),
   drainSlot: z.string().min(1).optional(),
   hostname: z.string().min(1).optional(),
+  failedStep: z.string().min(1).max(64).optional(),
+  reason: z.string().max(200).optional(),
+  approvalId: z.string().min(1).max(128).optional(),
 });
 
 /** One file per promotion, one JSON line per event. A last line with no newline was never confirmed and is not read. */
 export class FileAttemptLedger implements AttemptLedger {
   constructor(private readonly dir: string) {}
+
+  async promotions(): Promise<readonly string[]> {
+    let names: string[];
+    try {
+      names = readdirSync(this.dir);
+    } catch {
+      return [];
+    }
+    return names
+      .map((n) => /^ledger-(.+)\.jsonl$/.exec(n)?.[1])
+      .filter((id): id is string => id !== undefined && isPromotionId(id));
+  }
 
   private path(promotionId: string): string {
     return join(this.dir, `ledger-${requirePromotionId(promotionId)}.jsonl`);

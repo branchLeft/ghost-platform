@@ -30,80 +30,13 @@ import {
   TENANT_ID,
 } from '../support/promotionWorld.js';
 import { Workdir } from '../support/workdir.js';
+import { brokerFetch, configIn, requestsOf, wiredPorts } from '../support/wiredPromotion.js';
 
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'pc-wired-'));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-function configIn(root: string): PromotionConfig {
-  const bindingsFile = join(root, 'bindings.json');
-  writeFileSync(bindingsFile, JSON.stringify({ bindings: [{ demoId: DEMO_ID, exportSlot: EXPORT_SLOT, drainSlot: DRAIN_SLOT }] }), { mode: 0o600 });
-  const brokerKeyFile = join(root, 'broker.key');
-  writeFileSync(brokerKeyFile, randomBytes(32), { mode: 0o600 });
-  return { promotionDir: join(root, 'promo'), brokerUrl: 'http://127.0.0.1:9', brokerKeyFile, bindingsFile };
-}
-
-/** The broker as the world has it, answering over the routes of ghost-platform#1535. */
-function brokerFetch(world: PromotionWorld): typeof globalThis.fetch {
-  return (async (url: string, init: RequestInit) => {
-    const path = new URL(url).pathname;
-    const body = JSON.parse(Buffer.from(init.body as Buffer).toString('utf8')) as { slot: string; hostname: string; promotionId: string };
-    const send = (status: number, json: unknown) => new Response(JSON.stringify(json), { status });
-    if (path === '/demo-drain') {
-      const word = await world.brokerDrain(body.slot, body.hostname, body.promotionId);
-      if (word === 'unanswered') throw new Error('no answer');
-      if (word === 'drained') return send(200, { slot: body.slot, drained: true });
-      if (word === 'unconfirmed') return send(503, { drained: false });
-      if (word === 'locked') return send(409, { reason: 'locked' });
-      if (word === 'mismatch') return send(409, { reason: 'wrong-demo' });
-      return send(409, { reason: 'drained-otherwise' });
-    }
-    const word = await world.brokerUndrain(body.slot, body.hostname, body.promotionId);
-    if (word === 'unanswered') throw new Error('no answer');
-    if (word === 'released') return send(200, { slot: body.slot, released: true });
-    if (word === 'not-held') return send(200, { slot: body.slot, released: false });
-    if (word === 'locked') return send(409, { reason: 'locked' });
-    if (word === 'mismatch') return send(409, { reason: 'wrong-demo' });
-    return send(409, { reason: 'drained-by-other' });
-  }) as unknown as typeof globalThis.fetch;
-}
-
-function requestsOf(world: PromotionWorld): PromotionRequests {
-  return {
-    record: () => RECORD,
-    approvedFor: (tenantId) => (tenantId === TENANT_ID ? PROMO : undefined),
-    demoAddress: () => DEMO_HOSTNAME,
-    markPromoted: () => world.recordPromoted(),
-    isPromoted: () => world.promoted,
-  };
-}
-
-/** One run through the real wiring: broker client, file ledger, file spool, bindings, guard; stand-in hosts. */
-function wiredPorts(world: PromotionWorld, config: PromotionConfig, over: Partial<PromotionRequests> = {}) {
-  return world.portsWith((entries, state) => {
-    const opened = openPromotion(
-      config,
-      {
-        tenant: { send: world.tenantSend, stream: world.tenantStream },
-        demo: { exportApproved: world.demoExport as never },
-        colourOf: async () => 'a',
-      },
-      {
-        state,
-        requests: { ...requestsOf(world), ...over },
-        fetch: brokerFetch(world),
-        now: () => NOW,
-        newAttemptId: () => `00000000-0000-4000-8000-${String(world.attemptsUsed.size + 1).padStart(12, '0')}`,
-      }
-    );
-    return {
-      hosts: opened.hosts(entries as unknown as HostPorts),
-      register: opened.guard({ read: async () => world.entry }),
-    };
-  });
-}
 
 describe('a whole move through the real wiring, with stand-in hosts that keep state', () => {
   it('goes from an approved request to PROMOTED, once, with the demo and the site never both open', async () => {
@@ -313,10 +246,20 @@ describe('the switch', () => {
 });
 
 describe('1. a direct sign-up approved through the store runs as on main, with the switch on', () => {
-  it('a request that names no demo is not a move: no guard refusal, no broker, no demo host, no import', async () => {
+  it('a request that names a demo with no hostname refuses by name, and is never taken for a direct sign-up', async () => {
     const world = new PromotionWorld();
     world.entry = { ...world.entry, promotionId: undefined };
     const ports = wiredPorts(world, configIn(dir), { demoAddress: () => undefined });
+    await expect(world.runWith(ports)).rejects.toThrow(/promotion-id-not-set/);
+    expect(world.calls('drain ')).toEqual([]);
+    expect(world.calls('export-approved')).toEqual([]);
+    expect(world.published).toBe(false);
+  });
+
+  it('a request that names no demo is not a move: no guard refusal, no broker, no demo host, no import', async () => {
+    const world = new PromotionWorld();
+    world.entry = { ...world.entry, promotionId: undefined };
+    const ports = wiredPorts(world, configIn(dir), { approvedFor: () => undefined });
     expect(await world.runWith(ports)).toMatchObject({ status: 'complete' });
     expect(world.calls('drain ')).toEqual([]);
     expect(world.calls('export-approved')).toEqual([]);

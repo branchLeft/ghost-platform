@@ -63,14 +63,15 @@ describe('2. a promotion needs a first backup, and nothing is undrained once pub
     expect(w.published).toBe(false);
   });
 
-  it('a refused PROMOTED after publishing leaves the demo drained and is named', async () => {
+  it('a refused PROMOTED after publishing is never marked failed, leaves the demo drained, and the next pass can finish', async () => {
     const w = new PromotionWorld();
     w.markPromotedReply = 'refused';
     expect(await w.run()).toMatchObject({ status: 'stopped', stoppedAt: { key: `${TENANT_ID}/record-promoted` } });
     expect(w.published).toBe(true);
     expect(w.demoOpen).toBe(false);
     expect(w.calls('undrain ')).toEqual([]);
-    expect(w.failedMarks).toEqual([[PROMO, 'record-promoted']]);
+    // Once publishing was attempted the move is never failed: the approval stays live for the next pass.
+    expect(w.failedMarks).toEqual([]);
     expect(w.invariants()).toEqual([]);
   });
 });

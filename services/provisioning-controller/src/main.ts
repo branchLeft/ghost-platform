@@ -270,6 +270,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         state,
         requests: io.promotionRequests(config.promotion),
       });
+      // Reopens and failed marks still owed go first, before planning and before the register guard can refuse anything.
+      await promotion.settle();
       reads = { ...reads, register: promotion.guard(reads.register) };
       hosts = promotion.hosts(hosts);
     }
