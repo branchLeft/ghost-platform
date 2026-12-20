@@ -18,7 +18,14 @@ import { join } from 'node:path';
  */
 export const SIGNING_NAMESPACE = 'branchleft-promotion-approval';
 export const SIGNING_PRINCIPAL = 'portal-approval';
-export const SIGNED_FIELDS = ['approval_id', 'demo_id', 'expires_at', 'promotion_id', 'slug'] as const;
+export const SIGNED_FIELDS = [
+  'approval_id',
+  'approved_at',
+  'demo_id',
+  'expires_at',
+  'promotion_id',
+  'slug',
+] as const;
 
 export type SignedField = (typeof SIGNED_FIELDS)[number];
 export type SignedApproval = Readonly<Record<SignedField, string>>;
