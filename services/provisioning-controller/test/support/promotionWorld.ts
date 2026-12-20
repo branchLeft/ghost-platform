@@ -82,6 +82,12 @@ export class PromotionWorld {
   tenantRecord: 'none' | 'awaiting' | 'passed' = 'none';
   tenantKeyLive = false;
   importsRun = 0;
+  /** The deps' clock: a test moves it to let an approval run out. */
+  clock: Date = NOW;
+  /** At this write the clock jumps past the approval's 24 hours. */
+  expireAt: number | undefined;
+  /** The approval a fresh one replaced it with: the record and the run carry it. */
+  approvalId = APPROVAL_ID;
   resets = 0;
   importedVersion = 0;
   published = false;
@@ -105,7 +111,26 @@ export class PromotionWorld {
   dead = false;
   // ---- knobs ----
   entry: RegisterEntry = ENTRY;
-  record: () => PromotionRecord | undefined = () => RECORD;
+  record: () => PromotionRecord | undefined = () => this.portalRecord();
+  /** The portal ends the approval once the controller has marked the request failed. */
+  markEndsApproval = false;
+  private freshRecord: PromotionRecord | undefined;
+
+  private portalRecord(): PromotionRecord {
+    if (this.freshRecord !== undefined) return this.freshRecord;
+    if (this.markEndsApproval && this.failedMarks.length > 0) return { ...RECORD, state: 'failed', approval: null };
+    return RECORD;
+  }
+
+  /** The owner approves the request again: a new approval, later than the clock. */
+  freshApproval(): void {
+    this.approvalId = 'approval-2';
+    this.freshRecord = { ...RECORD, approval: { approval_id: 'approval-2', approved_at: new Date(this.clock.getTime() - 60_000).toISOString() } };
+  }
+
+  private approvalNow(): RecordedApproval {
+    return this.approvalId === APPROVAL_ID ? APPROVAL : { ...APPROVAL, approvalId: this.approvalId, approvedAt: this.freshRecord?.approval?.approved_at ?? APPROVAL.approvedAt };
+  }
   /** After an import was sent, `import-status` answers nonsense: once, or every time. */
   garbleStatusAfterImport: false | 'once' | 'always' = false;
   /** Lose the reply of the next import after it has taken effect. */
@@ -149,6 +174,7 @@ export class PromotionWorld {
     this.writes += 1;
     this.log.push(`write:${label}`);
     this.monitor();
+    if (this.expireAt !== undefined && this.writes === this.expireAt) this.clock = new Date(NOW.getTime() + 30 * 3_600_000);
     if (this.deathAt !== undefined && this.writes === this.deathAt) {
       this.dead = true;
       throw new Killed();
@@ -228,7 +254,7 @@ export class PromotionWorld {
     }
     this.attemptsUsed.add(attemptId);
     this.tick('attempt-recorded');
-    const verdict = exportParseDocument(document, command, { demoId: DEMO_ID }, NOW);
+    const verdict = exportParseDocument(document, command, { demoId: DEMO_ID }, this.clock);
     this.documents.push({ raw: document, verdict: verdict.ok ? 'ok' : verdict.reason });
     if (!verdict.ok) return { code: 2, stdout: '', stderr: `refused reason=${verdict.reason}\n` };
     if (this.demoOpen) return { code: 2, stdout: '', stderr: 'refused reason=not-drained\n' };
@@ -261,7 +287,11 @@ export class PromotionWorld {
       const promotion = payload?.['promotion'];
       if (promotion !== PROMO) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: other-request\n' };
       if (this.published) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: site-published\n' };
-      if (this.tenantRecord !== 'passed') return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: no-earlier-import\n' };
+      // Nothing imported (or only a key asked for): a clean answer, and any key asked for is gone.
+      if (this.tenantRecord !== 'passed') {
+        this.tenantKeyLive = false;
+        return { code: 0, stdout: `import-reset promotion=${PROMO} state=${this.tenantRecord} nothing-to-reset\n`, stderr: '' };
+      }
       this.tenantRecord = 'awaiting';
       this.tenantKeyLive = false;
       this.resets += 1;
@@ -459,7 +489,7 @@ export class PromotionWorld {
       sleep: async (ms: number) => {
         this.waits.push(ms);
       },
-      now: () => NOW,
+      now: () => this.clock,
       newAttemptId: () => {
         this.attemptCounter += 1;
         return `00000000-0000-4000-8000-${String(this.attemptCounter).padStart(12, '0')}`;
@@ -494,7 +524,7 @@ export class PromotionWorld {
     const state = this.stateStore();
     const wired = wire(this.entries(), state);
     return {
-      approvals: { find: async () => APPROVAL },
+      approvals: { find: async () => this.approvalNow() },
       register: wired.register,
       hosts: wired.hosts,
       state,
@@ -505,7 +535,7 @@ export class PromotionWorld {
 
   async runWith(ports: ExecutePorts): Promise<RunResult | 'died'> {
     try {
-      return await executeOnboarding(APPROVAL_ID, ports);
+      return await executeOnboarding(this.approvalId, ports);
     } catch (error) {
       if (this.dead) return 'died';
       throw error;
@@ -524,7 +554,7 @@ export class PromotionWorld {
       'demo-host': this.baseHost('demo-host'),
     };
     return {
-      approvals: { find: async () => APPROVAL },
+      approvals: { find: async () => this.approvalNow() },
       register: { read: async () => this.entry },
       hosts: promotionHostPorts(entries, this.deps()),
       state: this.stateStore(),
@@ -536,7 +566,7 @@ export class PromotionWorld {
   /** One run of the controller. A death makes it reject. */
   async run(): Promise<RunResult | 'died'> {
     try {
-      return await executeOnboarding(APPROVAL_ID, this.ports());
+      return await executeOnboarding(this.approvalId, this.ports());
     } catch (error) {
       if (this.dead) return 'died';
       throw error;
