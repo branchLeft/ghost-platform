@@ -19,6 +19,12 @@ const FIXTURE_DIR = process.env.FIXTURE_DIR || '/fixtures';
 // the import manager is loaded.
 fs.mkdirSync(path.join(process.env.paths__contentPath, 'logs'), { recursive: true });
 
+// Ghost 6.85 builds its adapter manager in boot (step 0) and registers it in the
+// legacy registry; reading it before that throws. This script does not boot
+// Ghost, so it does the same two steps boot does, with the same bootstrap
+// functions, before it loads any importer.
+const { provideAdapterManager } = require(`${CORE}/../../bootstrap/adapters`);
+require(`${CORE}/../legacy-registry`).registerAdapterManager(provideAdapterManager());
 const { getAdapterManager } = require(`${CORE}/../legacy-registry/adapter-manager`);
 const adapterManager = { getAdapter: (name) => getAdapterManager().getAdapter(name) };
 
