@@ -55,7 +55,7 @@ const ZONES: ZoneConfig = {
   demoZone: 'demo.trypublicpress.co.uk',
   platformZone: 'sites.publicpress.co.uk',
   ownedDomains: ['demo.trypublicpress.co.uk', 'publicpress.co.uk'],
-  demoMailDomain: 'demo.trypublicpress.co.uk',
+  demoMailDomain: 'trypublicpress.co.uk',
 };
 
 const ARTEFACTS = [

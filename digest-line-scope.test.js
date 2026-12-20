@@ -19,10 +19,46 @@ const WORKFLOW = fileURLToPath(
 const MACHINE = 'digest-bump-bot[bot]';
 const OLD_DIGEST = 'a'.repeat(64);
 const NEW_DIGEST = 'b'.repeat(64);
-const FROM_OLD = `FROM ghost:6.55.0-alpine@sha256:${OLD_DIGEST}`;
-const FROM_NEW = `FROM ghost:6.56.0-alpine@sha256:${NEW_DIGEST}`;
+const FROM_OLD = `ARG GHOST_BASE=ghost:6.55.0-alpine@sha256:${OLD_DIGEST}`;
+const FROM_NEW = `ARG GHOST_BASE=ghost:6.56.0-alpine@sha256:${NEW_DIGEST}`;
 
-const NAME_OK = 'M\tDockerfile\n';
+const NAME_OK = 'M\tDockerfile\nM\twidgets/pins.json\n';
+
+// A pins file shaped like widgets/pins.json on main: the Ghost version, the
+// source image, the defaults source, the pin date and the pinned bundles.
+function pinsOf({ version, digest, bundleKey = 'portal' }) {
+  return (
+    JSON.stringify(
+      {
+        $comment: 'fixture',
+        ghostVersion: version,
+        sourceGhostImage: `ghost:${version}-alpine@sha256:${digest}`,
+        sourceDefaultsJson: `TryGhost/Ghost @ v${version}, ghost/core/shared/config/defaults.json`,
+        servedFrom: 'widgets/origin (Caddy file_server)',
+        pinnedAt: '2026-11-20',
+        bundles: [
+          {
+            configKey: bundleKey,
+            field: 'url',
+            envVar: `${bundleKey}__url`,
+            servedPath: '/bl-assets/portal.min.js',
+            vendoredFile: 'dist/portal.min.js',
+            mime: 'application/javascript',
+            sourceUrl: 'https://cdn.jsdelivr.net/ghost/portal@~2.72/umd/portal.min.js',
+            resolvedFrom: 'portal@~2.72',
+            resolvedVersion: '2.72.36',
+            sha384: 'sha384-Fjwnzb5fL7hcN6Gfo3Dwf0bn0si8fEX9uNWeNLAQ19pheEArLxWZZcm99qx27UER',
+            bytes: 2584555,
+          },
+        ],
+      },
+      null,
+      2
+    ) + '\n'
+  );
+}
+const PINS_OLD = pinsOf({ version: '6.55.0', digest: OLD_DIGEST });
+const PINS_NEW = pinsOf({ version: '6.56.0', digest: NEW_DIGEST });
 
 function patchOf(removed, added, { hunks = 1 } = {}) {
   const one = `diff --git a/Dockerfile b/Dockerfile
@@ -43,6 +79,8 @@ function run(overrides = {}) {
     machineLogin: MACHINE,
     nameStatus: NAME_OK,
     patch: patchOf(FROM_OLD, FROM_NEW),
+    pinsBefore: PINS_OLD,
+    pinsAfter: PINS_NEW,
     ...overrides,
   });
 }
@@ -121,17 +159,41 @@ test('a second hunk is refused', () => {
   assert.match(r.problems.join(' '), /exactly one hunk/);
 });
 
+test('the machine identity may bump the ARG GHOST_BASE line the Dockerfile names its base on', () => {
+  const arg = (d, t) => `ARG GHOST_BASE=ghost:${t}-alpine@sha256:${d}`;
+  const r = run({ patch: patchOf(arg(OLD_DIGEST, '6.55.0'), arg(NEW_DIGEST, '6.56.0')) });
+  assert.equal(r.ok, true, r.problems.join('; '));
+});
+
+test('only the ARG GHOST_BASE line may be swapped, never a FROM, on either side', () => {
+  const argOld = `ARG GHOST_BASE=ghost:6.55.0-alpine@sha256:${OLD_DIGEST}`;
+  const argNew = `ARG GHOST_BASE=ghost:6.56.0-alpine@sha256:${NEW_DIGEST}`;
+  const fromOld = `FROM ghost:6.55.0-alpine@sha256:${OLD_DIGEST}`;
+  const fromNew = `FROM ghost:6.56.0-alpine@sha256:${NEW_DIGEST}`;
+  const refused = [
+    [argOld, fromNew],
+    [fromOld, argNew],
+    [fromOld, fromNew],
+    [argOld, `ARG OTHER=ghost:6.56.0-alpine@sha256:${NEW_DIGEST}`],
+  ];
+  for (const [before, after] of refused) {
+    const r = run({ patch: patchOf(before, after) });
+    assert.equal(r.ok, false, `${before} -> ${after} must be refused`);
+  }
+  assert.equal(run({ patch: patchOf(argOld, argNew) }).ok, true);
+});
+
 test('a change to a line other than FROM is refused', () => {
   const r = run({
     patch: patchOf('RUN apt-get update', 'RUN apt-get update && true'),
   });
   assert.equal(r.ok, false);
-  assert.match(r.problems.join(' '), /FROM image:tag@sha256:digest/);
+  assert.match(r.problems.join(' '), /ARG GHOST_BASE image:tag@sha256:digest/);
 });
 
 test('an image name change is refused even with a valid digest', () => {
   const r = run({
-    patch: patchOf(FROM_OLD, `FROM evil:6.56.0-alpine@sha256:${NEW_DIGEST}`),
+    patch: patchOf(FROM_OLD, `ARG GHOST_BASE=evil:6.56.0-alpine@sha256:${NEW_DIGEST}`),
   });
   assert.equal(r.ok, false);
   assert.match(r.problems.join(' '), /image name changed/);
@@ -165,6 +227,73 @@ index 1111111..2222222 100644
 test('a PR that changes nothing in the Dockerfile is refused', () => {
   const r = run({ nameStatus: '', patch: '' });
   assert.equal(r.ok, false);
+});
+
+test('the machine identity may bump the Dockerfile with a consistent pins file', () => {
+  const r = run();
+  assert.equal(r.ok, true, r.problems.join('; '));
+});
+
+test('a bump whose pins file names another Ghost version is refused', () => {
+  const r = run({ pinsAfter: pinsOf({ version: '6.57.0', digest: NEW_DIGEST }) });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /ghostVersion/);
+});
+
+test('a bump whose pins file names another source image digest is refused', () => {
+  const r = run({ pinsAfter: pinsOf({ version: '6.56.0', digest: 'c'.repeat(64) }) });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /sourceGhostImage/);
+});
+
+test('a pins file that changes a field outside the version, image and assets is refused', () => {
+  const after = JSON.parse(PINS_NEW);
+  after.servedFrom = 'somewhere else';
+  const r = run({ pinsAfter: JSON.stringify(after, null, 2) + '\n' });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /servedFrom/);
+});
+
+test('a pins file that changes the bundle identity, not only its pinned bytes, is refused', () => {
+  const r = run({
+    pinsAfter: pinsOf({ version: '6.56.0', digest: NEW_DIGEST, bundleKey: 'evil' }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /bundles/);
+});
+
+test('a pins file that gains or drops a top-level key is refused', () => {
+  const after = JSON.parse(PINS_NEW);
+  after.extra = 1;
+  const r = run({ pinsAfter: JSON.stringify(after) });
+  assert.equal(r.ok, false);
+});
+
+test('a third file beside the Dockerfile and pins file is refused', () => {
+  const r = run({ nameStatus: `${NAME_OK}M\tapp.js\n` });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /exactly one modified Dockerfile/);
+});
+
+test('a Dockerfile-only bump without its pins file is refused', () => {
+  const r = run({ nameStatus: 'M\tDockerfile\n' });
+  assert.equal(r.ok, false);
+});
+
+test('a pins file changed by an author who is not the machine identity is refused', () => {
+  const r = run({
+    author: 'someone-else',
+    nameStatus: 'M\twidgets/pins.json\n',
+    patch: '',
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /widgets\/pins\.json may change only by/);
+});
+
+test('a non-machine author who does not touch the pins file still passes', () => {
+  const r = run({ author: 'someone-else', nameStatus: 'M\tREADME.md\n', patch: '' });
+  assert.equal(r.applies, false);
+  assert.equal(r.ok, true);
 });
 
 // Integration: a scratch repository plays the pull request. The script is run
@@ -206,6 +335,7 @@ function prFixture(editPr) {
   const repo = scratchRepo();
   try {
     repo.write('Dockerfile', `${FROM_OLD}\nRUN true\n`);
+    repo.write('widgets/pins.json', PINS_OLD);
     repo.write('scripts/digest-line-scope.js', 'export const check = 1;\n');
     repo.write('.github/workflows/digest-line-scope.yml', 'name: x\n');
     const base = repo.commit('base');
@@ -224,7 +354,10 @@ function cleanup(repo) {
 }
 
 test('integration: a clean digest bump passes the base-branch check', () => {
-  const r = prFixture((repo) => repo.write('Dockerfile', `${FROM_NEW}\nRUN true\n`));
+  const r = prFixture((repo) => {
+    repo.write('Dockerfile', `${FROM_NEW}\nRUN true\n`);
+    repo.write('widgets/pins.json', PINS_NEW);
+  });
   try {
     assert.equal(r.result.status, 0, r.result.stdout + r.result.stderr);
     assert.match(r.result.stdout, /PASS: compared identity digest-bump-bot\[bot\]/);
@@ -236,6 +369,7 @@ test('integration: a clean digest bump passes the base-branch check', () => {
 test('integration: a PR that edits the check script alongside the bump is refused', () => {
   const r = prFixture((repo) => {
     repo.write('Dockerfile', `${FROM_NEW}\nRUN true\n`);
+    repo.write('widgets/pins.json', PINS_NEW);
     repo.write('scripts/digest-line-scope.js', 'process.exit(0);\n');
   });
   try {
@@ -259,6 +393,7 @@ test('integration: a PR that edits only the check script is refused', () => {
 test('integration: a PR that edits the workflow file is refused', () => {
   const r = prFixture((repo) => {
     repo.write('Dockerfile', `${FROM_NEW}\nRUN true\n`);
+    repo.write('widgets/pins.json', PINS_NEW);
     repo.write('.github/workflows/digest-line-scope.yml', 'name: no-op\n');
   });
   try {
@@ -325,4 +460,76 @@ test('the workflow runs from the base branch, reads the head only as data, and h
     assert.match(m[1], /@[0-9a-f]{40}$/, `unpinned action ${m[1]}`);
   }
   assert.doesNotMatch(text, /cache:|upload-artifact|download-artifact/);
+});
+
+// Bundle rows are the pinned assets. A bump may move the version only: the row's
+// keys, its names and its count stay as main has them, and its sourceUrl keeps
+// the host and path, changing only the version segment.
+function withBundles(mutate) {
+  const o = JSON.parse(PINS_NEW);
+  mutate(o.bundles);
+  return JSON.stringify(o, null, 2) + '\n';
+}
+
+test('a bundle row whose sourceUrl moves to another host is refused', () => {
+  const r = run({
+    pinsAfter: withBundles((b) => {
+      b[0].sourceUrl = b[0].sourceUrl.replace('cdn.jsdelivr.net', 'evil.example');
+    }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /sourceUrl/);
+});
+
+test('a bundle row whose sourceUrl moves to another path is refused', () => {
+  const r = run({
+    pinsAfter: withBundles((b) => {
+      b[0].sourceUrl = b[0].sourceUrl.replace('/ghost/portal@', '/ghost/other@');
+    }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /sourceUrl/);
+});
+
+test('a bundle row with an injected key is refused', () => {
+  const r = run({
+    pinsAfter: withBundles((b) => {
+      b[0].injected = 'x';
+    }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /keys/);
+});
+
+test('a dropped bundle row is refused', () => {
+  const r = run({
+    pinsAfter: withBundles((b) => {
+      b.length = 0;
+    }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /number of rows/);
+});
+
+test('an added bundle row is refused', () => {
+  const r = run({
+    pinsAfter: withBundles((b) => {
+      b.push({ ...b[0] });
+    }),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /number of rows/);
+});
+
+test('a bundle row whose only changes are its version, sha and size passes', () => {
+  const r = run({
+    pinsAfter: withBundles((b) => {
+      b[0].sourceUrl = b[0].sourceUrl.replace('@~2.72', '@~2.73');
+      b[0].resolvedFrom = 'portal@~2.73';
+      b[0].resolvedVersion = '2.73.0';
+      b[0].sha384 = 'sha384-' + 'A'.repeat(64);
+      b[0].bytes = 2600000;
+    }),
+  });
+  assert.equal(r.ok, true, r.problems.join('; '));
 });

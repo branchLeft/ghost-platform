@@ -260,7 +260,7 @@ export type SafetySpec = {
 };
 
 /**
- * The descriptor's sending identity: a demo carries only a local part, a tenant signs its own domain.
+ * The descriptor's sending identity: a demo carries only a local part, a tenant signs its own domain, a site sends from its own slug's subdomain.
  */
 export type SendingIdentitySpec = {
     kind: 'demo';
@@ -269,6 +269,9 @@ export type SendingIdentitySpec = {
     dkimSelector: string;
     domain: string;
     kind: 'tenant';
+} | {
+    kind: 'site';
+    slug: string;
 };
 
 export type SlotColourPhase = {

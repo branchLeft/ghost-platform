@@ -124,7 +124,13 @@ jobs:
       - name: Check the record the way the attestation step does
         run: |
           set -euo pipefail
-          digest="$(sed -n 's/^FROM .*@\(sha256:[0-9a-f]\{64\}\).*/\1/p' Dockerfile | head -n 1)"
+          # The first FROM names ${GHOST_BASE}; its digest is on the ARG line.
+          first_from="$(grep -m1 '^FROM ' Dockerfile)"
+          case "$first_from" in
+            *'${GHOST_BASE}'*) image="$(sed -n 's/^ARG GHOST_BASE=\([^[:space:]]*\)[[:space:]]*$/\1/p' Dockerfile | head -n 1)" ;;
+            *) image="$first_from" ;;
+          esac
+          digest="$(printf '%s\n' "$image" | sed -n 's/.*@\(sha256:[0-9a-f]\{64\}\).*/\1/p' | head -n 1)"
           test -n "$digest"
           node gate-set/gate-set.mjs verify --report "$RUNNER_TEMP/gate-report-${digest#sha256:}.json" --digest "$digest"
 

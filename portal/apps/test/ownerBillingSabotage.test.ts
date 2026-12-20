@@ -68,7 +68,11 @@ describe('sabotage: the change action checks the organisation itself', () => {
         return Promise.resolve({});
       },
       listOverdue: () => Promise.resolve([]),
-    } as unknown as Pick<OwnerDb, 'setPaymentState' | 'setBillingReference' | 'listOverdue'>;
+      listBilling: () => Promise.resolve([]),
+    } as unknown as Pick<
+      OwnerDb,
+      'setPaymentState' | 'setBillingReference' | 'listOverdue' | 'listBilling'
+    >;
     const action = make(db, OWNER_ORG).actions['/billing/state'];
     let outcome: string;
     try {

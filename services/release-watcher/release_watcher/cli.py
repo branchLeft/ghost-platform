@@ -7,6 +7,7 @@ import time
 
 from release_watcher import core
 from release_watcher.clients import DockerHubRegistry, GitHubApi
+from release_watcher.pins import PINS_PATH, regenerate
 
 BRANCH_PREFIX = "release-watcher/ghost-"
 PR_BASE = "main"
@@ -18,18 +19,33 @@ def line_branch(pin):
     return f"{BRANCH_PREFIX}{pin.version[0]}"
 
 
+def recreate_stale_branch(github, branch, main_sha):
+    """Replace a stale watcher branch with one cut from main's tip.
+
+    The branch is deleted before its PR is closed. If the delete fails, the PR is
+    still open, so a rerun updates it instead of reading a closed PR as the owner's
+    choice. Only ever a release-watcher branch: the name comes from line_branch, and
+    this refuses anything else before it deletes a thing.
+    """
+    if not branch.startswith(BRANCH_PREFIX):
+        raise RuntimeError(f"refusing to recreate {branch}: not a release-watcher branch")
+    pulls = github.list_pulls(branch, "open")
+    github.delete_branch(branch)
+    for pull in pulls:
+        github.close_pull(pull["number"])
+    if not github.create_branch(branch, main_sha):
+        raise RuntimeError(f"{branch} still exists after its delete; not continuing")
+
+
 def check_existing_branch(github, branch, main_sha):
-    """A kept branch must sit on main's current tip and change only the Dockerfile."""
+    """A kept branch that is current with main must change only the Dockerfile."""
     comparison = github.compare(main_sha, branch)
-    if comparison["behind_by"] > 0:
-        raise RuntimeError(
-            f"{branch} is {comparison['behind_by']} commit(s) behind main; the owner deletes "
-            "the branch and the next run recreates it from main"
-        )
-    other = [f["filename"] for f in comparison.get("files", []) if f["filename"] != DOCKERFILE_PATH]
+    allowed = (DOCKERFILE_PATH, PINS_PATH)
+    other = [f["filename"] for f in comparison.get("files", []) if f["filename"] not in allowed]
     if other:
         raise RuntimeError(
-            f"{branch} changes files other than {DOCKERFILE_PATH}: {', '.join(other)}; refusing"
+            f"{branch} changes files other than {DOCKERFILE_PATH} and {PINS_PATH}: "
+            f"{', '.join(other)}; refusing"
         )
 
 
@@ -38,7 +54,21 @@ def reconcile_pr(github, main_text, main_sha, pin, decision):
     branch = line_branch(pin)
     created = github.create_branch(branch, main_sha)
     if not created:
-        check_existing_branch(github, branch, main_sha)
+        if github.compare(main_sha, branch)["behind_by"] > 0:
+            stale_text = github.read_file(DOCKERFILE_PATH, branch)
+            if (
+                not github.list_pulls(branch, "open")
+                and github.list_pulls(branch, "closed")
+                and core.apply_pin(stale_text, decision.pr_tag, decision.pr_digest) == stale_text
+            ):
+                return (
+                    f"not reopened: the PR for {decision.pr_tag} was closed without merging; "
+                    "a new tag or digest reopens it"
+                )
+            recreate_stale_branch(github, branch, main_sha)
+            created = True
+        else:
+            check_existing_branch(github, branch, main_sha)
     branch_text = main_text if created else github.read_file(DOCKERFILE_PATH, branch)
     if core.without_from_line(branch_text) != core.without_from_line(main_text):
         raise RuntimeError(
@@ -54,15 +84,25 @@ def reconcile_pr(github, main_text, main_sha, pin, decision):
                 "a new tag or digest reopens it"
             )
 
+    # The pins are regenerated from the new Dockerfile before anything is committed,
+    # so a failed regeneration leaves the branch as it was. A rerun compares again.
+    target_pins = regenerate(target_text)
+    branch_pins = github.read_file(PINS_PATH, branch)
     if target_text != branch_text:
         blob = github.file_blob_sha(DOCKERFILE_PATH, branch)
         github.commit_file(
             DOCKERFILE_PATH, branch, blob, target_text, f"Move Ghost base image to {decision.pr_tag}"
         )
+    if target_pins != branch_pins:
+        blob = github.file_blob_sha(PINS_PATH, branch)
+        github.commit_file(
+            PINS_PATH, branch, blob, target_pins, f"Regenerate widget pins for {decision.pr_tag}"
+        )
     title = f"Move Ghost base image to {decision.pr_tag}"
     body = (
         f"Moves the Ghost base image to `ghost:{decision.pr_tag}` at `{decision.pr_digest}`.\n\n"
-        "Opened by the release watcher. Only the `FROM` line of `Dockerfile` changes. "
+        "Opened by the release watcher. Only the `ARG GHOST_BASE` line of `Dockerfile` changes, "
+        f"and `{PINS_PATH}` is regenerated from it. "
         "The watcher updates this PR in place for later tags or digests on the same major line.\n"
     )
     if open_pulls:
@@ -83,7 +123,7 @@ def main(argv=None):
     pin = core.read_pin(dockerfile_text)
 
     registry = DockerHubRegistry()
-    decision = core.decide(pin, registry.list_tags(), registry.resolve_digest)
+    decision = core.decide(pin, registry.list_tags(), registry.resolve_digest, registry.platforms)
 
     notes = [decision.reason]
     if decision.notify_major is not None:

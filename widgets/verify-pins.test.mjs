@@ -175,7 +175,10 @@ test('SABOTAGE (CLI): a Dockerfile moved to another Ghost release fails the buil
     const text = await readFile(dockerfile, 'utf8');
     await writeFile(
       dockerfile,
-      text.replace(/^FROM ghost:\d+\.\d+\.\d+-alpine@/m, 'FROM ghost:9.9.9-alpine@')
+      text.replace(
+        /^ARG GHOST_BASE=ghost:\d+\.\d+\.\d+-alpine@/m,
+        'ARG GHOST_BASE=ghost:9.9.9-alpine@'
+      )
     );
 
     await assert.rejects(
@@ -200,7 +203,7 @@ test('SABOTAGE: a re-pointed base image digest at the same Ghost version is flag
     const text = await readFile(dockerfile, 'utf8');
     await writeFile(
       dockerfile,
-      text.replace(/^(FROM ghost:\S+@sha256:)[0-9a-f]{64}$/m, `$1${'0'.repeat(64)}`)
+      text.replace(/^(ARG GHOST_BASE=ghost:\S+@sha256:)[0-9a-f]{64}$/m, `$1${'0'.repeat(64)}`)
     );
 
     const drift = await verifyGhostAlignment(scratch);

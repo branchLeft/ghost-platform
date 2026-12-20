@@ -330,6 +330,25 @@ written. Nothing reads it here: a root program on the control host checks it and
 portal's recorder (`portal/apps/src/placement`), which fills a port and uid that are empty and does
 nothing else. The controller holds no database login for this and cannot change the register.
 
+### The read-only plan (`--plan`, `src/planMode.ts`)
+
+`provisioning-controller --config FILE --plan` is the dry run over whatever source the configuration
+names: the files, or the database when `source` is `database`. It loads the approvals and the
+register exactly as the run would, calls the planners for each approval (`planOnboarding` for the
+onboarding scopes, `planDeparture` for the departure scope, and a refusal named as
+`ApprovalScopeError` for any other mix, as the executor refuses it), and prints one JSON line:
+`{"source","register_rows","approvals","planned","refused"}`. `planned[i]` is the list of step ids
+approval `i` would run, in order, and is empty when `refused` names that index with the error's class.
+No tenant name, id, folder, path or secret is printed. It exits 0 once it has read its inputs (a
+refusal is reported in the line, not as a failure), 3 for a configuration it cannot use, and 4 for
+anything else.
+
+It is read-only by construction: it never builds the host ports, never constructs the state store,
+never calls an executor, and writes no file. Its test (`test/unit/planMode.test.ts`) replaces the
+executors and the state store with recorders and fails if either is reached; it also checks that no
+host program ran and that no state file appeared. A database source is read through the same
+read-only adapters the run uses, and every statement it sends is a read.
+
 ## Part 3: the provisioning API contract and its mock
 
 `openapi.yaml` is the contract the customer portal and the owner console are
@@ -553,6 +572,9 @@ standard input. It is selected for the app host only when the configuration has 
 
 `node dist/bin.js --config <file> --approval-id <id>` runs one approval to done
 or to the step that stopped it. The approval id is the only per-run input.
+
+`node dist/bin.js --config <file> --plan` prints what each approval would do and changes nothing (see
+"The read-only plan" above).
 
 - **Configuration** (`src/runConfig.ts`): absolute `stateFile`; where the approvals and the
   register are read from (`source`, below); `hosts`, a map from entry point to `{ argv, timeoutMs? }`;

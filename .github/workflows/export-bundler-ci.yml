@@ -30,6 +30,14 @@ on:
   # above miss.
   schedule:
     - cron: '15 4 * * 1'
+  # A manual run. With sabotage set, the live proof runs with its media
+  # sabotage switch on, and the job passes only if the proof goes red.
+  workflow_dispatch:
+    inputs:
+      sabotage:
+        description: 'Run the live proof with EXPORT_PROOF_MEDIA_500=1 and expect it to fail'
+        type: boolean
+        default: false
 
 # `packages: read` because this service takes a dev dependency on
 # `@branchleft/tsconfig`, which is hosted on GitHub Packages and answers 401
@@ -135,5 +143,42 @@ jobs:
         run: docker build -t ghost-platform:local .
 
       - name: Run the live proof
+        if: ${{ !inputs.sabotage }}
         run: |
           NODE_BIN_DIR="$(dirname "$(command -v node)")" ./scripts/test-export-bundler.sh ghost-platform:local
+
+      # Dispatched with sabotage: the proof must go red. A pass here means the
+      # media sabotage switch did not reach the proof, so the job fails.
+      - name: 'Sabotage: expect the export proof to fail'
+        if: ${{ inputs.sabotage }}
+        env:
+          EXPORT_PROOF_MEDIA_500: '1'
+        run: |
+          log="$RUNNER_TEMP/sabotage-proof.log"
+          set +e
+          NODE_BIN_DIR="$(dirname "$(command -v node)")" ./scripts/test-export-bundler.sh ghost-platform:local >"$log" 2>&1
+          status=$?
+          set -e
+          cat "$log"
+          if [ "$status" -eq 0 ]; then
+            echo "::error::sabotage run passed: the export proof did not fail under EXPORT_PROOF_MEDIA_500=1"
+            exit 1
+          fi
+          # The sabotage passes only when all of these hold: the proof failed
+          # on its HEAD check, the sabotage switch was announced, and the fake
+          # storage really answered 500 to a HEAD for the video key (the
+          # request log is printed on the FAIL line). An early infrastructure
+          # failure shows "(no requests)" and fails here.
+          if ! grep -qF "FAIL: the fake storage did not answer 200 to a HEAD for both objects" "$log"; then
+            echo "::error::sabotage run exited $status without the media HEAD failure line; the failure is not the proof's sabotage"
+            exit 1
+          fi
+          if ! grep -qF "SABOTAGE: the fake storage answers 500 for content/media/proof-video.mp4" "$log"; then
+            echo "::error::sabotage switch was never announced; the sabotage did not run"
+            exit 1
+          fi
+          if ! grep -qE "^HEAD /media-proof-[0-9]+/content/media/proof-video\.mp4 500$" "$log"; then
+            echo "::error::no HEAD answered 500 for the video key in the request log; the sabotage did not take effect"
+            exit 1
+          fi
+          echo "Export proof failed on its media HEAD check with a 500 answer under sabotage, as expected."

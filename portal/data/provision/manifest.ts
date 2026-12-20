@@ -206,6 +206,8 @@ const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
 const DEMO_END = '0027_demo_end_request';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
+/** An abandoned sign-up frees its name after 30 days. */
+const SIGNUP_EXPIRY = '0030_signup_expiry';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -338,13 +340,26 @@ export function manifest(major: number, database: string): readonly ManifestObje
       grants: [],
     },
     // The sign-up: makes the register row and its account for a visitor, which the
-    // visitor-facing role holds no privilege to do. Nobody holds EXECUTE on it here;
-    // giving it to the front door's role is a separate change.
+    // visitor-facing role holds no privilege to do. The front door's login (the
+    // prospect role, and nothing else) may call it and nothing more. The grant is
+    // part of the object's entry, so it is given when migration TENANT_SIGNUP creates
+    // the function, and a principal created later is given it by catch-up only once
+    // that migration is applied. Before it, the function does not exist and no
+    // statement is made, so the principals step and the migration can run in either
+    // order without a refusal.
     {
       kind: 'function',
       identity: 'portal.accept_signup(pg_catalog.text,pg_catalog.text)',
       since: TENANT_SIGNUP,
-      grants: [],
+      grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
+    },
+    // Frees the sign-ups nobody approved or paid for in 30 days. Only the owner role's
+    // console timer calls it; it takes no argument, so no caller can shorten the term.
+    {
+      kind: 'function',
+      identity: 'portal.expire_signups()',
+      since: SIGNUP_EXPIRY,
+      grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
     },
     {
       kind: 'schema',
@@ -424,7 +439,7 @@ export function manifest(major: number, database: string): readonly ManifestObje
         },
       ],
     },
-    // The owner's approvals, append-only. OwnerDb.recordApproval inserts what the
+    // The owner's approvals, append-only. OwnerDb.approveAndPlace inserts what the
     // provisioning API returned and reads it back; the controller reads. No role
     // holds UPDATE or DELETE, and the triggers refuse both to the table's owner too.
     {
@@ -881,6 +896,12 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=f2a930953026a2a360bd86d071640e87f996b5a23da9d54d0586615d0edb3eec lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.expire_signups()': {
+    since: SIGNUP_EXPIRY,
+    definer: true,
+    fingerprint:
+      'src=48d2cfdf4903b5ae26296fe812f4f9705655888b49d1c78b80b3f73d21fb5bb1 lang=plpgsql volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_address()': {
     since: STATUS_READ,

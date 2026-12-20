@@ -21,6 +21,9 @@ import time
 from pathlib import Path
 from typing import Callable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import probe_private_packages as probe  # noqa: E402
+
 DEFAULT_LIST = Path(__file__).resolve().parent.parent / ".github" / "image-mirror" / "images.json"
 DIGEST = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
 NAME = re.compile(r"\A[a-z0-9]+(-[a-z0-9]+)*\Z")
@@ -127,6 +130,61 @@ def mirror_one(
     return True
 
 
+# (repo path under the owner, e.g. branchleft/mirror-private2/ghost) -> anonymous verdict
+Check = Callable[[str], probe.Result]
+GHCR_HOST = "ghcr.io"
+
+
+def default_check(repo: str) -> probe.Result:
+    return probe.check_package(probe.HttpsTransport(), GHCR_HOST, repo)
+
+
+def repo_path(registry: str, name: str) -> str:
+    return registry.split("/", 1)[1] + "/" + name
+
+
+NEW_PACKAGE_REFUSAL = (
+    "{name} does not exist yet, and new packages need allow_new_packages. "
+    "Only after the org's package creation is set to private-only."
+)
+
+
+def pre_push_gate(registry: str, name: str, check: Check, allow_new: bool) -> tuple[str | None, bool]:
+    """Return (refusal or None, whether this push creates the package).
+
+    Read by effect, before any push: an existing package must already refuse
+    an anonymous pull. A missing one is new and needs the dispatch input.
+    """
+    result = check(repo_path(registry, name))
+    if result.verdict is probe.Verdict.REFUSED:
+        return None, False
+    if result.verdict is probe.Verdict.SERVED:
+        return (
+            f"{name} is public, so the mirror will not add to it. The owner deletes it "
+            "and the next run republishes it private.",
+            False,
+        )
+    if result.verdict is probe.Verdict.MISSING:
+        if allow_new:
+            return None, True
+        return NEW_PACKAGE_REFUSAL.format(name=name), False
+    return f"{name}: visibility unknown before the push ({result.detail}); refusing.", False
+
+
+def post_push_gate(registry: str, name: str, check: Check) -> str | None:
+    """After the first push of a new package: it must refuse anonymous pulls."""
+    result = check(repo_path(registry, name))
+    if result.verdict is probe.Verdict.REFUSED:
+        return None
+    if result.verdict is probe.Verdict.SERVED:
+        return (
+            f"{name} was created PUBLIC by this run: the org's package creation allows "
+            "public packages. The owner deletes it; set package creation to private-only "
+            "before any new package is allowed."
+        )
+    return f"{name}: visibility unknown after the first push ({result.detail}); failing closed."
+
+
 def subprocess_runner(argv: list[str]) -> tuple[int, bytes, str]:
     done = subprocess.run(argv, capture_output=True, check=False)
     return done.returncode, done.stdout, done.stderr.decode(errors="replace")
@@ -142,12 +200,22 @@ def dry_run_lines(registry: str, images: list[dict], crane: str) -> list[str]:
     return lines
 
 
-def main(argv: list[str], run: Runner = subprocess_runner, sleep: Callable[[float], None] = time.sleep) -> int:
+def main(
+    argv: list[str],
+    run: Runner = subprocess_runner,
+    sleep: Callable[[float], None] = time.sleep,
+    check: Check = default_check,
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--list", type=Path, default=DEFAULT_LIST)
     parser.add_argument("--crane", default="crane")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--only", help="mirror only the entries with this package name")
+    parser.add_argument(
+        "--allow-new-packages",
+        action="store_true",
+        help="allow a push that creates a package; only after the org's package creation is private-only",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -166,7 +234,21 @@ def main(argv: list[str], run: Runner = subprocess_runner, sleep: Callable[[floa
         print(f"dry run: {len(images)} entries, nothing was run")
         return 0
 
-    failed = [e for e in images if not mirror_one(registry, e, args.crane, run, sleep)]
+    failed: list[dict] = []
+    for entry in images:
+        refusal, is_new = pre_push_gate(registry, entry["name"], check, args.allow_new_packages)
+        if refusal is not None:
+            print(f"VISIBILITY REFUSED: {refusal}", file=sys.stderr)
+            failed.append(entry)
+            continue
+        if not mirror_one(registry, entry, args.crane, run, sleep):
+            failed.append(entry)
+            continue
+        if is_new:
+            refusal = post_push_gate(registry, entry["name"], check)
+            if refusal is not None:
+                print(f"VISIBILITY FAILED: {refusal}", file=sys.stderr)
+                return 1
     print(f"{len(images) - len(failed)}/{len(images)} entries verified")
     for entry in failed:
         print(f"FAILED: {entry['name']} {entry['digest']}", file=sys.stderr)

@@ -175,6 +175,12 @@ jobs:
           grep -q 'COMMAND=/usr/local/sbin/branchleft-slot 0 reset' /tmp/broker-journal.log
           grep -q 'session opened for user root' /tmp/broker-journal.log
 
+      - name: Dump the broker unit's status and journal when the proof failed
+        if: failure()
+        run: |
+          docker exec broker-boot-proof systemctl status branchleft-broker.service --no-pager || true
+          docker exec broker-boot-proof journalctl -u branchleft-broker.service --no-pager -n 200 || true
+
       - name: Clean up the container this job created
         if: always()
         run: docker rm -f broker-boot-proof || true

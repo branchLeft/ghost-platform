@@ -5,12 +5,16 @@ import tempfile
 import unittest
 from unittest import mock
 
-from release_watcher import cli
-from test_core import DIGESTS, PINNED_FROM, TAGS, from_line
+from release_watcher import cli, core
+from test_core import BASE_ARG, DIGESTS, PINNED_FROM, TAGS, from_line
 
 BRANCH = "release-watcher/ghost-6"
 MAIN_SHA = "a" * 40
-DOCKERFILE = "# header\n" + PINNED_FROM + "RUN echo kept\n"
+DOCKERFILE = "# header\n" + BASE_ARG + "RUN echo kept\n"
+
+
+def fake_regenerate(dockerfile_text):
+    return "pins of\n" + dockerfile_text
 
 
 class FakeRepo:
@@ -18,6 +22,8 @@ class FakeRepo:
 
     def __init__(self, main_text=DOCKERFILE):
         self.main_text = main_text
+        self.main_pins = "main pins\n"
+        self.pins = {}          # branch -> widgets/pins.json text
         self.branches = {}      # branch -> Dockerfile text
         self.pulls = []         # dicts with number, head, state, title
         self.fail = {}          # operation -> message, raised once then cleared
@@ -32,6 +38,8 @@ class FakeRepo:
 
     def compare(self, base, head):
         files = [{"filename": "Dockerfile"}] if self.branches.get(head) != self.main_text else []
+        if self.pins.get(head, self.main_pins) != self.main_pins:
+            files.append({"filename": cli.PINS_PATH})
         files += [{"filename": name} for name in sorted(self.extra_changes)]
         return {"behind_by": self.behind, "files": files}
 
@@ -46,6 +54,8 @@ class FakeRepo:
         return True
 
     def read_file(self, path, ref):
+        if path == cli.PINS_PATH:
+            return self.pins.get(ref, self.main_pins)
         return self.branches[ref]
 
     def file_blob_sha(self, path, ref):
@@ -53,7 +63,10 @@ class FakeRepo:
 
     def commit_file(self, path, branch, blob_sha, text, message):
         self._maybe_fail("commit")
-        self.branches[branch] = text
+        if path == cli.PINS_PATH:
+            self.pins[branch] = text
+        else:
+            self.branches[branch] = text
 
     def open_pull(self, branch, base, title, body):
         self._maybe_fail("pull")
@@ -71,6 +84,18 @@ class FakeRepo:
             if pull["number"] == number:
                 pull["state"] = "closed"
 
+    def close_pull(self, number):
+        self.close(number)
+
+    def delete_branch(self, branch):
+        self._maybe_fail("delete")
+        self.branches.pop(branch)
+        self.pins.pop(branch, None)
+        self.behind = 0
+        for pull in self.pulls:
+            if pull["head"] == branch and pull["state"] == "open":
+                pull["state"] = "closed"
+
 
 class FakeRegistry:
     tags = TAGS
@@ -85,9 +110,15 @@ class FakeRegistry:
     def resolve_digest(self, tag):
         return self.digests[tag]
 
+    def platforms(self, tag):
+        return {"linux/amd64", "linux/arm64"}
+
 
 class RunTests(unittest.TestCase):
     def setUp(self):
+        patcher = mock.patch.object(cli, "regenerate", fake_regenerate)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self._dir = tempfile.TemporaryDirectory()
         self.dockerfile = os.path.join(self._dir.name, "Dockerfile")
         self.metrics = os.path.join(self._dir.name, "release-watcher.prom")
@@ -132,7 +163,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(self.open_pulls()), 1)
         self.assertEqual(self.repo.branches[BRANCH],
-                         "# header\n" + from_line("6.69.0", DIGESTS["6.69.0-alpine"]) + "RUN echo kept\n")
+                         "# header\nARG GHOST_BASE=ghost:6.69.0-alpine@" + DIGESTS["6.69.0-alpine"] + "\nFROM ${GHOST_BASE}\nRUN echo kept\n")
 
     def test_a_403_on_pr_create_fails_the_run_and_writes_no_gauge(self):
         self.repo.fail["pull"] = "GitHub POST pulls failed: HTTP 403"
@@ -203,6 +234,18 @@ class RunTests(unittest.TestCase):
             self.run_cli()
         self.assertFalse(self.metrics_written())
 
+    def test_the_bump_commits_the_regenerated_pins_with_the_dockerfile(self):
+        code, _out = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.repo.pins[BRANCH], fake_regenerate(self.repo.branches[BRANCH]))
+
+    def test_a_failed_regeneration_opens_no_pr_and_writes_no_gauge(self):
+        with mock.patch.object(cli, "regenerate", side_effect=RuntimeError("fetch-pins.mjs failed")):
+            with self.assertRaises(RuntimeError):
+                self.run_cli()
+        self.assertEqual(self.repo.pulls, [])
+        self.assertFalse(self.metrics_written())
+
     def test_a_kept_branch_that_changes_another_file_is_refused(self):
         self.run_cli()
         self.repo.extra_changes = {"README.md"}
@@ -211,14 +254,47 @@ class RunTests(unittest.TestCase):
         self.assertIn("README.md", str(raised.exception))
         self.assertEqual(len(self.repo.pulls), 1)
 
-    def test_a_kept_branch_behind_main_is_refused_and_opens_nothing_new(self):
+    def test_a_kept_branch_behind_main_is_recreated_from_main_with_a_new_pr(self):
         self.run_cli()
-        self.repo.behind = 2
-        with self.assertRaises(RuntimeError) as raised:
-            self.run_cli()
-        self.assertIn("behind main", str(raised.exception))
-        self.assertEqual(len(self.repo.pulls), 1)
+        self.repo.behind = 1
+        self.repo.branches[BRANCH] = DOCKERFILE + "RUN stale commit\n"
+        code, _ = self.run_cli()
+        self.assertEqual(code, 0)
+        branch_text = self.repo.branches[BRANCH]
+        self.assertNotIn("RUN stale commit", branch_text)
+        self.assertEqual(core.without_from_line(branch_text), core.without_from_line(self.repo.main_text))
+        self.assertEqual(self.repo.behind, 0)
+        self.assertEqual([p["number"] for p in self.open_pulls()], [2])
         self.assertEqual(self.repo.updates, [])
+
+    def test_a_stale_branch_whose_pr_was_closed_unmerged_is_not_reopened(self):
+        self.run_cli()
+        self.repo.close(1)
+        self.repo.behind = 1
+        _, out = self.run_cli()
+        self.assertIn("not reopened", out)
+        self.assertEqual(self.open_pulls(), [])
+        self.assertEqual(len(self.repo.pulls), 1)
+
+    def test_a_failed_delete_of_a_stale_branch_is_not_read_as_an_owner_close(self):
+        self.run_cli()
+        self.repo.behind = 1
+        self.repo.branches[BRANCH] = DOCKERFILE + "RUN stale commit\n"
+        self.repo.fail["delete"] = "delete refused"
+        with self.assertRaises(RuntimeError):
+            self.run_cli()
+        self.assertEqual([p["number"] for p in self.open_pulls()], [1])
+        _, out = self.run_cli()
+        self.assertNotIn("not reopened", out)
+        self.assertEqual(core.without_from_line(self.repo.branches[BRANCH]),
+                         core.without_from_line(self.repo.main_text))
+        self.assertEqual([p["number"] for p in self.open_pulls()], [2])
+
+    def test_recreate_refuses_a_branch_that_is_not_a_release_watcher_branch(self):
+        self.repo.branches["main"] = self.repo.main_text
+        with self.assertRaises(RuntimeError):
+            cli.recreate_stale_branch(self.repo, "main", MAIN_SHA)
+        self.assertIn("main", self.repo.branches)
 
     def test_a_run_without_a_token_says_it_cannot_open_prs_in_the_gauge(self):
         self.run_cli(token=None)

@@ -135,18 +135,67 @@ or reserved name once case, hyphens and look-alike characters are set aside
 (`signup_name_lookalike`: `0` as `o`, `1` and `i` as `l`, `rn` as `m`, `vv` as `w`;
 `portal.name_skeleton`). Sign-ups run one at a time under an advisory lock, so
 look-alike spellings sent together give one winner. No role can delete a register row, so
-the name of an abandoned sign-up or of a tenant that left is never given back; nothing
-expires an abandoned sign-up (undecided). At most 500 sign-ups wait unapproved: past
+the name of a tenant that left is never given back. An abandoned sign-up is: see
+"Expiry" below. At most 500 sign-ups wait unapproved: past
 that the function refuses a new one (`signup_capacity`, with a `signup_capacity`
 warning line in the server log to alert on) and still answers a repeat, so strangers
 cannot fill the register the approval API reads (it stops answering above 10,000 rows).
 The reserved names are read by a test from `infra/hosts/projects.ts`, the placement
 rings, the tiers and the products, which fails when one is not reserved.
 
-Nobody holds EXECUTE on `portal.accept_signup` in the manifest: giving it to
-`portal_prospect` is one manifest line in its own small change (an agent merge, no
-CODEOWNERS path). The organisation is attached, and the place allocated, by later steps;
-nothing here creates either.
+**Expiry.** A sign-up the owner has not approved and whose invoice is not recorded as paid
+is let go 30 days after it was made: `portal.expire_signups()` (migration 0030) removes its
+register row, history, unpaid billing record and account, so the name and the identity are
+free again and its place among the 500 comes back. The 30 days is one named constant inside
+the function, which takes no argument. It is the owner role's alone. Never let go: a sign-up
+with any approval the database holds (approvals are never removed, so an approved customer
+keeps the name even after leaving), one with a billing record that says paid, one not made by
+a sign-up (no key), one that has a place or a site (any placement column set: approved or
+not), one with any other record naming it (an erasure request, say) and one whose account
+already names a real identity organisation. The last three are counted as held back in the
+function's answer and left alone: a real organisation exists only in the identity service,
+and removing it needs the identity command, which does not do that yet. An organisation is
+made only after approval, so in practice an expired sign-up still holds its `pending:`
+placeholder. The function takes the lock `accept_signup` takes, then each sign-up's register
+row and billing row `FOR UPDATE` (a payment or an approval needs the same rows, an approval
+through its foreign key), and decides from rows read after the locks are won, so a payment or
+an approval already in flight is committed first and wins; one that arrives after the row is
+gone is refused by its own foreign key.
+
+The function sees only approvals in this database, and the approval API (the provisioning
+API) can hold one this database does not: a write that was lost, or an approval given on the
+last day. So the console never calls it on its own. Its timer (every 15 minutes and at start,
+only where the API is configured) runs one tick: it takes the console's in-process sign-up
+lock, reads the API's approvals afresh and writes every one into this table (the reconcile),
+and only if that read and every write succeeded does it call the function. An unreadable API
+or one unwritten approval frees nothing that tick, and the log says why. The Approve action
+takes the same lock, so no approval is sent while a tick decides, and it first asks the
+register whether the sign-up still exists: a freed one is never offered in the queue and an
+approval for it is refused at once, by a named page, before the API is asked. This holds for
+one console process, the only sender of approvals. If an approval for a freed sign-up
+turns up anyway, the reconcile reports it once as a named fault and keeps it: it is tried
+again at every pass, and when the register row appears it is written and that is reported
+once. While there is no row it does not hold the expiry back (there is nothing to free); an
+approval that fails for any other reason does, and the log says so at every tick. The others
+go on. A payment or invoice reference for a freed sign-up is refused by a named page
+and logged as a billing fault, never dropped silently. The console cannot tell a freed
+sign-up from an id that never existed.
+
+What remains of a freed sign-up, and where: database backups keep its rows until the backup
+expires; the approval API keeps its own request and approval records (it has no delete), which
+is why a late approval can still be listed there; the owner's invoicing tool keeps any
+invoice raised there, which this database never held; and the identity service keeps a real
+organisation if one was made, which is held back here, not removed. Nothing about a freed
+sign-up stays in this database's live tables.
+
+`portal.accept_signup` is executable by `portal_prospect` alone, and by no other role: the
+manifest's entry for it gives that one EXECUTE grant. The grant sits in the entry for
+`0029_tenant_signup`, so the migration that creates the function gives it, and a prospect
+login created later gets it by catch-up only once that migration is applied. Before the
+migration the function does not exist and nothing is granted, so the principals step and
+the migration run in either order without a refusal (`signupGrant.test.ts`). The
+organisation is attached, and the place allocated, by later steps; nothing here creates
+either.
 
 ### Raw SQL
 
@@ -356,8 +405,8 @@ and `provisioningFactsOf`.
 `approval_id` the provisioning API issued, the `tenant_id`, `approved_at`, and
 `scopes` (the three onboarding scopes together, or `departure` alone). The
 console writes the approval the API answered with, once, through
-`OwnerDb.recordApproval`, which is idempotent on the id and refuses
-(`ApprovalConflictError`) a second write of the same id that differs. The owner
+`OwnerDb.approveAndPlace`, the only way in, which is idempotent on the id and
+refuses (`ApprovalConflictError`) a second write of the same id that differs. The owner
 role is the table's only writer. Nothing can change or remove a row: no role
 holds `UPDATE`, `DELETE` or `TRUNCATE` on it, and a trigger on each of the three
 refuses them for any role, the table's owner included (`restrict_violation`).
@@ -398,6 +447,28 @@ is refused: a tenant that once held a host, or whose departure is recorded, gets
 no place (`TenantReturnRefusedError`, never retried). A departure, and a demo slot, are recorded and
 placed nowhere. The port and uid are not set: the app host's claim is their
 authority. It uses only the owner role's existing grants.
+
+**The approval checks payment and sign-in.** Before it places or records a new
+approval for a real tenant, `approveAndPlace` holds three rules (`approvalChecks.ts`,
+the one place that decides them), with or without estate settings: the settings
+decide only whether a place is allocated. The tenant has paid: no billing record means
+unpaid, and `unpaid` and `overdue` are refused (`TenantNotPaidError`). Its identity
+organisation is a real id (no colon) or a well-formed `pending:` placeholder (the
+`pending:` mark and 64 lower-case hex digits, `isPendingOrganisation`) whose
+account holds the same digits as its `signup_key`, since the sign-in job finds the
+sign-up by that key and a placeholder without it can never be given an organisation;
+`none:` and anything else is refused
+(`TenantSignInNotReadyError`), except the estate's own demo-tenant at slot 0 under
+`none:demo-tenant`, which needs neither. A real tenant has a name
+(`TenantNameMissingError`). Payment is named first, then the name, then sign-in.
+A refusal records nothing and places nothing, and a tenant that pays or is given an
+organisation later is approved by the same approval. A replay of an approval already
+recorded for a placed tenant is never refused, so a tenant that went overdue afterwards
+keeps its approval. A departure and a demo slot are checked for neither.
+`OwnerDb.approvalReadinessOf(tenant, estate)` reads the same rules, and whether a
+place is free, for the console to show and to check first; the write still decides.
+`OwnerDb.markPaid(tenant, reference)` writes the invoice reference and the paid state
+in one statement, so it is safe to repeat and never leaves one without the other.
 
 **The controller role.** `portal_controller` is a fifth role with one login. It
 holds `SELECT` and nothing else: every row of the register but only the columns

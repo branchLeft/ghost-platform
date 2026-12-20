@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 // The digest the image scan was run against. The Dockerfile must pin exactly
 // this digest, so the scan's findings describe the base that ships.
 const SCANNED_BASE_DIGEST =
-  'sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c';
+  'sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dockerfile = readFileSync(resolve(here, '../../Dockerfile'), 'utf8');
@@ -19,11 +19,11 @@ describe('Dockerfile base image', () => {
   it('pins the base by digest, not by tag alone', () => {
     const froms = fromLines(dockerfile);
     expect(froms).toHaveLength(1);
-    expect(froms[0]).toMatch(/^FROM node:[0-9.]+-alpine@sha256:[0-9a-f]{64}$/);
+    expect(froms[0]).toMatch(/^FROM node:[0-9.]+-alpine[0-9.]*@sha256:[0-9a-f]{64}$/);
   });
 
   it('pins the digest the image scan was run against', () => {
-    expect(fromLines(dockerfile)[0]).toBe(`FROM node:26.13.1-alpine@${SCANNED_BASE_DIGEST}`);
+    expect(fromLines(dockerfile)[0]).toBe(`FROM node:26.15.0-alpine3.24@${SCANNED_BASE_DIGEST}`);
   });
 
   it('upgrades zlib before the package manager is used', () => {

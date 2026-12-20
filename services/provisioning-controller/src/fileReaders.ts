@@ -101,6 +101,13 @@ export class FileApprovalLedger implements ApprovalLedger {
     if (matches.length > 1) throw new TrustedFileError(this.path, 'an approval id appears twice');
     return matches[0];
   }
+
+  /** Every approval in the file, for the read-only plan mode. Nothing is written. */
+  async list(): Promise<RecordedApproval[]> {
+    return listAt(this.path, await readTrustedJson(this.path), 'approvals').map((a) =>
+      asApproval(this.path, a)
+    );
+  }
 }
 
 export class FileRegisterReader implements TenantRegisterReader {
@@ -113,5 +120,12 @@ export class FileRegisterReader implements TenantRegisterReader {
     const matches = all.filter((e) => e.tenantId === tenantId);
     if (matches.length > 1) throw new TrustedFileError(this.path, 'a tenant appears twice');
     return matches[0];
+  }
+
+  /** Every entry in the file, for the read-only plan mode. Nothing is written. */
+  async list(): Promise<RegisterEntry[]> {
+    return listAt(this.path, await readTrustedJson(this.path), 'entries').map((e) =>
+      asEntry(this.path, e)
+    );
   }
 }

@@ -15,13 +15,25 @@ import { createApprovalReconciler } from './approvalReconcile.js';
 import { createDeparturesScreen, DEPARTURES_PATH } from './departuresScreen.js';
 import { createBillingScreen } from './billingScreen.js';
 import { createDocumentsScreen } from './documentsScreen.js';
+import { createSettingsScreen } from './settingsScreen.js';
 import {
   approvalRecorder,
   createRequestsScreen,
   QUEUE_PATH,
+  WAITING_STEPS,
   type ProvisioningOptions,
+  type WaitingStep,
 } from './requestsScreen.js';
+import { createSignupLock, type SignupLock } from './signupLock.js';
 import { createTicketsScreen } from './ticketsScreen.js';
+
+/** The line under a list for approvals the API has and the database is holding back, by reason. */
+const WAITING_NOTICE: Readonly<Record<WaitingStep, string>> = {
+  'not-paid': 'APPROVALS_WAITING_NOT_PAID',
+  'name-missing': 'APPROVALS_WAITING_NO_NAME',
+  'sign-in-not-ready': 'APPROVALS_WAITING_SIGN_IN',
+  'no-free-place': 'APPROVALS_WAITING_NO_FREE_PLACE',
+};
 
 export interface OwnerConsoleOptions {
   readonly issuer: string;
@@ -54,6 +66,11 @@ export interface OwnerConsoleOptions {
    * the callback are limited per client address; absent, they are not.
    */
   readonly trustedProxies?: BlockList;
+  /**
+   * Shared with the sign-up expiry tick (`main.ts`), so an approval is never sent while the tick
+   * is deciding what lapsed. Absent, the console keeps one of its own.
+   */
+  readonly signupLock?: SignupLock;
 }
 
 /**
@@ -73,11 +90,22 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     fetchKeys: options.fetchKeys,
   });
   const recorder = approvalRecorder(options.db, options.estate);
+  const signupLock = options.signupLock ?? createSignupLock();
+  // The database's rules (paid, named, signed in) hold for every approval, with or without the
+  // estate's settings; the console asks the same questions before it calls the provisioning API.
+  const estate = options.estate;
+  const checks = {
+    readinessOf: (tenantId: string) => options.db.approvalReadinessOf(tenantId, estate),
+    markPaid: (tenantId: string, reference: string) => options.db.markPaid(tenantId, reference),
+  };
   const requests = createRequestsScreen(
     options.provisioning,
     options.ownerOrgId,
     async (demoId) => (await options.db.demoRequest(demoId))?.verifiedAddress,
-    recorder
+    recorder,
+    (tenantIds) => options.db.registeredAmong(tenantIds),
+    signupLock,
+    checks
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(
@@ -87,13 +115,14 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     recorder
   );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
-  const billing = createBillingScreen(options.db, options.ownerOrgId);
+  const billing = createBillingScreen(options.db, options.ownerOrgId, options.onError);
+  const settings = createSettingsScreen(options.db, options.ownerOrgId, options.onError);
   // An approval the API accepted but the database write lost is written again when the owner
   // opens either list (and on the timer in main.ts): see approvalReconcile.ts.
   const reconciler =
     options.provisioning === undefined
       ? undefined
-      : createApprovalReconciler(options.provisioning, recorder);
+      : createApprovalReconciler(options.provisioning, recorder, options.onError);
   const reconciling = <
     P extends Record<string, (bound: true, identity: Signed) => Promise<string>>,
   >(
@@ -107,11 +136,16 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
           ? page
           : async (bound: true, identity: Signed) => {
               const outcome = await reconciler.run().catch(() => undefined);
+              // An approval for a tenant with no register row yet is as unrecorded as one the
+              // database refused: the notice counts both, and clears when it is written.
+              const waiting = outcome === undefined ? 0 : outcome.failed + outcome.missing;
               const unrecorded =
-                outcome !== undefined && outcome.failed > 0
-                  ? `<p>APPROVALS_NOT_RECORDED ${String(outcome.failed)}</p>`
-                  : '';
-              return (await page(bound, identity)) + unrecorded;
+                waiting > 0 ? `<p>APPROVALS_NOT_RECORDED ${String(waiting)}</p>` : '';
+              const held = WAITING_STEPS.flatMap((step) => {
+                const count = outcome?.waiting?.[step] ?? 0;
+                return count > 0 ? [`<p>${WAITING_NOTICE[step]} ${String(count)}</p>`] : [];
+              }).join('');
+              return (await page(bound, identity)) + unrecorded + held;
             },
       ])
     ) as P;
@@ -132,6 +166,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...departures.nav,
       ...documents.nav,
       ...billing.nav,
+      ...settings.nav,
     ],
     pages: {
       ...reconciling(requests.pages, [QUEUE_PATH]),
@@ -139,6 +174,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...reconciling(departures.pages, [DEPARTURES_PATH]),
       ...documents.pages,
       ...billing.pages,
+      ...settings.pages,
     },
     formLimits: documents.formLimits,
     signOutLabel: 'SIGN_OUT',
@@ -169,6 +205,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...departures.actions,
       ...documents.actions,
       ...billing.actions,
+      ...settings.actions,
       // The only thing the queue can do: mark one tenant's open request dealt
       // with. It writes the status and nothing else, and deletes nothing.
       '/support-requests/dealt-with': async (_bound, _identity, form) => {

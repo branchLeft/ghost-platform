@@ -11,6 +11,9 @@ importers:
 
   .:
     dependencies:
+      ghost-platform-broker:
+        specifier: link:../../services/broker
+        version: link:../../services/broker
       ghost-platform-identity:
         specifier: link:../../services/identity
         version: link:../../services/identity

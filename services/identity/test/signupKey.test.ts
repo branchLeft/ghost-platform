@@ -1,14 +1,25 @@
+import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import * as committed from '../src/signupKey.js';
 import { isSignupKey, signupKeyOf } from '../src/signupKey.js';
 import { removeSabotageCopies, withCuts } from './sabotage.js';
-import { SIGNUP_KEY_VECTORS } from './signupKeyVectors.js';
 
 afterAll(removeSabotageCopies);
 
+// The shared known answers, one JSON file read by this test and by the portal
+// database's test (JSON, not TypeScript: that test's CI job installs no tsconfig
+// for this folder). Each key was made with `shasum -a 256` on the exact bytes.
+interface SignupKeyVector {
+  readonly name: string;
+  readonly subject: string;
+  readonly key: string;
+}
+const SIGNUP_KEY_VECTORS: readonly SignupKeyVector[] = JSON.parse(
+  readFileSync(new URL('./signupKeyVectors.json', import.meta.url), 'utf8')
+);
+
 // The key is the sign-up function's own: SHA-256 of the subject's UTF-8 bytes,
-// lower-case hex, with nothing trimmed or folded. The vectors were made with
-// `shasum -a 256` (see `signupKeyVectors.ts`), and the same list holds the
+// lower-case hex, with nothing trimmed or folded. The same list holds the
 // database side's own test of the stored placeholder to the same answers.
 describe('signupKeyOf', () => {
   it('is the SHA-256 of the subject, lower-case hex', () => {

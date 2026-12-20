@@ -1,6 +1,10 @@
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { eq } from 'drizzle-orm';
 import pg from 'pg';
-import { connect, type PortalDb } from '../src/db.js';
+import { parseApproval } from '../src/approvals.js';
+import { recordApprovalIn } from '../src/approvalWrite.js';
+import { connect, type PortalDb, type Tx } from '../src/db.js';
 import { migrateSchema } from '../src/migrate.js';
 import { account, tenantRegister } from '../src/schema.js';
 import { connectionOptions, provisionPortal } from '../provision/provisionPortal.js';
@@ -57,6 +61,49 @@ export async function newAccount(db: PortalDb, identityOrgId: string): Promise<s
     .returning({ accountId: account.accountId });
   if (row === undefined) throw new Error('the account insert returned no row');
   return row.accountId;
+}
+
+/**
+ * A sign-up as `accept_signup` leaves one, under a tenant id the test chooses, dated `age` ago
+ * (an interval such as '45 days'): unapproved, unplaced, holding the placeholder organisation.
+ */
+export async function makeLapsedSignup(fx: Fixture, tenantId: string, age: string): Promise<void> {
+  const key = createHash('sha256').update(`lapsed-${tenantId}`, 'utf8').digest('hex');
+  await fx.admin.query(
+    `WITH a AS (
+       INSERT INTO portal.account (identity_org_id, signup_key) VALUES ($1, $2) RETURNING account_id)
+     INSERT INTO portal.tenant_register (tenant_id, zitadel_org_id, kind, tenant_name, account_id, created_at)
+     SELECT $3::uuid, $1, 'REAL', $4, a.account_id, now() - $5::interval FROM a`,
+    [`pending:${key}`, key, tenantId, `lapsing-${tenantId.slice(0, 8)}`, age]
+  );
+}
+
+/** Whether the register holds a row for this tenant. */
+export async function registerHolds(fx: Fixture, tenantId: string): Promise<boolean> {
+  const result = await fx.admin.query(
+    'SELECT count(*)::int AS n FROM portal.tenant_register WHERE tenant_id = $1',
+    [tenantId]
+  );
+  return (result.rows[0] as { n: number }).n === 1;
+}
+
+/**
+ * Writes one approval to the ledger as the owner role, with none of the approval checks: for a
+ * test that needs a ledger row and is not about the checks. The console has no such way in.
+ */
+export function seedApproval(
+  owner: { run<T>(work: (tx: Tx) => Promise<T>): Promise<T> },
+  input: Parameters<typeof parseApproval>[0]
+): Promise<Awaited<ReturnType<typeof recordApprovalIn>>['approval']> {
+  return owner.run(async (tx) => (await recordApprovalIn(tx, parseApproval(input))).approval);
+}
+
+/** Gives the fixture's real tenant, which is registered with no name, a name: an approval needs one. */
+export async function nameTenant(fx: Fixture, tenantId: string, name: string): Promise<void> {
+  await fx.adminDb
+    .update(tenantRegister)
+    .set({ tenantName: name })
+    .where(eq(tenantRegister.tenantId, tenantId));
 }
 
 /** The deepest message in an error's cause chain: the database's own, under the ORM's wrapper. */

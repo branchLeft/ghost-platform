@@ -122,8 +122,63 @@ test('every action is pinned to a full commit sha', () => {
   for (const u of uses) assert.match(u, /@[0-9a-f]{40}$/, `${u} is not pinned to a sha`);
 });
 
+// The handoff: an attested digest is passed to the release record, which verifies the attestation
+// itself. It runs after attest, holds only the permission to dispatch, and dispatches
+// release-record.yml on main with the three inputs that workflow declares.
+const handoff = jobBlock('handoff');
+
+test('the handoff job runs only after attest, and holds only the permission to dispatch', () => {
+  assert.match(handoff, /\n {4}needs: attest\n/);
+  const perms = handoff.slice(handoff.indexOf('permissions:'), handoff.indexOf('steps:'));
+  assert.deepEqual(
+    [...perms.matchAll(/^ {6}([a-z-]+):/gm)].map((m) => m[1]),
+    ['actions']
+  );
+  assert.match(perms, /actions: write/);
+});
+
+test('it dispatches release-record.yml on main with the three inputs it declares', () => {
+  assert.match(handoff, /gh workflow run release-record\.yml --ref main/);
+  assert.match(handoff, /"ghost-version=\$VERSION"/);
+  assert.match(handoff, /"from-version=\$FROM_VERSION"/);
+  assert.match(handoff, /"images=ghost-tenant=\$IMAGE_DIGEST"/);
+  assert.match(
+    handoff,
+    /GH_REPO: \$\{\{ github\.repository \}\}/,
+    'gh has a repository with no checkout'
+  );
+});
+
+test('the policy nightly start is the trigger cron, 02:43 UTC', () => {
+  const cron = fs.readFileSync(
+    path.join(ROOT, '.github/workflows/promote-candidate-trigger.yml'),
+    'utf-8'
+  );
+  assert.match(cron, /cron: '43 2 \* \* \*'/);
+  const policy = JSON.parse(fs.readFileSync(path.join(ROOT, 'promote/policy.json'), 'utf-8'));
+  assert.equal(policy.trigger.nightly_start_utc, '02:43');
+});
+
 test('checkouts do not keep credentials', () => {
   for (const block of text.split(/\n(?= {6}- name:)/)) {
     if (/uses: actions\/checkout@/.test(block)) assert.match(block, /persist-credentials: false/);
   }
+});
+
+// The handoff reads the route from the predicate the attest job signed, and dispatches only a
+// fast-path one: release-record.yml accepts the fast path alone, so a consent route (a hold) is
+// skipped with its reason written to the log, and the job stays green.
+test('the handoff reads the signed predicate and dispatches only a fast-path route', () => {
+  assert.match(handoff, /uses: actions\/download-artifact@/);
+  assert.match(handoff, /name: promotion-predicate/);
+  const route = handoff.indexOf('.route');
+  const dispatch = handoff.indexOf('gh workflow run');
+  assert.ok(route > -1, 'the handoff reads the route');
+  assert.ok(dispatch > route, 'the route is read before anything is dispatched');
+  assert.match(handoff, /"fast-path"/);
+});
+
+test('a skipped handoff says why in the log and exits without failing', () => {
+  assert.match(handoff, /Not dispatching Release record: route is /);
+  assert.doesNotMatch(handoff, /exit 1/);
 });

@@ -62,7 +62,7 @@ export interface EdgeEntryHostOptions {
   readonly fallback: HostEntryPoint;
 }
 
-/** What the edge reads of a tenant: the render-core descriptor's fields of the same names, no others. */
+/** What the edge reads of a tenant: the render-core descriptor's fields of the same names, and `live`. */
 // A type alias, not an interface: it is sent as one JSON object, which an interface's type is not.
 export type EdgeDescriptor = {
   readonly version: 1;
@@ -71,8 +71,38 @@ export type EdgeDescriptor = {
   readonly siteUrl: string;
   readonly appHostIp: string;
   readonly ports: { readonly a: number; readonly b: number; readonly health: number };
+  /** The colour the name is served from. The edge routes to `ports[live]`, default `a`. */
+  readonly live: EdgeColour;
   readonly hostname: { readonly kind: 'ours'; readonly sub: string; readonly gated: false };
 };
+
+/** The two slot colours. The edge's `live` field names the one a name routes to. */
+export type EdgeColour = 'a' | 'b';
+
+/**
+ * The descriptor the edge is sent for one tenant. `live` is the colour the name serves from:
+ * the controller tracks no colour yet, so publish passes `a`; a colour swap passes the colour it made live.
+ */
+export function edgeDescriptorOf(
+  slot: string,
+  hostname: string,
+  claim: EntryClaim,
+  appHostIp: string,
+  platformZone: string,
+  live: EdgeColour
+): EdgeDescriptor {
+  const suffix = `.${platformZone}`;
+  return {
+    version: DESCRIPTOR_VERSION,
+    kind: 'tenant',
+    slug: slot,
+    siteUrl: `https://${hostname}`,
+    appHostIp,
+    ports: { a: claim.portA, b: claim.portB, health: claim.portHealth },
+    live,
+    hostname: { kind: 'ours', sub: hostname.slice(0, -suffix.length), gated: false },
+  };
+}
 
 const SERVED: ReadonlySet<StepId> = new Set<StepId>(['publish-hostnames', 'withdraw-hostnames']);
 
@@ -182,16 +212,15 @@ export class EdgeEntryHost implements HostEntryPoint {
   }
 
   private descriptorOf(slot: string, hostname: string, claim: EntryClaim): EdgeDescriptor {
-    const suffix = `.${this.options.platformZone}`;
-    return {
-      version: DESCRIPTOR_VERSION,
-      kind: 'tenant',
-      slug: slot,
-      siteUrl: `https://${hostname}`,
-      appHostIp: this.options.appHostIp,
-      ports: { a: claim.portA, b: claim.portB, health: claim.portHealth },
-      hostname: { kind: 'ours', sub: hostname.slice(0, -suffix.length), gated: false },
-    };
+    // No colour is tracked on this path yet, so the name is served from colour a.
+    return edgeDescriptorOf(
+      slot,
+      hostname,
+      claim,
+      this.options.appHostIp,
+      this.options.platformZone,
+      'a'
+    );
   }
 
   /** Reads the edge's answer. Returns only on done; every other answer throws what the executor needs. */

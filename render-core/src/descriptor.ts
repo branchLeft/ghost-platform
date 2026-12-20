@@ -96,7 +96,8 @@ export type TransportSpec =
  */
 export type SendingIdentitySpec =
   | { readonly kind: 'demo'; readonly localPart: string }
-  | { readonly kind: 'tenant'; readonly domain: string; readonly dkimSelector: string };
+  | { readonly kind: 'tenant'; readonly domain: string; readonly dkimSelector: string }
+  | { readonly kind: 'site'; readonly slug: string };
 
 /**
  * Whether mail is enabled at all, and the two ceilings LLD-6 §05 names as

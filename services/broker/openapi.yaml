@@ -909,7 +909,7 @@ components:
               type: string
           additionalProperties: false
     SendingIdentitySpec:
-      description: "The descriptor's sending identity: a demo carries only a local part, a tenant signs its own domain."
+      description: "The descriptor's sending identity: a demo carries only a local part, a tenant signs its own domain, a site sends from its own slug's subdomain."
       oneOf:
         - type: object
           required: [kind, localPart]
@@ -930,6 +930,17 @@ components:
               type: string
             dkimSelector:
               type: string
+          additionalProperties: false
+        - type: object
+          required: [kind, slug]
+          properties:
+            kind:
+              type: string
+              enum: [site]
+            slug:
+              type: string
+              pattern: '^[a-z]([a-z0-9-]*[a-z0-9])?$'
+              maxLength: 63
           additionalProperties: false
     MailSpec:
       type: object

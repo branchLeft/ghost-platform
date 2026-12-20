@@ -6,6 +6,7 @@ Run from this directory: python3 -m unittest -v test_pack_bundle
 from __future__ import annotations
 
 import hashlib
+import json
 import io
 import os
 import tarfile
@@ -86,6 +87,14 @@ class PackBundleTests(unittest.TestCase):
             self.assertIn("lib/rings.js", names)
             self.assertEqual(names, sorted(names))
         pack_bundle.check_bundle(tarball)
+
+    def test_the_compiled_lib_ships_a_module_package_json_so_node_reads_it_as_esm(self) -> None:
+        dist = _make_dist(self.root, ["index.js"], stamp=1)
+        tarball = self._pack(dist, _make_launcher(self.root), self.root / "out")
+        with tarfile.open(tarball, mode="r:gz") as tar:
+            member = tar.extractfile("lib/package.json")
+            assert member is not None
+            self.assertEqual(json.loads(member.read()), {"type": "module"})
 
     def test_the_bundle_name_ends_in_tgz_as_the_attest_action_requires(self) -> None:
         name = pack_bundle.bundle_name("1.2.3")

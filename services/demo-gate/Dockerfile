@@ -11,13 +11,13 @@
 # scan found the Debian base carried findings with no published fix, and every
 # runtime dependency here is pure JavaScript, so nothing needs a glibc build.
 #
-# Pinned by digest: the linux/amd64 manifest of node:26.13.1-alpine3.24, read
+# Pinned by digest: the linux/amd64 manifest of node:26.15.0-alpine3.24, read
 # from the registry. A re-pointed tag cannot change what ships.
-FROM node:26.13.1-alpine3.24@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c
+FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392
 
 # zlib 1.3.2 in this base has CVE-2026-4738 (critical), fixed in zlib 1.4-r0.
 # libcrypto3 and libssl3 3.5.9-r0 carry high CVEs fixed in 3.5.9-r1.
-# node 26.13.0 carried high CVEs fixed in 26.13.1, so the base moved to 26.13.1.
+# node 26.13.1 carried high CVEs fixed in 26.15.0, so the base moved to 26.15.0.
 # busybox, busybox-binsh and ssl_client 1.37.0-r31 carry high CVE-2026-140044,
 # fixed in 1.37.0-r32 (the image scan blocks the push on it).
 # Remove this line once the pinned base carries the fixed packages.

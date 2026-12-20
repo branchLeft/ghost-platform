@@ -32,6 +32,8 @@ from typing import Sequence
 VERSION_PATTERN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 BINARY_RELATIVE = "bin/ring-controller"
 LIB_RELATIVE = "lib"
+# The compiled output is ESM (the package is "type": "module"); without this file node reads lib/ as CommonJS.
+LIB_PACKAGE_JSON = '{"type": "module"}\n'
 FILE_MODE = 0o644
 EXECUTABLE_MODE = 0o755
 
@@ -61,6 +63,7 @@ def assemble(dist_dir: Path, launcher: Path, stage: Path) -> None:
     shutil.copyfile(launcher, binary)
     os.chmod(binary, EXECUTABLE_MODE)
     shutil.copytree(dist_dir, stage / LIB_RELATIVE, symlinks=True)
+    (stage / LIB_RELATIVE / "package.json").write_text(LIB_PACKAGE_JSON, encoding="utf-8")
     for path in (stage / LIB_RELATIVE).rglob("*"):
         if path.is_symlink():
             raise BundleError(f"compiled output holds a link at {path.relative_to(stage).as_posix()}")

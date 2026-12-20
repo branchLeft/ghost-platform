@@ -98,12 +98,14 @@ export function renderSlot0Descriptor(input: Slot0DescriptorInput): TenantDescri
       srcsets: false,
     },
     transport: { kind: 'queue', path: `/var/spool/${SLOT0_SLUG}` },
-    // Mail is off: the first slot is inspected, not used to send anything.
+    // Mail is off: the first slot is inspected, not used to send anything. render-core
+    // still writes mail__from, so the local part is the slot's own folder name, demo-<slot>,
+    // which the slot wrapper accepts on the first start.
     mail: {
       enabled: false,
       ceiling: 0,
       estateCeiling: 0,
-      identity: { kind: 'demo', localPart: SLOT0_SLUG },
+      identity: { kind: 'demo', localPart: `demo-${SLOT0_NAME}` },
     },
     hostname: { kind: 'ours', sub: SLOT0_SLUG, gated: true },
     gate: { kind: 'passphrase', argon2idHash: input.gateArgon2idHash },

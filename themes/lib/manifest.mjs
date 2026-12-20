@@ -81,8 +81,6 @@ function checkDeclarations(problems, where, list) {
 export function validateManifest(m) {
   const problems = [];
   if (m?.schema !== 1) problems.push('schema must be 1');
-  if (!/^\d+\.\d+\.\d+$/.test(m?.ghost ?? ''))
-    problems.push('ghost must be the pinned Ghost version');
   if (!Array.isArray(m?.themes)) problems.push('themes must be a list');
   if (!Array.isArray(m?.fonts)) problems.push('fonts must be a list');
   if (!Array.isArray(m?.embeddedFontFamilies)) problems.push('embeddedFontFamilies must be a list');

@@ -3,10 +3,41 @@
   "version": "0.2.2",
   "private": true,
   "license": "SEE LICENSE IN ../../LICENSE",
-  "packageManager": "pnpm@11.17.0",
+  "packageManager": "pnpm@11.28.11",
   "description": "The demo host's broker: the HTTP endpoints (reconcile, reset, status, drain) LLD-2 specifies, with the privileged sudoers wrapper as the only path to root and a signed-request scheme in front of every side effect (see ghost-platform-docs/19-try-it-now-design/02-broker-and-slot.html §03).",
   "type": "module",
   "main": "dist/server.js",
+  "exports": {
+    ".": "./dist/server.js",
+    "./lifecycle": {
+      "types": "./dist/controlPlaneDemoLifecycle.d.ts",
+      "default": "./dist/controlPlaneDemoLifecycle.js"
+    },
+    "./demo-arrival": {
+      "types": "./dist/controlPlaneDemoArrival.d.ts",
+      "default": "./dist/controlPlaneDemoArrival.js"
+    },
+    "./demo-broker": {
+      "types": "./dist/controlPlaneDemoBroker.d.ts",
+      "default": "./dist/controlPlaneDemoBroker.js"
+    },
+    "./demo-descriptor": {
+      "types": "./dist/controlPlaneDemoDescriptor.d.ts",
+      "default": "./dist/controlPlaneDemoDescriptor.js"
+    },
+    "./demo-gate": {
+      "types": "./dist/controlPlaneDemoGate.d.ts",
+      "default": "./dist/controlPlaneDemoGate.js"
+    },
+    "./mail-sink-files": {
+      "types": "./dist/testMailSinkFiles.d.ts",
+      "default": "./dist/testMailSinkFiles.js"
+    },
+    "./owner-due-diligence": {
+      "types": "./dist/ownerDueDiligence.d.ts",
+      "default": "./dist/ownerDueDiligence.js"
+    }
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",

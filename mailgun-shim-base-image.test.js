@@ -19,7 +19,7 @@ function fromLines(text) {
 test('mailgun-shim base image is the node alpine base pinned by a sha256 digest', () => {
   const froms = fromLines(fs.readFileSync(DOCKERFILE, 'utf8'));
   assert.equal(froms.length, 1, 'expected exactly one FROM line');
-  assert.match(froms[0], /^node:[0-9.]+-alpine@sha256:[0-9a-f]{64}$/);
+  assert.match(froms[0], /^node:[0-9.]+-alpine[0-9.]*@sha256:[0-9a-f]{64}$/);
 });
 
 // Alpine's newest OpenSSL (3.5.9-r1) has five high findings with no fix, so the

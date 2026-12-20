@@ -59,7 +59,7 @@ def run(world: World, *argv: str, enumerator=None) -> tuple[int, str]:
 
 
 def clean_world() -> World:
-    return World({BLOG: ["PULUMI_ENCRYPTION_SALT", "STATE_GATEWAY_ACCESS_KEY_ID"], ACME: ["STATE_GATEWAY_ACCESS_KEY_ID"], SCRATCH: [OLD]})
+    return World({BLOG: ["PULUMI_SALT_PLATFORM_HOSTS", "STATE_GATEWAY_ACCESS_KEY_ID"], ACME: ["STATE_GATEWAY_ACCESS_KEY_ID"], SCRATCH: [OLD]})
 
 
 class TheSweepFindsTheOldKey(unittest.TestCase):

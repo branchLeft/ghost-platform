@@ -10,7 +10,7 @@ import {
   ONBOARDING_APPROVAL_SCOPES,
   parseApproval,
 } from '../src/approvals.js';
-import { OwnerDb } from '../src/owner/index.js';
+import { OwnerDb, TenantNotRegisteredError } from '../src/owner/index.js';
 import { TenantDb, bindTenant } from '../src/tenant/index.js';
 import {
   TENANT_A,
@@ -19,6 +19,7 @@ import {
   rejection,
   rootMessage,
   type Fixture,
+  seedApproval,
 } from './helpers.js';
 
 // The owner's approvals: one writer (the owner role, from the provisioning
@@ -53,7 +54,7 @@ const stored = async (): Promise<{ approval_id: string; recorded_by_login: strin
 
 describe('recording an approval', () => {
   it('records what the provisioning API returned, under its id, as the owner login', async () => {
-    const recorded = await owner.recordApproval({
+    const recorded = await seedApproval(owner, {
       approvalId: A1,
       tenantId: TENANT_A,
       approvedAt: '2026-12-04T10:00:00.000Z',
@@ -71,7 +72,7 @@ describe('recording an approval', () => {
   });
 
   it('records a retried click once and returns the approval as it was', async () => {
-    const again = await owner.recordApproval({
+    const again = await seedApproval(owner, {
       approvalId: A1,
       tenantId: TENANT_A,
       approvedAt: new Date('2026-12-04T10:00:00.000Z'),
@@ -88,7 +89,7 @@ describe('recording an approval', () => {
       { scopes: ['setup'] },
     ]) {
       const error = await rejection(
-        owner.recordApproval({
+        seedApproval(owner, {
           approvalId: A1,
           tenantId: TENANT_A,
           approvedAt: new Date('2026-12-04T10:00:00.000Z'),
@@ -102,7 +103,7 @@ describe('recording an approval', () => {
   });
 
   it('records a departure approval, which has the one scope and no other', async () => {
-    const recorded = await owner.recordApproval({
+    const recorded = await seedApproval(owner, {
       approvalId: D1,
       tenantId: TENANT_A,
       approvedAt: new Date('2026-12-06T10:00:00Z'),
@@ -122,7 +123,7 @@ describe('recording an approval', () => {
     ['a scope twice', { scopes: ['setup', 'setup'] }],
   ])('refuses %s before it reaches the database', async (_label, change) => {
     const error = await rejection(
-      owner.recordApproval({
+      seedApproval(owner, {
         approvalId: A2,
         tenantId: TENANT_A,
         approvedAt: new Date(),
@@ -152,14 +153,15 @@ describe('recording an approval', () => {
 
   it('the table refuses an approval for a tenant that is not registered', async () => {
     const error = await rejection(
-      owner.recordApproval({
+      seedApproval(owner, {
         approvalId: A2,
         tenantId: '99999999-9999-4999-8999-999999999999',
         approvedAt: new Date(),
         scopes: ONBOARDING,
       })
     );
-    expect(rootMessage(error)).toMatch(/approval_tenant_id_tenant_register_tenant_id_fk/);
+    // The table's foreign key refuses it; the owner entry point names that refusal.
+    expect(error).toBeInstanceOf(TenantNotRegisteredError);
   });
 });
 

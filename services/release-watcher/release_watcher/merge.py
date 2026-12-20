@@ -16,13 +16,16 @@ import time
 from release_watcher import core
 from release_watcher.cli import PR_BASE, line_branch
 from release_watcher.clients import GitHubApi
+from release_watcher.pins import PINS_PATH, regenerate
 
 DOCKERFILE_PATH = "Dockerfile"
 LINE_SCOPE_CHECK = "Digest-only line scope"
 LINE_SCOPE_APP = "github-actions"
 PASSING = ("success", "neutral", "skipped")
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
-FROM_LINE = re.compile(r"FROM ([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9._-]+)@(sha256:[0-9a-f]{64})")
+# The one line a bump swaps is the ARG GHOST_BASE line, on both sides. A FROM on
+# either side, or any other ARG name, is not that line.
+BASE_LINE = re.compile(r"ARG GHOST_BASE=([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9._-]+)@(sha256:[0-9a-f]{64})")
 IMAGE = "ghost"
 INTERVAL_SECONDS = 30
 TIMEOUT_SECONDS = 1800
@@ -61,10 +64,10 @@ def is_authored_by(pull, login):
     return (user.get("login") or "").lower() == login.lower() and user.get("type") == "Bot"
 
 
-def _from_line(text):
-    match = FROM_LINE.fullmatch(text)
+def _base_line(text):
+    match = BASE_LINE.fullmatch(text)
     if match is None:
-        raise Refused(f"a changed line is not FROM {IMAGE}:<tag>@sha256:<digest>: {text!r}")
+        raise Refused(f"a changed line is not ARG GHOST_BASE={IMAGE}:<tag>@sha256:<digest>: {text!r}")
     image, tag, digest = match.groups()
     version = core.parse_version(tag)
     if image != IMAGE or version is None:
@@ -73,12 +76,19 @@ def _from_line(text):
 
 
 def verify_digest_only(files, pin):
-    """The PR is one modified Dockerfile with one FROM line swapped on the pinned major."""
-    if len(files) != 1:
-        raise Refused(f"the PR changes {len(files)} files; exactly one is allowed")
-    changed = files[0]
-    if changed.get("filename") != DOCKERFILE_PATH or changed.get("status") != "modified":
-        raise Refused(f"the PR must modify {DOCKERFILE_PATH} only; found {changed.get('filename')!r}")
+    """The PR is exactly two modified files: the Dockerfile with its one base line
+    swapped on the pinned major, and the pins file the watcher regenerates from it."""
+    names = sorted(f.get("filename") or "" for f in files)
+    if len(files) != 2 or names != sorted([DOCKERFILE_PATH, PINS_PATH]):
+        raise Refused(
+            f"the PR must change {DOCKERFILE_PATH} and {PINS_PATH} and nothing else; found {names}"
+        )
+    pins_file = next(f for f in files if f.get("filename") == PINS_PATH)
+    if pins_file.get("status") != "modified":
+        raise Refused(f"{PINS_PATH} must be modified, not {pins_file.get('status')!r}")
+    changed = next(f for f in files if f.get("filename") == DOCKERFILE_PATH)
+    if changed.get("status") != "modified":
+        raise Refused(f"{DOCKERFILE_PATH} must be modified, not {changed.get('status')!r}")
     lines = (changed.get("patch") or "").split("\n")
     if not changed.get("patch"):
         raise Refused("the Dockerfile patch is not available; refusing")
@@ -88,8 +98,8 @@ def verify_digest_only(files, pin):
     added = [line[1:] for line in lines if line.startswith("+")]
     if len(removed) != 1 or len(added) != 1:
         raise Refused("the hunk must replace exactly one line with exactly one line")
-    old_tag, old_digest, old_version = _from_line(removed[0])
-    _new_tag, _new_digest, new_version = _from_line(added[0])
+    old_tag, old_digest, old_version = _base_line(removed[0])
+    _new_tag, _new_digest, new_version = _base_line(added[0])
     if (old_tag, old_digest) != (pin.tag, pin.digest):
         raise Refused("the line the PR replaces is not the pin on main; refusing a stale PR")
     if new_version[0] != pin.version[0] or old_version[0] != pin.version[0]:
@@ -131,7 +141,7 @@ def wait_for_checks(github, sha, required, clock, sleep, timeout, interval):
 
 
 def run(github, dockerfile_text, env, clock=time.monotonic, sleep=time.sleep,
-        timeout=TIMEOUT_SECONDS, interval=INTERVAL_SECONDS):
+        timeout=TIMEOUT_SECONDS, interval=INTERVAL_SECONDS, regenerate=regenerate):
     login = expected_author(env)
     pin = core.read_pin(dockerfile_text)
     pulls = github.list_pulls(line_branch(pin), "open")
@@ -146,11 +156,16 @@ def run(github, dockerfile_text, env, clock=time.monotonic, sleep=time.sleep,
         raise Refused(f"PR {pull.get('number')} is a draft or does not target {PR_BASE}")
 
     verify_digest_only(github.pull_files(pull["number"]), pin)
+    # The pins file must be exactly what the watcher's own script writes for the
+    # PR's Dockerfile: a hand edit to it cannot ride along.
+    head = pull["head"]["sha"]
+    head_dockerfile = github.read_file(DOCKERFILE_PATH, head)
+    if regenerate(head_dockerfile) != github.read_file(PINS_PATH, head):
+        raise Refused(f"{PINS_PATH} is not the regeneration of the PR's Dockerfile; refusing")
 
     required = github.required_status_contexts(PR_BASE)
     if LINE_SCOPE_CHECK not in required:
         raise Refused(f"no ruleset on {PR_BASE} requires {LINE_SCOPE_CHECK}; it does not bind")
-    head = pull["head"]["sha"]
     wait_for_checks(github, head, required, clock, sleep, timeout, interval)
 
     result = github.merge_pull(pull["number"], head)

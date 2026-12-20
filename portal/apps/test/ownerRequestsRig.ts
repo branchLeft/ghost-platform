@@ -1,8 +1,9 @@
 import type { AddressInfo } from 'node:net';
-import type { EstateSettings, OwnerDb } from 'ghost-platform-portal-data/owner';
+import type { ApprovalReadiness, EstateSettings, OwnerDb } from 'ghost-platform-portal-data/owner';
 import type { DocumentsGate } from '../../../services/provisioning-controller/src/service/documentsGate.js';
 import { createMock, type Mock } from '../../../services/provisioning-controller/mock/server.js';
 import { createOwnerConsole } from '../src/console/app.js';
+import type { SignupLock } from '../src/console/signupLock.js';
 import { Browser, serve, type Running } from './browser.js';
 import {
   CLIENT_CONSOLE,
@@ -45,6 +46,8 @@ export interface Rig {
     approvedAt: string;
     scopes: readonly string[];
   }[];
+  /** Every tenant the console marked paid, with the reference it was given, in order. */
+  readonly paid: { tenantId: string; reference: string }[];
   /** A browser signed in to the console as the owner. */
   ownerBrowser(): Promise<Browser>;
   /** A POST with this console's origin, as a form submit from its own page. */
@@ -71,18 +74,37 @@ export interface RigOptions {
   readonly demosWithoutRequest?: readonly string[];
   /** What the controller's approval waits on; left out, no tenant has a document pending. */
   readonly documents?: DocumentsGate;
+  /** Replaces the console's own check of which tenants the register holds, e.g. with the real owner role's. */
+  readonly registeredAmong?: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
+  /** The lock the console shares with the expiry tick; left out, the console keeps its own. */
+  readonly signupLock?: SignupLock;
+  /** Tenants whose register row has gone (a sign-up that lapsed): the register no longer holds them. */
+  readonly lapsed?: readonly string[];
   /** The database refuses every approval write, as it does for a tenant that is not registered. */
   readonly recordFails?: boolean;
   /** Replaces the approval writer, e.g. with the real owner role's, or one that fails once. */
   readonly recordApproval?: (approval: Rig['recorded'][number]) => Promise<unknown>;
   /** The estate's placement settings the console is given; left out, it only records approvals. */
   readonly estate?: EstateSettings;
-  /** The writer used when `estate` is given, e.g. the real owner role's `approveAndPlace`. */
+  /** What the console reads of a tenant before approving, when `estate` is given; ready by default. */
+  readonly readiness?: (tenantId: string) => Promise<ApprovalReadiness | null>;
+  /** Replaces the console's mark-paid write, e.g. with the real owner role's; recorded either way. */
+  readonly markPaid?: (tenantId: string, reference: string) => Promise<unknown>;
+  /** The writer, e.g. the real owner role's `approveAndPlace`; it gets the estate, or undefined. */
   readonly approveAndPlace?: (
     approval: Rig['recorded'][number],
-    estate: EstateSettings
+    estate: EstateSettings | undefined
   ) => Promise<unknown>;
 }
+
+/** A tenant that is paid, has a real organisation and has room: nothing stands in the way. */
+export const READY: ApprovalReadiness = {
+  payment: 'paid',
+  billingReference: 'INV-1',
+  signIn: 'ready',
+  place: 'free',
+  blockers: [],
+};
 
 /** The request ids the mock hands out, in order, so a test can name them. */
 export const requestId = (n: number): string =>
@@ -138,6 +160,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
 
   const errors: string[] = [];
   const recorded: Rig['recorded'] = [];
+  const paid: Rig['paid'] = [];
   const issuer = new FakeIssuer();
   const build = options.build ?? createOwnerConsole;
   const console_ = await serve((origin) =>
@@ -156,7 +179,17 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
         countProfessionalEnquiries: () => Promise.resolve(0),
         listErasureRequests: () => Promise.resolve([]),
         waitingCount: () => Promise.resolve(0),
-        recordApproval: (approval: Rig['recorded'][number]) => {
+        registeredAmong:
+          options.registeredAmong ??
+          ((ids: readonly string[]) =>
+            Promise.resolve(new Set(ids.filter((id) => !(options.lapsed ?? []).includes(id))))),
+        // Every approval goes through the checked write; with no estate it only records.
+        approveAndPlace: (
+          approval: Rig['recorded'][number],
+          estate: EstateSettings | undefined
+        ) => {
+          if (options.approveAndPlace !== undefined)
+            return options.approveAndPlace(approval, estate);
           // A test's own writer, such as the real owner role's, in place of the recording stub.
           if (options.recordApproval !== undefined) return options.recordApproval(approval);
           if (options.recordFails === true)
@@ -164,11 +197,13 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
           recorded.push(approval);
           return Promise.resolve(approval);
         },
-        approveAndPlace: (approval: Rig['recorded'][number], estate: EstateSettings) => {
-          if (options.approveAndPlace !== undefined)
-            return options.approveAndPlace(approval, estate);
-          recorded.push(approval);
-          return Promise.resolve(approval);
+        approvalReadinessOf: (tenantId: string) =>
+          options.readiness === undefined ? Promise.resolve(READY) : options.readiness(tenantId),
+        markPaid: (tenantId: string, reference: string) => {
+          paid.push({ tenantId, reference });
+          return options.markPaid === undefined
+            ? Promise.resolve({})
+            : options.markPaid(tenantId, reference);
         },
         demoRequest: (demoId: string) =>
           Promise.resolve(
@@ -183,6 +218,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
       fetch: issuer.fetch,
       fetchKeys: async () => jwks,
       onError: (line) => errors.push(line),
+      ...(options.signupLock === undefined ? {} : { signupLock: options.signupLock }),
       ...(options.provisioned === false
         ? {}
         : {
@@ -204,6 +240,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     departureCalls,
     errors,
     recorded,
+    paid,
     async ownerBrowser() {
       const browser = new Browser(console_.origin);
       const token = mint({ org: OWNER_ORG, client: CLIENT_CONSOLE, role: 'owner' });

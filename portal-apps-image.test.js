@@ -9,9 +9,9 @@ import path from 'node:path';
 // store never reaches it.
 const DOCKERFILE = path.join(import.meta.dirname, 'portal', 'Dockerfile');
 
-// The base measured by the image scan on the candidate change: node:26.13.1-alpine3.24, linux/amd64 manifest.
+// The base the image scan judges on the candidate change: node:26.15.0-alpine3.24, linux/amd64 manifest.
 const SCANNED_BASE =
-  'node:26.13.1-alpine3.24@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c';
+  'node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392';
 const PNPM = 'pnpm@11.28.11';
 
 // Whole-line comments and trailing ones (a `#` after whitespace) both go, so
@@ -36,7 +36,13 @@ test('the global pnpm is an exact version, and nothing else is installed globall
 });
 
 test('the pnpm version matches the packageManager pin of the packages it builds', () => {
-  for (const dir of ['portal/apps', 'portal/data', 'services/identity', 'services/request-guard']) {
+  for (const dir of [
+    'portal/apps',
+    'portal/data',
+    'services/identity',
+    'services/request-guard',
+    'services/broker',
+  ]) {
     const pkg = JSON.parse(
       fs.readFileSync(path.join(import.meta.dirname, dir, 'package.json'), 'utf8')
     );
@@ -90,4 +96,40 @@ test('the final stage runs as a numeric non-root uid and has a health check (CON
   const user = [...dockerfile.matchAll(/^USER\s+(\S+)$/gm)].pop();
   assert.ok(user && /^[1-9]\d*(:\d+)?$/.test(user[1]), 'the last USER is a numeric non-root uid');
   assert.match(dockerfile, /^HEALTHCHECK\s/m);
+});
+
+test('the broker package is copied, built before the applications, and pruned like the others', () => {
+  assert.match(dockerfile, /^COPY services\/broker\/ services\/broker\/$/m);
+  const runs = dockerfile.split(/^RUN\s/m).slice(1);
+  const installRun = runs.find((run) => run.includes('pnpm install'));
+  assert.ok(installRun, 'a RUN installs with pnpm');
+  const loops = [...installRun.matchAll(/for dir in ([^;]+); do/g)].map((m) =>
+    m[1].trim().split(/\s+/)
+  );
+  assert.equal(loops.length, 2, 'one loop builds and one prunes');
+  const [built, pruned] = loops;
+  assert.ok(built.includes('services/broker'), 'the broker is built');
+  assert.ok(
+    built.indexOf('services/broker') < built.indexOf('portal/apps'),
+    'the broker is built before the applications that import its output'
+  );
+  assert.ok(pruned.includes('services/broker'), 'the broker is pruned to production dependencies');
+  assert.deepEqual([...built].sort(), [...pruned].sort(), 'what is built is what is pruned');
+});
+
+test('the build context leaves out the broker files the image never uses', () => {
+  const ignore = fs.readFileSync(
+    path.join(import.meta.dirname, 'portal', 'Dockerfile.dockerignore'),
+    'utf8'
+  );
+  const lines = ignore.split('\n').map((line) => line.trim());
+  for (const entry of [
+    'services/broker/release',
+    'services/broker/systemd',
+    'services/broker/contract',
+  ]) {
+    assert.ok(lines.includes(entry), `${entry} is not in the build context`);
+  }
+  // The source the image builds from stays in.
+  assert.ok(!lines.includes('services/broker/src') && !lines.includes('services/broker'));
 });

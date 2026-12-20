@@ -88,9 +88,21 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Generate the packages into .speckify/out
+        id: generate
         run: node .speckify-tool/dist/cli.js build --config speckify.yaml
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+      # Keeps the generated output so a drift failure below can be fixed by
+      # downloading it and regenerating the committed sources from it.
+      - name: Keep the generated output for download
+        if: always() && steps.generate.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: speckify-out
+          path: .speckify/out
+          retention-days: 3
+          if-no-files-found: error
 
       - name: The committed generated sources are what Speckify generates
         run: python3 scripts/assert-contracts-generated.py .speckify/out

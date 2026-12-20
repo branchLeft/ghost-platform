@@ -2,9 +2,19 @@
 # The bundle's program. Installed as bin/ring-controller by release/pack_bundle.py and
 # held by the ring_controller_host role to be a root-owned executable no one else can write.
 #
-# The one tick of the controller is not wired into this bundle yet: the package exports
-# its library (dist/index.js) and no entry point that builds the real dependencies. Until
-# that entry exists, this program refuses to run and says so, rather than reporting a
-# tick that did nothing as a success.
-echo "ring-controller: this bundle has no tick entry point yet; nothing was run." >&2
-exit 69
+# It runs the compiled host entry (lib/hostEntry.js, the one process entry of the tick) under
+# node, which the node_runtime role puts at /usr/local/bin/node and the unit's fixed PATH finds.
+# The entry reads the host configuration and exits 78 when it is refused, and it exits 69,
+# naming the adapters this build does not wire yet, rather than report a tick that did nothing
+# as a success. Nothing here reads the configuration itself.
+here=$(dirname "$0")
+entry="$here/../lib/hostEntry.js"
+if [ ! -f "$entry" ]; then
+  echo "ring-controller: the bundle has no compiled host entry at lib/hostEntry.js; nothing was run." >&2
+  exit 69
+fi
+if ! command -v node >/dev/null 2>&1; then
+  echo "ring-controller: node is not on PATH; nothing was run." >&2
+  exit 69
+fi
+exec node "$entry"

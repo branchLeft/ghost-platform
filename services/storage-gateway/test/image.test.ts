@@ -17,9 +17,9 @@ const workflow = readFileSync(
   'utf8'
 );
 
-/** The multi-architecture index of node:26.13.1-alpine that the base-image scan was run against. */
+/** The multi-architecture index of node:26.15.0-alpine3.24 that the base-image scan was run against. */
 const BASE =
-  'node:26.13.1-alpine@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c';
+  'node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392';
 const RELEASE_SHA = '97d842affb6ca6a556cc727d1a56dcac15db76af';
 
 const withoutComments = (text: string): string =>

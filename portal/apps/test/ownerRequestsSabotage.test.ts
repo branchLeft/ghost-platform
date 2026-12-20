@@ -95,8 +95,8 @@ describe('sabotage: the Approve action checks the organisation itself', () => {
   it('RED: without the check a tenant organisation session approves, GREEN: the real action throws and approves nothing', async () => {
     const broken = await importSabotaged<RequestsModule>(
       'requests-no-owner-check',
-      "if (identity.orgId !== ownerOrgId) throw new ProvisioningError('not-owner');",
-      '',
+      "const approveAction: Action = async (_bound, identity, form) => {\n    if (identity.orgId !== ownerOrgId) throw new ProvisioningError('not-owner');",
+      'const approveAction: Action = async (_bound, identity, form) => {',
       REQUESTS
     );
     expect(await reach(broken.createRequestsScreen)).toEqual({ outcome: '/requests', approved: 1 });

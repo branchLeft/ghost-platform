@@ -47,7 +47,6 @@ function build() {
 
   manifest = {
     schema: 1,
-    ghost: '6.55.0',
     themes: [
       {
         name: 'alpha',
@@ -257,10 +256,26 @@ describe('verifyBundle', () => {
     );
   });
 
-  it('RED: a font file in a base-image theme the manifest does not list fails', () => {
-    write('base/beta/assets/fonts/Stowaway.TTF', 'unlicensed-bytes');
+  it('GREEN: a base-image font file the manifest does not pin passes, the base digest owns it', () => {
+    // Source's bundled font bytes change with the base image (6.84.2). The base
+    // digest (GHOST_BASE) verifies them, so no hand-kept font pin is checked.
+    write('base/beta/assets/fonts/Stowaway.TTF', 'changed-by-base-bump');
     manifest.themes[1].treeSha256 = treeSha256(path.join(base, 'beta'));
-    assert.match(run().join('\n'), /theme beta: font file assets\/fonts\/Stowaway\.TTF is not in/);
+    assert.deepEqual(
+      run().filter((p) => p.includes('theme beta')),
+      []
+    );
+  });
+
+  it('RED: an added theme whose font pin is wrong is refused, whatever base-image themes do', () => {
+    manifest.themes[1].embeddedFonts = [];
+    write('base/beta/assets/fonts/Stowaway.TTF', 'changed-by-base-bump');
+    write('bundle/themes/alpha/assets/fonts/embedded-regular.woff2', 'tampered-bytes');
+    manifest.themes[0].treeSha256 = treeSha256(path.join(bundle, 'themes/alpha'));
+    assert.match(
+      run().join('\n'),
+      /theme alpha: font file assets\/fonts\/embedded-regular\.woff2 differs from its upstream pin/
+    );
   });
 
   it('RED: a reserved-name font file that differs from its upstream pin fails', () => {

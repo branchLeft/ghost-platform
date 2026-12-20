@@ -1,4 +1,15 @@
-import { and, arrayContains, asc, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import {
+  and,
+  arrayContains,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  sql,
+} from 'drizzle-orm';
 import type { Pool } from 'pg';
 import {
   TenantNotBillableError,
@@ -6,6 +17,7 @@ import {
   parseBillingReference,
   parsePaymentState,
   type BillingView,
+  type PaymentState,
 } from '../billing.js';
 import { bind, connect, enterRole, type PortalDb, type Tx } from '../db.js';
 import { deriveHealthView } from '../healthView.js';
@@ -48,14 +60,7 @@ import {
   tenantRegister,
   approval,
 } from '../schema.js';
-import {
-  ALL_APPROVAL_SCOPES,
-  ApprovalConflictError,
-  InvalidApprovalError,
-  parseApproval,
-  type ApprovalScope,
-  type RecordedApproval,
-} from '../approvals.js';
+import { parseApproval, type RecordedApproval } from '../approvals.js';
 import {
   InvalidProvisioningFactError,
   OPAQUE_NAME_PATTERN,
@@ -81,13 +86,20 @@ import {
   parseEstateSettings,
   type EstateSettings,
 } from '../estatePlacement.js';
+import {
+  assertApprovable,
+  failedChecks,
+  signInOf,
+  type CheckedTenant,
+  type SignInState,
+} from '../approvalChecks.js';
 import { mintMediaFolder } from '../mediaFolder.js';
+import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
 import {
   EntryRefusedError,
   type RegisterAndPlaceOutcome,
   type TenantEntry,
 } from '../registerPlacement.js';
-import { approvalInsert } from './insertShapes.js';
 import {
   assertSupportReading,
   type SupportAccessReading,
@@ -154,7 +166,7 @@ export {
 import { parseTenantId } from '../tenantId.js';
 import { parseTenantKind } from '../tenantKind.js';
 import { normaliseTenantName, TenantNameTakenError } from '../tenantName.js';
-import { readDatabaseError, UNIQUE_VIOLATION } from '../databaseError.js';
+import { FOREIGN_KEY_VIOLATION, readDatabaseError, UNIQUE_VIOLATION } from '../databaseError.js';
 import { TenantNotRegisteredError, type TenantRegistration } from '../tenant/session.js';
 
 export { InvalidTenantNameError, TenantNameTakenError } from '../tenantName.js';
@@ -171,6 +183,12 @@ export {
   type ApprovalScope,
   type RecordedApproval,
 } from '../approvals.js';
+export {
+  TenantNameMissingError,
+  TenantNotPaidError,
+  TenantSignInNotReadyError,
+  type SignInState,
+} from '../approvalChecks.js';
 export {
   CLAIM_PORT_BASE,
   CLAIM_PORT_BLOCKS,
@@ -264,6 +282,30 @@ export interface ApprovedAndPlaced {
   readonly approval: RecordedApproval;
   readonly placement: TenantPlacement | null;
   readonly facts: ProvisioningFacts | null;
+}
+
+/** One reason the owner's approval cannot go through yet. */
+export type ApprovalBlocker =
+  | 'not-paid'
+  | 'sign-in-not-ready'
+  | 'name-missing'
+  | 'no-free-place'
+  /** The tenant has left; a return is not designed. */
+  | 'returned';
+
+/** Where a real tenant stands before its approval; see `OwnerDb.approvalReadinessOf`. */
+export interface ApprovalReadiness {
+  /** `unpaid` when the tenant has no billing record. */
+  readonly payment: PaymentState;
+  readonly billingReference: string | null;
+  readonly signIn: SignInState;
+  /**
+   * `placed` already has a host; `free` and `full` say whether the estate can give one;
+   * `not-allocated` means the console has no estate settings, so the approval gives none.
+   */
+  readonly place: 'placed' | 'free' | 'full' | 'not-allocated';
+  /** Empty when the approval would go through. */
+  readonly blockers: readonly ApprovalBlocker[];
 }
 
 /** The label a placement made by an approval is recorded under in the history. */
@@ -645,27 +687,12 @@ export class OwnerDb {
   }
 
   /**
-   * Records one approval the owner made, as the provisioning API returned it,
-   * under the API's own id. Append-only: the same approval recorded again (a
-   * retried click) is recorded once and returned as it was; the same id with a
-   * different tenant, time or scopes is refused with `ApprovalConflictError` and
-   * changes nothing. A tenant that is not registered is refused by the table.
-   * The controller reads this row; nothing can change or remove it.
-   */
-  async recordApproval(input: {
-    approvalId: string;
-    tenantId: string;
-    approvedAt: Date | string;
-    scopes: readonly string[];
-  }): Promise<RecordedApproval> {
-    const wanted = parseApproval(input);
-    return this.run(async (tx) => (await recordApprovalIn(tx, wanted)).approval);
-  }
-
-  /**
    * Records the owner's approval and, in the same transaction, gives a real
    * tenant that has no place its host, slot and storage names, so the
-   * controller reads the approval and a complete row together.
+   * controller reads the approval and a complete row together. Every approval
+   * of a real tenant is held to the payment, name and sign-in rules; the
+   * estate's settings decide only whether a place is allocated, so with none
+   * the approval is checked and recorded and placed nowhere.
    *
    * One advisory lock orders every placement. The host is the first listed with
    * room; the slot is one above the highest ever recorded for it in the history,
@@ -681,10 +708,10 @@ export class OwnerDb {
       approvedAt: Date | string;
       scopes: readonly string[];
     },
-    estate: EstateSettings
+    estate?: EstateSettings
   ): Promise<ApprovedAndPlaced> {
     const wanted = parseApproval(input);
-    const settings = parseEstateSettings(estate);
+    const settings = estate === undefined ? undefined : parseEstateSettings(estate);
     const departing = wanted.scopes.includes('departure');
     try {
       return await this.run(async (tx) => {
@@ -706,11 +733,17 @@ export class OwnerDb {
         // A tenant that has left, or whose departure is recorded, gets no place whatever the
         // approval: a replay of one already recorded changes nothing, and a new one is refused
         // and not recorded. A return is not designed.
-        if (await hasLeft(tx, row)) {
+        if (settings !== undefined && (await hasLeft(tx, row))) {
           if (inserted) throw new TenantReturnRefusedError();
           return placedView(recorded, row);
         }
-        if (row.host !== null) return placedView(recorded, row);
+        // Payment and sign-in are held for every approval that is new or that still has a place to
+        // give. A replay for a tenant already placed changes nothing and is never refused: a
+        // tenant that went overdue after its approval must not unrecord it.
+        if (inserted || row.host === null) {
+          assertApprovable(await checkedOf(tx, row), await paymentOf(tx, row.tenantId));
+        }
+        if (row.host !== null || settings === undefined) return placedView(recorded, row);
 
         const chosen = await choosePlace(tx, settings);
         if (chosen === undefined) throw new NoPlacementCapacityError();
@@ -748,6 +781,97 @@ export class OwnerDb {
       }
       throw error;
     }
+  }
+
+  /**
+   * Which of these tenant ids the register still holds, as a set: the console's check that a
+   * sign-up it is about to offer or approve has not lapsed. An id that is not a tenant id is
+   * simply absent. It writes nothing.
+   */
+  async registeredAmong(tenantIds: readonly string[]): Promise<ReadonlySet<string>> {
+    const ids = tenantIds.flatMap((id) => {
+      try {
+        return [parseTenantId(id)];
+      } catch {
+        return [];
+      }
+    });
+    if (ids.length === 0) return new Set();
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({ tenantId: tenantRegister.tenantId })
+        .from(tenantRegister)
+        .where(inArray(tenantRegister.tenantId, ids));
+      return new Set(rows.map((row) => row.tenantId));
+    });
+  }
+
+  /**
+   * What stands between the owner's Approve and this tenant, for the console to show and to
+   * check before it asks the provisioning API: payment, sign-in and a free place, each worded by
+   * a fixed state, and the list of rules that would refuse the approval now. It is the same rules
+   * `approveAndPlace` holds (`approvalChecks.ts`), read without a lock, so it can be a moment
+   * out of date; the write decides. Null when the tenant is not registered. A demo slot has
+   * nothing to check.
+   */
+  async approvalReadinessOf(
+    tenantId: string,
+    estate?: EstateSettings
+  ): Promise<ApprovalReadiness | null> {
+    const id = parseTenantId(tenantId);
+    const settings = estate === undefined ? undefined : parseEstateSettings(estate);
+    return this.run(async (tx) => {
+      const [row] = await tx.select().from(tenantRegister).where(eq(tenantRegister.tenantId, id));
+      if (row === undefined) return null;
+      const checked = await checkedOf(tx, row);
+      const [billing] = await tx.select().from(tenantBilling).where(eq(tenantBilling.tenantId, id));
+      const view = billing === undefined ? null : deriveBillingView(billing);
+      const payment = view?.paymentState ?? null;
+      const base = {
+        payment: payment ?? 'unpaid',
+        billingReference: view?.billingReference ?? null,
+        signIn: signInOf(checked),
+      } as const;
+      if (row.kind !== 'REAL') return { ...base, place: 'placed', blockers: [] };
+      if (settings !== undefined && (await hasLeft(tx, row))) {
+        return { ...base, place: 'placed', blockers: ['returned'] };
+      }
+      const blockers: ApprovalBlocker[] = failedChecks(checked, payment);
+      // With no estate settings nothing is allocated, so there is no capacity to read.
+      let place: ApprovalReadiness['place'] = settings === undefined ? 'not-allocated' : 'placed';
+      if (settings !== undefined && row.host === null) {
+        place = (await choosePlace(tx, settings)) === undefined ? 'full' : 'free';
+        if (place === 'full') blockers.push('no-free-place');
+      }
+      return { ...base, place, blockers };
+    });
+  }
+
+  /**
+   * Records the invoice reference and marks the tenant paid in one transaction, for the
+   * console's single "mark paid and approve" action. Safe to repeat: the same call again writes
+   * the same two values. The reference is checked as `setBillingReference` checks it, and a demo
+   * slot or an unregistered tenant is refused as `setPaymentState` refuses it.
+   */
+  async markPaid(tenantId: string, reference: string): Promise<BillingView> {
+    const id = parseTenantId(tenantId);
+    const billingReference = parseBillingReference(reference);
+    return this.run(async (tx) => {
+      await assertBillable(tx, id);
+      const [row] = await tx
+        .insert(tenantBilling)
+        .values({ tenantId: id, billingReference, paymentState: 'paid' })
+        .onConflictDoUpdate({
+          target: tenantBilling.tenantId,
+          set: {
+            billingReference,
+            paymentState: 'paid',
+            stateChangedAt: sql`CASE WHEN ${tenantBilling.paymentState} IS DISTINCT FROM 'paid' THEN now() ELSE ${tenantBilling.stateChangedAt} END`,
+          },
+        })
+        .returning();
+      return deriveBillingView(row!);
+    });
   }
 
   /** One tenant's approvals, oldest first. */
@@ -962,18 +1086,26 @@ export class OwnerDb {
     const paymentState = parsePaymentState(state);
     return this.run(async (tx) => {
       await assertBillable(tx, id);
-      const [row] = await tx
-        .insert(tenantBilling)
-        .values({ tenantId: id, paymentState })
-        .onConflictDoUpdate({
-          target: tenantBilling.tenantId,
-          set: {
-            paymentState,
-            stateChangedAt: sql`CASE WHEN ${tenantBilling.paymentState} IS DISTINCT FROM excluded.payment_state THEN now() ELSE ${tenantBilling.stateChangedAt} END`,
-          },
-        })
-        .returning();
-      return deriveBillingView(row!);
+      try {
+        const [row] = await tx
+          .insert(tenantBilling)
+          .values({ tenantId: id, paymentState })
+          .onConflictDoUpdate({
+            target: tenantBilling.tenantId,
+            set: {
+              paymentState,
+              stateChangedAt: sql`CASE WHEN ${tenantBilling.paymentState} IS DISTINCT FROM excluded.payment_state THEN now() ELSE ${tenantBilling.stateChangedAt} END`,
+            },
+          })
+          .returning();
+        return deriveBillingView(row!);
+      } catch (error) {
+        // The register row went between the check and the write: the same refusal as a missing one.
+        if (readDatabaseError(error)?.code === FOREIGN_KEY_VIOLATION) {
+          throw new TenantNotRegisteredError();
+        }
+        throw error;
+      }
     });
   }
 
@@ -990,12 +1122,19 @@ export class OwnerDb {
     const billingReference = reference === null ? null : parseBillingReference(reference);
     return this.run(async (tx) => {
       await assertBillable(tx, id);
-      const [row] = await tx
-        .insert(tenantBilling)
-        .values({ tenantId: id, billingReference, paymentState: 'unpaid' })
-        .onConflictDoUpdate({ target: tenantBilling.tenantId, set: { billingReference } })
-        .returning();
-      return deriveBillingView(row!);
+      try {
+        const [row] = await tx
+          .insert(tenantBilling)
+          .values({ tenantId: id, billingReference, paymentState: 'unpaid' })
+          .onConflictDoUpdate({ target: tenantBilling.tenantId, set: { billingReference } })
+          .returning();
+        return deriveBillingView(row!);
+      } catch (error) {
+        if (readDatabaseError(error)?.code === FOREIGN_KEY_VIOLATION) {
+          throw new TenantNotRegisteredError();
+        }
+        throw error;
+      }
     });
   }
 
@@ -1156,6 +1295,22 @@ export class OwnerDb {
     });
   }
 
+  /**
+   * Frees the sign-ups nobody approved or paid for in 30 days, so their names and places can be
+   * taken again (`portal.expire_signups`, migration 0030). The term is set once, inside the
+   * function, and this method passes nothing, so it cannot be shortened from here. `freed` is
+   * how many sign-ups were removed; `heldBack` how many were old enough and kept, because
+   * another record names them or their account already names a real identity organisation.
+   */
+  async expireSignups(): Promise<{ readonly freed: number; readonly heldBack: number }> {
+    return this.run(async (tx) => {
+      const result = await tx.execute(sql`SELECT freed, held_back FROM portal.expire_signups()`);
+      const row = result.rows[0] as { freed: number; held_back: number } | undefined;
+      if (row === undefined) throw new Error('portal.expire_signups returned no row');
+      return { freed: Number(row.freed), heldBack: Number(row.held_back) };
+    });
+  }
+
   /** Every demo with its current state, term and hostname: the console's read. It writes nothing. */
   listDemos(): Promise<DemoSummary[]> {
     return this.run(listDemos);
@@ -1255,36 +1410,27 @@ export class OwnerDb {
   }
 }
 
-/**
- * Inserts the approval, or finds the one already recorded under its id, in the
- * caller's transaction. The same id with a different tenant, time or scopes is
- * refused with `ApprovalConflictError`.
- */
-async function recordApprovalIn(
-  tx: Tx,
-  wanted: RecordedApproval
-): Promise<{ approval: RecordedApproval; inserted: boolean }> {
-  const added = await tx
-    .insert(approvalInsert)
-    .values({
-      approvalId: wanted.approvalId,
-      tenantId: wanted.tenantId,
-      approvedAt: wanted.approvedAt,
-      scopes: [...wanted.scopes],
-    })
-    .onConflictDoNothing({ target: approvalInsert.approvalId })
-    .returning({ approvalId: approvalInsert.approvalId });
-  const [row] = await tx.select().from(approval).where(eq(approval.approvalId, wanted.approvalId));
-  if (row === undefined) throw new Error('the approval was neither recorded nor found');
-  const have = deriveApproval(row);
-  if (
-    have.tenantId !== wanted.tenantId ||
-    have.approvedAt.getTime() !== wanted.approvedAt.getTime() ||
-    have.scopes.join(',') !== wanted.scopes.join(',')
-  ) {
-    throw new ApprovalConflictError();
-  }
-  return { approval: have, inserted: added.length > 0 };
+/** What the checks read of a register row: its facts, and the key its account holds. */
+async function checkedOf(tx: Tx, row: typeof tenantRegister.$inferSelect): Promise<CheckedTenant> {
+  const [held] = await tx
+    .select({ signupKey: account.signupKey })
+    .from(account)
+    .where(eq(account.accountId, row.accountId));
+  return {
+    tenantName: row.tenantName,
+    zitadelOrgId: row.zitadelOrgId,
+    slot: row.slot,
+    signupKey: held?.signupKey ?? null,
+  };
+}
+
+/** The tenant's payment state, or null when it has no billing record: that is unpaid. */
+async function paymentOf(tx: Tx, tenantId: string): Promise<PaymentState | null> {
+  const [billing] = await tx
+    .select({ state: tenantBilling.paymentState })
+    .from(tenantBilling)
+    .where(eq(tenantBilling.tenantId, tenantId));
+  return billing === undefined ? null : parsePaymentState(billing.state);
 }
 
 /**
@@ -1421,20 +1567,6 @@ function deriveFactsView(row: typeof tenantRegister.$inferSelect): ProvisioningF
     mailEnabled: row.mailEnabled,
     backupsEnabled: row.backupsEnabled,
     mediaMode: parseMediaMode(row.mediaMode),
-  };
-}
-
-/** An approval row as recorded. */
-function deriveApproval(row: typeof approval.$inferSelect): RecordedApproval {
-  const known: readonly string[] = ALL_APPROVAL_SCOPES;
-  if (!row.scopes.every((scope) => known.includes(scope))) {
-    throw new InvalidApprovalError('a stored scope');
-  }
-  return {
-    approvalId: row.approvalId,
-    tenantId: row.tenantId,
-    approvedAt: row.approvedAt,
-    scopes: row.scopes as ApprovalScope[],
   };
 }
 

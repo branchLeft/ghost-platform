@@ -110,8 +110,9 @@ describe('one tenant change leaves another untouched', () => {
     expect(r.store.rows.get(REAL_B)).toEqual(before);
     expect(r.store.rows.get(REAL_A)?.paymentState).toBe('overdue');
     const overdue = await browser.request('/billing');
-    expect(overdue.body).toContain(REAL_A);
-    expect(overdue.body).not.toContain(REAL_B);
+    // The overdue list's items only: the billed-tenant table lists every tenant, so it is not checked here.
+    expect(overdue.body).toContain(`<li><code>${REAL_A}</code>`);
+    expect(overdue.body).not.toContain(`<li><code>${REAL_B}</code>`);
   });
 
   it('sets a reference on A without changing B reference or state', async () => {
@@ -148,7 +149,7 @@ describe('what the owner may enter', () => {
     expect(r.store.calls).toEqual([]);
   });
 
-  it('refuses a state outside the list, a non-UUID tenant, and an unregistered tenant', async () => {
+  it('refuses a state outside the list, a non-UUID tenant, and an unregistered tenant (named apart)', async () => {
     const r = await up();
     const browser = await r.ownerBrowser();
     expect((await r.post(browser, '/billing/state', STATE_FORM(REAL_A, 'settled'))).location).toBe(
@@ -165,7 +166,7 @@ describe('what the owner may enter', () => {
           STATE_FORM('55555555-5555-4555-8555-555555555555', 'paid')
         )
       ).location
-    ).toBe('/billing/refused/tenant');
+    ).toBe('/billing/refused/not-registered');
     expect(r.store.rows.has(REAL_A)).toBe(false);
   });
 

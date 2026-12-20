@@ -154,7 +154,7 @@ export class DbApprovalLedger implements ApprovalLedger {
  * snapshot. Only columns the controller role holds are named.
  */
 const REGISTER_QUERY = `
-SELECT r.tenant_id, r.tenant_name, r.host, r.slot, r.state_folder,
+SELECT r.tenant_id, r.tenant_name, r.kind, r.host, r.slot, r.state_folder,
        r.media_folder, r.media_bucket, r.image_digest, r.mail_enabled, r.backups_enabled,
        r.media_mode,
        ARRAY(SELECT d.fqdn FROM portal.connected_domain d
@@ -170,6 +170,26 @@ SELECT r.tenant_id, r.tenant_name, r.host, r.slot, r.state_folder,
  */
 export function slotNameOf(host: unknown, slot: unknown): string {
   return typeof host === 'string' && typeof slot === 'number' ? `${host}-${String(slot)}` : '';
+}
+
+/**
+ * The zone a real tenant without a domain of its own is given an address in: the tenant's name
+ * under it, `<tenant name>.sites.publicpress.co.uk`.
+ */
+export const SITES_DOMAIN = 'sites.publicpress.co.uk';
+
+/**
+ * A real tenant with no connected domain of its own is given its sites address, so the plan asks
+ * the edge for it. A demo or test slot, and a real tenant that has a domain, keep the names the
+ * database holds. A real tenant without a name gets none; the validator refuses the entry for it.
+ */
+function hostnamesOf(
+  kind: unknown,
+  name: unknown,
+  connected: readonly string[]
+): readonly string[] {
+  if (connected.length > 0 || kind !== 'REAL' || typeof name !== 'string') return connected;
+  return [`${name}.${SITES_DOMAIN}`];
 }
 
 /**
@@ -193,6 +213,7 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     media_mode: mode,
     hostnames,
     tenant_name: name,
+    kind,
   } = row;
   if (!isText(tenantId)) throw unexpected('a tenant id');
   if (typeof mail !== 'boolean' || typeof backups !== 'boolean') throw unexpected('a switch');
@@ -209,7 +230,7 @@ function asEntry(row: Record<string, unknown>): RegisterEntry {
     stateFolder: text(row['state_folder'], 'the state folder'),
     mediaBucket: text(row['media_bucket'], 'the media bucket'),
     appHostSlot: slotNameOf(host, slot),
-    hostnames: hostnames as readonly string[],
+    hostnames: hostnamesOf(kind, name, hostnames as readonly string[]),
     mail,
     backups,
     mediaMode: mode,
@@ -263,4 +284,32 @@ export async function readRegisterRows(
         ORDER BY r.tenant_id LIMIT ${String(limit + 1)}`
     )
   );
+}
+
+/**
+ * Every approval row the controller role can read, in id order, for the read-only plan mode. The
+ * same four columns `DbApprovalLedger.find` takes, and each row is checked the same way.
+ */
+export async function listApprovals(reader: PortalDbReader): Promise<RecordedApproval[]> {
+  const rows = await reader.read((query) =>
+    query(
+      'SELECT approval_id, tenant_id, approved_at, scopes FROM portal.approval ORDER BY approval_id'
+    )
+  );
+  return rows.map(asApproval);
+}
+
+/**
+ * How many register rows the controller role can read, as one number, for the read-only plan
+ * mode. A reply that is not one whole count is refused, as `countReadableApprovals` refuses it.
+ */
+export async function countRegisterRows(reader: PortalDbReader): Promise<number> {
+  const rows = await reader.read((query) =>
+    query('SELECT count(*)::int AS n FROM portal.tenant_register')
+  );
+  const n = rows.length === 1 ? rows[0]?.['n'] : undefined;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) {
+    throw unexpected('the register count');
+  }
+  return n;
 }

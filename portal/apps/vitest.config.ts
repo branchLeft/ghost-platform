@@ -22,6 +22,7 @@ export default defineConfig({
         'src/erasure/main.ts',
         'src/frontdoor/main.ts',
         'src/register/registerMain.ts',
+        'src/lifecycle/main.ts',
       ],
       thresholds: { lines: 90, statements: 90, functions: 90, branches: 90 },
     },
