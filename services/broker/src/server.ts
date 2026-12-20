@@ -86,6 +86,7 @@ export function buildDeps(
   return {
     auth: {
       verifyKey: config.verifyKey,
+      ...(config.imageVerifyKey === undefined ? {} : { imageVerifyKey: config.imageVerifyKey }),
       replayWindowSeconds: config.replayWindowSeconds,
       nonces: createInMemoryNonceStore(nonceLifetimeMs(config.replayWindowSeconds)),
       processStartSeconds: config.processStartSeconds,
