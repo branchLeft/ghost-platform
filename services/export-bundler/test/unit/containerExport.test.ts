@@ -249,6 +249,19 @@ describe('the container export client', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 
+  it('hands on no comment reports when the envelope holds none for the comment', async () => {
+    const envelope: ContainerEnvelope = { ...envelopeFor([member()]), commentReportsJson: '{}' };
+    const run = vi.fn(async () => JSON.stringify(envelope));
+    const client = createContainerExportClient({
+      grant,
+      approval: approved,
+      binding,
+      run,
+      program: 'p',
+    });
+    expect(await client.fetchCommentReports('x', 'c9')).toEqual({ items: [], total: 0 });
+  });
+
   it('SABOTAGE: a member missing from the list is refused, not handed on as complete', async () => {
     // The database holds two members; the list holds one. The count says so.
     const short = envelopeFor([member()], 2);
