@@ -15,10 +15,17 @@ function refused(why: Refusal): { status: 401 | 403; body: { code: Refusal } } {
   return { status: why === 'unauthenticated' ? 401 : 403, body: { code: why } };
 }
 
+/**
+ * The site name a tenant signs up under, from the register: undefined when the tenant has none.
+ * Read only while the approval is signed; it rejects when the register cannot be read.
+ */
+export type SiteNameOf = (tenantId: string) => Promise<string | undefined>;
+
 export function createHandlers(
   store: ProvisioningStore,
   credentials: Credentials,
-  documents: DocumentsGate
+  documents: DocumentsGate,
+  siteNameOf?: SiteNameOf
 ): Handlers {
   return {
     getDemo(request, context) {
@@ -150,7 +157,17 @@ export function createHandlers(
           };
         }
       }
-      const outcome = store.approve(request.path.id, request.body?.signup_address);
+      // Signing on, the tenant's site name is read here, in the same place, and signed by the store.
+      // No name, an unreadable register or a name that is not a slug refuses the approval by name.
+      let slug: string | undefined;
+      if (siteNameOf !== undefined && waiting !== undefined) {
+        try {
+          slug = await siteNameOf(waiting.tenant_id);
+        } catch {
+          return { status: 409, body: { code: 'slug-unavailable' } };
+        }
+      }
+      const outcome = store.approve(request.path.id, request.body?.signup_address, slug);
       switch (outcome.kind) {
         case 'approved':
           return { status: 200, body: outcome.request };
@@ -164,6 +181,8 @@ export function createHandlers(
         case 'signup-address-required':
           // A problem body, the contract's 400 shape. Names the reason, never an address.
           return { status: 400, body: { status: 400, title: 'signup-address-required' } };
+        case 'slug-unavailable':
+          return { status: 409, body: { code: 'slug-unavailable' } };
         case 'signing-failed':
           // Fails closed like an unreadable gate: nothing is recorded, and the generated server answers 500.
           throw new Error('approval signing failed');

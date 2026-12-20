@@ -28,6 +28,14 @@ export const SIGNED_FIELDS = [
 ] as const;
 
 export type SignedField = (typeof SIGNED_FIELDS)[number];
+
+/** A site name as the register's `tenant_name` column holds it (migration 0008): 3 to 26 characters. */
+const SITE_SLUG = /^[a-z][a-z0-9-]{1,24}[a-z0-9]$/;
+
+/** Whether a value is a site name the signature may name. */
+export function isSiteSlug(value: string): boolean {
+  return SITE_SLUG.test(value);
+}
 export type SignedApproval = Readonly<Record<SignedField, string>>;
 
 /** The switch's environment name, and the one it needs when on. Off unless set to `on`. */
