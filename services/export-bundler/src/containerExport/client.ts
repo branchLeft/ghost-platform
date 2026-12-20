@@ -107,7 +107,8 @@ export function checkMembersReport(report: unknown, read: number): void {
       (k) => typeof r[k as keyof typeof r] === 'number'
     );
   if (!numbers) throw new ContainerExportIncompleteError('members-report', 0, read);
-  const { read: reported, carried, suppressed, leftOut } = r as Record<string, number>;
+  const counts = r as { read: number; carried: number; suppressed: number; leftOut: number };
+  const { read: reported, carried, suppressed, leftOut } = counts;
   if (reported !== read || carried + leftOut !== reported || suppressed > carried)
     throw new ContainerExportIncompleteError('members-report', carried + leftOut, reported);
 }

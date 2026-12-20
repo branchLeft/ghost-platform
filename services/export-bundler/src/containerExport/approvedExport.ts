@@ -8,7 +8,6 @@
  * against the container's own identity before it reads anything.
  */
 import { execFile } from 'node:child_process';
-import { stackName, type Slug } from '@branchleft/ghost-platform-render-core';
 import { promisify } from 'node:util';
 import { assertAgeRecipient } from '../ageEncryption.js';
 import type { AuditRecorder } from '../auditLog.js';
@@ -105,7 +104,8 @@ export function pickDemoContainer(
   live: LiveColour
 ): DemoContainer {
   // The compose project render-core gives the approved slug, the name the broker renders under.
-  const project = stackName(binding.demoSlot as Slug);
+  // render-core's stackName returns the slug unchanged (render-core/src/naming.ts), so the slug is the project.
+  const project = binding.demoSlot;
   const matches: DemoContainer[] = [];
   for (const c of inspected) {
     const env = envOf(c.Config.Env);
