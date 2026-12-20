@@ -1015,6 +1015,8 @@ export const moveApproval = portal.table(
     demoName: text('demo_name').notNull(),
     state: text('state').notNull(),
     consentRecordedAt: timestamp('consent_recorded_at', { withTimezone: true }),
+    approvedAt: timestamp('approved_at', { withTimezone: true }).notNull(),
+    signature: text('signature'),
     recordedAt: timestamp('recorded_at', { withTimezone: true })
       .notNull()
       .default(sql`clock_timestamp()`),
@@ -1024,6 +1026,14 @@ export const moveApproval = portal.table(
     check(
       'move_approval_demo_name_shape',
       sql`length(${table.demoName}) BETWEEN 1 AND 100`
+    ),
+    check(
+      'move_approval_approved_whole_seconds',
+      sql`${table.approvedAt} = date_trunc('second', ${table.approvedAt})`
+    ),
+    check(
+      'move_approval_signature_shape',
+      sql`${table.signature} IS NULL OR length(${table.signature}) BETWEEN 1 AND 4096`
     ),
     uniqueIndex('move_approval_one_live')
       .on(table.requestId)
@@ -1039,6 +1049,12 @@ export const moveApproval = portal.table(
       as: 'permissive',
       for: 'select',
       to: portalController,
+      using: sql`true`,
+    }),
+    pgPolicy('provisioner_read', {
+      as: 'permissive',
+      for: 'select',
+      to: portalProvisioner,
       using: sql`true`,
     }),
   ]

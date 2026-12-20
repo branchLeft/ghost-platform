@@ -53,8 +53,8 @@ async function liveApproval(): Promise<{ requestId: string; approvalId: string }
   const written = await asRole(
     fx.owner,
     'portal_owner',
-    `INSERT INTO portal.move_approval (approval_id, request_id, tenant_id, demo_name, state)
-     VALUES ($1, $2, $3, 'demo-name', 'live')`,
+    `INSERT INTO portal.move_approval (approval_id, request_id, tenant_id, demo_name, state, approved_at, signature)
+     VALUES ($1, $2, $3, 'demo-name', 'live', date_trunc('second', now()), 'sig-text')`,
     [approvalId, requestId, TENANT_A]
   );
   expect(written.code).toBeUndefined();
@@ -298,5 +298,67 @@ describe('the controller\'s reads of the register and the binding', () => {
   it('the owner cannot write the promotion column', async () => {
     const write = await asRole(fx.owner, 'portal_owner', 'UPDATE portal.tenant_register SET promotion_id = NULL');
     expect(write.code).toBe(PERMISSION_DENIED);
+  });
+});
+
+describe('the columns each role reads of an approval', () => {
+  it('the controller reads the signed columns, and not recorded_at', async () => {
+    const { requestId } = await liveApproval();
+    const signed = await asRole(
+      fx.controller,
+      'portal_controller',
+      'SELECT approved_at, signature, tenant_id FROM portal.move_approval WHERE request_id = $1',
+      [requestId]
+    );
+    const recorded = await asRole(fx.controller, 'portal_controller', 'SELECT recorded_at FROM portal.move_approval');
+    expect(signed.code).toBeUndefined();
+    expect(signed.rows[0]?.['signature']).toBe('sig-text');
+    expect(recorded.code).toBe(PERMISSION_DENIED);
+  });
+
+  it('the lifecycle worker reads what maps a request to its demo, and not the signature or tenant', async () => {
+    const { requestId } = await liveApproval();
+    const map = await asRole(
+      fx.provisioner,
+      'portal_provisioner',
+      'SELECT request_id, demo_name, state FROM portal.move_approval WHERE request_id = $1',
+      [requestId]
+    );
+    const signature = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT signature FROM portal.move_approval');
+    const tenant = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT tenant_id FROM portal.move_approval');
+    expect(map.code).toBeUndefined();
+    expect(map.rows).toHaveLength(1);
+    expect(signature.code).toBe(PERMISSION_DENIED);
+    expect(tenant.code).toBe(PERMISSION_DENIED);
+  });
+
+  it('the owner reads its own approvals\' state and consent only, and cannot change the signed columns', async () => {
+    const { approvalId } = await liveApproval();
+    const own = await asRole(fx.owner, 'portal_owner', 'SELECT state, consent_recorded_at FROM portal.move_approval WHERE approval_id = $1', [approvalId]);
+    const name = await asRole(fx.owner, 'portal_owner', 'SELECT demo_name FROM portal.move_approval');
+    const sign = await asRole(fx.owner, 'portal_owner', 'UPDATE portal.move_approval SET signature = $2 WHERE approval_id = $1', [approvalId, 'x']);
+    const when = await asRole(fx.owner, 'portal_owner', 'UPDATE portal.move_approval SET approved_at = now() WHERE approval_id = $1', [approvalId]);
+    expect(own.code).toBeUndefined();
+    expect(name.code).toBe(PERMISSION_DENIED);
+    expect(sign.code).toBe(PERMISSION_DENIED);
+    expect(when.code).toBe(PERMISSION_DENIED);
+  });
+
+  it('approved_at is whole seconds: a fraction of a second is refused', async () => {
+    const fraction = await asRole(
+      fx.owner,
+      'portal_owner',
+      `INSERT INTO portal.move_approval (approval_id, request_id, tenant_id, demo_name, state, approved_at)
+       VALUES (gen_random_uuid(), gen_random_uuid(), $1, 'x', 'live', '2026-12-20 10:00:00.5+00')`,
+      [TENANT_A]
+    );
+    expect(fraction.code).toBe(CHECK_VIOLATION);
+  });
+
+  it('the worker reads the mark columns it uses, and not the approval or the step', async () => {
+    const ok = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT kind, request_id, hostname, recorded_at FROM portal.controller_fact');
+    const step = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT step FROM portal.controller_fact');
+    expect(ok.code).toBeUndefined();
+    expect(step.code).toBe(PERMISSION_DENIED);
   });
 });

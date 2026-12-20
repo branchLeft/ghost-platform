@@ -124,7 +124,14 @@ async function held(client: pg.Pool | pg.PoolClient): Promise<string[]> {
 // slot, and INSERT on its append-only marks. Nothing else.
 const EXPECTED_HELD = [
   'approval:SELECT',
-  'move_approval:SELECT',
+  'move_approval.approval_id:SELECT',
+  'move_approval.request_id:SELECT',
+  'move_approval.tenant_id:SELECT',
+  'move_approval.demo_name:SELECT',
+  'move_approval.state:SELECT',
+  'move_approval.consent_recorded_at:SELECT',
+  'move_approval.approved_at:SELECT',
+  'move_approval.signature:SELECT',
   'controller_fact:INSERT',
   'demo_slot_binding.demo_id:SELECT',
   'demo_slot_binding.slot:SELECT',
