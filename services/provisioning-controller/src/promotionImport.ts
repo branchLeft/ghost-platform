@@ -1,24 +1,26 @@
 /**
  * The promotion import's controller-side rules (workspace#5355; the contract is the lead's
- * promotion-contract.md, "Tenant host" section). Pure: no port, no clock but the one passed in, no
- * transport. The steps that send these to a host are built on them.
+ * promotion-contract.md). Pure: no port, no transport. The steps that send these are built on them.
  *
- * - The approval document is built only from the approved promotion's row. A field the row does
- *   not carry is refused by name; nothing is invented and nothing is taken from a caller.
- * - The one-time key is accepted only when the tenant host names the same slug and promotion it
- *   was asked for, and carries a well-formed age recipient.
- * - Publication is allowed only on the host's `passed` answer for this slug and promotion. For a
- *   direct sign-up the host must answer that there is no record; any record refuses.
+ * - The promotion's one record is the controller's own promotion request (`request_id` is the
+ *   promotion id). The approval document is filled from that record only; a field it lacks is
+ *   refused by name, never invented and never taken from a caller.
+ * - The one-time key is accepted only when the tenant host names this slug and promotion.
+ * - Publication goes on only on `passed` for a promotion, or `record=none` for a direct sign-up.
  *
- * Errors carry a fixed reason and, where a row is incomplete, field names. Never a value.
+ * Errors carry a fixed reason and, where a field is missing, its name. Never a value.
  */
 
-/** The steps this module serves, in the order the plan runs them. */
+import { createHash } from 'node:crypto';
+
+/** The steps this module serves, in plan order. The other steps of the order are plan steps only. */
 export const IMPORT_STEP_IDS = [
   'import-key',
+  'drain-demo',
   'export-demo',
   'import-promotion',
   'confirm-import-status',
+  'take-first-dump',
 ] as const;
 
 /** The fields the approval document carries, in the contract's order. Exactly these, none empty. */
@@ -35,30 +37,34 @@ export const APPROVAL_DOCUMENT_FIELDS = [
   'expires_at',
 ] as const;
 
-/** An approval is good for at most this long after the owner gave it (the demo host's own limit). */
+/** An approval is good for at most this long after the owner gave it, and an attempt at most this long. */
 export const MAX_APPROVAL_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** The largest encrypted bundle the tenant host will take (its own ceiling, `MAX_BUNDLE_BYTES`). */
+export const MAX_BUNDLE_BYTES = 512 * 1024 * 1024;
 
 const DEMO_SLOT = /^demo-[0-9]{1,2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const AGE_RECIPIENT = /^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$/;
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 /**
- * The approved promotion's row as the portal holds it. Optional fields are the ones the row does
- * not carry today; the builder refuses on each one by name (see the report: consent and expiry).
+ * The controller's promotion request, as the approval needs it. `consent` is recorded with the
+ * customer's upgrade request by another change; until it is on the record, the approval is refused.
  */
-export interface ApprovedPromotionRow {
+export interface PromotionRecord {
+  /** The promotion's id: the request's own id. */
+  readonly request_id: string;
+  readonly tenant_id: string;
+  readonly demo_id: string;
   readonly state: string;
-  readonly promotionId?: string;
-  readonly demoSlot?: string;
-  readonly demoId?: string;
-  readonly approvalId?: string;
-  readonly approvedAt?: string;
-  readonly consentRecordId?: string;
-  readonly consentRecordedAt?: string;
-  readonly expiresAt?: string;
+  readonly approval: { readonly approval_id: string; readonly approved_at: string } | null;
+  readonly consent?:
+    | { readonly id: string; readonly recorded_at: string; readonly wording_version: string }
+    | null;
 }
 
-/** A refusal with a fixed reason, and for an incomplete row the names of the fields it lacks. */
+/** A refusal with a fixed reason, and the names of any fields it concerns. */
 export class ImportRefusal extends Error {
   constructor(
     readonly reason: string,
@@ -84,14 +90,13 @@ export interface ApprovalDocument {
   readonly expires_at: string;
 }
 
-/** What the controller adds to the row: a new attempt per run, and the one-time public key. */
+/** What the controller adds to the record: the demo's slug (read by demo id), a new attempt, the one-time key. */
 export interface AttemptInput {
+  readonly demoSlot: string;
   readonly attemptId: string;
   readonly recipient: string;
   readonly now: Date;
 }
-
-const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 function instant(value: string, field: string): Date {
   if (!INSTANT.test(value)) throw new ImportRefusal('bad-instant', [field]);
@@ -101,59 +106,54 @@ function instant(value: string, field: string): Date {
 }
 
 /**
- * The approval document, built from the row alone. The attempt and the recipient come from the
- * controller; nothing else is accepted from the caller.
+ * The approval document, built from the promotion record and the attempt inputs only. The expiry
+ * is the earlier of 24 hours from now and 24 hours from the approval.
  *
- * Throws `ImportRefusal` for a row that is not approved, a row missing a field (named), an attempt
- * id that is not a UUID, a recipient that is not one age key, an instant that is malformed, an
- * approval in the future, consent after approval, or an expiry that has passed or is more than
- * `MAX_APPROVAL_WINDOW_MS` after the approval.
+ * Throws `ImportRefusal`: `not-approved`; `row-incomplete` naming `approval`; `consent-missing`
+ * naming `consent` when the record has none; `bad-field`, `bad-attempt`, `bad-key`; `bad-instant`;
+ * `not-yet-approved`; `bad-document` (consent after approval); `expired` (the approval is more than
+ * 24 hours old).
  */
 export function buildApprovalDocument(
-  row: ApprovedPromotionRow,
+  record: PromotionRecord,
   input: AttemptInput
 ): ApprovalDocument {
-  if (row.state !== 'approved') throw new ImportRefusal('not-approved');
-  const missing: string[] = [];
-  if (row.demoSlot === undefined) missing.push('demo_slug');
-  if (row.demoId === undefined) missing.push('demo_id');
-  if (row.promotionId === undefined) missing.push('promotion_id');
-  if (row.consentRecordId === undefined) missing.push('consent_record_id');
-  if (row.consentRecordedAt === undefined) missing.push('consent_recorded_at');
-  if (row.approvalId === undefined) missing.push('approval_id');
-  if (row.approvedAt === undefined) missing.push('approved_at');
-  if (row.expiresAt === undefined) missing.push('expires_at');
-  if (missing.length > 0) throw new ImportRefusal('row-incomplete', missing);
-  // Narrowed above: every optional field is set here.
-  const demoSlot = row.demoSlot as string;
-  const promotionId = row.promotionId as string;
-  if (!DEMO_SLOT.test(demoSlot)) throw new ImportRefusal('bad-field', ['demo_slug']);
+  if (record.state !== 'approved') throw new ImportRefusal('not-approved');
+  if (record.approval === null) throw new ImportRefusal('row-incomplete', ['approval']);
+  const consent = record.consent;
+  if (
+    consent === null ||
+    consent === undefined ||
+    consent.id === '' ||
+    consent.recorded_at === '' ||
+    consent.wording_version === ''
+  ) {
+    throw new ImportRefusal('consent-missing', ['consent']);
+  }
+  if (!DEMO_SLOT.test(input.demoSlot)) throw new ImportRefusal('bad-field', ['demo_slug']);
   if (!UUID.test(input.attemptId)) throw new ImportRefusal('bad-attempt');
   if (!AGE_RECIPIENT.test(input.recipient)) throw new ImportRefusal('bad-key');
 
-  const approvedAt = instant(row.approvedAt as string, 'approved_at');
-  const consentAt = instant(row.consentRecordedAt as string, 'consent_recorded_at');
-  const expiresAt = instant(row.expiresAt as string, 'expires_at');
-  if (approvedAt.getTime() > input.now.getTime()) throw new ImportRefusal('not-yet-approved');
+  const approvedAt = instant(record.approval.approved_at, 'approved_at');
+  const consentAt = instant(consent.recorded_at, 'consent_recorded_at');
+  const now = input.now.getTime();
+  if (approvedAt.getTime() > now) throw new ImportRefusal('not-yet-approved');
   if (consentAt.getTime() > approvedAt.getTime()) throw new ImportRefusal('bad-document');
-  if (
-    expiresAt.getTime() <= input.now.getTime() ||
-    expiresAt.getTime() - approvedAt.getTime() > MAX_APPROVAL_WINDOW_MS
-  ) {
-    throw new ImportRefusal('expired');
-  }
+  const windowEnd = approvedAt.getTime() + MAX_APPROVAL_WINDOW_MS;
+  if (windowEnd <= now) throw new ImportRefusal('expired');
+  const expiresAt = new Date(Math.min(now + MAX_APPROVAL_WINDOW_MS, windowEnd));
 
   return {
-    demo_slug: demoSlot,
-    demo_id: row.demoId as string,
-    promotion_id: promotionId,
+    demo_slug: input.demoSlot,
+    demo_id: record.demo_id,
+    promotion_id: record.request_id,
     attempt_id: input.attemptId,
-    consent_record_id: row.consentRecordId as string,
-    consent_recorded_at: row.consentRecordedAt as string,
-    approval_id: row.approvalId as string,
-    approved_at: row.approvedAt as string,
+    consent_record_id: consent.id,
+    consent_recorded_at: consent.recorded_at,
+    approval_id: record.approval.approval_id,
+    approved_at: record.approval.approved_at,
     recipient: input.recipient,
-    expires_at: row.expiresAt as string,
+    expires_at: expiresAt.toISOString().replace(/\.\d{3}Z$/, 'Z'),
   };
 }
 
@@ -186,16 +186,13 @@ export function parseImportKeyReply(
 }
 
 /**
- * Publication's gate, read from the host's `import-status` answer. A promotion needs `state=passed`
- * for this slug and promotion; a direct sign-up needs `record=none` and any record refuses.
- * Anything else, including an answer the controller cannot read, refuses.
+ * Publication's gate, from the host's `import-status` answer. A promotion needs `state=passed` for
+ * this slug and promotion; a direct sign-up needs `record=none`, and any record refuses. Anything
+ * else, including an answer the controller cannot read, refuses.
  */
 export function assertImportAllowsPublish(
   stdout: string,
-  expect: {
-    readonly slug: string;
-    readonly promotionId: string | undefined;
-  }
+  expect: { readonly slug: string; readonly promotionId: string | undefined }
 ): void {
   const found = fieldsOf(stdout);
   if (expect.promotionId === undefined) {
@@ -219,9 +216,42 @@ export function assertImportAllowsPublish(
 }
 
 /**
+ * The bundle as the controller holds it: its length and digest must be exactly those the sender
+ * named, and the length within the ceiling, before anything is decrypted or sent on.
+ */
+export function receiveBundle(
+  bytes: Uint8Array,
+  named: { readonly length: number; readonly sha256: string }
+): Uint8Array {
+  if (!Number.isInteger(named.length) || named.length <= 0 || named.length > MAX_BUNDLE_BYTES) {
+    throw new ImportRefusal('bundle-length');
+  }
+  if (bytes.byteLength !== named.length) throw new ImportRefusal('bundle-length');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  if (digest !== named.sha256) throw new ImportRefusal('bundle-sha256');
+  return bytes;
+}
+
+/** The first line of the import stream, the fields the tenant host reads (`IMPORT_HEADER_KEYS`). */
+export function importHeaderLine(fields: {
+  readonly promotionId: string;
+  readonly colour: 'a' | 'b';
+  readonly demoOrigin: string;
+  readonly bytes: Uint8Array;
+}): string {
+  const header = {
+    promotion: fields.promotionId,
+    colour: fields.colour,
+    demo_origin: fields.demoOrigin,
+    sha256: createHash('sha256').update(fields.bytes).digest('hex'),
+    length: fields.bytes.byteLength,
+  };
+  return `${JSON.stringify(header)}\n`;
+}
+
+/**
  * The first deploy's request fields. A site made for a promotion carries its promotion id, so the
- * host can write its `awaiting import` record before Ghost first starts. A direct sign-up carries
- * none.
+ * host can write its `awaiting import` record before Ghost first starts. A direct sign-up carries none.
  */
 export function firstDeployFields(promotionId: string | undefined): {
   readonly promotion_id?: string;

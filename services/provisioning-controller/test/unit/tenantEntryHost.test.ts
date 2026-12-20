@@ -1,3 +1,4 @@
+import { RUN_STEP_IDS } from '../support/directSteps.js';
 import { describe, expect, it } from 'vitest';
 import {
   ENTRY_EXIT,
@@ -318,7 +319,7 @@ describe('TenantEntryHost: the controller plan for demo-tenant against a fake en
     const result = await executeOnboarding(DEMO_APPROVAL.approvalId, ports);
 
     expect(result.status).toBe('complete');
-    expect(result.ran).toEqual(STEP_IDS.map((id) => `${DEMO.tenantId}/${id}`));
+    expect(result.ran).toEqual(RUN_STEP_IDS.map((id) => `${DEMO.tenantId}/${id}`));
     expect(entry.verbs()).toEqual(['claim', 'secrets', 'stack', 'enable', 'key', 'owner']);
     expect(new Set(entry.sent.map((s) => s.slug))).toEqual(new Set(['demo-tenant']));
     expect(entry.has('demo-tenant')).toEqual({
@@ -329,7 +330,7 @@ describe('TenantEntryHost: the controller plan for demo-tenant against a fake en
     });
     // The app-host step the adapter does not serve went to the configured entry point.
     const fallen = world.calls.filter((c) => c.entryPoint === 'app-host').map((c) => c.request.id);
-    expect(fallen).toEqual(['first-deploy']);
+    expect(fallen).toEqual(['first-deploy', 'confirm-import-status']);
   });
 
   it('sends the stack between the secrets and the enable, never before the secrets', async () => {

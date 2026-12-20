@@ -1,3 +1,4 @@
+import { RUN_STEP_IDS } from '../support/directSteps.js';
 import { chmod, readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -58,11 +59,11 @@ describe('runCli: the approval alone takes a tenant from approved to done', () =
     expect(outcome.stdout).toHaveLength(1);
     const result = JSON.parse(outcome.stdout[0] ?? '') as RunResult;
     expect(result.status).toBe('complete');
-    expect(result.ran).toHaveLength(STEP_IDS.length);
+    expect(result.ran).toHaveLength(RUN_STEP_IDS.length);
     expect(result.skipped).toEqual([]);
 
     const called = await work.calledIds();
-    expect([...called].sort()).toEqual([...STEP_IDS].sort());
+    expect([...called].sort()).toEqual([...RUN_STEP_IDS].sort());
     expect(called.indexOf('confirm-register-assignment')).toBe(0);
     expect(called.indexOf('first-deploy')).toBeGreaterThan(called.indexOf('publish-mail-dns'));
 
@@ -113,11 +114,11 @@ describe('runCli: a run that stops resumes without repeating what is done', () =
     expect(second.code).toBe(EXIT.complete);
     const resumed = JSON.parse(second.stdout[0] ?? '') as RunResult;
     expect(resumed.skipped).toEqual(stopped.ran);
-    expect(resumed.ran.length + resumed.skipped.length).toBe(STEP_IDS.length);
+    expect(resumed.ran.length + resumed.skipped.length).toBe(RUN_STEP_IDS.length);
 
     const counts = new Map<string, number>();
     for (const id of await work.calledIds()) counts.set(id, (counts.get(id) ?? 0) + 1);
-    for (const id of STEP_IDS) {
+    for (const id of RUN_STEP_IDS) {
       expect(counts.get(id), id).toBe(id === 'create-database' ? 3 : 1);
     }
   });
@@ -307,7 +308,7 @@ describe('runCli: the approvals and the register come from the portal database w
     const pool = portal();
     const outcome = await runWith(await databaseConfig(), APPROVAL_ID, opening(pool));
     expect(outcome.code).toBe(EXIT.complete);
-    expect(await work.calledIds()).toHaveLength(STEP_IDS.length);
+    expect(await work.calledIds()).toHaveLength(RUN_STEP_IDS.length);
     expect(pool.log).toContain('SET LOCAL ROLE portal_controller');
     expect(pool.closed).toBe(true);
   });

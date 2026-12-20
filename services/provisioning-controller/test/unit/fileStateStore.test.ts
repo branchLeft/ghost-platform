@@ -1,3 +1,4 @@
+import { RUN_STEP_IDS } from '../support/directSteps.js';
 import { execFileSync } from 'node:child_process';
 import { constants } from 'node:fs';
 import {
@@ -246,6 +247,6 @@ describe('FileStateStore', () => {
     for (const key of ranBefore.slice(0, result.skipped.length)) {
       expect(second.calls.map((c) => c.request.key)).not.toContain(key);
     }
-    expect(new Set(completedBefore).size).toBe(STEP_IDS.length);
+    expect(new Set(completedBefore).size).toBe(RUN_STEP_IDS.length);
   });
 });
