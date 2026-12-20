@@ -59,7 +59,7 @@ const PICK = {
 /** A running container of a demo slot, as `docker inspect` shows it. */
 function inspected(
   name: string,
-  opts: { slug?: string; port?: number | null; service?: string; volume?: string } = {}
+  opts: { slug?: string; port?: number | null; service?: string; volume?: string; project?: string } = {}
 ): InspectedContainer {
   const service = opts.service ?? 'ghost-a';
   return {
@@ -68,7 +68,10 @@ function inspected(
       Image: 'ghost-platform:test',
       User: 'node',
       Env: [`BRANCHLEFT_DEMO_SLUG=${opts.slug ?? 'demo-1'}`],
-      Labels: { 'com.docker.compose.service': service },
+      Labels: {
+        'com.docker.compose.service': service,
+        'com.docker.compose.project': opts.project ?? opts.slug ?? 'demo-1',
+      },
     },
     Mounts: [{ Name: opts.volume ?? `${name}-content`, Destination: '/var/lib/ghost/content' }],
     NetworkSettings: {
@@ -163,6 +166,15 @@ describe('the container is the one that publishes the live port, as its ghost-<c
         colour: 'a',
       })
     ).toThrow('service-not-colour');
+  });
+
+  it('does not take a container of another compose project on the live port', () => {
+    expect(() =>
+      pickDemoContainer([inspected('other-a', { port: 4002, project: 'demo-9' })], PICK, {
+        port: 4002,
+        colour: 'a',
+      })
+    ).toThrow('no-demo-container');
   });
 
   it("refuses a slot whose container is another customer's slug, even on the same port", () => {
