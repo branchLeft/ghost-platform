@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PermanentStepError, StepPendingError } from './errors.js';
 import type { HostEntryPoint, StepRequest } from './executePorts.js';
@@ -10,7 +10,8 @@ import type { HostEntryPoint, StepRequest } from './executePorts.js';
  * The controller writes one request file per tenant into `backup-enrol/requests/`. A root
  * systemd path unit starts a root oneshot when that directory changes; the oneshot runs the
  * enrolment for each valid request and writes one result file into `backup-enrol/results/`,
- * which is root's and which the controller can read but not write. The controller never waits:
+ * which is root's and which the controller can read but not write. The exchange directory is
+ * root's; only `requests/` belongs to the controller. The controller never waits:
  * it reports "requested, not complete" and looks again on its next pass.
  *
  * Contract (shared with shared-infra's `branchleft-enrol-tenant-backup-entry`; the same golden
@@ -98,11 +99,21 @@ export class FileBackupRequests implements BackupRequests {
 
   async writeRequest(slug: string): Promise<string> {
     const id = randomBytes(16).toString('hex');
-    await mkdir(this.requestsDir, { recursive: true, mode: 0o700 });
+    // The requests directory is made by the root side, with this account as its owner. The
+    // controller never makes it: it does not own the directory above it.
     const finalPath = join(this.requestsDir, `${slug}.json`);
     const tmp = join(this.requestsDir, `.${slug}.json.tmp`);
-    await writeFile(tmp, `${JSON.stringify({ id, slug })}\n`, { mode: 0o600 });
-    await rename(tmp, finalPath);
+    try {
+      await writeFile(tmp, `${JSON.stringify({ id, slug })}\n`, { mode: 0o600 });
+      await rename(tmp, finalPath);
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new StepPendingError(
+          'the backup enrolment requests directory is not there yet: the root side has not set it up; waiting'
+        );
+      }
+      throw cause;
+    }
     return id;
   }
 
@@ -216,8 +227,11 @@ export class BackupEnrolHost implements HostEntryPoint {
         return;
       }
       case 'already-enrolled':
+        // Everything is in place but no verified dump is recorded: ask again, so the root side
+        // takes or finds the dump and answers `enrolled`.
+        await this.requests.writeRequest(slug);
         throw new StepPendingError(
-          `tenant ${slug} is enrolled but its first dump is not verified yet: stays incomplete`
+          `tenant ${slug} is enrolled but its first dump is not verified yet; requested again`
         );
       case 'incomplete':
         // The root side could not finish this pass (time or a dump): ask again on the next pass.

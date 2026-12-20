@@ -48,8 +48,9 @@ unit.
   exception is reported by class name only.
 - It never lists a recipient unless both copies exist and have been read
   back.
-- It never overwrites. A tenant that is already enrolled exits 0 without
-  minting a second key (that would orphan every existing backup). A
+- It never overwrites. A tenant that is already enrolled never gets a second
+  key (that would orphan every existing backup); the run goes on to the dump
+  (see "A tenant already enrolled"). A
   half-enrolled tenant exits 3 and is not repaired by guessing.
 - It never adds a second recipient, an operator recipient or an escrow
   recipient to a dump. The spare's wrapping recipient encrypts only the
@@ -68,7 +69,8 @@ refused rather than interleaved. Everything before step 5 changes nothing.
    recipient; that the spare bucket and access key are not any dump copy's;
    that the drill's Get+List credential can list the dump copies.
 4. State is classified: nothing present proceeds, everything present is
-   "already enrolled", anything in between is exit 3.
+   "already enrolled" (the key and lists are in place; only the dump is
+   missing or unchecked), anything in between is exit 3.
 5. The key pair is generated, and the recipient derived from it with
    `age-keygen -y` must equal the identity's own public-key comment.
 6. The identity is wrapped with `media_backup_restore.encrypt_with_age`
@@ -130,6 +132,16 @@ exits 3 instead of reporting a false "already enrolled". A failed or timed
 out unit, a deferral, or no new object exits 5 with an `ALERT` line; the
 tenant stays enrolled and the nightly run retries.
 
+### A tenant already enrolled
+
+A second run for a tenant whose parts are all in place changes nothing and
+mints nothing. It looks for the newest dump on every copy; if each has one,
+it is checked as above and the run answers `enrolled`, so a customer whose
+first dump failed (exit 5) is completed by the next run and gets its receipt.
+With no dump on some copy it defers while the nightly unit runs (exit 5),
+else takes the first dump. An `already-enrolled` receipt is no longer printed:
+it would have left that customer without a receipt for good.
+
 A timer firing while the first dump runs is a residual overlap: the two
 units have separate runtime directories, and the dump's own lock wait on the
 database is bounded.
@@ -138,7 +150,7 @@ database is bounded.
 
 | Code | Meaning |
 |---|---|
-| 0 | Enrolled and the first dump verified, or already enrolled with nothing changed |
+| 0 | Enrolled and the first dump verified (also for a tenant that was already enrolled, once its dump is found or taken and verified), with nothing minted twice |
 | 1 | Refused; nothing changed, or fully rolled back |
 | 2 | Usage |
 | 3 | Half-enrolled; refused, nothing changed, the output names what is present |
