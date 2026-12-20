@@ -9,9 +9,8 @@
  * a checkout), LISTED_IMAGES_WORK_DIR (scratch, owner-only), LISTED_IMAGES_LEDGER (the sent ledger)
  * and LISTED_IMAGES_HOST (a name for the host in the ledger, default demo1).
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type ImageProvenanceDeps, realProvenanceDeps } from './controlPlaneImagePush.js';
 import {
@@ -78,9 +77,17 @@ export async function runListedPush(
   return { exitCode, lines: outcomes.map((outcome) => JSON.stringify(outcome)) };
 }
 
-const isEntry =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isEntry) {
+/**
+ * True when this module is the script node was started with. Both paths are resolved through
+ * their links first, so a symlink to the file counts. A missing or unreadable path throws: it never
+ * reads as "not the entry" and exits 0.
+ */
+export function isEntryPoint(argv1: string | undefined, moduleUrl: string): boolean {
+  if (argv1 === undefined) throw new Error('no script path: the CLI must be run as a file');
+  return realpathSync(argv1) === realpathSync(fileURLToPath(moduleUrl));
+}
+
+if (isEntryPoint(process.argv[1], import.meta.url)) {
   const result = await runListedPush(process.env);
   for (const line of result.lines) process.stdout.write(`${line}\n`);
   process.exit(result.exitCode);
