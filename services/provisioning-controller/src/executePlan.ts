@@ -2,6 +2,7 @@ import {
   ApprovalRequiredError,
   ApprovalScopeError,
   PermanentStepError,
+  StepPendingError,
   StateStoreUnreadableError,
   StateStoreWriteError,
 } from './errors.js';
@@ -128,7 +129,7 @@ export async function executePlan(
     }
   };
 
-  const runStep = async (step: PlannedStep): Promise<boolean> => {
+  const runStep = async (step: PlannedStep): Promise<'complete' | 'failed' | 'pending'> => {
     const common = { key: step.key, inputDigest: step.inputDigest };
     for (let attempt = 1; ; attempt += 1) {
       await guard([step.scope]);
@@ -140,10 +141,17 @@ export async function executePlan(
         await ports.hosts[step.entryPoint].run(requestOf(step));
       } catch (e) {
         const reason = describeError(e);
+        if (e instanceof StepPendingError) {
+          // Not a failure and not a retry within this pass: the step is not done yet, and the
+          // next pass asks its host again.
+          await record('attempt-failed', { ...common, attempt, reason });
+          await emit('step-retrying', { key: step.key, attempt, delayMs: 0, reason });
+          return 'pending';
+        }
         if (attempt >= retry.maxAttempts || e instanceof PermanentStepError) {
           await record('step-failed', { ...common, attempt, reason });
           await emit('step-failed', { key: step.key, attempt, reason });
-          return false;
+          return 'failed';
         }
         const delayMs = delayFor(attempt, retry);
         await record('attempt-failed', { ...common, attempt, reason });
@@ -153,7 +161,7 @@ export async function executePlan(
       }
       await record('complete', { ...common, attempt });
       await emit('step-complete', { key: step.key, attempt });
-      return true;
+      return 'complete';
     }
   };
 
@@ -217,7 +225,9 @@ export async function executePlan(
       notApplicable.push(step.key);
       continue;
     }
-    if (!(await runStep(step))) return result({ key: step.key, reason: 'step-failed' });
+    const outcome = await runStep(step);
+    if (outcome === 'failed') return result({ key: step.key, reason: 'step-failed' });
+    if (outcome === 'pending') return result({ key: step.key, reason: 'step-pending' });
     ran.push(step.key);
   }
 

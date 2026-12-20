@@ -177,3 +177,17 @@ class GitHubTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ManifestUrlTests(unittest.TestCase):
+    def test_a_plain_stable_tag_is_encoded_whole_into_the_url(self):
+        self.assertEqual(
+            clients.manifest_url("6.85.0-alpine"),
+            clients.REGISTRY_HOST + "/v2/library/ghost/manifests/6.85.0-alpine",
+        )
+
+    def test_a_tag_with_path_or_query_characters_is_refused_before_any_request(self):
+        for tag in ("6.85.0-alpine/../../x", "6.85.0-alpine?x=1", "6.85.0-alpine%2F..", "6.85.0\n", "latest"):
+            with self.subTest(tag=tag):
+                with self.assertRaises(ValueError):
+                    clients.manifest_url(tag)

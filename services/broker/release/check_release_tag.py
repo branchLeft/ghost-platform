@@ -5,8 +5,14 @@ Fails closed, and guards against mistakes only: it runs from the tagged commit's
 own copy. The rules and the real controls are in RUNBOOK-broker-deploy.md,
 section "Release artifact and how to verify it".
 
+A tag the branchleft-release GitHub App cut is accepted without a signature, because
+the API cannot sign a tag. It is accepted only when all four hold: the tagger is that
+App, the push was sent by that App, the tagged commit is verified by GitHub, and the
+commit is on main. Every other unsigned tag is refused.
+
 Usage: check_release_tag.py --tag NAME --ref-json FILE --tag-json FILE \\
-    --package-json FILE --expect-sha SHA --repo-dir DIR [--main-ref REF]
+    --commit-json FILE --package-json FILE --sender LOGIN --expect-sha SHA \\
+    --repo-dir DIR [--main-ref REF]
        check_release_tag.py --self-test
 """
 
@@ -21,6 +27,9 @@ import tempfile
 TAG_PATTERN = re.compile(r"broker-v[0-9]+\.[0-9]+\.[0-9]+")
 VERSION_PATTERN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
+APP_LOGIN = "branchleft-release[bot]"
+APP_TAGGER_NAME = "branchleft-release[bot]"
+APP_TAGGER_EMAIL_SUFFIX = "+branchleft-release[bot]@users.noreply.github.com"
 
 
 def _get(obj, *path):
@@ -32,11 +41,32 @@ def _get(obj, *path):
     return obj
 
 
-def check(tag, ref, tag_obj, package_version, expect_sha, on_main):
+def app_tag_problems(tag_obj, sender, commit_verified):
+    """Reasons an unsigned annotated tag is not a branchleft-release App tag; empty when it is one.
+
+    The caller checks main separately, for every tag. `sender` is the workflow
+    event's sender login, which GitHub sets and a tag author cannot write.
+    """
+    problems = []
+    tagger_name = _get(tag_obj, "tagger", "name")
+    tagger_email = _get(tag_obj, "tagger", "email")
+    if tagger_name != APP_TAGGER_NAME or not (
+        isinstance(tagger_email, str) and tagger_email.endswith(APP_TAGGER_EMAIL_SUFFIX)
+    ):
+        problems.append("the tagger is not branchleft-release")
+    if sender != APP_LOGIN:
+        problems.append(f"the tag was pushed by {sender!r}, not by branchleft-release")
+    if commit_verified is not True:
+        problems.append("the tagged commit is not verified by GitHub")
+    return problems
+
+
+def check(tag, ref, tag_obj, package_version, expect_sha, on_main, sender="", commit_verified=False):
     """Return the list of reasons to refuse; empty means the tag is releasable.
 
     `on_main` is a bool: whether the tagged commit is an ancestor of main.
     Anything other than the exact value True counts as not on main.
+    `sender` and `commit_verified` feed the App-cut path only; see app_tag_problems.
     """
     problems = []
 
@@ -76,7 +106,12 @@ def check(tag, ref, tag_obj, package_version, expect_sha, on_main):
         # `is True`, not truthiness: a string "false" or 1 must not pass.
         if _get(tag_obj, "verification", "verified") is not True:
             reason = _get(tag_obj, "verification", "reason")
-            problems.append(f"tag signature is not verified by GitHub (reason: {reason!r})")
+            app_problems = app_tag_problems(tag_obj, sender, commit_verified)
+            if app_problems:
+                problems.append(
+                    f"tag signature is not verified by GitHub (reason: {reason!r}), "
+                    "and it is not a branchleft-release tag: " + "; ".join(app_problems)
+                )
 
     commit = _get(tag_obj, "object", "sha")
     if not isinstance(expect_sha, str) or not SHA_PATTERN.fullmatch(expect_sha):
@@ -122,7 +157,8 @@ def run(args):
     ref = _load_json(args.ref_json)
     tag_obj = _load_json(args.tag_json)
     package = _load_json(args.package_json)
-    if ref is None or tag_obj is None or package is None:
+    commit_reply = _load_json(args.commit_json)
+    if ref is None or tag_obj is None or package is None or commit_reply is None:
         return 1
 
     commit = _get(tag_obj, "object", "sha")
@@ -134,6 +170,8 @@ def run(args):
         package_version=_get(package, "version"),
         expect_sha=args.expect_sha,
         on_main=on_main,
+        sender=args.sender,
+        commit_verified=_get(commit_reply, "commit", "verification", "verified") is True,
     )
     for problem in problems:
         print(f"::error::{problem}", file=sys.stderr)
@@ -233,6 +271,52 @@ def _self_test_check():
     empty["tag_obj"] = {}
     expect("empty answers are refused", empty, "not an annotated tag")
 
+    # The App-cut path: an unsigned tag is accepted only when every App condition holds.
+    def app_inputs(**changes):
+        inputs = _good_inputs()
+        inputs["tag_obj"]["verification"] = {"verified": False, "reason": "unsigned"}
+        inputs["tag_obj"]["tagger"] = {
+            "name": APP_TAGGER_NAME,
+            "email": "1" + APP_TAGGER_EMAIL_SUFFIX,
+        }
+        inputs["sender"] = APP_LOGIN
+        inputs["commit_verified"] = True
+        inputs.update(changes)
+        return inputs
+
+    expect("an App-cut tag by the App on a verified commit on main passes", app_inputs(), None)
+
+    other_sender = app_inputs(sender="someone-else")
+    expect("an App-tagged tag pushed by another sender is refused", other_sender, "pushed by")
+
+    no_sender = app_inputs(sender="")
+    expect("an App-tagged tag with no sender is refused", no_sender, "pushed by")
+
+    other_tagger = app_inputs()
+    other_tagger["tag_obj"]["tagger"] = {"name": "someone", "email": "x@example.com"}
+    expect("an unsigned tag from any other tagger is refused", other_tagger, "tagger is not branchleft-release")
+
+    app_name_other_email = app_inputs()
+    app_name_other_email["tag_obj"]["tagger"]["email"] = "x@example.com"
+    expect("an App name with a non-App email is refused", app_name_other_email, "tagger is not branchleft-release")
+
+    unverified_commit = app_inputs(commit_verified=False)
+    expect("an App-cut tag on an unverified commit is refused", unverified_commit, "not verified by GitHub")
+
+    app_off_main = app_inputs(on_main=False)
+    expect("an App-cut tag not on main is refused", app_off_main, "not on main")
+
+    app_lightweight = app_inputs()
+    app_lightweight["ref"]["object"] = {"type": "commit", "sha": _COMMIT_SHA}
+    app_lightweight["tag_obj"] = {}
+    expect("a lightweight tag is refused even from the App", app_lightweight, "lightweight")
+
+    unsigned_no_tagger = _good_inputs()
+    unsigned_no_tagger["tag_obj"]["verification"] = {"verified": False, "reason": "unsigned"}
+    unsigned_no_tagger["sender"] = APP_LOGIN
+    unsigned_no_tagger["commit_verified"] = True
+    expect("an unsigned tag with no App tagger is refused", unsigned_no_tagger, "tagger is not branchleft-release")
+
     return failures
 
 
@@ -291,7 +375,9 @@ def main(argv=None):
     parser.add_argument("--tag")
     parser.add_argument("--ref-json")
     parser.add_argument("--tag-json")
+    parser.add_argument("--commit-json")
     parser.add_argument("--package-json")
+    parser.add_argument("--sender")
     parser.add_argument("--expect-sha")
     parser.add_argument("--repo-dir")
     parser.add_argument("--main-ref", default="origin/main")
@@ -300,7 +386,7 @@ def main(argv=None):
     if args.self_test:
         return self_test()
 
-    required = ("tag", "ref_json", "tag_json", "package_json", "expect_sha", "repo_dir")
+    required = ("tag", "ref_json", "tag_json", "commit_json", "package_json", "sender", "expect_sha", "repo_dir")
     missing = [name for name in required if getattr(args, name) is None]
     if missing:
         parser.error("missing: " + ", ".join("--" + name.replace("_", "-") for name in missing))
