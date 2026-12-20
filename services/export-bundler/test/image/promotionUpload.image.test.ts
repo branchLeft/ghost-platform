@@ -103,7 +103,7 @@ function ghostUploader(admin: GhostAdmin, calls: UploadRequest[]): Uploader {
   };
 }
 
-describe('a demo media, uploaded through a tenant Ghost',{ timeout: 900_000 }, () => {
+describe('a demo media, uploaded through a tenant Ghost', { timeout: 900_000 }, () => {
   after(() => {
     for (const container of containers) container.remove();
   });
