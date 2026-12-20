@@ -52,6 +52,17 @@ const zState = z.strictObject({
   tickets: z.array(zTicket).default([]),
   // A state written before departures existed has none.
   departures: z.array(zDeparture).default([]),
+  // A state written before signing existed has none. A signature is public: no secret is kept here.
+  approval_signatures: z
+    .array(
+      z.strictObject({
+        request_id: z.string(),
+        approval_id: z.string(),
+        signature: z.string(),
+        live: z.boolean(),
+      }),
+    )
+    .default([]),
 });
 
 export class StateFileError extends Error {

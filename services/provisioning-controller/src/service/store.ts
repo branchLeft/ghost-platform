@@ -56,6 +56,18 @@ export interface TenantRecord {
 }
 
 /** The whole state, as it is written down and read back. */
+/**
+ * The portal's signature on one approval, kept with the state so it survives a restart (the same
+ * write). `live` is false once a fresh approval replaces it; the record stays, as dead.
+ * Not a secret: it is a signature, checked by the demo host with the public half.
+ */
+export interface ApprovalSignatureRecord {
+  readonly request_id: string;
+  readonly approval_id: string;
+  readonly signature: string;
+  readonly live: boolean;
+}
+
 export interface StoreState {
   readonly version: 1;
   readonly sequence: number;
@@ -63,6 +75,8 @@ export interface StoreState {
   readonly requests: readonly PromotionRequest[];
   readonly tickets: readonly Ticket[];
   readonly departures: readonly Departure[];
+  /** Absent in a state written before signing: read as none. */
+  readonly approval_signatures?: readonly ApprovalSignatureRecord[];
 }
 
 /**
@@ -173,8 +187,8 @@ export class ProvisioningStore {
   private readonly newTicketId: () => string;
   private readonly settleOnApprove: boolean;
   private readonly approvalSigning: ApprovalSigning | undefined;
-  /** Approval id to its signature. Held in memory only: see approvalSignatureOf. */
-  private readonly approvalSignatures = new Map<string, string>();
+  /** Approval id to its signature record; written with the state. */
+  private approvalSignatures = new Map<string, ApprovalSignatureRecord>();
   private readonly onChange:
     ((state: StoreState, owners: readonly OwnerEntry[]) => void) | undefined;
   private readonly refresh: (() => void) | undefined;
@@ -205,6 +219,7 @@ export class ProvisioningStore {
       requests: [...this.requests.values()].map((request) => structuredClone(request)),
       tickets: [...this.tickets.values()].map((ticket) => structuredClone(ticket)),
       departures: [...this.departures.values()].map((departure) => structuredClone(departure)),
+      approval_signatures: [...this.approvalSignatures.values()].map((record) => ({ ...record })),
     };
   }
 
@@ -229,6 +244,9 @@ export class ProvisioningStore {
     for (const ticket of state.tickets) this.tickets.set(ticket.ticket_id, structuredClone(ticket));
     for (const departure of state.departures)
       this.departures.set(departure.tenant_id, structuredClone(departure));
+    this.approvalSignatures = new Map(
+      (state.approval_signatures ?? []).map((record) => [record.approval_id, { ...record }]),
+    );
     this.sequence = state.sequence;
   }
 
@@ -594,13 +612,20 @@ export class ProvisioningStore {
    * closed). The address is held apart from the state, in the owner addresses,
    * and goes to the owners file only. It reaches no response or log line.
    */
-  /**
-   * The SSHSIG text the portal made for an approval, or undefined when it was not signed (the
-   * switch is off). Kept in memory only: a restart loses it, so the signing switch must not be
-   * turned on until the signature is written with the state.
-   */
+  /** The SSHSIG text the portal made for an approval, dead or live; undefined when not signed. */
   approvalSignatureOf(approvalId: string): string | undefined {
-    return this.approvalSignatures.get(approvalId);
+    return this.approvalSignatures.get(approvalId)?.signature;
+  }
+
+  /**
+   * The signature of a request's current approval, or undefined: none while the request is not
+   * approved, and none for an approval a fresh one has replaced.
+   */
+  liveApprovalSignature(requestId: string): string | undefined {
+    const request = this.requests.get(requestId);
+    if (request?.state !== 'approved' || request.approval === null) return undefined;
+    const record = this.approvalSignatures.get(request.approval.approval_id);
+    return record?.live === true ? record.signature : undefined;
   }
 
   approve(requestId: string, signupAddress?: string): ApproveOutcome {
@@ -633,6 +658,16 @@ export class ProvisioningStore {
       } catch {
         return { kind: 'signing-failed' };
       }
+    }
+
+    const previousSignatures = this.approvalSignatures;
+    if (signature !== undefined) {
+      // A fresh approval replaces the request's earlier signatures: they stay on record, as dead.
+      const next = new Map<string, ApprovalSignatureRecord>();
+      for (const [id, record] of previousSignatures)
+        next.set(id, record.request_id === requestId ? { ...record, live: false } : record);
+      next.set(approvalId, { request_id: requestId, approval_id: approvalId, signature, live: true });
+      this.approvalSignatures = next;
     }
 
     const approved: PromotionRequest = {
@@ -668,6 +703,7 @@ export class ProvisioningStore {
       this.persist();
     } catch (error) {
       this.requests.set(requestId, existing);
+      this.approvalSignatures = previousSignatures;
       if (ownerBefore === undefined) this.owners.delete(existing.tenant_id);
       else this.owners.set(existing.tenant_id, ownerBefore);
       if (record !== undefined && before !== undefined) {
@@ -677,7 +713,6 @@ export class ProvisioningStore {
       this.sequence = sequenceBefore;
       throw error;
     }
-    if (signature !== undefined) this.approvalSignatures.set(approvalId, signature);
     return { kind: 'approved', request: approved };
   }
 
