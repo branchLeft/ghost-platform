@@ -36,6 +36,9 @@ export interface InspectedContainer {
   readonly Name: string;
   readonly Config: { readonly Image: string; readonly User?: string; readonly Env?: string[] };
   readonly Mounts?: readonly { readonly Name?: string; readonly Destination: string }[];
+  readonly NetworkSettings?: {
+    readonly Ports?: Readonly<Record<string, readonly { readonly HostPort: string }[] | null>>;
+  };
 }
 
 export interface DemoContainer {
@@ -44,6 +47,16 @@ export interface DemoContainer {
   readonly user: string;
   readonly volume: string;
   readonly env: Readonly<Record<string, string>>;
+  /** The host ports this container publishes. */
+  readonly ports: readonly number[];
+}
+
+function publishedPorts(c: InspectedContainer): number[] {
+  const ports: number[] = [];
+  for (const bindings of Object.values(c.NetworkSettings?.Ports ?? {})) {
+    for (const binding of bindings ?? []) ports.push(Number(binding.HostPort));
+  }
+  return ports;
 }
 
 function envOf(entries: readonly string[] | undefined): Record<string, string> {
@@ -56,12 +69,17 @@ function envOf(entries: readonly string[] | undefined): Record<string, string> {
 }
 
 /**
- * The one running container whose own environment names the approved demo and id. Found by identity,
- * never by a name the request could choose. Zero or two matches is refused.
+ * The one running container whose own environment names the approved demo and its UUID. Found by
+ * identity, never by a name the request could choose. Zero matches is refused.
+ *
+ * Two matches are refused, except one case: both are the colours of one slot (they share one
+ * content volume, as after an update), and exactly one publishes `livePort`, the port the slot
+ * record names for the live colour. That one is the export's container. Anything else is refused.
  */
 export function pickDemoContainer(
   inspected: readonly InspectedContainer[],
-  binding: ApprovalBinding
+  binding: ApprovalBinding,
+  livePort?: number
 ): DemoContainer {
   const matches: DemoContainer[] = [];
   for (const c of inspected) {
@@ -77,11 +95,15 @@ export function pickDemoContainer(
       user: c.Config.User ?? '',
       volume: content.Name,
       env,
+      ports: publishedPorts(c),
     });
   }
   if (matches.length === 0) throw new ApprovedExportRefusedError('no-demo-container');
-  if (matches.length > 1) throw new ApprovedExportRefusedError('ambiguous-demo-container');
-  return matches[0]!;
+  if (matches.length === 1) return matches[0]!;
+  const oneSlot = matches.every((m) => m.volume === matches[0]!.volume);
+  const live = oneSlot && livePort !== undefined ? matches.filter((m) => m.ports.includes(livePort)) : [];
+  if (live.length !== 1) throw new ApprovedExportRefusedError('ambiguous-demo-container');
+  return live[0]!;
 }
 
 /** Every running container, inspected, in one docker call each. */
@@ -112,6 +134,8 @@ export interface ApprovedExportRequest {
   readonly erasureDate: string;
   readonly carryMediaFiles: boolean;
   readonly uploadCeilingBytes: number;
+  /** The live colour's port, from the slot record the host read; picks between two colours. */
+  readonly livePort: number;
 }
 
 /**
@@ -128,7 +152,11 @@ export async function runApprovedExport(
   const grant = parseSupportGrant(request.grant.lane, request.grant.reference);
   if (grant.lane !== 'consented') throw new ApprovedExportRefusedError('grant-not-consented');
   assertAgeRecipient(request.approval.recipientKey);
-  const container = pickDemoContainer(await inspectRunning(deps.dockerCommand), request.approval);
+  const container = pickDemoContainer(
+    await inspectRunning(deps.dockerCommand),
+    request.approval,
+    request.livePort
+  );
   const gate: ApprovalGate = {
     verify: async (binding) => {
       if (
