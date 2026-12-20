@@ -199,4 +199,36 @@ describe('rewriteExport', () => {
     );
     expect(JSON.stringify(out)).not.toContain('demo.ghost.test');
   });
+
+  // A longer host that begins with the demo's is another site: its links stay as they are.
+  describe('demo host matched whole', () => {
+    const containers: [name: string, wrap: (link: string) => string][] = [
+      ['JSON', (link) => `{"url":"${link}"}`],
+      ['HTML', (link) => `<a href="${link}">read</a>`],
+      ['plain text', (link) => `see ${link} for more`],
+    ];
+    const longer = [
+      'https://demo.example.com/story',
+      'https://demo.example-two/story',
+      'https://my-demo.example/story',
+    ];
+    it.each(containers)('leaves longer hosts alone and rewrites the demo, in %s', (_name, wrap) => {
+      const row = {
+        posts: [
+          {
+            id: 'p1',
+            html: [...longer, 'https://demo.example/story'].map(wrap).join(' '),
+          },
+        ],
+      };
+      const { export: out } = rewriteExport(
+        { db: [{ data: row }] },
+        { uploads: new Map(), demoAddress: 'https://demo.example/', ownerId: OWNER }
+      );
+      const html = (out as { db: { data: Rows }[] }).db[0]!.data.posts![0]!.html as string;
+      for (const link of longer) expect(html).toContain(link);
+      expect(html).toContain('__GHOST_URL__/story');
+      expect(html.match(/__GHOST_URL__/g)).toHaveLength(1);
+    });
+  });
 });
