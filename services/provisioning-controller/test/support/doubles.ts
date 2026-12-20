@@ -1,4 +1,4 @@
-import { PermanentStepError } from '../../src/index.js';
+import { PermanentStepError, StepPendingError } from '../../src/index.js';
 import type {
   Clock,
   ConsoleReporter,
@@ -82,6 +82,8 @@ export class World {
   failFirst = new Map<string, number>();
   failAlways = new Set<string>();
   permanent = new Set<string>();
+  /** Keys whose host says the step is requested, not complete yet. */
+  pending = new Set<string>();
   /** Per step key: the error every call throws. */
   failWith = new Map<string, Error>();
   consoleFails = false;
@@ -99,6 +101,9 @@ export class World {
         this.beforeCall?.(request);
         this.calls.push({ entryPoint, request });
         const seen = this.calls.filter((c) => c.request.key === request.key).length;
+        if (this.pending.has(request.key)) {
+          throw new StepPendingError('PENDING_PLACEHOLDER');
+        }
         if (this.permanent.has(request.key)) {
           throw new PermanentStepError('PERMANENT_PLACEHOLDER');
         }

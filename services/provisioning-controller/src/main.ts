@@ -28,6 +28,7 @@ import { FileApprovalLedger, FileRegisterReader } from './fileReaders.js';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { FileStateStore } from './fileStateStore.js';
 import { FileEdgeHostnames } from './edgeHostnames.js';
+import { FileBackupReceipts, FileBackupRequests } from './backupEnrol.js';
 import { FileOwnerAddresses } from './ownerAddresses.js';
 import { FileSlotKeys, type SlotKeys } from './slotKeys.js';
 import { redactSecrets } from './redact.js';
@@ -73,6 +74,14 @@ function composition(config: RunConfig, io: CliIo): HostComposition {
   return {
     tenantEntryInputs: build(config.tenantEntryFiles, slotKeys),
     slotKeys,
+    // The backup enrolment, only when the configuration names its exchange directory (root's, on
+    // ops1); receipts are recorded beside the state file.
+    ...(config.backupEnrolDir !== undefined && {
+      backupRequests: new FileBackupRequests(config.backupEnrolDir),
+      backupReceipts: new FileBackupReceipts(
+        join(dirname(config.stateFile), 'backup-receipts.jsonl')
+      ),
+    }),
     ...(ownersFile !== undefined && { ownerAddresses: new FileOwnerAddresses(ownersFile) }),
     // Beside the slot keys, in the controller's own state directory.
     ...(config.edgeEntry !== undefined && {
