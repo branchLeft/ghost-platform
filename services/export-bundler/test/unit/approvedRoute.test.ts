@@ -150,6 +150,38 @@ describe('the container is the one that publishes the live port, as its ghost-<c
     );
   });
 
+  it('refuses a running demo container that has no content volume', () => {
+    const bare = { ...inspected('demo-1-a', { port: 4002, service: 'ghost-a' }), Mounts: [] };
+    expect(() => pickDemoContainer([bare], PICK, { port: 4002, colour: 'a', hostname: HOST })).toThrow(
+      'no-content-volume'
+    );
+  });
+
+  it('skips a container whose own address is missing or is not a URL', () => {
+    const base = inspected('demo-1-a', { port: 4002, service: 'ghost-a' });
+    const noUrl = { ...base, Config: { ...base.Config, Env: ['BRANCHLEFT_DEMO_SLUG=demo-1'] } };
+    const badUrl = {
+      ...base,
+      Config: { ...base.Config, Env: ['BRANCHLEFT_DEMO_SLUG=demo-1', 'url=not a url'] },
+    };
+    for (const c of [noUrl, badUrl]) {
+      expect(() => pickDemoContainer([c], PICK, { port: 4002, colour: 'a', hostname: HOST })).toThrow(
+        'no-demo-container'
+      );
+    }
+  });
+
+  it('skips a container with no compose project label, and one with no labels at all', () => {
+    const base = inspected('demo-1-a', { port: 4002, service: 'ghost-a' });
+    const noProject = { ...base, Config: { ...base.Config, Labels: { 'com.docker.compose.service': 'ghost-a' } } };
+    const noLabels = { ...base, Config: { ...base.Config, Labels: undefined } };
+    for (const c of [noProject, noLabels]) {
+      expect(() => pickDemoContainer([c], PICK, { port: 4002, colour: 'a', hostname: HOST })).toThrow(
+        'no-demo-container'
+      );
+    }
+  });
+
   it('reads the live colour when the slot has two colours running', () => {
     const picked = pickDemoContainer(
       [
