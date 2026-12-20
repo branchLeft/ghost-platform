@@ -138,14 +138,12 @@ describe('promotion steps', () => {
     await expect(run(host, req('confirm-import-status', { slot: 't1' }))).rejects.toThrow(/switched off/);
   });
 
-  it('a direct sign-up is answered by the status check alone, and any record refuses', async () => {
+  it('a direct sign-up asks no host a promotion step, so a stray one is refused before any send', async () => {
     const f = fakes({ statusReply: 'record=none\n' });
-    await run(ports(f.deps).host, req('confirm-import-status', { slot: 't1' }));
-    expect(f.sent).toEqual(['import-status t1']);
-    const f2 = fakes({ statusReply: 'record=awaiting\n' });
-    await expect(run(ports(f2.deps).host, req('confirm-import-status', { slot: 't1' }))).rejects.toThrow(
-      /direct-sign-up-has-record/
+    await expect(run(ports(f.deps).host, req('confirm-import-status', { slot: 't1' }))).rejects.toThrow(
+      /not-a-promotion/
     );
+    expect(f.sent).toEqual([]);
   });
 
   it('publication goes on only on passed; awaiting stops and marks the promotion failed', async () => {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildSteps, type OnboardingStepId } from '../../src/plan.js';
+import {
+  PROMOTION_ONLY_STEP_IDS,
+  STEP_IDS,
+  buildSteps,
+  type OnboardingStepId,
+} from '../../src/plan.js';
 import { orderSteps } from '../../src/order.js';
 import type { RegisterEntry } from '../../src/ports.js';
 
@@ -37,23 +42,14 @@ describe('promotion steps in the plan', () => {
     }
   });
 
-  it('a direct sign-up has the promotion steps not applicable and still checks the status', () => {
+  it('a direct sign-up has none of the promotion steps, and publication does not wait for them', () => {
     const steps = buildSteps(BASE);
-    const find = (id: OnboardingStepId) => steps.find((s) => s.id === id)!;
-    for (const id of [
-      'import-key',
-      'drain-demo',
-      'export-demo',
-      'import-promotion',
-      'take-first-dump',
-      'record-promoted',
-      'retire-demo-name',
-      'reset-demo-slot',
-    ] as const) {
-      expect(find(id).notApplicable).toBe('direct-sign-up');
-    }
-    expect(find('confirm-import-status').notApplicable).toBeUndefined();
-    expect(find('first-deploy').inputs['promotion_id']).toBeUndefined();
+    const ids = steps.map((s) => s.id);
+    for (const id of PROMOTION_ONLY_STEP_IDS) expect(ids).not.toContain(id);
+    expect(ids).toEqual([...STEP_IDS]);
+    const publish = steps.find((s) => s.id === 'publish-hostnames')!;
+    expect(publish.dependsOn).toEqual(['create-app-host-slot', 'create-owner-account']);
+    expect(steps.find((s) => s.id === 'first-deploy')!.inputs['promotion_id']).toBeUndefined();
   });
 
   it('a promotion first deploy carries its promotion id, and the export runs on the demo host', () => {

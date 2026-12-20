@@ -13,7 +13,6 @@ import {
   type StepId,
 } from '../../src/index.js';
 import { APPROVAL, ENTRY, World } from '../support/doubles.js';
-import { DIRECT_NOT_APPLICABLE } from '../support/directSteps.js';
 
 const DIGEST = `sha256:${'ab'.repeat(32)}`;
 
@@ -27,14 +26,12 @@ const PRIVATE: RegisterEntry = {
   imageDigest: DIGEST,
 };
 
-const REGISTER_NOT_APPLICABLE: readonly StepId[] = [
+const NOT_APPLICABLE: readonly StepId[] = [
   'mint-media-credential',
   'publish-mail-dns',
   'publish-hostnames',
   'enrol-backups',
 ];
-/** Every step a private tenant does not run: the register's four, and the promotion's for a direct sign-up. */
-const NOT_APPLICABLE: readonly StepId[] = [...REGISTER_NOT_APPLICABLE, ...DIRECT_NOT_APPLICABLE];
 
 const key = (id: string): string => `${ENTRY.tenantId}/${id}`;
 
@@ -74,9 +71,7 @@ describe('the plan: a step the register makes not apply', () => {
 
   it('plans every step as applicable for a register with hostnames, mail, gateway media and backups', async () => {
     const steps = await planFor(ENTRY);
-    expect(steps.filter((s) => s.notApplicable !== undefined).map((s) => s.id)).toEqual(
-      STEP_IDS.filter((id) => DIRECT_NOT_APPLICABLE.has(id))
-    );
+    expect(steps.filter((s) => s.notApplicable !== undefined)).toEqual([]);
     expect(steps.map((s) => s.id)).toEqual([...STEP_IDS]);
     const edge = steps.find((s) => s.id === 'publish-hostnames');
     expect(edge?.inputs['hostnames']).toEqual(ENTRY.hostnames);
@@ -87,7 +82,7 @@ describe('the plan: a step the register makes not apply', () => {
     const applicable = await planFor(ENTRY);
     const skipped = await planFor(PRIVATE);
     expect(skipped.map((s) => s.id)).toEqual(applicable.map((s) => s.id));
-    for (const id of REGISTER_NOT_APPLICABLE) {
+    for (const id of NOT_APPLICABLE) {
       const a = applicable.find((s) => s.id === id);
       const n = skipped.find((s) => s.id === id);
       expect(n?.inputDigest).not.toBe(a?.inputDigest);
@@ -99,13 +94,7 @@ describe('the plan: a step the register makes not apply', () => {
   it('turns only the mail step off when mail is off and the tenant has a public name', async () => {
     const steps = await planFor({ ...ENTRY, mail: false });
     expect(
-      steps
-        .filter(
-          (s) =>
-            s.notApplicable !== undefined &&
-            !(DIRECT_NOT_APPLICABLE as ReadonlySet<StepId>).has(s.id)
-        )
-        .map((s) => [s.id, s.notApplicable])
+      steps.filter((s) => s.notApplicable !== undefined).map((s) => [s.id, s.notApplicable])
     ).toEqual([['publish-mail-dns', 'mail-off']]);
   });
 
@@ -190,9 +179,7 @@ describe('the run: not-applicable steps are recorded, never run and never failed
   it('still plans and runs the hostname steps for a register with hostnames', async () => {
     const world = new World();
     const result = await executeOnboarding(APPROVAL.approvalId, world.ports());
-    expect(result.notApplicable).toEqual(
-      STEP_IDS.filter((id) => DIRECT_NOT_APPLICABLE.has(id)).map((id) => key(id))
-    );
+    expect(result.notApplicable).toEqual([]);
     const called = world.calls.map((c) => c.request.id);
     for (const id of ['publish-hostnames', 'publish-mail-dns'] as const) {
       expect(called).toContain(id);
