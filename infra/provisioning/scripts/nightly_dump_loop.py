@@ -205,21 +205,42 @@ def _report_line(outcome: TenantOutcome) -> str:
 
 
 EXIT_UNLISTED_ESCROW = 2
+# An identity file this recent may belong to an enrolment still in progress: the enrolment writes
+# the identity before it lists the tenant, and its first dump runs after that. Such a tenant is not
+# an alarm; an identity that stays unlisted for longer than this is.
+ENROL_IN_PROGRESS_SECONDS = 6 * 3600
 
 
-def escrowed_tenants_not_listed(identity_dir: str, tenants: Iterable[str]) -> list[str]:
+def escrowed_tenants_not_listed(
+    identity_dir: str,
+    tenants: Iterable[str],
+    *,
+    now: float,
+    in_progress_seconds: float = ENROL_IN_PROGRESS_SECONDS,
+) -> list[str]:
     """Tenants whose identity key is escrowed on this host but that this run does not dump.
 
     The enrolment writes one identity file per tenant into the identity directory. A tenant with
-    such a file and no line in the run's list is a backup that would silently stop, so the run
-    refuses before it dumps anything. A missing directory means nothing is escrowed yet.
+    such a file and no line in the run's list is a backup that would silently stop. An identity
+    written within the in-progress window is not reported (an enrolment is under way). A missing
+    directory means nothing is escrowed yet.
     """
     try:
         names = os.listdir(identity_dir)
     except FileNotFoundError:
         return []
     suffix = rd.IDENTITY_SUFFIX
-    escrowed = {n[: -len(suffix)] for n in names if n.endswith(suffix) and not n.startswith(".")}
+    escrowed: set[str] = set()
+    for name in names:
+        if not name.endswith(suffix) or name.startswith("."):
+            continue
+        try:
+            written = os.lstat(os.path.join(identity_dir, name)).st_mtime
+        except FileNotFoundError:
+            continue
+        if now - written < in_progress_seconds:
+            continue
+        escrowed.add(name[: -len(suffix)])
     return sorted(escrowed - set(tenants))
 
 
@@ -264,17 +285,13 @@ def main(argv: list[str] | None = None) -> int:
         tenants.extend(_read_tenants_file(args.tenants_file))
     tenants = _dedupe_preserving_order(tenants)
 
-    unlisted = escrowed_tenants_not_listed(args.identity_dir, tenants)
-    if unlisted:
-        print(
-            "nightly_dump_loop: ALERT: escrowed tenant(s) not in this run's list, so they would not be backed up: "
-            + ", ".join(unlisted)
-            + "; nothing dumped",
-            file=sys.stderr,
-        )
-        return EXIT_UNLISTED_ESCROW
-
+    # Every listed tenant is dumped first; an escrowed tenant missing from the list is reported after,
+    # so one missing customer never stops the others being backed up.
+    unlisted = escrowed_tenants_not_listed(args.identity_dir, tenants, now=time.time())
     if not tenants:
+        if unlisted:
+            print(_unlisted_alert(unlisted), file=sys.stderr)
+            return EXIT_UNLISTED_ESCROW
         print("nightly_dump_loop: no tenants named (--tenant / --tenants-file) -- nothing to do", file=sys.stderr)
         return 1
 
@@ -318,7 +335,17 @@ def main(argv: list[str] | None = None) -> int:
 
     failed = [outcome for outcome in outcomes if not outcome.ok]
     print(f"nightly_dump_loop: {len(outcomes) - len(failed)}/{len(outcomes)} tenants ok")
+    if unlisted:
+        print(_unlisted_alert(unlisted), file=sys.stderr)
+        return EXIT_UNLISTED_ESCROW
     return 1 if failed else 0
+
+
+def _unlisted_alert(unlisted: Sequence[str]) -> str:
+    return (
+        "nightly_dump_loop: ALERT: escrowed tenant(s) not in this run's list, so they are not being backed up: "
+        + ", ".join(unlisted)
+    )
 
 
 if __name__ == "__main__":

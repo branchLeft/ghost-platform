@@ -867,39 +867,66 @@ def _enrol(
             recipient = br.load_recipients(paths.recipients_file).get(tenant, "")
             _receipt({"tenant": tenant, "status": "already-enrolled", "recipient": recipient})
             return EXIT_OK
-        if not state.nothing:
+        # A kill half way leaves some of the parts. Repair completes them with the SAME key, when
+        # the identity file is there; it never replaces a key, and it never rewrites a part that
+        # exists. A spare or a list line with no identity file cannot be repaired here (the key
+        # is not on this host) and is refused, for the owner to look at.
+        if state.identity_tmp:
+            if state.identity or state.spare or state.recipient or state.tenant:
+                raise Refusal(
+                    f"{tenant} is half enrolled with a stale identity temp file; refusing to guess; nothing changed",
+                    EXIT_HALF_ENROLLED,
+                )
+            # Killed before the identity was linked: nothing else exists, so the temp file is removed
+            # and the enrolment starts afresh.
+            os.unlink(identity_tmp_path(paths.identity_dir, tenant))
+            state = dataclasses.replace(state, identity_tmp=False)
+        repairing = not state.nothing
+        if repairing and not state.identity:
             raise Refusal(
-                f"{tenant} is half enrolled: present are {', '.join(state.present())}; "
-                "refusing to repair or overwrite by guessing; nothing changed",
+                f"{tenant} is half enrolled without its identity file: present are {', '.join(state.present())}; "
+                "the key is not on this host, so it cannot be repaired here; nothing changed",
                 EXIT_HALF_ENROLLED,
             )
 
-        # 5-9. Mint and place the key. Anything that fails here undoes this run.
+        # 5-9. Mint and place the key. Anything that fails here undoes what this run created.
         ledger = Ledger()
         recipient = ""
         try:
-            identity = keygen() if keygen is not None else default_keygen(run)
+            if repairing:
+                final = identity_path(paths.identity_dir, tenant)
+                info, identity = _read_regular_file(final, what="the identity file")
+                if info.st_uid != owner_uid or stat.S_IMODE(info.st_mode) != 0o600:
+                    raise Refusal("the identity file must be root's and mode 0600; nothing changed")
+            else:
+                identity = keygen() if keygen is not None else default_keygen(run)
+                final = write_identity_file(paths.identity_dir, tenant, identity, ledger)
+                read_back_identity_file(final, identity)
             recipient = public_half(identity, run)
+            if state.recipient and recipients.get(tenant) != recipient:
+                raise Refusal(
+                    f"{tenant}'s recipients-file line is not the identity's public key; nothing changed",
+                    EXIT_HALF_ENROLLED,
+                )
 
-            spare_ciphertext = wrap_for_spare(identity, spare.wrapping_recipient, run)
-            put_spare_and_read_back(spare_store, spare_key_for(tenant), spare_ciphertext, ledger)
+            if not state.spare:
+                spare_ciphertext = wrap_for_spare(identity, spare.wrapping_recipient, run)
+                put_spare_and_read_back(spare_store, spare_key_for(tenant), spare_ciphertext, ledger)
 
-            final = write_identity_file(paths.identity_dir, tenant, identity, ledger)
-            read_back_identity_file(final, identity)
-
-            new_recipients = with_line(current_recipients.data, f"{tenant} {recipient}")
-            try:
-                parsed = br.parse_recipients(new_recipients.decode("utf-8"))
-            except br.RecipientError as exc:
-                raise Refusal(f"the recipients file would not be valid: {exc}") from None
-            if parsed.get(tenant) != recipient:
-                raise Refusal("the recipients file would not list the new recipient")
-            new_tenants = with_line(current_tenants.data, tenant)
-
-            ledger.recipients_before = current_recipients
-            replace_atomically(paths.recipients_file, new_recipients, current_recipients.info)
-            ledger.tenants_before = current_tenants
-            replace_atomically(paths.tenants_file, new_tenants, current_tenants.info)
+            if not state.recipient:
+                new_recipients = with_line(current_recipients.data, f"{tenant} {recipient}")
+                try:
+                    parsed = br.parse_recipients(new_recipients.decode("utf-8"))
+                except br.RecipientError as exc:
+                    raise Refusal(f"the recipients file would not be valid: {exc}") from None
+                if parsed.get(tenant) != recipient:
+                    raise Refusal("the recipients file would not list the new recipient")
+                ledger.recipients_before = current_recipients
+                replace_atomically(paths.recipients_file, new_recipients, current_recipients.info)
+            if not state.tenant:
+                new_tenants = with_line(current_tenants.data, tenant)
+                ledger.tenants_before = current_tenants
+                replace_atomically(paths.tenants_file, new_tenants, current_tenants.info)
 
             after_recipients = br.load_recipients(paths.recipients_file)
             if after_recipients.get(tenant) != recipient:

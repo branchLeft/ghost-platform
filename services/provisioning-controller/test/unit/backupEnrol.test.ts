@@ -1,26 +1,34 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  BACKUP_ENROL_PROGRAM,
   BackupEnrolHost,
-  SUDO_PROGRAM,
-  parseReceipt,
+  FileBackupReceipts,
+  FileBackupRequests,
   type BackupReceipt,
   type BackupReceipts,
-  type ProgramResult,
-  type ProgramRunner,
 } from '../../src/backupEnrol.js';
-import { ControllerHost } from '../../src/controllerHost.js';
-import { PermanentStepError } from '../../src/errors.js';
-import type { HostEntryPoint, StepRequest } from '../../src/executePorts.js';
+import { PermanentStepError, StepPendingError } from '../../src/errors.js';
+import type { StepRequest } from '../../src/executePorts.js';
 
-const RECIPIENT = `age1${'q'.repeat(58)}`;
-const RECEIPT = (fields: Record<string, unknown>): string =>
-  `enrol_tenant_backup: receipt ${JSON.stringify(fields)}\n`;
-const ENROLLED = RECEIPT({
-  tenant: 'bravo',
-  status: 'enrolled',
-  recipient: RECIPIENT,
-  dump: 'primary:dumps/bravo/x.sql.age',
+const GOLDEN = join(import.meta.dirname, '..', 'contract', 'backup-enrol.golden.json');
+/** The same hash is pinned in shared-infra's contract test: both sides read the same bytes. */
+const GOLDEN_SHA256 = '7e4870a623eec5bfa028f810410a2a2611416faf89274bdc7e33a8cd72d246a8';
+
+let dir: string;
+let base: string;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'backup-enrol-'));
+  base = join(dir, 'backup-enrol');
+  await mkdir(join(base, 'requests'), { recursive: true });
+  await mkdir(join(base, 'results'), { recursive: true });
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
 });
 
 class Receipts implements BackupReceipts {
@@ -30,190 +38,204 @@ class Receipts implements BackupReceipts {
   }
 }
 
-interface Call {
-  readonly argv: readonly string[];
-  readonly env: Record<string, string | undefined>;
+function hostWith(receipts: BackupReceipts = new Receipts()): {
+  host: BackupEnrolHost;
+  receipts: BackupReceipts;
+  requests: FileBackupRequests;
+} {
+  const requests = new FileBackupRequests(base);
+  return { host: new BackupEnrolHost(requests, receipts), receipts, requests };
 }
 
-function fakeProgram(result: ProgramResult): { run: ProgramRunner; calls: Call[] } {
-  const calls: Call[] = [];
-  const run: ProgramRunner = async (argv, env) => {
-    calls.push({ argv, env: { ...env } });
-    return result;
+const RECIPIENT = `age1${'q'.repeat(58)}`;
+// The step's inputs as the plan gives them; a test passes any value to see it refused.
+const step = (slug: unknown) =>
+  ({
+    key: 'k',
+    id: 'enrol-backups',
+    idempotencyKey: 'k@d',
+    inputs: { tenantSlug: slug as string },
+  }) as StepRequest;
+
+async function writeResult(slug: string, body: Record<string, unknown>): Promise<void> {
+  await writeFile(join(base, 'results', `${slug}.json`), JSON.stringify({ slug, ...body }));
+}
+
+async function requestId(slug: string): Promise<string> {
+  const raw = JSON.parse(await readFile(join(base, 'requests', `${slug}.json`), 'utf8')) as {
+    id: string;
   };
-  return { run, calls };
+  return raw.id;
 }
 
-const request = (inputs: Record<string, string>): StepRequest => ({
-  key: 'enrol-backups:bravo',
-  id: 'enrol-backups',
-  idempotencyKey: 'enrol-backups:bravo@x',
-  inputs,
-});
-
-function hostWith(result: ProgramResult) {
-  const receipts = new Receipts();
-  const program = fakeProgram(result);
-  const env = { PATH: '/usr/bin', CONTROLLER_TOKEN: 'not-for-the-child' };
-  return { host: new BackupEnrolHost(receipts, env, program.run), receipts, calls: program.calls };
-}
-
-describe('parseReceipt', () => {
-  it('reads one enrolment receipt for the tenant it names', () => {
-    expect(parseReceipt(ENROLLED, 'bravo')).toEqual({
-      tenant: 'bravo',
-      status: 'enrolled',
-      recipient: RECIPIENT,
-      dump: 'primary:dumps/bravo/x.sql.age',
-    });
+describe('the contract with the root side', () => {
+  it('the golden file is the one both repositories pin', async () => {
+    const hash = createHash('sha256')
+      .update(await readFile(GOLDEN))
+      .digest('hex');
+    expect(hash).toBe(GOLDEN_SHA256);
   });
 
-  it('refuses a receipt that names another tenant, an unknown key, a bad recipient or dump, or two receipts', () => {
-    const cases: [string, string][] = [
-      ['another tenant', RECEIPT({ tenant: 'alpha', status: 'enrolled', recipient: RECIPIENT })],
-      [
-        'an extra key',
-        RECEIPT({ tenant: 'bravo', status: 'enrolled', recipient: RECIPIENT, identity: 'x' }),
-      ],
-      [
-        'a private key in the recipient',
-        RECEIPT({ tenant: 'bravo', status: 'enrolled', recipient: 'AGE-SECRET-KEY-1ABC' }),
-      ],
-      [
-        'a malformed dump name',
-        RECEIPT({ tenant: 'bravo', status: 'enrolled', recipient: RECIPIENT, dump: '../x' }),
-      ],
-      ['an unknown status', RECEIPT({ tenant: 'bravo', status: 'rolled', recipient: RECIPIENT })],
-      ['two receipts', ENROLLED + ENROLLED],
-      ['no receipt', 'enrol_tenant_backup: done\n'],
-    ];
-    for (const [name, text] of cases) {
-      expect(() => parseReceipt(text, 'bravo'), name).toThrow(PermanentStepError);
-    }
-  });
-
-  it('never echoes what it read in a refusal', () => {
-    let message = '';
-    try {
-      parseReceipt(
-        RECEIPT({ tenant: 'bravo', status: 'enrolled', recipient: 'AGE-SECRET-KEY-1SECRETVALUE' }),
-        'bravo'
-      );
-    } catch (e) {
-      message = String(e);
-    }
-    expect(message).toContain('PermanentStepError');
-    expect(message).not.toContain('SECRETVALUE');
+  it('reads the golden request and results exactly', async () => {
+    const golden = JSON.parse(await readFile(GOLDEN, 'utf8')) as {
+      request: { id: string; slug: string };
+      results: Record<string, Record<string, unknown>>;
+    };
+    await writeFile(join(base, 'requests', 'demo-tenant.json'), JSON.stringify(golden.request));
+    const requests = new FileBackupRequests(base);
+    expect(await requests.currentId('demo-tenant')).toBe(golden.request.id);
+    await writeFile(
+      join(base, 'results', 'demo-tenant.json'),
+      JSON.stringify(golden.results['enrolled'])
+    );
+    expect((await requests.result('demo-tenant'))?.status).toBe('enrolled');
+    await writeFile(
+      join(base, 'results', 'demo-tenant.json'),
+      JSON.stringify(golden.results['incomplete'])
+    );
+    expect((await requests.result('demo-tenant'))?.code).toBe(5);
   });
 });
 
 describe('BackupEnrolHost', () => {
-  it('runs only the fixed root program through sudo, with the slug as the one argument and a minimal environment', async () => {
-    const { host, receipts, calls } = hostWith({ status: 0, stdout: ENROLLED });
-    await host.run(request({ tenantSlug: 'bravo' }));
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.argv).toEqual([SUDO_PROGRAM, '-n', '--', BACKUP_ENROL_PROGRAM, 'bravo']);
-    expect(calls[0]?.env).not.toHaveProperty('CONTROLLER_TOKEN');
+  it('writes a request the first time and reports requested, not complete', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const raw = JSON.parse(await readFile(join(base, 'requests', 'demo-tenant.json'), 'utf8'));
+    expect(Object.keys(raw).sort()).toEqual(['id', 'slug']);
+    expect(raw.slug).toBe('demo-tenant');
+    expect(raw.id).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it('never waits on a request it has already made: same id, no second request', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const first = await requestId('demo-tenant');
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    expect(await requestId('demo-tenant')).toBe(first);
+  });
+
+  it('records a receipt only for an enrolled result with a verified dump', async () => {
+    const receipts = new Receipts();
+    const { host } = hostWith(receipts);
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const id = await requestId('demo-tenant');
+    await writeResult('demo-tenant', {
+      code: 0,
+      id,
+      status: 'enrolled',
+      recipient: RECIPIENT,
+      dump: 'drill:spares/demo_tenant.dump',
+    });
+    await host.run(step('demo-tenant'));
     expect(receipts.got).toEqual([
       {
-        tenant: 'bravo',
+        tenant: 'demo-tenant',
         status: 'enrolled',
         recipient: RECIPIENT,
-        dump: 'primary:dumps/bravo/x.sql.age',
+        dump: 'drill:spares/demo_tenant.dump',
       },
     ]);
   });
 
-  it('refuses without a valid slug and runs nothing', async () => {
-    const slugs: (string | undefined)[] = [
-      undefined,
-      '',
-      '../bravo',
-      '-bravo',
-      'Bravo',
-      'bra_vo',
-      'bravo/x',
-      'bravo x',
-      'a'.repeat(27),
-    ];
-    for (const slug of slugs) {
-      const { host, calls, receipts } = hostWith({ status: 0, stdout: ENROLLED });
-      const inputs = slug === undefined ? {} : { tenantSlug: slug };
-      await expect(host.run(request(inputs)), String(slug)).rejects.toBeInstanceOf(
-        PermanentStepError
-      );
-      expect(calls).toHaveLength(0);
-      expect(receipts.got).toHaveLength(0);
-    }
+  it('an already-enrolled result is not a receipt: the step stays incomplete', async () => {
+    const receipts = new Receipts();
+    const { host } = hostWith(receipts);
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const id = await requestId('demo-tenant');
+    await writeResult('demo-tenant', { code: 0, id, status: 'already-enrolled' });
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    expect(receipts.got).toEqual([]);
   });
 
-  it('treats an already enrolled tenant as done, with its receipt', async () => {
-    const already = RECEIPT({ tenant: 'bravo', status: 'already-enrolled', recipient: RECIPIENT });
-    const { host, receipts } = hostWith({ status: 0, stdout: already });
-    await host.run(request({ tenantSlug: 'bravo' }));
-    expect(receipts.got[0]?.status).toBe('already-enrolled');
+  it('an enrolled result without a dump is refused: no receipt', async () => {
+    const receipts = new Receipts();
+    const { host } = hostWith(receipts);
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const id = await requestId('demo-tenant');
+    await writeResult('demo-tenant', { code: 0, id, status: 'enrolled', recipient: RECIPIENT });
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(PermanentStepError);
+    expect(receipts.got).toEqual([]);
   });
 
-  it('never claims a half-enrolled tenant complete, and never repeats it', async () => {
-    const { host, receipts } = hostWith({ status: 3, stdout: '' });
-    await expect(host.run(request({ tenantSlug: 'bravo' }))).rejects.toThrow(/half enrolled/);
-    expect(receipts.got).toHaveLength(0);
+  it('an incomplete result asks again with a new request id', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const id = await requestId('demo-tenant');
+    await writeResult('demo-tenant', { code: 5, id, status: 'incomplete' });
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    expect(await requestId('demo-tenant')).not.toBe(id);
   });
 
-  it('does not claim complete when the first dump is not verified', async () => {
-    const { host, receipts } = hostWith({ status: 5, stdout: '' });
-    await expect(host.run(request({ tenantSlug: 'bravo' }))).rejects.toThrow(/NOT complete/);
-    expect(receipts.got).toHaveLength(0);
+  it('a result for an older request id is not this request: still pending', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    await writeResult('demo-tenant', {
+      code: 0,
+      id: '0'.repeat(32),
+      status: 'enrolled',
+      recipient: RECIPIENT,
+      dump: 'drill:spares/x.dump',
+    });
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
   });
 
-  it('records nothing when the program exits 0 without a receipt', async () => {
-    const { host, receipts } = hostWith({ status: 0, stdout: 'enrol_tenant_backup: done\n' });
-    await expect(host.run(request({ tenantSlug: 'bravo' }))).rejects.toBeInstanceOf(
-      PermanentStepError
+  it('a refused result is permanent and names no output', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const id = await requestId('demo-tenant');
+    await writeResult('demo-tenant', { code: 3, id, status: 'refused' });
+    const err = await host.run(step('demo-tenant')).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PermanentStepError);
+    expect((err as Error).message).toContain('code 3');
+  });
+
+  it('a malformed result is permanent: the owner must look', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    const id = await requestId('demo-tenant');
+    await writeFile(
+      join(base, 'results', 'demo-tenant.json'),
+      JSON.stringify({ slug: 'demo-tenant', id, status: 'enrolled', code: 0, extra: 'x' })
     );
-    expect(receipts.got).toHaveLength(0);
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(PermanentStepError);
   });
 
-  it('retries a status-less end, and refuses every other failing status permanently', async () => {
-    const dead = hostWith({ status: null, stdout: '' });
-    const error: unknown = await dead.host
-      .run(request({ tenantSlug: 'bravo' }))
-      .catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(Error);
-    expect(error).not.toBeInstanceOf(PermanentStepError);
-    for (const status of [1, 2, 4, 6]) {
-      const { host } = hostWith({ status, stdout: '' });
-      await expect(host.run(request({ tenantSlug: 'bravo' }))).rejects.toBeInstanceOf(
-        PermanentStepError
-      );
+  it('refuses a slug of the wrong shape before anything is written', async () => {
+    const { host } = hostWith();
+    for (const bad of ['Demo', 'a--b-', '-x', 'x'.repeat(27), '', 7, undefined]) {
+      await expect(host.run(step(bad))).rejects.toBeInstanceOf(PermanentStepError);
     }
+    expect(await readdir(join(base, 'requests'))).toEqual([]);
   });
 });
 
-describe('ControllerHost routing', () => {
-  const fallbackSeen: string[] = [];
-  const fallback: HostEntryPoint = {
-    run: async (r) => void fallbackSeen.push(r.id),
-  };
-  it('sends enrol-backups to the enrolment host when the deployment has one', async () => {
-    const seen: string[] = [];
-    const enrol: HostEntryPoint = { run: async (r) => void seen.push(r.id) };
-    await new ControllerHost({ ensure: async () => undefined }, fallback, enrol).run(
-      request({ tenantSlug: 'bravo' })
+describe('FileBackupRequests', () => {
+  it('refuses a request file with extra keys: malformed, owner must look', async () => {
+    await writeFile(
+      join(base, 'requests', 'demo-tenant.json'),
+      JSON.stringify({ id: '0'.repeat(32), slug: 'demo-tenant', extra: 1 })
     );
-    expect(seen).toEqual(['enrol-backups']);
-    expect(fallbackSeen).toEqual([]);
+    await expect(new FileBackupRequests(base).currentId('demo-tenant')).rejects.toBeInstanceOf(
+      PermanentStepError
+    );
   });
 
-  it('sends enrol-backups to the configured fallback, which refuses, when there is no receipt place', async () => {
-    const refuse: HostEntryPoint = {
-      run: async () =>
-        Promise.reject(new PermanentStepError('no host entry point is configured for controller')),
-    };
-    await expect(
-      new ControllerHost({ ensure: async () => undefined }, refuse).run(
-        request({ tenantSlug: 'bravo' })
-      )
-    ).rejects.toBeInstanceOf(PermanentStepError);
+  it('writes no leftover temporary file beside the request', async () => {
+    await new FileBackupRequests(base).writeRequest('demo-tenant');
+    expect((await readdir(join(base, 'requests'))).sort()).toEqual(['demo-tenant.json']);
+  });
+});
+
+describe('FileBackupReceipts', () => {
+  it('appends one JSON line per receipt', async () => {
+    const path = join(dir, 'receipts.jsonl');
+    await new FileBackupReceipts(path).append({
+      tenant: 'demo-tenant',
+      status: 'enrolled',
+      recipient: RECIPIENT,
+      dump: 'drill:spares/x.dump',
+    });
+    expect((await readFile(path, 'utf8')).trim().split('\n')).toHaveLength(1);
   });
 });

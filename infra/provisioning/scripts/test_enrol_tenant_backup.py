@@ -452,7 +452,8 @@ class OrderTests(WorldCase):
             self.assertEqual(world.enrol("bravo"), 0, world.stderr)
         self.assertEqual(
             world.events,
-            ["spare_put", "spare_get", "identity_written", "recipients_written", "tenants_written"],
+            # The identity file is the first durable part: a kill after it is repaired with the same key.
+            ["identity_written", "spare_put", "spare_get", "recipients_written", "tenants_written"],
         )
 
     def _assert_nothing_remains(self, before: dict) -> None:
@@ -496,8 +497,9 @@ class OrderTests(WorldCase):
 
     def test_rollback_that_cannot_complete_exits_six_and_names_the_leftover(self) -> None:
         world = self.world
+        # The spare is put first (after the identity), then the list write fails and the spare cannot be removed.
         world.store.delete_error = RuntimeError("delete refused")
-        with mock.patch.object(et.os, "link", side_effect=OSError("simulated link failure")):
+        with mock.patch.object(et, "replace_atomically", side_effect=OSError("simulated list failure")):
             code = world.enrol("bravo")
         self.assertEqual(code, et.EXIT_ROLLBACK_INCOMPLETE)
         self.assertIn("ALERT", world.stderr)
@@ -592,8 +594,11 @@ class WrongKeyTests(WorldCase):
         self.assertEqual(world.enrolled_in_lists("bravo"), (False, False))
         self.assertTrue((world.identity_dir / "bravo.key").exists())
         self.assertIn("spares/bravo.key.age", world.store.objects)
-        # A re-run is a half-enrolled refusal, not a false "already enrolled".
-        self.assertEqual(world.enrol("bravo"), et.EXIT_HALF_ENROLLED)
+        # A re-run repairs with the same key and lists the tenant again to dump it. The stranger's
+        # dump from the first attempt is an old object, so no new dump appears: exit 5, not a second
+        # key. No second key is minted.
+        self.assertEqual(world.enrol("bravo"), et.EXIT_FIRST_DUMP, world.stderr)
+        self.assertEqual(len(world.minted), 1)
 
     def test_another_identity_in_the_directory_that_opens_the_dump_exits_four(self) -> None:
         world = self.world
@@ -797,8 +802,6 @@ class StateTests(WorldCase):
         world = self.world
         recipient = "age1" + "q" * 58
         shapes = {
-            "identity only": lambda: world.write_identity("bravo", b"identity-bytes"),
-            "identity temp only": lambda: (world.identity_dir / ".bravo.key.tmp").write_bytes(b"leftover"),
             "spare only": lambda: world.store.objects.update({"spares/bravo.key.age": b"spare-bytes"}),
             "recipient only": lambda: world.write_list(
                 "recipients_file", world.read("recipients_file").decode() + f"bravo {recipient}\n"
@@ -816,6 +819,54 @@ class StateTests(WorldCase):
                 self.assertEqual(world.minted, [])
                 self.assertEqual(world.state(), before)
                 self.assertIn("half enrolled", world.stderr)
+
+
+class RepairTests(WorldCase):
+    """A kill half way is repaired with the same key; a key is never replaced."""
+
+    def test_kill_after_the_identity_file_is_repaired_with_the_same_key(self) -> None:
+        world = self.world
+        world.store.put_error = KeyboardInterrupt()  # a kill: not an Exception, so no rollback runs
+        with self.assertRaises(KeyboardInterrupt):
+            world.enrol("bravo")
+        self.assertTrue((world.identity_dir / "bravo.key").exists())
+        self.assertNotIn("spares/bravo.key.age", world.store.objects)
+        world.store.put_error = None
+        first_identity = (world.identity_dir / "bravo.key").read_bytes()
+        code = world.enrol("bravo")
+        self.assertEqual(code, 0, world.stderr)
+        self.assertEqual(len(world.minted), 1, "a second key must not be minted")
+        self.assertEqual((world.identity_dir / "bravo.key").read_bytes(), first_identity)
+        self.assertIn("spares/bravo.key.age", world.store.objects)
+        self.assertEqual(world.enrolled_in_lists("bravo"), (True, True))
+
+    def test_a_stale_identity_temp_file_is_removed_and_the_enrolment_starts_afresh(self) -> None:
+        world = self.world
+        (world.identity_dir / ".bravo.key.tmp").write_bytes(b"leftover")
+        code = world.enrol("bravo")
+        self.assertEqual(code, 0, world.stderr)
+        self.assertEqual(len(world.minted), 1)
+        self.assertFalse((world.identity_dir / ".bravo.key.tmp").exists())
+
+    def test_a_spare_with_no_identity_is_never_replaced(self) -> None:
+        world = self.world
+        world.store.objects["spares/bravo.key.age"] = b"spare-bytes"
+        before = world.state()
+        code = world.enrol("bravo")
+        self.assertEqual(code, et.EXIT_HALF_ENROLLED, world.stderr)
+        self.assertEqual(world.minted, [])
+        self.assertEqual(world.store.objects["spares/bravo.key.age"], b"spare-bytes")
+        self.assertEqual(world.state(), before)
+
+    def test_a_complete_enrolment_is_never_touched_by_a_second_run(self) -> None:
+        world = self.world
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+        identity = (world.identity_dir / "bravo.key").read_bytes()
+        spare = dict(world.store.objects)
+        self.assertEqual(world.enrol("bravo"), 0, world.stderr)
+        self.assertEqual(len(world.minted), 1)
+        self.assertEqual((world.identity_dir / "bravo.key").read_bytes(), identity)
+        self.assertEqual(world.store.objects, spare)
 
 
 class ControllerRecordTests(WorldCase):
