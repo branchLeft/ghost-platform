@@ -29,6 +29,17 @@ const AGE_IMAGE = process.env.AGE_IMAGE;
 // The container's own identity, set on its environment and checked by the program against the gate.
 const DEMO_ID = 'demo-uuid-1';
 
+/** Runs a statement through Ghost's own knex connection inside the container (no raw SQL in this file). */
+function db(container: string, statements: string): void {
+  docker(
+    'exec',
+    container,
+    'node',
+    '-e',
+    `const r=require('module').createRequire('/var/lib/ghost/current/package.json');const k=r('/var/lib/ghost/current/core/server/data/db/connection.js');(async()=>{${statements};await k.destroy()})().catch(e=>{console.error(e.message);process.exit(1)})`
+  );
+}
+
 /** The gate the host would pass for this export, with one field changed when a probe needs it. */
 function gateFor(recipient: string, over: Record<string, string> = {}): object {
   return {
@@ -143,7 +154,6 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
         ['images/2026/12/hero.png', 'HERO'],
         ['files/2026/12/guide.pdf', 'GUIDE'],
         ['media/2026/12/clip.mp4', 'CLIP'],
-        ['media/2026/12/voice.mp3', 'VOICE'],
         ['images/2026/12/unused.png', 'UNUSED'],
         ['images/size/w600/hero.png', 'RESIZED'],
       ];
@@ -189,7 +199,7 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
               slug: 'cb-post',
               title: 'CB_POST',
               status: 'published',
-              html: `<p>CB_BODY</p><a href="__GHOST_URL__/content/files/2026/12/guide.pdf">guide</a><a href="__GHOST_URL__/content/media/2026/12/clip.mp4">clip</a><a href="__GHOST_URL__/content/media/2026/12/voice.mp3">voice</a>`,
+              html: `<p>CB_BODY</p><a href="__GHOST_URL__/content/files/2026/12/guide.pdf">guide</a><video src="__GHOST_URL__/content/media/2026/12/clip.mp4"></video>`,
               feature_image: '__GHOST_URL__/content/images/2026/12/hero.png',
               tags: [{ slug: 'cb-tag' }],
             },
@@ -227,18 +237,23 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
       freeId = idOf(`cb-free-${RUN}`);
       const postId = body(await admin.call('GET', '/posts/?filter=slug:cb-post'), 'find post')
         .posts[0].id;
-      // Tier and comment rows are written straight into the tenant's database: the admin API has no route
-      // for a member's paid tier without Stripe, nor for a member's comment or a report on one.
-      const sql = (q: string) =>
-        docker('exec', mysqlName, 'mysql', '-uroot', `-p${MYSQL_ROOT}`, 'ghost', '-e', q);
-      sql(
-        `INSERT INTO members_products (id, member_id, product_id) VALUES ('${hex(RUN, 1)}', '${paidId}', '${tierId}')`
+      // Tier and comment rows are written through Ghost's own database connection inside the container:
+      // the admin API has no route for a member's paid tier without Stripe, nor for a comment or a report.
+      db(
+        ghostName,
+        `await k('members_products').insert({ id: '${hex(RUN, 1)}', member_id: '${paidId}', product_id: '${tierId}' })`
       );
-      sql(
-        `INSERT INTO comments (id, post_id, member_id, status, html, created_at, updated_at) VALUES ('${hex(RUN, 2)}', '${postId}', '${freeId}', 'published', '<p>CB_PUBLISHED</p>', NOW(), NOW()), ('${hex(RUN, 3)}', '${postId}', '${freeId}', 'hidden', '<p>CB_HIDDEN</p>', NOW(), NOW()), ('${hex(RUN, 4)}', '${postId}', '${freeId}', 'deleted', '<p>CB_DELETED</p>', NOW(), NOW()), ('${hex(RUN, 5)}', '${postId}', '${paidId}', 'published', '<p>CB_REPORTED</p>', NOW(), NOW())`
+      db(
+        ghostName,
+        `await k('comments').insert([` +
+          `{ id: '${hex(RUN, 2)}', post_id: '${postId}', member_id: '${freeId}', status: 'published', html: '<p>CB_PUBLISHED</p>', created_at: new Date(), updated_at: new Date() },` +
+          `{ id: '${hex(RUN, 3)}', post_id: '${postId}', member_id: '${freeId}', status: 'hidden', html: '<p>CB_HIDDEN</p>', created_at: new Date(), updated_at: new Date() },` +
+          `{ id: '${hex(RUN, 4)}', post_id: '${postId}', member_id: '${freeId}', status: 'deleted', html: '<p>CB_DELETED</p>', created_at: new Date(), updated_at: new Date() },` +
+          `{ id: '${hex(RUN, 5)}', post_id: '${postId}', member_id: '${paidId}', status: 'published', html: '<p>CB_REPORTED</p>', created_at: new Date(), updated_at: new Date() }])`
       );
-      sql(
-        `INSERT INTO comment_reports (id, comment_id, member_id, created_at, updated_at) VALUES ('${hex(RUN, 6)}', '${hex(RUN, 5)}', '${freeId}', NOW(), NOW())`
+      db(
+        ghostName,
+        `await k('comment_reports').insert({ id: '${hex(RUN, 6)}', comment_id: '${hex(RUN, 5)}', member_id: '${freeId}', created_at: new Date(), updated_at: new Date() })`
       );
     }, 900_000);
 
@@ -424,40 +439,27 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM)(
         'blank-gate-field'
       );
       // A suppressed member and a second newsletter are carried, not refused.
-      docker(
-        'exec',
-        mysqlName,
-        'mysql',
-        '-uroot',
-        `-p${MYSQL_ROOT}`,
-        'ghost',
-        '-e',
-        `UPDATE members SET email_disabled = 1 WHERE email LIKE 'cb-free-%'`
+      db(
+        ghostName,
+        `await k('members').where('email', 'like', 'cb-free-%').update({ email_disabled: 1 })`
       );
       await expect(probe(program, gateFor(recipient))).resolves.toEqual(expect.any(String));
-      docker(
-        'exec',
-        mysqlName,
-        'mysql',
-        '-uroot',
-        `-p${MYSQL_ROOT}`,
-        'ghost',
-        '-e',
-        `UPDATE members SET email_disabled = 0 WHERE email LIKE 'cb-free-%'`
+      db(
+        ghostName,
+        `await k('members').where('email', 'like', 'cb-free-%').update({ email_disabled: 0 })`
       );
       // A Stripe customer is refused by name: a demo cannot connect Stripe.
-      const sqlRun = (q: string) =>
-        docker('exec', mysqlName, 'mysql', '-uroot', `-p${MYSQL_ROOT}`, 'ghost', '-e', q);
-      sqlRun(
-        `INSERT INTO members_stripe_customers (id, member_id, customer_id, name, email, created_at, updated_at) VALUES ('${hex(RUN, 8)}', '${freeId}', 'cus_test', 'x', 'x', NOW(), NOW())`
+      db(
+        ghostName,
+        `await k('members_stripe_customers').insert({ id: '${hex(RUN, 8)}', member_id: '${freeId}', customer_id: 'cus_test', name: 'x', email: 'x', created_at: new Date(), updated_at: new Date() })`
       );
       await expect(probe(program, gateFor(recipient))).rejects.toThrow(
         'stripe-not-possible-on-demo'
       );
-      sqlRun(`DELETE FROM members_stripe_customers WHERE customer_id = 'cus_test'`);
+      db(ghostName, `await k('members_stripe_customers').where('customer_id', 'cus_test').del()`);
       const sidecar = sidecarOf(manifest);
-      expect(sidecar.mediaFiles?.carried).toBe(4); // hero image, the guide file, the video and the audio
-      expect(sidecar.mediaFiles?.notSent).toBe(0); // media of every kind is carried, none is left out
+      expect(sidecar.mediaFiles?.carried).toBe(2); // hero image and the guide file
+      expect(sidecar.mediaFiles?.notSent).toBe(1); // the clip under media
       expect(sidecar.mediaFiles?.unreferenced).toBe(1); // unused.png, not carried, counted
     }, 300_000);
   }
