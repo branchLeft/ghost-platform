@@ -218,7 +218,7 @@ jobs:
       # Node built-ins only.
       - name: Export re-import against the built image
         working-directory: services/export-bundler
-        run: node --test test/image/*.test.mjs
+        run: node --test test/image/*.test.mjs test/image/*.image.test.ts
         env:
           IMAGE: ghost-platform:ci
 

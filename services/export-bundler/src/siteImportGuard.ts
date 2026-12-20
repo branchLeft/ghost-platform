@@ -1,4 +1,5 @@
 import type { ContentCounts } from './bundleReader.js';
+import { demoOriginForms, demoOriginPattern } from './demoOrigin.js';
 import { scanMediaReferences } from './mediaManifest.js';
 
 /**
@@ -19,11 +20,16 @@ export type GuardStep =
   | 'state'
   | 'marker-check'
   | 'marker-write'
+  | 'upload'
+  | 'rewrite'
+  | 'import-content'
+  | 'import-members'
   | 'import'
   | 'counts'
   | 'readback'
   | 'addresses'
-  | 'fresh-site';
+  | 'fresh-site'
+  | 'stopped';
 
 /** What the site holds before any write. */
 export interface SiteState {
@@ -61,7 +67,7 @@ export interface SiteImportDeps {
   /** The tenant's media base, origin and prefix, e.g. `https://media.example/tenant-prefix`. */
   readonly mediaBase: string;
   /** The demo's host name, e.g. `demo.example`. Any scheme, letter case or port. */
-  readonly demoHost: string;
+  readonly demoAddress: string;
 }
 
 export class SiteImportError extends Error {
@@ -85,8 +91,6 @@ export function countMismatches(expected: ContentCounts, actual: ContentCounts):
   );
 }
 
-const SLASHES = String.raw`\\?\/\\?\/`;
-
 /**
  * Judges the site's read-back content. Links to other origins are ordinary outside links and are
  * not judged. Three things are refused: a link to the demo host in any scheme or letter case; a
@@ -97,26 +101,29 @@ export function addressProblems(
   readBack: string,
   expectedMediaKeys: readonly string[],
   mediaBase: string,
-  demoHost: string
+  demoAddress: string
 ): string[] {
   const problems: string[] = [];
-  const host = demoHost.trim().toLowerCase();
-  if (host === '' || /[/:@\s]/.test(host)) {
-    throw new SiteImportError('addresses', 'the demo host is empty or not a host name');
+  // Ghost keeps its own uploads in the placeholder form after an import. An upload this bundle made
+  // is therefore read as the address it is, before the checks below; anything else is judged as written.
+  let normalised = readBack;
+  for (const key of expectedMediaKeys) {
+    normalised = normalised.split(`__GHOST_URL__/content/${key}`).join(`${mediaBase}/${key}`);
   }
-
-  const demoLink = new RegExp(
-    `(?:https?:)?${SLASHES}${host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9.-])`,
-    'i'
-  );
-  if (demoLink.test(readBack)) problems.push('a link still names the demo host');
+  let origins: string[];
+  try {
+    origins = demoOriginForms(demoAddress);
+  } catch {
+    throw new SiteImportError('addresses', 'the demo address is not usable');
+  }
+  if (demoOriginPattern(origins).test(normalised)) problems.push('a link still names the demo');
 
   const unresolved = /__GHOST_URL__\/content\/|(?:^|["'\s(=,])\\?\/content\\?\//;
-  if (unresolved.test(readBack)) problems.push('a media reference was not rewritten');
+  if (unresolved.test(normalised)) problems.push('a media reference was not rewritten');
 
   let scan;
   try {
-    scan = scanMediaReferences(readBack, mediaBase);
+    scan = scanMediaReferences(normalised, mediaBase);
   } catch {
     throw new SiteImportError('addresses', 'the tenant media base is not usable');
   }
@@ -148,11 +155,15 @@ export function reportFor(input: { counts: ContentCounts; uploads: ReadonlyMap<s
   };
 }
 
-/** Runs one injected step and names it if it throws. The cause's class only, never its message. */
+/**
+ * Runs one injected step and names it if it throws. The cause's class only, never its message. A
+ * SiteImportError from inside a step already names its own step, and passes through unchanged.
+ */
 async function at<T>(step: GuardStep, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
+    if (error instanceof SiteImportError) throw error;
     throw new SiteImportError(step, error instanceof Error ? error.name : 'unknown failure');
   }
 }
@@ -208,6 +219,9 @@ export async function runSiteImportGuard(deps: SiteImportDeps): Promise<void> {
   if (typeof readBack !== 'string') {
     throw new SiteImportError('readback', 'the read-back was not text');
   }
+  if (readBack.trim() === '{}') {
+    throw new SiteImportError('readback', 'the read-back is an empty object');
+  }
   const expectedContent = deps.expected.posts + deps.expected.pages + deps.expected.members;
   if (readBack.trim() === '' && (expectedContent > 0 || deps.expectedMediaKeys.length > 0)) {
     throw new SiteImportError(
@@ -215,6 +229,11 @@ export async function runSiteImportGuard(deps: SiteImportDeps): Promise<void> {
       'the read-back is empty where the bundle expects content'
     );
   }
-  const problems = addressProblems(readBack, deps.expectedMediaKeys, deps.mediaBase, deps.demoHost);
+  const problems = addressProblems(
+    readBack,
+    deps.expectedMediaKeys,
+    deps.mediaBase,
+    deps.demoAddress
+  );
   if (problems.length > 0) throw new SiteImportError('addresses', problems.join('; '));
 }
