@@ -85,6 +85,8 @@ export interface ControllableEmailBatchChecker extends EmailBatchChecker {
 export interface ControllableDrainReporter extends DrainReporter {
   /** When true the sidecar never reports drained, whatever the flag says. */
   silent: boolean;
+  /** When set, the sidecar of this one colour never reports drained. */
+  silentColour?: 'a' | 'b';
 }
 
 /** Reports drained exactly when the drain flag is set, as the real sidecar does, unless `silent`. */
@@ -92,7 +94,7 @@ function createControllableDrainReporter(flags: DrainFlagStore): ControllableDra
   const reporter: ControllableDrainReporter = {
     silent: false,
     async isReportedDrained(slot, colour) {
-      if (reporter.silent) return false;
+      if (reporter.silent || reporter.silentColour === colour) return false;
       return flags.isSet(slot, colour);
     },
   };
@@ -325,6 +327,7 @@ export async function startTestBroker(options: TestBrokerOptions = {}): Promise<
     drainFlags: drainFlags,
     drainReporter: drainReporter,
     drainConfirmTimeoutMs: 300,
+    drainEdgeGraceMs: 0,
     imagePush: {
       loader: imageLoader,
       tmpDir: imageTmpDir,
