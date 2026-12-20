@@ -60,7 +60,7 @@ const zState = z.strictObject({
         approval_id: z.string(),
         signature: z.string(),
         live: z.boolean(),
-      }),
+      })
     )
     .default([]),
 });
