@@ -114,8 +114,7 @@ export type LedgerStep =
   | 'import-reset'
   | 'publishing-told'
   | 'reopen-refused'
-  | 'stopped-after-publish'
-  | 'person-needed';
+  | 'stopped-after-publish';
 
 /** One fact about a promotion, appended in order. Never a key except the public half. */
 export interface AttemptEvent {
@@ -151,7 +150,7 @@ export interface BundleSpool {
 
 /** Marks the promotion failed, with the name of the step that failed; or PROMOTED, the controller's own record. */
 export interface PromotionMarks {
-  markFailed(promotionId: string, step: StepId): Promise<void>;
+  markFailed(promotionId: string, step: StepId, reason: string): Promise<void>;
   /** The store's outcome: `promoted` or `already-promoted` succeed; anything else is a refusal. */
   markPromoted(promotionId: string): Promise<string>;
   /**
@@ -217,25 +216,10 @@ const DEMO_SLOT = /^demo-[0-9]{1,2}$/;
 const HOSTNAME = /^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?$/;
 
 /** A tenant host reply as the executor needs it: done, a permanent refusal, or a retry. */
-/**
- * The two refusals of `import-reset` that no controller can settle: somebody used the site while a killed reset was
- * unfinished (`reset-site-changed`), or a reset is still unfinished (`reset-unfinished`). Nothing may be emptied and a
- * person must decide. Each ends the attempt under its own word, which is also the failure reason the store is given.
- */
-export const PERSON_WORDS = ['reset-site-changed', 'reset-unfinished'] as const;
-export class ResetNeedsPerson extends ImportRefusal {
-  constructor(word: string) {
-    super(word);
-    this.name = 'ResetNeedsPerson';
-  }
-}
-
 function tenantOk(reply: EntryReply, verb: string): EntryReply {
   if (reply.code === ENTRY_EXIT.done) return reply;
   const word = reply.stderr.replace(/^refused: /m, '').split('\n')[0] ?? '';
   if (reply.code === ENTRY_EXIT.refused) {
-    if (verb === 'import-reset' && (PERSON_WORDS as readonly string[]).includes(word))
-      throw new ResetNeedsPerson(word);
     throw new PermanentStepError(
       `tenant entry refused ${verb} with ${/^[a-z-]{1,40}$/.test(word) ? word : 'unreadable'}`
     );
@@ -412,6 +396,9 @@ async function closeDemo(deps: PromotionDeps, request: StepRequest, id: Identity
   if (deps.drain === undefined) throw new ImportRefusal('not-built', [request.id]);
   const history = await deps.ledger.history(id.promotionId);
   if (hasStep(history, 'demo-gone')) throw new ImportRefusal('demo-gone');
+  // Only the drain step may close the demo, and it records that first: a later step that finds the demo
+  // reopened (a failure, a dead approval) must not close it again with no record, or nothing would reopen it.
+  if (request.id !== 'drain-demo' && !isClosed(history)) throw new ImportRefusal('demo-not-closed');
   const reply = await deps.drain.drain(id.binding.drainSlot, id.binding.hostname, id.promotionId);
   if (reply === 'mismatch') {
     // The demo's hostname is not the slot's now: the demo has gone. Never retried.
@@ -827,7 +814,8 @@ export async function settleOne(deps: PromotionDeps, promotionId: string): Promi
   if (failed && lastIndexOf(history, ['failure-marked']) < failureAt) {
     await deps.marks.markFailed(
       promotionId,
-      (history[failureAt]?.failedStep ?? 'unknown') as StepId
+      (history[failureAt]?.failedStep ?? 'unknown') as StepId,
+      history[failureAt]?.reason ?? 'step-failed'
     );
     await deps.ledger.append({ promotionId, step: 'failure-marked', at: deps.now().toISOString() });
   }
@@ -838,6 +826,14 @@ export async function settleAll(deps: PromotionDeps): Promise<void> {
   for (const promotionId of (await deps.ledger.promotions?.()) ?? []) {
     await settleOne(deps, promotionId).catch(() => undefined);
   }
+}
+
+/** A short word for why a step stopped the promotion: never a message, which could hold a path or an address. */
+function reasonOf(error: unknown): string {
+  if (error instanceof ImportRefusal)
+    return error.reason.replace(/[^a-z-]/g, '').slice(0, 40) || 'refused';
+  if (error instanceof PermanentStepError) return 'step-failed';
+  return 'host-unavailable';
 }
 
 /** Runs one promotion step. A refusal, or a host that stays unavailable, marks the promotion failed and reopens the demo. */
@@ -900,26 +896,18 @@ function runner(deps: PromotionDeps | undefined, delegate: HostEntryPoint): Host
         promotionId,
         step: 'failure',
         failedStep: request.id,
-        reason: error instanceof ResetNeedsPerson ? error.reason : failure.message.slice(0, 120),
+        reason: reasonOf(error),
         approvalId: text(request.inputs['approval_id']),
         at: deps.now().toISOString(),
       });
-      // A refusal that needs a person tells the owner at its first occurrence, once, by request and word: no customer data.
-      if (
-        error instanceof ResetNeedsPerson &&
-        !hasStep(await deps.ledger.history(promotionId), 'person-needed')
-      ) {
-        await deps.alert?.(
-          `promotion ${promotionId}: the tenant host refused to reset the earlier import (${error.reason}); a person must decide`
+      try {
+        await settleOne(deps, promotionId);
+      } catch {
+        // The reopen is not confirmed or the mark cannot be written: the run ends here and the step is not tried again.
+        throw new PermanentStepError(
+          `${request.id}: the move failed and could not be fully ended; the next pass settles it`
         );
-        await deps.ledger.append({
-          promotionId,
-          step: 'person-needed',
-          reason: error.reason,
-          at: deps.now().toISOString(),
-        });
       }
-      await settleOne(deps, promotionId);
       throw failure;
     }
   };

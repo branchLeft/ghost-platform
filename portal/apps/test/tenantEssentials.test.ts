@@ -1,3 +1,4 @@
+import { ESSENTIALS_CONSENT } from './essentialsConsent.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { TenantDb } from 'ghost-platform-portal-data/tenant';
 import {
@@ -23,6 +24,9 @@ import {
 
 let fixture: Fixture;
 let db: TenantDb;
+
+/** What a customer sends when the consent box is ticked. */
+const TICKED = { consent: 'yes' };
 
 beforeAll(async () => {
   fixture = await createFixture();
@@ -67,7 +71,7 @@ afterEach(async () => {
 const requests = () => api.mock.store.listRequests(undefined);
 
 describe('Ask for Essentials: the page', () => {
-  it('shows a demo tenant one button and no field, and a navigation entry on every page', async () => {
+  it('shows a demo tenant its consent words, one box not ticked in advance, and one button, and a navigation entry on every page', async () => {
     const browser = await signedIn(app.origin, ORG_B);
     const page = await browser.request('/essentials');
     expect(page.status).toBe(200);
@@ -75,7 +79,11 @@ describe('Ask for Essentials: the page', () => {
     expect(page.body).toContain('NAV_ESSENTIALS');
     expect(page.body).toContain('action="/essentials/request"');
     expect(page.body).toContain('REQUEST_ESSENTIALS');
-    expect(page.body).not.toMatch(/<(input|textarea|select)\b/);
+    expect(page.body).toContain('UPGRADE_CONSENT_SENTENCE');
+    expect(page.body).toContain('UPGRADE_CONSENT_LINE');
+    expect(page.body.match(/<(input|textarea|select)\b[^>]*>/g)).toEqual([
+      '<input type="checkbox" name="consent" value="yes">',
+    ]);
     expect((await browser.request('/')).body).toContain('NAV_ESSENTIALS');
   });
 
@@ -112,7 +120,7 @@ describe('Ask for Essentials: the page', () => {
 describe('Ask for Essentials: the request', () => {
   it('creates exactly one pending request for a signed-in demo tenant and shows its confirmation', async () => {
     const browser = await signedIn(app.origin, ORG_B);
-    const reply = await postForm(browser, app.origin, '/essentials/request');
+    const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.status).toBe(303);
     expect(reply.location).toBe('/essentials/sent');
     const [only, ...rest] = requests();
@@ -126,15 +134,15 @@ describe('Ask for Essentials: the request', () => {
 
   it('creates one request, not two, for a double submit, and shows the pending state both times', async () => {
     const browser = await signedIn(app.origin, ORG_B);
-    const first = await postForm(browser, app.origin, '/essentials/request');
-    const second = await postForm(browser, app.origin, '/essentials/request');
+    const first = await postForm(browser, app.origin, '/essentials/request', TICKED);
+    const second = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect([first.location, second.location]).toEqual(['/essentials/sent', '/essentials/sent']);
     expect(requests()).toHaveLength(1);
   });
 
   it('refuses a tenant that is not a demo, and the API is never asked', async () => {
     const browser = await signedIn(app.origin, ORG_A);
-    const reply = await postForm(browser, app.origin, '/essentials/request');
+    const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.status).toBe(400);
     expect(reply.body).toBe('REFUSED');
     expect(requests()).toHaveLength(0);
@@ -167,7 +175,13 @@ describe('Ask for Essentials: the request', () => {
       browser,
       app.origin,
       `/essentials/request?tenant=${TENANT_A}&tenant_id=${TENANT_A}`,
-      { tenant: TENANT_A, tenant_id: TENANT_A, tier: 'professional-enquiry', demo_id: TENANT_A },
+      {
+        ...TICKED,
+        tenant: TENANT_A,
+        tenant_id: TENANT_A,
+        tier: 'professional-enquiry',
+        demo_id: TENANT_A,
+      },
       { 'x-tenant-id': TENANT_A, 'x-tenant-credential': CREDENTIAL_A }
     );
     expect(reply.location).toBe('/essentials/sent');
@@ -182,7 +196,7 @@ describe('Ask for Essentials: the request', () => {
     await api.close();
     await start({ credentials: 'wrong' });
     const browser = await signedIn(app.origin, ORG_B);
-    const reply = await postForm(browser, app.origin, '/essentials/request');
+    const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.status).toBe(400);
     expect(requests()).toHaveLength(0);
     const logged = errorLines.join('\n');
@@ -193,11 +207,55 @@ describe('Ask for Essentials: the request', () => {
   });
 });
 
+describe('Ask for Essentials: the consent', () => {
+  it('refuses a request whose box is not ticked, and asks nothing and creates nothing', async () => {
+    const browser = await signedIn(app.origin, ORG_B);
+    const reply = await postForm(browser, app.origin, '/essentials/request');
+    expect(reply.status).toBe(400);
+    expect(reply.body).toBe('REFUSED');
+    expect(requests()).toHaveLength(0);
+    expect(errorLines.join('\n')).toContain('PromotionError');
+  });
+
+  it('takes the consent id and time from the server, and ignores any the browser sends', async () => {
+    const browser = await signedIn(app.origin, ORG_B);
+    const forged = '99999999-9999-4999-8999-999999999999';
+    const reply = await postForm(browser, app.origin, '/essentials/request', {
+      ...TICKED,
+      consent_id: forged,
+      recorded_at: '1999-01-01T00:00:00.000Z',
+      wording_version: 'some-other-words',
+    });
+    expect(reply.location).toBe('/essentials/sent');
+    const [only] = requests();
+    expect(only?.consent).toMatchObject({ wording_version: 'essentials-upgrade-bdfc4915b32d' });
+    expect(only?.consent?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-/);
+    expect(only?.consent?.id).not.toBe(forged);
+    expect(only?.consent?.recorded_at).not.toBe('1999-01-01T00:00:00.000Z');
+    expect(Math.abs(Date.parse(only?.consent?.recorded_at ?? '') - Date.now())).toBeLessThan(
+      60_000
+    );
+  });
+});
+
+describe('Ask for Essentials: asking again while pending', () => {
+  it('records the box ticked on asking again, on the request made before consent was recorded', async () => {
+    api.mock.store.createRequest(TENANT_B, 'essentials', ESSENTIALS_CONSENT);
+    const browser = await signedIn(app.origin, ORG_B);
+    const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
+    expect(reply.location).toBe('/essentials/sent');
+    expect(requests()).toHaveLength(1);
+    expect(requests()[0]?.consent).toMatchObject({
+      wording_version: 'essentials-upgrade-bdfc4915b32d',
+    });
+  });
+});
+
 describe('Ask for Essentials: what the contract answers', () => {
   it('shows another request is open, and creates nothing, when the tenant has asked about Professional', async () => {
     api.mock.store.createRequest(TENANT_B, 'professional-enquiry');
     const browser = await signedIn(app.origin, ORG_B);
-    const reply = await postForm(browser, app.origin, '/essentials/request');
+    const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.location).toBe('/essentials/open-request');
     expect(requests()).toHaveLength(1);
     expect(requests()[0]?.tier).toBe('professional-enquiry');
@@ -206,7 +264,7 @@ describe('Ask for Essentials: what the contract answers', () => {
   it('shows the demo cannot be promoted now, and creates nothing, when its state forbids it', async () => {
     api.mock.store.seedDemoTenant(TENANT_B, 'PROMOTED');
     const browser = await signedIn(app.origin, ORG_B);
-    const reply = await postForm(browser, app.origin, '/essentials/request');
+    const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.location).toBe('/essentials/unavailable');
     expect(requests()).toHaveLength(0);
   });
@@ -218,7 +276,7 @@ describe('Ask for Essentials: when it cannot be done', () => {
     await api.close();
     await start({ baseUrl: await deadBaseUrl() });
     const browser = await signedIn(app.origin, ORG_B);
-    const reply = await postForm(browser, app.origin, '/essentials/request');
+    const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.status).toBe(400);
     expect(reply.body).toBe('REFUSED');
     expect(errorLines).toEqual([
@@ -239,7 +297,7 @@ describe('Ask for Essentials: when it cannot be done', () => {
     await start({ readDb: broken });
     const browser = await signedIn(app.origin, ORG_B);
     expect((await browser.request('/essentials')).status).toBe(500);
-    const reply = await postForm(browser, app.origin, '/essentials/request');
+    const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.status).toBe(400);
     expect(requests()).toHaveLength(0);
     expect(errorLines.join('\n')).not.toContain('SECRET_DRIVER_TEXT');

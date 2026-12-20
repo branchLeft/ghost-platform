@@ -21,6 +21,7 @@ import {
   type Rig,
 } from '../support/serviceHarness.js';
 import { raw } from '../support/mockHarness.js';
+import { CONSENT } from './consentRecord.js';
 
 // Synthetic addresses only: no real person or tenant is named here.
 const ADDRESS = 'owner-address-marker@example.test';
@@ -42,7 +43,7 @@ const mode = (path: string): number => statSync(path).mode & 0o777;
 async function askEssentials(baseUrl: string, tenant: string, credential: string): Promise<string> {
   const made = await raw(baseUrl, 'POST', `/tenants/${tenant}/promotion-requests`, {
     headers: { 'content-type': 'application/json', 'x-tenant-credential': credential },
-    body: JSON.stringify({ tier: 'essentials' }),
+    body: JSON.stringify({ tier: 'essentials', consent: CONSENT }),
   });
   expect(made.status).toBe(201);
   return (made.json as { request_id: string }).request_id;
@@ -74,7 +75,7 @@ describe('the store holds an Essentials owner address and refuses one that is mi
       onChange: (state, owners) => writes?.(state, owners),
     });
     store.seedDemoTenant(TENANT_A);
-    const created = store.createRequest(TENANT_A, 'essentials');
+    const created = store.createRequest(TENANT_A, 'essentials', CONSENT);
     if (created.kind !== 'recorded') throw new Error('no request');
     writes = onChange;
     return { store, id: created.request.request_id };
