@@ -1,0 +1,248 @@
+import { randomBytes } from 'node:crypto';
+import { appendFile, readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { PermanentStepError, StepPendingError } from './errors.js';
+import type { HostEntryPoint, StepRequest } from './executePorts.js';
+
+/**
+ * The `enrol-backups` step, carried out on ops1 by a root program the controller never runs.
+ *
+ * The controller writes one request file per tenant into `backup-enrol/requests/`. A root
+ * systemd path unit starts a root oneshot when that directory changes; the oneshot runs the
+ * enrolment for each valid request and writes one result file into `backup-enrol/results/`,
+ * which is root's and which the controller can read but not write. The exchange directory is
+ * root's; only `requests/` belongs to the controller. The controller never waits:
+ * it reports "requested, not complete" and looks again on its next pass.
+ *
+ * Contract (shared with shared-infra's `branchleft-enrol-tenant-backup-entry`; the same golden
+ * file is pinned in both repositories, see test/unit/backupEnrolContract.test.ts):
+ *   request  requests/<slug>.json  {"id": "<32 lowercase hex>", "slug": "<slug>"}
+ *   result   results/<slug>.json   {"code": <int>, "id": "<same id>", "slug": "<slug>",
+ *                                   "status": "enrolled" | "already-enrolled" | "incomplete" | "refused",
+ *                                   "dump"?: "<copy>:<key>", "recipient"?: "<age1...>"}
+ * Only `enrolled` with a verified dump counts as done. `already-enrolled` and `incomplete` mean
+ * the first dump is not verified yet: the step stays incomplete and is requested again.
+ * Nothing secret crosses either file.
+ */
+
+export const SLUG_PATTERN = /^[a-z]([a-z0-9-]*[a-z0-9])?$/;
+export const MAX_SLUG_LENGTH = 26;
+const ID_PATTERN = /^[0-9a-f]{32}$/;
+const RECIPIENT_PATTERN = /^age1[a-z0-9]{58}$/;
+const DUMP_PATTERN = /^[a-z]+:[A-Za-z0-9/._-]{1,512}$/;
+const MAX_FILE_BYTES = 1024;
+const RESULT_STATUSES = ['enrolled', 'already-enrolled', 'incomplete', 'refused'] as const;
+export type ResultStatus = (typeof RESULT_STATUSES)[number];
+
+/** One line per tenant, recorded only once its first dump is verified. Public values only. */
+export interface BackupReceipt {
+  readonly tenant: string;
+  readonly status: 'enrolled';
+  readonly recipient: string;
+  readonly dump: string;
+}
+
+/** Where receipts are recorded. The controller's own state; never a secret store. */
+export interface BackupReceipts {
+  append(receipt: BackupReceipt): Promise<void>;
+}
+
+/** Appends one JSON line per receipt to a file the controller owns. */
+export class FileBackupReceipts implements BackupReceipts {
+  constructor(private readonly path: string) {}
+
+  async append(receipt: BackupReceipt): Promise<void> {
+    await appendFile(this.path, `${JSON.stringify(receipt)}\n`, { mode: 0o600 });
+  }
+}
+
+/** The result the root program wrote for one request, read strictly. */
+export interface BackupResult {
+  readonly id: string;
+  readonly slug: string;
+  readonly status: ResultStatus;
+  readonly code: number;
+  readonly recipient?: string;
+  readonly dump?: string;
+}
+
+/** The request and result files for the base directory the controller owns. */
+export interface BackupRequests {
+  currentId(slug: string): Promise<string | undefined>;
+  writeRequest(slug: string): Promise<string>;
+  result(slug: string): Promise<BackupResult | undefined>;
+}
+
+/** The exchange on disk: requests under the controller's state, results the root side writes. */
+export class FileBackupRequests implements BackupRequests {
+  constructor(private readonly base: string) {}
+
+  private get requestsDir(): string {
+    return join(this.base, 'requests');
+  }
+
+  private get resultsDir(): string {
+    return join(this.base, 'results');
+  }
+
+  async currentId(slug: string): Promise<string | undefined> {
+    const raw = await readOptional(join(this.requestsDir, `${slug}.json`));
+    if (raw === undefined) return undefined;
+    const parsed = parseObject(raw, ['id', 'slug']);
+    if (parsed === undefined || parsed['slug'] !== slug || !isId(parsed['id'])) {
+      throw new PermanentStepError(
+        `the backup request for ${slug} is malformed; the owner must look`
+      );
+    }
+    return parsed['id'];
+  }
+
+  async writeRequest(slug: string): Promise<string> {
+    const id = randomBytes(16).toString('hex');
+    // The requests directory is made by the root side, with this account as its owner. The
+    // controller never makes it: it does not own the directory above it.
+    const finalPath = join(this.requestsDir, `${slug}.json`);
+    const tmp = join(this.requestsDir, `.${slug}.json.tmp`);
+    try {
+      await writeFile(tmp, `${JSON.stringify({ id, slug })}\n`, { mode: 0o600 });
+      await rename(tmp, finalPath);
+    } catch (cause) {
+      if ((cause as { code?: unknown }).code === 'ENOENT') {
+        throw new StepPendingError(
+          'the backup enrolment requests directory is not there yet: the root side has not set it up; waiting'
+        );
+      }
+      throw cause;
+    }
+    return id;
+  }
+
+  async result(slug: string): Promise<BackupResult | undefined> {
+    const raw = await readOptional(join(this.resultsDir, `${slug}.json`));
+    if (raw === undefined) return undefined;
+    const keys = ['code', 'id', 'slug', 'status'];
+    const parsed = parseObject(raw, keys, ['dump', 'recipient']);
+    if (
+      parsed === undefined ||
+      parsed['slug'] !== slug ||
+      !isId(parsed['id']) ||
+      typeof parsed['code'] !== 'number' ||
+      !Number.isInteger(parsed['code']) ||
+      !(RESULT_STATUSES as readonly unknown[]).includes(parsed['status']) ||
+      (parsed['recipient'] !== undefined &&
+        (typeof parsed['recipient'] !== 'string' ||
+          !RECIPIENT_PATTERN.test(parsed['recipient']))) ||
+      (parsed['dump'] !== undefined &&
+        (typeof parsed['dump'] !== 'string' || !DUMP_PATTERN.test(parsed['dump'])))
+    ) {
+      throw new PermanentStepError(
+        `the backup result for ${slug} is malformed; the owner must look`
+      );
+    }
+    return {
+      id: parsed['id'] as string,
+      slug,
+      status: parsed['status'] as ResultStatus,
+      code: parsed['code'] as number,
+      ...(parsed['recipient'] !== undefined && { recipient: parsed['recipient'] as string }),
+      ...(parsed['dump'] !== undefined && { dump: parsed['dump'] as string }),
+    };
+  }
+}
+
+async function readOptional(path: string): Promise<string | undefined> {
+  try {
+    const raw = await readFile(path, { encoding: 'utf8' });
+    if (Buffer.byteLength(raw) > MAX_FILE_BYTES) {
+      throw new PermanentStepError('a backup file is too large; the owner must look');
+    }
+    return raw;
+  } catch (cause) {
+    if (cause instanceof PermanentStepError) throw cause;
+    if ((cause as { code?: unknown }).code === 'ENOENT') return undefined;
+    throw new Error('a backup file could not be read; it will be looked at again');
+  }
+}
+
+/** A JSON object with exactly the required keys and at most the optional ones; anything else is undefined. */
+function parseObject(
+  raw: string,
+  required: readonly string[],
+  optional: readonly string[] = []
+): Record<string, unknown> | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (!required.every((k) => keys.includes(k))) return undefined;
+  if (keys.some((k) => !required.includes(k) && !optional.includes(k))) return undefined;
+  return record;
+}
+
+function isId(value: unknown): value is string {
+  return typeof value === 'string' && ID_PATTERN.test(value);
+}
+
+/** The `enrol-backups` entry point. Refuses without a slug; never waits for a dump. */
+export class BackupEnrolHost implements HostEntryPoint {
+  constructor(
+    private readonly requests: BackupRequests,
+    private readonly receipts: BackupReceipts
+  ) {}
+
+  async run(request: StepRequest): Promise<void> {
+    const slug = request.inputs['tenantSlug'];
+    if (typeof slug !== 'string' || slug.length > MAX_SLUG_LENGTH || !SLUG_PATTERN.test(slug)) {
+      throw new PermanentStepError(
+        'the step has no valid tenant slug, so no backup enrolment was requested; the register must hold the slug'
+      );
+    }
+    const id = await this.requests.currentId(slug);
+    if (id === undefined) {
+      await this.requests.writeRequest(slug);
+      throw new StepPendingError(`backup enrolment for ${slug} requested, not complete`);
+    }
+    const result = await this.requests.result(slug);
+    if (result === undefined || result.id !== id) {
+      throw new StepPendingError(`backup enrolment for ${slug} requested, not complete`);
+    }
+    switch (result.status) {
+      case 'enrolled': {
+        if (result.recipient === undefined || result.dump === undefined) {
+          throw new PermanentStepError(
+            `backup enrolment for ${slug} reports enrolled without a verified dump; the owner must look`
+          );
+        }
+        await this.receipts.append({
+          tenant: slug,
+          status: 'enrolled',
+          recipient: result.recipient,
+          dump: result.dump,
+        });
+        return;
+      }
+      case 'already-enrolled':
+        // Everything is in place but no verified dump is recorded: ask again, so the root side
+        // takes or finds the dump and answers `enrolled`.
+        await this.requests.writeRequest(slug);
+        throw new StepPendingError(
+          `tenant ${slug} is enrolled but its first dump is not verified yet; requested again`
+        );
+      case 'incomplete':
+        // The root side could not finish this pass (time or a dump): ask again on the next pass.
+        await this.requests.writeRequest(slug);
+        throw new StepPendingError(
+          `backup enrolment for ${slug} is not complete (code ${result.code}); requested again`
+        );
+      case 'refused':
+        throw new PermanentStepError(
+          `backup enrolment for ${slug} refused (code ${result.code}): the owner must look`
+        );
+    }
+  }
+}
