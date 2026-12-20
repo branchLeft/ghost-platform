@@ -1,0 +1,190 @@
+name: Broker release pull request
+
+# Keeps one "Version Packages" pull request open for services/broker/, built from its pending
+# changesets (services/broker/.changeset/). Merging that pull request consumes the changesets and
+# bumps services/broker/package.json. The merge commit then gets the annotated tag broker-vX.Y.Z,
+# cut by the cut-tag job with the branchleft-release App's token. An App-token tag starts
+# broker-release.yml; a GITHUB_TOKEN tag would start nothing. No person pushes the tag.
+#
+# Plain shell steps, not changesets/action: that action is not on this repo's allowed-actions
+# list. The release commit is built through the API (scripts/release_commit.py), so GitHub signs it.
+#
+# Both jobs hold the `release-pr` environment, limited to `main` with no reviewer. The owner
+# creates that environment, places RELEASE_APP_ID (variable) and RELEASE_APP_PRIVATE_KEY (secret)
+# and installs the App on this repository. Until RELEASE_APP_ID is set, both jobs skip with a
+# notice and do not fail.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'services/broker/**'
+      - '.github/workflows/broker-release-pr.yml'
+      - 'scripts/release_commit.py'
+
+# One run per pull request: a newer push cancels the superseded run. A push to main is
+# its own group and is never cancelled, so a release merge's tag cut cannot be dropped
+# by a later push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  release-pr:
+    name: Open or update the broker release pull request
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Nothing here writes with GITHUB_TOKEN; every write uses the App token.
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    environment: release-pr
+    concurrency:
+      group: broker-release-pr
+      cancel-in-progress: false
+
+    env:
+      RELEASE_BRANCH: changeset-release/broker
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: services/broker/.nvmrc
+
+      # Stops here, with no release branch touched, when no changeset is pending.
+      - name: Check for pending changesets
+        id: pending
+        run: |
+          count=$(find services/broker/.changeset -maxdepth 1 -name '*.md' ! -name README.md | wc -l | tr -d ' ')
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+      - name: Check the release-pr environment is set up
+        id: ready
+        env:
+          APP_ID: ${{ vars.RELEASE_APP_ID }}
+        run: |
+          if [ -z "$APP_ID" ]; then
+            echo "::notice::broker release skipped: the release-pr environment has no RELEASE_APP_ID yet (owner step)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The changesets CLI is not a dependency of the broker (adding it would change its lockfile),
+      # so it runs at the version the changeset README names.
+      - name: Consume pending changesets into the package version
+        if: steps.ready.outputs.ready == 'true' && steps.pending.outputs.count != '0'
+        working-directory: services/broker
+        run: npx --yes @changesets/cli@3.2.0 version
+
+      - name: Mint the release token
+        if: steps.ready.outputs.ready == 'true' && steps.pending.outputs.count != '0'
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Rebuilds the release branch from main every run, so it carries exactly one commit on top of main.
+      - name: Commit the version bump to the release branch
+        if: steps.ready.outputs.ready == 'true' && steps.pending.outputs.count != '0'
+        id: commit
+        env:
+          APP_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          python3 scripts/release_commit.py --repo "$GITHUB_REPOSITORY" \
+            --branch "$RELEASE_BRANCH" --message "chore(broker): version packages"
+
+      - name: Open or update the release pull request
+        if: steps.ready.outputs.ready == 'true' && steps.pending.outputs.count != '0' && steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          body='Opened by the broker release workflow from the pending changesets under services/broker/.changeset. Merging it consumes them and bumps the broker version. Its merge cuts the tag broker-vX.Y.Z, which starts the broker release workflow.'
+          existing=$(gh pr list --head "$RELEASE_BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title 'chore(broker): version packages' --body "$body"
+          else
+            gh pr create --base main --head "$RELEASE_BRANCH" --title 'chore(broker): version packages' --body "$body"
+          fi
+
+  # Its own job, so it never runs version-packages. It runs on every push to main that touches the
+  # broker; it cuts only when the commit is the merge of the release pull request.
+  cut-tag:
+    name: Cut the broker tag on a merged release pull request
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    timeout-minutes: 10
+    environment: release-pr
+    concurrency:
+      group: broker-release-tag-${{ github.sha }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the release-pr environment is set up
+        id: ready
+        env:
+          APP_ID: ${{ vars.RELEASE_APP_ID }}
+        run: |
+          if [ -z "$APP_ID" ]; then
+            echo "::notice::broker tag cut skipped: the release-pr environment has no RELEASE_APP_ID yet (owner step)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Reads with GITHUB_TOKEN only. cut=true only when this commit is the merge of the release
+      # pull request into main, and it stops if any changeset is still pending or the tag exists.
+      - name: Detect a merged release pull request
+        id: released
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: python3 -I services/broker/release/broker_release_tag.py detect --repo "$REPOSITORY" --sha "$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Mint the release token
+        if: steps.ready.outputs.ready == 'true' && steps.released.outputs.cut == 'true'
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Cuts broker-vX.Y.Z on this merge commit, annotated, through the App token. Refuses
+      # unless HEAD is this commit, the commit is the release merge into main, and the tag is the
+      # one package.json names.
+      - name: Cut the release tag
+        if: steps.ready.outputs.ready == 'true' && steps.released.outputs.cut == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          TAG: ${{ steps.released.outputs.tag }}
+        run: python3 -I services/broker/release/broker_release_tag.py cut --repo "$REPOSITORY" --sha "$SHA" --tag "$TAG"

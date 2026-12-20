@@ -533,3 +533,197 @@ test('a bundle row whose only changes are its version, sha and size passes', () 
   });
   assert.equal(r.ok, true, r.problems.join('; '));
 });
+
+// Vendored bundles: a digest bump may carry the re-vendored bytes of the bundles
+// its pins file names, and only bytes the published npm package holds.
+const { createHash } = await import('node:crypto');
+const sha384 = (b) => `sha384-${createHash('sha384').update(b).digest('base64')}`;
+const sha512 = (b) => `sha512-${createHash('sha512').update(b).digest('base64')}`;
+const BUNDLE_BYTES = Buffer.from('console.log("portal 2.72.67");\n');
+const TARBALL = Buffer.from('fake tarball bytes');
+const VENDOR_NAME = 'M\tDockerfile\nM\twidgets/pins.json\nM\twidgets/dist/portal.min.js\n';
+
+function pinsWithBundle(bytes) {
+  const pins = JSON.parse(PINS_NEW);
+  pins.bundles = [
+    {
+      configKey: 'portal',
+      field: 'url',
+      envVar: 'portal__url',
+      servedPath: '/bl-assets/portal.min.js',
+      vendoredFile: 'dist/portal.min.js',
+      mime: 'application/javascript',
+      sourceUrl: 'https://cdn.jsdelivr.net/ghost/portal@~2.72/umd/portal.min.js',
+      resolvedFrom: 'portal@~2.72',
+      resolvedVersion: '2.72.67',
+      sha384: sha384(bytes),
+      bytes: bytes.length,
+    },
+  ];
+  return JSON.stringify(pins);
+}
+
+// A fake npm registry: the packument for the pinned version, and its tarball.
+function fakeRegistry({
+  tarball = TARBALL,
+  entry = BUNDLE_BYTES,
+  integrity = sha512(TARBALL),
+} = {}) {
+  return {
+    fetchJson: async () => ({ dist: { integrity, tarball: 'https://example.invalid/p.tgz' } }),
+    fetchBuffer: async () => tarball,
+    tarEntry: () => entry,
+  };
+}
+
+test('a bump may change a vendored bundle only when the evaluator accepts the bundle bytes', () => {
+  const pins = pinsWithBundle(BUNDLE_BYTES);
+  const r = run({
+    nameStatus: VENDOR_NAME,
+    patch: patchOf(FROM_OLD, FROM_NEW),
+    pinsAfter: pins,
+    pinsBefore: pins,
+  });
+  assert.equal(r.ok, true, r.problems.join('; '));
+});
+
+test('a bump that changes a vendored bundle is refused when the bundle check reports a problem', () => {
+  const pins = pinsWithBundle(BUNDLE_BYTES);
+  const r = run({
+    nameStatus: VENDOR_NAME,
+    patch: patchOf(FROM_OLD, FROM_NEW),
+    pinsAfter: pins,
+    pinsBefore: pins,
+    vendoredProblems: ['widgets/dist/portal.min.js does not match its pinned sha384'],
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join('\n'), /does not match its pinned sha384/);
+});
+
+test('a vendored bundle changed by anyone but the machine identity is refused', () => {
+  const pins = pinsWithBundle(BUNDLE_BYTES);
+  const r = run({
+    author: 'a-human',
+    nameStatus: 'M\twidgets/dist/portal.min.js\n',
+    pinsAfter: pins,
+    pinsBefore: pins,
+  });
+  assert.equal(r.applies, true);
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join('\n'), /a vendored bundle may change only by digest-bump-bot/);
+});
+
+test('an unpinned file under widgets/dist is still refused', () => {
+  const pins = pinsWithBundle(BUNDLE_BYTES);
+  const r = run({
+    nameStatus: 'M\tDockerfile\nM\twidgets/pins.json\nM\twidgets/dist/evil.min.js\n',
+    patch: patchOf(FROM_OLD, FROM_NEW),
+    pinsAfter: pins,
+    pinsBefore: pins,
+  });
+  assert.equal(r.ok, false);
+});
+
+test('bytes that match the pin but not the published package are refused (sabotage: one changed byte)', async () => {
+  const { vendoredProblems } = await import('./scripts/digest-line-scope.js');
+  const pins = pinsWithBundle(BUNDLE_BYTES);
+  const changed = Buffer.from(BUNDLE_BYTES);
+  changed[0] ^= 0x01;
+  // The pin is still the original bytes, so the changed file fails the pin check.
+  const pinFail = await vendoredProblems({
+    paths: ['widgets/dist/portal.min.js'],
+    pinsText: pins,
+    readHead: () => changed,
+    ...fakeRegistry(),
+  });
+  assert.equal(pinFail.length, 1);
+  assert.match(pinFail[0], /pinned sha384/);
+  // Re-pinned to the changed bytes: the registry's bundle no longer matches them.
+  const repinned = pinsWithBundle(changed);
+  const entryFail = await vendoredProblems({
+    paths: ['widgets/dist/portal.min.js'],
+    pinsText: repinned,
+    readHead: () => changed,
+    ...fakeRegistry(),
+  });
+  assert.equal(entryFail.length, 1);
+  assert.match(entryFail[0], /not byte-identical/);
+});
+
+test('a registry tarball that does not match its integrity value is refused', async () => {
+  const { vendoredProblems } = await import('./scripts/digest-line-scope.js');
+  const pins = pinsWithBundle(BUNDLE_BYTES);
+  const problems = await vendoredProblems({
+    paths: ['widgets/dist/portal.min.js'],
+    pinsText: pins,
+    readHead: () => BUNDLE_BYTES,
+    ...fakeRegistry({ tarball: Buffer.from('tampered'), integrity: sha512(TARBALL) }),
+  });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /does not match the registry integrity/);
+});
+
+test('bytes equal to the published package pass the check', async () => {
+  const { vendoredProblems } = await import('./scripts/digest-line-scope.js');
+  const pins = pinsWithBundle(BUNDLE_BYTES);
+  const problems = await vendoredProblems({
+    paths: ['widgets/dist/portal.min.js'],
+    pinsText: pins,
+    readHead: () => BUNDLE_BYTES,
+    ...fakeRegistry(),
+  });
+  assert.deepEqual(problems, []);
+});
+
+test('the registry is asked for the package with its scope and slash fully encoded', async () => {
+  const { vendoredProblems } = await import('./scripts/digest-line-scope.js');
+  const pins = pinsWithBundle(BUNDLE_BYTES);
+  const asked = [];
+  await vendoredProblems({
+    paths: ['widgets/dist/portal.min.js'],
+    pinsText: pins,
+    readHead: () => BUNDLE_BYTES,
+    fetchJson: async (url) => {
+      asked.push(url);
+      return { dist: { integrity: sha512(TARBALL), tarball: 'https://example.invalid/p.tgz' } };
+    },
+    fetchBuffer: async () => TARBALL,
+    tarEntry: () => BUNDLE_BYTES,
+  });
+  assert.deepEqual(asked, ['https://registry.npmjs.org/%40tryghost%2Fportal/2.72.67']);
+});
+
+test('a bundle whose pinned version is not a plain semantic version is refused before any request', async () => {
+  const { vendoredProblems } = await import('./scripts/digest-line-scope.js');
+  const pins = pinsWithBundle(BUNDLE_BYTES).replace(
+    '"resolvedVersion":"2.72.67"',
+    '"resolvedVersion":"2.72.67/../../x"'
+  );
+  let asked = 0;
+  const problems = await vendoredProblems({
+    paths: ['widgets/dist/portal.min.js'],
+    pinsText: pins,
+    readHead: () => BUNDLE_BYTES,
+    fetchJson: async () => {
+      asked += 1;
+      return {};
+    },
+    fetchBuffer: async () => TARBALL,
+    tarEntry: () => BUNDLE_BYTES,
+  });
+  assert.equal(asked, 0);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /not a plain semantic version/);
+});
+
+test('a bundle added beside a digest bump is refused, even when its name is pinned', () => {
+  const pins = pinsWithBundle(BUNDLE_BYTES);
+  const r = run({
+    nameStatus: 'M\tDockerfile\nM\twidgets/pins.json\nA\twidgets/dist/portal.min.js\n',
+    patch: patchOf(FROM_OLD, FROM_NEW),
+    pinsAfter: pins,
+    pinsBefore: pins,
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join('\n'), /may only be modified, not added or removed/);
+});

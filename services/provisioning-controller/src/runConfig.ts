@@ -31,6 +31,11 @@ export interface RunConfig {
   readonly dbEntry?: ParsedDbEntry;
   /** The tenant edge's entry program and the platform zone; needs `sshEntry`, and absent unless named. */
   readonly edgeEntry?: ParsedEdgeEntry;
+  /**
+   * The backup enrolment's exchange directory on this host (root's; `requests/` is this account's,
+   * `results/` is read-only here). Absent, the controller does not take part in backup enrolment.
+   */
+  readonly backupEnrolDir?: string;
   readonly retry?: RetryPolicy;
   readonly reportTimeoutMs?: number;
   /** Present only when the promotion switch is on (`promotion.enabled: true`). Absent, nothing of it runs. */
@@ -54,6 +59,7 @@ const TOP_KEYS = [
   'sshEntry',
   'dbEntry',
   'edgeEntry',
+  'backupEnrolDir',
   'retry',
   'reportTimeoutMs',
   'promotion',
@@ -171,6 +177,11 @@ export function parseRunConfig(value: unknown): RunConfig {
       ? parseEdgeEntry(rawEdge, ssh.transport, problems)
       : undefined;
 
+  const backupEnrolDir = value['backupEnrolDir'];
+  if (backupEnrolDir !== undefined && !isAbsolutePath(backupEnrolDir)) {
+    problems.push('backupEnrolDir is not an absolute path');
+  }
+
   let retry: RetryPolicy | undefined;
   const rawRetry = value['retry'];
   if (rawRetry !== undefined) {
@@ -214,6 +225,7 @@ export function parseRunConfig(value: unknown): RunConfig {
     ...(ssh !== undefined && { sshEntry: ssh.transport, tenantEntryFiles: ssh.files }),
     ...(db !== undefined && { dbEntry: db }),
     ...(edge !== undefined && { edgeEntry: edge }),
+    ...(backupEnrolDir !== undefined && { backupEnrolDir: backupEnrolDir as string }),
     ...(retry !== undefined && { retry }),
     ...(reportTimeoutMs !== undefined && { reportTimeoutMs: reportTimeoutMs as number }),
     ...(promotion !== undefined && { promotion }),

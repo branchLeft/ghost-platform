@@ -13,7 +13,7 @@ MAIN_SHA = "a" * 40
 DOCKERFILE = "# header\n" + BASE_ARG + "RUN echo kept\n"
 
 
-def fake_regenerate(dockerfile_text):
+def fake_regenerate(dockerfile_text, dist_out=None):
     return "pins of\n" + dockerfile_text
 
 
