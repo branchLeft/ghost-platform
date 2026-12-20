@@ -6,7 +6,6 @@ import {
   FRESH_SITE,
   reportFor,
   runSiteImportGuard,
-  SiteImportError,
   type SiteImportDeps,
   type SiteState,
 } from '../../src/siteImportGuard.js';
