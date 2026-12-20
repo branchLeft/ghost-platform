@@ -21,7 +21,7 @@ import {
   type PromotionDeps,
   type TenantImportTransport,
 } from './promotionHosts.js';
-import { ImportRefusal, type PromotionRecord, type StoredConsent } from './promotionImport.js';
+import { ImportRefusal, type PromotionRecord } from './promotionImport.js';
 import {
   FileAttemptLedger,
   FileBundleSpool,

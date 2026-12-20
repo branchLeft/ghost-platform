@@ -26,7 +26,6 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { StepId } from './plan.js';
 import {
   type AttemptEvent,
   type AttemptLedger,
