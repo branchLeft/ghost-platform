@@ -50,18 +50,18 @@ const words = async (name: string): Promise<string[]> => (await readFile(join(di
 describe('the tenant host’s small verbs', () => {
   it('a host that hangs is killed at the limit and is not an answer', async () => {
     const p = await fake('t', 'sleep 30');
-    await expect(createTenantImportTransport(ssh(p, tenantVerbs), { verbTimeoutMs: 300 }).send('import-status', 'site-a', { promotion: PROMO })).rejects.toMatchObject({ failure: 'timeout' });
+    await expect(createTenantImportTransport(ssh(p, tenantVerbs), { verbTimeoutMs: 300 }).send('import-status', 'site-a')).rejects.toMatchObject({ failure: 'timeout' });
   });
 
   it('a host that answers too much is refused', async () => {
     const p = await fake('t', 'head -c 20000 /dev/zero | tr "\\0" x');
-    await expect(createTenantImportTransport(ssh(p, tenantVerbs), { verbTimeoutMs: 3000 }).send('import-status', 'site-a', { promotion: PROMO })).rejects.toMatchObject({ failure: 'output-too-large' });
+    await expect(createTenantImportTransport(ssh(p, tenantVerbs), { verbTimeoutMs: 3000 }).send('import-status', 'site-a')).rejects.toMatchObject({ failure: 'output-too-large' });
   });
 
-  it('an answer about another promotion is refused', async () => {
-    const t = (p: string) => createTenantImportTransport(ssh(p, tenantVerbs), { verbTimeoutMs: 3000 });
-    await expect(t(await fake('t', 'echo "state=awaiting promotion=promo-9999"')).send('import-status', 'site-a', { promotion: PROMO })).rejects.toBeInstanceOf(ImportRefusal);
-    await expect(t(await fake('t2', `echo "state=awaiting promotion=${PROMO}"`)).send('import-status', 'site-a', { promotion: PROMO })).resolves.toMatchObject({ code: 0 });
+  it('import-status sends no document on standard input', async () => {
+    const p = await fake('t', `echo "state=awaiting promotion=${PROMO}"`);
+    await expect(createTenantImportTransport(ssh(p, tenantVerbs), { verbTimeoutMs: 3000 }).send('import-status', 'site-a')).resolves.toMatchObject({ code: 0 });
+    expect((await readFile(join(dir, 't.stdin'), 'utf8')).length).toBe(0);
   });
 
   it('a connection that drops is a retryable failure', async () => {

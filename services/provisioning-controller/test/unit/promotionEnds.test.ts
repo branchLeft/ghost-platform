@@ -428,11 +428,11 @@ describe('before a site is published, its host is told', () => {
         throw new PermanentStepError('edge refused');
       }
     };
-    for (let pass = 0; pass < 3; pass += 1) await w.runWith(wiredPorts(w, config, portal(config), NOW, 99));
+    for (let pass = 0; pass < 3; pass += 1) await w.runWith(wiredPorts(w, config, portal(w), NOW, 99));
     expect(w.tenantRecord).toBe('publishing');
     expect(w.promoted).toBe(true);
     expect(w.demoOpen).toBe(false);
     expect(w.resets).toBe(0);
-    expect(marks(config)).toBe(0);
+    expect(marks(w)).toBe(0);
   });
 });

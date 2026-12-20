@@ -44,20 +44,14 @@ export function createTenantImportTransport(
 ): TenantImportTransport {
   return {
     async send(verb, slug, payload): Promise<SshEntryReply> {
-      const promotion = payload?.['promotion'];
-      if (typeof promotion !== 'string') throw refused('The promotion id is missing.');
-      const body = Buffer.from(JSON.stringify(payload), 'utf8');
+      // `import-status` reads no document (the host's transcript, shared-infra#1686); every other verb carries the promotion.
+      if (verb !== 'import-status' && typeof payload?.['promotion'] !== 'string') throw refused('The promotion id is missing.');
+      const body = verb === 'import-status' ? undefined : Buffer.from(JSON.stringify(payload), 'utf8');
       const reply = await ssh.runWords([verb, slug], body, {
         timeoutMs: options.verbTimeoutMs ?? TENANT_VERB_TIMEOUT_MS,
         maxOutputBytes: PROMOTION_REPLY_MAX_BYTES,
       });
-      // An answer about another promotion is not an answer to this one.
-      if (verb === 'import-status' && reply.code === 0) {
-        const named = /promotion=([a-z0-9][a-z0-9-]{0,62})/.exec(reply.stdout);
-        if (named !== null && named[1] !== promotion) {
-          throw new ImportRefusal('status-for-another-promotion');
-        }
-      }
+      // The answer's promotion is read and compared by the controller (`status-mismatch`): the call names none.
       return reply;
     },
   };
