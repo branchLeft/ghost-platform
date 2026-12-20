@@ -214,9 +214,10 @@ jobs:
       # An export is verified by using it: Ghost's own export is taken from a
       # seeded Ghost and re-imported into a fresh one, and named posts, tags,
       # members and settings must be there. The same check against a Ghost
-      # that imported nothing must fail. The .mjs tests use Node built-ins
-      # only; the .image.test.ts files import vitest, so the bundler's own
-      # dependencies are installed and they run under vitest.
+      # that imported nothing must fail. The .mjs tests and promotionUpload's
+      # node:test file run under `node --test`; the containerExport files import
+      # vitest and run under vitest.image.config.ts, which lists them by name.
+      # The bundler's own dependencies are installed for both.
       - name: Set up pnpm and Node for the export bundler
         uses: ./.github/actions/setup-pnpm-node
         with:
@@ -227,7 +228,7 @@ jobs:
         working-directory: services/export-bundler
         run: |
           pnpm install --frozen-lockfile
-          node --test test/image/*.test.mjs
+          node --test test/image/*.test.mjs test/image/promotionUpload.image.test.ts
           pnpm exec vitest run --config vitest.image.config.ts
         env:
           IMAGE: ghost-platform:ci
