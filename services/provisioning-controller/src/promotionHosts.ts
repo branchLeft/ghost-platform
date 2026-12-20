@@ -474,7 +474,7 @@ async function undrainAfterFailure(deps: PromotionDeps, promotionId: string): Pr
 
 async function readStatus(deps: PromotionDeps, id: Identity) {
   const reply = tenantOk(
-    await deps.tenant.send('import-status', id.slot, { promotion: id.promotionId }),
+    await deps.tenant.send('import-status', id.slot),
     'import-status'
   );
   return reply.stdout;
@@ -542,7 +542,7 @@ async function serve(
       // One try at this promotion's import under this approval; a retry after a failure is a new one. The same try asked again gets the same key.
       const attempt = attemptFor(promotionId, approval.approval_id, history);
       const reply = tenantOk(
-        await deps.tenant.send('import-key', id.slot, { promotion: promotionId, attempt }),
+        await deps.tenant.send('import-key', id.slot, { promotion: promotionId, attempt, approved_at: approval.approved_at }),
         'import-key'
       );
       const recipient = parseImportKeyReply(reply.stdout);
