@@ -409,7 +409,8 @@ describe('collectMediaFiles', () => {
       )
     );
     expect(outcome.report.notes?.join(' ')).toMatch(/names the bundle cannot carry/);
-    expect(outcome.report.info?.join(' ')).toMatch(/1 files under media listed, not sent/);
+    // Referenced media is carried under this PR; an unreferenced one is not listed as not sent.
+    expect(outcome.report.info?.join(' ')).toMatch(/0 files under media listed, not sent/);
   });
 });
 

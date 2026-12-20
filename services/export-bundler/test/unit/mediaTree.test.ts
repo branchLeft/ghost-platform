@@ -208,7 +208,7 @@ describe('readMediaTree', () => {
     );
   });
 
-  it('lists a media file the host read only by size and checksum, with the checksum it was given', async () => {
+  it('lists a referenced media file the host read only by size and checksum, with the checksum it was given', async () => {
     const sha = 'f'.repeat(64);
     const listing = await readMediaTree({
       source: fakeSource([
@@ -216,11 +216,13 @@ describe('readMediaTree', () => {
         { rel: 'images/huge.png', size: 7, data: null, sha256: sha },
       ]),
       uploadCeilingBytes: 4,
-      contentJson: '{"a":"__GHOST_URL__/content/images/huge.png"}',
+      // Referenced media is carried like images and files; over the ceiling it is listed, not carried.
+      contentJson:
+        '{"a":"__GHOST_URL__/content/images/huge.png","b":"__GHOST_URL__/content/media/big.mp4"}',
     });
     expect(listing.listing.files).toEqual([
       { path: 'content/images/huge.png', size: 7, sha256: sha, status: 'oversized' },
-      { path: 'content/media/big.mp4', size: 9, sha256: sha, status: 'not-sent' },
+      { path: 'content/media/big.mp4', size: 9, sha256: sha, status: 'oversized' },
     ]);
   });
 

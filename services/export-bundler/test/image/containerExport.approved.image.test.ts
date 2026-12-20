@@ -433,9 +433,9 @@ describe.skipIf(!IMAGE || !AGE_IMAGE || !PROGRAM || !CLI)(
       const commentReport =
         JSON.stringify(manifest).match(/\{[^{}]*"name":"comments"[^{}]*\}/)?.[0] ?? '';
       expect(commentReport).toContain('"expected":3');
-      expect(entries.some((f) => f.data.includes(Buffer.from('CB_PUBLISHED')))).toBe(false);
-      expect(entries.some((f) => f.data.includes(Buffer.from('CB_HIDDEN')))).toBe(false);
-      expect(entries.some((f) => f.data.includes(Buffer.from('CB_POST')))).toBe(true);
+      expect(entries.some((f) => String(f.data).includes('CB_PUBLISHED'))).toBe(false);
+      expect(entries.some((f) => String(f.data).includes('CB_HIDDEN'))).toBe(false);
+      expect(entries.some((f) => String(f.data).includes('CB_POST'))).toBe(true);
 
       // Nothing plain on the host: the output, the temporary directory, the flag directory.
       expect(plaintextIn([outDir, join(work, 'tmp'), flagDir])).toBeUndefined();
