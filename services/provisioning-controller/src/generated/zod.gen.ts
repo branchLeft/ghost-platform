@@ -221,6 +221,7 @@ export const zPromotionRequest = z.object({
     approval: zApproval.nullable(),
     consent: zConsentRecord.nullable(),
     demo_id: zUuid,
+    repeat_consents: z.array(zConsentRecord),
     request_id: zUuid,
     requested_at: z.iso.datetime(),
     state: zPromotionRequestState,
