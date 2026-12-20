@@ -3,7 +3,7 @@
  * guard, executor) with stand-in hosts that keep state. The table is in the pull request's body; the rule it
  * tests is one: reopen first, before anything can refuse it, unless publishing was attempted.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -23,14 +23,11 @@ const ledger = (config: { promotionDir: string }): string[] =>
     .trim()
     .split('\n')
     .map((l) => (JSON.parse(l) as { step: string }).step);
-const marks = (config: { promotionDir: string }): number => {
-  const f = join(config.promotionDir, 'failed.jsonl');
-  return existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').length : 0;
-};
+const marks = (w: PromotionWorld): number => w.failedMarks.length;
 /** The portal's record: approved until the controller has marked the request failed, which ends the approval. */
-const portal = (config: { promotionDir: string }) => ({
-  record: (): PromotionRecord => (marks(config) > 0 ? { ...RECORD, state: 'failed', approval: null } : RECORD),
-  approvedFor: (tenantId: string): string | undefined => (marks(config) > 0 ? undefined : tenantId === TENANT_ID ? PROMO : undefined),
+const portal = (w: PromotionWorld) => ({
+  record: (): PromotionRecord => (marks(w) > 0 ? { ...RECORD, state: 'failed', approval: null } : RECORD),
+  approvedFor: (tenantId: string): string | undefined => (marks(w) > 0 ? undefined : tenantId === TENANT_ID ? PROMO : undefined),
 });
 const after = (hours: number): Date => new Date(NOW.getTime() + hours * 3_600_000);
 const dead = (): never => {
@@ -48,10 +45,10 @@ describe('a move that fails before publishing: reopened first, then marked faile
       const w = new PromotionWorld();
       const config = configIn(dir);
       arrange(w);
-      expect(await w.runWith(wiredPorts(w, config, portal(config)))).toMatchObject({ status: 'stopped' });
+      expect(await w.runWith(wiredPorts(w, config, portal(w)))).toMatchObject({ status: 'stopped' });
       expect(w.demoOpen).toBe(true);
       expect(w.published).toBe(false);
-      expect(marks(config)).toBe(1);
+      expect(marks(w)).toBe(1);
       const steps = ledger(config);
       if (steps.includes('drain-asked')) expect(steps.indexOf('undrain')).toBeLessThan(steps.indexOf('failure-marked'));
       expect(steps.indexOf('failure')).toBeLessThan(steps.indexOf('failure-marked'));
@@ -63,7 +60,7 @@ describe('a move that fails before publishing: reopened first, then marked faile
     const w = new PromotionWorld();
     const config = configIn(dir);
     w.tenantStatusDown = true;
-    for (let i = 0; i < 4 && marks(config) === 0; i += 1) await w.runWith(wiredPorts(w, config, portal(config)));
+    for (let i = 0; i < 4 && marks(w) === 0; i += 1) await w.runWith(wiredPorts(w, config, portal(w)));
     expect(w.demoOpen).toBe(true);
     expect(w.published).toBe(false);
   });
@@ -80,15 +77,15 @@ describe('the controller is killed while a failure is being ended', () => {
         dead();
       }
     };
-    expect(await w.runWith(wiredPorts(w, config, portal(config), NOW, 99))).toBe('died');
+    expect(await w.runWith(wiredPorts(w, config, portal(w), NOW, 99))).toBe('died');
     expect(w.demoOpen).toBe(false);
     w.revive();
     w.onHostCall = undefined;
     // The request is failed now, so the guard refuses to plan it: what was owed was sent before that.
-    await expect(w.runWith(wiredPorts(w, config, portal(config)))).rejects.toThrow(/promotion-not-approved/);
+    await expect(w.runWith(wiredPorts(w, config, portal(w)))).rejects.toThrow(/promotion-not-approved/);
     expect(w.demoOpen).toBe(true);
     expect(w.published).toBe(false);
-    expect(marks(config)).toBe(1);
+    expect(marks(w)).toBe(1);
     expect(w.invariants()).toEqual([]);
   });
 
@@ -97,26 +94,34 @@ describe('the controller is killed while a failure is being ended', () => {
     const config = configIn(dir);
     w.exportOverride = () => ({ code: 2, stdout: '', stderr: 'refused reason=not-drained\n' });
     w.undrainReplies = ['unanswered', 'unanswered', 'unanswered', 'unanswered', 'unanswered'];
-    await w.runWith(wiredPorts(w, config, portal(config)));
+    await w.runWith(wiredPorts(w, config, portal(w)));
     expect(w.demoOpen).toBe(false);
-    expect(marks(config)).toBe(0);
+    expect(marks(w)).toBe(0);
     const failedRecord = (): PromotionRecord => ({ ...RECORD, state: 'failed', approval: null });
     w.record = failedRecord;
     await w.runWith(wiredPorts(w, config, { record: () => failedRecord() }));
     expect(w.demoOpen).toBe(true);
-    expect(marks(config)).toBe(1);
+    expect(marks(w)).toBe(1);
   });
 
   it('the failed mark cannot be written: the run ends there with the demo open, and the next pass writes it', async () => {
     const w = new PromotionWorld();
     const config = configIn(dir);
     w.exportOverride = () => ({ code: 2, stdout: '', stderr: 'refused reason=not-drained\n' });
-    mkdirSync(join(config.promotionDir, 'failed.jsonl'), { recursive: true });
-    await w.runWith(wiredPorts(w, config, portal(config))).catch(() => undefined);
+    let broken = true;
+    const store = (): Parameters<typeof wiredPorts>[2] => ({
+      ...portal(w),
+      markFailed: (_id: string, step: string, reason: string) => {
+        if (broken) throw new Error('the store is away');
+        w.failedMarks.push([PROMO, `${step}:${reason}`]);
+        return 'failed';
+      },
+    });
+    await w.runWith(wiredPorts(w, config, store())).catch(() => undefined);
     expect(w.demoOpen).toBe(true);
-    rmSync(join(config.promotionDir, 'failed.jsonl'), { recursive: true });
-    await w.runWith(wiredPorts(w, config, portal(config))).catch(() => undefined);
-    expect(marks(config)).toBe(1);
+    broken = false;
+    await w.runWith(wiredPorts(w, config, store())).catch(() => undefined);
+    expect(marks(w)).toBe(1);
     expect(w.demoOpen).toBe(true);
   });
 });
@@ -131,12 +136,12 @@ describe('the approval ends while the demo is closed', () => {
         dead();
       }
     };
-    expect(await w.runWith(wiredPorts(w, config, portal(config), NOW, 99))).toBe('died');
+    expect(await w.runWith(wiredPorts(w, config, portal(w), NOW, 99))).toBe('died');
     expect(w.demoOpen).toBe(false);
     w.revive();
     w.onHostCall = undefined;
     const exports = w.calls('export-approved').length;
-    await w.runWith(wiredPorts(w, config, portal(config), after(30)));
+    await w.runWith(wiredPorts(w, config, portal(w), after(30)));
     expect(w.demoOpen).toBe(true);
     expect(w.calls('export-approved').length).toBe(exports);
     expect(w.published).toBe(false);
@@ -151,7 +156,7 @@ describe('the approval ends while the demo is closed', () => {
         dead();
       }
     };
-    expect(await w.runWith(wiredPorts(w, config, portal(config), NOW, 99))).toBe('died');
+    expect(await w.runWith(wiredPorts(w, config, portal(w), NOW, 99))).toBe('died');
     w.revive();
     w.onHostCall = undefined;
     const fresh: PromotionRecord = { ...RECORD, approval: { approval_id: 'approval-2', approved_at: '2026-12-20T09:30:00.000Z' } };
@@ -180,12 +185,12 @@ describe('once publishing was attempted: never failed, never reopened, carried o
     const w = new PromotionWorld();
     const config = configIn(dir);
     w.markPromotedReply = 'refused';
-    await w.runWith(wiredPorts(w, config, portal(config)));
+    await w.runWith(wiredPorts(w, config, portal(w)));
     expect(w.published).toBe(true);
-    expect(marks(config)).toBe(0);
+    expect(marks(w)).toBe(0);
     expect(w.demoOpen).toBe(false);
     w.markPromotedReply = 'promoted';
-    expect(await w.runWith(wiredPorts(w, config, portal(config)))).toMatchObject({ status: 'complete' });
+    expect(await w.runWith(wiredPorts(w, config, portal(w)))).toMatchObject({ status: 'complete' });
     expect(w.promoted).toBe(true);
     expect(w.invariants()).toEqual([]);
   });

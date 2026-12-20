@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   FileAttemptLedger,
   FileBundleSpool,
-  FileFailedMarks,
   PromotionStoreError,
   readDemoBindings,
 } from '../../src/promotionStores.js';
@@ -61,12 +60,7 @@ describe('the spool', () => {
   });
 });
 
-describe('the failed marks and the demo bindings', () => {
-  it('writes one line per failed promotion, naming the step and nothing else', async () => {
-    await new FileFailedMarks(dir).markFailed(PROMO, 'export-demo', 'T');
-    expect(JSON.parse(readFileSync(join(dir, 'failed.jsonl'), 'utf8'))).toEqual({ promotionId: PROMO, step: 'export-demo', at: 'T' });
-  });
-
+describe('the demo bindings', () => {
   it('reads which slots a demo is on, and refuses a loose, malformed or duplicated file', () => {
     const file = join(dir, 'bindings.json');
     const write = (bindings: unknown[]): void => writeFileSync(file, JSON.stringify({ bindings }), { mode: 0o600 });
