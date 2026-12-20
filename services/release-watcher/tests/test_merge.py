@@ -131,6 +131,23 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(self.github.merge_calls, [(7, HEAD)])
         self.assertIn("merged", result)
 
+    def test_a_digest_pr_that_re_vendors_its_bundles_merges_when_the_gate_passes(self):
+        bundle = {"filename": "widgets/dist/portal.min.js", "status": "modified",
+                  "patch": "@@ -1 +1 @@\n-old bundle\n+new bundle"}
+        self.github.files = good_files() + [bundle]
+        self.go()
+        self.assertEqual(self.github.merge_calls, [(7, HEAD)])
+
+    def test_a_bundle_added_or_removed_beside_a_digest_pr_refuses(self):
+        for status in ("added", "removed"):
+            with self.subTest(status=status):
+                self.github.merge_calls.clear()
+                self.github.files = good_files() + [{"filename": "widgets/dist/evil.min.js",
+                                                     "status": status, "patch": "@@ -0,0 +1 @@\n+x"}]
+                with self.assertRaises(merge.Refused):
+                    self.go()
+                self.assertEqual(self.github.merge_calls, [])
+
     def test_checks_still_running_are_waited_for(self):
         self.github.polls = [
             [check("docker build", status="in_progress", conclusion=None)] + all_green()[1:],
