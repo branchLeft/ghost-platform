@@ -1,4 +1,5 @@
-"""Tests for offline_bundle.py. Run: python3 -m unittest discover -s services/release-record/attestation -p 'test_*.py'
+"""Tests for offline_bundle.py. Run from services/release-record:
+    python3 -m unittest discover -s attestation -p 'test_*.py'
 
 The verification tests run the real `gh` offline against a real attestation of the tenant image,
 kept as a fixture. They need no network and no token.
@@ -7,6 +8,7 @@ kept as a fixture. They need no network and no token.
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import subprocess
 import tempfile
@@ -18,61 +20,127 @@ import offline_bundle as ob
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE / "fixtures" / "ghost-tenant"
 TENANT_HEX = "0d8ddc21a9e51237e1d709614973f7b418d9a0c69e0933e4301281ee90481ae4"
+GHOST_VERSION = "v6.66.0"
 
 
-def _stage(root: Path, hex_: str, manifest: bytes, bundle: bytes) -> Path:
-    folder = root / hex_
+def _sha(body: bytes) -> str:
+    return hashlib.sha256(body).hexdigest()
+
+
+def _stage(root: Path, digest_hex: str, manifest: bytes, bundle: bytes) -> Path:
+    """Stage a pair under the names the code gives them: each named by the sha256 of its bytes."""
+    folder = root / digest_hex
     folder.mkdir(parents=True)
-    (folder / ob.MANIFEST_NAME).write_bytes(manifest)
-    (folder / ob.BUNDLE_NAME).write_bytes(bundle)
+    (folder / ob.staged_name("manifest", manifest)).write_bytes(manifest)
+    (folder / ob.staged_name("bundle", bundle)).write_bytes(bundle)
     return folder
+
+
+class FakeStore:
+    """An in-memory bucket. Records every put; `fail_on_put` stops the run on that put."""
+
+    def __init__(self, fail_on_put: int | None = None) -> None:
+        self.objects: dict[str, bytes] = {}
+        self.puts = 0
+        self.fail_on_put = fail_on_put
+
+    def put(self, key: str, body: bytes) -> None:
+        self.puts += 1
+        if self.fail_on_put is not None and self.puts == self.fail_on_put:
+            raise ob.StoreError("connection dropped mid-run")
+        self.objects[key] = body
 
 
 class ParseAndKeys(unittest.TestCase):
     def test_parses_a_known_image(self) -> None:
         entry = ob.parse_image(f"ghost-tenant=sha256:{TENANT_HEX}")
-        self.assertEqual(entry.signer, "branchLeft/ghost-platform/.github/workflows/registry-push.yml")
+        self.assertEqual(
+            entry.signer, "branchLeft/ghost-platform/.github/workflows/registry-push.yml"
+        )
 
     def test_refuses_an_image_with_no_known_build_workflow(self) -> None:
         with self.assertRaises(ob.RefusedError):
             ob.parse_image(f"unknown-image=sha256:{TENANT_HEX}")
 
     def test_refuses_a_malformed_entry(self) -> None:
-        for bad in ("ghost-tenant", f"ghost-tenant=sha256:{TENANT_HEX[:10]}", f"ghost-tenant={TENANT_HEX}"):
+        for bad in (
+            "ghost-tenant",
+            f"ghost-tenant=sha256:{TENANT_HEX[:10]}",
+            f"ghost-tenant={TENANT_HEX}",
+        ):
             with self.subTest(bad=bad), self.assertRaises(ob.RefusedError):
                 ob.parse_image(bad)
 
-    def test_allows_only_the_two_files_of_one_digest(self) -> None:
-        self.assertTrue(ob.allowed_object_key(ob.object_key(TENANT_HEX, ob.MANIFEST_NAME)))
-        self.assertTrue(ob.allowed_object_key(ob.object_key(TENANT_HEX, ob.BUNDLE_NAME)))
+    def test_object_keys_are_named_by_their_own_sha256(self) -> None:
+        sha = "a" * 64
+        key = ob.object_key(TENANT_HEX, "bundle", sha)
+        self.assertEqual(
+            key, f"release-records/v1/attestations/{TENANT_HEX}/bundle.{sha}.jsonl"
+        )
+        self.assertTrue(ob.allowed_object_key(key))
+        self.assertTrue(ob.allowed_object_key(ob.object_key(TENANT_HEX, "manifest", sha)))
 
-    def test_refuses_a_key_outside_the_attestation_folder(self) -> None:
+    def test_refuses_an_object_key_outside_the_attestation_folder(self) -> None:
+        sha = "a" * 64
         bad = [
-            "release-records/v1/ghost-6.66.0-0d8d.json",  # a release record, not an attestation
+            "release-records/v1/ghost-6.66.0-0d8d.json",  # a release record
             "release-records/v1/consent/ghost-6.66.0-0d8d.json",
-            f"release-records/v1/attestations/{TENANT_HEX}/extra.json",  # another file name
-            f"release-records/v1/attestations/{TENANT_HEX}/../x/manifest.json",
-            f"release-records/v1/attestations/{TENANT_HEX}/nested/manifest.json",
-            f"release-records/v1/attestations/short/manifest.json",
-            f"elsewhere/{TENANT_HEX}/manifest.json",  # the wrong prefix entirely
-            f"release-attestations/v1/{TENANT_HEX}/manifest.json",
-            f"release-records/v1/attestations/{TENANT_HEX}/manifest.json\n",
+            f"release-records/v1/attestations/{TENANT_HEX}/extra.{sha}.json",
+            f"release-records/v1/attestations/{TENANT_HEX}/bundle.{sha}.json",  # wrong extension
+            f"release-records/v1/attestations/{TENANT_HEX}/nested/bundle.{sha}.jsonl",
+            f"release-records/v1/attestations/{TENANT_HEX}/../x/bundle.{sha}.jsonl",
+            f"release-records/v1/attestations/short/bundle.{sha}.jsonl",
+            f"elsewhere/{TENANT_HEX}/bundle.{sha}.jsonl",
+            f"release-attestations/v1/{TENANT_HEX}/bundle.{sha}.jsonl",
+            f"release-records/v1/attestations/{TENANT_HEX}/bundle.{sha}.jsonl\n",
         ]
         for key in bad:
             with self.subTest(key=key):
                 self.assertFalse(ob.allowed_object_key(key))
 
+    def test_the_index_key_is_per_release_and_refuses_other_names(self) -> None:
+        key = ob.index_key(GHOST_VERSION, TENANT_HEX)
+        self.assertEqual(
+            key, f"release-records/v1/attestations/index/{GHOST_VERSION}-{TENANT_HEX}.json"
+        )
+        self.assertTrue(ob.allowed_index_key(key))
+        self.assertFalse(ob.allowed_index_key(f"release-records/v1/attestations/index/x-{TENANT_HEX}.json"))
+        self.assertFalse(ob.allowed_index_key(f"release-records/v1/{GHOST_VERSION}-{TENANT_HEX}.json"))
+
     def test_the_trusted_root_is_the_pinned_file(self) -> None:
-        digest = hashlib.sha256(ob.TRUSTED_ROOT.read_bytes()).hexdigest()
-        self.assertEqual(digest, ob.TRUSTED_ROOT_SHA256)
+        self.assertEqual(_sha(ob.TRUSTED_ROOT.read_bytes()), ob.TRUSTED_ROOT_SHA256)
+
+
+class StagedNames(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = Path(tempfile.mkdtemp(prefix="attest-names-"))
+        self.manifest = (FIXTURE / "manifest.json").read_bytes()
+        self.bundle = (FIXTURE / "bundle.jsonl").read_bytes()
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def test_a_name_that_does_not_match_its_bytes_is_refused(self) -> None:
+        folder = _stage(self._tmp, TENANT_HEX, self.manifest, self.bundle)
+        wrong = folder / f"bundle.{'b' * 64}.jsonl"
+        (folder / ob.staged_name("bundle", self.bundle)).rename(wrong)  # the name lies about the bytes
+        with self.assertRaises(ob.RefusedError):
+            ob.staged_files(folder)
+
+    def test_a_folder_must_hold_exactly_one_pair(self) -> None:
+        folder = _stage(self._tmp, TENANT_HEX, self.manifest, self.bundle)
+        other = self.bundle + b"\n"
+        (folder / ob.staged_name("bundle", other)).write_bytes(other)
+        with self.assertRaises(ob.RefusedError):
+            ob.staged_files(folder)
 
 
 class VerifyOffline(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = Path(tempfile.mkdtemp(prefix="attest-test-"))
         self.entry = ob.parse_image(f"ghost-tenant=sha256:{TENANT_HEX}")
-        self.manifest = (FIXTURE / ob.MANIFEST_NAME).read_bytes()
-        self.bundle = (FIXTURE / ob.BUNDLE_NAME).read_bytes()
+        self.manifest = (FIXTURE / "manifest.json").read_bytes()
+        self.bundle = (FIXTURE / "bundle.jsonl").read_bytes()
 
     def tearDown(self) -> None:
         shutil.rmtree(self._tmp, ignore_errors=True)
@@ -90,10 +158,8 @@ class VerifyOffline(unittest.TestCase):
             ob.verify_one(self.entry, folder)
 
     def test_a_bundle_for_another_digest_is_refused(self) -> None:
-        # The manifest is changed and staged under its own new digest, so the folder and the
-        # manifest agree. The fixture bundle attests the original image, so gh refuses it.
         other = self.manifest + b"\n"
-        other_hex = hashlib.sha256(other).hexdigest()
+        other_hex = _sha(other)
         folder = _stage(self._tmp, other_hex, other, self.bundle)
         entry = ob.ImageEntry(name="ghost-tenant", hex=other_hex)
         with self.assertRaises(ob.RefusedError):
@@ -104,118 +170,97 @@ class VerifyOffline(unittest.TestCase):
         with self.assertRaises(ob.RefusedError):
             ob.verify_one(self.entry, folder)
 
-    def test_a_missing_bundle_is_refused(self) -> None:
-        folder = _stage(self._tmp, TENANT_HEX, self.manifest, self.bundle)
-        (folder / ob.BUNDLE_NAME).unlink()
-        with self.assertRaises(ob.RefusedError):
-            ob.verify_one(self.entry, folder)
 
-    def test_plan_names_both_files_under_the_digest(self) -> None:
-        _stage(self._tmp, TENANT_HEX, self.manifest, self.bundle)
-        pairs = ob.plan([self.entry], self._tmp)
+class PlanAndPublish(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = Path(tempfile.mkdtemp(prefix="attest-plan-"))
+        self.entry = ob.parse_image(f"ghost-tenant=sha256:{TENANT_HEX}")
+        self.manifest = (FIXTURE / "manifest.json").read_bytes()
+        self.bundle_a = (FIXTURE / "bundle.jsonl").read_bytes()
+        # The same attestation with one extra newline: different bytes, still a valid bundle.
+        self.bundle_b = self.bundle_a + b"\n"
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def _plan(self, root: Path, bundle: bytes) -> list[tuple[str, bytes]]:
+        _stage(root, TENANT_HEX, self.manifest, bundle)
+        pairs = ob.plan([self.entry], root, GHOST_VERSION)
+        return [(key, path.read_bytes()) for key, path in pairs]
+
+    def test_plan_names_the_two_objects_then_the_index_last(self) -> None:
+        items = self._plan(self._tmp / "run1", self.bundle_a)
+        keys = [key for key, _ in items]
         self.assertEqual(
-            [key for key, _ in pairs],
+            keys,
             [
-                f"release-records/v1/attestations/{TENANT_HEX}/manifest.json",
-                f"release-records/v1/attestations/{TENANT_HEX}/bundle.jsonl",
+                ob.object_key(TENANT_HEX, "manifest", _sha(self.manifest)),
+                ob.object_key(TENANT_HEX, "bundle", _sha(self.bundle_a)),
+                ob.index_key(GHOST_VERSION, TENANT_HEX),
             ],
         )
-        for key, path in pairs:
-            self.assertTrue(ob.allowed_object_key(key))
-            self.assertTrue(path.is_file())
 
+    def test_the_index_names_each_object_by_key_and_sha256(self) -> None:
+        items = self._plan(self._tmp / "run1", self.bundle_a)
+        index = json.loads(items[-1][1])
+        self.assertEqual(index["schema"], ob.INDEX_SCHEMA)
+        self.assertEqual(index["ghostVersion"], GHOST_VERSION)
+        listed = index["images"]["ghost-tenant"]["objects"]
+        self.assertEqual(
+            listed,
+            [
+                {"key": items[0][0], "sha256": _sha(self.manifest)},
+                {"key": items[1][0], "sha256": _sha(self.bundle_a)},
+            ],
+        )
 
-class FakeStore:
-    """An in-memory bucket. `readable` False models a writer key that may not read objects."""
-
-    def __init__(self, readable: bool = True, fail_on_put: int | None = None) -> None:
-        self.objects: dict[str, bytes] = {}
-        self.readable = readable
-        self.puts = 0
-        self.fail_on_put = fail_on_put
-
-    def put_if_absent(self, key: str, body: bytes) -> bool:
-        self.puts += 1
-        if self.fail_on_put is not None and self.puts == self.fail_on_put:
-            raise ob.StoreError("connection dropped mid-run")
-        if key in self.objects:
-            return False
-        self.objects[key] = body
-        return True
-
-    def read(self, key: str) -> bytes:
-        if not self.readable:
-            raise ob.StoreError("AccessDenied")
-        return self.objects[key]
-
-
-def _items(count: int) -> list[tuple[str, bytes]]:
-    return [
-        (ob.object_key(hashlib.sha256(str(i).encode()).hexdigest(), ob.MANIFEST_NAME), f"body {i}".encode())
-        for i in range(count)
-    ]
-
-
-class Publish(unittest.TestCase):
-    def test_an_identical_existing_object_passes(self) -> None:
-        store = FakeStore()
-        items = _items(1)
-        store.objects[items[0][0]] = items[0][1]
-        done = ob.publish_objects(items, store)
-        self.assertEqual(len(done), 1)
-        self.assertTrue(done[0].startswith("already stored, identical"))
-
-    def test_an_existing_object_with_different_bytes_fails_and_writes_nothing_further(self) -> None:
-        store = FakeStore()
-        items = _items(3)
-        store.objects[items[0][0]] = b"something else"
-        with self.assertRaises(ob.RefusedError):
-            ob.publish_objects(items, store)
-        self.assertEqual(store.puts, 1)  # the first put was refused; the other two never ran
-        self.assertNotIn(items[1][0], store.objects)
-
-    def test_an_existing_object_the_writer_cannot_read_fails(self) -> None:
-        store = FakeStore(readable=False)
-        items = _items(1)
-        store.objects[items[0][0]] = items[0][1]
-        with self.assertRaises(ob.RefusedError):
-            ob.publish_objects(items, store)
-
-    def test_a_run_stopped_after_the_first_of_three_is_completed_by_a_rerun(self) -> None:
-        items = _items(3)
-        store = FakeStore(fail_on_put=2)  # the second upload fails after the first has stored
+    def test_stop_after_the_first_of_three_and_a_rerun_completes(self) -> None:
+        items = self._plan(self._tmp / "run1", self.bundle_a)
+        self.assertEqual(len(items), 3)
+        store = FakeStore(fail_on_put=2)  # the second object's put fails after the first is stored
         with self.assertRaises(ob.StoreError):
             ob.publish_objects(items, store)
-        self.assertEqual(len(store.objects), 1)
+        self.assertEqual(list(store.objects), [items[0][0]])
         store.fail_on_put = None
-        done = ob.publish_objects(items, store)
-        self.assertEqual(len(done), 3)
-        self.assertEqual(len(store.objects), 3)
-        self.assertTrue(done[0].startswith("already stored, identical"))
-        self.assertTrue(done[1].startswith("wrote"))
+        ob.publish_objects(items, store)  # the re-run stores all three again
+        self.assertEqual(set(store.objects), {key for key, _ in items})
+        self.assertEqual(store.objects[items[2][0]], items[2][1])
+
+    def test_a_rerun_that_fetches_a_new_bundle_adds_an_object_and_the_index_names_it(self) -> None:
+        first = self._plan(self._tmp / "run1", self.bundle_a)
+        store = FakeStore()
+        ob.publish_objects(first[:1], store)  # run one stopped after its manifest
+        second = self._plan(self._tmp / "run2", self.bundle_b)
+        ob.publish_objects(second, store)
+        bundle_b_key = ob.object_key(TENANT_HEX, "bundle", _sha(self.bundle_b))
+        self.assertIn(bundle_b_key, store.objects)
+        index = json.loads(store.objects[ob.index_key(GHOST_VERSION, TENANT_HEX)])
+        named = [obj["key"] for obj in index["images"]["ghost-tenant"]["objects"]]
+        self.assertIn(bundle_b_key, named)
+        self.assertNotIn(ob.object_key(TENANT_HEX, "bundle", _sha(self.bundle_a)), named)
+
+    def test_an_object_whose_name_does_not_match_its_bytes_is_refused_before_any_put(self) -> None:
+        store = FakeStore()
+        good = ob.object_key(TENANT_HEX, "bundle", _sha(self.bundle_a))
+        with self.assertRaises(ob.RefusedError):
+            ob.publish_objects(
+                [(good, self.bundle_b), (ob.index_key(GHOST_VERSION, TENANT_HEX), b"{}")], store
+            )
+        self.assertEqual(store.objects, {})
 
     def test_a_key_outside_the_attestation_folder_is_refused_before_any_put(self) -> None:
         store = FakeStore()
         with self.assertRaises(ob.RefusedError):
             ob.publish_objects([("release-records/v1/x.json", b"{}")], store)
-        self.assertEqual(store.puts, 0)
+        self.assertEqual(store.objects, {})
 
-    def test_the_aws_store_reads_a_precondition_refusal_as_already_stored(self) -> None:
+    def test_the_aws_store_fails_on_a_refused_put(self) -> None:
         refused = subprocess.CompletedProcess(
-            args=[], returncode=255, stdout=b"",
-            stderr=b"An error occurred (PreconditionFailed) when calling the PutObject operation",
+            args=[], returncode=255, stdout=b"", stderr=b"An error occurred (AccessDenied)"
         )
         store = ob.AwsCliStore("https://example.invalid", "bucket", run=lambda *a, **k: refused)
-        self.assertFalse(store.put_if_absent("release-records/v1/attestations/" + TENANT_HEX + "/manifest.json", b"x"))
-
-    def test_the_aws_store_reports_any_other_refusal_as_an_error(self) -> None:
-        denied = subprocess.CompletedProcess(
-            args=[], returncode=255, stdout=b"",
-            stderr=b"An error occurred (AccessDenied) when calling the PutObject operation",
-        )
-        store = ob.AwsCliStore("https://example.invalid", "bucket", run=lambda *a, **k: denied)
         with self.assertRaises(ob.StoreError):
-            store.put_if_absent("release-records/v1/attestations/" + TENANT_HEX + "/manifest.json", b"x")
+            store.put(ob.object_key(TENANT_HEX, "manifest", _sha(self.bundle_a)), b"x")
 
 
 if __name__ == "__main__":

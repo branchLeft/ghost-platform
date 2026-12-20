@@ -273,7 +273,7 @@ jobs:
         run: |
           args=()
           for entry in $IMAGES; do args+=(--image "$entry"); done
-          python3 services/release-record/attestation/offline_bundle.py plan --dir "$RUNNER_TEMP/attestations" "${args[@]}" > "$RUNNER_TEMP/attestation-plan.tsv"
+          python3 services/release-record/attestation/offline_bundle.py plan --dir "$RUNNER_TEMP/attestations" --ghost-version "$GHOST_VERSION" "${args[@]}" > "$RUNNER_TEMP/attestation-plan.tsv"
 
       # The reader's own check, with the public key and the object name the record
       # must be found under. A record it would refuse is never written.
@@ -308,9 +308,9 @@ jobs:
           esac
           aws configure set default.s3.addressing_style path
 
-          # The attestation objects first, resumable and write once: an object already stored with the
-          # same bytes counts as done; one stored with different bytes stops the run. The record is
-          # written only after every one of them is stored.
+          # The attestation objects first, each named by the sha256 of its own bytes, then the index
+          # that lists them, then the record below. Overwriting a name writes the same bytes, so a
+          # re-run finishes a half-written release.
           python3 services/release-record/attestation/offline_bundle.py publish \
             --plan "$RUNNER_TEMP/attestation-plan.tsv" --endpoint "$S3_ENDPOINT" --bucket "$S3_BUCKET"
 

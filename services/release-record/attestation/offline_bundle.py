@@ -1,21 +1,27 @@
 """Attestation objects for the release record: the files a host checks an image with, offline.
 
-For each image a release record names, the release workflow stores two objects beside the record,
+For each image a release record names, the release workflow stores two content-addressed objects
 under `release-records/v1/attestations/<digest hex>/`:
 
-  manifest.json   the image manifest, exactly the bytes whose sha256 is the digest
-  bundle.jsonl    the sigstore bundle `gh attestation download` returned for that digest
+  manifest.<sha256 of its bytes>.json    the image manifest; its sha256 is the digest
+  bundle.<sha256 of its bytes>.jsonl     the sigstore bundle from `gh attestation download`
 
-A host with no registry egress checks an image from these two files and the pinned trusted root
-(`trusted_root.jsonl`, the same file the host's deploy verifier pins), with the owner, repo, signer
-and source-ref rules below. The rules are the ones `branchleft_deploy.py` passes to gh for its
-offline path; they must not drift from it.
+An object's name is the sha256 of its own bytes, so a name that does not match its bytes is refused,
+and an existing object of the same name is the same bytes by construction. Then one index object,
+`attestations/index/<ghost version>-<tenant hex>.json`, lists each object's key and sha256 for the
+release. It is written last-but-one, before the release record: the record's schema is fixed and
+refuses unknown fields, so the list cannot go in the record itself.
+
+A host with no registry egress checks an image from the two objects it fetched and the pinned
+trusted root (`trusted_root.jsonl`, the file its deploy verifier pins), with the host's owner, repo,
+signer and source-ref rules. The host checks each object's sha256 against the index before it
+verifies the attestation offline.
 
 Subcommands:
   fetch   network: download the bundle and the raw manifest of each image into a staging folder
   verify  offline: check every staged image as the host will; any refusal exits 1
-  plan    offline: verify, then print `object-key<TAB>local-path` for each file to store
-  publish store the planned files write-once; an identical object already there counts as done
+  plan    offline: verify, then print `object-key<TAB>local-path` for each object and the index, last
+  publish store the planned objects in order; the caller writes the release record after it
 
 Standard library only, so the release job runs it with the runner's own Python.
 """
@@ -24,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -38,8 +45,6 @@ REPO = "branchLeft/ghost-platform"
 REGISTRY_PREFIX = "ghcr.io/branchleft"
 OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 SOURCE_REF = "refs/heads/main"
-MANIFEST_NAME = "manifest.json"
-BUNDLE_NAME = "bundle.jsonl"
 
 # Each image a release record may name, mapped to the one workflow in this repo that attests it on
 # main. The same identities the release workflow's build check uses.
@@ -54,14 +59,22 @@ TRUSTED_ROOT = Path(__file__).resolve().parent / "trusted_root.jsonl"
 # The sha256 of the pinned trusted root. Changing the file and this pin is one reviewed change.
 TRUSTED_ROOT_SHA256 = "65ca537f6ed8a47fd0e560c421baa1f6c1efb8b25fc200d8c5c02c0e92eb2b9c"
 
-# The one folder the release writer may put to, for attestation objects. It sits inside
-# `release-records/v1/`, the folder the writer's key already holds, so the bucket policy is not
-# widened. A release record is `release-records/v1/<name>.json`, so no record can match this.
+# Objects live inside `release-records/v1/`, the folder the writer's key already holds, so the
+# bucket policy is not widened. A release record is `release-records/v1/<name>.json` and matches
+# none of these.
 ATTESTATIONS_PREFIX = "release-records/v1/attestations/"
+INDEX_SCHEMA = "release-attestation-index/v1"
+_HEX = "[0-9a-f]{64}"
+_EXTENSION: dict[str, str] = {"manifest": "json", "bundle": "jsonl"}
 _OBJECT_KEY = re.compile(
-    r"release-records/v1/attestations/(?P<hex>[0-9a-f]{64})/(?P<file>manifest\.json|bundle\.jsonl)"
+    rf"release-records/v1/attestations/({_HEX})/(manifest|bundle)\.({_HEX})\.(json|jsonl)"
 )
+_INDEX_KEY = re.compile(
+    rf"release-records/v1/attestations/index/v[0-9]+\.[0-9]+\.[0-9]+-({_HEX})\.json"
+)
+_STAGED = re.compile(rf"(manifest|bundle)\.({_HEX})\.(json|jsonl)")
 _IMAGE_ENTRY = re.compile(r"(?P<name>[a-z0-9][a-z0-9-]{0,62})=sha256:(?P<hex>[0-9a-f]{64})")
+_GHOST_VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 
 # The proxy points nowhere: the verification must not need the network, as on the host.
 _DEAD_PROXY = "http://127.0.0.1:9"
@@ -69,6 +82,10 @@ _DEAD_PROXY = "http://127.0.0.1:9"
 
 class RefusedError(Exception):
     """A staged object or a name was refused. The message says why, for the job log."""
+
+
+class StoreError(Exception):
+    """The bucket refused or failed a request."""
 
 
 @dataclass(frozen=True)
@@ -85,6 +102,9 @@ class ImageEntry:
         return f"{REPO}/.github/workflows/{SIGNER_WORKFLOWS[self.name]}"
 
 
+Runner = Callable[..., subprocess.CompletedProcess[bytes]]
+
+
 def parse_image(entry: str) -> ImageEntry:
     """Parse `name=sha256:<64 hex>`, refusing a name with no known signer."""
     found = _IMAGE_ENTRY.fullmatch(entry)
@@ -96,14 +116,27 @@ def parse_image(entry: str) -> ImageEntry:
     return ImageEntry(name=name, hex=found.group("hex"))
 
 
-def object_key(digest_hex: str, filename: str) -> str:
-    return f"{ATTESTATIONS_PREFIX}{digest_hex}/{filename}"
+def staged_name(kind: str, body: bytes) -> str:
+    """The name an object is stored under: its kind and the sha256 of its own bytes."""
+    return f"{kind}.{hashlib.sha256(body).hexdigest()}.{_EXTENSION[kind]}"
+
+
+def object_key(digest_hex: str, kind: str, sha: str) -> str:
+    return f"{ATTESTATIONS_PREFIX}{digest_hex}/{kind}.{sha}.{_EXTENSION[kind]}"
+
+
+def index_key(ghost_version: str, tenant_hex: str) -> str:
+    return f"{ATTESTATIONS_PREFIX}index/{ghost_version}-{tenant_hex}.json"
 
 
 def allowed_object_key(key: str) -> bool:
-    """True only for the two files of one digest, under the one attestation folder."""
+    """True only for a manifest or bundle object, under its own digest, with its own extension."""
     found = _OBJECT_KEY.fullmatch(key)
-    return found is not None
+    return found is not None and _EXTENSION[found.group(2)] == found.group(4)
+
+
+def allowed_index_key(key: str) -> bool:
+    return _INDEX_KEY.fullmatch(key) is not None
 
 
 def check_manifest(manifest: bytes, digest_hex: str) -> None:
@@ -121,23 +154,28 @@ def check_trusted_root(path: Path) -> None:
         raise RefusedError("the trusted root does not match its pinned sha256; refusing to verify")
 
 
-Runner = Callable[..., subprocess.CompletedProcess[bytes]]
-
-
 def fetch_bundle(entry: ImageEntry, into: Path, run: Runner = subprocess.run) -> bytes:
     """Download the attestations for the digest with gh, and return the bundle's bytes."""
     before = set(into.iterdir())
     result = run(
-        ["gh", "attestation", "download", f"oci://{REGISTRY_PREFIX}/{entry.name}@{entry.digest}",
-         "--repo", REPO],
+        [
+            "gh",
+            "attestation",
+            "download",
+            f"oci://{REGISTRY_PREFIX}/{entry.name}@{entry.digest}",
+            "--repo",
+            REPO,
+        ],
         cwd=into,
         check=False,
         capture_output=True,
         stdin=subprocess.DEVNULL,
     )
     if result.returncode != 0:
-        raise RefusedError(f"gh could not download the attestations for {entry.name}: "
-                           f"{result.stderr.decode(errors='replace').strip()}")
+        raise RefusedError(
+            f"gh could not download the attestations for {entry.name}: "
+            f"{result.stderr.decode(errors='replace').strip()}"
+        )
     new = [p for p in into.iterdir() if p not in before and p.suffix == ".jsonl"]
     if len(new) != 1:
         raise RefusedError(f"gh wrote {len(new)} bundle files for {entry.name}, expected one")
@@ -147,8 +185,14 @@ def fetch_bundle(entry: ImageEntry, into: Path, run: Runner = subprocess.run) ->
 def fetch_manifest(entry: ImageEntry, run: Runner = subprocess.run) -> bytes:
     """The raw manifest bytes for the digest, as the registry serves them."""
     result = run(
-        ["docker", "buildx", "imagetools", "inspect", "--raw",
-         f"{REGISTRY_PREFIX}/{entry.name}@{entry.digest}"],
+        [
+            "docker",
+            "buildx",
+            "imagetools",
+            "inspect",
+            "--raw",
+            f"{REGISTRY_PREFIX}/{entry.name}@{entry.digest}",
+        ],
         check=False,
         capture_output=True,
         stdin=subprocess.DEVNULL,
@@ -163,25 +207,47 @@ def stage_dir(root: Path, entry: ImageEntry) -> Path:
 
 
 def fetch(entries: Sequence[ImageEntry], root: Path, run: Runner = subprocess.run) -> None:
-    """Write each image's manifest and bundle under `root/<hex>/`, checking the manifest first."""
+    """Stage each image's manifest and bundle under their content names, replacing any earlier pair."""
     for entry in entries:
         folder = stage_dir(root, entry)
         folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.iterdir():
+            if _STAGED.fullmatch(old.name):
+                old.unlink()
         manifest = fetch_manifest(entry, run)
         check_manifest(manifest, entry.hex)
         with tempfile.TemporaryDirectory(prefix="attest-dl-") as scratch:
             bundle = fetch_bundle(entry, Path(scratch), run)
-        (folder / MANIFEST_NAME).write_bytes(manifest)
-        (folder / BUNDLE_NAME).write_bytes(bundle)
+        (folder / staged_name("manifest", manifest)).write_bytes(manifest)
+        (folder / staged_name("bundle", bundle)).write_bytes(bundle)
+
+
+def staged_files(folder: Path) -> tuple[Path, Path]:
+    """The one manifest and the one bundle staged in `folder`, each named by its own sha256.
+
+    A file whose name is not the sha256 of its bytes is refused, so a swapped object cannot pass.
+    """
+    if not folder.is_dir():
+        raise RefusedError(f"{folder.name} is not staged")
+    found: dict[str, list[Path]] = {"manifest": [], "bundle": []}
+    for path in sorted(folder.iterdir()):
+        match = _STAGED.fullmatch(path.name)
+        if match is None:
+            continue
+        kind, sha = match.group(1), match.group(2)
+        if path.is_symlink() or not path.is_file():
+            raise RefusedError(f"{path.name} is not a regular file")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+            raise RefusedError(f"{path.name} does not match its own sha256; refusing it")
+        found[kind].append(path)
+    if len(found["manifest"]) != 1 or len(found["bundle"]) != 1:
+        raise RefusedError(f"{folder.name} must hold exactly one manifest and one bundle")
+    return found["manifest"][0], found["bundle"][0]
 
 
 def verify_one(entry: ImageEntry, folder: Path, run: Runner = subprocess.run) -> None:
     """Verify one staged image offline with the host's rules. Raises RefusedError on any failure."""
-    manifest_path = folder / MANIFEST_NAME
-    bundle_path = folder / BUNDLE_NAME
-    for path in (manifest_path, bundle_path):
-        if not path.is_file() or path.is_symlink() or path.stat().st_size == 0:
-            raise RefusedError(f"{path.name} is missing, empty or a link for {entry.name}")
+    manifest_path, bundle_path = staged_files(folder)
     check_manifest(manifest_path.read_bytes(), entry.hex)
     check_trusted_root(TRUSTED_ROOT)
     with tempfile.TemporaryDirectory(prefix="attest-home-") as home:
@@ -195,14 +261,25 @@ def verify_one(entry: ImageEntry, folder: Path, run: Runner = subprocess.run) ->
             "HTTP_PROXY": _DEAD_PROXY,
         }
         result = run(
-            ["gh", "attestation", "verify", str(manifest_path),
-             "--bundle", str(bundle_path),
-             "--custom-trusted-root", str(TRUSTED_ROOT),
-             "--repo", REPO,
-             "--signer-workflow", entry.signer,
-             "--source-ref", SOURCE_REF,
-             "--cert-oidc-issuer", OIDC_ISSUER,
-             "--deny-self-hosted-runners"],
+            [
+                "gh",
+                "attestation",
+                "verify",
+                str(manifest_path),
+                "--bundle",
+                str(bundle_path),
+                "--custom-trusted-root",
+                str(TRUSTED_ROOT),
+                "--repo",
+                REPO,
+                "--signer-workflow",
+                entry.signer,
+                "--source-ref",
+                SOURCE_REF,
+                "--cert-oidc-issuer",
+                OIDC_ISSUER,
+                "--deny-self-hosted-runners",
+            ],
             check=False,
             capture_output=True,
             env=env,
@@ -215,58 +292,63 @@ def verify_one(entry: ImageEntry, folder: Path, run: Runner = subprocess.run) ->
         )
 
 
-def plan(entries: Sequence[ImageEntry], root: Path, run: Runner = subprocess.run) -> list[tuple[str, Path]]:
-    """Verify every image, then return the (object key, local file) pairs to store."""
+def plan(
+    entries: Sequence[ImageEntry], root: Path, ghost_version: str, run: Runner = subprocess.run
+) -> list[tuple[str, Path]]:
+    """Verify every image, then return (key, file) for each object and the index, the index last.
+
+    The index names exactly the objects this run verified. It is written to `root/index.json`.
+    """
+    if not _GHOST_VERSION.fullmatch(ghost_version):
+        raise RefusedError(f"the release version is not a plain tag: {ghost_version!r}")
     pairs: list[tuple[str, Path]] = []
+    images: dict[str, object] = {}
+    tenant_hex: str | None = None
     for entry in entries:
         folder = stage_dir(root, entry)
         verify_one(entry, folder, run)
-        for filename in (MANIFEST_NAME, BUNDLE_NAME):
-            key = object_key(entry.hex, filename)
-            if not allowed_object_key(key):  # pragma: no cover - the key is built from fixed parts
-                raise RefusedError(f"object key outside the attestation folder: {key}")
-            pairs.append((key, folder / filename))
+        listed: list[dict[str, str]] = []
+        for kind, path in zip(("manifest", "bundle"), staged_files(folder)):
+            sha = path.name.split(".")[1]
+            key = object_key(entry.hex, kind, sha)
+            pairs.append((key, path))
+            listed.append({"key": key, "sha256": sha})
+        images[entry.name] = {"digest": entry.digest, "objects": listed}
+        if entry.name == "ghost-tenant":
+            tenant_hex = entry.hex
+    if tenant_hex is None:
+        raise RefusedError("the images name no ghost-tenant, so there is no release index to write")
+    index = {"schema": INDEX_SCHEMA, "ghostVersion": ghost_version, "images": images}
+    index_path = root / "index.json"
+    index_path.write_bytes(json.dumps(index, sort_keys=True, separators=(",", ":")).encode() + b"\n")
+    pairs.append((index_key(ghost_version, tenant_hex), index_path))
     return pairs
 
 
-class StoreError(Exception):
-    """The store refused or failed a request, for a reason other than the object already existing."""
-
-
 class ObjectStore(Protocol):
-    def put_if_absent(self, key: str, body: bytes) -> bool:
-        """Store the object only where no object exists. True if stored, False if one already exists."""
-        ...
-
-    def read(self, key: str) -> bytes:
-        """Return the stored bytes. Raises StoreError when the caller may not read them."""
+    def put(self, key: str, body: bytes) -> None:
+        """Store the object under the key. Overwriting a key writes the same bytes, by construction."""
         ...
 
 
 def publish_objects(items: Sequence[tuple[str, bytes]], store: ObjectStore) -> list[str]:
-    """Write each object once. Resumable: an object already stored with the same bytes counts as done.
+    """Store each object in order. Every key and name is checked before the first put.
 
-    An object already stored with different bytes stops the run at once, and nothing further is
-    written. When the writer cannot read an existing object, the run stops, because the bytes cannot
-    be compared. The caller writes the release record only after this returns.
+    A re-run stores the same objects again, which is harmless, so a half-written release is finished
+    by running again. The caller writes the release record after this returns.
     """
+    for key, body in items:
+        if allowed_object_key(key):
+            found = _OBJECT_KEY.fullmatch(key)
+            assert found is not None
+            if hashlib.sha256(body).hexdigest() != found.group(3):
+                raise RefusedError(f"{key} does not match its own sha256; nothing is written")
+        elif not allowed_index_key(key):
+            raise RefusedError(f"object key outside the attestation folder: {key}")
     done: list[str] = []
     for key, body in items:
-        if not allowed_object_key(key):
-            raise RefusedError(f"object key outside the attestation folder: {key}")
-        if store.put_if_absent(key, body):
-            done.append(f"wrote {key}")
-            continue
-        try:
-            existing = store.read(key)
-        except StoreError as error:
-            raise RefusedError(
-                f"{key} already exists and this writer cannot read it to compare; "
-                f"nothing further is written: {error}"
-            ) from None
-        if existing != body:
-            raise RefusedError(f"{key} already exists with different bytes; nothing further is written")
-        done.append(f"already stored, identical: {key}")
+        store.put(key, body)
+        done.append(f"stored {key}")
     return done
 
 
@@ -278,36 +360,38 @@ class AwsCliStore:
         self._bucket = bucket
         self._run = run
 
-    def put_if_absent(self, key: str, body: bytes) -> bool:
+    def put(self, key: str, body: bytes) -> None:
         with tempfile.TemporaryDirectory(prefix="attest-put-") as scratch:
             source = Path(scratch, "body")
             source.write_bytes(body)
             result = self._run(
-                ["aws", "s3api", "put-object", "--endpoint-url", self._endpoint, "--bucket", self._bucket,
-                 "--key", key, "--body", str(source), "--if-none-match", "*",
-                 "--content-type", "application/octet-stream", "--query", "ETag", "--output", "text"],
-                check=False, capture_output=True, stdin=subprocess.DEVNULL,
+                [
+                    "aws",
+                    "s3api",
+                    "put-object",
+                    "--endpoint-url",
+                    self._endpoint,
+                    "--bucket",
+                    self._bucket,
+                    "--key",
+                    key,
+                    "--body",
+                    str(source),
+                    "--content-type",
+                    "application/octet-stream",
+                    "--query",
+                    "ETag",
+                    "--output",
+                    "text",
+                ],
+                check=False,
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
             )
-        if result.returncode == 0:
-            if result.stdout.decode(errors="replace").strip() in ("", "None"):
-                raise StoreError(f"the bucket gave no receipt for {key}")
-            return True
-        message = result.stderr.decode(errors="replace")
-        if "PreconditionFailed" in message:
-            return False
-        raise StoreError(f"put of {key} failed: {message.strip()}")
-
-    def read(self, key: str) -> bytes:
-        with tempfile.TemporaryDirectory(prefix="attest-get-") as scratch:
-            target = Path(scratch, "body")
-            result = self._run(
-                ["aws", "s3api", "get-object", "--endpoint-url", self._endpoint, "--bucket", self._bucket,
-                 "--key", key, str(target)],
-                check=False, capture_output=True, stdin=subprocess.DEVNULL,
-            )
-            if result.returncode != 0:
-                raise StoreError(result.stderr.decode(errors="replace").strip())
-            return target.read_bytes()
+        if result.returncode != 0:
+            raise StoreError(f"put of {key} failed: {result.stderr.decode(errors='replace').strip()}")
+        if result.stdout.decode(errors="replace").strip() in ("", "None"):
+            raise StoreError(f"the bucket gave no receipt for {key}")
 
 
 def read_plan(path: Path) -> list[tuple[str, bytes]]:
@@ -329,15 +413,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         p = sub.add_parser(name)
         p.add_argument("--image", action="append", required=True, help="name=sha256:<64 hex>")
         p.add_argument("--dir", required=True, type=Path, help="the staging folder")
-    publish_parser = sub.add_parser("publish", help="store the planned objects, resumably")
+        if name == "plan":
+            p.add_argument("--ghost-version", required=True, help="the release tag, such as v6.66.0")
+    publish_parser = sub.add_parser("publish", help="store the planned objects in order")
     publish_parser.add_argument("--plan", required=True, type=Path, help="the plan's TSV file")
     publish_parser.add_argument("--endpoint", required=True)
     publish_parser.add_argument("--bucket", required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "publish":
-            store = AwsCliStore(args.endpoint, args.bucket)
-            for line in publish_objects(read_plan(args.plan), store):
+            for line in publish_objects(read_plan(args.plan), AwsCliStore(args.endpoint, args.bucket)):
                 print(line, file=sys.stderr)
             return 0
         entries = _entries(args.image)
@@ -348,9 +433,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 verify_one(entry, stage_dir(args.dir, entry))
                 print(f"verified offline: {entry.name} {entry.digest}", file=sys.stderr)
         else:
-            for key, path in plan(entries, args.dir):
+            for key, path in plan(entries, args.dir, args.ghost_version):
                 print(f"{key}\t{path}")
-    except RefusedError as error:
+    except (RefusedError, StoreError) as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1
     return 0

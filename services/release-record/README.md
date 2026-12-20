@@ -85,21 +85,28 @@ package's. `acceptedAt` is in the record for that.
 
 ## Attestation objects
 
-Beside the record, the release workflow stores, for each image the record names, two objects
-under `release-records/v1/attestations/<digest hex>/`: `manifest.json` (the image manifest, whose
-sha256 is the digest) and `bundle.jsonl` (the sigstore bundle from `gh attestation download`). A
-host with no registry egress checks an image from these two files and the pinned
-`attestation/trusted_root.jsonl`, with the host's owner, repo, signer and source-ref rules. The
-checks are in `attestation/offline_bundle.py`; `attestation/test_offline_bundle.py` runs a real
-attestation offline. The folder sits inside `release-records/v1/`, the one folder the writer's key
-may write, so the bucket policy is unchanged. A record is `release-records/v1/<name>.json` and
-never matches the attestation folder. Each object is written with `If-None-Match: *`, so an
-existing key is never replaced. The publish step is resumable: an object already stored with the
-same bytes counts as done, and one stored with different bytes stops the run before anything else
-is written. That comparison needs to read the object, and the writer's key may not read (the
-policy's `DenyReadExceptReaderAndOperator` in shared-infra `hetzner/releaseRecordsBucket.ts`), so
-today an object already present stops the run and is compared by no one. The record is written last.
-The release reader refuses any object not stored under its own record key.
+For each image the record names, the release workflow stores two objects the host checks the
+image from with no network, and one index that lists them. Each object is named by the sha256 of its
+own bytes, so a name that does not match its bytes is refused, and a re-run that stores the same
+object again writes the same bytes:
+
+```
+release-records/v1/attestations/<digest hex>/manifest.<sha256>.json   the image manifest; its sha256 is the digest
+release-records/v1/attestations/<digest hex>/bundle.<sha256>.jsonl    the sigstore bundle from gh attestation download
+release-records/v1/attestations/index/<ghostVersion>-<tenant hex>.json   the list of the release's objects
+```
+
+The index (`release-attestation-index/v1`) names each object's key and sha256, and is written after
+the objects and before the release record. The release record's schema refuses unknown fields, so
+the list cannot go in the record. A host fetches the objects, checks each one's sha256 against the
+index, then verifies the bundle offline against the pinned `attestation/trusted_root.jsonl` with the
+host's owner, repo, signer and source-ref rules (`attestation/offline_bundle.py`).
+
+The objects sit inside `release-records/v1/`, the one folder the writer's key may write, so the
+bucket policy is unchanged, and the writer does not need to read to store them. A re-run stops or
+finishes by storing the same objects again. A re-run that fetches a new bundle adds that bundle's
+object, and the index names only the bundle the run verified; the earlier one stays in the bucket
+unnamed. The release reader refuses any object not stored under its own record key.
 
 ## The command line
 
