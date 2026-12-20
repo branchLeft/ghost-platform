@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type pg from 'pg';
-import { CONTROLLER_FAILED_REASONS, CONTROLLER_FAILED_STEPS } from '../src/schema.js';
 import { createFixture, newAccount, type Fixture } from './helpers.js';
 import { tenantRegister } from '../src/schema.js';
 
@@ -86,7 +85,7 @@ const failedMark = (requestId: string, approvalId: string, step: string, reason:
     [requestId, approvalId, step, reason]
   );
 
-describe('the words of a failed mark are the controller\'s own', () => {
+describe('the words of a failed mark are the controller\'s own, held by a test and not by the database', () => {
   const here = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
   const golden = JSON.parse(readFileSync(here('./fixtures/controller_words.json'), 'utf8')) as {
     steps: string[];
@@ -118,46 +117,38 @@ describe('the words of a failed mark are the controller\'s own', () => {
     return { steps, reasons: [...reasons].sort() };
   }
 
-  async function listedByTheDatabase(): Promise<{ steps: string[]; reasons: string[] }> {
-    const { rows } = await fx.admin.query(
-      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
-        WHERE conname = 'controller_fact_failed_shape' AND conrelid = 'portal.controller_fact'::regclass`
-    );
-    const def = String(rows[0]?.['def']);
-    const arrays = [...def.matchAll(/ARRAY\[(.*?)\]/g)].map((m) =>
-      [...(m[1] as string).matchAll(/'([a-z-]+)'/g)].map((w) => w[1] as string)
-    );
-    return { steps: arrays[0] ?? [], reasons: [...(arrays[1] ?? [])].sort() };
-  }
-
-  it('the database\'s list equals the list in the schema and the controller\'s words, and a drift fails here', async () => {
-    const db = await listedByTheDatabase();
-    expect(db.steps).toEqual([...CONTROLLER_FAILED_STEPS]);
-    expect(db.reasons).toEqual([...CONTROLLER_FAILED_REASONS].sort());
-    expect(db.steps).toEqual(golden.steps);
-    expect(db.reasons).toEqual([...golden.reasons].sort());
-    // Where the controller's code is in this repository, its own words are the authority.
+  it('the list held here equals the words in the controller\'s code, so a drift fails here', () => {
+    // Where the controller's code is in this repository, its own words are the authority; until
+    // then the list below is the one read from ghost-platform#1541, #1557 and #1558.
     if (existsSync(`${source}promotionHosts.ts`)) {
       const code = wordsInCode();
-      expect(db.steps).toEqual(code.steps);
-      expect(db.reasons).toEqual(code.reasons);
+      expect(golden.steps).toEqual(code.steps);
+      expect([...golden.reasons].sort()).toEqual(code.reasons);
+    } else {
+      expect(golden.steps).toHaveLength(20);
+      expect(golden.reasons).toHaveLength(47);
     }
   });
 
-  it('every listed step and reason is accepted, and a word outside the list is refused', async () => {
-    for (const [index, step] of CONTROLLER_FAILED_STEPS.entries()) {
+  it('the database checks the form: every word of the list is accepted, and so is a word added later', async () => {
+    for (const [index, step] of [...golden.steps, 'reset-site-changed'].entries()) {
       const { requestId, approvalId } = await liveApproval();
-      const reason = CONTROLLER_FAILED_REASONS[index % CONTROLLER_FAILED_REASONS.length] as string;
-      expect((await failedMark(requestId, approvalId, step, reason)).code).toBeUndefined();
+      const reason = [...golden.reasons, 'reset-unfinished'][index % (golden.reasons.length + 1)] as string;
+      expect((await failedMark(requestId, approvalId, step, reason)).code, `${step} ${reason}`).toBeUndefined();
     }
-    for (const [index, reason] of CONTROLLER_FAILED_REASONS.entries()) {
+    for (const [index, reason] of [...golden.reasons, 'reset-unfinished'].entries()) {
       const { requestId, approvalId } = await liveApproval();
-      const step = CONTROLLER_FAILED_STEPS[index % CONTROLLER_FAILED_STEPS.length] as string;
-      expect((await failedMark(requestId, approvalId, step, reason)).code).toBeUndefined();
+      const step = golden.steps[index % golden.steps.length] as string;
+      expect((await failedMark(requestId, approvalId, step, reason)).code, `${step} ${reason}`).toBeUndefined();
     }
+  });
+
+  it('a step or reason of the wrong form is refused', async () => {
     const { requestId, approvalId } = await liveApproval();
-    expect((await failedMark(requestId, approvalId, 'publish', 'step-failed')).code).toBe(CHECK_VIOLATION);
-    expect((await failedMark(requestId, approvalId, 'import-promotion', 'Not A Word!')).code).toBe(CHECK_VIOLATION);
+    for (const bad of ['Not A Word!', '', '-leading', 'x'.repeat(65), 'with space', 'UPPER']) {
+      expect((await failedMark(requestId, approvalId, bad, 'step-failed')).code, `step ${bad}`).toBe(CHECK_VIOLATION);
+      expect((await failedMark(requestId, approvalId, 'import-promotion', bad)).code, `reason ${bad}`).toBe(CHECK_VIOLATION);
+    }
   });
 });
 

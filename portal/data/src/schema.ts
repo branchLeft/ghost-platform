@@ -1068,84 +1068,6 @@ export const moveApproval = portal.table(
   .enableRLS();
 
 /**
- * The step words of a failed mark: the controller's plan steps (`STEP_IDS`, then
- * `PROMOTION_ONLY_STEP_IDS`) and `unknown`. A test compares this list with the controller's code.
- */
-export const CONTROLLER_FAILED_STEPS = [
-  'confirm-register-assignment',
-  'create-database',
-  'mint-media-credential',
-  'render-host-secrets',
-  'render-compose-file',
-  'register-host-keys',
-  'create-app-host-slot',
-  'publish-mail-dns',
-  'first-deploy',
-  'create-owner-account',
-  'publish-hostnames',
-  'enrol-backups',
-  'check-promotion',
-  'import-key',
-  'drain-demo',
-  'export-demo',
-  'import-promotion',
-  'confirm-import-status',
-  'record-promoted',
-  'unknown',
-] as const;
-
-/** The reason words of a failed mark: every refusal the controller's promotion code names, and its three fallbacks. */
-export const CONTROLLER_FAILED_REASONS = [
-  'approval-expired',
-  'approval-not-live',
-  'backups-off',
-  'bad-attempt',
-  'bad-document',
-  'bad-field',
-  'bad-instant',
-  'bad-key',
-  'bad-step-key',
-  'bundle-length',
-  'bundle-not-named',
-  'consent-missing',
-  'demo-gone',
-  'demo-not-closed',
-  'direct-sign-up-has-record',
-  'drain-refused',
-  'expired',
-  'host-unavailable',
-  'import-awaiting',
-  'import-none',
-  'import-not-passed',
-  'key-unreadable',
-  'no-approval-id',
-  'no-bundle',
-  'no-demo-binding',
-  'no-demo-hostname',
-  'no-key',
-  'no-promotion-record',
-  'not-a-promotion',
-  'not-approved',
-  'not-built',
-  'not-yet-approved',
-  'promotion-id-not-set',
-  'promotion-mismatch',
-  'promotion-not-approved',
-  'promotion-not-recorded',
-  'publishing-unreadable',
-  'record-changed',
-  'record-mismatch',
-  'refused',
-  'reset-unreadable',
-  'row-incomplete',
-  'stale-import',
-  'status-mismatch',
-  'status-unreadable',
-  'step-failed',
-  'step-not-recorded',
-] as const;
-
-/**
  * The controller's append-only marks: a failed mark (one per approval) or PROMOTED
  * (one per request, and nothing after it), and name facts (published or withdrawn)
  * for a host name. The controller inserts by column, the owner login and the
@@ -1177,7 +1099,7 @@ export const controllerFact = portal.table(
     ),
     check(
       'controller_fact_failed_shape',
-      sql`(${table.kind} = 'failed' AND ${table.step} IN (${sql.raw(CONTROLLER_FAILED_STEPS.map((word) => `'${word}'`).join(', '))}) AND ${table.reason} IN (${sql.raw(CONTROLLER_FAILED_REASONS.map((word) => `'${word}'`).join(', '))})) OR (${table.kind} <> 'failed' AND ${table.step} IS NULL AND ${table.reason} IS NULL)`
+      sql`(${table.kind} = 'failed' AND ${table.step} ~ '^[a-z0-9][a-z0-9-]{0,63}$' AND ${table.reason} ~ '^[a-z0-9][a-z0-9-]{0,63}$') OR (${table.kind} <> 'failed' AND ${table.step} IS NULL AND ${table.reason} IS NULL)`
     ),
     check(
       'controller_fact_hostname_shape',

@@ -49,11 +49,11 @@ CREATE TABLE IF NOT EXISTS "portal"."controller_fact" (
 	"recorded_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
 	CONSTRAINT "controller_fact_kind_known" CHECK ("kind" IN ('promoted', 'failed', 'name_published', 'name_withdrawn')),
 	CONSTRAINT "controller_fact_terminal_shape" CHECK (("kind" IN ('promoted', 'failed')) = ("request_id" IS NOT NULL AND "approval_id" IS NOT NULL)),
-	-- The step and reason words are the controller's own (ghost-platform#1541, #1557, #1558);
-	-- a test compares this list with the controller's code.
+	-- The step and reason are words of the controller's own: lower-case letters, digits and
+	-- hyphens, at most 64. The database checks the form, not the list, so a new word needs no
+	-- migration; a test holds the list and compares it with the controller's code.
 	CONSTRAINT "controller_fact_failed_shape" CHECK (
-		("kind" = 'failed' AND "step" IN ('confirm-register-assignment', 'create-database', 'mint-media-credential', 'render-host-secrets', 'render-compose-file', 'register-host-keys', 'create-app-host-slot', 'publish-mail-dns', 'first-deploy', 'create-owner-account', 'publish-hostnames', 'enrol-backups', 'check-promotion', 'import-key', 'drain-demo', 'export-demo', 'import-promotion', 'confirm-import-status', 'record-promoted', 'unknown')
-			AND "reason" IN ('approval-expired', 'approval-not-live', 'backups-off', 'bad-attempt', 'bad-document', 'bad-field', 'bad-instant', 'bad-key', 'bad-step-key', 'bundle-length', 'bundle-not-named', 'consent-missing', 'demo-gone', 'demo-not-closed', 'direct-sign-up-has-record', 'drain-refused', 'expired', 'host-unavailable', 'import-awaiting', 'import-none', 'import-not-passed', 'key-unreadable', 'no-approval-id', 'no-bundle', 'no-demo-binding', 'no-demo-hostname', 'no-key', 'no-promotion-record', 'not-a-promotion', 'not-approved', 'not-built', 'not-yet-approved', 'promotion-id-not-set', 'promotion-mismatch', 'promotion-not-approved', 'promotion-not-recorded', 'publishing-unreadable', 'record-changed', 'record-mismatch', 'refused', 'reset-unreadable', 'row-incomplete', 'stale-import', 'status-mismatch', 'status-unreadable', 'step-failed', 'step-not-recorded'))
+		("kind" = 'failed' AND "step" ~ '^[a-z0-9][a-z0-9-]{0,63}$' AND "reason" ~ '^[a-z0-9][a-z0-9-]{0,63}$')
 		OR ("kind" <> 'failed' AND "step" IS NULL AND "reason" IS NULL)
 	),
 	CONSTRAINT "controller_fact_hostname_shape" CHECK (
