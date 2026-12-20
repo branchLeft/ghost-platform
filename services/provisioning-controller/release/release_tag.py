@@ -34,6 +34,8 @@ from release_fragments import TAG_PREFIX, parse_version
 
 # The release branch the release job opens; a release pull request has this head.
 RELEASE_BRANCH = "release/provisioning-controller"
+# The login the release App's pull requests carry.
+RELEASE_AUTHOR = "branchleft-release[bot]"
 SUBJECT = re.compile(r"Release " + re.escape(TAG_PREFIX) + r"(v\d+\.\d+\.\d+)(?: \(#\d+\))?")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 HISTORY_LIMIT = 200
@@ -105,12 +107,56 @@ def tag_exists(repo: str, version: str) -> bool:
     raise SystemExit(f"release_tag: could not read tag {TAG_PREFIX}{version}: {result.stderr.strip()}")
 
 
-def pull_titles(repo: str, sha: str) -> list[str]:
-    """Titles of the pull requests whose head is the release branch and that contain this commit."""
-    result = _gh([f"repos/{repo}/commits/{sha}/pulls", "--jq", f'.[] | select(.head.ref == "{RELEASE_BRANCH}") | .title'])
+def release_titles(pulls: list[dict[str, object]], repo: str, sha: str) -> list[str]:
+    """Titles of the merged release pull requests that merged `sha` into main.
+
+    A pull request counts only when its head is the release branch in this same
+    repository (a fork's branch of that name does not), its author is the release App,
+    it merged into main, and its merge commit is `sha`.
+    """
+    titles: list[str] = []
+    for pull in pulls:
+        head = pull.get("head")
+        base = pull.get("base")
+        user = pull.get("user")
+        if not isinstance(head, dict) or not isinstance(base, dict) or not isinstance(user, dict):
+            continue
+        head_repo = head.get("repo")
+        head_full = head_repo.get("full_name") if isinstance(head_repo, dict) else None
+        if (
+            head_full == repo
+            and head.get("ref") == RELEASE_BRANCH
+            and base.get("ref") == "main"
+            and user.get("login") == RELEASE_AUTHOR
+            and bool(pull.get("merged_at"))
+            and pull.get("merge_commit_sha") == sha
+            and isinstance(pull.get("title"), str)
+        ):
+            titles.append(str(pull["title"]))
+    return titles
+
+
+def pulls_of(repo: str, sha: str) -> list[dict[str, object]]:
+    """The pull requests that contain `sha`, as GitHub returns them."""
+    result = _gh([f"repos/{repo}/commits/{sha}/pulls"])
     if result.returncode != 0:
         raise SystemExit(f"release_tag: could not list pull requests for {sha}: {result.stderr.strip()}")
-    return [line for line in result.stdout.splitlines() if line]
+    loaded = json.loads(result.stdout)
+    if not isinstance(loaded, list):
+        raise SystemExit(f"release_tag: pull request list for {sha} is not a JSON array")
+    return [pull for pull in loaded if isinstance(pull, dict)]
+
+
+def opening_blocked(pending: list[Pending]) -> str | None:
+    """Why a new release pull request must not be opened yet, or None when it may be.
+
+    A merged release whose tag is not cut yet must be tagged first; otherwise a second
+    release pull request could carry the same version.
+    """
+    if not pending:
+        return None
+    versions = ", ".join(version for version, _ in pending)
+    return f"release {versions} is merged but not tagged yet; no new release pull request is opened until its tag is cut"
 
 
 def on_origin_main(root: Path, sha: str) -> bool:
@@ -178,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--cut", action="store_true")
+    mode.add_argument("--open-check", action="store_true", help="print 'open' or 'blocked' for the opener")
     parser.add_argument("--repo", required=True, help="ORG/REPO")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     args = parser.parse_args(argv)
@@ -188,6 +235,14 @@ def main(argv: list[str] | None = None) -> int:
         lambda sha: changelog_at(args.root, sha),
         local_tags(args.root),
     )
+    if args.open_check:
+        reason = opening_blocked(pending)
+        if reason is not None:
+            print(f"release_tag: {reason}", file=sys.stderr)
+            print("blocked")
+        else:
+            print("open")
+        return 0
     if not pending:
         print("release_tag: no release tag is pending", file=sys.stderr)
         return 0
@@ -199,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
             version,
             tag_exists=tag_exists(args.repo, version),
             on_main=on_origin_main(args.root, sha),
-            pull_titles=pull_titles(args.repo, sha),
+            pull_titles=release_titles(pulls_of(args.repo, sha), args.repo, sha),
         )
         if reason is not None:
             raise SystemExit(f"release_tag: {reason}")

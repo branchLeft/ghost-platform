@@ -85,9 +85,25 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # A merged release whose tag is not cut yet blocks a new release pull request, so the
+      # same version cannot be opened twice.
+      - name: Check that the last merged release is tagged
+        id: open
+        if: steps.app-check.outputs.ready == 'true'
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          state=$(python3 services/provisioning-controller/release/release_tag.py --open-check --repo "$REPOSITORY")
+          if [ "$state" = "open" ]; then
+            echo "allowed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::A merged release is not tagged yet; no release pull request is opened until its tag is cut."
+          fi
+
       - name: Work out the next release
         id: next
-        if: steps.app-check.outputs.ready == 'true'
+        if: steps.open.outputs.allowed == 'true'
         run: |
           set -euo pipefail
           version=$(python3 services/provisioning-controller/release/release_next.py --version)

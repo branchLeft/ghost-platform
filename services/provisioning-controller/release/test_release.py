@@ -230,5 +230,49 @@ class TagTest(unittest.TestCase):
         self.assertIn("no merged release pull request", reason)
 
 
+def _pull(**overrides: object) -> dict[str, object]:
+    """A merged release pull request, as the commits/{sha}/pulls endpoint returns it, with overrides."""
+    pull: dict[str, object] = {
+        "title": "Release provisioning-controller-v0.1.5",
+        "merged_at": "2026-12-19T10:00:00Z",
+        "merge_commit_sha": "c2",
+        "user": {"login": "branchleft-release[bot]"},
+        "head": {"ref": "release/provisioning-controller", "repo": {"full_name": "branchLeft/ghost-platform"}},
+        "base": {"ref": "main", "repo": {"full_name": "branchLeft/ghost-platform"}},
+    }
+    pull.update(overrides)
+    return pull
+
+
+class ReleasePullRequestTest(unittest.TestCase):
+    REPO = "branchLeft/ghost-platform"
+
+    def test_a_release_app_pull_request_from_this_repository_names_the_release(self) -> None:
+        self.assertEqual(tag.release_titles([_pull()], self.REPO, "c2"), ["Release provisioning-controller-v0.1.5"])
+
+    def test_a_fork_branch_with_the_same_name_does_not_count(self) -> None:
+        fork = _pull(head={"ref": "release/provisioning-controller", "repo": {"full_name": "someone/ghost-platform"}})
+        self.assertEqual(tag.release_titles([fork], self.REPO, "c2"), [])
+
+    def test_a_pull_request_by_another_author_does_not_count(self) -> None:
+        other = _pull(user={"login": "someone-else"})
+        self.assertEqual(tag.release_titles([other], self.REPO, "c2"), [])
+
+    def test_an_unmerged_or_other_commit_does_not_count(self) -> None:
+        self.assertEqual(tag.release_titles([_pull(merged_at=None)], self.REPO, "c2"), [])
+        self.assertEqual(tag.release_titles([_pull()], self.REPO, "c9"), [])
+
+
+class OpenerTest(unittest.TestCase):
+    def test_a_merged_untagged_release_blocks_a_new_release_pull_request(self) -> None:
+        reason = tag.opening_blocked([("v0.1.5", "c2")])
+        assert reason is not None
+        self.assertIn("v0.1.5", reason)
+        self.assertIn("not tagged yet", reason)
+
+    def test_nothing_pending_lets_the_release_pull_request_open(self) -> None:
+        self.assertIsNone(tag.opening_blocked([]))
+
+
 if __name__ == "__main__":
     unittest.main()
