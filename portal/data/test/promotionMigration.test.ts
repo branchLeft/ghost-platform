@@ -8,11 +8,7 @@ import { pgSchema, text, uuid } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { connect, enterRole } from '../src/db.js';
 import { migrateSchema } from '../src/migrate.js';
-import {
-  demoRequest,
-  moveApproval,
-  tenantRegister,
-} from '../src/schema.js';
+import { demoRequest, moveApproval, tenantRegister } from '../src/schema.js';
 import {
   ORG_A,
   ORG_B,
@@ -132,13 +128,19 @@ describe('migration 0031', () => {
         kind: oldTenantRegister.kind,
         zitadelOrgId: oldTenantRegister.zitadelOrgId,
       };
-      const before = await db.select(oldColumns).from(oldTenantRegister).orderBy(oldTenantRegister.tenantId);
+      const before = await db
+        .select(oldColumns)
+        .from(oldTenantRegister)
+        .orderBy(oldTenantRegister.tenantId);
       expect(before.length).toBeGreaterThanOrEqual(3);
 
       // The real migrator, over the full folder: applies 0031 and nothing else.
       await migrateSchema(pre, { migrationsTable: '__pre0031_migrations' });
 
-      const after = await db.select(oldColumns).from(oldTenantRegister).orderBy(oldTenantRegister.tenantId);
+      const after = await db
+        .select(oldColumns)
+        .from(oldTenantRegister)
+        .orderBy(oldTenantRegister.tenantId);
       expect(after).toEqual(before);
       const [promotions] = await db
         .select({ n: count() })
@@ -146,7 +148,9 @@ describe('migration 0031', () => {
         .where(isNotNull(tenantRegister.promotionId));
       expect(promotions).toEqual({ n: 0 });
       // Both seeded tenants of the fixture are still there, and the owner can approve for one.
-      expect(after.map((row) => row.tenantId)).toEqual(expect.arrayContaining([TENANT_A, TENANT_B]));
+      expect(after.map((row) => row.tenantId)).toEqual(
+        expect.arrayContaining([TENANT_A, TENANT_B])
+      );
     } finally {
       await pre.end();
       await dropDatabase(fx.admin, preDatabase);

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, count, eq, getTableColumns, isNotNull } from 'drizzle-orm';
 import { pgSchema, text, uuid } from 'drizzle-orm/pg-core';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -66,7 +66,12 @@ async function asRole<T>(
     });
     return { value };
   } catch (error) {
-    if (process.env['DBG']) console.log('DBG', (error as Error).message, JSON.stringify((error as {cause?:unknown}).cause ?? {}).slice(0,300));
+    if (process.env['DBG'])
+      console.log(
+        'DBG',
+        (error as Error).message,
+        JSON.stringify((error as { cause?: unknown }).cause ?? {}).slice(0, 300)
+      );
     return { code: sqlState(error) };
   }
 }
@@ -208,7 +213,9 @@ async function signedUpDemo(
 }
 
 /** The controller's reads of an approval's facts, as the controller login may read them. */
-function marksOf(requestId: string): Promise<Outcome<{ kind: string; approvalId: string | null }[]>> {
+function marksOf(
+  requestId: string
+): Promise<Outcome<{ kind: string; approvalId: string | null }[]>> {
   return asRole(fx.controller, 'portal_controller', (tx) =>
     tx
       .select({ kind: controllerFact.kind, approvalId: controllerFact.approvalId })
@@ -311,7 +318,11 @@ describe("the whole move of a demo to a customer's own site", () => {
     // 5. The owner's login reads why, and approves again: a new row under a new id.
     const why = await asRole(fx.owner, 'portal_owner', (tx) =>
       tx
-        .select({ kind: controllerFact.kind, step: controllerFact.step, reason: controllerFact.reason })
+        .select({
+          kind: controllerFact.kind,
+          step: controllerFact.step,
+          reason: controllerFact.reason,
+        })
         .from(controllerFact)
         .where(eq(controllerFact.approvalId, first.approvalId))
     );
@@ -399,11 +410,7 @@ describe("the whole move of a demo to a customer's own site", () => {
         })
         .from(controllerFact)
         .where(isNotNull(controllerFact.hostname))
-        .orderBy(
-          asc(controllerFact.hostname),
-          controllerFact.recordedAt,
-          controllerFact.factId
-        )
+        .orderBy(asc(controllerFact.hostname), controllerFact.recordedAt, controllerFact.factId)
     );
     expect(nameStates.value).toEqual(
       expect.arrayContaining([
@@ -416,7 +423,10 @@ describe("the whole move of a demo to a customer's own site", () => {
     await provisioner.transition(demoId, 'PROMOTED');
     await provisioner.retireHostname(label);
     const holders = await asRole(fx.provisioner, 'portal_provisioner', (tx) =>
-      tx.select({ demoId: demoSlotBinding.demoId }).from(demoSlotBinding).where(eq(demoSlotBinding.slot, 2))
+      tx
+        .select({ demoId: demoSlotBinding.demoId })
+        .from(demoSlotBinding)
+        .where(eq(demoSlotBinding.slot, 2))
     );
     expect(holders.value).toEqual([{ demoId }]);
     const retired = await connect(fx.admin)
@@ -461,15 +471,32 @@ describe("the whole move of a demo to a customer's own site", () => {
     // The customer's role holds no privilege on either table, on any column it can name: each
     // read or write the grants must refuse is attempted through the ORM, and refused.
     const attempts: ((tx: Tx) => PromiseLike<unknown>)[] = [
-      (tx) => tx.select().from(moveApproval),
-      (tx) => tx.select().from(controllerFact),
-      (tx) => tx.select({ signature: moveApproval.signature }).from(moveApproval),
-      (tx) => tx.select({ hostname: controllerFact.hostname }).from(controllerFact),
+      (tx) =>
+        tx.insert(moveApproval).values({
+          approvalId: randomUUID(),
+          requestId: randomUUID(),
+          tenantId,
+          demoId,
+          consentId: randomUUID(),
+          consentRecordedAt: new Date('2026-12-21T09:00:00Z'),
+          consentWordingVersion: 'w',
+          approvedAt: new Date('2026-12-21T10:00:00Z'),
+          expiresAt: new Date('2026-12-22T10:00:00Z'),
+          state: 'live',
+        }),
+      (tx) => tx.insert(controllerFact).values({ kind: 'failed' }),
       (tx) => tx.update(moveApproval).set({ state: 'ended' }),
       (tx) => tx.update(controllerFact).set({ hostname: 'x' }),
       (tx) => tx.delete(moveApproval),
       (tx) => tx.delete(controllerFact),
     ];
+    // Every column of both tables, read and written one at a time: none is granted to the customer.
+    for (const table of [moveApproval, controllerFact]) {
+      for (const [key, column] of Object.entries(getTableColumns(table))) {
+        attempts.push((tx) => tx.select({ value: column }).from(table));
+        attempts.push((tx) => tx.update(table).set({ [key]: column }));
+      }
+    }
     for (const attempt of attempts) {
       const refused = await asRole(fx.tenant, 'portal_tenant', async (tx) => {
         // The tenant's policies read the tenant the session is bound to; the grant refusal is the point.
@@ -510,7 +537,9 @@ describe("the whole move of a demo to a customer's own site", () => {
     expect(
       (
         await asRole(fx.controller, 'portal_controller', (tx) =>
-          tx.insert(controllerWrites).values({ kind: 'promoted', requestId, approvalId: a.approvalId })
+          tx
+            .insert(controllerWrites)
+            .values({ kind: 'promoted', requestId, approvalId: a.approvalId })
         )
       ).code
     ).toBeUndefined();

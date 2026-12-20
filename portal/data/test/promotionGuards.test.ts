@@ -77,7 +77,8 @@ type FactRow = typeof controllerFact.$inferInsert;
 /** The database's own error for a failed statement, found under the ORM's wrapper. */
 function refusalOf(error: unknown): Refusal {
   const found: Refusal = {};
-  let current = error as { code?: unknown; constraint?: unknown; message?: unknown; cause?: unknown } | undefined;
+  let current = error as
+    { code?: unknown; constraint?: unknown; message?: unknown; cause?: unknown } | undefined;
   while (current !== undefined && current !== null) {
     if (typeof current.code === 'string') found.code = current.code;
     if (typeof current.constraint === 'string') found.constraint = current.constraint;
@@ -317,9 +318,13 @@ const cases: readonly Case[] = [
     triggersOff: [FACT],
     prepare: async (tx) => {
       const id = randomUUID();
-      await tx.insert(controllerFact).values({ factId: id, kind: 'name_published', hostname: 'one-name' });
+      await tx
+        .insert(controllerFact)
+        .values({ factId: id, kind: 'name_published', hostname: 'one-name' });
       return (t) =>
-        t.insert(controllerFact).values({ factId: id, kind: 'name_published', hostname: 'another-name' });
+        t
+          .insert(controllerFact)
+          .values({ factId: id, kind: 'name_published', hostname: 'another-name' });
     },
     refusedBy: { constraint: 'controller_fact_pkey' },
   },
@@ -361,7 +366,10 @@ const cases: readonly Case[] = [
     prepare: async (tx) => {
       const s = await seed(tx);
       await approve(tx, s, { state: 'live' });
-      await tx.update(moveApproval).set({ state: 'ended' }).where(eq(moveApproval.approvalId, s.approvalId));
+      await tx
+        .update(moveApproval)
+        .set({ state: 'ended' })
+        .where(eq(moveApproval.approvalId, s.approvalId));
       return factAttempt({ kind: 'promoted', requestId: s.requestId, approvalId: s.approvalId });
     },
     refusedBy: { message: 'the approval does not fit this mark' },
@@ -374,7 +382,10 @@ const cases: readonly Case[] = [
       await approve(tx, s);
       await fact(tx, { kind: 'promoted', requestId: s.requestId, approvalId: s.approvalId });
       const next = { ...s, approvalId: randomUUID() };
-      await tx.update(moveApproval).set({ state: 'ended' }).where(eq(moveApproval.approvalId, s.approvalId));
+      await tx
+        .update(moveApproval)
+        .set({ state: 'ended' })
+        .where(eq(moveApproval.approvalId, s.approvalId));
       // The only way to a second approval after PROMOTED is the table's own guard being off, so
       // the second row is written with it off, and the mark is tried with it back on.
       await ddl(tx, 'ALTER TABLE portal.move_approval DISABLE TRIGGER USER');
@@ -425,7 +436,10 @@ const cases: readonly Case[] = [
       const s = await seed(tx);
       await approve(tx, s);
       await fact(tx, { kind: 'promoted', requestId: s.requestId, approvalId: s.approvalId });
-      await tx.update(moveApproval).set({ state: 'ended' }).where(eq(moveApproval.approvalId, s.approvalId));
+      await tx
+        .update(moveApproval)
+        .set({ state: 'ended' })
+        .where(eq(moveApproval.approvalId, s.approvalId));
       return approvalAttempt({ ...s, approvalId: randomUUID() });
     },
     refusedBy: { message: 'the request is already PROMOTED' },
@@ -492,7 +506,10 @@ const cases: readonly Case[] = [
     prepare: async (tx) => {
       const s = await seed(tx);
       await approve(tx, s);
-      await tx.update(tenantRegister).set({ promotionId: s.requestId }).where(eq(tenantRegister.tenantId, s.tenantId));
+      await tx
+        .update(tenantRegister)
+        .set({ promotionId: s.requestId })
+        .where(eq(tenantRegister.tenantId, s.tenantId));
       const other = { ...s, requestId: randomUUID(), approvalId: randomUUID() };
       await approve(tx, other);
       return (t) =>
@@ -618,14 +635,19 @@ describe('every rule on the approvals and marks goes red without it', () => {
   }, 120000);
 
   it("an approval for a tenant with no single live demo is refused in words, and one naming another person's demo is refused", async () => {
-    await fx.adminDb.transaction(async (tx) => {
-      const s = await seed(tx);
-      await tx.update(tenantRegister).set({ demoId: null }).where(eq(tenantRegister.tenantId, s.tenantId));
-      const refusal = await attemptOnce(tx, approvalAttempt(s));
-      expect(refusal.message).toContain('the tenant came from no single live demo');
-      throw new Rollback();
-    }).catch((error: unknown) => {
-      if (!(error instanceof Rollback)) throw error;
-    });
+    await fx.adminDb
+      .transaction(async (tx) => {
+        const s = await seed(tx);
+        await tx
+          .update(tenantRegister)
+          .set({ demoId: null })
+          .where(eq(tenantRegister.tenantId, s.tenantId));
+        const refusal = await attemptOnce(tx, approvalAttempt(s));
+        expect(refusal.message).toContain('the tenant came from no single live demo');
+        throw new Rollback();
+      })
+      .catch((error: unknown) => {
+        if (!(error instanceof Rollback)) throw error;
+      });
   });
 });
