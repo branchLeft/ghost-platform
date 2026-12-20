@@ -143,7 +143,10 @@ export function createHandlers(
       // store records or changes anything, is that the tenant has accepted the
       // current documents; a read that fails rejects here and records nothing.
       const waiting = store.getRequest(request.path.id);
-      if (waiting?.tier === 'essentials' && (waiting.state === 'pending' || waiting.state === 'failed')) {
+      if (
+        waiting?.tier === 'essentials' &&
+        (waiting.state === 'pending' || waiting.state === 'failed')
+      ) {
         let pending: readonly AcceptableDocument[];
         try {
           pending = await documents.pending(waiting.tenant_id);
@@ -178,12 +181,7 @@ export function createHandlers(
           return { status: 409, body: { code: 'demo-id-unavailable' } };
         }
       }
-      const outcome = store.approve(
-        request.path.id,
-        request.body?.signup_address,
-        slug,
-        demoId
-      );
+      const outcome = store.approve(request.path.id, request.body?.signup_address, slug, demoId);
       switch (outcome.kind) {
         case 'approved':
           return { status: 200, body: outcome.request };

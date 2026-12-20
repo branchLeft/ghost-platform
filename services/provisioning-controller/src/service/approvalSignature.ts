@@ -64,13 +64,13 @@ export interface SigningConfig {
  *   Error naming APPROVAL_SIGNING_KEY_FILE: the switch is on and no key file is given.
  */
 export function loadSigningConfig(
-  environment: Readonly<Record<string, string | undefined>>,
+  environment: Readonly<Record<string, string | undefined>>
 ): SigningConfig {
   const enabled = environment[SIGNING_ENABLED_VARIABLE] === 'on';
   const keyPath = environment[SIGNING_KEY_VARIABLE];
   if (enabled && (keyPath === undefined || keyPath === '')) {
     throw new Error(
-      `${SIGNING_KEY_VARIABLE} is required when ${SIGNING_ENABLED_VARIABLE} is on (approval-key-missing)`,
+      `${SIGNING_KEY_VARIABLE} is required when ${SIGNING_ENABLED_VARIABLE} is on (approval-key-missing)`
     );
   }
   return keyPath === undefined || keyPath === '' ? { enabled } : { enabled, keyPath };
@@ -88,7 +88,7 @@ export function canonicalApproval(fields: SignedApproval): string {
   }
   return JSON.stringify(sorted).replace(
     /[\u007f-\uffff]/g,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
   );
 }
 
