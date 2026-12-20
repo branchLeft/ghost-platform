@@ -123,7 +123,7 @@ describe('the source of tenants is chosen by explicit configuration', () => {
       PROVISIONING_REGISTER_DB_TLS: 'off',
     });
     expect(config.registerDatabase?.database).toMatchObject({ host: '/run/api-socket' });
-    expect(config.registerDatabase?.database.tls).toBe('off');
+    expect(config.registerDatabase?.database.tls).toBeUndefined();
   });
 
   it('does not start on the file when the database was asked for, or on nothing', () => {
