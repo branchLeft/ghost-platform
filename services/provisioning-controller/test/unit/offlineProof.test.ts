@@ -17,16 +17,22 @@ import {
 
 const sha = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
 
-const MANIFEST = Buffer.from('{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json"}');
+const MANIFEST = Buffer.from(
+  '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json"}'
+);
 const DIGEST_HEX = sha(MANIFEST);
 const DIGEST = `sha256:${DIGEST_HEX}`;
 const IMAGE = `${TENANT_IMAGE}@${DIGEST}`;
-const BUNDLE = Buffer.from('{"mediaType":"application/vnd.dev.sigstore.bundle+json;version=0.3"}\n');
+const BUNDLE = Buffer.from(
+  '{"mediaType":"application/vnd.dev.sigstore.bundle+json;version=0.3"}\n'
+);
 const MANIFEST_KEY = `${ATTESTATIONS_PREFIX}${DIGEST_HEX}/manifest.${sha(MANIFEST)}.json`;
 const BUNDLE_KEY = `${ATTESTATIONS_PREFIX}${DIGEST_HEX}/bundle.${sha(BUNDLE)}.jsonl`;
 const INDEX_KEY = `${ATTESTATIONS_PREFIX}index/v1.2.3-${DIGEST_HEX}.json`;
 
-function indexBody(over: { digest?: string; manifestKey?: string; bundleSha?: string } = {}): Buffer {
+function indexBody(
+  over: { digest?: string; manifestKey?: string; bundleSha?: string } = {}
+): Buffer {
   return Buffer.from(
     JSON.stringify({
       schema: 'release-attestation-index/v1',
@@ -178,7 +184,10 @@ describe('SlotDeployHost offline proof', () => {
     inputs: { slot: 'slot-one', imageDigest: DIGEST },
   });
 
-  function host(objects: Record<string, Buffer>, reply: { code: number; stdout: string; stderr?: string }) {
+  function host(
+    objects: Record<string, Buffer>,
+    reply: { code: number; stdout: string; stderr?: string }
+  ) {
     const deploys: string[] = [];
     const proofs: string[] = [];
     const fallback: HostEntryPoint = { run: async () => undefined };
@@ -226,7 +235,10 @@ describe('SlotDeployHost offline proof', () => {
   });
 
   it('refuses a missing proof before any host call or deploy', async () => {
-    const { h, deploys, proofs } = host({}, { code: 0, stdout: `prefetch=done\nattestation=pass digest=${DIGEST}\n` });
+    const { h, deploys, proofs } = host(
+      {},
+      { code: 0, stdout: `prefetch=done\nattestation=pass digest=${DIGEST}\n` }
+    );
     const error = await h.run(firstDeploy()).catch((e: unknown) => e);
     expect((error as ProofRefusedError).reason).toBe('proof-missing');
     expect(proofs).toEqual([]);
@@ -236,7 +248,10 @@ describe('SlotDeployHost offline proof', () => {
   it('refuses a proof for another digest before any host call or deploy', async () => {
     const s = good();
     s[INDEX_KEY] = indexBody({ digest: `sha256:${'ef'.repeat(32)}` });
-    const { h, deploys, proofs } = host(s, { code: 0, stdout: `prefetch=done\nattestation=pass digest=${DIGEST}\n` });
+    const { h, deploys, proofs } = host(s, {
+      code: 0,
+      stdout: `prefetch=done\nattestation=pass digest=${DIGEST}\n`,
+    });
     const error = await h.run(firstDeploy()).catch((e: unknown) => e);
     expect((error as ProofRefusedError).reason).toBe('proof-digest');
     expect(proofs).toEqual([]);
@@ -283,7 +298,10 @@ describe('SlotDeployHost offline proof', () => {
   });
 
   it('deploys only after the host confirms prefetch=done for the proof', async () => {
-    const { h, deploys, proofs } = host(good(), { code: 0, stdout: `prefetch=done\nattestation=pass digest=${DIGEST}\n` });
+    const { h, deploys, proofs } = host(good(), {
+      code: 0,
+      stdout: `prefetch=done\nattestation=pass digest=${DIGEST}\n`,
+    });
     await h.run(firstDeploy());
     expect(proofs).toEqual([`slot-one ${IMAGE} ${String(MANIFEST.length)}`]);
     expect(deploys).toEqual([IMAGE]);

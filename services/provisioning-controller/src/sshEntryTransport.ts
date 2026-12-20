@@ -201,7 +201,10 @@ export function invalidSshSettings(config: SshEntryConfig): string[] {
     const o = config.offlineAttestation;
     if (typeof o !== 'object' || o === null) bad.push('offlineAttestation');
     else {
-      if (typeof o.endpoint !== 'string' || !/^https:\/\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?$/.test(o.endpoint)) {
+      if (
+        typeof o.endpoint !== 'string' ||
+        !/^https:\/\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?$/.test(o.endpoint)
+      ) {
         bad.push('offlineAttestation.endpoint');
       }
       if (typeof o.bucket !== 'string' || !/^[a-z0-9][a-z0-9.-]{2,62}$/.test(o.bucket)) {
@@ -210,7 +213,11 @@ export function invalidSshSettings(config: SshEntryConfig): string[] {
       if (typeof o.region !== 'string' || !/^[a-z0-9-]{2,32}$/.test(o.region)) {
         bad.push('offlineAttestation.region');
       }
-      if (typeof o.credentialsFile !== 'string' || !SAFE_PATH.test(o.credentialsFile) || o.credentialsFile.split('/').includes('..')) {
+      if (
+        typeof o.credentialsFile !== 'string' ||
+        !SAFE_PATH.test(o.credentialsFile) ||
+        o.credentialsFile.split('/').includes('..')
+      ) {
         bad.push('offlineAttestation.credentialsFile');
       }
     }
@@ -413,13 +420,19 @@ export class SshEntryTransport {
     let input: Buffer;
     try {
       if (!this.verbs.includes('prefetch')) {
-        throw new SshTransportRefusedError('invalid-request', 'The verb is not one the host accepts.');
+        throw new SshTransportRefusedError(
+          'invalid-request',
+          'The verb is not one the host accepts.'
+        );
       }
       if (typeof slug !== 'string' || !SLUG.test(slug)) {
         throw new SshTransportRefusedError('invalid-request', 'The slug is not a valid slot name.');
       }
       if (!IMAGE_REFERENCE.test(image)) {
-        throw new SshTransportRefusedError('invalid-request', 'The image is not one digest-pinned reference.');
+        throw new SshTransportRefusedError(
+          'invalid-request',
+          'The image is not one digest-pinned reference.'
+        );
       }
       input = Buffer.from(proofRequestBody(image, proof), 'utf8');
       argv = this.argvFor('prefetch', slug);

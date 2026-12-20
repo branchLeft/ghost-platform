@@ -29,7 +29,9 @@ const HEX = '[0-9a-f]{64}';
 const INDEX_KEY = new RegExp(
   `^${ATTESTATIONS_PREFIX}index/v[0-9]+\\.[0-9]+\\.[0-9]+-(${HEX})\\.json$`
 );
-const OBJECT_KEY = new RegExp(`^${ATTESTATIONS_PREFIX}(${HEX})/(manifest|bundle)\\.(${HEX})\\.(json|jsonl)$`);
+const OBJECT_KEY = new RegExp(
+  `^${ATTESTATIONS_PREFIX}(${HEX})/(manifest|bundle)\\.(${HEX})\\.(json|jsonl)$`
+);
 
 /** The refusals the plan stops on, each named by its fixed word. */
 export type ProofReason =
@@ -99,7 +101,8 @@ export function proofRequestBody(image: string, proof: OfflineProof): string {
     manifest: proof.manifest.toString('base64'),
     bundle: proof.bundle.toString('base64'),
   });
-  if (Buffer.byteLength(body, 'utf8') > MAX_PROOF_REQUEST_BYTES) throw new ProofRefusedError('proof-too-large');
+  if (Buffer.byteLength(body, 'utf8') > MAX_PROOF_REQUEST_BYTES)
+    throw new ProofRefusedError('proof-too-large');
   return body;
 }
 
@@ -125,11 +128,13 @@ function indexEntryOf(text: string): IndexObject {
   if (typeof tenant !== 'object' || tenant === null) throw new ProofRefusedError('proof-digest');
   const digest = (tenant as { digest?: unknown }).digest;
   const objects = (tenant as { objects?: unknown }).objects;
-  if (typeof digest !== 'string' || !Array.isArray(objects)) throw new ProofRefusedError('proof-index');
+  if (typeof digest !== 'string' || !Array.isArray(objects))
+    throw new ProofRefusedError('proof-index');
   const listed = objects.map((o: unknown) => {
     const key = (o as { key?: unknown }).key;
     const sha = (o as { sha256?: unknown }).sha256;
-    if (typeof key !== 'string' || typeof sha !== 'string') throw new ProofRefusedError('proof-index');
+    if (typeof key !== 'string' || typeof sha !== 'string')
+      throw new ProofRefusedError('proof-index');
     return { key, sha256: sha };
   });
   return { digest, objects: listed };
@@ -141,7 +146,10 @@ function indexEntryOf(text: string): IndexObject {
  * a manifest or bundle under this digest, be no larger than the limit, and hash to the sha256 the
  * index gives. The manifest's own sha256 must be the digest.
  */
-export async function readOfflineProof(store: ProofObjectStore, digest: string): Promise<OfflineProof> {
+export async function readOfflineProof(
+  store: ProofObjectStore,
+  digest: string
+): Promise<OfflineProof> {
   const hex = digest.replace(/^sha256:/, '');
   const indexKeys = (await store.list(`${ATTESTATIONS_PREFIX}index/`)).filter(
     (key) => INDEX_KEY.exec(key)?.[1] === hex
@@ -149,7 +157,8 @@ export async function readOfflineProof(store: ProofObjectStore, digest: string):
   if (indexKeys.length === 0) throw new ProofRefusedError('proof-missing');
   if (indexKeys.length > 1) throw new ProofRefusedError('proof-ambiguous');
   const indexKey = indexKeys[0] ?? '';
-  if ((await store.size(indexKey)) > MAX_PROOF_OBJECT_BYTES) throw new ProofRefusedError('proof-too-large');
+  if ((await store.size(indexKey)) > MAX_PROOF_OBJECT_BYTES)
+    throw new ProofRefusedError('proof-too-large');
   const index = indexEntryOf((await store.get(indexKey)).toString('utf8'));
   if (index.digest !== `sha256:${hex}`) throw new ProofRefusedError('proof-digest');
 
@@ -168,7 +177,8 @@ export async function readOfflineProof(store: ProofObjectStore, digest: string):
 }
 
 async function fetchChecked(store: ProofObjectStore, key: string, sha256: string): Promise<Buffer> {
-  if ((await store.size(key)) > MAX_PROOF_OBJECT_BYTES) throw new ProofRefusedError('proof-too-large');
+  if ((await store.size(key)) > MAX_PROOF_OBJECT_BYTES)
+    throw new ProofRefusedError('proof-too-large');
   const bytes = await store.get(key);
   if (sha256Hex(bytes) !== sha256) throw new ProofRefusedError('proof-mismatch');
   return bytes;
@@ -211,7 +221,8 @@ export class AwsCliProofStore implements ProofObjectStore {
         ['s3api', '--endpoint-url', this.options.endpoint, '--output', 'json', ...args],
         { env, maxBuffer: 1024 * 1024, timeout: 120_000 },
         (error, stdout) => {
-          if (error) reject(new Error(`storage read failed (exit ${String(error.code ?? 'signal')})`));
+          if (error)
+            reject(new Error(`storage read failed (exit ${String(error.code ?? 'signal')})`));
           else resolve(stdout);
         }
       );
@@ -220,14 +231,28 @@ export class AwsCliProofStore implements ProofObjectStore {
 
   async list(prefix: string): Promise<string[]> {
     const out = await this.aws([
-      'list-objects-v2', '--bucket', this.options.bucket, '--prefix', prefix, '--query', 'Contents[].Key',
+      'list-objects-v2',
+      '--bucket',
+      this.options.bucket,
+      '--prefix',
+      prefix,
+      '--query',
+      'Contents[].Key',
     ]);
     const keys: unknown = out.trim() === '' || out.trim() === 'null' ? [] : JSON.parse(out);
     return Array.isArray(keys) ? keys.filter((k): k is string => typeof k === 'string') : [];
   }
 
   async size(key: string): Promise<number> {
-    const out = await this.aws(['head-object', '--bucket', this.options.bucket, '--key', key, '--query', 'ContentLength']);
+    const out = await this.aws([
+      'head-object',
+      '--bucket',
+      this.options.bucket,
+      '--key',
+      key,
+      '--query',
+      'ContentLength',
+    ]);
     const n = Number(JSON.parse(out));
     if (!Number.isFinite(n)) throw new Error('storage read failed (no size)');
     return n;
