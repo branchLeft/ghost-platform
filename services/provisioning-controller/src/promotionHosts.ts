@@ -200,8 +200,8 @@ export interface DemoExportReply extends EntryReply {
 
 export interface DemoExportTransport {
   exportApproved(slot: string, attemptId: string, document: string): Promise<DemoExportReply>;
-  /** Deletes the kept bundle for this promotion and attempt: the same checks as the export, harmless when repeated. */
-  discardBundle?(slot: string, attemptId: string, document: string): Promise<void>;
+  /** Deletes the kept bundle for this slot, promotion and attempt; the host checks them against its record. Harmless when repeated. */
+  discardBundle?(slot: string, promotionId: string, attemptId: string): Promise<void>;
 }
 
 /**
@@ -212,8 +212,7 @@ export interface BundlePipe {
   pipe(transfer: {
     readonly demoSlot: string;
     readonly attemptId: string;
-    /** The approval document, sent again for `send-bundle` to check the same promotion and attempt. */
-    readonly document: string;
+    readonly promotionId: string;
     readonly tenantSlug: string;
     /** The import's first line. */
     readonly header: string;
@@ -629,12 +628,6 @@ async function serve(
           demoOrigin: await deps.source.demoOriginOf(id.record.demo_id),
           named,
         });
-        const document = buildApprovalDocument(id.record, {
-          demoSlot: id.binding.exportSlot,
-          attemptId: stored.attemptId,
-          recipient,
-          now: deps.now(),
-        });
         // `send-bundle` refuses once the approval has expired: so does the controller, before any byte moves.
         await requireExportWindow(deps, id);
         if (!sent) await deps.ledger.append({ promotionId, step: 'import-sent', at: at() });
@@ -642,7 +635,7 @@ async function serve(
           await deps.transfer.pipe({
             demoSlot: id.binding.exportSlot,
             attemptId: stored.attemptId,
-            document: JSON.stringify(document),
+            promotionId,
             tenantSlug: id.slot,
             header,
             length: named.length,
@@ -737,19 +730,12 @@ async function holds(deps: PromotionDeps, request: StepRequest): Promise<boolean
  */
 async function discardBundle(deps: PromotionDeps, promotionId: string, history: History): Promise<void> {
   const stored = history[lastIndexOf(history, ['bundle-stored'])];
-  const recipient = keyOf(history);
-  if (deps.demo.discardBundle === undefined || stored?.attemptId === undefined || recipient === undefined) return;
+  if (deps.demo.discardBundle === undefined || stored?.attemptId === undefined) return;
   try {
     const record = await deps.source.record(promotionId);
-    if (record === undefined || record.approval === null) return;
+    if (record === undefined) return;
     const binding = await deps.source.demoBindingOf(record.demo_id);
-    const document = buildApprovalDocument(record, {
-      demoSlot: binding.exportSlot,
-      attemptId: stored.attemptId,
-      recipient,
-      now: deps.now(),
-    });
-    await deps.demo.discardBundle(binding.exportSlot, stored.attemptId, JSON.stringify(document));
+    await deps.demo.discardBundle(binding.exportSlot, promotionId, stored.attemptId);
   } catch {
     // Not fatal: the demo server's timer deletes any bundle older than 7 days.
   }

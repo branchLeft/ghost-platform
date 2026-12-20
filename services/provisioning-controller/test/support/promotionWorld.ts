@@ -137,6 +137,14 @@ export class PromotionWorld {
     if (this.dead) throw new Killed();
   }
 
+  /** A write by the controller's own files (ledger, marks): counted, and where a generated death can land. */
+  fileWrite(label: string): void {
+    this.tick(label);
+  }
+
+  /** Whether the controller's own file writes are counted and can be killed. */
+  countFileWrites = false;
+
   private tick(label: string): void {
     this.writes += 1;
     this.log.push(`write:${label}`);
@@ -282,7 +290,7 @@ export class PromotionWorld {
 
   /** The demo host's discard-bundle: the kept bundle for that attempt goes; repeated is harmless. */
   readonly discard: string[] = [];
-  readonly discardBundle = async (slot: string, attemptId: string, _document: string): Promise<void> => {
+  readonly discardBundle = async (slot: string, _promotionId: string, attemptId: string): Promise<void> => {
     this.guard();
     this.log.push(`discard-bundle ${slot} ${attemptId}`);
     this.discard.push(attemptId);
@@ -293,18 +301,15 @@ export class PromotionWorld {
   readonly pipe = async (t: {
     demoSlot: string;
     attemptId: string;
-    document: string;
+    promotionId: string;
     tenantSlug: string;
     header: string;
     length: number;
   }): Promise<Reply> => {
     this.guard();
-    this.log.push(`send-bundle ${t.demoSlot} ${t.attemptId}`);
-    const command = exportParseCommand(`export-approved ${t.demoSlot} ${t.attemptId}`);
+    this.log.push(`send-bundle ${t.demoSlot} ${t.promotionId} ${t.attemptId}`);
     const bytes = this.bundlesAtDemo.get(t.attemptId);
-    if (command === undefined || bytes === undefined) return { code: 2, stdout: '', stderr: 'refused reason=no-bundle\n' };
-    const verdict = exportParseDocument(t.document, command, { demoId: DEMO_ID }, NOW);
-    if (!verdict.ok) return { code: 2, stdout: '', stderr: `refused reason=${verdict.reason}\n` };
+    if (t.promotionId !== PROMO || bytes === undefined) return { code: 2, stdout: '', stderr: 'refused reason=no-finished-bundle\n' };
     return this.tenantStream(t.tenantSlug, t.header, bytes);
   };
 

@@ -25,6 +25,8 @@ export const TENANT_VERB_TIMEOUT_MS = 120_000;
 export const DEFAULT_EXPORT_TIMEOUT_MS = 30 * 60 * 1000;
 
 const SLOT = /^demo-[0-9]{1,2}$/;
+/** The host's own shape for a promotion id (shared-infra#1675). */
+const PROMOTION = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 const ATTEMPT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const refused = (message: string): SshTransportRefusedError => new SshTransportRefusedError('invalid-request', message);
 
@@ -89,11 +91,10 @@ export function createDemoExportTransport(
       const named = reply.code === 0 ? parseBundleNamed(reply.stdout) : undefined;
       return named === undefined ? reply : { ...reply, bundle: named };
     },
-    async discardBundle(slot, attemptId, document): Promise<void> {
-      if (!SLOT.test(slot) || !ATTEMPT.test(attemptId)) throw refused('The slot or the attempt is not well formed.');
-      const body = Buffer.from(document, 'utf8');
-      if (body.length === 0 || body.length > EXPORT_DOCUMENT_MAX_BYTES) throw refused('The document is over its limit.');
-      const reply = await ssh.runWords(['discard-bundle', slot, attemptId], body, {
+    async discardBundle(slot, promotionId, attemptId): Promise<void> {
+      if (!SLOT.test(slot) || !ATTEMPT.test(attemptId) || !PROMOTION.test(promotionId)) throw refused('The slot, promotion or attempt is not well formed.');
+      // The host checks the record it kept for the attempt: no document, no standard input.
+      const reply = await ssh.runWords(['discard-bundle', slot, promotionId, attemptId], Buffer.alloc(0), {
         timeoutMs: options.exportTimeoutMs ?? DEFAULT_EXPORT_TIMEOUT_MS,
         maxOutputBytes: PROMOTION_REPLY_MAX_BYTES,
       });
@@ -112,7 +113,7 @@ export const TRANSFER_TOTAL_MS = 15 * 60 * 1000;
 export const TRANSFER_IDLE_MS = 60 * 1000;
 
 /**
- * The demo host's `send-bundle` piped straight into the tenant host's `import`: the document in,
+ * The demo host's `send-bundle` piped straight into the tenant host's `import`: the words in (slot, promotion, attempt: the host checks its own record),
  * the encrypted bundle out, the header and then every byte on to the tenant host as it arrives, with
  * the stream's own back pressure. Nothing is stored and no more than a chunk is held. A stream that
  * stops, runs long or short, or whose demo side fails is ended on both sides and is a failure: the
@@ -126,13 +127,12 @@ export function createBundlePipe(
   return {
     pipe(t): Promise<SshEntryReply> {
       if (!SLOT.test(t.demoSlot) || !ATTEMPT.test(t.attemptId)) throw refused('The slot or the attempt is not well formed.');
-      const document = Buffer.from(t.document, 'utf8');
-      if (document.length === 0 || document.length > EXPORT_DOCUMENT_MAX_BYTES) throw refused('The document is over its limit.');
+      if (!PROMOTION.test(t.promotionId)) throw refused('The promotion id is not well formed.');
       const header = Buffer.from(t.header, 'utf8');
       const oneLine = t.header.endsWith('\n') && t.header.indexOf('\n') === t.header.length - 1;
       if (!oneLine || header.length > IMPORT_HEADER_MAX_BYTES) throw refused('The import header is not one short line.');
       if (!Number.isInteger(t.length) || t.length <= 0 || t.length > MAX_BUNDLE_BYTES) throw refused('The bundle length is not usable.');
-      const demo = demoSsh.startWords(['send-bundle', t.demoSlot, t.attemptId]);
+      const demo = demoSsh.startWords(['send-bundle', t.demoSlot, t.promotionId, t.attemptId]);
       let tenant: ReturnType<SshEntryTransport['startWords']>;
       try {
         tenant = tenantSsh.startWords(['import', t.tenantSlug]);
@@ -173,7 +173,7 @@ export function createBundlePipe(
         touch();
         demo.stdin.on('error', () => undefined);
         tenant.stdin.on('error', () => undefined);
-        demo.stdin.end(document);
+        demo.stdin.end();
         tenant.stdin.write(header);
         demo.stdout.on('data', (chunk: Buffer) => {
           received += chunk.length;

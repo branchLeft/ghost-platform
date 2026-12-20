@@ -70,14 +70,21 @@ describe('the tenant host’s small verbs', () => {
   });
 });
 
+/** Golden: the command shapes shared-infra#1675 (65834959) accepts, as its own patterns write them. */
+const SLOT_PATTERN = 'demo-[0-9]{1,2}';
+const ID_PATTERN = '[A-Za-z0-9][A-Za-z0-9-]{7,63}';
+const SEND_GOLDEN = new RegExp(`^send-bundle ${SLOT_PATTERN} ${ID_PATTERN} ${ID_PATTERN}$`);
+const DISCARD_GOLDEN = new RegExp(`^discard-bundle ${SLOT_PATTERN} ${ID_PATTERN} ${ID_PATTERN}$`);
+
 describe('the demo host’s discard-bundle', () => {
-  it('sends the three words and the document, and is an error when the host does not discard', async () => {
+  it('sends exactly the words the host accepts, with nothing on standard input, and refuses a bad answer', async () => {
     const ok = await fake('d', 'echo discarded');
-    await createDemoExportTransport(ssh(ok, EXPORT_ENTRY_VERBS)).discardBundle?.('demo-3', ATTEMPT, '{"a":1}');
-    expect(await words('d')).toEqual(['discard-bundle', 'demo-3', ATTEMPT]);
-    expect(await readFile(join(dir, 'd.stdin'), 'utf8')).toBe('{"a":1}');
-    const no = await fake('d2', 'echo "refused reason=expired" >&2; exit 2');
-    await expect(createDemoExportTransport(ssh(no, EXPORT_ENTRY_VERBS)).discardBundle?.('demo-3', ATTEMPT, '{}')).rejects.toBeInstanceOf(SshTransportRefusedError);
+    await createDemoExportTransport(ssh(ok, EXPORT_ENTRY_VERBS)).discardBundle?.('demo-3', PROMO, ATTEMPT);
+    const sent = (await readFile(join(dir, 'd.argv'), 'utf8')).trim().split('\n').slice(-4).join(' ');
+    expect(sent).toMatch(DISCARD_GOLDEN);
+    expect(await readFile(join(dir, 'd.stdin'), 'utf8')).toBe('');
+    const no = await fake('d2', 'echo "export_entry: refused reason=wrong-promotion" >&2; exit 2');
+    await expect(createDemoExportTransport(ssh(no, EXPORT_ENTRY_VERBS)).discardBundle?.('demo-3', PROMO, ATTEMPT)).rejects.toBeInstanceOf(SshTransportRefusedError);
   });
 });
 
@@ -130,21 +137,22 @@ async function servers(size: number, demoBody: string): Promise<{ demo: SshEntry
 const transfer = (length: number) => ({
   demoSlot: 'demo-3',
   attemptId: ATTEMPT,
-  document: '{"d":1}',
+  promotionId: PROMO,
   tenantSlug: 'site-a',
   header: `{"promotion":"${PROMO}","colour":"a","demo_origin":"https://d.example.test","sha256":"${'a'.repeat(64)}","length":${String(length)}}\n`,
   length,
 });
 
 describe('the bundle’s journey, from the demo host straight into the tenant host', () => {
-  it('pipes the document in, the bundle through, and the header and every byte to the import', async () => {
+  it('pipes the bundle through, and the header and every byte to the import', async () => {
     const { demo, tenant } = await servers(1000, 'head -c SIZE /dev/zero');
     const reply = await createBundlePipe(demo, tenant).pipe(transfer(1000));
     expect(reply).toMatchObject({ code: 0 });
     expect(existsSync(join(dir, 'imported'))).toBe(true);
     expect((await readFile(join(dir, 'got'), 'utf8')).trim()).toBe('1000');
-    expect(await words('demo')).toEqual(['send-bundle', 'demo-3', ATTEMPT]);
-    expect(await readFile(join(dir, 'demo.stdin'), 'utf8')).toBe('{"d":1}');
+    // The words are the ones the host's own pattern accepts, and nothing goes to its standard input.
+    expect((await readFile(join(dir, 'demo.argv'), 'utf8')).trim().split('\n').slice(-4).join(' ')).toMatch(SEND_GOLDEN);
+    expect(await readFile(join(dir, 'demo.stdin'), 'utf8')).toBe('');
   });
 
   it('a stream that stops half way imports nothing, and the next try starts again from the first byte', async () => {

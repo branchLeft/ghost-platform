@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HostPorts } from '../../src/index.js';
 import { openPromotion, type PromotionRequests } from '../../src/promotionWiring.js';
+import { promotionHostPorts, settleAll, type PromotionDeps } from '../../src/promotionHosts.js';
 import type { PromotionConfig } from '../../src/promotionConfig.js';
 import { DEMO_HOSTNAME, DEMO_ID, DRAIN_SLOT, EXPORT_SLOT, NOW, PROMO, PromotionWorld, RECORD, TENANT_ID } from './promotionWorld.js';
 
@@ -54,6 +55,7 @@ export function requestsOf(world: PromotionWorld): PromotionRequests {
     isPromoted: () => world.promoted,
     markFailed: (_id, step, reason) => {
       world.failedMarks.push([PROMO, `${step}:${reason}`]);
+      if (world.countFileWrites) world.fileWrite('mark-failed');
       return 'failed';
     },
   };
@@ -84,13 +86,28 @@ export function wiredPorts(world: PromotionWorld, config: PromotionConfig, over:
     // What is still owed is settled before the first read of the register, as `runCli` does before it plans.
     let settled = false;
     const guarded = opened.guard({ read: async () => world.entry });
+    // With file writes counted, each write of the ledger and of the marks is a place the run can be killed
+    // (after it is made), so a sweep can kill the run at write n for every n.
+    const deps: PromotionDeps = world.countFileWrites
+      ? {
+          ...opened.deps,
+          ledger: {
+            ...opened.deps.ledger,
+            history: (id) => opened.deps.ledger.history(id),
+            append: async (event) => {
+              await opened.deps.ledger.append(event);
+              world.fileWrite(`ledger:${event.step}`);
+            },
+          },
+        }
+      : opened.deps;
     return {
-      hosts: opened.hosts(entries as unknown as HostPorts),
+      hosts: promotionHostPorts(entries as unknown as HostPorts, deps),
       register: {
         read: async (tenantId: string) => {
           if (!settled) {
             settled = true;
-            await opened.settle();
+            await settleAll(deps);
           }
           return guarded.read(tenantId);
         },
