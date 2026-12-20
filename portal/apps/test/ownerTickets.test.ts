@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Ticket } from 'ghost-platform-provisioning-controller/provisioning-api';
 import { startRig, TENANT_ONE, TENANT_THREE, TENANT_TWO, type Rig } from './ownerRequestsRig.js';
+import { CONSENT } from './consentRecord.js';
 
 let rig: Rig | undefined;
 afterEach(async () => {
@@ -25,7 +26,7 @@ function raiseThree(r: Rig): readonly [Ticket, Ticket, Ticket] {
     contact: CONTACT,
     message: 'ENQUIRY_TEXT',
   });
-  r.mock.store.createRequest(TENANT_THREE, 'essentials');
+  r.mock.store.createRequest(TENANT_THREE, 'essentials', CONSENT);
   const [essentials] = r.mock.store.listTickets(undefined, 'essentials');
   if (support.kind !== 'recorded' || enquiry.kind !== 'recorded' || essentials === undefined) {
     throw new Error('the three tickets were not recorded');

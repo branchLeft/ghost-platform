@@ -15,6 +15,7 @@ import {
   type SqlPool,
 } from '../../../services/provisioning-controller/src/dbReaders.js';
 import { requestId, startRig, TENANT_ONE, type Rig } from './ownerRequestsRig.js';
+import { CONSENT } from './consentRecord.js';
 
 // The owner's approval on the console gives a new tenant its host and slot, through the real
 // owner role against the real register. TENANT_ONE is the fixture's real tenant (TENANT_A): the
@@ -56,7 +57,7 @@ describe('with the estate settings', () => {
       readiness: (tenantId) => owner.approvalReadinessOf(tenantId, ESTATE),
       approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
     });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
     const reply = await rig.post(await rig.ownerBrowser(), '/requests/approve', {
       request_id: requestId(1),
     });
@@ -114,7 +115,7 @@ describe('with the estate settings', () => {
       estate: ESTATE,
       approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
     });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
     const browser = await rig.ownerBrowser();
     const reply = await rig.post(browser, '/requests/approve', { request_id: requestId(1) });
     // The owner is told it is waiting for a place and will be tried again, not that it failed.
@@ -149,7 +150,7 @@ describe('without the estate settings', () => {
       markPaid: (tenantId, reference) => owner.markPaid(tenantId, reference),
       approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
     });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
     return rig;
   };
 
@@ -184,7 +185,7 @@ describe('without the estate settings', () => {
       registered: [TENANT_A],
       approveAndPlace: (approval, estate) => owner.approveAndPlace(approval, estate),
     });
-    rig.mock.store.createRequest(TENANT_ONE, 'essentials');
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', CONSENT);
     const reply = await rig.post(await rig.ownerBrowser(), '/requests/approve', {
       request_id: requestId(1),
     });

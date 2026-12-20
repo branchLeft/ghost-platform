@@ -20,6 +20,7 @@ import {
   startMock,
   type RunningMock,
 } from './promotionRig.js';
+import { CONSENT } from './consentRecord.js';
 
 let fixture: Fixture;
 let db: TenantDb;
@@ -237,7 +238,7 @@ describe('Ask for Essentials: the consent', () => {
 
 describe('Ask for Essentials: asking again while pending', () => {
   it('records the box ticked on asking again, on the request made before consent was recorded', async () => {
-    api.mock.store.createRequest(TENANT_B, 'essentials');
+    api.mock.store.createRequest(TENANT_B, 'essentials', CONSENT);
     const browser = await signedIn(app.origin, ORG_B);
     const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.location).toBe('/essentials/sent');
