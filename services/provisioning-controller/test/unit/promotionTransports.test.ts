@@ -96,17 +96,17 @@ describe('the tenant host’s import-reset', () => {
 
   /** Golden: nothing imported is a clean answer, not a refusal (every new attempt asks, whatever the controller's records say). */
   it('reads "nothing to reset" as a reply, and refuses nothing else', async () => {
-    const p = await fake('t', `echo "import-reset promotion=${PROMO} state=awaiting nothing-to-reset"`);
+    const p = await fake('t', `echo "import-reset promotion=${PROMO} state=none"`);
     const reply = await createTenantImportTransport(ssh(p, tenantVerbs), { verbTimeoutMs: 3000 }).send('import-reset', 'site-a', {
       promotion: PROMO,
       approval_id: 'approval-2',
       approved_at: '2026-12-20T10:00:00.000Z',
     });
-    expect(reply.stdout).toBe(`import-reset promotion=${PROMO} state=awaiting nothing-to-reset\n`);
+    expect(reply.stdout).toBe(`import-reset promotion=${PROMO} state=none\n`);
   });
 });
 
-describe('the tenant host’s import-publishing (answer line PROVISIONAL until shared-infra#1661 posts it)', () => {
+describe('the tenant host’s import-publishing (golden, shared-infra#1661)', () => {
   it('sends `import-publishing <slug>` with the promotion and the approval on standard input', async () => {
     const p = await fake('t', `echo "import-publishing promotion=${PROMO} state=publishing"`);
     const reply = await createTenantImportTransport(ssh(p, tenantVerbs), { verbTimeoutMs: 3000 }).send('import-publishing', 'site-a', {
