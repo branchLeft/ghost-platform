@@ -16,6 +16,7 @@ import dataclasses
 import fcntl
 import hashlib
 import hmac
+import json
 import os
 import pathlib
 import re
@@ -42,6 +43,8 @@ EXIT_HALF_ENROLLED = 3
 EXIT_WRONG_KEY = 4
 EXIT_FIRST_DUMP = 5
 EXIT_ROLLBACK_INCOMPLETE = 6
+# A store could not be reached: nothing changed, and the next run tries again. Not a refusal.
+EXIT_TRY_AGAIN = 7
 
 DEFAULT_SPARE_CONFIG = "/etc/branchleft/enrol-tenant-backup.env"
 DEFAULT_WORKER_ENV = str(ibw.Paths().env_file)
@@ -96,6 +99,12 @@ class RollbackIncomplete(Refusal):
 
 def _say(message: str) -> None:
     print(f"enrol_tenant_backup: {message}")
+
+
+def _receipt(fields: dict[str, str]) -> None:
+    """One line the controller reads: the tenant, the recipient and the dump's key. Public
+    values and object names only; never an identity, a password or a credential."""
+    print(f"enrol_tenant_backup: receipt {json.dumps(fields, sort_keys=True)}")
 
 
 def _alert(message: str) -> None:
@@ -249,6 +258,33 @@ def load_spare_config(path: str, *, owner_uid: int) -> SpareConfig:
     )
 
 
+def controller_record_entry(raw: bytes, tenant: str) -> None:
+    """The controller's own record of a tenant (stack.json, keyed by slot): exactly one
+    entry must hold this tenant's database name, and a metrics tenant it names must be
+    this tenant. Anything else refuses: a wrong name must never back up the wrong database."""
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise Refusal("the controller record is not one JSON document; nothing changed") from None
+    if not isinstance(doc, dict):
+        raise Refusal("the controller record is not a JSON object; nothing changed")
+    wanted = bw.tenant_database_name(tenant)
+    matches = []
+    for entry in doc.values():
+        env = entry.get("environment") if isinstance(entry, dict) else None
+        if not isinstance(env, dict):
+            continue
+        if env.get("database__connection__database") == wanted:
+            matches.append(env)
+    if len(matches) != 1:
+        raise Refusal(
+            f"the controller record names {len(matches)} entries for this tenant's database, expected exactly one; nothing changed"
+        )
+    metrics = matches[0].get("storage__images__metricsTenant")
+    if metrics is not None and metrics != tenant:
+        raise Refusal("the controller record's metrics tenant is not this tenant; nothing changed")
+
+
 def stack_slug(raw: bytes) -> str:
     found = []
     for line in raw.decode("utf-8", errors="replace").splitlines():
@@ -391,6 +427,13 @@ def _lexists(path: str) -> bool:
     except FileNotFoundError:
         return False
     return True
+
+
+def _same_file(first: str, second: str) -> bool:
+    try:
+        return os.path.samestat(os.lstat(first), os.lstat(second))
+    except OSError:
+        return False
 
 
 def classify(
@@ -661,6 +704,74 @@ def retract_listing(paths: Paths, tenant: str) -> list[str]:
     return leftovers
 
 
+def check_dumps(
+    fresh: Sequence[tuple[rd.DrillCopy, str]],
+    *,
+    tenant: str,
+    paths: Paths,
+    reader: DumpReader,
+    run: Runner,
+) -> int | None:
+    """Each dump opens with the tenant's own identity and no other. On a dump that opens with
+    the wrong key the tenant's listing is retracted (both key copies are kept) and the wrong-key
+    exit is returned; otherwise None."""
+    for copy, key in fresh:
+        what = f"{copy.name}:{key}"
+        try:
+            verify_dump(data=reader.get(copy, key), what=what, tenant=tenant, identity_dir=paths.identity_dir, run=run)
+        except Refusal as exc:
+            if exc.code != EXIT_WRONG_KEY:
+                raise
+            leftovers = retract_listing(paths, tenant)
+            if leftovers:
+                raise RollbackIncomplete(f"{exc}; retracting the listing also failed: {', '.join(leftovers)}") from None
+            _alert(f"{exc}; {tenant} is no longer listed, both key copies are kept, nothing will dump it until resolved")
+            return EXIT_WRONG_KEY
+    return None
+
+
+def receipt_for(fresh: Sequence[tuple[rd.DrillCopy, str]], *, tenant: str, paths: Paths) -> None:
+    """Says the dumps open, and prints the one receipt line the controller reads."""
+    for copy, key in fresh:
+        _say(f"first dump {copy.name}:{key} opens with the tenant's own key and with no other identity")
+    recipient = br.load_recipients(paths.recipients_file).get(tenant, "")
+    dumps = [f"{copy.name}:{key}" for copy, key in fresh]
+    _receipt({"tenant": tenant, "status": "enrolled", "recipient": recipient, "dump": dumps[0]})
+
+
+def newest_existing_dump(copy: rd.DrillCopy, tenant: str, keys: set[str]) -> str | None:
+    """The newest dump object of the tenant on this copy, or None."""
+    prefix = rd.tenant_prefix(copy, tenant)
+    found = [key for key in keys if key.startswith(prefix) and rd.OBJECT_NAME.match(key[len(prefix) :])]
+    return max(found) if found else None
+
+
+def verified_dump_or_first_dump(
+    *,
+    tenant: str,
+    paths: Paths,
+    copies: Sequence[rd.DrillCopy],
+    reader: DumpReader,
+    run: Runner,
+    start_dump: Callable[[str], int],
+) -> int:
+    """A tenant whose parts are all in place: answer `enrolled` from a dump that already exists on
+    every copy and opens with its own key, or else take and check the first dump. This completes a
+    customer whose first dump failed or was deferred; it never mints or replaces a key."""
+    existing = list_dump_keys(reader, copies, tenant)
+    newest = [(copy, newest_existing_dump(copy, tenant, existing[copy.name])) for copy in copies]
+    if newest and all(key is not None for _, key in newest):
+        have = [(copy, key) for copy, key in newest if key is not None]
+        refused = check_dumps(have, tenant=tenant, paths=paths, reader=reader, run=run)
+        if refused is not None:
+            return refused
+        receipt_for(have, tenant=tenant, paths=paths)
+        return EXIT_OK
+    return first_dump_and_verify(
+        tenant=tenant, paths=paths, copies=copies, reader=reader, run=run, start_dump=start_dump
+    )
+
+
 def first_dump_and_verify(
     *,
     tenant: str,
@@ -687,18 +798,9 @@ def first_dump_and_verify(
         key = newest_new_dump(copy, tenant, before[copy.name], after[copy.name])
         if key is not None:
             fresh.append((copy, key))
-    for copy, key in fresh:
-        what = f"{copy.name}:{key}"
-        try:
-            verify_dump(data=reader.get(copy, key), what=what, tenant=tenant, identity_dir=paths.identity_dir, run=run)
-        except Refusal as exc:
-            if exc.code != EXIT_WRONG_KEY:
-                raise
-            leftovers = retract_listing(paths, tenant)
-            if leftovers:
-                raise RollbackIncomplete(f"{exc}; retracting the listing also failed: {', '.join(leftovers)}") from None
-            _alert(f"{exc}; {tenant} is no longer listed, both key copies are kept, nothing will dump it until resolved")
-            return EXIT_WRONG_KEY
+    refused = check_dumps(fresh, tenant=tenant, paths=paths, reader=reader, run=run)
+    if refused is not None:
+        return refused
 
     if timed_out:
         _alert(f"{tenant} is enrolled but its first dump timed out; the nightly run will retry")
@@ -710,8 +812,7 @@ def first_dump_and_verify(
     if missing:
         _alert(f"{tenant} is enrolled but no new dump appeared on {', '.join(missing)}; the nightly run will retry")
         return EXIT_FIRST_DUMP
-    for copy, key in fresh:
-        _say(f"first dump {copy.name}:{key} opens with the tenant's own key and with no other identity")
+    receipt_for(fresh, tenant=tenant, paths=paths)
     return EXIT_OK
 
 
@@ -749,7 +850,8 @@ class _EnrolLock:
 def _enrol(
     *,
     tenant: str,
-    tenant_config: str,
+    tenant_config: str | None,
+    controller_record: str | None,
     paths: Paths,
     euid: int,
     owner_uid: int,
@@ -769,15 +871,22 @@ def _enrol(
         raise Refusal(f"{exc}; nothing changed") from None
 
     with _EnrolLock(paths.lock_path):
-        # 2. The slug is the one in the tenant's own configuration.
-        _, raw_stack = _read_regular_file(tenant_config, what="the tenant configuration")
-        configured = stack_slug(raw_stack)
-        try:
-            bw.validate_tenant_name(configured)
-        except bw.InvalidTenantName:
-            raise Refusal("the slug in the tenant configuration is not a valid tenant name; nothing changed") from None
-        if configured != tenant:
-            raise Refusal("the slug in the tenant configuration is not the one asked for; nothing changed")
+        # 2. The tenant is one the controller deployed (its own record, root-owned and not
+        #    writable by others), or the slug is the one in the tenant's own configuration.
+        if controller_record is not None:
+            info, raw_record = _read_regular_file(controller_record, what="the controller record")
+            if info.st_uid != owner_uid or info.st_mode & 0o022:
+                raise Refusal("the controller record must be root's and not writable by group or others; nothing changed")
+            controller_record_entry(raw_record, tenant)
+        else:
+            _, raw_stack = _read_regular_file(tenant_config or "", what="the tenant configuration")
+            configured = stack_slug(raw_stack)
+            try:
+                bw.validate_tenant_name(configured)
+            except bw.InvalidTenantName:
+                raise Refusal("the slug in the tenant configuration is not a valid tenant name; nothing changed") from None
+            if configured != tenant:
+                raise Refusal("the slug in the tenant configuration is not the one asked for; nothing changed")
 
         # 3. Configuration, the lists, the pinned wrapping recipient.
         spare = load_spare_config(paths.spare_config, owner_uid=owner_uid)
@@ -810,49 +919,96 @@ def _enrol(
             list_dump_keys(reader, copies, tenant)
         except Exception as exc:  # noqa: BLE001 -- the credential is probed before any key exists
             raise Refusal(
-                f"the drill credential cannot list the dump copies ({type(exc).__name__}); nothing changed"
+                f"the drill credential cannot list the dump copies ({type(exc).__name__}); nothing changed; "
+                "the next run tries again",
+                EXIT_TRY_AGAIN,
             ) from None
 
         spare_store = store if store is not None else S3SpareStore(spare)
 
         # 4. What is already there.
-        state = classify(tenant, paths=paths, store=spare_store, recipients=recipients, tenants=listed)
-        if state.complete:
-            _say(f"{tenant} is already enrolled; nothing changed")
-            return EXIT_OK
-        if not state.nothing:
+        try:
+            state = classify(tenant, paths=paths, store=spare_store, recipients=recipients, tenants=listed)
+        except Refusal:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- the store is probed before anything is made
             raise Refusal(
-                f"{tenant} is half enrolled: present are {', '.join(state.present())}; "
-                "refusing to repair or overwrite by guessing; nothing changed",
+                f"the spare store could not be read ({type(exc).__name__}); nothing changed; the next run tries again",
+                EXIT_TRY_AGAIN,
+            ) from None
+        if state.complete:
+            _say(f"{tenant} is already enrolled; checking its dump")
+            return _finish(
+                tenant=tenant, paths=paths, copies=copies, reader=reader, run=run, start_dump=start_dump,
+                all_parts_in_place=True,
+            )
+        # A kill half way leaves some of the parts. Repair completes them with the SAME key, when
+        # the identity file is there; it never replaces a key, and it never rewrites a part that
+        # exists. A spare or a list line with no identity file cannot be repaired here (the key
+        # is not on this host) and is refused, for the owner to look at.
+        if state.identity_tmp and state.identity and _same_file(
+            identity_tmp_path(paths.identity_dir, tenant), identity_path(paths.identity_dir, tenant)
+        ):
+            # Died between linking the identity to its final name and removing the temp name: one file
+            # under two names. Removing the extra name changes no key; the repair below goes on.
+            os.unlink(identity_tmp_path(paths.identity_dir, tenant))
+            state = dataclasses.replace(state, identity_tmp=False)
+        if state.identity_tmp:
+            if state.identity or state.spare or state.recipient or state.tenant:
+                raise Refusal(
+                    f"{tenant} is half enrolled with a stale identity temp file; refusing to guess; nothing changed",
+                    EXIT_HALF_ENROLLED,
+                )
+            # Killed before the identity was linked: nothing else exists, so the temp file is removed
+            # and the enrolment starts afresh.
+            os.unlink(identity_tmp_path(paths.identity_dir, tenant))
+            state = dataclasses.replace(state, identity_tmp=False)
+        repairing = not state.nothing
+        if repairing and not state.identity:
+            raise Refusal(
+                f"{tenant} is half enrolled without its identity file: present are {', '.join(state.present())}; "
+                "the key is not on this host, so it cannot be repaired here; nothing changed",
                 EXIT_HALF_ENROLLED,
             )
 
-        # 5-9. Mint and place the key. Anything that fails here undoes this run.
+        # 5-9. Mint and place the key. Anything that fails here undoes what this run created.
         ledger = Ledger()
         recipient = ""
         try:
-            identity = keygen() if keygen is not None else default_keygen(run)
+            if repairing:
+                final = identity_path(paths.identity_dir, tenant)
+                info, identity = _read_regular_file(final, what="the identity file")
+                if info.st_uid != owner_uid or stat.S_IMODE(info.st_mode) != 0o600:
+                    raise Refusal("the identity file must be root's and mode 0600; nothing changed")
+            else:
+                identity = keygen() if keygen is not None else default_keygen(run)
+                final = write_identity_file(paths.identity_dir, tenant, identity, ledger)
+                read_back_identity_file(final, identity)
             recipient = public_half(identity, run)
+            if state.recipient and recipients.get(tenant) != recipient:
+                raise Refusal(
+                    f"{tenant}'s recipients-file line is not the identity's public key; nothing changed",
+                    EXIT_HALF_ENROLLED,
+                )
 
-            spare_ciphertext = wrap_for_spare(identity, spare.wrapping_recipient, run)
-            put_spare_and_read_back(spare_store, spare_key_for(tenant), spare_ciphertext, ledger)
+            if not state.spare:
+                spare_ciphertext = wrap_for_spare(identity, spare.wrapping_recipient, run)
+                put_spare_and_read_back(spare_store, spare_key_for(tenant), spare_ciphertext, ledger)
 
-            final = write_identity_file(paths.identity_dir, tenant, identity, ledger)
-            read_back_identity_file(final, identity)
-
-            new_recipients = with_line(current_recipients.data, f"{tenant} {recipient}")
-            try:
-                parsed = br.parse_recipients(new_recipients.decode("utf-8"))
-            except br.RecipientError as exc:
-                raise Refusal(f"the recipients file would not be valid: {exc}") from None
-            if parsed.get(tenant) != recipient:
-                raise Refusal("the recipients file would not list the new recipient")
-            new_tenants = with_line(current_tenants.data, tenant)
-
-            ledger.recipients_before = current_recipients
-            replace_atomically(paths.recipients_file, new_recipients, current_recipients.info)
-            ledger.tenants_before = current_tenants
-            replace_atomically(paths.tenants_file, new_tenants, current_tenants.info)
+            if not state.recipient:
+                new_recipients = with_line(current_recipients.data, f"{tenant} {recipient}")
+                try:
+                    parsed = br.parse_recipients(new_recipients.decode("utf-8"))
+                except br.RecipientError as exc:
+                    raise Refusal(f"the recipients file would not be valid: {exc}") from None
+                if parsed.get(tenant) != recipient:
+                    raise Refusal("the recipients file would not list the new recipient")
+                ledger.recipients_before = current_recipients
+                replace_atomically(paths.recipients_file, new_recipients, current_recipients.info)
+            if not state.tenant:
+                new_tenants = with_line(current_tenants.data, tenant)
+                ledger.tenants_before = current_tenants
+                replace_atomically(paths.tenants_file, new_tenants, current_tenants.info)
 
             after_recipients = br.load_recipients(paths.recipients_file)
             if after_recipients.get(tenant) != recipient:
@@ -876,32 +1032,46 @@ def _enrol(
         _say(f"{tenant}: key placed in the spare store and the identity directory, and listed for the backup worker")
 
         # 10. First dump, as the service account, then check it.
-        try:
-            return first_dump_and_verify(
-                tenant=tenant,
-                paths=paths,
-                copies=copies,
-                reader=reader,
-                run=run,
-                start_dump=start_dump or (lambda name: systemctl_start_first_dump(name, run)),
-            )
-        except RollbackIncomplete:
-            raise
-        except Refusal as exc:
-            _alert(f"{tenant} is enrolled but its first dump could not be checked: {exc}")
-            return EXIT_FIRST_DUMP
-        except Exception as exc:  # noqa: BLE001 -- the tenant stays enrolled; the class is enough to start from
-            _alert(
-                f"{tenant} is enrolled but its first dump could not be checked ({type(exc).__name__}); "
-                "the nightly run will retry"
-            )
-            return EXIT_FIRST_DUMP
+        return _finish(
+            tenant=tenant, paths=paths, copies=copies, reader=reader, run=run, start_dump=start_dump,
+            all_parts_in_place=False,
+        )
+
+
+def _finish(
+    *,
+    tenant: str,
+    paths: Paths,
+    copies: Sequence[rd.DrillCopy],
+    reader: DumpReader,
+    run: Runner,
+    start_dump: Callable[[str], int] | None,
+    all_parts_in_place: bool,
+) -> int:
+    """The dump step. A failure leaves the tenant enrolled and answers exit 5; the next run
+    completes it from a dump that exists or takes one."""
+    dumper = start_dump or (lambda name: systemctl_start_first_dump(name, run))
+    step = verified_dump_or_first_dump if all_parts_in_place else first_dump_and_verify
+    try:
+        return step(tenant=tenant, paths=paths, copies=copies, reader=reader, run=run, start_dump=dumper)
+    except RollbackIncomplete:
+        raise
+    except Refusal as exc:
+        _alert(f"{tenant} is enrolled but its first dump could not be checked: {exc}")
+        return EXIT_FIRST_DUMP
+    except Exception as exc:  # noqa: BLE001 -- the tenant stays enrolled; the class is enough to start from
+        _alert(
+            f"{tenant} is enrolled but its first dump could not be checked ({type(exc).__name__}); "
+            "the next run will retry"
+        )
+        return EXIT_FIRST_DUMP
 
 
 def enrol(
     *,
     tenant: str,
-    tenant_config: str,
+    tenant_config: str | None = None,
+    controller_record: str | None = None,
     paths: Paths | None = None,
     euid: int | None = None,
     owner_uid: int = 0,
@@ -916,9 +1086,12 @@ def enrol(
     `paths` are the seams CI uses to run it without root, a bucket or systemd."""
     run = make_run(runner)
     try:
+        if (tenant_config is None) == (controller_record is None):
+            raise Refusal("give exactly one of a tenant configuration or a controller record; nothing changed", EXIT_USAGE)
         return _enrol(
             tenant=tenant,
             tenant_config=tenant_config,
+            controller_record=controller_record,
             paths=paths or Paths(),
             euid=os.geteuid() if euid is None else euid,
             owner_uid=owner_uid,
@@ -946,7 +1119,12 @@ def enrol(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--tenant", required=True, help="the tenant slug")
-    parser.add_argument("--tenant-config", required=True, help="the tenant's own stack file, which names its slug")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--tenant-config", help="the tenant's own stack file, which names its slug")
+    source.add_argument(
+        "--controller-record",
+        help="the controller's own record of the tenant (stack.json, root's, not writable by others)",
+    )
     parser.add_argument("--spare-config", default=DEFAULT_SPARE_CONFIG)
     parser.add_argument("--worker-env-file", default=DEFAULT_WORKER_ENV)
     parser.add_argument("--drill-env-file", default=DEFAULT_DRILL_ENV)
@@ -964,7 +1142,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         identity_dir=args.identity_dir,
         lock_path=args.lock_path,
     )
-    return enrol(tenant=args.tenant, tenant_config=args.tenant_config, paths=paths)
+    return enrol(
+        tenant=args.tenant,
+        tenant_config=args.tenant_config,
+        controller_record=args.controller_record,
+        paths=paths,
+    )
 
 
 if __name__ == "__main__":
