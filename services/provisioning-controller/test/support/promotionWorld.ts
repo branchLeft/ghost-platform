@@ -287,11 +287,12 @@ export class PromotionWorld {
       // The tenant host empties an earlier import of this promotion itself, and refuses by name otherwise.
       const promotion = payload?.['promotion'];
       if (promotion !== PROMO) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: other-request\n' };
-      if (this.published || this.publishingTold) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: site-published\n' };
+      if (this.publishingTold) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: publishing\n' };
+      if (this.published) return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: published\n' };
       // Nothing imported (or only a key asked for): a clean answer, and any key asked for is gone.
       if (this.tenantRecord !== 'passed') {
         this.tenantKeyLive = false;
-        return { code: 0, stdout: `import-reset promotion=${PROMO} state=${this.tenantRecord} nothing-to-reset\n`, stderr: '' };
+        return { code: 0, stdout: `import-reset promotion=${PROMO} state=none\n`, stderr: '' };
       }
       this.tenantRecord = 'awaiting';
       this.tenantKeyLive = false;
