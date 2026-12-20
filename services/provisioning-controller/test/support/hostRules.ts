@@ -139,6 +139,8 @@ export function tenantParsePromotionPayload(
   payload: Readonly<Record<string, unknown>> | undefined,
   verb: string = 'import-status'
 ): Verdict {
+  // `import-status` reads no document (the host's transcript: stdin null).
+  if (verb === 'import-status') return payload === undefined ? ok : no('payload-keys');
   if (payload === undefined) return no('payload-keys');
   const keys = Object.keys(payload).sort();
   // `import-key` names the attempt too (shared-infra#1686: `promotion` and `attempt`, `approved_at` optional).

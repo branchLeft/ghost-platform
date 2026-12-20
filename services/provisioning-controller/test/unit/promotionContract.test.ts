@@ -75,7 +75,7 @@ describe(`tenant host rules (branchleft_tenant_entry.py at ${TENANT_ENTRY_SOURCE
   });
 
   it('the promotion id the controller uses is accepted by both hosts', () => {
-    expect(tenantParsePromotionPayload({ promotion: PROMO })).toMatchObject({ ok: true });
+    expect(tenantParsePromotionPayload({ promotion: PROMO }, 'import-publishing')).toMatchObject({ ok: true });
     expect(tenantParsePromotionPayload({ promotion: PROMO, slug: SITE })).toMatchObject({ ok: false });
   });
 

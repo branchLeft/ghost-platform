@@ -15,6 +15,7 @@ import type {
 import { promotionHostPorts, type PromotionDeps } from '../../src/promotionHosts.js';
 import type { PromotionRecord } from '../../src/promotionImport.js';
 import { Killed } from './doubles.js';
+import { answerFromTranscript, documentKeys } from './tenantTranscript.js';
 import {
   TENANT_EXIT,
   exportParseCommand,
@@ -36,6 +37,8 @@ export const PROMO = '3f2b8c1e-4d5a-4e6f-8a7b-9c0d1e2f3a4b';
 export const TENANT_ID = 'tenant-a1';
 export const SITE = 'site-a';
 export const DEMO_ID = 'demo-id-7';
+/** What the real `import` prints on success. */
+const COUNTS = 'counts posts=2 pages=2 members=2\nuploads 1\n';
 export const KEY = `age1${'q'.repeat(58)}`;
 export const NOW = new Date('2026-12-20T10:00:30.000Z');
 export const DRAIN_SLOT = '3';
@@ -271,6 +274,15 @@ export class PromotionWorld {
     slug: string,
     payload?: Readonly<Record<string, unknown>>
   ): Promise<Reply> => {
+    const decided = await this.decideSend(verb, slug, payload);
+    return answerFromTranscript(verb, documentKeys(payload), decided);
+  };
+
+  private readonly decideSend = async (
+    verb: 'import-key' | 'import-status' | 'import-reset' | 'import-publishing',
+    slug: string,
+    payload?: Readonly<Record<string, unknown>>
+  ): Promise<Reply> => {
     this.guard();
     this.log.push(`tenant ${verb} ${slug}`);
     this.onHostCall?.(verb);
@@ -316,13 +328,18 @@ export class PromotionWorld {
     }
     if (this.tenantRecord === 'none') return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
     if (this.tenantRecord === 'passed' || this.tenantRecord === 'publishing') return { code: 1, stdout: '', stderr: 'refused: record-passed\n' };
-    if (this.tenantKeyLive) return { code: 1, stdout: '', stderr: 'refused: key-in-use\n' };
+    // The host retires a failed attempt's key in `import-reset`, which the controller calls first: the same try asked again gets its key.
     this.tenantKeyLive = true;
     this.tick('import-key');
     return { code: 0, stdout: `${KEY}\n`, stderr: '' };
   };
 
   readonly tenantStream = async (slug: string, header: string, body: Uint8Array): Promise<Reply> => {
+    const decided = await this.decideStream(slug, header, body);
+    return answerFromTranscript('import', documentKeys(undefined, header), decided);
+  };
+
+  private readonly decideStream = async (slug: string, header: string, body: Uint8Array): Promise<Reply> => {
     this.guard();
     this.log.push(`tenant import ${slug}`);
     this.onHostCall?.('import');
@@ -339,7 +356,9 @@ export class PromotionWorld {
     if (this.tenantRecord === 'passed' || this.tenantRecord === 'publishing') {
       // A repeated import after a pass changes nothing; the controller should not have sent it.
       this.violations.push('import sent after the record passed');
-      return { code: 0, stdout: 'counts posts=1\n', stderr: '' };
+      return this.tenantRecord === 'publishing'
+        ? { code: 1, stdout: '', stderr: 'refused: publishing\n' }
+        : { code: 0, stdout: COUNTS, stderr: '' };
     }
     if (this.tenantRecord === 'none') return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
     if (!this.tenantKeyLive) return { code: 1, stdout: '', stderr: 'refused: key-missing\n' };
@@ -354,7 +373,7 @@ export class PromotionWorld {
       this.loseImportReply = false;
       return { code: TENANT_EXIT.failed, stdout: '', stderr: 'failed: reply-lost\n' };
     }
-    return { code: 0, stdout: 'counts posts=1\n', stderr: '' };
+    return { code: 0, stdout: COUNTS, stderr: '' };
   };
 
   baseHost(entryPoint: EntryPoint): HostEntryPoint {
