@@ -1,0 +1,514 @@
+import { createHash } from 'node:crypto';
+import { executeOnboarding } from '../../src/executeOnboarding.js';
+import type {
+  Clock,
+  EntryPoint,
+  ExecutePorts,
+  HostEntryPoint,
+  RecordedApproval,
+  RegisterEntry,
+  RunResult,
+  StateRecord,
+  StateStore,
+  StepRequest,
+} from '../../src/index.js';
+import { promotionHostPorts, type PromotionDeps } from '../../src/promotionHosts.js';
+import type { PromotionRecord } from '../../src/promotionImport.js';
+import { Killed } from './doubles.js';
+import {
+  TENANT_EXIT,
+  exportParseCommand,
+  exportParseDocument,
+  tenantParseImportHeader,
+  tenantParsePromotionPayload,
+  tenantParseRequest,
+  tenantStatusLine,
+} from './hostRules.js';
+
+// One promotion's world, with stand-in hosts that keep their own state between runs. Every write
+// (the controller's history, its ledger, its spool, and each host's effect) counts, so a test can
+// kill the process right after any one of them and start again. Every document and reply the
+// controller sends passes through the parsing rules copied from the two host programs
+// (`hostRules.ts`), and the world records a violation whenever one of the contract's rules breaks.
+
+export const PROMO = '3f2b8c1e-4d5a-4e6f-8a7b-9c0d1e2f3a4b';
+export const TENANT_ID = 'tenant-a1';
+export const SITE = 'site-a';
+export const DEMO_ID = 'demo-id-7';
+export const KEY = `age1${'q'.repeat(58)}`;
+export const NOW = new Date('2026-12-20T10:00:30.000Z');
+export const DRAIN_SLOT = '3';
+export const DEMO_HOSTNAME = 'demo3.example.test';
+export const EXPORT_SLOT = 'demo-3';
+export const APPROVAL_ID = 'approval-1';
+
+export const RECORD: PromotionRecord = {
+  request_id: PROMO,
+  tenant_id: TENANT_ID,
+  demo_id: DEMO_ID,
+  state: 'approved',
+  // The store writes times with milliseconds.
+  approval: { approval_id: APPROVAL_ID, approved_at: '2026-12-20T09:00:00.123Z' },
+  consent: { id: 'consent-1', recorded_at: '2026-12-20T08:00:00.456Z', wording_version: 'v3' },
+};
+
+export const ENTRY: RegisterEntry = {
+  tenantId: TENANT_ID,
+  mediaFolder: 'm',
+  stateFolder: 's',
+  mediaBucket: 'b',
+  appHostSlot: SITE,
+  hostnames: ['site.example.test'],
+  promotionId: PROMO,
+};
+
+export const APPROVAL: RecordedApproval = {
+  approvalId: APPROVAL_ID,
+  tenantId: TENANT_ID,
+  approvedAt: '2026-12-20T09:00:00Z',
+  scopes: ['setup', 'web-address', 'first-deploy'],
+};
+
+type Reply = { code: number; stdout: string; stderr: string };
+
+export class PromotionWorld {
+  // ---- what the hosts hold, and keep between runs ----
+  demoOpen = true;
+  /** The demo's content version: a visitor's write while it is open raises it. */
+  demoVersion = 1;
+  readonly attemptsUsed = new Set<string>();
+  readonly exportVersions: number[] = [];
+  tenantRecord: 'none' | 'awaiting' | 'passed' = 'none';
+  tenantKeyLive = false;
+  importsRun = 0;
+  importedVersion = 0;
+  published = false;
+  dumpTaken = false;
+  promoted = false;
+  readonly failedMarks: Array<[string, string]> = [];
+  readonly ledger: Array<Record<string, unknown> & { promotionId: string; step: string }> = [];
+  readonly spool = new Map<string, Uint8Array>();
+  readonly history: StateRecord[] = [];
+  // ---- what happened ----
+  readonly log: string[] = [];
+  readonly violations: string[] = [];
+  /** Every document the demo host was sent, and whether it accepted it. */
+  readonly documents: Array<{ raw: string; verdict: string }> = [];
+  readonly streams: string[] = [];
+  private attemptCounter = 0;
+  // ---- the process ----
+  writes = 0;
+  deathAt: number | undefined;
+  dead = false;
+  // ---- knobs ----
+  entry: RegisterEntry = ENTRY;
+  record: () => PromotionRecord | undefined = () => RECORD;
+  /** After an import was sent, `import-status` answers nonsense: once, or every time. */
+  garbleStatusAfterImport: false | 'once' | 'always' = false;
+  /** Lose the reply of the next import after it has taken effect. */
+  loseImportReply = false;
+  /** The demo host answers busy to the next export, after it recorded the attempt. */
+  busyExports = 0;
+  drainReplies: string[] = [];
+  undrainReplies: string[] = [];
+  /** A visitor writes to the demo as soon as it is open again. */
+  visitorsWriteWhenOpen = false;
+  markPromotedReply: string = 'promoted';
+  /** The demo's slot was reset after PROMOTED: no binding is found for the demo any more. */
+  bindingGone = false;
+  /** The demo host answers this instead of a bundle (after it recorded the attempt and read the document). */
+  exportOverride: (() => Reply & { bundle?: unknown }) | undefined;
+  /** No broker client is passed at all. */
+  noDrainClient = false;
+  /** Calls to the tenant host's `import-status` (verb `import-status`) always fail like an outage. */
+  tenantStatusDown = false;
+  /** Runs when a promotion step is first asked of a host: lets a test change the world mid-run. */
+  onHostCall: ((label: string) => void) | undefined;
+
+  // ---- the process ----
+  private guard(): void {
+    if (this.dead) throw new Killed();
+  }
+
+  private tick(label: string): void {
+    this.writes += 1;
+    this.log.push(`write:${label}`);
+    this.monitor();
+    if (this.deathAt !== undefined && this.writes === this.deathAt) {
+      this.dead = true;
+      throw new Killed();
+    }
+  }
+
+  private monitor(): void {
+    if (this.demoOpen && this.published && !this.violations.includes('both open')) {
+      this.violations.push('both open');
+    }
+  }
+
+  revive(): void {
+    this.dead = false;
+    this.deathAt = undefined;
+  }
+
+  // ---- the stand-in hosts ----
+  private brokerDrain = async (
+    slot: string,
+    hostname: string,
+    promotionId: string
+  ): Promise<string> => {
+    this.guard();
+    this.log.push(`drain ${slot} ${hostname} ${promotionId}`);
+    this.onHostCall?.('drain');
+    if (slot !== DRAIN_SLOT || hostname !== DEMO_HOSTNAME) {
+      this.violations.push(`drain sent to ${slot} ${hostname}`);
+      return 'refused';
+    }
+    const scripted = this.drainReplies.shift();
+    // `closed:unconfirmed`: the broker closes the demo and then fails to say so.
+    if (scripted?.startsWith('closed:')) {
+      if (this.demoOpen) {
+        this.demoOpen = false;
+        this.tick('demo-drained');
+      }
+      return scripted.slice('closed:'.length);
+    }
+    if (scripted !== undefined) return scripted;
+    if (this.demoOpen) {
+      this.demoOpen = false;
+      this.tick('demo-drained');
+    }
+    return 'drained';
+  };
+
+  private brokerUndrain = async (
+    slot: string,
+    hostname: string,
+    promotionId: string
+  ): Promise<string> => {
+    this.guard();
+    this.log.push(`undrain ${slot} ${hostname} ${promotionId}`);
+    this.onHostCall?.('undrain');
+    if (slot !== DRAIN_SLOT || hostname !== DEMO_HOSTNAME) {
+      this.violations.push(`undrain sent to ${slot} ${hostname}`);
+      return 'refused';
+    }
+    const scripted = this.undrainReplies.shift();
+    if (
+      scripted === 'unanswered' ||
+      scripted === 'locked' ||
+      scripted === 'refused' ||
+      scripted === 'mismatch'
+    ) {
+      return scripted;
+    }
+    if (!this.demoOpen) {
+      this.demoOpen = true;
+      this.tick('demo-undrained');
+    }
+    if (this.visitorsWriteWhenOpen) this.demoVersion += 1;
+    // A cut-short undrain took effect but was not confirmed.
+    return scripted ?? 'released';
+  };
+
+  private demoExport = async (
+    slot: string,
+    attemptId: string,
+    document: string
+  ): Promise<Reply & { bundle?: unknown }> => {
+    this.guard();
+    this.log.push(`export-approved ${slot} ${attemptId}`);
+    this.onHostCall?.('export');
+    const command = exportParseCommand(`export-approved ${slot} ${attemptId}`);
+    if (command === undefined) {
+      this.documents.push({ raw: document, verdict: 'bad-command' });
+      return { code: 2, stdout: '', stderr: 'refused reason=bad-command\n' };
+    }
+    // The attempt is recorded durably before the document is read; a used attempt is refused.
+    if (this.attemptsUsed.has(attemptId)) {
+      return { code: 2, stdout: '', stderr: 'refused reason=replayed\n' };
+    }
+    this.attemptsUsed.add(attemptId);
+    this.tick('attempt-recorded');
+    const verdict = exportParseDocument(document, command, { demoId: DEMO_ID }, NOW);
+    this.documents.push({ raw: document, verdict: verdict.ok ? 'ok' : verdict.reason });
+    if (!verdict.ok) return { code: 2, stdout: '', stderr: `refused reason=${verdict.reason}\n` };
+    if (this.demoOpen) return { code: 2, stdout: '', stderr: 'refused reason=not-drained\n' };
+    if (this.exportOverride !== undefined) return this.exportOverride();
+    if (this.busyExports > 0) {
+      this.busyExports -= 1;
+      return { code: 4, stdout: '', stderr: 'refused reason=busy\n' };
+    }
+    const bytes = new TextEncoder().encode(`BUNDLE-v${this.demoVersion}`);
+    this.exportVersions.push(this.demoVersion);
+    return {
+      code: 0,
+      stdout: '',
+      stderr: '',
+      bundle: {
+        length: bytes.byteLength,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        bytes,
+      },
+    };
+  };
+
+  private tenantSend = async (
+    verb: 'import-key' | 'import-status',
+    slug: string,
+    payload?: Readonly<Record<string, unknown>>
+  ): Promise<Reply> => {
+    this.guard();
+    this.log.push(`tenant ${verb} ${slug}`);
+    this.onHostCall?.(verb);
+    const request = tenantParseRequest(verb, slug);
+    if (!request.ok)
+      return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${request.reason}\n` };
+    const body = tenantParsePromotionPayload(payload);
+    if (!body.ok)
+      return { code: TENANT_EXIT.refused, stdout: '', stderr: `refused: ${body.reason}\n` };
+    if (verb === 'import-status') {
+      if (this.tenantStatusDown)
+        return { code: TENANT_EXIT.failed, stdout: '', stderr: 'failed: down\n' };
+      if (this.garbleStatusAfterImport !== false && this.streams.length > 0) {
+        if (this.garbleStatusAfterImport === 'once') this.garbleStatusAfterImport = false;
+        return { code: 0, stdout: 'garbled\n', stderr: '' };
+      }
+      return { code: 0, stdout: tenantStatusLine(this.tenantRecord, PROMO), stderr: '' };
+    }
+    if (this.tenantRecord === 'none')
+      return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
+    if (this.tenantRecord === 'passed')
+      return { code: 1, stdout: '', stderr: 'refused: record-passed\n' };
+    if (this.tenantKeyLive) return { code: 1, stdout: '', stderr: 'refused: key-in-use\n' };
+    this.tenantKeyLive = true;
+    this.tick('import-key');
+    return { code: 0, stdout: `${KEY}\n`, stderr: '' };
+  };
+
+  private tenantStream = async (slug: string, header: string, body: Uint8Array): Promise<Reply> => {
+    this.guard();
+    this.log.push(`tenant import ${slug}`);
+    this.onHostCall?.('import');
+    const request = tenantParseRequest('import', slug);
+    const parsed = tenantParseImportHeader(header);
+    if (!request.ok || !parsed.ok) {
+      return {
+        code: TENANT_EXIT.refused,
+        stdout: '',
+        stderr: `refused: ${request.ok ? parsed.reason : request.reason}\n`,
+      };
+    }
+    const fields = JSON.parse(header) as { sha256: string; length: number };
+    if (
+      fields.length !== body.byteLength ||
+      fields.sha256 !== createHash('sha256').update(body).digest('hex')
+    ) {
+      return { code: TENANT_EXIT.refused, stdout: '', stderr: 'refused: stream-sha256\n' };
+    }
+    this.streams.push(this.tenantRecord);
+    if (this.tenantRecord === 'passed') {
+      // A repeated import after a pass changes nothing; the controller should not have sent it.
+      this.violations.push('import sent after the record passed');
+      return { code: 0, stdout: 'counts posts=1\n', stderr: '' };
+    }
+    if (this.tenantRecord === 'none')
+      return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
+    if (!this.tenantKeyLive) return { code: 1, stdout: '', stderr: 'refused: key-missing\n' };
+    const version = Number(/BUNDLE-v(\d+)/.exec(new TextDecoder().decode(body))?.[1] ?? '0');
+    if (version < this.demoVersion) this.violations.push('an older bundle was imported');
+    this.tenantRecord = 'passed';
+    this.tenantKeyLive = false;
+    this.importsRun += 1;
+    this.importedVersion = version;
+    this.tick('import-passed');
+    if (this.loseImportReply) {
+      this.loseImportReply = false;
+      return { code: TENANT_EXIT.failed, stdout: '', stderr: 'failed: reply-lost\n' };
+    }
+    return { code: 0, stdout: 'counts posts=1\n', stderr: '' };
+  };
+
+  private baseHost(entryPoint: EntryPoint): HostEntryPoint {
+    return {
+      run: async (request: StepRequest): Promise<void> => {
+        this.guard();
+        this.log.push(`${entryPoint}:${request.id}`);
+        this.onHostCall?.(request.id);
+        const promoted = request.inputs['promotion_id'] !== undefined;
+        switch (request.id) {
+          case 'first-deploy':
+            // The host writes the awaiting record before Ghost first starts, for a promotion only.
+            if (promoted && this.tenantRecord === 'none') {
+              this.tenantRecord = 'awaiting';
+              this.tick('awaiting-record');
+            }
+            return;
+          case 'enrol-backups':
+            if (this.tenantRecord !== 'passed')
+              this.violations.push('first dump of a site with no import');
+            if (!this.dumpTaken) {
+              this.dumpTaken = true;
+              this.tick('first-dump');
+            }
+            return;
+          case 'publish-hostnames':
+            if (promoted) {
+              if (this.tenantRecord !== 'passed')
+                this.violations.push('published without a passed import');
+              if (!this.dumpTaken) this.violations.push('published without a first dump');
+              if (this.demoOpen) this.violations.push('published while the demo was open');
+            }
+            if (!this.published) {
+              this.published = true;
+              this.tick('published');
+            }
+            return;
+          default:
+            return;
+        }
+      },
+    };
+  }
+
+  // ---- the controller's own stores, which survive a death ----
+  private stateStore(): StateStore {
+    return {
+      readAll: async () => [...this.history],
+      append: async (record) => {
+        this.guard();
+        this.history.push(record);
+        this.tick(`history:${record.event}`);
+      },
+    };
+  }
+
+  deps(): PromotionDeps {
+    const world = this;
+    return {
+      source: {
+        record: async () => this.record(),
+        // Both names of the demo's slot: the demo host's own and the broker's, and its hostname.
+        demoBindingOf: async (demoId: string) => {
+          if (demoId !== DEMO_ID || this.bindingGone) throw new Error('no binding for this demo');
+          return { exportSlot: EXPORT_SLOT, drainSlot: DRAIN_SLOT, hostname: DEMO_HOSTNAME };
+        },
+        demoSlotOf: async () => EXPORT_SLOT,
+        demoOriginOf: async () => `https://${DEMO_HOSTNAME}`,
+      },
+      ledger: {
+        append: async (event: Record<string, unknown> & { promotionId: string; step: string }) => {
+          this.guard();
+          this.ledger.push(event);
+          this.tick(`ledger:${event.step}`);
+        },
+        history: async (promotionId: string) =>
+          this.ledger.filter((e) => e.promotionId === promotionId),
+        // The shape of the first draft, so the same world can run against it.
+        latestKeyed: async (promotionId: string) => {
+          const keyed = this.ledger.filter(
+            (e) => e.promotionId === promotionId && e['recipient'] !== undefined
+          );
+          const last = keyed[keyed.length - 1];
+          return last === undefined
+            ? undefined
+            : { attemptId: String(last['attemptId']), recipient: String(last['recipient']) };
+        },
+        exportSent: async (attemptId: string) =>
+          this.ledger.some((e) => e['attemptId'] === attemptId && e.step === 'export-demo'),
+      },
+      spool: {
+        put: async (id: string, bytes: Uint8Array) => {
+          this.guard();
+          this.spool.set(id, bytes);
+          this.tick('spool-put');
+        },
+        take: async (id: string) => {
+          this.guard();
+          return this.spool.get(id);
+        },
+        drop: async (id: string) => {
+          this.guard();
+          this.spool.delete(id);
+          this.tick('spool-drop');
+        },
+      },
+      marks: {
+        markFailed: async (promotionId: string, step: string) => {
+          this.guard();
+          this.failedMarks.push([promotionId, step]);
+          this.tick('marked-failed');
+        },
+        isPromoted: async () => this.promoted,
+        markPromoted: async () => {
+          this.guard();
+          if (world.markPromotedReply === 'promoted') {
+            this.promoted = true;
+            this.tick('promoted');
+          }
+          return world.markPromotedReply;
+        },
+      },
+      tenant: { send: this.tenantSend, stream: this.tenantStream },
+      demo: { exportApproved: this.demoExport },
+      ...(this.noDrainClient
+        ? {}
+        : { drain: { drain: this.brokerDrain, undrain: this.brokerUndrain } }),
+      steps: {
+        isComplete: async (key: string) =>
+          this.history.some(
+            (r) => (r.event === 'complete' || r.event === 'not-applicable') && r.key === key
+          ),
+      },
+      colourOf: async () => 'a',
+      now: () => NOW,
+      newAttemptId: () => {
+        this.attemptCounter += 1;
+        return `00000000-0000-4000-8000-${String(this.attemptCounter).padStart(12, '0')}`;
+      },
+    } as unknown as PromotionDeps;
+  }
+
+  ports(): ExecutePorts {
+    const clock: Clock = { now: () => '2026-12-20T10:00:30Z', sleep: async () => undefined };
+    const entries: Record<EntryPoint, HostEntryPoint> = {
+      controller: this.baseHost('controller'),
+      'db-host': this.baseHost('db-host'),
+      'app-host': this.baseHost('app-host'),
+      'storage-gateway': this.baseHost('storage-gateway'),
+      edge: this.baseHost('edge'),
+      dns: this.baseHost('dns'),
+      'demo-host': this.baseHost('demo-host'),
+    };
+    return {
+      approvals: { find: async () => APPROVAL },
+      register: { read: async () => this.entry },
+      hosts: promotionHostPorts(entries, this.deps()),
+      state: this.stateStore(),
+      console: { report: async () => undefined },
+      clock,
+    };
+  }
+
+  /** One run of the controller. A death makes it reject. */
+  async run(): Promise<RunResult | 'died'> {
+    try {
+      return await executeOnboarding(APPROVAL_ID, this.ports());
+    } catch (error) {
+      if (this.dead) return 'died';
+      throw error;
+    }
+  }
+
+  calls(prefix: string): string[] {
+    return this.log.filter((l) => l.startsWith(prefix));
+  }
+
+  /** What every run of a promotion must keep true, whatever happened. */
+  invariants(): string[] {
+    const found = [...this.violations];
+    if (this.importsRun > 1) found.push('imported twice');
+    if (this.published && !this.promoted && this.demoOpen) found.push('site open and demo open');
+    return found;
+  }
+}

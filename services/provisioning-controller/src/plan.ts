@@ -9,9 +9,11 @@ export const ENTRY_POINTS = [
   'storage-gateway',
   'edge',
   'dns',
+  'demo-host',
 ] as const;
 export type EntryPoint = (typeof ENTRY_POINTS)[number];
 
+/** The steps a direct sign-up runs, in order: main's plan. */
 export const STEP_IDS = [
   'confirm-register-assignment',
   'create-database',
@@ -26,7 +28,23 @@ export const STEP_IDS = [
   'publish-hostnames',
   'enrol-backups',
 ] as const;
-export type OnboardingStepId = (typeof STEP_IDS)[number];
+
+/**
+ * The steps that exist only in a promoted site's plan (workspace#5355), in order. The first dump is
+ * not one of them: `enrol-backups` takes it for every site. The demo's name and slot are reset by the
+ * portal's lifecycle process after it reads PROMOTED, not by this controller.
+ */
+export const PROMOTION_ONLY_STEP_IDS = [
+  'check-promotion',
+  'import-key',
+  'drain-demo',
+  'export-demo',
+  'import-promotion',
+  'confirm-import-status',
+  'record-promoted',
+] as const;
+
+export type OnboardingStepId = (typeof STEP_IDS)[number] | (typeof PROMOTION_ONLY_STEP_IDS)[number];
 
 /**
  * A tenant's departure, in the order it runs. The order is the reverse of onboarding with the
@@ -128,12 +146,22 @@ export interface StepSpec {
    * had them; it exists so a run recorded then is still recognised, and changes no input.
    */
   readonly formerly?: readonly ('port' | 'uid')[];
+  /**
+   * Only for a promotion: the step is not in a direct sign-up's plan at all, so that plan, its
+   * requests and its order are exactly the plan without the promotion.
+   */
+  readonly promotionOnly?: true;
+  /** Only for a promotion: extra dependencies that a direct sign-up's plan does not have. */
+  readonly promotionDependsOn?: readonly StepId[];
 }
 
 export const noHostnames = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.hostnames.length === 0 ? 'no-hostnames' : undefined;
 export const s3Media = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.mediaMode === 's3' ? 's3-media' : undefined;
+/** The promotion's id, carried by the steps that import it; absent for a direct sign-up. */
+export const promotionOf = (e: RegisterEntry): StepInputs =>
+  e.promotionId === undefined ? {} : { promotion_id: e.promotionId };
 
 /**
  * The slot's name and nothing else. The host owns the slot's port and uid: it allocates them under
@@ -149,10 +177,26 @@ export const PORT_ONLY = ['port'] as const;
 /** The order is the dependency order; page 21 of the design lists the steps. */
 const SPECS: readonly StepSpec[] = [
   {
+    // Everything that can refuse a promotion on the request alone, before anything is deployed or
+    // closed: the stored approval, its consent, its identifiers, and a first backup (a promotion
+    // with backups off is refused here, never published with no first dump).
+    id: 'check-promotion',
+    entryPoint: 'controller',
+    scope: 'setup',
+    dependsOn: [],
+    inputs: (e) => ({
+      ...slotOf(e),
+      ...promotionOf(e),
+      backups: e.backups === false ? 'off' : 'on',
+    }),
+    promotionOnly: true,
+  },
+  {
     id: 'confirm-register-assignment',
     entryPoint: 'controller',
     scope: 'setup',
     dependsOn: [],
+    promotionDependsOn: ['check-promotion'],
     inputs: (e) => ({ ...slotOf(e), bucket: e.mediaBucket, folder: e.mediaFolder }),
     formerly: PORT_AND_UID,
   },
@@ -223,6 +267,7 @@ const SPECS: readonly StepSpec[] = [
     inputs: (e) => ({
       ...slotOf(e),
       ...(e.imageDigest !== undefined && { imageDigest: e.imageDigest }),
+      ...promotionOf(e),
     }),
     formerly: PORT_AND_UID,
   },
@@ -234,6 +279,54 @@ const SPECS: readonly StepSpec[] = [
     inputs: (e) => ({ slot: e.appHostSlot, secretName: `OWNER_SETUP_${e.appHostSlot}` }),
   },
   {
+    // The one-time key for this attempt's import. The host prints slug, promotion and key; the
+    // adapter refuses a reply that names another slug or promotion.
+    id: 'import-key',
+    entryPoint: 'app-host',
+    scope: 'first-deploy',
+    dependsOn: ['create-owner-account'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    promotionOnly: true,
+  },
+  {
+    // The approval document is built from the approved promotion's row in the adapter, never here;
+    // the demo host receives it and returns the encrypted bundle.
+    id: 'drain-demo',
+    entryPoint: 'demo-host',
+    scope: 'first-deploy',
+    dependsOn: ['import-key'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    promotionOnly: true,
+  },
+  {
+    // The demo host refuses to export a demo that is not drained; the drain stays until the
+    // promotion ends.
+    id: 'export-demo',
+    entryPoint: 'demo-host',
+    scope: 'first-deploy',
+    dependsOn: ['drain-demo'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    promotionOnly: true,
+  },
+  {
+    id: 'import-promotion',
+    entryPoint: 'app-host',
+    scope: 'first-deploy',
+    dependsOn: ['export-demo'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    promotionOnly: true,
+  },
+  {
+    // Publication waits for this: the tenant host's answer must be `passed` for a promotion, or
+    // `no record` for a direct sign-up. It applies to both, so a direct sign-up is still checked.
+    id: 'confirm-import-status',
+    entryPoint: 'app-host',
+    scope: 'first-deploy',
+    dependsOn: ['import-promotion'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    promotionOnly: true,
+  },
+  {
     // The edge is what makes the site reachable, and a Ghost with no owner is
     // claimed by whoever reaches its setup route first. So this waits for the
     // owner account itself, not only for the deploy: nothing may publish a
@@ -242,16 +335,33 @@ const SPECS: readonly StepSpec[] = [
     entryPoint: 'edge',
     scope: 'web-address',
     dependsOn: ['create-app-host-slot', 'create-owner-account'],
-    inputs: (e) => ({ hostnames: e.hostnames, slot: e.appHostSlot }),
+    // A promotion publishes only after its import passed and its first dump (`enrol-backups`) is taken.
+    promotionDependsOn: ['confirm-import-status', 'enrol-backups'],
+    inputs: (e) => ({ hostnames: e.hostnames, slot: e.appHostSlot, ...promotionOf(e) }),
     notApplicable: noHostnames,
     formerly: PORT_ONLY,
+  },
+  {
+    // The record says PROMOTED only after the dump and the publication.
+    id: 'record-promoted',
+    entryPoint: 'controller',
+    scope: 'first-deploy',
+    dependsOn: ['publish-hostnames'],
+    inputs: (e) => ({ slot: e.appHostSlot, ...promotionOf(e) }),
+    promotionOnly: true,
   },
   {
     id: 'enrol-backups',
     entryPoint: 'controller',
     scope: 'first-deploy',
     dependsOn: ['first-deploy'],
-    inputs: (e) => ({ slot: e.appHostSlot, escrowName: `BACKUP_IDENTITY_${e.appHostSlot}` }),
+    // A promotion's first dump is of the imported site: it waits for the import status check.
+    promotionDependsOn: ['confirm-import-status'],
+    inputs: (e) => ({
+      slot: e.appHostSlot,
+      escrowName: `BACKUP_IDENTITY_${e.appHostSlot}`,
+      ...promotionOf(e),
+    }),
     notApplicable: (e) => (e.backups === false ? 'backups-off' : undefined),
   },
 ];
@@ -268,7 +378,12 @@ export function buildSteps(entry: RegisterEntry): PlannedStep[] {
 }
 
 /** The one place a step's key, order, reason and digest are made, for any list of specs. */
-export function buildFromSpecs(entry: RegisterEntry, specs: readonly StepSpec[]): PlannedStep[] {
+export function buildFromSpecs(entry: RegisterEntry, all: readonly StepSpec[]): PlannedStep[] {
+  // A direct sign-up has no promotion: its steps are the others, with their dependencies on the
+  // promotion's steps dropped, so its plan, requests and order are the plan without the promotion.
+  const promoted = entry.promotionId !== undefined;
+  const specs = all.filter((spec) => spec.promotionOnly !== true || promoted);
+  const present = new Set<StepId>(specs.map((spec) => spec.id));
   return specs.map((spec, index) => {
     const reason = spec.notApplicable?.(entry);
     const inputs: StepInputs = {
@@ -284,7 +399,10 @@ export function buildFromSpecs(entry: RegisterEntry, specs: readonly StepSpec[])
       order: index + 1,
       entryPoint: spec.entryPoint,
       scope: spec.scope,
-      dependsOn: spec.dependsOn,
+      dependsOn: [
+        ...spec.dependsOn,
+        ...(promoted && spec.promotionDependsOn !== undefined ? spec.promotionDependsOn : []),
+      ].filter((dep) => present.has(dep)),
       inputs,
       ...(reason !== undefined && { notApplicable: reason }),
       inputDigest: digestOf(inputs),

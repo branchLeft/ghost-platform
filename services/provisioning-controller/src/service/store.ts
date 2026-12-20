@@ -59,6 +59,8 @@ export interface StoreState {
   readonly requests: readonly PromotionRequest[];
   readonly tickets: readonly Ticket[];
   readonly departures: readonly Departure[];
+  /** The promotion requests recorded PROMOTED, by request id. Absent when there are none. */
+  readonly promoted?: readonly string[];
 }
 
 export interface StoreOptions {
@@ -123,6 +125,12 @@ export type SeedOutcome =
       readonly reason: 'no-demo' | 'not-promotable' | 'other-request-open';
     };
 
+export type MarkPromotedOutcome =
+  | { readonly kind: 'promoted' }
+  | { readonly kind: 'already-promoted' }
+  | { readonly kind: 'no-request' }
+  | { readonly kind: 'not-approved' };
+
 export type CreateTicketOutcome =
   { readonly kind: 'recorded'; readonly ticket: Ticket } | { readonly kind: 'limit' };
 
@@ -142,6 +150,8 @@ export class ProvisioningStore {
   private readonly requests = new Map<string, PromotionRequest>();
   private readonly tickets = new Map<string, Ticket>();
   private readonly departures = new Map<string, Departure>();
+  /** Request ids recorded PROMOTED. Only ever added to: a promotion is never un-promoted. */
+  private readonly promoted = new Set<string>();
   /** Tenant id to the owner's address. Private: kept out of `snapshot`, so it is written only to the owners file. */
   private readonly owners = new Map<string, string>();
   private readonly now: () => Date;
@@ -177,6 +187,7 @@ export class ProvisioningStore {
       requests: [...this.requests.values()].map((request) => structuredClone(request)),
       tickets: [...this.tickets.values()].map((ticket) => structuredClone(ticket)),
       departures: [...this.departures.values()].map((departure) => structuredClone(departure)),
+      ...(this.promoted.size > 0 && { promoted: [...this.promoted] }),
     };
   }
 
@@ -193,6 +204,8 @@ export class ProvisioningStore {
     for (const ticket of state.tickets) this.tickets.set(ticket.ticket_id, structuredClone(ticket));
     for (const departure of state.departures)
       this.departures.set(departure.tenant_id, structuredClone(departure));
+    this.promoted.clear();
+    for (const requestId of state.promoted ?? []) this.promoted.add(requestId);
     this.sequence = state.sequence;
   }
 
@@ -314,6 +327,34 @@ export class ProvisioningStore {
     this.refresh?.();
     if (this.refused(tenantId)) return undefined;
     return this.tenants.get(tenantId)?.tenant;
+  }
+
+  /** Whether the request was recorded PROMOTED. */
+  isPromoted(requestId: string): boolean {
+    this.refresh?.();
+    return this.promoted.has(requestId);
+  }
+
+  /**
+   * Records an approved promotion PROMOTED, once. Called by the controller only when the import
+   * passed and the first dump and the publication are recorded. Repeating it changes nothing; a
+   * request that is not approved (pending, or unknown) is refused and nothing is written.
+   */
+  markPromoted(requestId: string): MarkPromotedOutcome {
+    this.refresh?.();
+    const existing = this.requests.get(requestId);
+    if (existing === undefined || this.refused(existing.tenant_id)) return { kind: 'no-request' };
+    if (this.promoted.has(requestId)) return { kind: 'already-promoted' };
+    if (existing.state !== 'approved' || existing.approval === null)
+      return { kind: 'not-approved' };
+    this.promoted.add(requestId);
+    try {
+      this.persist();
+    } catch (error) {
+      this.promoted.delete(requestId);
+      throw error;
+    }
+    return { kind: 'promoted' };
   }
 
   listRequests(state: PromotionRequestState | undefined): PromotionRequest[] {
