@@ -1,5 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -12,25 +11,17 @@ import {
   type EntryTransport,
   type EntryVerb,
   type HostEntryPoint,
-  type HostPorts,
   type StepRequest,
 } from '../../src/index.js';
-import { openPromotion, type PromotionRequests } from '../../src/promotionWiring.js';
-import type { PromotionConfig } from '../../src/promotionConfig.js';
 import { APPROVAL } from '../support/doubles.js';
 import {
   DEMO_HOSTNAME,
-  DEMO_ID,
   DRAIN_SLOT,
-  EXPORT_SLOT,
-  NOW,
   PROMO,
   PromotionWorld,
-  RECORD,
-  TENANT_ID,
 } from '../support/promotionWorld.js';
 import { Workdir } from '../support/workdir.js';
-import { brokerFetch, configIn, requestsOf, wiredPorts } from '../support/wiredPromotion.js';
+import { configIn, wiredPorts } from '../support/wiredPromotion.js';
 
 let dir: string;
 beforeEach(() => {
