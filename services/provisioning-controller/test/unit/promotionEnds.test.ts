@@ -3,6 +3,7 @@
  * guard, executor) with stand-in hosts that keep state. The table is in the pull request's body; the rule it
  * tests is one: reopen first, before anything can refuse it, unless publishing was attempted.
  */
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -319,5 +320,16 @@ describe('before a site is published, its host is told', () => {
     expect(w.demoOpen).toBe(false);
     expect(w.resets).toBe(0);
     expect(marks(config)).toBe(0);
+  });
+
+  it('the fake host imports only under the attempt its key was made for', async () => {
+    const w = new PromotionWorld();
+    w.tenantRecord = 'awaiting';
+    await w.tenantSend('import-key', 'site-a', { promotion: PROMO, attempt: 'attempt-1', approved_at: '2026-12-20T09:00:00.123Z' });
+    const bytes = new TextEncoder().encode('BUNDLE-v1');
+    const header = (attempt: string): string =>
+      `${JSON.stringify({ promotion: PROMO, attempt, colour: 'a', demo_origin: 'https://demo3.example.test', sha256: createHash('sha256').update(bytes).digest('hex'), length: bytes.byteLength })}\n`;
+    expect(await w.tenantStream('site-a', header('attempt-2'), bytes)).toMatchObject({ code: 1, stderr: 'refused: key-missing\n' });
+    expect(await w.tenantStream('site-a', header('attempt-1'), bytes)).toMatchObject({ code: 0 });
   });
 });

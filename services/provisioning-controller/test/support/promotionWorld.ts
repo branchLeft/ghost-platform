@@ -84,6 +84,8 @@ export class PromotionWorld {
   readonly exportVersions: number[] = [];
   tenantRecord: 'none' | 'awaiting' | 'passed' | 'publishing' = 'none';
   tenantKeyLive = false;
+  /** The attempt the live key was made for: the host imports only under it. */
+  tenantKeyAttempt: string | undefined;
   importsRun = 0;
   /** The deps' clock: a test moves it to let an approval run out. */
   clock: Date = NOW;
@@ -330,6 +332,7 @@ export class PromotionWorld {
     if (this.tenantRecord === 'passed' || this.tenantRecord === 'publishing') return { code: 1, stdout: '', stderr: 'refused: record-passed\n' };
     // The host retires a failed attempt's key in `import-reset`, which the controller calls first: the same try asked again gets its key.
     this.tenantKeyLive = true;
+    this.tenantKeyAttempt = String(payload?.['attempt']);
     this.tick('import-key');
     return { code: 0, stdout: `${KEY}\n`, stderr: '' };
   };
@@ -361,7 +364,9 @@ export class PromotionWorld {
         : { code: 0, stdout: COUNTS, stderr: '' };
     }
     if (this.tenantRecord === 'none') return { code: 1, stdout: '', stderr: 'refused: no-awaiting-record\n' };
-    if (!this.tenantKeyLive) return { code: 1, stdout: '', stderr: 'refused: key-missing\n' };
+    if (!this.tenantKeyLive || (JSON.parse(header) as { attempt?: string }).attempt !== this.tenantKeyAttempt) {
+      return { code: 1, stdout: '', stderr: 'refused: key-missing\n' };
+    }
     const version = Number(/BUNDLE-v(\d+)/.exec(new TextDecoder().decode(body))?.[1] ?? '0');
     if (version < this.demoVersion) this.violations.push('an older bundle was imported');
     this.tenantRecord = 'passed';
