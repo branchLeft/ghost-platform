@@ -158,6 +158,7 @@ export {
   ApprovalScopeError,
   InvalidRunOptionsError,
   PermanentStepError,
+  StepPendingError,
   PlanOrderError,
   RegisterEntryInvalidError,
   RegisterEntryMissingError,
