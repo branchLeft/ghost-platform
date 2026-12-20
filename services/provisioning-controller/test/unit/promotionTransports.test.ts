@@ -9,7 +9,7 @@ import {
   createBundlePipe,
   createDemoExportTransport,
   createTenantImportTransport,
-  parseBundleNamed,
+  parseFiguresLine,
   parseDrainedScrape,
   readDrained,
 } from '../../src/promotionTransports.js';
@@ -92,7 +92,7 @@ describe('the demo host’s export-approved', () => {
   const demo = (p: string, ms = 3000) => createDemoExportTransport(ssh(p, EXPORT_ENTRY_VERBS), { exportTimeoutMs: ms });
 
   it('sends the document and only the document, as the three words of the command, and reads the bundle’s size and digest from the answer', async () => {
-    const p = await fake('d', `echo "exported bytes=1048576 sha256=${'a'.repeat(64)}"`);
+    const p = await fake('d', `echo "export-finished slot=demo-3 attempt=${ATTEMPT} bundle_size=1048576 bundle_sha256=${'a'.repeat(64)}"`);
     const reply = await demo(p).exportApproved('demo-3', ATTEMPT, '{"a":1}');
     expect(reply).toMatchObject({ code: 0, bundle: { length: 1048576, sha256: 'a'.repeat(64) } });
     expect(await words('d')).toEqual(['export-approved', 'demo-3', ATTEMPT]);
@@ -100,8 +100,27 @@ describe('the demo host’s export-approved', () => {
   });
 
   it('names no bundle when the export did not pass or says nothing clear', async () => {
-    expect(parseBundleNamed('bytes=5')).toBeUndefined();
-    expect(parseBundleNamed(`bytes=x sha256=${'a'.repeat(64)}`)).toBeUndefined();
+    // Golden, from shared-infra#1675 (566ff46b): the one answer line, strictly.
+    const sha = 'a'.repeat(64);
+    const line = (over = '') => `export-finished slot=demo-3 attempt=${ATTEMPT} bundle_size=1048576 bundle_sha256=${sha}${over}\n`;
+    expect(parseFiguresLine(line(), 'export-finished', 'demo-3', ATTEMPT)).toEqual({ length: 1048576, sha256: sha });
+    for (const bad of [
+      '',
+      line(' extra=1'),
+      line() + line(),
+      line().replace('demo-3', 'demo-4'),
+      line().replace(ATTEMPT, 'attempt-9999'),
+      line().replace('1048576', '0'),
+      line().replace('1048576', 'x'),
+      line().replace(sha, 'a'.repeat(63)),
+      line().replace(sha, 'A'.repeat(64)),
+      line().replace('bundle_size', 'size'),
+      line().replace('export-finished', 'exported'),
+    ]) {
+      expect(parseFiguresLine(bad, 'export-finished', 'demo-3', ATTEMPT), bad).toBeUndefined();
+    }
+    // send-bundle's account is a different verb and is not an export's answer.
+    expect(parseFiguresLine(line().replace('export-finished', 'send-bundle'), 'export-finished', 'demo-3', ATTEMPT)).toBeUndefined();
     const p = await fake('d', 'echo "refused reason=not-drained" >&2; exit 2');
     expect((await demo(p).exportApproved('demo-3', ATTEMPT, '{}')).bundle).toBeUndefined();
   });
@@ -122,7 +141,9 @@ describe('the demo host’s export-approved', () => {
  * when the count is the length the header named.
  */
 async function servers(size: number, demoBody: string): Promise<{ demo: SshEntryTransport; tenant: SshEntryTransport }> {
-  const demoProgram = await fake('demo', demoBody.replace('SIZE', String(size)));
+  // The host's own account of the send, on standard error beside the stream (shared-infra#1675).
+  const account = `echo "send-bundle slot=demo-3 attempt=${ATTEMPT} bundle_size=${String(size)} bundle_sha256=${'a'.repeat(64)}" >&2`;
+  const demoProgram = await fake('demo', `${account}\n${demoBody.replace('SIZE', String(size))}`);
   const tenantProgram = await fake(
     'tenant',
     [
@@ -138,6 +159,7 @@ const transfer = (length: number) => ({
   demoSlot: 'demo-3',
   attemptId: ATTEMPT,
   promotionId: PROMO,
+  sha256: 'a'.repeat(64),
   tenantSlug: 'site-a',
   header: `{"promotion":"${PROMO}","colour":"a","demo_origin":"https://d.example.test","sha256":"${'a'.repeat(64)}","length":${String(length)}}\n`,
   length,
@@ -176,6 +198,14 @@ describe('the bundle’s journey, from the demo host straight into the tenant ho
     await expect(createBundlePipe(long.demo, long.tenant).pipe(transfer(2000))).rejects.toMatchObject({ failure: 'output-too-large' });
   });
 
+  it('a send whose own account differs from the figures recorded before it is a failure', async () => {
+    const p = await fake('demo', `echo "send-bundle slot=demo-3 attempt=${ATTEMPT} bundle_size=1000 bundle_sha256=${'b'.repeat(64)}" >&2\nhead -c 1000 /dev/zero`);
+    const t = await servers(1000, 'true');
+    await expect(createBundlePipe(ssh(p, EXPORT_ENTRY_VERBS), t.tenant).pipe(transfer(1000))).rejects.toMatchObject({ failure: 'connection' });
+    const none = await fake('demo2', 'head -c 1000 /dev/zero');
+    await expect(createBundlePipe(ssh(none, EXPORT_ENTRY_VERBS), t.tenant).pipe(transfer(1000))).rejects.toMatchObject({ failure: 'connection' });
+  });
+
   it('a stream with no bytes for the idle limit is ended, as is a transfer past its total limit', async () => {
     const stall = await servers(10, 'sleep 30');
     await expect(createBundlePipe(stall.demo, stall.tenant, { idleMs: 300 }).pipe(transfer(10))).rejects.toMatchObject({ failure: 'timeout' });
@@ -185,7 +215,7 @@ describe('the bundle’s journey, from the demo host straight into the tenant ho
 
   it('the controller’s memory does not grow with the bundle: 256 MiB goes through and no more than a few chunks are ever held', async () => {
     const size = 256 * 1024 * 1024;
-    const demoProgram = await fake('demo', `head -c ${String(size)} /dev/zero`);
+    const demoProgram = await fake('demo', `echo "send-bundle slot=demo-3 attempt=${ATTEMPT} bundle_size=${String(size)} bundle_sha256=${'a'.repeat(64)}" >&2\nhead -c ${String(size)} /dev/zero`);
     // The tenant host here only counts and discards, so the test measures the controller alone.
     const tenantProgram = await fake('tenant', 'echo "counts posts=1"', false);
     const demo = ssh(demoProgram, EXPORT_ENTRY_VERBS);

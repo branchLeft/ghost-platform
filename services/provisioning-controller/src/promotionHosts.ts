@@ -213,6 +213,8 @@ export interface BundlePipe {
     readonly demoSlot: string;
     readonly attemptId: string;
     readonly promotionId: string;
+    /** The sha256 the export named, recorded before the transfer: the host's own account of the send must match it. */
+    readonly sha256: string;
     readonly tenantSlug: string;
     /** The import's first line. */
     readonly header: string;
@@ -639,6 +641,7 @@ async function serve(
             tenantSlug: id.slot,
             header,
             length: named.length,
+            sha256: named.sha256,
           }),
           'import'
         );

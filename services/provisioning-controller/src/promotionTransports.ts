@@ -27,7 +27,7 @@ export const DEFAULT_EXPORT_TIMEOUT_MS = 30 * 60 * 1000;
 const SLOT = /^demo-[0-9]{1,2}$/;
 /** The host's own shape for a promotion id (shared-infra#1675). */
 const PROMOTION = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
-const ATTEMPT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ATTEMPT = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 const refused = (message: string): SshTransportRefusedError => new SshTransportRefusedError('invalid-request', message);
 
 export interface TenantImportOptions {
@@ -65,13 +65,25 @@ export interface DemoExportOptions {
 }
 
 /**
- * The size and sha256 an export's answer names, as `bytes=<n>` and `sha256=<64 hex>` words on its
- * standard output. Neither or a malformed one is no bundle named. Read #1660's answer at its head before a first real move.
+ * The answer line of shared-infra#1675, fixed names in a fixed order:
+ * `<verb> slot=<slot> attempt=<attempt> bundle_size=<n> bundle_sha256=<64 hex>`. Strict: the whole line,
+ * the verb, the slot and the attempt must be the ones asked for, or nothing is named.
  */
-export function parseBundleNamed(stdout: string): { length: number; sha256: string } | undefined {
-  const length = /(?:^|\s)bytes=([0-9]{1,12})(?:\s|$)/.exec(stdout)?.[1];
-  const sha256 = /(?:^|\s)sha256=([0-9a-f]{64})(?:\s|$)/.exec(stdout)?.[1];
-  return length === undefined || sha256 === undefined ? undefined : { length: Number(length), sha256 };
+export function parseFiguresLine(
+  text: string,
+  verb: string,
+  slot: string,
+  attempt: string
+): { length: number; sha256: string } | undefined {
+  const lines = text.split('\n').filter((l) => l !== '');
+  const found = lines.filter((l) => l.startsWith(`${verb} `));
+  if (found.length !== 1) return undefined;
+  const m = /^(export-finished|send-bundle) slot=(demo-[0-9]{1,2}) attempt=([A-Za-z0-9][A-Za-z0-9-]{7,63}) bundle_size=([1-9][0-9]{0,11}) bundle_sha256=([0-9a-f]{64})$/.exec(
+    found[0] as string
+  );
+  if (m === null || m[1] !== verb || m[2] !== slot || m[3] !== attempt) return undefined;
+  const length = Number(m[4]);
+  return Number.isSafeInteger(length) ? { length, sha256: m[5] as string } : undefined;
 }
 
 /** The demo host's `export-approved` over `ssh`, which must be built with `EXPORT_ENTRY_VERBS` on its list. */
@@ -88,7 +100,7 @@ export function createDemoExportTransport(
         timeoutMs: options.exportTimeoutMs ?? DEFAULT_EXPORT_TIMEOUT_MS,
         maxOutputBytes: PROMOTION_REPLY_MAX_BYTES,
       });
-      const named = reply.code === 0 ? parseBundleNamed(reply.stdout) : undefined;
+      const named = reply.code === 0 ? parseFiguresLine(reply.stdout, 'export-finished', slot, attemptId) : undefined;
       return named === undefined ? reply : { ...reply, bundle: named };
     },
     async discardBundle(slot, promotionId, attemptId): Promise<void> {
@@ -144,6 +156,7 @@ export function createBundlePipe(
         let settled = false;
         let received = 0;
         let demoStatus: number | null | undefined;
+        let demoErr = '';
         const out: Buffer[] = [];
         let outBytes = 0;
         const err: Buffer[] = [];
@@ -183,7 +196,9 @@ export function createBundlePipe(
           }
         });
         demo.stdout.pipe(tenant.stdin);
-        demo.stderr.resume();
+        demo.stderr.on('data', (chunk: Buffer) => {
+          if (demoErr.length < PROMOTION_REPLY_MAX_BYTES) demoErr += chunk.toString('utf8');
+        });
         demo.once('error', () => finish(new SshTransportError('not-startable', 'The demo ssh client could not be started.')));
         tenant.once('error', () => finish(new SshTransportError('not-startable', 'The tenant ssh client could not be started.')));
         let tenantEnd: { status: number | null; signal: NodeJS.Signals | null } | undefined;
@@ -201,7 +216,10 @@ export function createBundlePipe(
         demo.once('close', (status) => {
           demoStatus = status;
           // The stream is over. Whole and clean, the tenant host is left to finish; anything else is a break.
-          if (status !== 0 || received !== t.length) {
+          // The host's own account of what it sent must be the size and sha256 recorded before the transfer.
+          const sent = parseFiguresLine(demoErr, 'send-bundle', t.demoSlot, t.attemptId);
+          const figuresMatch = sent !== undefined && sent.length === t.length && sent.sha256 === t.sha256;
+          if (status !== 0 || received !== t.length || !figuresMatch) {
             if (answered()) decide();
             else finish(new SshTransportError('connection', 'The bundle stream stopped before it was whole; nothing was imported.'));
           } else decide();
