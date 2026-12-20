@@ -147,6 +147,33 @@ jobs:
             --version "$GHOST_VERSION" --from-version "$FROM_VERSION" | tee "$RUNNER_TEMP/verified.txt"
           grep -Fxq "VERIFIED $IMAGE@$tenant route=fast-path" "$RUNNER_TEMP/verified.txt"
 
+      # Each image's manifest and its attestation bundle, the two files a host checks an image with
+      # and no network. The manifest is checked against its digest, and the bundle is then verified
+      # offline against the pinned trusted root with the host's owner, repo, signer and ref rules.
+      # Nothing is kept unless every image passes. The job's own token reads the registry and GitHub.
+      - name: Log in to the registry to read the manifests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Fetch and verify offline each image's attestation objects
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=()
+          for entry in $IMAGES; do args+=(--image "$entry"); done
+          python3 services/release-record/attestation/offline_bundle.py fetch --dir "$RUNNER_TEMP/attestations" "${args[@]}"
+          python3 services/release-record/attestation/offline_bundle.py verify --dir "$RUNNER_TEMP/attestations" "${args[@]}"
+
+      - name: Keep the attestation objects
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attestation-objects
+          path: ${{ runner.temp }}/attestations
+          if-no-files-found: error
+
   sign:
     name: Build the record and sign it
     needs: accept
@@ -202,7 +229,7 @@ jobs:
 
   publish:
     name: Verify the record and write it to the bucket
-    needs: sign
+    needs: [accept, sign]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release-record-publish
@@ -232,6 +259,21 @@ jobs:
         with:
           name: release-record
           path: ${{ runner.temp }}/record
+
+      # The attestation objects go first, so a record never reaches the bucket without its files. The
+      # files are checked again here, offline, and only the two files of each digest are named.
+      - name: Download the attestation objects
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: attestation-objects
+          path: ${{ runner.temp }}/attestations
+
+      - name: Verify the attestation objects offline and name their keys
+        shell: bash
+        run: |
+          args=()
+          for entry in $IMAGES; do args+=(--image "$entry"); done
+          python3 services/release-record/attestation/offline_bundle.py plan --dir "$RUNNER_TEMP/attestations" --ghost-version "$GHOST_VERSION" "${args[@]}" > "$RUNNER_TEMP/attestation-plan.tsv"
 
       # The reader's own check, with the public key and the object name the record
       # must be found under. A record it would refuse is never written.
@@ -265,6 +307,13 @@ jobs:
             *) echo "::error::the object key is not under release-records/v1/"; exit 1 ;;
           esac
           aws configure set default.s3.addressing_style path
+
+          # The attestation objects first, each named by the sha256 of its own bytes, then the index
+          # that lists them, then the record below. Overwriting a name writes the same bytes, so a
+          # re-run finishes a half-written release.
+          python3 services/release-record/attestation/offline_bundle.py publish \
+            --plan "$RUNNER_TEMP/attestation-plan.tsv" --endpoint "$S3_ENDPOINT" --bucket "$S3_BUCKET"
+
           file="$RUNNER_TEMP/record/${OBJECT_KEY##*/}"
           receipt="$(aws s3api put-object \
             --endpoint-url "$S3_ENDPOINT" \
