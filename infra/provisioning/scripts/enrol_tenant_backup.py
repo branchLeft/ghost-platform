@@ -16,6 +16,7 @@ import dataclasses
 import fcntl
 import hashlib
 import hmac
+import json
 import os
 import pathlib
 import re
@@ -96,6 +97,12 @@ class RollbackIncomplete(Refusal):
 
 def _say(message: str) -> None:
     print(f"enrol_tenant_backup: {message}")
+
+
+def _receipt(fields: dict[str, str]) -> None:
+    """One line the controller reads: the tenant, the recipient and the dump's key. Public
+    values and object names only; never an identity, a password or a credential."""
+    print(f"enrol_tenant_backup: receipt {json.dumps(fields, sort_keys=True)}")
 
 
 def _alert(message: str) -> None:
@@ -247,6 +254,33 @@ def load_spare_config(path: str, *, owner_uid: int) -> SpareConfig:
         wrapping_recipient=values[WRAPPING_RECIPIENT_ENV],
         wrapping_sha256=values[WRAPPING_SHA256_ENV],
     )
+
+
+def controller_record_entry(raw: bytes, tenant: str) -> None:
+    """The controller's own record of a tenant (stack.json, keyed by slot): exactly one
+    entry must hold this tenant's database name, and a metrics tenant it names must be
+    this tenant. Anything else refuses: a wrong name must never back up the wrong database."""
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise Refusal("the controller record is not one JSON document; nothing changed") from None
+    if not isinstance(doc, dict):
+        raise Refusal("the controller record is not a JSON object; nothing changed")
+    wanted = bw.tenant_database_name(tenant)
+    matches = []
+    for entry in doc.values():
+        env = entry.get("environment") if isinstance(entry, dict) else None
+        if not isinstance(env, dict):
+            continue
+        if env.get("database__connection__database") == wanted:
+            matches.append(env)
+    if len(matches) != 1:
+        raise Refusal(
+            f"the controller record names {len(matches)} entries for this tenant's database, expected exactly one; nothing changed"
+        )
+    metrics = matches[0].get("storage__images__metricsTenant")
+    if metrics is not None and metrics != tenant:
+        raise Refusal("the controller record's metrics tenant is not this tenant; nothing changed")
 
 
 def stack_slug(raw: bytes) -> str:
@@ -712,6 +746,9 @@ def first_dump_and_verify(
         return EXIT_FIRST_DUMP
     for copy, key in fresh:
         _say(f"first dump {copy.name}:{key} opens with the tenant's own key and with no other identity")
+    recipient = br.load_recipients(paths.recipients_file).get(tenant, "")
+    dumps = [f"{copy.name}:{key}" for copy, key in fresh]
+    _receipt({"tenant": tenant, "status": "enrolled", "recipient": recipient, "dump": dumps[0]})
     return EXIT_OK
 
 
@@ -749,7 +786,8 @@ class _EnrolLock:
 def _enrol(
     *,
     tenant: str,
-    tenant_config: str,
+    tenant_config: str | None,
+    controller_record: str | None,
     paths: Paths,
     euid: int,
     owner_uid: int,
@@ -769,15 +807,22 @@ def _enrol(
         raise Refusal(f"{exc}; nothing changed") from None
 
     with _EnrolLock(paths.lock_path):
-        # 2. The slug is the one in the tenant's own configuration.
-        _, raw_stack = _read_regular_file(tenant_config, what="the tenant configuration")
-        configured = stack_slug(raw_stack)
-        try:
-            bw.validate_tenant_name(configured)
-        except bw.InvalidTenantName:
-            raise Refusal("the slug in the tenant configuration is not a valid tenant name; nothing changed") from None
-        if configured != tenant:
-            raise Refusal("the slug in the tenant configuration is not the one asked for; nothing changed")
+        # 2. The tenant is one the controller deployed (its own record, root-owned and not
+        #    writable by others), or the slug is the one in the tenant's own configuration.
+        if controller_record is not None:
+            info, raw_record = _read_regular_file(controller_record, what="the controller record")
+            if info.st_uid != owner_uid or info.st_mode & 0o022:
+                raise Refusal("the controller record must be root's and not writable by group or others; nothing changed")
+            controller_record_entry(raw_record, tenant)
+        else:
+            _, raw_stack = _read_regular_file(tenant_config or "", what="the tenant configuration")
+            configured = stack_slug(raw_stack)
+            try:
+                bw.validate_tenant_name(configured)
+            except bw.InvalidTenantName:
+                raise Refusal("the slug in the tenant configuration is not a valid tenant name; nothing changed") from None
+            if configured != tenant:
+                raise Refusal("the slug in the tenant configuration is not the one asked for; nothing changed")
 
         # 3. Configuration, the lists, the pinned wrapping recipient.
         spare = load_spare_config(paths.spare_config, owner_uid=owner_uid)
@@ -819,6 +864,8 @@ def _enrol(
         state = classify(tenant, paths=paths, store=spare_store, recipients=recipients, tenants=listed)
         if state.complete:
             _say(f"{tenant} is already enrolled; nothing changed")
+            recipient = br.load_recipients(paths.recipients_file).get(tenant, "")
+            _receipt({"tenant": tenant, "status": "already-enrolled", "recipient": recipient})
             return EXIT_OK
         if not state.nothing:
             raise Refusal(
@@ -901,7 +948,8 @@ def _enrol(
 def enrol(
     *,
     tenant: str,
-    tenant_config: str,
+    tenant_config: str | None = None,
+    controller_record: str | None = None,
     paths: Paths | None = None,
     euid: int | None = None,
     owner_uid: int = 0,
@@ -916,9 +964,12 @@ def enrol(
     `paths` are the seams CI uses to run it without root, a bucket or systemd."""
     run = make_run(runner)
     try:
+        if (tenant_config is None) == (controller_record is None):
+            raise Refusal("give exactly one of a tenant configuration or a controller record; nothing changed", EXIT_USAGE)
         return _enrol(
             tenant=tenant,
             tenant_config=tenant_config,
+            controller_record=controller_record,
             paths=paths or Paths(),
             euid=os.geteuid() if euid is None else euid,
             owner_uid=owner_uid,
@@ -946,7 +997,12 @@ def enrol(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--tenant", required=True, help="the tenant slug")
-    parser.add_argument("--tenant-config", required=True, help="the tenant's own stack file, which names its slug")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--tenant-config", help="the tenant's own stack file, which names its slug")
+    source.add_argument(
+        "--controller-record",
+        help="the controller's own record of the tenant (stack.json, root's, not writable by others)",
+    )
     parser.add_argument("--spare-config", default=DEFAULT_SPARE_CONFIG)
     parser.add_argument("--worker-env-file", default=DEFAULT_WORKER_ENV)
     parser.add_argument("--drill-env-file", default=DEFAULT_DRILL_ENV)
@@ -964,7 +1020,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         identity_dir=args.identity_dir,
         lock_path=args.lock_path,
     )
-    return enrol(tenant=args.tenant, tenant_config=args.tenant_config, paths=paths)
+    return enrol(
+        tenant=args.tenant,
+        tenant_config=args.tenant_config,
+        controller_record=args.controller_record,
+        paths=paths,
+    )
 
 
 if __name__ == "__main__":
