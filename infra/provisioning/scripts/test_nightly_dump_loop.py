@@ -141,39 +141,55 @@ class TenantSourceTests(unittest.TestCase):
 
 
 class UnlistedEscrowTests(unittest.TestCase):
-    """An escrowed identity whose tenant is not in the list stops the run before any dump."""
+    """An escrowed identity missing from the list is reported after the listed tenants are dumped,
+    unless its enrolment is still in progress."""
+
+    DAY = 24 * 3600
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.identity_dir = pathlib.Path(tmp.name)
 
-    def escrow(self, tenant: str) -> None:
-        (self.identity_dir / f"{tenant}.key").write_text("not a real identity")
+    def escrow(self, tenant: str, *, age_s: float = DAY) -> None:
+        path = self.identity_dir / f"{tenant}.key"
+        path.write_text("not a real identity")
+        past = time.time() - age_s
+        os.utime(path, (past, past))
 
     def test_an_escrowed_tenant_missing_from_the_list_is_reported(self) -> None:
         self.escrow("bravo")
         self.escrow("alpha")
-        self.assertEqual(loop.escrowed_tenants_not_listed(str(self.identity_dir), ["alpha"]), ["bravo"])
+        self.assertEqual(
+            loop.escrowed_tenants_not_listed(str(self.identity_dir), ["alpha"], now=time.time()),
+            ["bravo"],
+        )
+
+    def test_an_enrolment_in_progress_is_not_an_alarm(self) -> None:
+        self.escrow("bravo", age_s=60)
+        self.assertEqual(loop.escrowed_tenants_not_listed(str(self.identity_dir), [], now=time.time()), [])
 
     def test_a_partial_or_temporary_file_is_not_an_escrow(self) -> None:
         (self.identity_dir / ".bravo.key.tmp").write_text("x")
-        (self.identity_dir / "charlie.key.tmp").write_text("x")
-        self.assertEqual(loop.escrowed_tenants_not_listed(str(self.identity_dir), []), [])
+        self.assertEqual(loop.escrowed_tenants_not_listed(str(self.identity_dir), [], now=time.time()), [])
 
     def test_no_directory_means_nothing_is_escrowed(self) -> None:
         missing = str(self.identity_dir / "absent")
-        self.assertEqual(loop.escrowed_tenants_not_listed(missing, ["alpha"]), [])
+        self.assertEqual(loop.escrowed_tenants_not_listed(missing, ["alpha"], now=time.time()), [])
 
-    def test_main_refuses_before_dumping_when_an_escrowed_tenant_is_unlisted(self) -> None:
+    def test_listed_tenants_are_dumped_before_the_alert_and_the_run_alerts(self) -> None:
         self.escrow("bravo")
-        with mock.patch.object(loop, "RemoteMysqldumpTransport") as remote, mock.patch.object(
-            loop, "LocalProcessTransport"
-        ) as local:
+        with mock.patch.object(loop, "run_nightly_loop", return_value=[]) as dumped, mock.patch.object(
+            loop, "RemoteMysqldumpTransport"
+        ), mock.patch.object(loop, "_RunLock"), mock.patch.dict(
+            os.environ,
+            {"BACKUP_WORKER_DB_HOST": "h", "BACKUP_WORKER_MYSQL_USER": "u", "BACKUP_WORKER_MYSQL_SSL_CA": "c", "DB_DUMP_MYSQL_PWD": "p"},
+        ), mock.patch.object(loop.br, "load_recipients", return_value={}), mock.patch("sys.stderr", new=io.StringIO()) as err:
             code = loop.main(["--tenant", "alpha", "--identity-dir", str(self.identity_dir)])
+        dumped.assert_called_once()
+        self.assertEqual(list(dumped.call_args.kwargs["tenants"]), ["alpha"])
         self.assertEqual(code, loop.EXIT_UNLISTED_ESCROW)
-        remote.assert_not_called()
-        local.assert_not_called()
+        self.assertIn("bravo", err.getvalue())
 
 
 class _RealProducerLoopTestCase(unittest.TestCase):
