@@ -107,6 +107,8 @@ export const DEFAULT_SSH_TIMEOUT_MS = 120_000;
 export const DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS = 10;
 /** A deploy waits for the unit's start (up to 600 s on the host), so it gets a little longer than that. */
 export const DEPLOY_TIMEOUT_MS = 660_000;
+/** The first download of a tenant image is about 341 MiB, so `prefetch` gets 600 s of its own; every other verb keeps the configured limit. */
+export const PREFETCH_TIMEOUT_MS = 600_000;
 export const DEFAULT_SSH_MAX_OUTPUT_BYTES = 65_536;
 export const DEFAULT_SSH_MAX_PAYLOAD_BYTES = 1_048_576;
 
@@ -331,7 +333,12 @@ export class SshEntryTransport {
    * input (no JSON). Refused before a process starts unless the verb is on the list, the slug is a
    * slot name and the image is one digest-pinned reference.
    */
-  private sendImage(verb: string, slug: string, image: string): Promise<SshEntryReply> {
+  private sendImage(
+    verb: string,
+    slug: string,
+    image: string,
+    timeoutMs: number = this.timeoutMs
+  ): Promise<SshEntryReply> {
     let argv: string[];
     let input: Buffer;
     try {
@@ -355,7 +362,7 @@ export class SshEntryTransport {
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error('invalid request'));
     }
-    return this.run(argv, input);
+    return this.run(argv, input, timeoutMs);
   }
 
   /** `status SLUG` with the image on standard input: the reply's `image=` line says whether the host holds it. */
@@ -365,7 +372,7 @@ export class SshEntryTransport {
 
   /** `prefetch SLUG` with the image on standard input: the host fetches the image ahead of any creation. */
   prefetch(slug: string, image: string): Promise<SshEntryReply> {
-    return this.sendImage('prefetch', slug, image);
+    return this.sendImage('prefetch', slug, image, PREFETCH_TIMEOUT_MS);
   }
 
   private encode(payload: Readonly<Record<string, unknown>> | undefined): Buffer | undefined {

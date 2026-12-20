@@ -224,6 +224,26 @@ describe('SshEntryTransport image verbs and settings', () => {
     expect(await readFile(work.path('stdin.txt'), 'utf8')).toBe(`${IMAGE}\n`);
   });
 
+  it('gives prefetch its own 600 s limit and leaves status at the configured one', async () => {
+    const program = work.path('ssh-slow');
+    await writeFile(program, ['#!/bin/sh', 'cat > /dev/null', 'sleep 2', 'echo "prefetch=done"', 'exit 0', ''].join('\n'));
+    await chmod(program, 0o755);
+    const t = new SshEntryTransport({
+      keyFile: '/etc/controller/entry_key',
+      knownHostsFile: '/etc/controller/known_hosts',
+      jumpHops: [],
+      target: { user: 'tenant-entry', host: 'app1.example.test' },
+      sshProgram: program,
+      timeoutMs: 1000,
+    });
+    // The configured limit (1 s) is shorter than the program's 2 s: a status call is cut off ...
+    await expect(t.statusWithImage('slot-one', IMAGE)).rejects.toThrow(/did not answer within 1000 ms/);
+    // ... and prefetch, with its own 600 s limit, is not.
+    const reply = await t.prefetch('slot-one', IMAGE);
+    expect(reply.code).toBe(0);
+    expect(reply.stdout).toContain('prefetch=done');
+  }, 15000);
+
   it('a status with no payload still closes standard input, so the host reads to its end', async () => {
     const program = work.path('ssh-status');
     await writeFile(
