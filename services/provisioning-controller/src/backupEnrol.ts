@@ -107,7 +107,7 @@ export class FileBackupRequests implements BackupRequests {
       await writeFile(tmp, `${JSON.stringify({ id, slug })}\n`, { mode: 0o600 });
       await rename(tmp, finalPath);
     } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') {
+      if ((cause as { code?: unknown }).code === 'ENOENT') {
         throw new StepPendingError(
           'the backup enrolment requests directory is not there yet: the root side has not set it up; waiting'
         );
@@ -159,7 +159,7 @@ async function readOptional(path: string): Promise<string | undefined> {
     return raw;
   } catch (cause) {
     if (cause instanceof PermanentStepError) throw cause;
-    if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    if ((cause as { code?: unknown }).code === 'ENOENT') return undefined;
     throw new Error('a backup file could not be read; it will be looked at again');
   }
 }
