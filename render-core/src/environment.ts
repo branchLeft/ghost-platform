@@ -571,6 +571,19 @@ function hostStripeEnvironment(kind: TenantKind): Record<string, boolean> {
   return kind === 'demo' ? { hostSettings__limits__limitStripeConnect__disabled: true } : {};
 }
 
+/**
+ * A demo's own identity, for the export that runs inside its container: the program refuses unless
+ * the gate names the container's slug and id. Demos only; a paying tenant's environment is unchanged.
+ */
+function demoIdentityEnvironment(
+  descriptor: Pick<TenantDescriptor, 'kind' | 'slug' | 'uid'>
+): Record<string, string> {
+  if (descriptor.kind !== 'demo') {
+    return {};
+  }
+  return { BRANCHLEFT_DEMO_SLUG: descriptor.slug, BRANCHLEFT_DEMO_ID: String(descriptor.uid) };
+}
+
 /** True only for an explicit `on`; an absent analytics field is off. */
 function analyticsOn(
   descriptor: Pick<TenantDescriptor, 'analytics'>
@@ -662,6 +675,7 @@ export function tenantEnvironment(
     // not part of `hostLimitsEnvironment`.
     ...federationEnvironment(descriptor),
     ...hostStripeEnvironment(descriptor.kind),
+    ...demoIdentityEnvironment(descriptor),
 
     theme__uploadLimits__compressedBytes: limits.themeCompressedBytes,
     theme__uploadLimits__entryUncompressedBytes: limits.themeEntryUncompressedBytes,
