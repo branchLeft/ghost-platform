@@ -178,7 +178,11 @@ function bundle(badMember = false): Buffer {
       ],
     },
   };
-  const csv = ['email,name', ...members.map((m) => `${m.email},${m.name}`)].join('\n') + '\n';
+  const csv =
+    [
+      'email,name,subscribed_to_emails,complimentary_plan,tiers',
+      ...members.map((m) => `${m.email},${m.name},true,false,`),
+    ].join('\n') + '\n';
   return tarOf([
     { name: 'content_and_settings.json', data: JSON.stringify(content) },
     { name: 'members.json', data: JSON.stringify({ members }) },
