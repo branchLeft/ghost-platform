@@ -76,6 +76,25 @@ const ID_PATTERN = '[A-Za-z0-9][A-Za-z0-9-]{7,63}';
 const SEND_GOLDEN = new RegExp(`^send-bundle ${SLOT_PATTERN} ${ID_PATTERN} ${ID_PATTERN}$`);
 const DISCARD_GOLDEN = new RegExp(`^discard-bundle ${SLOT_PATTERN} ${ID_PATTERN} ${ID_PATTERN}$`);
 
+describe('the tenant host’s import-reset', () => {
+  /** Golden: the call and its one answer, as posted for ghost-platform#1528 and shared-infra#1661. */
+  it('sends `import-reset <slug>` with the promotion, the new approval and its time on standard input, and reads the one answer', async () => {
+    const p = await fake('t', `echo "import-reset promotion=${PROMO} state=awaiting"`);
+    const reply = await createTenantImportTransport(ssh(p, tenantVerbs), { verbTimeoutMs: 3000 }).send('import-reset', 'site-a', {
+      promotion: PROMO,
+      approval_id: 'approval-2',
+      approved_at: '2026-12-20T10:00:00.000Z',
+    });
+    expect(reply.stdout).toBe(`import-reset promotion=${PROMO} state=awaiting\n`);
+    expect((await readFile(join(dir, 't.argv'), 'utf8')).trim().split('\n').slice(-2)).toEqual(['import-reset', 'site-a']);
+    expect(JSON.parse(await readFile(join(dir, 't.stdin'), 'utf8'))).toEqual({
+      promotion: PROMO,
+      approval_id: 'approval-2',
+      approved_at: '2026-12-20T10:00:00.000Z',
+    });
+  });
+});
+
 describe('the demo host’s discard-bundle', () => {
   it('sends exactly the words the host accepts, with nothing on standard input, and refuses a bad answer', async () => {
     const ok = await fake('d', 'echo discarded');
@@ -204,6 +223,13 @@ describe('the bundle’s journey, from the demo host straight into the tenant ho
     await expect(createBundlePipe(ssh(p, EXPORT_ENTRY_VERBS), t.tenant).pipe(transfer(1000))).rejects.toMatchObject({ failure: 'connection' });
     const none = await fake('demo2', 'head -c 1000 /dev/zero');
     await expect(createBundlePipe(ssh(none, EXPORT_ENTRY_VERBS), t.tenant).pipe(transfer(1000))).rejects.toMatchObject({ failure: 'connection' });
+  });
+
+  it('the idle limit stops at the last byte: an import that runs on for longer than it is not cut off', async () => {
+    const { demo } = await servers(1000, 'head -c SIZE /dev/zero');
+    const slow = await fake('tenant', 'sleep 2.5; echo "counts posts=1"');
+    const reply = await createBundlePipe(demo, ssh(slow, tenantVerbs), { idleMs: 1000 }).pipe(transfer(1000));
+    expect(reply).toMatchObject({ code: 0 });
   });
 
   it('a stream with no bytes for the idle limit is ended, as is a transfer past its total limit', async () => {

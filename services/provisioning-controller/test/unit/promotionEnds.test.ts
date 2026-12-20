@@ -275,6 +275,8 @@ describe('every ending has a way out (fifth review)', () => {
     };
     for (let pass = 0; pass < 3; pass += 1) await w.runWith(wiredPorts(w, config, portal(w), NOW, 99));
     expect(w.alerts.some((a) => a.includes(PROMO))).toBe(true);
+  });
+});
 
 describe('the kept bundle is discarded', () => {
   it('after PROMOTED, and after a reopen that ends an attempt', async () => {

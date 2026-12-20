@@ -22,7 +22,10 @@ export const PROMOTION_REPLY_MAX_BYTES = 4096;
 /** The tenant host's own step limit (shared-infra#1661: 120 s) for the small verbs. */
 export const TENANT_VERB_TIMEOUT_MS = 120_000;
 /** An export: the bundler runs once; as the import, a total limit to be set from measurement. */
-export const DEFAULT_EXPORT_TIMEOUT_MS = 30 * 60 * 1000;
+/** The export may take this long; the controller's whole run is 25 minutes. */
+export const DEFAULT_EXPORT_TIMEOUT_MS = 20 * 60 * 1000;
+/** `discard-bundle` is best effort: a short limit is enough. */
+export const DEFAULT_DISCARD_TIMEOUT_MS = 60 * 1000;
 
 const SLOT = /^demo-[0-9]{1,2}$/;
 /** The host's own shape for a promotion id (shared-infra#1675). */
@@ -62,6 +65,7 @@ export function createTenantImportTransport(
 
 export interface DemoExportOptions {
   readonly exportTimeoutMs?: number;
+  readonly discardTimeoutMs?: number;
 }
 
 /**
@@ -107,7 +111,7 @@ export function createDemoExportTransport(
       if (!SLOT.test(slot) || !ATTEMPT.test(attemptId) || !PROMOTION.test(promotionId)) throw refused('The slot, promotion or attempt is not well formed.');
       // The host checks the record it kept for the attempt: no document, no standard input.
       const reply = await ssh.runWords(['discard-bundle', slot, promotionId, attemptId], Buffer.alloc(0), {
-        timeoutMs: options.exportTimeoutMs ?? DEFAULT_EXPORT_TIMEOUT_MS,
+        timeoutMs: options.discardTimeoutMs ?? DEFAULT_DISCARD_TIMEOUT_MS,
         maxOutputBytes: PROMOTION_REPLY_MAX_BYTES,
       });
       if (reply.code !== 0) throw refused('The demo host did not discard the bundle.');
@@ -190,7 +194,9 @@ export function createBundlePipe(
         tenant.stdin.write(header);
         demo.stdout.on('data', (chunk: Buffer) => {
           received += chunk.length;
-          touch();
+          // The idle limit counts only while bytes are still to come: after the last byte the import has its own limit.
+          if (received >= t.length) clearTimeout(idle);
+          else touch();
           if (received > t.length) {
             finish(new SshTransportRefusedError('output-too-large', 'The demo host sent more than the bundle it named.'));
           }

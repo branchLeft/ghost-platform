@@ -17,7 +17,7 @@ export const SSH_ENTRY_VERBS = [
 ] as const;
 
 /** The verbs the tenant host's promotion import adds (shared-infra#1661). `import` takes a header line then the bundle. */
-export const IMPORT_ENTRY_VERBS = ['import-key', 'import-status', 'import'] as const;
+export const IMPORT_ENTRY_VERBS = ['import-key', 'import-status', 'import-reset', 'import'] as const;
 
 /** The verbs the demo host's export program accepts for a promotion: the export, then the bundle's journey (shared-infra#1660). */
 export const EXPORT_ENTRY_VERBS = ['export-approved', 'send-bundle', 'discard-bundle'] as const;
