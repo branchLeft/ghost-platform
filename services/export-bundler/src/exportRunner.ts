@@ -281,9 +281,15 @@ async function exportOnScratch(
   }
 }
 
-async function bundle(
-  deps: ExportRunnerDeps,
-  request: ExportRequest,
+/** What bundling needs of the request: shared by the break-glass path and the approved container path. */
+export type BundleRequest = Pick<
+  ExportRequest,
+  'tenantId' | 'requestedBy' | 'deliveredTo' | 'destDir' | 'ageRecipient' | 'supportIdentity'
+>;
+
+export async function bundle(
+  deps: Pick<ExportRunnerDeps, 'nowIso' | 'auditLog' | 'ageCommand'>,
+  request: BundleRequest,
   grant: SupportGrant,
   contentAndSettings: ExportFile,
   postAnalytics: ExportFile,

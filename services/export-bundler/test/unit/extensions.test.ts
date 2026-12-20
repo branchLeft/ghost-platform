@@ -159,6 +159,16 @@ describe('collectMembers', () => {
 });
 
 describe('collectComments', () => {
+  it('for a promotion carries the number of comments, never their text or who wrote them', async () => {
+    const out = await collectComments(deps({ commentsAsCount: true }));
+    expect(out.report).toMatchObject({ status: 'complete', expected: 2, present: 2 });
+    const text = String(out.files[0]?.data);
+    expect(text).not.toContain('html');
+    expect(text).not.toContain('member');
+    const body = JSON.parse(text) as { comments: unknown[]; count: number };
+    expect(body).toEqual({ comments: [], count: 2 });
+  });
+
   it("carries each comment's moderation state alongside its text, including hidden", async () => {
     const out = await collectComments(deps());
     expect(out.report).toMatchObject({ status: 'complete', expected: 2, present: 2 });
@@ -399,7 +409,8 @@ describe('collectMediaFiles', () => {
       )
     );
     expect(outcome.report.notes?.join(' ')).toMatch(/names the bundle cannot carry/);
-    expect(outcome.report.info?.join(' ')).toMatch(/1 files under media listed, not sent/);
+    // Referenced media is carried under this PR; an unreferenced one is not listed as not sent.
+    expect(outcome.report.info?.join(' ')).toMatch(/0 files under media listed, not sent/);
   });
 });
 
