@@ -87,7 +87,11 @@ describe('sabotage: the kind check is what keeps a real tenant out of the promot
     if (act === undefined) throw new Error('the action is not registered');
     let refused = false;
     try {
-      await act(bindTenant(TENANT_A), { subject: 'user-1' }, new URLSearchParams({ consent: 'yes' }));
+      await act(
+        bindTenant(TENANT_A),
+        { subject: 'user-1' },
+        new URLSearchParams({ consent: 'yes' })
+      );
     } catch {
       refused = true;
     }

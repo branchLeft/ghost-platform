@@ -232,7 +232,9 @@ describe('Ask for Essentials: the consent', () => {
     expect(only?.consent?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-/);
     expect(only?.consent?.id).not.toBe(forged);
     expect(only?.consent?.recorded_at).not.toBe('1999-01-01T00:00:00.000Z');
-    expect(Math.abs(Date.parse(only?.consent?.recorded_at ?? '') - Date.now())).toBeLessThan(60_000);
+    expect(Math.abs(Date.parse(only?.consent?.recorded_at ?? '') - Date.now())).toBeLessThan(
+      60_000
+    );
   });
 });
 
@@ -243,7 +245,9 @@ describe('Ask for Essentials: asking again while pending', () => {
     const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.location).toBe('/essentials/sent');
     expect(requests()).toHaveLength(1);
-    expect(requests()[0]?.consent).toMatchObject({ wording_version: 'essentials-upgrade-bdfc4915b32d' });
+    expect(requests()[0]?.consent).toMatchObject({
+      wording_version: 'essentials-upgrade-bdfc4915b32d',
+    });
   });
 });
 

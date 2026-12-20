@@ -32,6 +32,7 @@ export const CONSENT_WORDINGS: Readonly<Record<string, ConsentWording>> = {
 /** The words of the version the form shows now. */
 export function currentConsentWording(): ConsentWording {
   const wording = CONSENT_WORDINGS[CONSENT_WORDING_VERSION];
-  if (wording === undefined) throw new Error('the current consent wording is not in CONSENT_WORDINGS');
+  if (wording === undefined)
+    throw new Error('the current consent wording is not in CONSENT_WORDINGS');
   return wording;
 }
