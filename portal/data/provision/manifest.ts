@@ -787,7 +787,9 @@ export function manifest(major: number, database: string): readonly ManifestObje
       added: [
         {
           since: CONTROLLER_FACT,
-          grants: [{ grantee: 'controllerRole', privileges: ['SELECT'], columns: ['demo_id', 'slot'] }],
+          grants: [
+            { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['demo_id', 'slot'] },
+          ],
         },
       ],
     },
@@ -1128,9 +1130,32 @@ export const POLICIES: readonly PolicyEntry[] = [
   policy('portal.approval', 'tenant_isolation', FACTS, '*', `(${BOUND})`, `(${BOUND})`),
   policy('portal.approval', 'controller_read', FACTS, 'r', 'true', 'null', 'controllerRole'),
   policy('portal.health_reading', 'tenant_isolation', HEALTH, '*', `(${BOUND})`, `(${BOUND})`),
-  policy('portal.move_approval', 'tenant_isolation', CONTROLLER_FACT, '*', `(${BOUND})`, `(${BOUND})`),
-  policy('portal.move_approval', 'controller_read', CONTROLLER_FACT, 'r', 'true', 'null', 'controllerRole'),
-  policy('portal.move_approval', 'provisioner_read', CONTROLLER_FACT, 'r', 'true', 'null', 'provisionerRole'),
+  policy(
+    'portal.move_approval',
+    'tenant_isolation',
+    CONTROLLER_FACT,
+    '*',
+    `(${BOUND})`,
+    `(${BOUND})`
+  ),
+  policy(
+    'portal.move_approval',
+    'controller_read',
+    CONTROLLER_FACT,
+    'r',
+    'true',
+    'null',
+    'controllerRole'
+  ),
+  policy(
+    'portal.move_approval',
+    'provisioner_read',
+    CONTROLLER_FACT,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
   policy(
     'portal.support_access_reading',
     'tenant_isolation',
@@ -1649,7 +1674,7 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       `column consent_recorded_at timestamp with time zone notnull=false ${PLAIN}`,
       `column recorded_at timestamp with time zone notnull=true ${PLAIN}`,
       'default recorded_at clock_timestamp()',
-      "constraint move_approval_demo_name_shape CHECK (((length(demo_name) >= 1) AND (length(demo_name) <= 100)))",
+      'constraint move_approval_demo_name_shape CHECK (((length(demo_name) >= 1) AND (length(demo_name) <= 100)))',
       "constraint move_approval_state_known CHECK ((state = ANY (ARRAY['live'::text, 'ended'::text])))",
       "constraint move_approval_approved_whole_seconds CHECK ((approved_at = date_trunc('second'::text, approved_at)))",
       'constraint move_approval_signature_shape CHECK (((signature IS NULL) OR ((length(signature) >= 1) AND (length(signature) <= 4096))))',

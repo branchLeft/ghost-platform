@@ -110,7 +110,7 @@ describe('the approvals of a move (portal.move_approval)', () => {
     expect(remove.code).toBe(PERMISSION_DENIED);
   });
 
-  it('the owner cannot change an approval\'s tenant, and the state is one of two values', async () => {
+  it("the owner cannot change an approval's tenant, and the state is one of two values", async () => {
     const { approvalId } = await liveApproval();
     const tenant = await asRole(
       fx.owner,
@@ -129,7 +129,7 @@ describe('the approvals of a move (portal.move_approval)', () => {
   });
 });
 
-describe('the controller\'s marks (portal.controller_fact)', () => {
+describe("the controller's marks (portal.controller_fact)", () => {
   it('the controller records a name fact, and the worker reads the latest one', async () => {
     const label = `n${randomUUID().slice(0, 8)}`;
     const published = await asRole(
@@ -142,7 +142,7 @@ describe('the controller\'s marks (portal.controller_fact)', () => {
     const latest = await asRole(
       fx.provisioner,
       'portal_provisioner',
-      "SELECT kind FROM portal.controller_fact WHERE hostname = $1 ORDER BY recorded_at DESC, fact_id DESC LIMIT 1",
+      'SELECT kind FROM portal.controller_fact WHERE hostname = $1 ORDER BY recorded_at DESC, fact_id DESC LIMIT 1',
       [label]
     );
     expect(latest.rows[0]?.['kind']).toBe('name_published');
@@ -228,13 +228,21 @@ describe('the controller\'s marks (portal.controller_fact)', () => {
   });
 
   it('the controller cannot read, update or delete its marks, nor write any other table', async () => {
-    const read = await asRole(fx.controller, 'portal_controller', 'SELECT * FROM portal.controller_fact');
+    const read = await asRole(
+      fx.controller,
+      'portal_controller',
+      'SELECT * FROM portal.controller_fact'
+    );
     const update = await asRole(
       fx.controller,
       'portal_controller',
       "UPDATE portal.controller_fact SET kind = 'name_withdrawn'"
     );
-    const remove = await asRole(fx.controller, 'portal_controller', 'DELETE FROM portal.controller_fact');
+    const remove = await asRole(
+      fx.controller,
+      'portal_controller',
+      'DELETE FROM portal.controller_fact'
+    );
     const other = await asRole(
       fx.controller,
       'portal_controller',
@@ -247,14 +255,22 @@ describe('the controller\'s marks (portal.controller_fact)', () => {
   });
 
   it('the lifecycle worker reads the marks and writes none; the tenant and owner read none', async () => {
-    const worker = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT kind FROM portal.controller_fact');
+    const worker = await asRole(
+      fx.provisioner,
+      'portal_provisioner',
+      'SELECT kind FROM portal.controller_fact'
+    );
     const write = await asRole(
       fx.provisioner,
       'portal_provisioner',
       "INSERT INTO portal.controller_fact (kind, hostname) VALUES ('name_published', 'abc')"
     );
     const owner = await asRole(fx.owner, 'portal_owner', 'SELECT kind FROM portal.controller_fact');
-    const tenant = await asRole(fx.tenant, 'portal_tenant', 'SELECT kind FROM portal.controller_fact');
+    const tenant = await asRole(
+      fx.tenant,
+      'portal_tenant',
+      'SELECT kind FROM portal.controller_fact'
+    );
     expect(worker.code).toBeUndefined();
     expect(write.code).toBe(PERMISSION_DENIED);
     expect(owner.code).toBe(PERMISSION_DENIED);
@@ -262,17 +278,33 @@ describe('the controller\'s marks (portal.controller_fact)', () => {
   });
 });
 
-describe('the controller\'s reads of the register and the binding', () => {
-  it('the controller reads the binding\'s two columns, and not bound_at', async () => {
-    const two = await asRole(fx.controller, 'portal_controller', 'SELECT demo_id, slot FROM portal.demo_slot_binding');
-    const bound = await asRole(fx.controller, 'portal_controller', 'SELECT bound_at FROM portal.demo_slot_binding');
+describe("the controller's reads of the register and the binding", () => {
+  it("the controller reads the binding's two columns, and not bound_at", async () => {
+    const two = await asRole(
+      fx.controller,
+      'portal_controller',
+      'SELECT demo_id, slot FROM portal.demo_slot_binding'
+    );
+    const bound = await asRole(
+      fx.controller,
+      'portal_controller',
+      'SELECT bound_at FROM portal.demo_slot_binding'
+    );
     expect(two.code).toBeUndefined();
     expect(bound.code).toBe(PERMISSION_DENIED);
   });
 
   it('the controller reads the promotion column of the register, and not the federation switch', async () => {
-    const promotion = await asRole(fx.controller, 'portal_controller', 'SELECT promotion_id FROM portal.tenant_register');
-    const name = await asRole(fx.controller, 'portal_controller', 'SELECT federation_enabled FROM portal.tenant_register');
+    const promotion = await asRole(
+      fx.controller,
+      'portal_controller',
+      'SELECT promotion_id FROM portal.tenant_register'
+    );
+    const name = await asRole(
+      fx.controller,
+      'portal_controller',
+      'SELECT federation_enabled FROM portal.tenant_register'
+    );
     expect(promotion.code).toBeUndefined();
     expect(name.code).toBe(PERMISSION_DENIED);
   });
@@ -287,16 +319,32 @@ describe('the controller\'s reads of the register and the binding', () => {
   });
 
   it('the lifecycle worker writes the promotion column, and not the federation switch', async () => {
-    const column = await asRole(fx.provisioner, 'portal_provisioner', 'UPDATE portal.tenant_register SET promotion_id = NULL');
-    const name = await asRole(fx.provisioner, 'portal_provisioner', "UPDATE portal.tenant_register SET tenant_name = 'x'");
-    const binding = await asRole(fx.provisioner, 'portal_provisioner', 'UPDATE portal.demo_slot_binding SET slot = 1');
+    const column = await asRole(
+      fx.provisioner,
+      'portal_provisioner',
+      'UPDATE portal.tenant_register SET promotion_id = NULL'
+    );
+    const name = await asRole(
+      fx.provisioner,
+      'portal_provisioner',
+      "UPDATE portal.tenant_register SET tenant_name = 'x'"
+    );
+    const binding = await asRole(
+      fx.provisioner,
+      'portal_provisioner',
+      'UPDATE portal.demo_slot_binding SET slot = 1'
+    );
     expect(column.code).toBeUndefined();
     expect(name.code).toBe(PERMISSION_DENIED);
     expect(binding.code).toBe(PERMISSION_DENIED);
   });
 
   it('the owner cannot write the promotion column', async () => {
-    const write = await asRole(fx.owner, 'portal_owner', 'UPDATE portal.tenant_register SET promotion_id = NULL');
+    const write = await asRole(
+      fx.owner,
+      'portal_owner',
+      'UPDATE portal.tenant_register SET promotion_id = NULL'
+    );
     expect(write.code).toBe(PERMISSION_DENIED);
   });
 });
@@ -310,7 +358,11 @@ describe('the columns each role reads of an approval', () => {
       'SELECT approved_at, signature, tenant_id FROM portal.move_approval WHERE request_id = $1',
       [requestId]
     );
-    const recorded = await asRole(fx.controller, 'portal_controller', 'SELECT recorded_at FROM portal.move_approval');
+    const recorded = await asRole(
+      fx.controller,
+      'portal_controller',
+      'SELECT recorded_at FROM portal.move_approval'
+    );
     expect(signed.code).toBeUndefined();
     expect(signed.rows[0]?.['signature']).toBe('sig-text');
     expect(recorded.code).toBe(PERMISSION_DENIED);
@@ -324,20 +376,47 @@ describe('the columns each role reads of an approval', () => {
       'SELECT request_id, demo_name, state FROM portal.move_approval WHERE request_id = $1',
       [requestId]
     );
-    const signature = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT signature FROM portal.move_approval');
-    const tenant = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT tenant_id FROM portal.move_approval');
+    const signature = await asRole(
+      fx.provisioner,
+      'portal_provisioner',
+      'SELECT signature FROM portal.move_approval'
+    );
+    const tenant = await asRole(
+      fx.provisioner,
+      'portal_provisioner',
+      'SELECT tenant_id FROM portal.move_approval'
+    );
     expect(map.code).toBeUndefined();
     expect(map.rows).toHaveLength(1);
     expect(signature.code).toBe(PERMISSION_DENIED);
     expect(tenant.code).toBe(PERMISSION_DENIED);
   });
 
-  it('the owner reads its own approvals\' state and consent only, and cannot change the signed columns', async () => {
+  it("the owner reads its own approvals' state and consent only, and cannot change the signed columns", async () => {
     const { approvalId } = await liveApproval();
-    const own = await asRole(fx.owner, 'portal_owner', 'SELECT state, consent_recorded_at FROM portal.move_approval WHERE approval_id = $1', [approvalId]);
-    const name = await asRole(fx.owner, 'portal_owner', 'SELECT demo_name FROM portal.move_approval');
-    const sign = await asRole(fx.owner, 'portal_owner', 'UPDATE portal.move_approval SET signature = $2 WHERE approval_id = $1', [approvalId, 'x']);
-    const when = await asRole(fx.owner, 'portal_owner', 'UPDATE portal.move_approval SET approved_at = now() WHERE approval_id = $1', [approvalId]);
+    const own = await asRole(
+      fx.owner,
+      'portal_owner',
+      'SELECT state, consent_recorded_at FROM portal.move_approval WHERE approval_id = $1',
+      [approvalId]
+    );
+    const name = await asRole(
+      fx.owner,
+      'portal_owner',
+      'SELECT demo_name FROM portal.move_approval'
+    );
+    const sign = await asRole(
+      fx.owner,
+      'portal_owner',
+      'UPDATE portal.move_approval SET signature = $2 WHERE approval_id = $1',
+      [approvalId, 'x']
+    );
+    const when = await asRole(
+      fx.owner,
+      'portal_owner',
+      'UPDATE portal.move_approval SET approved_at = now() WHERE approval_id = $1',
+      [approvalId]
+    );
     expect(own.code).toBeUndefined();
     expect(name.code).toBe(PERMISSION_DENIED);
     expect(sign.code).toBe(PERMISSION_DENIED);
@@ -356,8 +435,16 @@ describe('the columns each role reads of an approval', () => {
   });
 
   it('the worker reads the mark columns it uses, and not the approval or the step', async () => {
-    const ok = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT kind, request_id, hostname, recorded_at FROM portal.controller_fact');
-    const step = await asRole(fx.provisioner, 'portal_provisioner', 'SELECT step FROM portal.controller_fact');
+    const ok = await asRole(
+      fx.provisioner,
+      'portal_provisioner',
+      'SELECT kind, request_id, hostname, recorded_at FROM portal.controller_fact'
+    );
+    const step = await asRole(
+      fx.provisioner,
+      'portal_provisioner',
+      'SELECT step FROM portal.controller_fact'
+    );
     expect(ok.code).toBeUndefined();
     expect(step.code).toBe(PERMISSION_DENIED);
   });

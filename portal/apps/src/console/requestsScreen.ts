@@ -24,7 +24,7 @@ import { escapeHtml, type NavItem } from '../shell/html.js';
 import { referenceIsAcceptable } from './billingScreen.js';
 import { KIND_LABEL } from './documentsScreen.js';
 import type { SignupLock } from './signupLock.js';
-import type { MoveApprovalOf, RecordMove } from './moveRecord.js';
+import type { RecordMove } from './moveRecord.js';
 
 /**
  * Where the owner console reaches the provisioning API, and the credential it
@@ -92,7 +92,6 @@ export function approvalRecorder(
 ): RecordApproval {
   return (approval) => db.approveAndPlace(approval, estate);
 }
-
 
 /**
  * Writes the move the approval starts. A request the console cannot name is refused, so the approval

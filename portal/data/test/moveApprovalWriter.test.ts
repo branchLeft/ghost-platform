@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { asc, eq } from 'drizzle-orm';
+import { connect } from '../src/db.js';
+import { moveApproval } from '../src/schema.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { MoveApprovalNotLiveError } from '../src/owner/moveApproval.js';
 import { TENANT_A, createFixture, type Fixture } from './helpers.js';
@@ -19,12 +22,29 @@ afterAll(async () => {
   await fx.close();
 });
 
-async function rowsFor(requestId: string): Promise<{ approval_id: string; state: string; approved_at: Date; signature: string | null; consent_recorded_at: Date | null }[]> {
-  const { rows } = await fx.admin.query(
-    'SELECT approval_id, state, approved_at, signature, consent_recorded_at FROM portal.move_approval WHERE request_id = $1 ORDER BY recorded_at, approval_id',
-    [requestId]
-  );
-  return rows;
+async function rowsFor(
+  requestId: string
+): Promise<
+  {
+    approval_id: string;
+    state: string;
+    approved_at: Date;
+    signature: string | null;
+    consent_recorded_at: Date | null;
+  }[]
+> {
+  const rows = await connect(fx.admin)
+    .select()
+    .from(moveApproval)
+    .where(eq(moveApproval.requestId, requestId))
+    .orderBy(asc(moveApproval.recordedAt), asc(moveApproval.approvalId));
+  return rows.map((r) => ({
+    approval_id: r.approvalId,
+    state: r.state,
+    approved_at: r.approvedAt,
+    signature: r.signature,
+    consent_recorded_at: r.consentRecordedAt,
+  }));
 }
 
 describe('the owner approves a move', () => {
@@ -63,8 +83,22 @@ describe('the owner approves a move', () => {
     const requestId = randomUUID();
     const first = randomUUID();
     const second = randomUUID();
-    await owner.recordMoveApproval({ approvalId: first, requestId, tenantId: TENANT_A, demoName: 'd', approvedAt: new Date('2026-12-20T10:00:00Z'), signature: null });
-    const ended = await owner.recordMoveApproval({ approvalId: second, requestId, tenantId: TENANT_A, demoName: 'd', approvedAt: new Date('2026-12-20T11:00:00Z'), signature: null });
+    await owner.recordMoveApproval({
+      approvalId: first,
+      requestId,
+      tenantId: TENANT_A,
+      demoName: 'd',
+      approvedAt: new Date('2026-12-20T10:00:00Z'),
+      signature: null,
+    });
+    const ended = await owner.recordMoveApproval({
+      approvalId: second,
+      requestId,
+      tenantId: TENANT_A,
+      demoName: 'd',
+      approvedAt: new Date('2026-12-20T11:00:00Z'),
+      signature: null,
+    });
     expect(ended).toBe(1);
     const rows = await rowsFor(requestId);
     expect(rows.map((r) => [r.approval_id, r.state])).toEqual([
@@ -76,10 +110,24 @@ describe('the owner approves a move', () => {
   it('a refused write changes nothing: the old live approval stays live', async () => {
     const requestId = randomUUID();
     const first = randomUUID();
-    await owner.recordMoveApproval({ approvalId: first, requestId, tenantId: TENANT_A, demoName: 'd', approvedAt: new Date('2026-12-20T10:00:00Z'), signature: null });
+    await owner.recordMoveApproval({
+      approvalId: first,
+      requestId,
+      tenantId: TENANT_A,
+      demoName: 'd',
+      approvedAt: new Date('2026-12-20T10:00:00Z'),
+      signature: null,
+    });
     // A tenant the register does not hold: the insert is refused after the old row was ended in the same transaction.
     await expect(
-      owner.recordMoveApproval({ approvalId: randomUUID(), requestId, tenantId: randomUUID(), demoName: 'd', approvedAt: new Date('2026-12-20T11:00:00Z'), signature: null })
+      owner.recordMoveApproval({
+        approvalId: randomUUID(),
+        requestId,
+        tenantId: randomUUID(),
+        demoName: 'd',
+        approvedAt: new Date('2026-12-20T11:00:00Z'),
+        signature: null,
+      })
     ).rejects.toThrow();
     const rows = await rowsFor(requestId);
     expect(rows.map((r) => r.state)).toEqual(['live']);
@@ -91,7 +139,14 @@ describe('the customer asks again, and the approval ends', () => {
   it('records consent on a live approval', async () => {
     const requestId = randomUUID();
     const approvalId = randomUUID();
-    await owner.recordMoveApproval({ approvalId, requestId, tenantId: TENANT_A, demoName: 'd', approvedAt: new Date('2026-12-20T10:00:00Z'), signature: null });
+    await owner.recordMoveApproval({
+      approvalId,
+      requestId,
+      tenantId: TENANT_A,
+      demoName: 'd',
+      approvedAt: new Date('2026-12-20T10:00:00Z'),
+      signature: null,
+    });
     await owner.recordMoveConsent(approvalId, new Date('2026-12-20T12:00:00.4Z'));
     const [row] = await rowsFor(requestId);
     expect(row?.consent_recorded_at?.toISOString()).toBe('2026-12-20T12:00:00.000Z');
@@ -100,9 +155,18 @@ describe('the customer asks again, and the approval ends', () => {
   it('refuses consent on an ended approval and changes nothing', async () => {
     const requestId = randomUUID();
     const approvalId = randomUUID();
-    await owner.recordMoveApproval({ approvalId, requestId, tenantId: TENANT_A, demoName: 'd', approvedAt: new Date('2026-12-20T10:00:00Z'), signature: null });
+    await owner.recordMoveApproval({
+      approvalId,
+      requestId,
+      tenantId: TENANT_A,
+      demoName: 'd',
+      approvedAt: new Date('2026-12-20T10:00:00Z'),
+      signature: null,
+    });
     await owner.endMoveApproval(approvalId);
-    await expect(owner.recordMoveConsent(approvalId, new Date())).rejects.toBeInstanceOf(MoveApprovalNotLiveError);
+    await expect(owner.recordMoveConsent(approvalId, new Date())).rejects.toBeInstanceOf(
+      MoveApprovalNotLiveError
+    );
     const [row] = await rowsFor(requestId);
     expect(row?.consent_recorded_at).toBeNull();
     expect(row?.state).toBe('ended');
@@ -111,18 +175,31 @@ describe('the customer asks again, and the approval ends', () => {
   it('ends a live approval, and refuses to end one already ended', async () => {
     const requestId = randomUUID();
     const approvalId = randomUUID();
-    await owner.recordMoveApproval({ approvalId, requestId, tenantId: TENANT_A, demoName: 'd', approvedAt: new Date('2026-12-20T10:00:00Z'), signature: null });
+    await owner.recordMoveApproval({
+      approvalId,
+      requestId,
+      tenantId: TENANT_A,
+      demoName: 'd',
+      approvedAt: new Date('2026-12-20T10:00:00Z'),
+      signature: null,
+    });
     await owner.endMoveApproval(approvalId);
     const [row] = await rowsFor(requestId);
     expect(row?.state).toBe('ended');
-    await expect(owner.endMoveApproval(approvalId)).rejects.toBeInstanceOf(MoveApprovalNotLiveError);
+    await expect(owner.endMoveApproval(approvalId)).rejects.toBeInstanceOf(
+      MoveApprovalNotLiveError
+    );
   });
 
   it('an approval id that is not in the table is refused, and nothing is written', async () => {
-    const before = await fx.admin.query('SELECT count(*)::int AS n FROM portal.move_approval');
-    await expect(owner.endMoveApproval(randomUUID())).rejects.toBeInstanceOf(MoveApprovalNotLiveError);
-    await expect(owner.recordMoveConsent(randomUUID(), new Date())).rejects.toBeInstanceOf(MoveApprovalNotLiveError);
-    const after = await fx.admin.query('SELECT count(*)::int AS n FROM portal.move_approval');
-    expect(after.rows[0]?.['n']).toBe(before.rows[0]?.['n']);
+    const before = await connect(fx.admin).$count(moveApproval);
+    await expect(owner.endMoveApproval(randomUUID())).rejects.toBeInstanceOf(
+      MoveApprovalNotLiveError
+    );
+    await expect(owner.recordMoveConsent(randomUUID(), new Date())).rejects.toBeInstanceOf(
+      MoveApprovalNotLiveError
+    );
+    const after = await connect(fx.admin).$count(moveApproval);
+    expect(after).toBe(before);
   });
 });

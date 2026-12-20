@@ -30,7 +30,13 @@ describe('the console writes an approved move', () => {
     const { db, written } = fakeWriter('demo-label');
     await moveRecorder(db)(MOVE);
     expect(written).toHaveLength(1);
-    const [row] = written as { demoName: string; approvedAt: Date; approvalId: string; requestId: string; tenantId: string }[];
+    const [row] = written as {
+      demoName: string;
+      approvedAt: Date;
+      approvalId: string;
+      requestId: string;
+      tenantId: string;
+    }[];
     expect(row?.demoName).toBe('demo-label');
     expect(row?.approvedAt.toISOString()).toBe('2026-12-20T10:00:00.789Z');
     expect(row?.approvalId).toBe(MOVE.approvalId);

@@ -27,17 +27,14 @@ let otherKey = '';
 /** Verifies a signature the way the demo host does: ssh-keygen -Y verify, principal, namespace. */
 function verifies(signature: string, fields: SignedApproval, signerKey: string = key): boolean {
   const signers = join(dir, `signers-${Math.random().toString(36).slice(2)}`);
-  writeFileSync(
-    signers,
-    `portal-approval ${readFileSync(`${signerKey}.pub`, 'utf8').trim()}\n`,
-  );
+  writeFileSync(signers, `portal-approval ${readFileSync(`${signerKey}.pub`, 'utf8').trim()}\n`);
   const sig = join(dir, `sig-${Math.random().toString(36).slice(2)}`);
   writeFileSync(sig, signature);
   try {
     execFileSync(
       'ssh-keygen',
       ['-Y', 'verify', '-f', signers, '-I', 'portal-approval', '-n', SIGNING_NAMESPACE, '-s', sig],
-      { input: canonicalApproval(fields), stdio: ['pipe', 'ignore', 'ignore'] },
+      { input: canonicalApproval(fields), stdio: ['pipe', 'ignore', 'ignore'] }
     );
     return true;
   } catch {
@@ -64,13 +61,13 @@ describe('loadSigningConfig', () => {
 
   it('refuses by name when on without a key file', () => {
     expect(() => loadSigningConfig({ APPROVAL_SIGNING_ENABLED: 'on' })).toThrow(
-      /APPROVAL_SIGNING_KEY_FILE.*approval-key-missing/,
+      /APPROVAL_SIGNING_KEY_FILE.*approval-key-missing/
     );
   });
 
   it('is on with a key file', () => {
     expect(
-      loadSigningConfig({ APPROVAL_SIGNING_ENABLED: 'on', APPROVAL_SIGNING_KEY_FILE: '/k' }),
+      loadSigningConfig({ APPROVAL_SIGNING_ENABLED: 'on', APPROVAL_SIGNING_KEY_FILE: '/k' })
     ).toEqual({ enabled: true, keyPath: '/k' });
   });
 });
@@ -78,7 +75,7 @@ describe('loadSigningConfig', () => {
 describe('canonicalApproval', () => {
   it('holds exactly the six fields, sorted, compact', () => {
     expect(canonicalApproval(FIELDS)).toBe(
-      '{"approval_id":"approval-88","approved_at":"2026-12-20T10:00:00Z","demo_id":"demo-uuid-3","expires_at":"2026-12-21T11:00:00Z","promotion_id":"promo-2026-12-20a","slug":"demo-3"}',
+      '{"approval_id":"approval-88","approved_at":"2026-12-20T10:00:00Z","demo_id":"demo-uuid-3","expires_at":"2026-12-21T11:00:00Z","promotion_id":"promo-2026-12-20a","slug":"demo-3"}'
     );
   });
 
@@ -101,7 +98,7 @@ describe('signApproval', () => {
       const signature = signApproval(FIELDS, key);
       const changed = { ...FIELDS, [field]: `${FIELDS[field]}x` };
       expect(verifies(signature, changed)).toBe(false);
-    },
+    }
   );
 
   it('fails under another key', () => {
