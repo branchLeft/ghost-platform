@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { PermanentStepError } from '../../src/index.js';
+import { invalidSshSettings } from '../../src/sshEntryTransport.js';
 import {
   ATTESTATIONS_PREFIX,
   HostProofRefusedError,
@@ -361,5 +362,54 @@ describe('SlotDeployHost offline proof', () => {
     await h.run(firstDeploy());
     expect(proofs).toEqual([`slot-one ${IMAGE} ${String(MANIFEST.length)}`]);
     expect(deploys).toEqual([IMAGE]);
+  });
+});
+
+describe('offlineAttestation settings are checked by name', () => {
+  const base = {
+    keyFile: '/etc/controller/entry_key',
+    knownHostsFile: '/etc/controller/known_hosts',
+    jumpHops: [],
+    target: { user: 'tenant-entry', host: 'app1.example.test' },
+  };
+  const attestation = {
+    endpoint: 'https://objects.example.test',
+    bucket: 'release-records',
+    region: 'eu-west-2',
+    credentialsFile: '/etc/controller/reader.cred',
+  };
+
+  it('accepts a well-formed section and names each bad field', () => {
+    expect(invalidSshSettings({ ...base, offlineAttestation: attestation })).toEqual([]);
+    expect(
+      invalidSshSettings({
+        ...base,
+        offlineAttestation: 'nope' as unknown as typeof attestation,
+      })
+    ).toEqual(['offlineAttestation']);
+    expect(
+      invalidSshSettings({
+        ...base,
+        offlineAttestation: { ...attestation, endpoint: 'http://objects.example.test' },
+      })
+    ).toEqual(['offlineAttestation.endpoint']);
+    expect(
+      invalidSshSettings({
+        ...base,
+        offlineAttestation: { ...attestation, bucket: 'Release_Records' },
+      })
+    ).toEqual(['offlineAttestation.bucket']);
+    expect(
+      invalidSshSettings({
+        ...base,
+        offlineAttestation: { ...attestation, region: 'EU WEST' },
+      })
+    ).toEqual(['offlineAttestation.region']);
+    expect(
+      invalidSshSettings({
+        ...base,
+        offlineAttestation: { ...attestation, credentialsFile: '/etc/controller/../shadow' },
+      })
+    ).toEqual(['offlineAttestation.credentialsFile']);
   });
 });
