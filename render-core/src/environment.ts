@@ -398,11 +398,17 @@ function transportEnvironment(
   transport: TransportSpec,
   mail: MailSpec,
   zones: Pick<ZoneConfig, 'demoMailDomain'>,
-  uid: TenantUid
+  uid: TenantUid,
+  mailHeld: boolean
 ): Record<string, string | number | boolean> {
   if (transport.kind === 'queue') {
     if (!mail.enabled) {
       return {};
+    }
+    if (mailHeld) {
+      // A site made for a move sends no mail until it is published: Ghost's stub transport
+      // accepts and discards every message, so the import's own notice reaches no one.
+      return { mail__transport: 'stub' };
     }
     return {
       mail__transport: 'SMTP',
@@ -656,14 +662,15 @@ export function tenantEnvironment(
   secretsFilePath: string,
   zones: Pick<ZoneConfig, 'demoMailDomain' | 'mediaOrigin'>,
   widgets: WidgetSource = 'cdn',
-  blockThirdPartyIntegrations = true
+  blockThirdPartyIntegrations = true,
+  mailHeld = false
 ): Record<string, string | number | boolean> {
   const env: Record<string, string | number | boolean> = {
     url: descriptor.siteUrl,
     ...widgetEnvironment(descriptor.siteUrl, widgets, blockThirdPartyIntegrations),
     ...databaseEnvironment(descriptor.slug, descriptor.database),
     ...mediaEnvironment(descriptor.slug, descriptor.media, descriptor.safety, zones.mediaOrigin),
-    ...transportEnvironment(descriptor.transport, descriptor.mail, zones, descriptor.uid),
+    ...transportEnvironment(descriptor.transport, descriptor.mail, zones, descriptor.uid, mailHeld),
     ...bulkMailEnvironment(descriptor.mail, zones, descriptor.uid),
     ...hostLimitsEnvironment(descriptor.limits),
     ...analyticsEnvironment(descriptor),

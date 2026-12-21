@@ -161,6 +161,25 @@ describe('tenantEnvironment() — Ghost mail transport timeouts', () => {
     expect(Object.keys(rendered).filter((key) => key.startsWith('mail__options__'))).toEqual([]);
   });
 
+  it('a held queue transport renders the stub transport and no SMTP key', () => {
+    const rendered = tenantEnvironment(
+      tenantDescriptor(),
+      LIMITS,
+      secretsEnvPath(tenantDescriptor().slug),
+      TEST_ZONES,
+      'cdn',
+      true,
+      true
+    );
+    expect(rendered.mail__transport).toBe('stub');
+    expect(Object.keys(rendered).filter((key) => key.startsWith('mail__options__'))).toEqual([]);
+  });
+
+  it('a queue transport not held renders SMTP, as before', () => {
+    const rendered = env(tenantDescriptor());
+    expect(rendered.mail__transport).toBe('SMTP');
+  });
+
   it("the smtp transport keeps nodemailer's defaults for now", () => {
     const rendered = env(validate(entryTenantDescriptor(), TEST_ZONES));
     expect(rendered.mail__options__connectionTimeout).toBeUndefined();
