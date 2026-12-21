@@ -25,7 +25,8 @@ async function main(): Promise<void> {
         : await openDatabaseTenantSource(config.registerDatabase);
     pool = opened?.pool;
     // Approval signing is off unless the switch is on; on, it needs the register (see approvalWiring.ts).
-    const approvalSigning = approvalSigningFrom(process.env, opened?.reader);
+    // No demo id source exists yet (see approvalWiring.ts): signing on refuses to start.
+    const approvalSigning = approvalSigningFrom(process.env, opened?.reader, undefined);
     service = createService({
       config,
       documents,
