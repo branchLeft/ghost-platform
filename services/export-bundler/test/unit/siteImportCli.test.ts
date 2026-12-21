@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   runCli: vi.fn<(argv: readonly string[], connect: unknown) => Promise<void>>(),
   failureOf: vi.fn<(error: unknown) => { message: string; exitCode: number }>(),
+  createRequire: vi.fn<(path: string) => (id: string) => unknown>(),
 }));
 
 vi.mock('../../src/siteImportMain.js', () => ({
@@ -10,6 +11,8 @@ vi.mock('../../src/siteImportMain.js', () => ({
   runCli: mocks.runCli,
   failureOf: mocks.failureOf,
 }));
+
+vi.mock('node:module', () => ({ createRequire: mocks.createRequire }));
 
 /** Loads the entry point afresh, with the given argument list, as the container runs it. */
 async function loadEntry(argv: string[]): Promise<void> {
@@ -51,5 +54,15 @@ describe('the entry point', () => {
     expect(mocks.failureOf).toHaveBeenCalledTimes(1);
     expect(stderr).toHaveBeenCalledWith('site import failed: Error\n');
     expect(process.exitCode).toBe(1);
+  });
+
+  it("connects through Ghost's own database module in the core it ships", async () => {
+    const requireCore = vi.fn((_id: string) => ({ knex: 'db' }));
+    mocks.createRequire.mockReturnValueOnce(requireCore);
+    await loadEntry(['--reset']);
+    const connect = mocks.runCli.mock.calls[0]?.[1] as () => unknown;
+    expect(connect()).toEqual({ knex: 'db' });
+    expect(mocks.createRequire).toHaveBeenCalledWith('/unused/index.js');
+    expect(requireCore).toHaveBeenCalledWith('./data/db/connection.js');
   });
 });
