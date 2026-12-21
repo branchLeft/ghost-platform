@@ -8,7 +8,8 @@ import {
 import { statSync } from 'node:fs';
 import { createServer as createContractListener } from '../generated/server.js';
 import { same } from './auth.js';
-import { createHandlers } from './handlers.js';
+import { signApproval } from './approvalSignature.js';
+import { createHandlers, type SiteNameOf } from './handlers.js';
 import { fileCredentials, type CredentialProblem } from './credentials.js';
 import type { DocumentsGate } from './documentsGate.js';
 import { DemoRegisterError, readDemoRegister } from './demoRegister.js';
@@ -51,6 +52,15 @@ export interface ServiceOptions {
   readonly now?: () => Date;
   /** Id source; a test passes a counter. */
   readonly newId?: () => string;
+  /**
+   * Approval signing (workspace#5359). Given, each approval is signed with the key at `keyPath`,
+   * and names the tenant's site name that `siteNameOf` reads at the approval. Left out, nothing is
+   * signed and nothing is read.
+   */
+  readonly approvalSigning?: {
+    readonly keyPath: string;
+    readonly siteNameOf: SiteNameOf;
+  };
   /** Told of anything the service cannot do, as a short code and never a value. */
   readonly onProblem?: (code: string) => void;
   /** Called with whatever the generated server turns into a 500. */
@@ -201,7 +211,15 @@ export function createService(options: ServiceOptions): Service {
   };
 
   // The store's own `refresh` needs the store, so it is set up after it exists.
+  const signing = options.approvalSigning;
   const store = new ProvisioningStore({
+    ...(signing === undefined
+      ? {}
+      : {
+          approvalSigning: {
+            sign: (fields) => signApproval(fields, signing.keyPath),
+          },
+        }),
     ...(admits === undefined ? {} : { admits }),
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.newId === undefined ? {} : { newId: options.newId }),
@@ -248,7 +266,7 @@ export function createService(options: ServiceOptions): Service {
     },
     admits
   );
-  const contract = createContractListener(createHandlers(store, credentials, options.documents), {
+  const contract = createContractListener(createHandlers(store, credentials, options.documents, signing?.siteNameOf), {
     ...(options.onError === undefined ? {} : { onError: options.onError }),
   });
   const serveFromRegister = async (
