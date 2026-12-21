@@ -83,6 +83,13 @@ render_demo_site.py --base BASE --site 0=EDGE0.json --site 1=EDGE1.json \
   `^/ghost/api/(v<digits>|canary)?/admin/members/upload/?$`. Both over-refuse
   rather than under-refuse. An earlier narrow single-path matcher was bypassed
   by four spellings; the live proof now sends each.
+- **Theme upload and install refused, as on the tenant edge.** A `POST` to
+  `/ghost/api/admin/themes/upload` or `/ghost/api/admin/themes/install`, with
+  or without a trailing slash, and under any `/ghost/api/*/` version prefix,
+  answers 403 after the gate, in the same eight-glob shape shared-infra PR 1717
+  uses on the tenant edge. Ghost's own routes at v6.85.0 are the source; a theme
+  reaches Ghost only through a route we run. The unit test pins the list to the
+  tenant copy in order, so drift turns it red.
 - **Federation is refused for every slot.** `/.ghost/activitypub*`,
   `/.well-known/webfinger*` and `/.well-known/nodeinfo*` answer 404 before the
   gate. A demo never has federation (render-core refuses an `on` demo), so no
