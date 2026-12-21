@@ -1,8 +1,10 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { failureOf, runCli } from '../../src/siteImportMain.js';
+import { SPOOL_DIR } from '../../src/siteImportSpool.js';
 import { ResetRefusedError } from '../../src/siteImportReset.js';
 import { SiteImportError } from '../../src/siteImportGuard.js';
 import { newMarker } from '../../src/siteImportMarker.js';
@@ -123,6 +125,55 @@ describe('runCli import usage and refusals', () => {
       )
     );
     expect((error as Error).message).toBe('the migration key is not in the site');
+  });
+
+  it('refuses a migration key that has no secret, before any bundle is read', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'site-import-secret-'));
+    const bundle = join(dir, 'bundle.tar');
+    writeFileSync(bundle, 'not read: the site refuses first');
+    const script: Script = { ...UNUSED, 'api_keys as k': [{ id: 'key-1', secret: null }] };
+    const error = await rejection(
+      runCli(
+        [
+          '--site-url',
+          'https://site.example.test',
+          '--marker',
+          join(dir, 'site-import.marker'),
+          '--bundle',
+          bundle,
+          '--media-base',
+          'https://site.example.test/content',
+          '--demo-address',
+          'site.example.test',
+        ],
+        () => fakeConnection(script).knex
+      )
+    );
+    expect((error as Error).message).toBe('the migration key is not in the site');
+  });
+
+  it('streams a bundle that is not a file through the spool, and removes the copy when refused', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'site-import-stream-'));
+    const error = await rejection(
+      runCli(
+        [
+          '--site-url',
+          'https://site.example.test',
+          '--marker',
+          join(dir, 'site-import.marker'),
+          '--bundle',
+          '/dev/null',
+          '--media-base',
+          'https://site.example.test/content',
+          '--demo-address',
+          'site.example.test',
+        ],
+        () => fakeConnection(UNUSED).knex
+      )
+    );
+    expect((error as Error).message).toBe('the migration key is not in the site');
+    const left = (await readdir(SPOOL_DIR)).filter((name) => name.startsWith(`${process.pid}-`));
+    expect(left).toEqual([]);
   });
 });
 
