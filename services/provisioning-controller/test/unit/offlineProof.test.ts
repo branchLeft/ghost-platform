@@ -166,7 +166,9 @@ describe('readOfflineProof', () => {
 
   it('refuses an index with no tenant image entry as a digest problem', async () => {
     const s = good();
-    s[INDEX_KEY] = Buffer.from(JSON.stringify({ schema: 'release-attestation-index/v1', images: {} }));
+    s[INDEX_KEY] = Buffer.from(
+      JSON.stringify({ schema: 'release-attestation-index/v1', images: {} })
+    );
     expect(await refusalOf(readOfflineProof(store(s), DIGEST))).toBe('proof-digest');
   });
 
