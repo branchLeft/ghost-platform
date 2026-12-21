@@ -137,6 +137,18 @@ describe('resetImport', () => {
     }
   );
 
+  it('a resumed reset refuses when the owner has signed in since the kill, and deletes nothing', async () => {
+    const site = new FakeSite(passedMarker());
+    site.killAt = 'rows';
+    await expect(resetImport(PROMOTION, site)).rejects.toThrow('killed');
+    expect(site.marker?.resetting).toEqual({ promotion: PROMOTION });
+    site.ownerSignedIn = true;
+    const removedBefore = site.removed.length;
+    expect(await refusal(resetImport(PROMOTION, site))).toBe('site-published');
+    expect(site.removed.length).toBe(removedBefore);
+    expect(site.marker?.resetting).toEqual({ promotion: PROMOTION });
+  });
+
   it('does not let another request finish a reset that is under way', async () => {
     const site = new FakeSite(passedMarker());
     site.killAt = 'rows';
