@@ -34,7 +34,12 @@ export class ApprovedExportRefusedError extends Error {
 /** The part of `docker inspect` output this module reads. */
 export interface InspectedContainer {
   readonly Name: string;
-  readonly Config: { readonly Image: string; readonly User?: string; readonly Env?: string[] };
+  readonly Config: {
+    readonly Image: string;
+    readonly User?: string;
+    readonly Env?: string[];
+    readonly Labels?: Readonly<Record<string, string>>;
+  };
   readonly Mounts?: readonly { readonly Name?: string; readonly Destination: string }[];
   readonly NetworkSettings?: {
     readonly Ports?: Readonly<Record<string, readonly { readonly HostPort: string }[] | null>>;
@@ -68,42 +73,47 @@ function envOf(entries: readonly string[] | undefined): Record<string, string> {
   return out;
 }
 
+/** The live colour the host read from the broker's slot record: its published port and its colour. */
+export interface LiveColour {
+  readonly port: number;
+  readonly colour: string;
+}
+
 /**
- * The one running container whose own environment names the approved demo and its UUID. Found by
- * identity, never by a name the request could choose. Zero matches is refused.
- *
- * Two matches are refused, except one case: both are the colours of one slot (they share one
- * content volume, as after an update), and exactly one publishes `livePort`, the port the slot
- * record names for the live colour. That one is the export's container. Anything else is refused.
+ * The one running container of the approved demo that publishes the live colour's port. The demo's
+ * slug comes from its environment; the port and colour come from the broker's slot record, which
+ * the host read and checked against the approval. The container's compose service must be
+ * `ghost-<colour>`. Zero containers, or more than one, are refused; so is a service that does not
+ * match the colour.
  */
 export function pickDemoContainer(
   inspected: readonly InspectedContainer[],
   binding: ApprovalBinding,
-  livePort?: number
+  live: LiveColour
 ): DemoContainer {
   const matches: DemoContainer[] = [];
   for (const c of inspected) {
     const env = envOf(c.Config.Env);
-    if (env.BRANCHLEFT_DEMO_SLUG !== binding.demoSlot || env.BRANCHLEFT_DEMO_ID !== binding.demoId)
-      continue;
+    if (env.BRANCHLEFT_DEMO_SLUG !== binding.demoSlot) continue;
+    const ports = publishedPorts(c);
+    if (!ports.includes(live.port)) continue;
     const content = (c.Mounts ?? []).find((m) => m.Destination === CONTENT_DIR);
     if (content?.Name === undefined || content.Name === '')
       throw new ApprovedExportRefusedError('no-content-volume');
+    if (c.Config.Labels?.['com.docker.compose.service'] !== `ghost-${live.colour}`)
+      throw new ApprovedExportRefusedError('service-not-colour');
     matches.push({
       name: c.Name.replace(/^\//, ''),
       image: c.Config.Image,
       user: c.Config.User ?? '',
       volume: content.Name,
       env,
-      ports: publishedPorts(c),
+      ports,
     });
   }
   if (matches.length === 0) throw new ApprovedExportRefusedError('no-demo-container');
-  if (matches.length === 1) return matches[0]!;
-  const oneSlot = matches.every((m) => m.volume === matches[0]!.volume);
-  const live = oneSlot && livePort !== undefined ? matches.filter((m) => m.ports.includes(livePort)) : [];
-  if (live.length !== 1) throw new ApprovedExportRefusedError('ambiguous-demo-container');
-  return live[0]!;
+  if (matches.length > 1) throw new ApprovedExportRefusedError('ambiguous-demo-container');
+  return matches[0]!;
 }
 
 /** Every running container, inspected, in one docker call each. */
@@ -134,8 +144,8 @@ export interface ApprovedExportRequest {
   readonly erasureDate: string;
   readonly carryMediaFiles: boolean;
   readonly uploadCeilingBytes: number;
-  /** The live colour's port, from the slot record the host read; picks between two colours. */
-  readonly livePort: number;
+  /** The live colour from the slot record the host read: picks the container. */
+  readonly live: LiveColour;
 }
 
 /**
@@ -155,7 +165,7 @@ export async function runApprovedExport(
   const container = pickDemoContainer(
     await inspectRunning(deps.dockerCommand),
     request.approval,
-    request.livePort
+    request.live
   );
   const gate: ApprovalGate = {
     verify: async (binding) => {

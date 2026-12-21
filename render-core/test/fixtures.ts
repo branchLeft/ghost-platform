@@ -69,7 +69,6 @@ export function demoDescriptor(): TenantDescriptor {
     image: `ghost:6.55.0-alpine@sha256:${DIGEST}` as DigestPinnedRef,
     ownerEmail: 'owner@example.com' as EmailAddress,
     uid: 30001 as TenantUid,
-    demoId: '6f1c2a9e-3b4d-4e8f-9a0b-1c2d3e4f5a6b',
     ports: { a: 3001 as Port, b: 3002 as Port, health: 3003 as Port },
     appHostIp: '10.20.1.50' as PrivateIpV4,
     database: { kind: 'sqlite', path: '/data/demo-1/ghost.db' },
