@@ -110,23 +110,6 @@ RUN set -eux; \
 # Inert until a tenant's config sets adapters__sso__active=BreakGlassSSO.
 COPY --chown=node:node adapters/sso/src/BreakGlassSSO.js adapters/sso/src/break-glass.js /var/lib/ghost/current/core/server/adapters/sso/
 
-# Ghost-core overlay (adapters/sso/ghost-core-overlay/README.md): one file,
-# one change, so a break-glass login's session is durably saved before the
-# response can reach a client. No copy of Ghost's file is committed: the
-# baseline is the file already in the digest-pinned base image above, and
-# our change is a patch applied to it here. The build fails if the patch no
-# longer applies cleanly (a Ghost version bump changed those lines) or if the
-# patched file is not byte-for-byte the one the pinned hash was taken from;
-# re-deriving the patch is then a deliberate step, not automatic. `patch` is
-# a build-time tool only: installed, used and removed in this one layer, and
-# its output is hash-checked, so it never reaches the image.
-COPY adapters/ghost-core-overlay/apply-patch.sh adapters/sso/ghost-core-overlay/session-from-token.patch adapters/sso/ghost-core-overlay/session-from-token.patched.sha256 /tmp/session-from-token-overlay/
-RUN apk add --no-cache patch \
-    && /tmp/session-from-token-overlay/apply-patch.sh /var/lib/ghost/current/core/server/auth/session session-from-token.js /tmp/session-from-token-overlay/session-from-token.patch /tmp/session-from-token-overlay/session-from-token.patched.sha256 \
-    && chown node:node /var/lib/ghost/current/core/server/auth/session/session-from-token.js \
-    && apk del patch \
-    && rm -rf /tmp/session-from-token-overlay
-
 # Ghost-core overlay (adapters/stripe-connect-limit/ghost-core-overlay/README.md):
 # one file, one change, so a demo slot cannot store a Stripe key by any route.
 # Inert unless the host limit limitStripeConnect is set, so this one image

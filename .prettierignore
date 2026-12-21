@@ -27,12 +27,6 @@ adapters/scanning-storage/src/pdq-ts/
 vendor/kalotyp/kalotyp.js
 vendor/kalotyp/kalotyp.css
 
-# The unit tests' build output (adapters/sso/ghost-core-overlay/README.md): Ghost's
-# own file with our patch applied. Its bytes are pinned by a hash, so house style
-# must never be applied to it. Git-ignored; listed here so a local format run
-# does not touch it either.
-adapters/sso/ghost-core-overlay/derived/
-
 # Speckify's output for the broker and provisioning contracts, committed as
 # generated and checked byte for byte by scripts/assert-contracts-generated.py
 # -- reformatting it would be reported there as drift.

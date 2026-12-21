@@ -57,6 +57,12 @@ Single use covers the request that opens the session. It does not make the URL s
 
 Every decision is logged without the token itself: `break-glass: token accepted for the configured identity`, or `break-glass: token refused (<reason>)`. Ghost swallows adapter failures and shows the login page, so these lines are the only way to tell a refusal from an adapter that is not running.
 
+### Accepted race: concurrent break-glass logins
+
+The tenant image does not patch Ghost's `core/server/auth/session/session-from-token.js`. Ghost's middleware calls `next()` before express-session has written the new session to its store, so a client that acts on the cookie at once can be refused on its next request. Sequential logins were never affected; concurrent logins against the same store could be.
+
+This is accepted. The owner's decision, 21 Dec 2026: "Drop the patch, keep adapter (Recommended)". Cost: when two emergency sign-ins coincide, one can be refused and needs a fresh token. The adapter itself is unchanged, and the image no longer carries an overlay of Ghost's file.
+
 ## Turning it on for a tenant
 
 **Never render `adapters__sso__active=BreakGlassSSO` for a tenant whose image predates this adapter.** Ghost cannot find the adapter and refuses to boot: `Unable to find sso adapter BreakGlassSSO in …`. The image pin bump has to land and deploy before the config that selects the adapter. The partial-triple rule works the other way round: a missing setting disables the adapter, and the site still boots.
