@@ -172,7 +172,10 @@ describe('tenantEnvironment() — Ghost mail transport timeouts', () => {
       true
     );
     expect(rendered.mail__transport).toBe('stub');
-    expect(Object.keys(rendered).filter((key) => key.startsWith('mail__options__'))).toEqual([]);
+    // The auth password stays a secret reference: the secrets file keeps its shape, and stub ignores it.
+    expect(Object.keys(rendered).filter((key) => key.startsWith('mail__options__'))).toEqual([
+      'mail__options__auth__pass',
+    ]);
   });
 
   it('a queue transport not held renders SMTP, as before', () => {
