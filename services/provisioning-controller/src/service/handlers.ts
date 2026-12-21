@@ -181,12 +181,7 @@ export function createHandlers(
           return { status: 409, body: { code: 'demo-id-unavailable' } };
         }
       }
-      const outcome = store.approve(
-        request.path.id,
-        request.body?.signup_address,
-        slug,
-        demoId
-      );
+      const outcome = store.approve(request.path.id, request.body?.signup_address, slug, demoId);
       switch (outcome.kind) {
         case 'approved':
           return { status: 200, body: outcome.request };
