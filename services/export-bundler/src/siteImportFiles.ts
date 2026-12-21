@@ -38,7 +38,7 @@ export async function listMedia(contentDir: string): Promise<string[]> {
     try {
       entries = await readdir(join(contentDir, relative), { withFileTypes: true });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if ((error as { code?: unknown }).code === 'ENOENT') return;
       throw error;
     }
     for (const entry of entries) {
@@ -66,7 +66,7 @@ export function markerFile(path: string, contentDir: string) {
         await stat(path);
         return true;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        if ((error as { code?: unknown }).code === 'ENOENT') return false;
         throw error;
       }
     },
@@ -74,7 +74,7 @@ export function markerFile(path: string, contentDir: string) {
       try {
         return parseMarker(await readFile(path, 'utf8'));
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        if ((error as { code?: unknown }).code === 'ENOENT') return undefined;
         throw error;
       }
     },
@@ -88,7 +88,7 @@ export function markerFile(path: string, contentDir: string) {
         await syncDirectory(path);
         return true;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+        if ((error as { code?: unknown }).code === 'EEXIST') return false;
         throw error;
       }
     },

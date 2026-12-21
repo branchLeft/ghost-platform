@@ -435,7 +435,8 @@ export async function runSiteImport(options: SiteImportOptions): Promise<SiteImp
   });
 
   if (counts === undefined) throw new SiteImportError('counts', 'the counts were not read');
-  await stepOf('import', () => options.marker.markPassed(counts));
+  const passed: ContentCounts = counts;
+  await stepOf('import', () => options.marker.markPassed(passed));
   const memberReport: MemberReport = {
     in: bundle.counts.members,
     out: counts.members,

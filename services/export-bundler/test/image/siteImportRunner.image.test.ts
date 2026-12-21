@@ -13,9 +13,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import netModule from 'node:net';
 import zlib from 'node:zlib';
-import { docker, reservePort, runStep } from '../../../../test-support/image-harness.mjs';
+import { docker, reservePort } from '../../../../test-support/image-harness.mjs';
 import { GhostAdmin } from '../../../../test-support/ghost-admin.mjs';
 import { GhostContainer } from '../../../../test-support/ghost-container.mjs';
+import { TABLES_GHOST_WRITES_ITSELF } from '../../src/siteImportState.ts';
 
 /** A plain ustar archive of regular files: the test does not import the package's TypeScript modules at run time. */
 function tarOf(entries: { name: string; data: string | Buffer }[]): Buffer {
@@ -208,6 +209,8 @@ interface Site {
   readonly container: GhostContainer;
   readonly mysql: string;
   readonly dbRoot: string;
+  /** The owner's own session, for doing what a person does to the site. */
+  readonly admin: GhostAdmin;
 }
 
 /**
@@ -270,13 +273,19 @@ function runReset(site: Site, promotion: string) {
 }
 
 /** The state the host compares with the import's record: counts and the newest change time. */
-function runState(site: Site): { counts: Record<string, number>; newest: string | null } {
+interface StateReport {
+  counts: Record<string, number>;
+  newest: string | null;
+  hashes: Record<string, string>;
+}
+
+function runState(site: Site): StateReport {
   const out = spawnSync('docker', ['exec', site.container.name, 'node', RUNNER, '--site-state'], {
     encoding: 'utf8',
     timeout: 120_000,
   });
   assert.equal(out.status, 0, `the state was read: ${out.stderr}`);
-  return JSON.parse(out.stdout) as { counts: Record<string, number>; newest: string | null };
+  return JSON.parse(out.stdout) as StateReport;
 }
 
 function count(site: Site, table: string, where = '{}'): string {
@@ -408,8 +417,8 @@ async function startSite(tag: string, memory?: string): Promise<Site> {
   const container = new GhostContainer(name, port);
   const booted = await container.waitForHome();
   assert.ok(booted.ok, `Ghost did not boot: ${booted.detail}`);
-  const site: Site = { container, mysql: mysqlName, dbRoot };
   const admin = new GhostAdmin(container);
+  const site: Site = { container, mysql: mysqlName, dbRoot, admin };
   await admin.setupOwner({ email: OWNER_EMAIL, password: PASSWORD, siteTitle: 'SITE_IMPORT_TEST' });
   // A set-up site as the owner step leaves it: the seeded post is removed, the owner has not signed in.
   ghostQuery(
@@ -594,8 +603,16 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
     refuse(PROMOTION, 'site-published');
     ghostQuery(site, `${ownerUsers}.update({ last_seen: null }).then(() => 'ok')`);
 
+    const newestBeforeReset = runState(site).newest;
     const reset = runReset(site, PROMOTION);
     assert.equal(reset.status, 0, `the reset ran: ${reset.stderr}`);
+    const newestAfterReset = runState(site).newest;
+    assert.ok(
+      newestAfterReset === null ||
+        (newestBeforeReset !== null &&
+          Date.parse(newestAfterReset) <= Date.parse(newestBeforeReset)),
+      `the reset does not move the newest change forward (${String(newestBeforeReset)} then ${String(newestAfterReset)})`
+    );
     assert.equal(state(), fresh, 'the site is as it was before the import');
     assert.notEqual(
       spawnSync('docker', ['exec', site.container.name, 'test', '-f', MARKER]).status,
@@ -670,6 +687,262 @@ describe('the promotion import runner, in a real Ghost on MySQL', { timeout: 900
       (record.members ?? 0) + 1,
       'a new member is counted'
     );
+  });
+  it('no copy of the bundle is left behind by a stop, a kill, a broken transfer or the next call', async () => {
+    const site = await startSite('spool');
+    const partial = bundle().subarray(0, 4096);
+    const leftovers = (): number =>
+      Number(
+        spawnSync(
+          'docker',
+          [
+            'exec',
+            site.container.name,
+            'sh',
+            '-c',
+            "find /tmp -type f \\( -name 'site-import-*.tar' -o -path '*/site-import-spool/*' \\) | wc -l",
+          ],
+          { encoding: 'utf8' }
+        ).stdout.trim()
+      );
+    /** The runner reading the bundle from standard input, as the host runs it, stopped part way through. */
+    const startCopy = async () => {
+      const child = spawn('docker', [
+        'exec',
+        '-i',
+        site.container.name,
+        'node',
+        RUNNER,
+        '--site-url',
+        SITE_URL,
+        '--media-base',
+        `${SITE_URL}/content`,
+        '--demo-address',
+        DEMO,
+        '--bundle',
+        '/dev/stdin',
+        '--marker',
+        MARKER,
+      ]);
+      child.stderr.resume();
+      child.stdout.resume();
+      const closed = new Promise<void>((resolve) => child.on('close', () => resolve()));
+      child.stdin.write(partial);
+      const deadline = Date.now() + 60_000;
+      while (leftovers() === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      assert.ok(leftovers() > 0, 'the copy had begun');
+      return { child, closed };
+    };
+    const signalRunner = (signal: string): void => {
+      const out = spawnSync(
+        'docker',
+        [
+          'exec',
+          site.container.name,
+          'sh',
+          '-c',
+          `kill -${signal} $(ps -eo pid,args | grep "[s]ite-import.cjs --site-url" | awk '{print $1}')`,
+        ],
+        { encoding: 'utf8' }
+      );
+      assert.equal(out.status, 0, 'the runner was signalled');
+    };
+
+    // A stop told while the copy is being made.
+    const stopped = await startCopy();
+    signalRunner('TERM');
+    await stopped.closed;
+    assert.equal(leftovers(), 0, 'a stop leaves no copy');
+
+    // A broken transfer: the host's side goes away part way.
+    const broken = await startCopy();
+    broken.child.stdin.end();
+    await broken.closed;
+    assert.equal(leftovers(), 0, 'a broken transfer leaves no copy');
+
+    // A kill that cannot be caught: the next call of any verb removes it first.
+    const killed = await startCopy();
+    signalRunner('KILL');
+    await killed.closed;
+    assert.ok(leftovers() > 0, 'a kill -9 leaves the copy, as nothing could stop it');
+    runState(site);
+    assert.equal(leftovers(), 0, 'the next call of any verb removes it');
+  });
+
+  it('the site state notices every use of the site', async () => {
+    const site = await startSite('uses');
+    const run = runRunner(site, bundleInSite(site, 'bundle-uses.tar'), identityArgs());
+    assert.equal(run.status, 0, `the import ran: ${run.stderr}`);
+    const inSite = (script: string): void => {
+      const out = spawnSync('docker', ['exec', site.container.name, 'sh', '-c', script], {
+        encoding: 'utf8',
+      });
+      assert.equal(out.status, 0, `${script}: ${out.stderr}`);
+    };
+    const ownerUsers =
+      "k('users').whereIn('id', k('roles_users as ru').join('roles as r', 'r.id', 'ru.role_id').where({ 'r.name': 'Owner' }).select('ru.user_id'))";
+    const quiet = () =>
+      ghostQuery(site, `${ownerUsers}.update({ last_seen: null }).then(() => 'ok')`);
+    const newest = (seen: StateReport): number =>
+      seen.newest === null ? 0 : Date.parse(seen.newest);
+    const firstId = async (path: string, key: string): Promise<string> =>
+      ((await site.admin.json(path)) as Record<string, { id: string }[]>)[key]![0]!.id;
+    const created = (res: { status: number }): void => {
+      assert.ok(
+        res.status === 200 || res.status === 201,
+        `the call was accepted: ${String(res.status)}`
+      );
+    };
+
+    /** Each use, with whether it leaves a time behind (the newest must move) or only its content (a hash must). */
+    const uses: [string, 'time' | 'content', () => Promise<void> | void][] = [
+      [
+        'a post',
+        'time',
+        async () => site.admin.createPost({ title: 'Used', slug: 'used', html: '<p>x</p>' }),
+      ],
+      [
+        'an edit',
+        'time',
+        async () => {
+          const id = await firstId('/posts/?limit=1', 'posts');
+          const got = (await site.admin.json(`/posts/${id}/`)) as {
+            posts: { updated_at: string }[];
+          };
+          created(
+            await site.admin.call('PUT', `/posts/${id}/`, {
+              posts: [{ title: 'Edited', updated_at: got.posts[0]!.updated_at }],
+            })
+          );
+        },
+      ],
+      [
+        'a member',
+        'time',
+        async () => site.admin.createMember({ email: 'used@example.test', name: 'Used' }),
+      ],
+      ['a tag', 'time', async () => site.admin.createTag({ name: 'Used', slug: 'used-tag' })],
+      [
+        'a label',
+        'time',
+        async () =>
+          created(await site.admin.call('POST', '/labels/', { labels: [{ name: 'Used' }] })),
+      ],
+      [
+        'a newsletter',
+        'time',
+        async () =>
+          created(
+            await site.admin.call('POST', '/newsletters/', {
+              newsletters: [{ name: 'Used newsletter', subscribe_on_signup: false }],
+            })
+          ),
+      ],
+      [
+        'a tier',
+        'time',
+        async () =>
+          created(
+            await site.admin.call('PUT', `/tiers/${await firstId('/tiers/', 'tiers')}/`, {
+              tiers: [{ name: 'Renamed tier' }],
+            })
+          ),
+      ],
+      [
+        'a staff user',
+        'time',
+        async () =>
+          created(
+            await site.admin.call('PUT', `/users/${await firstId('/users/me/', 'users')}/`, {
+              users: [{ bio: 'edited' }],
+            })
+          ),
+      ],
+      [
+        'a staff login',
+        'time',
+        async () => {
+          const again = new GhostAdmin(site.container);
+          await again.signIn({ email: OWNER_EMAIL, password: PASSWORD });
+        },
+      ],
+      [
+        'an invitation',
+        'time',
+        async () =>
+          created(
+            await site.admin.call('POST', '/invites/', {
+              invites: [
+                {
+                  email: 'invited@example.test',
+                  role_id: await firstId('/roles/?permissions=assign', 'roles'),
+                },
+              ],
+            })
+          ),
+      ],
+      ['a setting', 'time', async () => site.admin.setSettings({ description: 'A used site' })],
+      [
+        'an uploaded file',
+        'time',
+        () =>
+          inSite(
+            'mkdir -p /var/lib/ghost/content/images/used && echo x > /var/lib/ghost/content/images/used/a.png'
+          ),
+      ],
+      [
+        'a theme',
+        'time',
+        () =>
+          inSite(
+            'mkdir -p /var/lib/ghost/content/themes/used && echo {} > /var/lib/ghost/content/themes/used/package.json'
+          ),
+      ],
+      [
+        "a reader's unsubscribe",
+        'content',
+        async () =>
+          created(
+            await site.admin.call(
+              'PUT',
+              `/members/${await firstId('/members/?limit=1', 'members')}/`,
+              {
+                members: [{ newsletters: [] }],
+              }
+            )
+          ),
+      ],
+      [
+        'a comment',
+        'time',
+        () => {
+          ghostQuery(
+            site,
+            "k('members').first('id').then((m) => k('posts').first('id').where({ type: 'post' }).then((p) => k('comments').insert({ id: '5ab0000000000000000000c1', post_id: p.id, member_id: m.id, status: 'published', html: '<p>hi</p>', created_at: new Date(), updated_at: new Date() }))).then(() => 'ok')"
+          );
+        },
+      ],
+    ];
+    quiet();
+    for (const [name, kind, use] of uses) {
+      await new Promise((r) => setTimeout(r, 1_100));
+      quiet();
+      const before = runState(site);
+      await new Promise((r) => setTimeout(r, 1_100));
+      await use();
+      quiet();
+      const after = runState(site);
+      if (kind === 'time') {
+        assert.ok(newest(after) > newest(before), `${name} moves the newest change forward`);
+      } else {
+        const changed = Object.keys(after.hashes).filter(
+          (t) => after.hashes[t] !== before.hashes[t]
+        );
+        assert.ok(changed.length > 0, `${name} changes the hash of a table`);
+      }
+    }
   });
 });
 
@@ -975,6 +1248,61 @@ describe(
       // The measured figures, for the PR body.
       console.log(
         `SCALE_RESULT seconds=${seconds.toFixed(1)} peakMiB=${peak.toFixed(0)} bundleMiB=${(tar.length / 1048576).toFixed(1)} counts=${JSON.stringify(report.counts)}`
+      );
+    });
+  }
+);
+
+/** Every table's newest change time and row count, read through Ghost's own connection inside the site. */
+const SNAPSHOT =
+  "(async () => { const db = k.client.config.connection.database; const cols = await k('information_schema.COLUMNS').where({ TABLE_SCHEMA: db }).whereIn('COLUMN_NAME', ['created_at', 'updated_at', 'last_seen', 'last_seen_at']).whereIn('DATA_TYPE', ['datetime', 'timestamp']).select('TABLE_NAME', 'COLUMN_NAME'); const out = {}; for (const c of cols) { const r = await k(c.TABLE_NAME).max(c.COLUMN_NAME + ' as t').count({ n: '*' }); out[c.TABLE_NAME + '.' + c.COLUMN_NAME] = [String(r[0].t), Number(r[0].n)]; } return JSON.stringify(out); })()";
+
+/** The tables whose newest time or row count moved between two snapshots. */
+function tablesThatMoved(before: string, after: string): string[] {
+  const a = JSON.parse(before) as Record<string, unknown>;
+  const b = JSON.parse(after) as Record<string, unknown>;
+  const moved = new Set<string>();
+  for (const key of Object.keys(b)) {
+    if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) moved.add(key.split('.')[0]!);
+  }
+  return [...moved].sort();
+}
+
+const IDLE_MINUTES = Number(process.env.IDLE_MINUTES ?? '2');
+
+describe(
+  'Ghost keeping house, with nobody at the site',
+  { timeout: (IDLE_MINUTES + 20) * 60_000 },
+  () => {
+    it('writes only the tables the site state leaves out, in a start, a restart and an idle spell', async () => {
+      const site = await startSite('idle');
+      const run = runRunner(site, bundleInSite(site, 'bundle-idle.tar'), identityArgs());
+      assert.equal(run.status, 0, `the import ran: ${run.stderr}`);
+      const passedAt = Date.parse(
+        spawnSync('docker', ['exec', site.container.name, 'date', '-u', '+%Y-%m-%dT%H:%M:%SZ'], {
+          encoding: 'utf8',
+        }).stdout.trim()
+      );
+      const atPass = ghostQuery(site, SNAPSHOT);
+
+      spawnSync('docker', ['restart', site.container.name], { encoding: 'utf8' });
+      assert.ok((await site.container.waitForHome()).ok, 'Ghost came back');
+      const afterRestart = ghostQuery(site, SNAPSHOT);
+      console.log(`HOUSEKEEPING restart moved: ${tablesThatMoved(atPass, afterRestart).join(',')}`);
+
+      await new Promise((resolve) => setTimeout(resolve, IDLE_MINUTES * 60_000));
+      const afterIdle = ghostQuery(site, SNAPSHOT);
+      const moved = tablesThatMoved(atPass, afterIdle);
+      console.log(`HOUSEKEEPING after ${String(IDLE_MINUTES)} minutes moved: ${moved.join(',')}`);
+      assert.deepEqual(
+        moved.filter((table) => !TABLES_GHOST_WRITES_ITSELF.includes(table)),
+        [],
+        'only tables named as Ghost keeping house moved'
+      );
+      const seen = runState(site);
+      assert.ok(
+        seen.newest === null || Date.parse(seen.newest) <= passedAt,
+        `the site state did not move: ${String(seen.newest)}`
       );
     });
   }

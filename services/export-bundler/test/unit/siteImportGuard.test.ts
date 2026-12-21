@@ -81,6 +81,11 @@ describe('runSiteImportGuard: the site must be fresh', () => {
     expect(events).not.toContain('import');
   });
 
+  it('refuses with the guard error type, so a caller can tell a refusal from a crash', async () => {
+    const { deps } = fakeDeps({ state: async () => ({ ...FRESH, members: 1 }) });
+    await expect(runSiteImportGuard(deps)).rejects.toBeInstanceOf(SiteImportError);
+  });
+
   it('refuses a site whose owner has signed in', async () => {
     const { deps, events } = fakeDeps({
       state: async () => ({ ...FRESH, ownerSignedIn: true }),
