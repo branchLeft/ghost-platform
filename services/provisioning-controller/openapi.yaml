@@ -331,7 +331,7 @@ paths:
             version of every document, and `pending_documents` names each one
             (nothing is recorded). Or `documents-gate-not-configured`: this
             deployment has no way to read acceptance yet, so no promotion goes
-            ahead (nothing is recorded). Or `consent-missing`: the request holds
+            ahead (nothing is recorded). Or `slug-unavailable`: the tenant's site name cannot be read as a valid name, so the approval it would sign is refused (nothing is recorded). Or `demo-id-unavailable`: the demo's own id, which the approval signs, cannot be read, so the approval is refused (nothing is recorded). Or `consent-missing`: the request holds
             no consent record, because it was recorded without one, so nothing
             is recorded and the request stays `pending`.
           content:
@@ -605,6 +605,8 @@ components:
         - documents-not-accepted
         - documents-gate-not-configured
         - consent-missing
+        - slug-unavailable
+        - demo-id-unavailable
       description: >-
         A machine-readable reason. A caller branches on this and never on
         wording; the service sends no prose.
