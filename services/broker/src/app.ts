@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { join } from 'node:path';
+import { removeFileIfPresent } from './atomicFile.js';
 import {
   createServer as createGeneratedListener,
   routes,
@@ -20,6 +22,15 @@ import { type AuthDeps, verifyRequest } from './auth.js';
 import { descriptorHash } from './descriptorHash.js';
 import { EMPTY_DRAIN_PAYLOAD, type DrainPayload, type DrainSource } from './drainSource.js';
 import type { DrainFlagStore } from './drainFlag.js';
+import {
+  clearDemoDrain,
+  DEMO_DRAIN_SLOTS,
+  readDemoDrain,
+  sleepMs,
+  waitUntilDrained,
+  writeDemoDrain,
+  type DrainReporter,
+} from './demoDrain.js';
 import type { EmailBatchChecker } from './emailBatchChecker.js';
 import type { GhostReadinessChecker } from './ghostReadiness.js';
 import { waitUntilReady } from './ghostReadiness.js';
@@ -27,6 +38,7 @@ import type { HealthChecker } from './healthCheck.js';
 import { hostOf } from './hostOf.js';
 import {
   authenticateImagePush,
+  floorRefusal,
   readImageHeaders,
   receiveImage,
   type ImagePushDeps,
@@ -37,6 +49,7 @@ import type { RealTrafficChecker } from './realTraffic.js';
 import type { Renderer } from './render.js';
 import { type SlotLock } from './slotLock.js';
 import { slotAllocation, slotPort } from './slotPorts.js';
+import { publishSlotRecords, SLOT_RECORDS_FILE, type SlotRecordsConfig } from './slotRecords.js';
 import { compareParsed } from './parsedDifference.js';
 import { HostConflictError, hostHeldByAnotherSlot, hostOfSlotEntry } from './slotsFile.js';
 import {
@@ -69,6 +82,12 @@ export interface BrokerDeps {
   readonly seamReadiness: SeamReadiness;
   readonly leaseStoreConfig: LeaseStoreConfig;
   readonly drainFlags: DrainFlagStore;
+  /** Whether a colour's own sidecar reports drained (the demo drain route waits on it). */
+  readonly drainReporter: DrainReporter;
+  /** How long the demo drain route waits for the sidecar to report drained before answering 503. */
+  readonly drainConfirmTimeoutMs: number;
+  /** How long a drain waits after both colours report closed, so the edge has stopped sending visitors. Must exceed the edge's health interval. */
+  readonly drainEdgeGraceMs: number;
   readonly imagePush: ImagePushDeps;
   readonly healthChecker: HealthChecker;
   readonly ghostReadiness: GhostReadinessChecker;
@@ -83,6 +102,10 @@ export interface BrokerDeps {
   readonly uidBase: number;
   readonly slotDirBase: string;
   readonly stateDir: string;
+  /** Where `slot-records.json` is written. Defaults to `<stateDir>/records`. */
+  readonly slotRecordsDir?: string;
+  /** Writes the slot record file. A test may inject a failing writer here. */
+  readonly slotRecordWrite?: (path: string, content: string) => Promise<void>;
   readonly slotLock: SlotLock;
   readonly drainPollTimeoutMs: number;
   readonly nowMs: () => number;
@@ -150,6 +173,59 @@ type DrainResult = Awaited<ReturnType<Handlers['pollDrainQueue']>>;
 type PushResult = Awaited<ReturnType<Handlers['pushImage']>>;
 type ReconcileBody = Parameters<Handlers['reconcileSlot']>[0]['body'];
 type SlotBody = Parameters<Handlers['resetSlot']>[0]['body'];
+type DemoDrainResult = Awaited<ReturnType<Handlers['demoDrainSlot']>>;
+type DemoUndrainResult = Awaited<ReturnType<Handlers['demoUndrainSlot']>>;
+type DemoBody = Parameters<Handlers['demoDrainSlot']>[0]['body'];
+
+/** The slot record file's config for this broker, from its deps. */
+function recordsConfig(deps: BrokerDeps): SlotRecordsConfig {
+  return {
+    stateDir: deps.stateDir,
+    recordsDir: deps.slotRecordsDir ?? join(deps.stateDir, 'records'),
+    slotLiterals: deps.slotLiterals,
+    appPortBase: deps.appPortBase,
+    freshColour: FRESH_COLOUR,
+    now: () => new Date(),
+    write: deps.slotRecordWrite,
+  };
+}
+
+/**
+ * Publishes the slot record file. When the write fails, the slot is left out of
+ * the file (or the whole file removed if even that write fails), so the export
+ * refuses it rather than reading a colour the slot may no longer run. Returns
+ * whether the record was written; a caller that returns to a client answers 503,
+ * and the client's retry writes it again.
+ */
+async function publishOrWithhold(deps: BrokerDeps, slot: SlotName): Promise<boolean> {
+  const config = recordsConfig(deps);
+  try {
+    await publishSlotRecords(config);
+    return true;
+  } catch (err) {
+    deps.log(`slot record for "${slot}" not written: ${errorLogText(err)}`);
+    try {
+      await publishSlotRecords({ ...config, withhold: slot });
+    } catch {
+      await removeFileIfPresent(join(config.recordsDir, SLOT_RECORDS_FILE));
+    }
+    return false;
+  }
+}
+
+/**
+ * Which demo id a claim keeps. Sent and stored differ: refused. Only one is
+ * present: that one (an existing demo gets its id, and a reconcile that sends
+ * none keeps the stored one). Both absent: none.
+ */
+function demoForClaim(
+  stored: string | undefined,
+  sent: string | undefined
+): { readonly demoId: string | undefined } | undefined {
+  if (sent === undefined) return { demoId: stored };
+  if (stored === undefined || stored === sent) return { demoId: sent };
+  return undefined;
+}
 
 async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<ReconcileResult> {
   // `body` has already passed the request gate (`createGate`): signed, JSON,
@@ -224,6 +300,32 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
     // Idempotent replay: LLD-2 §04. No side effect runs a second time for
     // an identical (slot, descriptorHash) pair.
     if (state.phase === 'running' && state.descriptorHash === hash && state.colour !== undefined) {
+      // The same descriptor for a different demo is refused, not replayed: the
+      // record would then name a demo the slot is not running.
+      const claim = demoForClaim(state.demoId, body.demoId);
+      if (claim === undefined) {
+        return reply(409, {
+          error: `slot "${slot}" is running a different demo for this descriptor`,
+        });
+      }
+      // A stored id is kept; an id sent for a slot that has none is stored now. The
+      // descriptor hash matched, so this is the host the slot already holds.
+      if (claim.demoId !== state.demoId || state.hostname !== host) {
+        await writeSlotState(deps.stateDir, slot, {
+          ...state,
+          demoId: claim.demoId,
+          hostname: host,
+        });
+      }
+      // A replay writes the record again: that is how a failed record write is retried.
+      if (!(await publishOrWithhold(deps, slot))) {
+        return reply(503, {
+          slot,
+          phase: state.phase,
+          colour: state.colour,
+          error: `slot "${slot}": record not written -- retry the reconcile`,
+        });
+      }
       return reply(200, { slot, phase: state.phase, colour: state.colour });
     }
     // A new descriptor for a slot that is already `running` a different
@@ -241,7 +343,8 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
         host,
         argon2idHash,
         hash,
-        newHashId
+        newHashId,
+        body.demoId
       );
     }
     if (state.phase !== 'free') {
@@ -267,7 +370,11 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
     await writeSlotState(deps.stateDir, slot, {
       phase: 'preparing' satisfies Phase,
       lastHashId: state.lastHashId,
+      demoId: body.demoId,
+      hostname: host,
     });
+    // Not fatal: a claim whose record is not written stays withheld until its running write.
+    await publishOrWithhold(deps, slot);
 
     async function attempt(): Promise<void> {
       await deps.drainFlags.set(slot, FRESH_COLOUR);
@@ -351,7 +458,17 @@ async function handleReconcile(deps: BrokerDeps, body: ReconcileBody): Promise<R
       colour: FRESH_COLOUR,
       descriptorHash: hash,
       lastHashId: newHashId,
+      demoId: body.demoId,
+      hostname: host,
     });
+    if (!(await publishOrWithhold(deps, slot))) {
+      return reply(503, {
+        slot,
+        phase: 'running',
+        colour: FRESH_COLOUR,
+        error: `slot "${slot}": record not written -- retry the reconcile`,
+      });
+    }
     return reply(200, { slot, phase: 'running', colour: FRESH_COLOUR });
   } finally {
     deps.slotLock.release(slot);
@@ -390,10 +507,21 @@ async function attemptColourSwap(
   host: string,
   argon2idHash: string,
   hash: string,
-  newHashId: HashId
+  newHashId: HashId,
+  demoId: string | undefined
 ): Promise<ReconcileResult> {
   const liveColour = state.colour as Colour;
   const target = otherColour(liveColour);
+
+  // A demo drained for a promotion stays closed: deploying into it would move
+  // the drain onto a colour the record does not name. Only the drain routes
+  // and reset change that drain.
+  if ((await readDemoDrain(deps.stateDir, slot)) !== undefined) {
+    return reply(409, {
+      error: `slot "${slot}" has its demo drained for a promotion -- refusing to deploy into it`,
+      reason: 'demo-drained',
+    });
+  }
 
   const heldBy = await hostHeldByAnotherSlot(deps.leaseStoreConfig.slotsPath, host, slot);
   if (heldBy !== null) {
@@ -408,6 +536,12 @@ async function attemptColourSwap(
     return reply(409, {
       error: `slot "${slot}" is running a different tenancy (host "${runningHost ?? 'none'}") -- /reset it first`,
     });
+  }
+  // The same host with another demo is another customer's data under the same
+  // host name: only `/reset`, which wipes the data, may change it.
+  const claim = demoForClaim(state.demoId, demoId);
+  if (claim === undefined) {
+    return reply(409, { error: `slot "${slot}" holds a different demo -- /reset it first` });
   }
 
   // Drained before the marker below is written, never after. Recovery reads
@@ -439,6 +573,8 @@ async function attemptColourSwap(
     swapTarget: target,
     swapDescriptorHash: hash,
     swapHashId: newHashId,
+    swapDemoId: claim.demoId,
+    swapHostname: host,
     lastHashId: state.lastHashId,
   });
 
@@ -527,7 +663,17 @@ async function attemptColourSwap(
     descriptorHash: hash,
     lastHashId: newHashId,
     trafficBaseline,
+    demoId: claim.demoId,
+    hostname: host,
   });
+  if (!(await publishOrWithhold(deps, slot))) {
+    return reply(503, {
+      slot,
+      phase: 'running',
+      colour: target,
+      error: `slot "${slot}": record not written -- retry the reconcile`,
+    });
+  }
   return reply(200, { slot, phase: 'running', colour: target });
 }
 
@@ -686,10 +832,19 @@ async function handleReset(deps: BrokerDeps, body: SlotBody): Promise<ResetResul
     // establish it.
     await deps.drainFlags.set(slot, 'a');
     await deps.drainFlags.set(slot, 'b');
+    // A reset ends any demo drain: the record goes, so no later undrain can
+    // reopen what this reset closed.
+    await clearDemoDrain(deps.stateDir, slot);
     await writeSlotState(deps.stateDir, slot, {
       phase: 'free' satisfies Phase,
       lastHashId: state.lastHashId,
+      demoId: undefined,
+      hostname: undefined,
     });
+    if (!(await publishOrWithhold(deps, slot))) {
+      // The reset itself is done; the record is not. The reset contract's 503 is the slot-error shape, and the retry writes the record.
+      return reply(503, { slot, phase: 'error' satisfies Phase });
+    }
     return reply(200, { slot, phase: 'free' });
   } finally {
     deps.slotLock.release(slot);
@@ -833,6 +988,195 @@ async function handleStatus(deps: BrokerDeps, slotParam: string): Promise<Status
   });
 }
 
+/**
+ * `POST /demo-drain`: closes both colours of a demo slot while its site is
+ * copied out. Refused by name unless the slot's current hostname is the one the
+ * caller names. Records who drained it and each colour's prior flag before any
+ * flag is set, so a restart still knows the drain and can restore the state.
+ * Answers drained only once both colours are closed, then waits the edge grace.
+ */
+async function handleDemoDrain(deps: BrokerDeps, body: DemoBody): Promise<DemoDrainResult> {
+  const slot: SlotName = validateSlotLiteral(body.slot, deps.slotLiterals);
+  if (!DEMO_DRAIN_SLOTS.includes(slot)) {
+    return reply(422, {
+      error: `the demo drain routes take slots 0 to 5 only, not "${slot}"`,
+    });
+  }
+
+  if (!deps.slotLock.claim(slot)) {
+    return reply(409, {
+      error: `slot "${slot}" is locked by a concurrent request`,
+      reason: 'locked',
+    });
+  }
+  try {
+    const state = await readSlotState(deps.stateDir, slot);
+    const refusal = resetRefusal(state, slot);
+    if (refusal !== undefined) return reply(409, { error: refusal, reason: 'held-evidence' });
+    if (state.phase !== 'running' || state.colour === undefined) {
+      return reply(409, {
+        error: `slot "${slot}" is not running (phase "${state.phase}") -- refusing to drain its demo`,
+        reason: 'not-running',
+      });
+    }
+    const host = await hostOfSlotEntry(deps.leaseStoreConfig.slotsPath, slot);
+    if (host === null) {
+      return reply(409, {
+        error: `slot "${slot}" has no tenancy on its slots file -- refusing to drain it`,
+        reason: 'no-tenancy',
+      });
+    }
+    if (body.hostname !== host) {
+      return reply(409, {
+        error: `slot "${slot}" holds a different demo than "${body.hostname}" -- refusing to drain it`,
+        reason: 'wrong-demo',
+      });
+    }
+    const live = state.colour;
+    const other = otherColour(live);
+    const existing = await readDemoDrain(deps.stateDir, slot);
+    if (existing !== undefined) {
+      if (existing.promotionId !== body.promotionId || existing.colour !== live) {
+        return reply(409, {
+          error: `slot "${slot}" is already drained for another promotion -- refusing to take it over`,
+          reason: 'drained-by-other',
+        });
+      }
+    } else {
+      // A live colour closed for a reason the broker has no record of is not
+      // this drain's to adopt, and so never this undrain's to reopen.
+      if (await deps.drainFlags.isSet(slot, live)) {
+        return reply(409, {
+          error: `colour "${live}" of slot "${slot}" is already drained with no drain record -- refusing to adopt it`,
+          reason: 'drained-otherwise',
+        });
+      }
+      const prior = {
+        a: await deps.drainFlags.isSet(slot, 'a'),
+        b: await deps.drainFlags.isSet(slot, 'b'),
+      };
+      // Record first, then flags: a restart between the two still knows who drained.
+      await writeDemoDrain(deps.stateDir, slot, {
+        slot,
+        colour: live,
+        host,
+        promotionId: body.promotionId,
+        prior,
+      });
+    }
+    await deps.drainFlags.set(slot, live);
+    await deps.drainFlags.set(slot, other);
+
+    // The other colour is closed when its sidecar reports drained, or when its
+    // app port answers nothing (a colour that is down serves no visitor).
+    const otherPort = slotPort(deps.appPortBase, slot, other);
+    const closed = await waitUntilDrained(
+      async () =>
+        (await deps.drainReporter.isReportedDrained(slot, live)) &&
+        ((await deps.drainReporter.isReportedDrained(slot, other)) ||
+          !(await deps.ghostReadiness.isReady(otherPort))),
+      deps.drainConfirmTimeoutMs
+    );
+    if (!closed) {
+      deps.log(`demo drain for slot "${slot}" not confirmed closed within the time limit`);
+      return reply(503, {
+        slot,
+        phase: 'running',
+        colour: live,
+        drained: false,
+        error: `slot "${slot}" did not report both colours drained within ${deps.drainConfirmTimeoutMs}ms`,
+      });
+    }
+    // Drained means visitors no longer reach it: the edge checks health every
+    // EDGE_SETTLE_FLOOR_MS or more, so wait out the named grace before answering.
+    if (!(await publishOrWithhold(deps, slot))) {
+      return reply(503, {
+        slot,
+        phase: 'running',
+        colour: live,
+        drained: false,
+        error: `slot "${slot}": record not written -- retry the drain`,
+      });
+    }
+    await sleepMs(deps.drainEdgeGraceMs);
+    return reply(200, { slot, phase: 'running', colour: live, drained: true });
+  } finally {
+    deps.slotLock.release(slot);
+  }
+}
+
+/**
+ * `POST /demo-undrain`: restores each colour's flag to its state before the
+ * drain, for the same promotion and the hostname the slot holds now. No record
+ * means nothing to clear. Held evidence, a phase other than `running`, or a
+ * changed colour keeps the record. Safe to send again after a restart: the
+ * record is removed last.
+ */
+async function handleDemoUndrain(deps: BrokerDeps, body: DemoBody): Promise<DemoUndrainResult> {
+  const slot: SlotName = validateSlotLiteral(body.slot, deps.slotLiterals);
+  if (!DEMO_DRAIN_SLOTS.includes(slot)) {
+    return reply(422, {
+      error: `the demo drain routes take slots 0 to 5 only, not "${slot}"`,
+    });
+  }
+
+  if (!deps.slotLock.claim(slot)) {
+    return reply(409, {
+      error: `slot "${slot}" is locked by a concurrent request`,
+      reason: 'locked',
+    });
+  }
+  try {
+    const state = await readSlotState(deps.stateDir, slot);
+    const host = await hostOfSlotEntry(deps.leaseStoreConfig.slotsPath, slot);
+    if (body.hostname !== host) {
+      return reply(409, {
+        error: `slot "${slot}" does not hold the demo "${body.hostname}" -- refusing to undrain it`,
+        reason: 'wrong-demo',
+      });
+    }
+    const record = await readDemoDrain(deps.stateDir, slot);
+    if (record === undefined) {
+      return reply(200, { slot, phase: state.phase, released: false });
+    }
+    if (record.promotionId !== body.promotionId) {
+      return reply(409, {
+        error: `slot "${slot}" was drained by another promotion -- refusing to reopen it`,
+        reason: 'drained-by-other',
+      });
+    }
+    const refusal = resetRefusal(state, slot);
+    if (refusal !== undefined) return reply(409, { error: refusal, reason: 'held-evidence' });
+    if (state.phase !== 'running' || state.colour !== record.colour) {
+      return reply(409, {
+        error: `slot "${slot}" is not running on the drained colour (phase "${state.phase}") -- leaving it drained`,
+        reason: 'not-running',
+      });
+    }
+    // Restore both colours to their prior state, the live colour first. Each
+    // write is idempotent, so a restart part way through is finished by a retry.
+    const colours: Colour[] = [record.colour, otherColour(record.colour)];
+    for (const colour of colours) {
+      if (record.prior[colour]) {
+        await deps.drainFlags.set(slot, colour);
+      } else {
+        await deps.drainFlags.clear(slot, colour);
+      }
+    }
+    await clearDemoDrain(deps.stateDir, slot);
+    if (!(await publishOrWithhold(deps, slot))) {
+      return reply(503, {
+        slot,
+        phase: 'running',
+        error: `slot "${slot}": record not written -- retry the undrain`,
+      });
+    }
+    return reply(200, { slot, phase: 'running', released: true });
+  } finally {
+    deps.slotLock.release(slot);
+  }
+}
+
 /** The generated body type holds mutable arrays; the seam's payload holds readonly ones. */
 function drainBody(payload: DrainPayload) {
   return reply(200, { mail: payload.mail.slice(), mediaHashes: payload.mediaHashes.slice() });
@@ -879,6 +1223,8 @@ function createHandlers(deps: BrokerDeps): Handlers {
     pushImage: (_request, { rawRequest }) => handlePush(deps, rawRequest),
     reconcileSlot: ({ body }) => handleReconcile(deps, body),
     resetSlot: ({ body }) => handleReset(deps, body),
+    demoDrainSlot: ({ body }) => handleDemoDrain(deps, body),
+    demoUndrainSlot: ({ body }) => handleDemoUndrain(deps, body),
     freezeSlot: ({ body }) => handleFreeze(deps, body),
     getSlotStatus: ({ path }) => handleStatus(deps, path.slot),
     stopSlot: ({ body }) => handleStop(deps, body),
@@ -942,6 +1288,15 @@ function createGate(deps: BrokerDeps): NonNullable<ListenerOptions['beforeHandle
         req.resume();
         deps.log(`refused ${req.method} ${route.path}: ${authResult.reason}`);
         return refuse(401, { error: authResult.reason });
+      }
+      if (authResult.key === 'image') {
+        // Only the image-only key is floored; the main key's pushes are as on main.
+        const refusal = await floorRefusal(deps.imagePush, headers.declaredBytes);
+        if (refusal !== null) {
+          req.resume();
+          deps.log(`refused ${req.method} ${route.path}: ${refusal.body.error}`);
+          return refuse(refusal.status, refusal.body);
+        }
       }
       return;
     }

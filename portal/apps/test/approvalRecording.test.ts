@@ -1,3 +1,4 @@
+import { ESSENTIALS_CONSENT } from './essentialsConsent.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   requestId,
@@ -26,7 +27,7 @@ const up = async (options?: Parameters<typeof startRig>[0]): Promise<Rig> => {
 describe('approving a request records the approval the API returned', () => {
   it('writes the approval id, tenant, time and the three onboarding scopes, and nothing else', async () => {
     const r = await up();
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     const reply = await r.post(await r.ownerBrowser(), '/requests/approve', {
       request_id: requestId(1),
     });
@@ -44,7 +45,7 @@ describe('approving a request records the approval the API returned', () => {
 
   it('a repeat sends the same approval again, for the table to keep as one', async () => {
     const r = await up();
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     const browser = await r.ownerBrowser();
     await r.post(browser, '/requests/approve', { request_id: requestId(1) });
     await r.post(browser, '/requests/approve', { request_id: requestId(1) });
@@ -64,7 +65,7 @@ describe('approving a request records the approval the API returned', () => {
 
   it('a refused write is a ProvisioningError and says nothing of the table, with the approval already with the API', async () => {
     const r = await up({ recordFails: true });
-    r.mock.store.createRequest(TENANT_TWO, 'essentials');
+    r.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
     const reply = await r.post(await r.ownerBrowser(), '/requests/approve', {
       request_id: requestId(1),
     });

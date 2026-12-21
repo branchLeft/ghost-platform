@@ -35,6 +35,18 @@ def _request(url, method="GET", headers=None, body=None):
         return error.code, dict(error.headers), error.read()
 
 
+# A Ghost tag the watcher will put in a URL: a plain stable release, nothing else.
+PLAIN_STABLE_TAG = re.compile(r"[0-9]{1,3}\.[0-9]{1,4}\.[0-9]{1,4}-alpine")
+
+
+def manifest_url(tag):
+    """The registry URL for a tag, with the tag encoded whole. A tag that is not a
+    plain stable release is refused before any request is made."""
+    if not isinstance(tag, str) or PLAIN_STABLE_TAG.fullmatch(tag) is None:
+        raise ValueError(f"not a plain stable Ghost tag: {tag!r}")
+    return f"{REGISTRY_HOST}/v2/library/ghost/manifests/{urllib.parse.quote(tag, safe='')}"
+
+
 class DockerHubRegistry:
     """Anonymous pull access to the public library/ghost repository."""
 
@@ -62,7 +74,7 @@ class DockerHubRegistry:
         return tags
 
     def resolve_digest(self, tag):
-        url = f"{REGISTRY_HOST}/v2/library/ghost/manifests/{tag}"
+        url = manifest_url(tag)
         headers = dict(self._bearer(), Accept=MANIFEST_ACCEPT)
         status, response_headers, _body = self._request(url, method="HEAD", headers=headers)
         if status != 200:
@@ -76,7 +88,7 @@ class DockerHubRegistry:
     def platforms(self, tag):
         """The os/arch pairs an image index lists for a tag. Empty when the tag
         is not an index (a single manifest, or an index with no manifests)."""
-        url = f"{REGISTRY_HOST}/v2/library/ghost/manifests/{tag}"
+        url = manifest_url(tag)
         headers = dict(self._bearer(), Accept=MANIFEST_ACCEPT)
         status, _response_headers, body = self._request(url, headers=headers)
         if status != 200:

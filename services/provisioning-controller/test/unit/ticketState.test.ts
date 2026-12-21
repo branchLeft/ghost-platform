@@ -10,6 +10,7 @@ import {
   makeRig,
   type Rig,
 } from '../support/serviceHarness.js';
+import { CONSENT } from './consentRecord.js';
 
 let rig: Rig;
 beforeEach(() => {
@@ -74,7 +75,7 @@ describe('the real service keeps its tickets', () => {
     const first = await rig.start();
     await raw(first.baseUrl, 'POST', `/tenants/${TENANT_A}/promotion-requests`, {
       headers: tenant,
-      body: JSON.stringify({ tier: 'essentials' }),
+      body: JSON.stringify({ tier: 'essentials', consent: CONSENT }),
     });
     await first.close();
     const second = await rig.start();
@@ -86,7 +87,7 @@ describe('the real service keeps its tickets', () => {
     const first = await rig.start();
     await raw(first.baseUrl, 'POST', `/tenants/${TENANT_A}/promotion-requests`, {
       headers: tenant,
-      body: JSON.stringify({ tier: 'essentials' }),
+      body: JSON.stringify({ tier: 'essentials', consent: CONSENT }),
     });
     await first.close();
     const path = join(rig.files.state, 'state.json');
@@ -168,7 +169,7 @@ describe('the store undoes a ticket change that cannot be written down', () => {
     expect(() =>
       store.createTicket(TENANT_A, 'support', { contact: 'a@example.test', message: 'm' })
     ).toThrow('disk');
-    expect(() => store.createRequest(TENANT_A, 'essentials')).toThrow('disk');
+    expect(() => store.createRequest(TENANT_A, 'essentials', CONSENT)).toThrow('disk');
     failing = false;
 
     expect(store.listTickets(undefined, undefined)).toEqual([made.ticket]);

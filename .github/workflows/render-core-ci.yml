@@ -17,6 +17,9 @@ on:
       - 'infra/tenant/naming.ts'
       - 'registers/**'
       - '.github/workflows/render-core-ci.yml'
+      - '.github/workflows/render-core-release.yml'
+      - 'scripts/render_core_release_tag.py'
+      - 'scripts/test_render_core_release_tag.py'
   # A pull request starts this only when its diff touches something the job
   # reads: the package, and infra/tenant/naming.ts, which a unit test parses to
   # check the reserved-name lists agree. A push to main starts it on the same
@@ -28,6 +31,9 @@ on:
       - 'infra/tenant/naming.ts'
       - 'registers/**'
       - '.github/workflows/render-core-ci.yml'
+      - '.github/workflows/render-core-release.yml'
+      - 'scripts/render_core_release_tag.py'
+      - 'scripts/test_render_core_release_tag.py'
   # A weekly run of the whole tree is the backstop for a read the path lists
   # above miss.
   schedule:
@@ -104,6 +110,13 @@ jobs:
 
       - name: Test the gate script
         run: python3 -m unittest scripts/test_render_core_changeset_gate.py
+
+      # The render-core release workflow's tag script and its concurrency pins. This runs on
+      # pull requests that touch the release workflow, so a fault is caught before merge.
+      - name: Test the release tag script and the release workflow's concurrency
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3
+          python3 -m unittest scripts/test_render_core_release_tag.py -v
 
       - name: Require a changeset for render-core changes
         env:

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
   Approval,
+  ConsentRecord,
   Demo,
   DemoState,
   Departure,
@@ -59,6 +60,8 @@ export interface StoreState {
   readonly requests: readonly PromotionRequest[];
   readonly tickets: readonly Ticket[];
   readonly departures: readonly Departure[];
+  /** The promotion requests recorded PROMOTED, by request id. Absent when there are none. */
+  readonly promoted?: readonly string[];
 }
 
 export interface StoreOptions {
@@ -97,10 +100,16 @@ export type CreateOutcome =
   | { readonly kind: 'not-promotable' }
   | { readonly kind: 'other-request-open' };
 
+export type FailOutcome =
+  | { readonly kind: 'failed'; readonly request: PromotionRequest }
+  | { readonly kind: 'no-request' }
+  | { readonly kind: 'not-failable' };
+
 export type ApproveOutcome =
   | { readonly kind: 'approved'; readonly request: PromotionRequest }
   | { readonly kind: 'no-request' }
   | { readonly kind: 'not-approvable' }
+  | { readonly kind: 'consent-missing' }
   | { readonly kind: 'signup-address-required' };
 
 /** A tenant's Ghost owner address, as the owners file holds it. Never in the state, a response or a log. */
@@ -123,6 +132,12 @@ export type SeedOutcome =
       readonly reason: 'no-demo' | 'not-promotable' | 'other-request-open';
     };
 
+export type MarkPromotedOutcome =
+  | { readonly kind: 'promoted' }
+  | { readonly kind: 'already-promoted' }
+  | { readonly kind: 'no-request' }
+  | { readonly kind: 'not-approved' };
+
 export type CreateTicketOutcome =
   { readonly kind: 'recorded'; readonly ticket: Ticket } | { readonly kind: 'limit' };
 
@@ -142,6 +157,8 @@ export class ProvisioningStore {
   private readonly requests = new Map<string, PromotionRequest>();
   private readonly tickets = new Map<string, Ticket>();
   private readonly departures = new Map<string, Departure>();
+  /** Request ids recorded PROMOTED. Only ever added to: a promotion is never un-promoted. */
+  private readonly promoted = new Set<string>();
   /** Tenant id to the owner's address. Private: kept out of `snapshot`, so it is written only to the owners file. */
   private readonly owners = new Map<string, string>();
   private readonly now: () => Date;
@@ -177,6 +194,7 @@ export class ProvisioningStore {
       requests: [...this.requests.values()].map((request) => structuredClone(request)),
       tickets: [...this.tickets.values()].map((ticket) => structuredClone(ticket)),
       departures: [...this.departures.values()].map((departure) => structuredClone(departure)),
+      ...(this.promoted.size > 0 && { promoted: [...this.promoted] }),
     };
   }
 
@@ -188,11 +206,21 @@ export class ProvisioningStore {
     this.departures.clear();
     for (const record of state.tenants)
       this.tenants.set(record.tenant.tenant_id, structuredClone(record));
+    // A request stored before consent was recorded has no `consent` field: it is read as none, never as consented.
     for (const request of state.requests)
-      this.requests.set(request.request_id, structuredClone(request));
+      this.requests.set(request.request_id, {
+        ...structuredClone(request),
+        consent: request.consent ?? null,
+        repeat_consents: request.repeat_consents ?? [],
+        earlier_approvals: request.earlier_approvals ?? [],
+        failure: request.failure ?? null,
+        earlier_failures: request.earlier_failures ?? [],
+      });
     for (const ticket of state.tickets) this.tickets.set(ticket.ticket_id, structuredClone(ticket));
     for (const departure of state.departures)
       this.departures.set(departure.tenant_id, structuredClone(departure));
+    this.promoted.clear();
+    for (const requestId of state.promoted ?? []) this.promoted.add(requestId);
     this.sequence = state.sequence;
   }
 
@@ -316,6 +344,34 @@ export class ProvisioningStore {
     return this.tenants.get(tenantId)?.tenant;
   }
 
+  /** Whether the request was recorded PROMOTED. */
+  isPromoted(requestId: string): boolean {
+    this.refresh?.();
+    return this.promoted.has(requestId);
+  }
+
+  /**
+   * Records an approved promotion PROMOTED, once. Called by the controller only when the import
+   * passed and the first dump and the publication are recorded. Repeating it changes nothing; a
+   * request that is not approved (pending, or unknown) is refused and nothing is written.
+   */
+  markPromoted(requestId: string): MarkPromotedOutcome {
+    this.refresh?.();
+    const existing = this.requests.get(requestId);
+    if (existing === undefined || this.refused(existing.tenant_id)) return { kind: 'no-request' };
+    if (this.promoted.has(requestId)) return { kind: 'already-promoted' };
+    if (existing.state !== 'approved' || existing.approval === null)
+      return { kind: 'not-approved' };
+    this.promoted.add(requestId);
+    try {
+      this.persist();
+    } catch (error) {
+      this.promoted.delete(requestId);
+      throw error;
+    }
+    return { kind: 'promoted' };
+  }
+
   listRequests(state: PromotionRequestState | undefined): PromotionRequest[] {
     this.refresh?.();
     return [...this.requests.values()]
@@ -330,7 +386,7 @@ export class ProvisioningStore {
     return found !== undefined && this.refused(found.tenant_id) ? undefined : found;
   }
 
-  createRequest(tenantId: string, tier: PromotionTier): CreateOutcome {
+  createRequest(tenantId: string, tier: PromotionTier, consent?: ConsentRecord): CreateOutcome {
     this.refresh?.();
     if (this.refused(tenantId)) return { kind: 'no-demo' };
     const record = this.tenants.get(tenantId);
@@ -339,10 +395,20 @@ export class ProvisioningStore {
       (request) => request.tenant_id === tenantId && request.state === 'pending'
     );
     if (open !== undefined) {
-      return open.tier === tier
+      if (open.tier !== tier) return { kind: 'other-request-open' };
+      return consent === undefined
         ? { kind: 'recorded', request: open }
-        : { kind: 'other-request-open' };
+        : this.recordAskedAgain(open, consent);
     }
+    // After a failure the customer may ask again: the failed request is reopened as pending, with
+    // every earlier approval, consent and failure still on it, and the owner gets a new ticket.
+    const failed = [...this.requests.values()]
+      .filter(
+        (request) =>
+          request.tenant_id === tenantId && request.state === 'failed' && request.tier === tier
+      )
+      .sort((a, b) => b.requested_at.localeCompare(a.requested_at))[0];
+    if (failed !== undefined) return this.reopen(failed, consent);
     if (!PROMOTABLE.includes(record.demo.state)) return { kind: 'not-promotable' };
     const request: PromotionRequest = {
       request_id: this.newId(),
@@ -352,6 +418,11 @@ export class ProvisioningStore {
       state: 'pending',
       requested_at: this.now().toISOString(),
       approval: null,
+      consent: consent === undefined ? null : { ...consent },
+      repeat_consents: [],
+      earlier_approvals: [],
+      failure: null,
+      earlier_failures: [],
     };
     const ticket = this.newTicket(tenantId, tier, request.requested_at, null, request.request_id);
     this.requests.set(request.request_id, request);
@@ -364,6 +435,91 @@ export class ProvisioningStore {
       throw error;
     }
     return { kind: 'recorded', request };
+  }
+
+  private reopen(failed: PromotionRequest, consent: ConsentRecord | undefined): CreateOutcome {
+    const asked: PromotionRequest = {
+      ...failed,
+      state: 'pending',
+      failure: null,
+      earlier_failures:
+        failed.failure === null
+          ? failed.earlier_failures
+          : [...failed.earlier_failures, failed.failure],
+      ...(consent === undefined
+        ? {}
+        : failed.consent === null
+          ? { consent: { ...consent } }
+          : { repeat_consents: [...failed.repeat_consents, { ...consent }] }),
+    };
+    const ticket = this.newTicket(
+      failed.tenant_id,
+      failed.tier,
+      this.now().toISOString(),
+      null,
+      failed.request_id
+    );
+    this.requests.set(failed.request_id, asked);
+    this.tickets.set(ticket.ticket_id, ticket);
+    try {
+      this.persist();
+    } catch (error) {
+      this.requests.set(failed.request_id, failed);
+      this.tickets.delete(ticket.ticket_id);
+      throw error;
+    }
+    return { kind: 'recorded', request: asked };
+  }
+
+  /**
+   * Records that an approved promotion stopped, with the step and a short reason. The request
+   * keeps its approval as an earlier one and holds none live, so the controller cannot run it again
+   * until the owner approves afresh. Failing a failed request again changes nothing; one that was
+   * never approved cannot fail.
+   */
+  markFailed(requestId: string, step: string, reason: string): FailOutcome {
+    this.refresh?.();
+    const existing = this.requests.get(requestId);
+    if (existing === undefined || this.refused(existing.tenant_id)) return { kind: 'no-request' };
+    // A promoted request is finished: nothing marks it failed.
+    if (this.promoted.has(requestId)) return { kind: 'not-failable' };
+    if (existing.state === 'failed') return { kind: 'failed', request: existing };
+    if (existing.state !== 'approved' || existing.approval === null)
+      return { kind: 'not-failable' };
+    const failed: PromotionRequest = {
+      ...existing,
+      state: 'failed',
+      approval: null,
+      earlier_approvals: [...existing.earlier_approvals, existing.approval],
+      failure: { step, reason, failed_at: this.now().toISOString() },
+    };
+    this.requests.set(requestId, failed);
+    try {
+      this.persist();
+    } catch (error) {
+      this.requests.set(requestId, existing);
+      throw error;
+    }
+    return { kind: 'failed', request: failed };
+  }
+
+  /**
+   * Records consent given on asking again for a pending request. The first consent
+   * is kept as the request's consent; a later one is kept beside it, never in place of it.
+   */
+  private recordAskedAgain(open: PromotionRequest, consent: ConsentRecord): CreateOutcome {
+    const next: PromotionRequest =
+      open.consent === null
+        ? { ...open, consent: { ...consent } }
+        : { ...open, repeat_consents: [...open.repeat_consents, { ...consent }] };
+    this.requests.set(open.request_id, next);
+    try {
+      this.persist();
+    } catch (error) {
+      this.requests.set(open.request_id, open);
+      throw error;
+    }
+    return { kind: 'recorded', request: next };
   }
 
   /**
@@ -481,11 +637,23 @@ export class ProvisioningStore {
     if (this.refused(existing.tenant_id)) return { kind: 'no-request' };
     if (existing.tier !== 'essentials') return { kind: 'not-approvable' };
     if (existing.state === 'approved') return { kind: 'approved', request: existing };
+    // An essentials request is approved only with the customer's consent on it; none is refused, never assumed.
+    if (existing.consent === null) return { kind: 'consent-missing' };
     if (signupAddress === undefined) return { kind: 'signup-address-required' };
 
     const approved: PromotionRequest = {
       ...existing,
       state: 'approved',
+      // A request failed earlier holds no live approval; any it does hold is kept as an earlier one.
+      earlier_approvals:
+        existing.approval === null
+          ? existing.earlier_approvals
+          : [...existing.earlier_approvals, existing.approval],
+      failure: null,
+      earlier_failures:
+        existing.failure === null
+          ? existing.earlier_failures
+          : [...existing.earlier_failures, existing.failure],
       approval: {
         approval_id: this.newId(),
         tenant_id: existing.tenant_id,

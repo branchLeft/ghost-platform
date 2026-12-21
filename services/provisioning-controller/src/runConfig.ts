@@ -12,6 +12,7 @@ import {
   type ParsedEdgeEntry,
 } from './sshEntryConfig.js';
 import type { SshEntryConfig } from './sshEntryTransport.js';
+import { parsePromotionConfig, type PromotionConfig } from './promotionConfig.js';
 
 /** What one deployment decides: where the files are and which program serves each entry point. */
 export interface RunConfig {
@@ -30,8 +31,15 @@ export interface RunConfig {
   readonly dbEntry?: ParsedDbEntry;
   /** The tenant edge's entry program and the platform zone; needs `sshEntry`, and absent unless named. */
   readonly edgeEntry?: ParsedEdgeEntry;
+  /**
+   * The backup enrolment's exchange directory on this host (root's; `requests/` is this account's,
+   * `results/` is read-only here). Absent, the controller does not take part in backup enrolment.
+   */
+  readonly backupEnrolDir?: string;
   readonly retry?: RetryPolicy;
   readonly reportTimeoutMs?: number;
+  /** Present only when the promotion switch is on (`promotion.enabled: true`). Absent, nothing of it runs. */
+  readonly promotion?: PromotionConfig;
 }
 
 export class RunConfigError extends Error {
@@ -51,8 +59,10 @@ const TOP_KEYS = [
   'sshEntry',
   'dbEntry',
   'edgeEntry',
+  'backupEnrolDir',
   'retry',
   'reportTimeoutMs',
+  'promotion',
 ];
 const MAX_TIMEOUT_MS = 3_600_000;
 
@@ -167,6 +177,11 @@ export function parseRunConfig(value: unknown): RunConfig {
       ? parseEdgeEntry(rawEdge, ssh.transport, problems)
       : undefined;
 
+  const backupEnrolDir = value['backupEnrolDir'];
+  if (backupEnrolDir !== undefined && !isAbsolutePath(backupEnrolDir)) {
+    problems.push('backupEnrolDir is not an absolute path');
+  }
+
   let retry: RetryPolicy | undefined;
   const rawRetry = value['retry'];
   if (rawRetry !== undefined) {
@@ -190,6 +205,11 @@ export function parseRunConfig(value: unknown): RunConfig {
     problems.push('reportTimeoutMs is not a whole number');
   }
 
+  const promotion =
+    value['promotion'] === undefined
+      ? undefined
+      : parsePromotionConfig(value['promotion'], problems);
+
   if (problems.length > 0) throw new RunConfigError(problems);
   return {
     stateFile: value['stateFile'] as string,
@@ -202,7 +222,9 @@ export function parseRunConfig(value: unknown): RunConfig {
     ...(ssh !== undefined && { sshEntry: ssh.transport, tenantEntryFiles: ssh.files }),
     ...(db !== undefined && { dbEntry: db }),
     ...(edge !== undefined && { edgeEntry: edge }),
+    ...(backupEnrolDir !== undefined && { backupEnrolDir: backupEnrolDir as string }),
     ...(retry !== undefined && { retry }),
     ...(reportTimeoutMs !== undefined && { reportTimeoutMs: reportTimeoutMs as number }),
+    ...(promotion !== undefined && { promotion }),
   };
 }

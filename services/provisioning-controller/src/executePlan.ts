@@ -2,11 +2,13 @@ import {
   ApprovalRequiredError,
   ApprovalScopeError,
   PermanentStepError,
+  StepPendingError,
   StateStoreUnreadableError,
   StateStoreWriteError,
 } from './errors.js';
 import type {
   ExecutePorts,
+  StepRequest,
   ProgressEvent,
   RunOptions,
   RunResult,
@@ -108,7 +110,26 @@ export async function executePlan(
     }
   };
 
-  const runStep = async (step: PlannedStep): Promise<boolean> => {
+  const requestOf = (step: PlannedStep): StepRequest => ({
+    key: step.key,
+    id: step.id,
+    idempotencyKey: `${step.key}@${step.inputDigest}`,
+    inputs: step.inputs,
+  });
+
+  /** A step recorded complete still stands unless its host says otherwise (and only a host that has an opinion is asked). */
+  const stillHolds = async (step: PlannedStep): Promise<boolean> => {
+    if (step.notApplicable !== undefined) return true;
+    const host = ports.hosts[step.entryPoint];
+    if (host.holds === undefined) return true;
+    try {
+      return await host.holds(requestOf(step));
+    } catch {
+      return false;
+    }
+  };
+
+  const runStep = async (step: PlannedStep): Promise<'complete' | 'failed' | 'pending'> => {
     const common = { key: step.key, inputDigest: step.inputDigest };
     for (let attempt = 1; ; attempt += 1) {
       await guard([step.scope]);
@@ -117,18 +138,20 @@ export async function executePlan(
         await emit('step-started', { key: step.key, attempt });
       }
       try {
-        await ports.hosts[step.entryPoint].run({
-          key: step.key,
-          id: step.id,
-          idempotencyKey: `${step.key}@${step.inputDigest}`,
-          inputs: step.inputs,
-        });
+        await ports.hosts[step.entryPoint].run(requestOf(step));
       } catch (e) {
         const reason = describeError(e);
+        if (e instanceof StepPendingError) {
+          // Not a failure and not a retry within this pass: the step is not done yet, and the
+          // next pass asks its host again.
+          await record('attempt-failed', { ...common, attempt, reason });
+          await emit('step-retrying', { key: step.key, attempt, delayMs: 0, reason });
+          return 'pending';
+        }
         if (attempt >= retry.maxAttempts || e instanceof PermanentStepError) {
           await record('step-failed', { ...common, attempt, reason });
           await emit('step-failed', { key: step.key, attempt, reason });
-          return false;
+          return 'failed';
         }
         const delayMs = delayFor(attempt, retry);
         await record('attempt-failed', { ...common, attempt, reason });
@@ -138,7 +161,7 @@ export async function executePlan(
       }
       await record('complete', { ...common, attempt });
       await emit('step-complete', { key: step.key, attempt });
-      return true;
+      return 'complete';
     }
   };
 
@@ -184,15 +207,14 @@ export async function executePlan(
     const recorded = done.get(step.key);
     // Under the digest it has now, or under the one it had before the host's numbers left the plan:
     // the same step with the same inputs, so it is done and nothing is sent to a host.
-    if (
-      recorded !== undefined &&
-      (recorded === step.inputDigest || recorded === step.priorDigest)
-    ) {
+    const sameInputs =
+      recorded !== undefined && (recorded === step.inputDigest || recorded === step.priorDigest);
+    if (sameInputs && (await stillHolds(step))) {
       skipped.push(step.key);
       await emit('step-skipped', { key: step.key });
       continue;
     }
-    if (recorded !== undefined) {
+    if (recorded !== undefined && !sameInputs) {
       const reason = `recorded complete under a different input digest (${recorded.slice(0, 12)}, now ${step.inputDigest.slice(0, 12)})`;
       await record('digest-mismatch', { key: step.key, inputDigest: step.inputDigest, reason });
       await emit('step-refused', { key: step.key, reason });
@@ -203,7 +225,9 @@ export async function executePlan(
       notApplicable.push(step.key);
       continue;
     }
-    if (!(await runStep(step))) return result({ key: step.key, reason: 'step-failed' });
+    const outcome = await runStep(step);
+    if (outcome === 'failed') return result({ key: step.key, reason: 'step-failed' });
+    if (outcome === 'pending') return result({ key: step.key, reason: 'step-pending' });
     ran.push(step.key);
   }
 

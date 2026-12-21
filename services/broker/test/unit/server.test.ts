@@ -43,6 +43,8 @@ function fakeConfig(overrides: Partial<BrokerConfig> = {}): BrokerConfig {
     zones: TEST_ZONES,
     slotLiterals: ['0'],
     drainPollTimeoutMs: 1000,
+    drainConfirmTimeoutMs: 1000,
+    drainEdgeGraceMs: 4000,
     healthCheckTimeoutMs: 1000,
     ghostReadyPollTimeoutMs: 1000,
     healthPortBase: 10100,

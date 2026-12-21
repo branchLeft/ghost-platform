@@ -47,16 +47,21 @@ describe('parseDatabaseConfig', () => {
     );
   });
 
-  it('accepts no TLS for a loopback host alone', () => {
-    for (const host of ['127.0.0.1', '::1', 'localhost']) {
-      expect(parseDatabaseConfig({ ...GOOD, host, tls: 'off' }, [])?.tls).toBeUndefined();
+  it('accepts no TLS for a loopback host or a socket directory alone', () => {
+    const hosts = ['127.0.0.1', '::1', 'localhost', '/var/lib/branchleft/control-plane-db-socket'];
+    for (const host of hosts) {
+      const problems: string[] = [];
+      const parsed = parseDatabaseConfig({ ...GOOD, host, tls: 'off' }, problems);
+      expect(problems).toEqual([]);
+      expect(parsed).toMatchObject({ host, tls: undefined });
     }
-    expect(problemsOf({ ...GOOD, tls: 'off' })).toEqual([
-      'database.tls "off" is only for a loopback host',
-    ]);
-    expect(problemsOf({ ...GOOD, host: 5, tls: 'off' })).toContain(
-      'database.tls "off" is only for a loopback host'
-    );
+    const only = 'database.tls "off" is only for a loopback host or a socket directory';
+    expect(problemsOf({ ...GOOD, tls: 'off' })).toEqual([only]);
+    expect(problemsOf({ ...GOOD, host: 5, tls: 'off' })).toContain(only);
+    // A relative path, a name that merely contains a slash and a path with a space are no socket directory.
+    for (const host of ['run/db', 'db.example/x', '/run/with space']) {
+      expect(problemsOf({ ...GOOD, host, tls: 'off' })).toContain(only);
+    }
   });
 
   it('names each thing wrong with it', () => {
@@ -74,7 +79,7 @@ describe('parseDatabaseConfig', () => {
       'database.passwordFile is not an absolute path',
     ]);
     expect(problemsOf({ ...GOOD, tls: undefined })).toEqual([
-      'database.tls is required: "off" for a loopback host, or an object',
+      'database.tls is required: "off" for a loopback host or a socket directory, or an object',
     ]);
     expect(problemsOf({ ...GOOD, tls: { verify: false } })).toEqual([
       'database.tls has unknown keys: verify',
