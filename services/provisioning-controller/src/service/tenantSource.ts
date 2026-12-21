@@ -134,7 +134,12 @@ export class DatabaseTenantSource implements TenantSource {
 export async function openDatabaseTenantSource(
   config: RegisterDatabaseConfig,
   open: typeof openPortalPool = openPortalPool
-): Promise<{ readonly source: DatabaseTenantSource; readonly pool: OpenedPool }> {
+): Promise<{
+  readonly source: DatabaseTenantSource;
+  /** The same reader, for the site names an approval reads (see approvalWiring.ts). */
+  readonly reader: PortalDbReader;
+  readonly pool: OpenedPool;
+}> {
   let pool: OpenedPool;
   try {
     pool = await open(config.database);
@@ -143,10 +148,10 @@ export async function openDatabaseTenantSource(
       'the register database settings cannot be used: it was not opened'
     );
   }
+  const reader = new PortalDbReader(pool.pool);
   return {
-    source: new DatabaseTenantSource(new PortalDbReader(pool.pool), {
-      timeoutMs: config.timeoutMs,
-    }),
+    source: new DatabaseTenantSource(reader, { timeoutMs: config.timeoutMs }),
+    reader,
     pool,
   };
 }

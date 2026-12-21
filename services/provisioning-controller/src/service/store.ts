@@ -14,7 +14,7 @@ import type {
   TicketKind,
   TicketState,
 } from '../generated/index.js';
-import type { SignedApproval } from './approvalSignature.js';
+import { isDemoId, isSiteSlug, type SignedApproval } from './approvalSignature.js';
 import { canMoveTicket, OPEN_TICKET_LIMIT } from './ticketLifecycle.js';
 
 /**
@@ -91,8 +91,6 @@ export function wholeSecondIso(ms: number): string {
 }
 
 export interface ApprovalSigning {
-  /** The demo's site slug, from the portal database by demo id. Undefined refuses the approval. */
-  readonly slugOf: (demoId: string) => string | undefined;
   /** Signs the fields and returns the SSHSIG text. Throws when it cannot. */
   readonly sign: (fields: SignedApproval) => string;
 }
@@ -146,7 +144,11 @@ export type ApproveOutcome =
   | { readonly kind: 'not-approvable' }
   | { readonly kind: 'consent-missing' }
   | { readonly kind: 'signup-address-required' }
-  | { readonly kind: 'signing-failed' };
+  | { readonly kind: 'signing-failed' }
+  /** Signing is on and the tenant's site name is missing or not a valid slug: nothing is recorded. */
+  | { readonly kind: 'slug-unavailable' }
+  /** Signing is on and the demo's own id is not known: nothing is recorded. */
+  | { readonly kind: 'demo-id-unavailable' };
 
 /** A tenant's Ghost owner address, as the owners file holds it. Never in the state, a response or a log. */
 export interface OwnerEntry {
@@ -689,7 +691,17 @@ export class ProvisioningStore {
     return record?.live === true ? record.signature : undefined;
   }
 
-  approve(requestId: string, signupAddress?: string): ApproveOutcome {
+  /**
+   * Approves a pending request. `slug` is the tenant's site name as the register holds it, and
+   * `demoId` is the demo's own id as the demo host holds it. The handler reads both before this
+   * call. Both are required while signing is on, and both are signed; with signing off they are ignored.
+   */
+  approve(
+    requestId: string,
+    signupAddress?: string,
+    slug?: string,
+    demoId?: string
+  ): ApproveOutcome {
     this.refresh?.();
     const existing = this.requests.get(requestId);
     if (existing === undefined) return { kind: 'no-request' };
@@ -706,13 +718,13 @@ export class ProvisioningStore {
     // Signed before anything changes: if the signature cannot be made, the approval is not recorded.
     let signature: string | undefined;
     if (this.approvalSigning !== undefined) {
-      const slug = this.approvalSigning.slugOf(existing.demo_id);
-      if (slug === undefined) return { kind: 'signing-failed' };
+      if (slug === undefined || !isSiteSlug(slug)) return { kind: 'slug-unavailable' };
+      if (demoId === undefined || !isDemoId(demoId)) return { kind: 'demo-id-unavailable' };
       try {
         signature = this.approvalSigning.sign({
           approval_id: approvalId,
           approved_at: approvedAt,
-          demo_id: existing.demo_id,
+          demo_id: demoId,
           expires_at: wholeSecondIso(Date.parse(approvedAt) + APPROVAL_WINDOW_MS),
           promotion_id: requestId,
           slug,
