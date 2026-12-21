@@ -493,6 +493,17 @@ export class ProvisionerDb {
     });
   }
 
+  /** Every demo whose binding names this slot. Read only. */
+  demosBoundToSlot(slot: number): Promise<string[]> {
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({ demoId: demoSlotBinding.demoId })
+        .from(demoSlotBinding)
+        .where(eq(demoSlotBinding.slot, slot));
+      return rows.map((row) => row.demoId);
+    });
+  }
+
   /**
    * The slots a demo still holds, ascending: the binding of a demo in a
    * slot-holding state, or of a FAILED demo whose hostname is not retired (the
