@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AwsCliProofStore, type AttestationStoreSettings } from '../../src/index.js';
+import { AwsCliProofStore } from '../../src/index.js';
+import type { AttestationStoreSettings } from '../../src/offlineProof.js';
 
 /**
  * The aws CLI is replaced by a scripted fake: each call takes the next reply from `replies`.
