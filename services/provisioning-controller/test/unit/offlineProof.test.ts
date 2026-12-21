@@ -146,6 +146,62 @@ describe('readOfflineProof', () => {
     s[INDEX_KEY] = Buffer.from('{"schema":"other","images":{}}');
     expect(await refusalOf(readOfflineProof(store(s), DIGEST))).toBe('proof-index');
   });
+
+  it('refuses an index larger than the limit, before reading it', async () => {
+    const s = good();
+    s[INDEX_KEY] = Buffer.alloc(64 * 1024 + 1, 0x20);
+    expect(await refusalOf(readOfflineProof(store(s), DIGEST))).toBe('proof-too-large');
+  });
+
+  it('refuses an index that is not JSON as an index problem', async () => {
+    const s = good();
+    s[INDEX_KEY] = Buffer.from('not json');
+    expect(await refusalOf(readOfflineProof(store(s), DIGEST))).toBe('proof-index');
+  });
+
+  it('refuses an index with no tenant image entry as a digest problem', async () => {
+    const s = good();
+    s[INDEX_KEY] = Buffer.from(JSON.stringify({ schema: 'release-attestation-index/v1', images: {} }));
+    expect(await refusalOf(readOfflineProof(store(s), DIGEST))).toBe('proof-digest');
+  });
+
+  it('refuses an index whose objects are not a list as an index problem', async () => {
+    const s = good();
+    s[INDEX_KEY] = Buffer.from(
+      JSON.stringify({
+        schema: 'release-attestation-index/v1',
+        images: { 'ghost-tenant': { digest: DIGEST, objects: 'nope' } },
+      })
+    );
+    expect(await refusalOf(readOfflineProof(store(s), DIGEST))).toBe('proof-index');
+  });
+
+  it('refuses an index entry with no key string as an index problem', async () => {
+    const s = good();
+    s[INDEX_KEY] = Buffer.from(
+      JSON.stringify({
+        schema: 'release-attestation-index/v1',
+        images: { 'ghost-tenant': { digest: DIGEST, objects: [{ sha256: sha(MANIFEST) }] } },
+      })
+    );
+    expect(await refusalOf(readOfflineProof(store(s), DIGEST))).toBe('proof-index');
+  });
+
+  it('refuses a digest whose index lists no manifest for it as missing', async () => {
+    const s = good();
+    s[INDEX_KEY] = Buffer.from(
+      JSON.stringify({
+        schema: 'release-attestation-index/v1',
+        images: {
+          'ghost-tenant': {
+            digest: DIGEST,
+            objects: [{ key: BUNDLE_KEY, sha256: sha(BUNDLE) }],
+          },
+        },
+      })
+    );
+    expect(await refusalOf(readOfflineProof(store(s), DIGEST))).toBe('proof-missing');
+  });
 });
 
 describe('proofRequestBody (the host parser rules, copied)', () => {
