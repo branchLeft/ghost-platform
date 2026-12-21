@@ -77,7 +77,18 @@ function verifies(signature: string, bytes: string): boolean {
   try {
     execFileSync(
       'ssh-keygen',
-      ['-Y', 'verify', '-f', signersPath, '-I', SIGNING_PRINCIPAL, '-n', SIGNING_NAMESPACE, '-s', sig],
+      [
+        '-Y',
+        'verify',
+        '-f',
+        signersPath,
+        '-I',
+        SIGNING_PRINCIPAL,
+        '-n',
+        SIGNING_NAMESPACE,
+        '-s',
+        sig,
+      ],
       { input: bytes, stdio: ['pipe', 'ignore', 'ignore'] }
     );
     return true;
