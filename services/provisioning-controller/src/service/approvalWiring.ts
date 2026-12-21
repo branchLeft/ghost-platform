@@ -26,11 +26,15 @@ export function approvalSigningFrom(
   try {
     config = loadSigningConfig(environment);
   } catch (error) {
-    throw new ServiceConfigError(error instanceof Error ? error.message : 'approval signing is misconfigured');
+    throw new ServiceConfigError(
+      error instanceof Error ? error.message : 'approval signing is misconfigured'
+    );
   }
   if (!config.enabled) return undefined;
   if (config.keyPath === undefined) {
-    throw new ServiceConfigError('APPROVAL_SIGNING_KEY_FILE is required when APPROVAL_SIGNING_ENABLED is on');
+    throw new ServiceConfigError(
+      'APPROVAL_SIGNING_KEY_FILE is required when APPROVAL_SIGNING_ENABLED is on'
+    );
   }
   if (reader === undefined) {
     throw new ServiceConfigError(

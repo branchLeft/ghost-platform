@@ -266,9 +266,12 @@ export function createService(options: ServiceOptions): Service {
     },
     admits
   );
-  const contract = createContractListener(createHandlers(store, credentials, options.documents, signing?.sources), {
-    ...(options.onError === undefined ? {} : { onError: options.onError }),
-  });
+  const contract = createContractListener(
+    createHandlers(store, credentials, options.documents, signing?.sources),
+    {
+      ...(options.onError === undefined ? {} : { onError: options.onError }),
+    }
+  );
   const serveFromRegister = async (
     request: IncomingMessage,
     response: ServerResponse,
