@@ -114,7 +114,7 @@ describe('readMediaTree', () => {
       expect(listing.unreferenced).toContain('content/media/2026/11/unreferenced.mp3');
     });
 
-    it('lists a media file the reader did not send bytes for by the size and checksum it gave', async () => {
+    it('lists a referenced media file the reader did not send bytes for as oversized, by its size and checksum', async () => {
       const { listing, files } = await read(
         [
           {

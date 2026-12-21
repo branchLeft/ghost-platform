@@ -6,14 +6,15 @@ import {
   type UploadAnswer,
   type UploadRequest,
 } from '../../src/promotionUpload.js';
+import { mediaFile } from '../helpers/media.js';
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 
 const FILES: MediaFile[] = [
-  { rel: 'images/2026/11/hero.jpg', data: bytes('hero') },
-  { rel: 'images/2026/11/my photo (1).JPG', data: bytes('photo') },
-  { rel: 'files/report.pdf', data: bytes('pdf') },
-  { rel: 'images/2026/11/unused.png', data: bytes('unused') },
+  mediaFile('images/2026/11/hero.jpg', bytes('hero')),
+  mediaFile('images/2026/11/my photo (1).JPG', bytes('photo')),
+  mediaFile('files/report.pdf', bytes('pdf')),
+  mediaFile('images/2026/11/unused.png', bytes('unused')),
 ];
 
 function fakeUploader(

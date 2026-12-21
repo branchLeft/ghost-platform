@@ -1,22 +1,53 @@
+import { createHash } from 'node:crypto';
 import { buildTar, type ArchiveFile } from '../../src/archive.js';
 import type { ContentCounts } from '../../src/bundleReader.js';
 import { parseCsv } from '../../src/bundleReader.js';
 import type { DestinationMember, PromotionImportTarget } from '../../src/promotionImport.js';
 
+/** A member as the source's members CSV states them (#1526's columns). */
+export interface MemberFixture {
+  readonly email: string;
+  /** Tier names. A paid member's tier is not carried, so tiers come with `comped`. */
+  readonly tiers?: readonly string[];
+  readonly comped?: boolean;
+  /** False for a member suppressed or unsubscribed in the source. */
+  readonly subscribed?: boolean;
+  /** The source newsletter ids this member is on (each an entry of `newsletters`). */
+  readonly newsletters?: readonly string[];
+}
+
+/** A newsletter as the source's content export states it. */
+export interface NewsletterFixture {
+  readonly id: string;
+  readonly slug: string;
+}
+
+/** A carried media file: its path under `content/`, e.g. `media/2026/11/clip.mp4`. */
+export interface MediaFixture {
+  readonly rel: string;
+  readonly data: Buffer;
+}
+
 export interface BundleOptions {
   readonly posts?: number;
   readonly pages?: number;
-  readonly members?: readonly { email: string; tiers?: readonly string[] }[];
+  readonly members?: readonly MemberFixture[];
   /** Replaces or removes entries (a `null` removes) after the bundle is assembled. */
   readonly override?: Readonly<Record<string, string | Buffer | null>>;
   readonly manifestMembers?: Record<string, unknown>;
+  /** The source's newsletters, as the content export lists them. */
+  readonly newsletters?: readonly NewsletterFixture[];
+  /** Carried media files: each is an archive entry and a listed carried file. */
+  readonly media?: readonly MediaFixture[];
+  /** Referenced files the source did not hold at export: the manifest names them. */
+  readonly danglingReferences?: readonly string[];
 }
 
-export const SOURCE_MEMBERS = [
-  { email: 'member-one@example.test', tiers: ['TIER_SLUG_PAID'] },
+export const SOURCE_MEMBERS: readonly MemberFixture[] = [
+  { email: 'member-one@example.test', tiers: ['TIER_SLUG_PAID'], comped: true },
   { email: 'member-two@example.test', tiers: [] },
-  { email: 'member-three@example.test', tiers: ['TIER_SLUG_PAID'] },
-] as const;
+  { email: 'member-three@example.test', tiers: ['TIER_SLUG_PAID'], comped: true },
+];
 
 function csvField(value: string): string {
   return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -39,14 +70,42 @@ export function bundleFiles(options: BundleOptions = {}): ArchiveFile[] {
     email: m.email,
     name: `NAME, "${i}"\nLINE`,
     tiers: (m.tiers ?? []).map((slug) => ({ slug })),
-    subscriptions: [],
+    subscriptions: (m.subscribed === false ? [] : (m.newsletters ?? [])).map((newsletter) => ({
+      status: 'active',
+      newsletter: { id: newsletter },
+    })),
   }));
+  // The source's members CSV, in #1526's columns.
   const csv = [
-    'id,email,name,note',
-    ...memberRows.map((m) => [m.id, m.email, m.name, ''].map(csvField).join(',')),
+    'id,email,name,note,subscribed_to_emails,complimentary_plan,labels,tiers',
+    ...memberRows.map((m, i) => {
+      const fixture = members[i]!;
+      return [
+        m.id,
+        m.email,
+        m.name,
+        '',
+        fixture.subscribed === false ? 'false' : 'true',
+        fixture.comped === true ? 'true' : '',
+        '',
+        (fixture.tiers ?? []).join(','),
+      ]
+        .map(csvField)
+        .join(',');
+    }),
   ].join('\n');
+  const mediaListed = (options.media ?? []).map((file) => ({
+    path: `content/${file.rel}`,
+    size: file.data.length,
+    sha256: createHash('sha256').update(file.data).digest('hex'),
+    status: 'carried',
+  }));
   const manifest = {
     complete: true,
+    mediaFiles: {
+      files: mediaListed,
+      danglingReferences: options.danglingReferences ?? [],
+    },
     extensions: [
       {
         name: 'members_and_subscriptions',
@@ -60,7 +119,10 @@ export function bundleFiles(options: BundleOptions = {}): ArchiveFile[] {
     ],
   };
   const entries: Record<string, string | Buffer | null> = {
-    'content_and_settings.json': JSON.stringify({ db: [{ meta: {}, data: { posts: rows } }] }),
+    'content_and_settings.json': JSON.stringify({
+      db: [{ meta: {}, data: { posts: rows, newsletters: options.newsletters ?? [] } }],
+    }),
+    ...Object.fromEntries((options.media ?? []).map((file) => [`content/${file.rel}`, file.data])),
     'post_analytics.csv': 'post_id,visits\n',
     'members.json': JSON.stringify({ members: memberRows }),
     'members.csv': csv + '\n',
