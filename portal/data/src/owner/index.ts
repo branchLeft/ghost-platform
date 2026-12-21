@@ -96,6 +96,12 @@ import {
 import { mintMediaFolder } from '../mediaFolder.js';
 import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
 import {
+  endMoveApprovalIn,
+  recordMoveApprovalIn,
+  recordMoveConsentIn,
+  type MoveApprovalInput,
+} from './moveApproval.js';
+import {
   EntryRefusedError,
   type RegisterAndPlaceOutcome,
   type TenantEntry,
@@ -322,6 +328,24 @@ export class OwnerDb {
 
   constructor(pool: Pool) {
     this.db = connect(pool);
+  }
+
+  /**
+   * The owner approves a demo's move: its live row is written, and any earlier live row of the
+   * request ends, in one transaction. A refused write throws, so the caller shows no approval.
+   */
+  recordMoveApproval(input: MoveApprovalInput): Promise<number> {
+    return this.run((tx) => recordMoveApprovalIn(tx, input));
+  }
+
+  /** A customer asks again: the consent is recorded on the live approval. */
+  recordMoveConsent(approvalId: string, at: Date): Promise<void> {
+    return this.run((tx) => recordMoveConsentIn(tx, approvalId, at));
+  }
+
+  /** An approval ends. Refuses one that is not live. */
+  endMoveApproval(approvalId: string): Promise<void> {
+    return this.run((tx) => endMoveApprovalIn(tx, approvalId));
   }
 
   /** One unit of work as the `portal_owner` role. */
