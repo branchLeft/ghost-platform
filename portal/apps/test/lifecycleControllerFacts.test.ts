@@ -9,7 +9,11 @@ import {
 function reader(overrides: Partial<FactReader> = {}): FactReader {
   return {
     promotedRequests: async () => [{ demoId: 'd1', requestId: 'r1' }],
-    nameStates: async () => new Map([['abc', 'published' as const], ['old', 'withdrawn' as const]]),
+    nameStates: async () =>
+      new Map([
+        ['abc', 'published' as const],
+        ['old', 'withdrawn' as const],
+      ]),
     ...overrides,
   };
 }
@@ -17,7 +21,9 @@ function reader(overrides: Partial<FactReader> = {}): FactReader {
 describe('controller facts read by the worker', () => {
   it('lists each PROMOTED fact as a PROMOTED promotion', async () => {
     const source = promotionSourceFromFacts(reader());
-    expect(await source.promotions()).toEqual([{ demoId: 'd1', requestId: 'r1', state: 'PROMOTED' }]);
+    expect(await source.promotions()).toEqual([
+      { demoId: 'd1', requestId: 'r1', state: 'PROMOTED' },
+    ]);
   });
 
   it('a PROMOTED read that fails throws, so nothing is acted on', async () => {

@@ -48,13 +48,17 @@ export async function runPromotionPass(args: {
     queue: args.queue,
     ledger: args.ledger,
     nowMs: args.nowMs,
-    reset: (slot) =>
-      args.broker.reset(String(slot) as Parameters<DemoBroker['reset']>[0]),
+    reset: (slot) => args.broker.reset(String(slot) as Parameters<DemoBroker['reset']>[0]),
     log: args.log,
   });
   for (const [demoId, outcome] of report.outcomes) {
     args.log(
-      JSON.stringify({ event: 'promotion_step', demo: demoId, status: outcome.status, reason: outcome.reason })
+      JSON.stringify({
+        event: 'promotion_step',
+        demo: demoId,
+        status: outcome.status,
+        reason: outcome.reason,
+      })
     );
   }
 }
