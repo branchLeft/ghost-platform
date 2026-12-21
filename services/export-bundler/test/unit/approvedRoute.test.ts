@@ -78,10 +78,7 @@ function inspected(
     Config: {
       Image: 'ghost-platform:test',
       User: 'node',
-      Env: [
-        `BRANCHLEFT_DEMO_SLUG=${opts.slug ?? 'demo-1'}`,
-        `url=https://${opts.host ?? HOST}`,
-      ],
+      Env: [`BRANCHLEFT_DEMO_SLUG=${opts.slug ?? 'demo-1'}`, `url=https://${opts.host ?? HOST}`],
       Labels: {
         'com.docker.compose.service': service,
         'com.docker.compose.project': opts.project ?? opts.slug ?? 'demo-1',
@@ -90,7 +87,8 @@ function inspected(
     Mounts: [{ Name: opts.volume ?? `${name}-content`, Destination: '/var/lib/ghost/content' }],
     NetworkSettings: {
       Ports: {
-        '2368/tcp': opts.port === undefined || opts.port === null ? null : [{ HostPort: String(opts.port) }],
+        '2368/tcp':
+          opts.port === undefined || opts.port === null ? null : [{ HostPort: String(opts.port) }],
       },
     },
   };
@@ -139,15 +137,23 @@ describe('the container is the one that publishes the live port, as its ghost-<c
       PICK,
       { port: 4002, colour: 'a', hostname: HOST }
     );
-    expect(picked).toMatchObject({ name: 'demo-1-blue', user: 'node', volume: 'demo-1-blue-content' });
+    expect(picked).toMatchObject({
+      name: 'demo-1-blue',
+      user: 'node',
+      volume: 'demo-1-blue-content',
+    });
   });
 
   it("refuses a previous customer's container in the same slot on the same port", () => {
     // Same slug, project and port as the current customer; only the public address differs.
-    const previous = inspected('demo-1-previous', { port: 4002, service: 'ghost-a', host: PREVIOUS_HOST });
-    expect(() => pickDemoContainer([previous], PICK, { port: 4002, colour: 'a', hostname: HOST })).toThrow(
-      'no-demo-container'
-    );
+    const previous = inspected('demo-1-previous', {
+      port: 4002,
+      service: 'ghost-a',
+      host: PREVIOUS_HOST,
+    });
+    expect(() =>
+      pickDemoContainer([previous], PICK, { port: 4002, colour: 'a', hostname: HOST })
+    ).toThrow('no-demo-container');
   });
 
   it('reads the live colour when the slot has two colours running', () => {
@@ -164,7 +170,11 @@ describe('the container is the one that publishes the live port, as its ghost-<c
 
   it('refuses when no running container publishes the record port', () => {
     expect(() =>
-      pickDemoContainer([inspected('demo-1-a', { port: 4002 })], PICK, { port: 4999, colour: 'a', hostname: HOST })
+      pickDemoContainer([inspected('demo-1-a', { port: 4002 })], PICK, {
+        port: 4999,
+        colour: 'a',
+        hostname: HOST,
+      })
     ).toThrow('no-demo-container');
   });
 
@@ -185,7 +195,8 @@ describe('the container is the one that publishes the live port, as its ghost-<c
     expect(() =>
       pickDemoContainer([inspected('demo-1-a', { port: 4002, service: 'ghost-b' })], PICK, {
         port: 4002,
-        colour: 'a', hostname: HOST,
+        colour: 'a',
+        hostname: HOST,
       })
     ).toThrow('service-not-colour');
   });
@@ -194,7 +205,8 @@ describe('the container is the one that publishes the live port, as its ghost-<c
     expect(() =>
       pickDemoContainer([inspected('other-a', { port: 4002, project: 'demo-9' })], PICK, {
         port: 4002,
-        colour: 'a', hostname: HOST,
+        colour: 'a',
+        hostname: HOST,
       })
     ).toThrow('no-demo-container');
   });
@@ -203,7 +215,8 @@ describe('the container is the one that publishes the live port, as its ghost-<c
     expect(() =>
       pickDemoContainer([inspected('demo-9-a', { slug: 'demo-9', port: 4002 })], PICK, {
         port: 4002,
-        colour: 'a', hostname: HOST,
+        colour: 'a',
+        hostname: HOST,
       })
     ).toThrow('no-demo-container');
   });

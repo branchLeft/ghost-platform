@@ -126,8 +126,7 @@ export function checkGate(value: unknown, identity: ContainerIdentity): Gate {
     throw new ContainerExportRefusedError('bad-gate-field');
   if (!RECIPIENT_PATTERN.test(gate.recipient))
     throw new ContainerExportRefusedError('bad-gate-field');
-  if (gate.slug !== identity.slug)
-    throw new ContainerExportRefusedError('foreign-demo');
+  if (gate.slug !== identity.slug) throw new ContainerExportRefusedError('foreign-demo');
   return gate;
 }
 
