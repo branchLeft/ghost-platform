@@ -79,6 +79,7 @@ const PRINCIPALS: readonly Principal[] = [
   'provisionerRole',
   'prospectRole',
   'controllerRole',
+  'provisioningApiRole',
   'documentsReaderRole',
   'tenantLogin',
   'ownerLogin',

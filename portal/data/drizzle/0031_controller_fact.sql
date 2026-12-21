@@ -204,3 +204,23 @@ GRANT SELECT ("demo_id", "label") ON "portal"."hostname_register" TO portal_cont
 -- Lifecycle worker: which demo a PROMOTED request names, and which names live sites use.
 GRANT SELECT ("request_id", "demo_id") ON "portal"."move_approval" TO portal_provisioner;--> statement-breakpoint
 GRANT SELECT ("fact_id", "kind", "request_id", "hostname", "recorded_at") ON "portal"."controller_fact" TO portal_provisioner;
+
+-- The provisioning API's read-only role: the same SELECTs and read policies as portal_controller,
+-- and no write. The API login is a member of this role instead of portal_controller.
+GRANT USAGE ON SCHEMA "portal" TO portal_provisioning_api;--> statement-breakpoint
+GRANT SELECT ("promotion_id", "demo_id") ON "portal"."tenant_register" TO portal_provisioning_api;--> statement-breakpoint
+GRANT SELECT ("tenant_id", "kind", "tier", "limit_storage_mb", "limit_monthly_mail", "limit_memory_mb", "mail_domain", "mail_dkim_selector", "ring", "host", "slot", "tenant_name", "app_host_port", "app_host_uid", "state_folder", "media_folder", "media_bucket", "image_digest", "mail_enabled", "backups_enabled", "media_mode") ON "portal"."tenant_register" TO portal_provisioning_api;--> statement-breakpoint
+GRANT SELECT ON "portal"."approval" TO portal_provisioning_api;--> statement-breakpoint
+GRANT SELECT ("fqdn", "tenant_id") ON "portal"."connected_domain" TO portal_provisioning_api;--> statement-breakpoint
+GRANT SELECT ("demo_id", "label") ON "portal"."hostname_register" TO portal_provisioning_api;--> statement-breakpoint
+GRANT SELECT ("demo_id", "slot") ON "portal"."demo_slot_binding" TO portal_provisioning_api;--> statement-breakpoint
+GRANT SELECT ("kind", "request_id", "approval_id") ON "portal"."controller_fact" TO portal_provisioning_api;--> statement-breakpoint
+GRANT SELECT ("approval_id", "request_id", "demo_id", "consent_id", "consent_recorded_at", "consent_wording_version", "approved_at", "expires_at", "signature", "state") ON "portal"."move_approval" TO portal_provisioning_api;--> statement-breakpoint
+DROP POLICY IF EXISTS "provisioning_api_read" ON "portal"."tenant_register";--> statement-breakpoint
+CREATE POLICY "provisioning_api_read" ON "portal"."tenant_register" AS PERMISSIVE FOR SELECT TO portal_provisioning_api USING (true);--> statement-breakpoint
+DROP POLICY IF EXISTS "provisioning_api_read" ON "portal"."connected_domain";--> statement-breakpoint
+CREATE POLICY "provisioning_api_read" ON "portal"."connected_domain" AS PERMISSIVE FOR SELECT TO portal_provisioning_api USING (true);--> statement-breakpoint
+DROP POLICY IF EXISTS "provisioning_api_read" ON "portal"."approval";--> statement-breakpoint
+CREATE POLICY "provisioning_api_read" ON "portal"."approval" AS PERMISSIVE FOR SELECT TO portal_provisioning_api USING (true);--> statement-breakpoint
+DROP POLICY IF EXISTS "provisioning_api_read" ON "portal"."move_approval";--> statement-breakpoint
+CREATE POLICY "provisioning_api_read" ON "portal"."move_approval" AS PERMISSIVE FOR SELECT TO portal_provisioning_api USING (true);

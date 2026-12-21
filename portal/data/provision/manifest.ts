@@ -4,13 +4,14 @@
 // never repairs. A migration that adds an object needs an entry here, or the
 // migration-sync test fails before the migration can reach a server.
 
-/** The fourteen principals, by the part each plays. */
+/** The fifteen principals, by the part each plays. */
 export type Principal =
   | 'tenantRole'
   | 'ownerRole'
   | 'provisionerRole'
   | 'prospectRole'
   | 'controllerRole'
+  | 'provisioningApiRole'
   | 'documentsReaderRole'
   | 'tenantLogin'
   | 'ownerLogin'
@@ -28,6 +29,8 @@ export const PROVISIONER_ROLE = 'portal_provisioner';
 export const PROSPECT_ROLE = 'portal_prospect';
 export const CONTROLLER_ROLE = 'portal_controller';
 export const DOCUMENTS_READER_ROLE = 'portal_documents_reader';
+/** The provisioning API's read-only role: the controller's reads, and no write. */
+export const PROVISIONING_API_ROLE = 'portal_provisioning_api';
 
 export interface Names {
   tenantRole: string;
@@ -35,6 +38,7 @@ export interface Names {
   provisionerRole: string;
   prospectRole: string;
   controllerRole: string;
+  provisioningApiRole: string;
   documentsReaderRole: string;
   tenantLogin: string;
   ownerLogin: string;
@@ -62,6 +66,7 @@ export function principalNames(
     provisionerRole: PROVISIONER_ROLE,
     prospectRole: PROSPECT_ROLE,
     controllerRole: CONTROLLER_ROLE,
+    provisioningApiRole: PROVISIONING_API_ROLE,
     documentsReaderRole: DOCUMENTS_READER_ROLE,
     tenantLogin,
     ownerLogin,
@@ -91,6 +96,9 @@ export const ROLE_ATTRIBUTES: Record<Principal, RoleAttributes> = {
   // The provisioning controller on ops1: reads the register and the owner's
   // approvals, column-limited and by policy, and writes nothing.
   controllerRole: { canLogin: false, bypassRls: false },
+  // The provisioning API's read-only role: the same SELECTs and read policies as the controller's
+  // role, and no INSERT, UPDATE, DELETE or TRUNCATE on anything.
+  provisioningApiRole: { canLogin: false, bypassRls: false },
   // The provisioning service's documents gate on ops1: reads the published
   // documents and which versions each tenant accepted, and writes nothing.
   documentsReaderRole: { canLogin: false, bypassRls: false },
@@ -100,8 +108,8 @@ export const ROLE_ATTRIBUTES: Record<Principal, RoleAttributes> = {
   prospectLogin: { canLogin: true, bypassRls: false },
   controllerLogin: { canLogin: true, bypassRls: false },
   documentsReaderLogin: { canLogin: true, bypassRls: false },
-  // The provisioning API's own login, a member of the controller role alone: the same reads as the
-  // controller's login, and no more, under a name of its own so the API can be told apart and cut off
+  // The provisioning API's own login, a member of its read-only role alone: the same reads as the
+  // controller's, and no write, under a name of its own so the API can be told apart and cut off
   // without touching the controller's.
   provisioningApiLogin: { canLogin: true, bypassRls: false },
   // Owns the portal database and everything the migrations create, and applies
@@ -122,7 +130,7 @@ export const MEMBERSHIPS: readonly (readonly [Principal, Principal])[] = [
   ['prospectLogin', 'prospectRole'],
   ['controllerLogin', 'controllerRole'],
   ['documentsReaderLogin', 'documentsReaderRole'],
-  ['provisioningApiLogin', 'controllerRole'],
+  ['provisioningApiLogin', 'provisioningApiRole'],
 ];
 
 export type ObjectKind = 'database' | 'schema' | 'table' | 'sequence' | 'function';
@@ -414,6 +422,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'controllerRole', privileges: ['USAGE'] },
         { grantee: 'documentsReaderRole', privileges: ['USAGE'] },
       ],
+      added: [
+        {
+          since: CONTROLLER_FACT,
+          grants: [{ grantee: 'provisioningApiRole', privileges: ['USAGE'] }],
+        },
+      ],
     },
     // TenantDb.ownRegistration, ownKind and scopeForOrganisation read; OwnerDb
     // registerTenant inserts, listTenants and listHealth read. Nothing
@@ -437,6 +451,16 @@ export function manifest(major: number, database: string): readonly ManifestObje
               grantee: 'controllerRole',
               privileges: ['SELECT'],
               columns: ['promotion_id', 'demo_id'],
+            },
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: ['promotion_id', 'demo_id'],
+            },
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: [...CONTROLLER_REGISTER_COLUMNS],
             },
           ],
         },
@@ -509,6 +533,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'ownerRole', privileges: ['SELECT'] },
         { grantee: 'controllerRole', privileges: ['SELECT'] },
       ],
+      added: [
+        {
+          since: CONTROLLER_FACT,
+          grants: [{ grantee: 'provisioningApiRole', privileges: ['SELECT'] }],
+        },
+      ],
     },
     // The history of every settings and placement change. Written only by the
     // register's trigger, which runs as the table's owner: no role holds INSERT,
@@ -563,6 +593,11 @@ export function manifest(major: number, database: string): readonly ManifestObje
           columns: ['kind', 'request_id', 'approval_id'],
         },
         {
+          grantee: 'provisioningApiRole',
+          privileges: ['SELECT'],
+          columns: ['kind', 'request_id', 'approval_id'],
+        },
+        {
           grantee: 'ownerRole',
           privileges: ['SELECT'],
           columns: ['kind', 'request_id', 'approval_id', 'step', 'reason'],
@@ -583,6 +618,22 @@ export function manifest(major: number, database: string): readonly ManifestObje
       grants: [
         {
           grantee: 'controllerRole',
+          privileges: ['SELECT'],
+          columns: [
+            'approval_id',
+            'request_id',
+            'demo_id',
+            'consent_id',
+            'consent_recorded_at',
+            'consent_wording_version',
+            'approved_at',
+            'expires_at',
+            'signature',
+            'state',
+          ],
+        },
+        {
+          grantee: 'provisioningApiRole',
           privileges: ['SELECT'],
           columns: [
             'approval_id',
@@ -780,6 +831,16 @@ export function manifest(major: number, database: string): readonly ManifestObje
             { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['fqdn', 'tenant_id'] },
           ],
         },
+        {
+          since: CONTROLLER_FACT,
+          grants: [
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: ['fqdn', 'tenant_id'],
+            },
+          ],
+        },
       ],
     },
     // ProvisionerDb appends events and reads the latest to decide the next;
@@ -828,6 +889,11 @@ export function manifest(major: number, database: string): readonly ManifestObje
           since: CONTROLLER_FACT,
           grants: [
             { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['demo_id', 'label'] },
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: ['demo_id', 'label'],
+            },
           ],
         },
       ],
@@ -863,6 +929,11 @@ export function manifest(major: number, database: string): readonly ManifestObje
           since: CONTROLLER_FACT,
           grants: [
             { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['demo_id', 'slot'] },
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: ['demo_id', 'slot'],
+            },
           ],
         },
       ],
@@ -1163,7 +1234,12 @@ export interface PolicyEntry {
   since: string;
   /** The principal the policy is written `TO`; the tenant role unless stated. */
   role:
-    'tenantRole' | 'prospectRole' | 'provisionerRole' | 'controllerRole' | 'documentsReaderRole';
+    | 'tenantRole'
+    | 'prospectRole'
+    | 'provisionerRole'
+    | 'controllerRole'
+    | 'provisioningApiRole'
+    | 'documentsReaderRole';
   text: string;
 }
 
@@ -1174,6 +1250,7 @@ const POLICY_ROLE_NAMES: Record<PolicyEntry['role'], string> = {
   prospectRole: PROSPECT_ROLE,
   provisionerRole: PROVISIONER_ROLE,
   controllerRole: CONTROLLER_ROLE,
+  provisioningApiRole: PROVISIONING_API_ROLE,
   documentsReaderRole: DOCUMENTS_READER_ROLE,
 };
 
@@ -1235,6 +1312,52 @@ export const POLICIES: readonly PolicyEntry[] = [
     'null',
     'controllerRole'
   ),
+  policy('portal.tenant_register', 'tenant_isolation', REGISTER, '*', `(${BOUND})`, `(${BOUND})`),
+  policy(
+    'portal.tenant_register',
+    'organisation_lookup',
+    REGISTER,
+    'r',
+    '(zitadel_org_id = public.bound_organisation())',
+    'null'
+  ),
+  policy(
+    'portal.account',
+    'tenant_account',
+    ACCOUNT,
+    'r',
+    // As PostgreSQL deparses it: a sub-select prints over three lines.
+    '(account_id = ( SELECT tenant_register.account_id\n   FROM portal.tenant_register\n' +
+      '  WHERE (tenant_register.tenant_id = public.bound_tenant())))',
+    'null'
+  ),
+  policy(
+    'portal.tenant_history',
+    'tenant_isolation',
+    SETTINGS_MIGRATION,
+    '*',
+    `(${BOUND})`,
+    `(${BOUND})`
+  ),
+  // The controller reads every row of the three tables it has grants on, and writes none.
+  policy(
+    'portal.tenant_register',
+    'provisioning_api_read',
+    CONTROLLER_FACT,
+    'r',
+    'true',
+    'null',
+    'provisioningApiRole'
+  ),
+  policy(
+    'portal.connected_domain',
+    'provisioning_api_read',
+    CONTROLLER_FACT,
+    'r',
+    'true',
+    'null',
+    'provisioningApiRole'
+  ),
   policy('portal.approval', 'tenant_isolation', FACTS, '*', `(${BOUND})`, `(${BOUND})`),
   policy('portal.approval', 'controller_read', FACTS, 'r', 'true', 'null', 'controllerRole'),
   policy('portal.health_reading', 'tenant_isolation', HEALTH, '*', `(${BOUND})`, `(${BOUND})`),
@@ -1254,6 +1377,24 @@ export const POLICIES: readonly PolicyEntry[] = [
     'true',
     'null',
     'controllerRole'
+  ),
+  policy(
+    'portal.approval',
+    'provisioning_api_read',
+    CONTROLLER_FACT,
+    'r',
+    'true',
+    'null',
+    'provisioningApiRole'
+  ),
+  policy(
+    'portal.move_approval',
+    'provisioning_api_read',
+    CONTROLLER_FACT,
+    'r',
+    'true',
+    'null',
+    'provisioningApiRole'
   ),
   policy(
     'portal.move_approval',

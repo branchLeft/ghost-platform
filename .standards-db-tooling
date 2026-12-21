@@ -130,7 +130,7 @@ portal/data/test/controllerRole.test.ts
 
 # Test of the move approvals and controller marks: as an administrator it drops each
 # rule and switches the approval trigger off inside rolled-back transactions to prove
-# the database then accepts what it must refuse, and as the portal and controller
+# the database then accepts what it must refuse, and as the prospect and provisioner
 # logins it attempts the writes the grants must refuse. Every statement is the thing
 # being proven.
 portal/data/test/promotionGuards.test.ts

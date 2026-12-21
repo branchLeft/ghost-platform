@@ -180,7 +180,8 @@ describe('--migrate-only on a real server', () => {
   it('applies the pending migration with its grants and changes no password or role', async () => {
     await provisionedBeforeDocuments();
     const before = await logins();
-    expect(before).toHaveLength(14);
+    // Fifteen principals: the fourteen logins and roles, and the provisioning API's read-only role.
+    expect(before).toHaveLength(15);
     const result = await migrate();
     expect(result.err).toEqual([]);
     expect(result.code).toBe(0);
