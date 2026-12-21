@@ -154,7 +154,8 @@ class WildcardSiteTests(unittest.TestCase):
         for slot in ("0", "1"):
             section = "\n".join(slot_section(text, slot))
             with self.subTest(slot=slot):
-                self.assertEqual(section.count("method POST"), 2)
+                # Three POST matchers: the members import (two) and the theme refusal.
+                self.assertEqual(section.count("method POST"), 3)
                 self.assertIn("respond @membersImportByPath 403", section)
                 self.assertIn("respond @membersImportByPattern 403", section)
                 self.assertIn('>X-Robots-Tag "noindex, nofollow"', section)
@@ -216,7 +217,7 @@ class MembersUploadTests(unittest.TestCase):
 
     def test_post_is_refused_by_both_matchers(self):
         text = block()
-        self.assertEqual(text.count("method POST"), 2)
+        self.assertEqual(text.count("method POST"), 3)
         self.assertIn("respond @membersImportByPath 403", text)
         self.assertIn("respond @membersImportByPattern 403", text)
 
@@ -252,6 +253,60 @@ class MembersUploadTests(unittest.TestCase):
         text = block().replace("method GET HEAD", "")
         self.assertNotIn("method GET", text)
         self.assertNotIn("method HEAD", text)
+
+
+class ThemeInstallTests(unittest.TestCase):
+    # The same list shared-infra PR 1717 puts on the tenant edge: Ghost's admin
+    # theme upload and install, with and without a trailing slash, and under any
+    # version prefix. A drift from that list must turn these tests red.
+    TENANT_EDGE_GLOBS = (
+        "/ghost/api/admin/themes/upload",
+        "/ghost/api/admin/themes/upload/",
+        "/ghost/api/admin/themes/install",
+        "/ghost/api/admin/themes/install/",
+        "/ghost/api/*/admin/themes/upload",
+        "/ghost/api/*/admin/themes/upload/",
+        "/ghost/api/*/admin/themes/install",
+        "/ghost/api/*/admin/themes/install/",
+    )
+
+    def test_the_globs_equal_the_tenant_edge_list_in_order(self):
+        self.assertEqual(rds.THEME_INSTALL_PATH_GLOBS, self.TENANT_EDGE_GLOBS)
+
+    def test_post_is_refused_by_the_theme_matcher(self):
+        text = block()
+        self.assertIn("\t\t\t\t@themeInstall {\n\t\t\t\t\tmethod POST\n", text)
+        self.assertIn(f"path {' '.join(self.TENANT_EDGE_GLOBS)}", text)
+        self.assertIn("respond @themeInstall 403", text)
+
+    def test_the_refusal_sits_after_forward_auth_and_before_the_upload_guard(self):
+        text = block()
+        auth = text.index("forward_auth")
+        refusal = text.index("respond @themeInstall 403")
+        upstream = text.index("import slot0-upstream")
+        self.assertLess(auth, refusal)
+        self.assertLess(refusal, upstream)
+        self.assertLess(text.index("respond @membersImportByPattern 403"), refusal)
+
+    def test_every_slot_of_a_two_slot_render_carries_the_refusal(self):
+        text = two_slots()
+        for slot in ("0", "1"):
+            with self.subTest(slot=slot):
+                section = "\n".join(slot_section(text, slot))
+                self.assertIn("respond @themeInstall 403", section)
+                self.assertIn("path " + " ".join(self.TENANT_EDGE_GLOBS), section)
+
+    def test_get_and_a_non_theme_path_are_not_matched(self):
+        text = block()
+        self.assertNotIn("method GET", text.split("@themeInstall {")[1].split("}")[0])
+        for path in (
+            "/ghost/api/admin/themes/",
+            "/ghost/api/admin/themes/activate/",
+            "/ghost/api/admin/themes/upload/x",
+            "/ghost/api/admin/posts/",
+        ):
+            with self.subTest(path=path):
+                self.assertNotIn(path, self.TENANT_EDGE_GLOBS)
 
 
 class UploadGuardTests(unittest.TestCase):
