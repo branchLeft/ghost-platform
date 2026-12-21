@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { PermanentStepError } from '../../src/index.js';
-import { invalidSshSettings } from '../../src/sshEntryTransport.js';
+import {
+  SshEntryTransport,
+  SshTransportRefusedError,
+  invalidSshSettings,
+} from '../../src/sshEntryTransport.js';
 import {
   ATTESTATIONS_PREFIX,
   HostProofRefusedError,
@@ -411,5 +415,44 @@ describe('offlineAttestation settings are checked by name', () => {
         offlineAttestation: { ...attestation, credentialsFile: '/etc/controller/../shadow' },
       })
     ).toEqual(['offlineAttestation.credentialsFile']);
+  });
+});
+
+describe('SshEntryTransport.prefetchWithProof refuses before any process starts', () => {
+  const config = {
+    keyFile: '/etc/controller/entry_key',
+    knownHostsFile: '/etc/controller/known_hosts',
+    jumpHops: [],
+    target: { user: 'tenant-entry', host: 'app1.example.test' },
+  };
+  const proof = { manifest: MANIFEST, bundle: BUNDLE };
+
+  it('refuses when the host does not accept the prefetch verb', async () => {
+    const t = new SshEntryTransport(config, process.env, ['status']);
+    await expect(t.prefetchWithProof('slot-one', IMAGE, proof)).rejects.toBeInstanceOf(
+      SshTransportRefusedError
+    );
+  });
+
+  it('refuses a slot name that is not valid', async () => {
+    const t = new SshEntryTransport(config);
+    await expect(t.prefetchWithProof('Bad Slot', IMAGE, proof)).rejects.toBeInstanceOf(
+      SshTransportRefusedError
+    );
+  });
+
+  it('refuses an image that is not digest-pinned', async () => {
+    const t = new SshEntryTransport(config);
+    await expect(t.prefetchWithProof('slot-one', 'tenant:latest', proof)).rejects.toBeInstanceOf(
+      SshTransportRefusedError
+    );
+  });
+
+  it('refuses a proof too large for the host, before a process starts', async () => {
+    const t = new SshEntryTransport(config);
+    const big = { manifest: MANIFEST, bundle: Buffer.alloc(MAX_PROOF_REQUEST_BYTES, 1) };
+    await expect(t.prefetchWithProof('slot-one', IMAGE, big)).rejects.toBeInstanceOf(
+      ProofRefusedError
+    );
   });
 });
