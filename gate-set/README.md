@@ -13,7 +13,7 @@ They run cheapest first, all of them, so a red candidate still has a full record
 
 | Gate             | Runs                                                                                              | Passes when                                                                     |
 | ---------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `overlay-check`  | `sha256sum` inside the image over the four files the Dockerfile overlays or moves aside           | each file's bytes are the committed pin (the build already fails on a mismatch; this is the same result observed in the finished image) |
+| `overlay-check`  | `sha256sum` inside the image over the three files the Dockerfile overlays or moves aside           | each file's bytes are the committed pin (the build already fails on a mismatch; this is the same result observed in the finished image) |
 | `smoke`          | `scripts/smoke-test.sh`                                                                           | the image boots and answers HTTP 200                                            |
 | `storage`        | `scripts/test-storage-guard.sh`, then the scanning-storage image tests                            | the storage guard blocks and permits as pinned, and the decorator is wired in the image |
 | `theme-scan`     | `themes/image/themes.image.test.mjs`                                                              | every bundled theme renders from the image with no outside origin               |

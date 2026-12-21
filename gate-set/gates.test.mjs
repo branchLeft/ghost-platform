@@ -137,9 +137,10 @@ test('overlay-check: green when every overlaid file in the image is the pinned b
 
 test('overlay-check: one overlaid file with other bytes is red and named', async () => {
   const good = goodOverlayOutput().split('\n');
+  const stripe = OVERLAYS.find((overlay) => overlay.name === 'stripe-connect-limit');
   const drifted = [
-    `${'0'.repeat(64)}  ${OVERLAYS[1].imagePath}`,
-    ...good.filter((l) => !l.includes(OVERLAYS[1].imagePath)),
+    `${'0'.repeat(64)}  ${stripe.imagePath}`,
+    ...good.filter((l) => !l.includes(stripe.imagePath)),
   ];
   const { exec } = recorder({ overlayOutput: drifted.join('\n') });
   const outcome = await gateNamed(realGates({ repoRoot: ROOT, exec }), 'overlay-check').run({
