@@ -6,11 +6,7 @@
 // read access to the provisioning controller (see PromotionSource).
 // Reason codes only: never a name, an address, a slot's contents or a body.
 
-import {
-  drainQueueBeforeReset,
-  type HoldLedger,
-  type MailQueue,
-} from './promotionMail.js';
+import { drainQueueBeforeReset, type HoldLedger, type MailQueue } from './promotionMail.js';
 
 /** What the broker's reset answered; the same closed set as the broker's `ResetReply`. */
 export type ResetReply = 'free' | 'refused' | 'locked' | 'unanswered';
