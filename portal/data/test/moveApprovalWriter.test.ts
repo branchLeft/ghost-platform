@@ -105,6 +105,32 @@ describe('the owner approves a move', () => {
     ]);
   });
 
+  it('a repeated click on the same approval ends nothing and writes nothing again', async () => {
+    const requestId = randomUUID();
+    const approvalId = randomUUID();
+    const move = {
+      approvalId,
+      requestId,
+      tenantId: TENANT_A,
+      demoName: 'demo-one',
+      approvedAt: new Date('2026-12-20T10:00:00.789Z'),
+      signature: null,
+    };
+    await owner.recordMoveApproval(move);
+    expect(await owner.recordMoveApproval(move)).toBe(0);
+    expect((await rowsFor(requestId)).map((r) => [r.approval_id, r.state])).toEqual([
+      [approvalId, 'live'],
+    ]);
+    // A later approval ends the first; a late repeat of the first then ends nothing.
+    const later = { ...move, approvalId: randomUUID(), approvedAt: new Date('2026-12-20T11:00:00Z') };
+    await owner.recordMoveApproval(later);
+    expect(await owner.recordMoveApproval(move)).toBe(0);
+    expect((await rowsFor(requestId)).map((r) => [r.approval_id, r.state])).toEqual([
+      [approvalId, 'ended'],
+      [later.approvalId, 'live'],
+    ]);
+  });
+
   it('a refused write changes nothing: the old live approval stays live', async () => {
     const requestId = randomUUID();
     const first = randomUUID();

@@ -46,6 +46,12 @@ export function wholeSeconds(at: Date): Date {
  * transaction. Returns the number of live rows ended (0 or 1).
  */
 export async function recordMoveApprovalIn(tx: Tx, input: MoveApprovalInput): Promise<number> {
+  // A repeated click on an approval already written: nothing ends and nothing is written again.
+  const [same] = await tx
+    .select({ approvalId: moveApproval.approvalId })
+    .from(moveApproval)
+    .where(eq(moveApproval.approvalId, input.approvalId));
+  if (same !== undefined) return 0;
   const ended = await tx
     .update(moveApproval)
     .set({ state: 'ended' })

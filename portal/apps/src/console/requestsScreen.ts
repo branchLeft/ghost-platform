@@ -329,6 +329,9 @@ export function createRequestsScreen(
     // answered with its original approval, and a professional enquiry is
     // refused by the API whatever it carries.
     const waiting = (await list('pending')).find((request) => request.request_id === requestId);
+    // The move is named by its request: a repeated click finds the request already approved.
+    const named =
+      waiting ?? (await list('approved')).find((request) => request.request_id === requestId);
     // A sign-up that lapsed has no register row to approve: refused here, before the API is
     // asked, so no approval is ever held that the database cannot take.
     if (
@@ -358,7 +361,7 @@ export function createRequestsScreen(
     if (result.data !== undefined) {
       try {
         await recordApprovalOf(recordApproval, result.data.approval);
-        await recordMoveOf(recordMove, result.data.approval, waiting);
+        await recordMoveOf(recordMove, result.data.approval, named);
       } catch (error) {
         // The API has it and the database is holding it back: say so, and that it is retried.
         const step = waitingStepOf(error);
