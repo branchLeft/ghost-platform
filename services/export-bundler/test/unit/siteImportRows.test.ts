@@ -107,3 +107,22 @@ describe('deleteRowsNotIn', () => {
     expect(log).toEqual(['posts=1,3']);
   });
 });
+
+describe('deleteRowsById with a shared cache', () => {
+  it('reads a parent once when the cache is shared between calls', async () => {
+    const log: string[] = [];
+    const cache = new Map();
+    const db = fakeDb(
+      {
+        'information_schema.REFERENTIAL_CONSTRAINTS': [RESTRICT_FK],
+        'information_schema.KEY_COLUMN_USAGE': [KEY_OF_RESTRICT_FK],
+        posts_authors: [{ id: 'a1', post_id: 'p1' }],
+      },
+      log
+    );
+    await deleteRowsById(db, 'ghost', 'posts', ['p1'], cache);
+    await deleteRowsById(db, 'ghost', 'posts', ['p1'], cache);
+    expect(cache.has('posts')).toBe(true);
+    expect(log).toEqual(['posts_authors=a1', 'posts=p1', 'posts_authors=a1', 'posts=p1']);
+  });
+});

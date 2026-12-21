@@ -111,3 +111,21 @@ describe('markerFile', () => {
     );
   });
 });
+
+describe('markerFile errors other than a missing file', () => {
+  it('rethrows when the marker path cannot be read, checked, or written', async () => {
+    writeFileSync(join(root, 'not-a-folder'), 'x');
+    const under = join(root, 'not-a-folder', 'marker.json');
+    const marker = markerFile(under, content);
+    await expect(marker.exists()).rejects.toThrow();
+    await expect(marker.read()).rejects.toThrow();
+    await expect(
+      marker.writeExclusive(
+        newMarker(
+          { promotion: null },
+          { posts: [], tags: [], newsletters: [], labels: [], files: [] }
+        )
+      )
+    ).rejects.toThrow();
+  });
+});
