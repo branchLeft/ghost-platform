@@ -29,7 +29,9 @@ describe('the live matrix', () => {
   });
 
   it('runs the accepted case on the image the Dockerfile pins today', () => {
-    const pinned = dockerfile.match(/^FROM (ghost:\S+-alpine@sha256:[0-9a-f]{64})$/m)?.[1];
+    const pinned = dockerfile.match(
+      /^ARG GHOST_BASE=(ghost:\S+-alpine@sha256:[0-9a-f]{64})$/m
+    )?.[1];
     assert.ok(pinned, 'the Dockerfile pins a ghost image by digest');
     const accepted = matrix.find((m) => m.case === 'accepted');
     assert.equal(accepted?.old, pinned, `old image is ${pinned}`);
