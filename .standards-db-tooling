@@ -128,6 +128,13 @@ portal/data/test/approvalLedger.test.ts
 # must refuse. Every statement is the thing being proven.
 portal/data/test/controllerRole.test.ts
 
+# Test of the move approvals and controller marks: as an administrator it drops each
+# rule and switches the approval trigger off inside rolled-back transactions to prove
+# the database then accepts what it must refuse, and as the portal and controller
+# logins it attempts the writes the grants must refuse. Every statement is the thing
+# being proven.
+portal/data/test/promotionGuards.test.ts
+
 # The provisioning controller's reader of the portal database: the fixed, read-only
 # statements it runs as `portal_controller` (column-limited SELECT) and nothing else. It
 # cannot use the portal's ORM schema, which lives in portal/data and is not published, and a
