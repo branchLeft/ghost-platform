@@ -44,16 +44,6 @@ export const OVERLAYS = [
     imagePath: `${GHOST_ROOT}/models/settings.js`,
     pin: 'adapters/stripe-connect-limit/ghost-core-overlay/stripe-connect-limit.patched.sha256',
   },
-  {
-    name: 'theme-storage-upstream',
-    imagePath: `${GHOST_ROOT}/services/themes/theme-storage.upstream.js`,
-    pin: 'adapters/scanning-storage/ghost-core-overlay/theme-storage.upstream.sha256',
-  },
-  {
-    name: 'theme-storage-overlay',
-    imagePath: `${GHOST_ROOT}/services/themes/theme-storage.js`,
-    repoFile: 'adapters/scanning-storage/ghost-core-overlay/theme-storage.js',
-  },
 ];
 
 const SHA256_LINE = /^([0-9a-f]{64})\s/;

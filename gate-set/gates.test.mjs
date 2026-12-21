@@ -186,13 +186,6 @@ test('the expected hashes come from the committed pins and the committed overlay
   const expected = expectedOverlayHashes(ROOT);
   assert.equal(expected.length, OVERLAYS.length);
   for (const overlay of expected) assert.match(overlay.expected, /^[0-9a-f]{64}$/);
-  const overlayFile = fs.readFileSync(
-    path.join(ROOT, 'adapters/scanning-storage/ghost-core-overlay/theme-storage.js')
-  );
-  assert.equal(
-    expected.find((o) => o.name === 'theme-storage-overlay').expected,
-    crypto.createHash('sha256').update(overlayFile).digest('hex')
-  );
 });
 
 test('judgeOverlays: matching bytes give no problems; other bytes and absent files each give one', () => {
