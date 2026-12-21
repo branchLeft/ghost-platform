@@ -8,10 +8,7 @@ export default defineConfig({
       reporter: ['text', 'lcov'],
       // The Engine client is what the grant tool uses to reach a tenant's
       // database as root on the app host, so it holds the same floor.
-      include: [
-        'src/**/*.js',
-        'scripts/docker-engine.mjs',
-      ],
+      include: ['src/**/*.js', 'scripts/docker-engine.mjs'],
       thresholds: {
         // Non-negotiable for this component: it mints an Administrator
         // session, and an untested branch in it is an untested way in.
