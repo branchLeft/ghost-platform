@@ -6,6 +6,7 @@ import {
   TenantSignInNotReadyError,
   failedChecks,
   signInOf,
+  signInRefusalOf,
 } from '../src/approvalChecks.js';
 import { isPendingOrganisation } from '../src/signup.js';
 import type { EstateSettings } from '../src/estatePlacement.js';
@@ -157,6 +158,16 @@ describe('the rules, as pure functions', () => {
     expect(failedChecks(tenant('org-1'), 'unpaid')).toEqual(['not-paid']);
     expect(failedChecks(tenant('org-1'), 'overdue')).toEqual(['not-paid']);
     expect(failedChecks(tenant('org-1'), 'paid')).toEqual([]);
+  });
+
+  it('names which kind of refused sign-in a tenant is: no-sign-in, left, or broken', () => {
+    const key = 'cd'.repeat(32);
+    expect(signInRefusalOf('none:site-7')).toBe('no-sign-in');
+    expect(signInRefusalOf(`erased:${key}`)).toBe('left');
+    expect(signInRefusalOf(`pending:${key}`)).toBe('broken');
+    expect(signInRefusalOf('pending:')).toBe('broken');
+    expect(signInOf(tenant('none:site-7'))).toBe('refused');
+    expect(signInOf(tenant(`erased:${key}`))).toBe('refused');
   });
 
   it('knows a placeholder only in its exact form', () => {
