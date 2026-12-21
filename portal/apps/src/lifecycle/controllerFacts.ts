@@ -11,8 +11,8 @@ import type { ControllerPromotion, PromotionSource } from './promotionSteps.js';
 export interface FactReader {
   /** Every promotion recorded as PROMOTED, with its demo and request. */
   promotedRequests(): Promise<readonly { readonly demoId: string; readonly requestId: string }[]>;
-  /** Every host name whose latest recorded fact says it is published now. */
-  liveNames(): Promise<readonly string[]>;
+  /** The latest state of each host name with a fact. A name with none is absent. */
+  nameStates(): Promise<ReadonlyMap<string, 'published' | 'withdrawn'>>;
 }
 
 /** The worker's promotion source, reading only the PROMOTED facts. */
@@ -25,15 +25,27 @@ export function promotionSourceFromFacts(reader: FactReader): PromotionSource {
   };
 }
 
+/** A name with no fact: its state is unknown, and the worker refuses it. */
+export class UnknownNameError extends Error {
+  constructor() {
+    super('no recorded fact says whether this host name is published');
+    this.name = 'UnknownNameError';
+  }
+}
+
 /**
- * Loads the live names once, before a pass writes anything, and answers
- * exact-match questions from them. A name is matched whole: `abc` never matches
- * `abcd`, and case is kept. An unreadable answer throws here, so the pass refuses
- * before any write.
+ * Loads the name states once, before a pass writes anything. The answer for a
+ * name is exact (`abc` never matches `abcd`, and case is kept): published is
+ * true, withdrawn false, and no fact throws `UnknownNameError`. An unreadable
+ * answer throws here, before any write.
  */
 export async function loadLiveNames(
   reader: FactReader
 ): Promise<(label: string) => Promise<boolean>> {
-  const names = new Set(await reader.liveNames());
-  return async (label) => names.has(label);
+  const states = await reader.nameStates();
+  return async (label) => {
+    const state = states.get(label);
+    if (state === undefined) throw new UnknownNameError();
+    return state === 'published';
+  };
 }

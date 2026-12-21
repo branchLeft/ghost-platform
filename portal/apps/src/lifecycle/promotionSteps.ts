@@ -6,6 +6,12 @@
 // read access to the provisioning controller (see PromotionSource).
 // Reason codes only: never a name, an address, a slot's contents or a body.
 
+import {
+  drainQueueBeforeReset,
+  type HoldLedger,
+  type MailQueue,
+} from './promotionMail.js';
+
 /** What the broker's reset answered; the same closed set as the broker's `ResetReply`. */
 export type ResetReply = 'free' | 'refused' | 'locked' | 'unanswered';
 
@@ -48,8 +54,10 @@ export interface PromotionStepDeps {
    * the name is then refused, never retired.
    */
   readonly publishes: (label: string) => Promise<boolean>;
-  /** Takes the mail still queued on the slot's demo. Answers how many items it took. */
-  readonly takeQueuedMail: (slot: number) => Promise<number>;
+  /** The demo's queued mail and the clock of its holds. See promotionMail.ts. */
+  readonly queue: MailQueue;
+  readonly ledger: HoldLedger;
+  readonly nowMs: () => number;
   /** The broker's reset of the slot. Only `free` is done. */
   readonly reset: (slot: number) => Promise<ResetReply>;
   readonly log: (line: string) => void;
@@ -115,9 +123,18 @@ async function promoteOne(
 
     // (1) the demo's state.
     if (demo.toState === 'PROMOTING') await store.transition(demoId, 'PROMOTED');
-    // (2) the queued mail, taken before the name and the slot go.
-    const taken = await deps.takeQueuedMail(slot);
-    deps.log(`promotion steps demo ${demoId}: took ${taken} queued item(s)`);
+    // (2) the queued mail: the slot is reset only after an empty poll.
+    const mail = await drainQueueBeforeReset({
+      queue: deps.queue,
+      ledger: deps.ledger,
+      demoId,
+      slot,
+      nowMs: deps.nowMs,
+    });
+    if (mail.kind === 'unsent') {
+      return { status: 'held', reason: mail.overdue ? 'unsent-mail-overdue' : 'unsent-mail' };
+    }
+    deps.log(`promotion steps demo ${demoId}: kept ${mail.kept} queued item(s)`);
     // (3) the name. A name already retired is done.
     if (label !== null) {
       try {
