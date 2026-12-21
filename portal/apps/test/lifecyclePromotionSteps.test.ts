@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MAIL_HOLD_MS } from '../src/lifecycle/promotionMail.js';
 import {
   PromotionSourceUnansweredError,
   runPromotionSteps,
@@ -23,6 +24,10 @@ interface World {
   /** The Nth write lands, then the process "dies": the call throws. 0 = never. */
   dieAfterWrite: number;
   controllerDown: boolean;
+  /** The queue never empties: every poll keeps items and answers not empty. */
+  stuck: boolean;
+  now: number;
+  holds: Map<string, number>;
 }
 
 function freshWorld(overrides: Partial<World> = {}): World {
@@ -38,6 +43,9 @@ function freshWorld(overrides: Partial<World> = {}): World {
     writes: [],
     dieAfterWrite: 0,
     controllerDown: false,
+    stuck: false,
+    now: 1_000_000,
+    holds: new Map(),
     ...overrides,
   };
 }
@@ -96,12 +104,28 @@ function depsFor(world: World): PromotionStepDeps {
       if (world.published === 'unknown') throw new Error('edge unreadable');
       return world.published;
     },
-    takeQueuedMail: async () => {
-      const taken = world.queued;
-      write(world, 'mail');
-      world.queued = 0;
-      return taken;
+    queue: {
+      async takeAndKeep() {
+        if (world.stuck) return { kept: 0, empty: false };
+        if (world.queued === 0) return { kept: 0, empty: true };
+        const kept = world.queued;
+        write(world, 'mail');
+        world.queued = 0;
+        return { kept, empty: false };
+      },
     },
+    ledger: {
+      async heldSince(demoId) {
+        return world.holds.get(demoId);
+      },
+      async setHeldSince(demoId, atMs) {
+        world.holds.set(demoId, atMs);
+      },
+      async clear(demoId) {
+        world.holds.delete(demoId);
+      },
+    },
+    nowMs: () => world.now,
     reset: async () => {
       write(world, 'reset');
       return world.slotReply === 'free' ? 'free' : world.slotReply;
@@ -208,5 +232,31 @@ describe('promotion steps', () => {
     expect(world.retired.has(LABEL)).toBe(true);
     expect(world.queued).toBe(0);
     expect(world.writes.filter((w) => w === `retire:${LABEL}`)).toHaveLength(1);
+  });
+
+  it('a queue that never empties holds: no reset, no retirement, nothing written after the state', async () => {
+    const world = freshWorld({ stuck: true });
+    const report = await runPromotionSteps(depsFor(world));
+    expect(outcomeOf(report)).toEqual({ status: 'held', reason: 'unsent-mail' });
+    expect(world.writes).toEqual(['state:PROMOTED']);
+    expect(world.retired.size).toBe(0);
+  });
+
+  it('the same held queue, a day later, is reported overdue, and still never reset', async () => {
+    const world = freshWorld({ stuck: true });
+    await runPromotionSteps(depsFor(world));
+    world.now += MAIL_HOLD_MS;
+    const report = await runPromotionSteps(depsFor(world));
+    expect(outcomeOf(report)).toEqual({ status: 'held', reason: 'unsent-mail-overdue' });
+    expect(world.writes).toEqual(['state:PROMOTED']);
+  });
+
+  it('a hold that clears is forgotten, so a later hold counts from its own start', async () => {
+    const world = freshWorld({ stuck: true });
+    await runPromotionSteps(depsFor(world));
+    world.stuck = false;
+    world.now += 5;
+    expect(outcomeOf(await runPromotionSteps(depsFor(world)))?.status).toBe('done');
+    expect(world.holds.has(DEMO)).toBe(false);
   });
 });

@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { loadLiveNames, promotionSourceFromFacts, type FactReader } from '../src/lifecycle/controllerFacts.js';
+import {
+  UnknownNameError,
+  loadLiveNames,
+  promotionSourceFromFacts,
+  type FactReader,
+} from '../src/lifecycle/controllerFacts.js';
 
 function reader(overrides: Partial<FactReader> = {}): FactReader {
   return {
     promotedRequests: async () => [{ demoId: 'd1', requestId: 'r1' }],
-    liveNames: async () => ['abc'],
+    nameStates: async () => new Map([['abc', 'published' as const], ['old', 'withdrawn' as const]]),
     ...overrides,
   };
 }
@@ -22,17 +27,26 @@ describe('controller facts read by the worker', () => {
     await expect(source.promotions()).rejects.toThrow('down');
   });
 
-  it('matches a live name exactly: whole, and case kept', async () => {
-    const publishes = await loadLiveNames(reader({ liveNames: async () => ['abc'] }));
+  it('matches a name exactly: whole, and case kept', async () => {
+    const publishes = await loadLiveNames(reader());
     expect(await publishes('abc')).toBe(true);
-    expect(await publishes('abcd')).toBe(false);
-    expect(await publishes('ab')).toBe(false);
-    expect(await publishes('ABC')).toBe(false);
+    await expect(publishes('abcd')).rejects.toThrow(UnknownNameError);
+    await expect(publishes('ab')).rejects.toThrow(UnknownNameError);
+    await expect(publishes('ABC')).rejects.toThrow(UnknownNameError);
   });
 
-  it('an unreadable live-name answer throws before any name is checked', async () => {
+  it('a withdrawn name is not published', async () => {
+    expect(await (await loadLiveNames(reader()))('old')).toBe(false);
+  });
+
+  it('a name with no fact is unknown, and refuses', async () => {
+    const publishes = await loadLiveNames(reader());
+    await expect(publishes('never-seen')).rejects.toThrow(UnknownNameError);
+  });
+
+  it('an unreadable name answer throws before any name is checked', async () => {
     await expect(
-      loadLiveNames(reader({ liveNames: async () => Promise.reject(new Error('down')) }))
+      loadLiveNames(reader({ nameStates: async () => Promise.reject(new Error('down')) }))
     ).rejects.toThrow('down');
   });
 });
