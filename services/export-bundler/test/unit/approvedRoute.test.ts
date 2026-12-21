@@ -46,7 +46,12 @@ const approval = [
   RECIPIENT,
 ];
 
-function inspected(name: string, slug: string, demoId: string): InspectedContainer {
+function inspected(
+  name: string,
+  slug: string,
+  demoId: string,
+  opts: { port?: number; volume?: string } = {}
+): InspectedContainer {
   return {
     Name: `/${name}`,
     Config: {
@@ -54,9 +59,22 @@ function inspected(name: string, slug: string, demoId: string): InspectedContain
       User: 'node',
       Env: [`BRANCHLEFT_DEMO_SLUG=${slug}`, `BRANCHLEFT_DEMO_ID=${demoId}`],
     },
-    Mounts: [{ Name: `${name}-content`, Destination: '/var/lib/ghost/content' }],
+    Mounts: [{ Name: opts.volume ?? `${name}-content`, Destination: '/var/lib/ghost/content' }],
+    NetworkSettings: {
+      Ports: {
+        '2368/tcp': opts.port === undefined ? null : [{ HostPort: String(opts.port) }],
+      },
+    },
   };
 }
+
+const PICK = {
+  demoSlot: 'demo-1',
+  demoId: 'demo-uuid-1',
+  promotionId: 'promo-1',
+  attemptId: 'a',
+  recipientKey: RECIPIENT,
+};
 
 describe('an approved export is encrypted only to the approval, and routed to the container', () => {
   it('refuses an age recipient that is not the approved one', () => {
@@ -141,6 +159,57 @@ describe('an approved export is encrypted only to the approval, and routed to th
           attemptId: 'a',
           recipientKey: RECIPIENT,
         }
+      )
+    ).toThrow('ambiguous-demo-container');
+  });
+});
+
+describe("the approved container: a slot's customer, and a slot's two colours", () => {
+  it('refuses a slot whose container still carries the previous customer demo id', () => {
+    // The slot's uid is shared by every customer of the slot; only the demo's own UUID differs.
+    expect(() =>
+      pickDemoContainer(
+        [inspected('demo-1-blue', 'demo-1', 'previous-customer-uuid', { port: 4002 })],
+        { ...PICK, demoId: 'new-customer-uuid' },
+        4002
+      )
+    ).toThrow('no-demo-container');
+  });
+
+  it('reads the live colour when two colours of one slot share a content volume', () => {
+    const picked = pickDemoContainer(
+      [
+        inspected('demo-1-blue', 'demo-1', 'demo-uuid-1', { port: 4002, volume: 'demo-1-content' }),
+        inspected('demo-1-green', 'demo-1', 'demo-uuid-1', { port: 4004, volume: 'demo-1-content' }),
+      ],
+      PICK,
+      4004
+    );
+    expect(picked.name).toBe('demo-1-green');
+  });
+
+  it('refuses two colours when the slot record names neither of them as live', () => {
+    expect(() =>
+      pickDemoContainer(
+        [
+          inspected('demo-1-blue', 'demo-1', 'demo-uuid-1', { port: 4002, volume: 'demo-1-content' }),
+          inspected('demo-1-green', 'demo-1', 'demo-uuid-1', { port: 4004, volume: 'demo-1-content' }),
+        ],
+        PICK,
+        4999
+      )
+    ).toThrow('ambiguous-demo-container');
+  });
+
+  it('refuses two containers with the same identity on different volumes, even with a live port', () => {
+    expect(() =>
+      pickDemoContainer(
+        [
+          inspected('demo-1-blue', 'demo-1', 'demo-uuid-1', { port: 4002, volume: 'v-one' }),
+          inspected('demo-1-green', 'demo-1', 'demo-uuid-1', { port: 4004, volume: 'v-two' }),
+        ],
+        PICK,
+        4004
       )
     ).toThrow('ambiguous-demo-container');
   });

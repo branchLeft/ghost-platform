@@ -65,6 +65,8 @@ export const ATTRIBUTABLE_PROMOTION_FIELDS: ReadonlySet<keyof TenantDescriptor> 
   'limits',
   'caps',
   'expiresAt',
+  // A demo's own id: a promoted site is a tenant and carries none (see transform()).
+  'demoId',
 ]);
 
 /** Thrown by `assertAttributablePromotionDiff`, naming every field the
@@ -184,8 +186,10 @@ export function transform(
   const slug = demo.slug;
   const sqlIdentity = databaseAndUserName(slug);
 
+  // A promoted site is a tenant, never a demo: the demo's own id does not carry over.
+  const { demoId: _demoId, ...carried } = demo;
   return {
-    ...demo,
+    ...carried,
     kind: 'tenant',
     siteUrl: promotedSiteUrl(demo.hostname.sub, zones.platformZone),
     database: {

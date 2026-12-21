@@ -71,6 +71,8 @@ services:
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
+      BRANCHLEFT_DEMO_SLUG: 'demo-1'
+      BRANCHLEFT_DEMO_ID: '6f1c2a9e-3b4d-4e8f-9a0b-1c2d3e4f5a6b'
       theme__uploadLimits__compressedBytes: 33554432
       theme__uploadLimits__entryUncompressedBytes: 33554432
       theme__uploadLimits__totalUncompressedBytes: 67108864
@@ -159,6 +161,8 @@ services:
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
+      BRANCHLEFT_DEMO_SLUG: 'demo-1'
+      BRANCHLEFT_DEMO_ID: '6f1c2a9e-3b4d-4e8f-9a0b-1c2d3e4f5a6b'
       theme__uploadLimits__compressedBytes: 33554432
       theme__uploadLimits__entryUncompressedBytes: 33554432
       theme__uploadLimits__totalUncompressedBytes: 67108864
