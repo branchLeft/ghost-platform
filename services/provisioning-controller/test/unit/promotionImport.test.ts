@@ -159,7 +159,7 @@ describe('bundle receipt and import header', () => {
         attempt: 'attempt-1',
         colour: 'a',
         demoOrigin: 'https://d.example.test',
-        bytes,
+        named: { length: bytes.byteLength, sha256: sha },
       })
     ) as Record<string, unknown>;
     expect(Object.keys(line).sort()).toEqual([

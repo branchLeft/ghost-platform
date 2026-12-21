@@ -212,6 +212,36 @@ describe('BackupEnrolHost', () => {
     await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(PermanentStepError);
   });
 
+  it('a result that is not a JSON object is permanent: the owner must look', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    for (const body of ['[]', 'null', '"text"', 'not json']) {
+      await writeFile(join(base, 'results', 'demo-tenant.json'), body);
+      await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(PermanentStepError);
+    }
+  });
+
+  it('a result file over the size limit is permanent: the owner must look', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    await writeFile(join(base, 'results', 'demo-tenant.json'), 'x'.repeat(2048));
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(PermanentStepError);
+  });
+
+  it('a result that cannot be read is not a wait: the error is raised, not hidden', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('demo-tenant'))).rejects.toBeInstanceOf(StepPendingError);
+    await mkdir(join(base, 'results', 'demo-tenant.json'));
+    await expect(host.run(step('demo-tenant'))).rejects.toThrow('a backup file could not be read');
+  });
+
+  it('a request that cannot be written is raised, not reported as waiting', async () => {
+    const { host } = hostWith();
+    await mkdir(join(base, 'requests', '.demo-tenant.json.tmp'));
+    await expect(host.run(step('demo-tenant'))).rejects.toThrow();
+    await expect(host.run(step('demo-tenant'))).rejects.not.toBeInstanceOf(StepPendingError);
+  });
+
   it('refuses a slug of the wrong shape before anything is written', async () => {
     const { host } = hostWith();
     for (const bad of ['Demo', 'a--b-', '-x', 'x'.repeat(27), '', 7, undefined]) {
