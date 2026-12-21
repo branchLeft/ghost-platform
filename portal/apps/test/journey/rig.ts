@@ -30,7 +30,7 @@ import { generateTestCertificate } from '../selfSignedCert.js';
 import { startSmtpHarness, type SmtpHarness } from '../supportSmtpServer.js';
 import { freePort, startApp, waitUntilServing, type AppSpec, type Running } from './processes.js';
 import { MUTANT_DIR } from '../sourceSabotage.js';
-import { demoRequest } from '../../../data/src/schema.js';
+import { demoRequest, hostnameRegister } from '../../../data/src/schema.js';
 import type { Target } from './target.js';
 
 export const OWNER_ORG_ID = 'org-owner-journey';
@@ -472,6 +472,13 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
       outletType: 'outlet-type',
       consentWording: 'CONSENT_CONTACT_WORDING',
       explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
+    });
+    // The move an approval starts is named by the demo's hostname label, which the provisioner
+    // allocates while the demo is CLAIMED. The mock holds no such allocation, so the walk seeds the
+    // row the allocation would write (a 20-character label in the register's shape).
+    await fixture.adminDb.insert(hostnameRegister).values({
+      label: 'abcdefghijklmnop2345',
+      demoId: demo.demo_id,
     });
 
     // A health reading for each tenant, so a screen that carries the tenant's

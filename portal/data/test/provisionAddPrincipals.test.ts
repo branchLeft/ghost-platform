@@ -429,7 +429,8 @@ describe('--add-principals on a real server', () => {
       PROV_DB,
       "SELECT count(*)::int AS n FROM pg_policies WHERE policyname = 'controller_read'"
     );
-    expect(policies!.rows[0].n).toBe(3);
+    // Four: the approval, the health reading's, the support reading's and the move approval's.
+    expect(policies!.rows[0].n).toBe(4);
     // A second run finds nothing to do.
     const second = await addPrincipals();
     expect(second.out).toEqual(['no principal is absent', 'portal principals complete']);

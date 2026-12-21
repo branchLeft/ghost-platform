@@ -113,6 +113,8 @@ export const tenantRegister = portal
       limitMonthlyMail: integer('limit_monthly_mail'),
       limitMemoryMb: integer('limit_memory_mb'),
       mailDomain: text('mail_domain'),
+      // The promotion this tenant came from (migration 0031); null for every other tenant.
+      promotionId: uuid('promotion_id'),
       mailDkimSelector: text('mail_dkim_selector'),
       // Placement: the ring, and the host and slot the tenant runs in.
       ring: text('ring'),
@@ -995,6 +997,111 @@ export const demoSlotBinding = portal.table(
     boundAt: timestamp('bound_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [check('demo_slot_binding_slot_range', sql`${table.slot} BETWEEN 0 AND 5`)]
+);
+
+/**
+ * The approvals of a demo's move. The portal service (the owner role) writes a
+ * row when the owner approves, moves its state when it ends, and records consent
+ * when a customer asks again. The controller reads it and nothing else.
+ */
+export const moveApproval = portal
+  .table(
+    'move_approval',
+    {
+      approvalId: uuid('approval_id').primaryKey(),
+      requestId: uuid('request_id').notNull(),
+      tenantId: uuid('tenant_id')
+        .notNull()
+        .references(() => tenantRegister.tenantId),
+      demoName: text('demo_name').notNull(),
+      state: text('state').notNull(),
+      consentRecordedAt: timestamp('consent_recorded_at', { withTimezone: true }),
+      approvedAt: timestamp('approved_at', { withTimezone: true }).notNull(),
+      signature: text('signature'),
+      recordedAt: timestamp('recorded_at', { withTimezone: true })
+        .notNull()
+        .default(sql`clock_timestamp()`),
+    },
+    (table) => [
+      check('move_approval_state_known', sql`${table.state} IN ('live', 'ended')`),
+      check('move_approval_demo_name_shape', sql`length(${table.demoName}) BETWEEN 1 AND 100`),
+      check(
+        'move_approval_approved_whole_seconds',
+        sql`${table.approvedAt} = date_trunc('second', ${table.approvedAt})`
+      ),
+      check(
+        'move_approval_signature_shape',
+        sql`${table.signature} IS NULL OR length(${table.signature}) BETWEEN 1 AND 4096`
+      ),
+      uniqueIndex('move_approval_one_live')
+        .on(table.requestId)
+        .where(sql`${table.state} = 'live'`),
+      pgPolicy('tenant_isolation', {
+        as: 'permissive',
+        for: 'all',
+        to: portalTenant,
+        using: sql`${table.tenantId} = public.bound_tenant()`,
+        withCheck: sql`${table.tenantId} = public.bound_tenant()`,
+      }),
+      pgPolicy('controller_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalController,
+        using: sql`true`,
+      }),
+      pgPolicy('provisioner_read', {
+        as: 'permissive',
+        for: 'select',
+        to: portalProvisioner,
+        using: sql`true`,
+      }),
+    ]
+  )
+  .enableRLS();
+
+/**
+ * The controller's append-only marks for the lifecycle worker: a terminal mark
+ * (promoted, or failed with a step and a reason word) against a live approval of
+ * its request, and name facts (published or withdrawn) for a host name. Append-only
+ * by grant: the controller inserts, the lifecycle worker reads, nothing updates or
+ * deletes. The latest name fact wins.
+ */
+export const controllerFact = portal.table(
+  'controller_fact',
+  {
+    factId: uuid('fact_id').primaryKey().defaultRandom(),
+    kind: text('kind').notNull(),
+    requestId: uuid('request_id'),
+    approvalId: uuid('approval_id'),
+    step: text('step'),
+    reason: text('reason'),
+    hostname: text('hostname'),
+    recordedAt: timestamp('recorded_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+  },
+  (table) => [
+    check(
+      'controller_fact_kind_known',
+      sql`${table.kind} IN ('promoted', 'failed', 'name_published', 'name_withdrawn')`
+    ),
+    check(
+      'controller_fact_terminal_shape',
+      sql`(${table.kind} IN ('promoted', 'failed')) = (${table.requestId} IS NOT NULL AND ${table.approvalId} IS NOT NULL)`
+    ),
+    check(
+      'controller_fact_failed_shape',
+      sql`(${table.kind} = 'failed' AND ${table.step} ~ '^[a-z]{1,24}$' AND ${table.reason} ~ '^[a-z]{1,32}(-[a-z]{1,32})?$') OR (${table.kind} <> 'failed' AND ${table.step} IS NULL AND ${table.reason} IS NULL)`
+    ),
+    check(
+      'controller_fact_hostname_shape',
+      sql`(${table.kind} IN ('name_published', 'name_withdrawn')) = (${table.hostname} IS NOT NULL) AND (${table.hostname} IS NULL OR ${table.hostname} ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')`
+    ),
+    uniqueIndex('controller_fact_one_terminal')
+      .on(table.requestId)
+      .where(sql`${table.kind} IN ('promoted', 'failed')`),
+    index('controller_fact_hostname_recorded').on(table.hostname, table.recordedAt),
+  ]
 );
 
 /**

@@ -24,6 +24,7 @@ import { escapeHtml, type NavItem } from '../shell/html.js';
 import { referenceIsAcceptable } from './billingScreen.js';
 import { KIND_LABEL } from './documentsScreen.js';
 import type { SignupLock } from './signupLock.js';
+import type { RecordMove } from './moveRecord.js';
 
 /**
  * Where the owner console reaches the provisioning API, and the credential it
@@ -90,6 +91,26 @@ export function approvalRecorder(
   estate: EstateSettings | undefined
 ): RecordApproval {
   return (approval) => db.approveAndPlace(approval, estate);
+}
+
+/**
+ * Writes the move the approval starts. A request the console cannot name is refused, so the approval
+ * is not shown as made: the error is raised here, after the API answered.
+ */
+async function recordMoveOf(
+  record: RecordMove | undefined,
+  approval: Approval | null,
+  request: PromotionRequest | undefined
+): Promise<void> {
+  if (record === undefined || approval === null) return;
+  if (request === undefined) throw new ProvisioningError('move-record');
+  await record({
+    approvalId: approval.approval_id,
+    requestId: request.request_id,
+    tenantId: approval.tenant_id,
+    demoId: request.demo_id,
+    approvedAt: approval.approved_at,
+  });
 }
 
 /**
@@ -258,7 +279,8 @@ export function createRequestsScreen(
   recordApproval?: RecordApproval,
   registeredAmong?: RegisteredAmong,
   lock?: SignupLock,
-  checks?: ApprovalChecks
+  checks?: ApprovalChecks,
+  recordMove?: RecordMove
 ): RequestsScreen {
   if (provisioning === undefined) return NONE;
   const exclusive = <T>(work: () => Promise<T>): Promise<T> =>
@@ -307,6 +329,9 @@ export function createRequestsScreen(
     // answered with its original approval, and a professional enquiry is
     // refused by the API whatever it carries.
     const waiting = (await list('pending')).find((request) => request.request_id === requestId);
+    // The move is named by its request: a repeated click finds the request already approved.
+    const named =
+      waiting ?? (await list('approved')).find((request) => request.request_id === requestId);
     // A sign-up that lapsed has no register row to approve: refused here, before the API is
     // asked, so no approval is ever held that the database cannot take.
     if (
@@ -336,6 +361,7 @@ export function createRequestsScreen(
     if (result.data !== undefined) {
       try {
         await recordApprovalOf(recordApproval, result.data.approval);
+        await recordMoveOf(recordMove, result.data.approval, named);
       } catch (error) {
         // The API has it and the database is holding it back: say so, and that it is retried.
         const step = waitingStepOf(error);

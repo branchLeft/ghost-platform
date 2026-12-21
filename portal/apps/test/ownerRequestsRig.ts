@@ -205,6 +205,10 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
             ? Promise.resolve({})
             : options.markPaid(tenantId, reference);
         },
+        // The move an approval starts is named by the demo's label; the rig names every demo alike.
+        // The move's own writes are tested in moveRecorder.test.ts against a fake, not through this rig.
+        demoHostname: () => Promise.resolve('rig-demo-label'),
+        recordMoveApproval: () => Promise.resolve(0),
         demoRequest: (demoId: string) =>
           Promise.resolve(
             (options.demosWithoutRequest ?? []).includes(demoId)
