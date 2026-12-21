@@ -122,7 +122,11 @@ describe('the owner approves a move', () => {
       [approvalId, 'live'],
     ]);
     // A later approval ends the first; a late repeat of the first then ends nothing.
-    const later = { ...move, approvalId: randomUUID(), approvedAt: new Date('2026-12-20T11:00:00Z') };
+    const later = {
+      ...move,
+      approvalId: randomUUID(),
+      approvedAt: new Date('2026-12-20T11:00:00Z'),
+    };
     await owner.recordMoveApproval(later);
     expect(await owner.recordMoveApproval(move)).toBe(0);
     expect((await rowsFor(requestId)).map((r) => [r.approval_id, r.state])).toEqual([
