@@ -17,6 +17,7 @@ import {
   startMock,
   type RunningMock,
 } from '../support/mockHarness.js';
+import { CONSENT } from './consentRecord.js';
 
 let running: RunningMock | undefined;
 
@@ -51,7 +52,7 @@ describe('the promotion journey, through the generated client and server', () =>
     const asked = await createPromotionRequest({
       client: tenant,
       path: { tenant: TENANT_A },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     expect(asked.response?.status).toBe(201);
     expect(asked.data).toMatchObject({ tier: 'essentials', state: 'pending', approval: null });
@@ -92,7 +93,7 @@ describe('the promotion journey, through the generated client and server', () =>
     const asked = await createPromotionRequest({
       client: tenant,
       path: { tenant: TENANT_A },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     await approvePromotionRequest({
       client: owner,
@@ -130,7 +131,7 @@ describe('the promotion journey, through the generated client and server', () =>
       await createPromotionRequest({
         client: clientWith(baseUrl, credential),
         path: { tenant },
-        body: { tier: 'essentials' },
+        body: { tier: 'essentials', consent: CONSENT },
       });
     }
     const all = await listPromotionRequests({ client: owner });
@@ -173,15 +174,16 @@ describe('asking for a tier', () => {
     const first = await createPromotionRequest({
       client: tenant,
       path: { tenant: TENANT_A },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     const again = await createPromotionRequest({
       client: tenant,
       path: { tenant: TENANT_A },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     expect(again.response?.status).toBe(201);
-    expect(again.data).toEqual(first.data);
+    // The repeat's consent is kept beside the first, which is not replaced.
+    expect(again.data).toEqual({ ...first.data, repeat_consents: [CONSENT] });
     const other = await createPromotionRequest({
       client: tenant,
       path: { tenant: TENANT_A },
@@ -197,7 +199,7 @@ describe('asking for a tier', () => {
     const stuck = await createPromotionRequest({
       client: clientWith(baseUrl, TENANT_B_CREDENTIAL),
       path: { tenant: TENANT_B },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     expect(stuck.response?.status).toBe(409);
     expect(stuck.error).toEqual({ code: 'demo-not-promotable' });
@@ -221,7 +223,7 @@ describe('asking for a tier', () => {
     const noAsk = await createPromotionRequest({
       client,
       path: { tenant: strangerId },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     expect(noAsk.error).toEqual({ code: 'demo-not-found' });
   });
@@ -235,7 +237,7 @@ describe('approving', () => {
     const asked = await createPromotionRequest({
       client: tenant,
       path: { tenant: TENANT_A },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     const id = asked.data?.request_id ?? '';
     const first = await approvePromotionRequest({ client: owner, path: { id }, body: SIGNUP });
@@ -271,7 +273,7 @@ describe('the two credentials', () => {
     const asked = await createPromotionRequest({
       client: tenant,
       path: { tenant: TENANT_A },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     const id = asked.data?.request_id ?? '';
 
@@ -320,7 +322,7 @@ describe('the two credentials', () => {
     const ask = await createPromotionRequest({
       client: owner,
       path: { tenant: TENANT_A },
-      body: { tier: 'essentials' },
+      body: { tier: 'essentials', consent: CONSENT },
     });
     expect(ask.response?.status).toBe(403);
   });

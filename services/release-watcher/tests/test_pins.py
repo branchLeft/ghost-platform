@@ -19,6 +19,20 @@ class RegenerateTests(unittest.TestCase):
     def tearDown(self):
         self._dir.cleanup()
 
+    def test_hands_back_the_vendored_bytes_the_script_writes_beside_the_pins(self):
+        def fake_node(argv, cwd, **kwargs):
+            os.makedirs(os.path.join(cwd, "widgets", "dist"))
+            with open(os.path.join(cwd, "widgets", "dist", "portal.min.js"), "wb") as handle:
+                handle.write(b"portal bytes\n")
+            with open(os.path.join(cwd, "widgets", "pins.json"), "w") as handle:
+                handle.write("pins\n")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        dist = {}
+        text = pins.regenerate("FROM ghost\n", widgets_dir=self.widgets, run=fake_node, dist_out=dist)
+        self.assertEqual(text, "pins\n")
+        self.assertEqual(dist, {"portal.min.js": b"portal bytes\n"})
+
     def test_runs_the_repo_script_on_a_scratch_copy_with_the_dockerfile_beside_it(self):
         seen = {}
 

@@ -48,3 +48,8 @@ render-core/test/golden/mail-spool-compose.demo1.yml
 # copied into upstream themes whose own templates Prettier does not format;
 # its glimmer pass strips the final newline the end-of-file hook then restores.
 themes/footer-credit/*.hbs
+
+# The release record's attestation fixture: a real image manifest and its sigstore bundle, kept
+# byte for byte. Its manifest's sha256 is the digest the attestation test verifies, so reformatting
+# it breaks the test.
+services/release-record/attestation/fixtures/

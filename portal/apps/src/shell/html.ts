@@ -20,9 +20,12 @@ export interface Page {
   readonly body: string;
 }
 
+// The header wraps onto as many lines as its width needs, so the page never
+// scrolls sideways at any width (360px to 1920px, and at 200% text).
 export const STYLESHEET =
-  'body{font-family:system-ui,sans-serif;margin:0}header{display:flex;gap:1rem;padding:1rem;border-bottom:1px solid #ccc}' +
-  'main{padding:1rem}nav{display:flex;gap:1rem;flex:1}form{margin:0}\n';
+  'body{font-family:system-ui,sans-serif;margin:0}' +
+  'header{display:flex;flex-wrap:wrap;align-items:center;gap:1rem;padding:1rem;border-bottom:1px solid #ccc;overflow-wrap:anywhere}' +
+  'main{padding:1rem;overflow-wrap:anywhere}nav{display:flex;flex-wrap:wrap;gap:1rem;flex:1 1 auto;min-width:0}form{margin:0}\n';
 
 /** The shell both applications render: navigation, a landing area and sign-out. */
 export function renderPage(page: Page): string {

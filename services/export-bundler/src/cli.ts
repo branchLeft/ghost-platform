@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 import { rmSync } from 'node:fs';
+import { approvalFromArgv, type ApprovalBinding } from './containerExport/approval.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runApprovedExport } from './containerExport/approvedExport.js';
 import { createFileDrainFlag } from './drainFlag.js';
 import { createDrainFlagStore, flagPathFor } from './drainFlagStore.js';
 import {
@@ -48,6 +51,12 @@ import {
  */
 export interface CliOptions {
   readonly grant: SupportGrant;
+  /** The approval the host passed, when the export is the approved, container-side kind. */
+  readonly approval?: ApprovalBinding;
+  /** The live colour (`a` or `b`) the host read from the slot record; an approved export needs it. */
+  readonly liveColour?: string;
+  /** The hostname the host read from the slot record: the current customer's, checked against the container's address. */
+  readonly liveHostname?: string;
   readonly descriptorPath: string;
   /** Defaults to render-core's stackDirectory(): /opt/branchleft/<slug>. */
   readonly stackDir: string | undefined;
@@ -130,13 +139,33 @@ export function parseArgs(argv: readonly string[]): CliOptions {
   ) {
     throw new TenantConfigError('--promotion-recipient has no value');
   }
+  const approval = approvalFromArgv(argv, flagValue);
+  const ageRecipient = requireFlag(argv, 'age-recipient');
+  const liveColour = flagValue(argv, 'live-colour');
+  const liveHostname = flagValue(argv, 'live-hostname');
+  if (approval !== undefined && liveColour !== 'a' && liveColour !== 'b')
+    throw new TenantConfigError('an approved export needs --live-colour a or b');
+  if (approval !== undefined && (liveHostname === undefined || liveHostname === ''))
+    throw new TenantConfigError('an approved export needs --live-hostname');
+  if (approval !== undefined) {
+    // An approved export is encrypted only to the approval's recipient, under a consented grant.
+    if (grant.lane !== 'consented')
+      throw new TenantConfigError('an approved export needs a consented grant');
+    if (ageRecipient !== approval.recipientKey)
+      throw new TenantConfigError('--age-recipient is not the approved recipient');
+    if (promotionRecipient !== undefined && promotionRecipient !== approval.recipientKey)
+      throw new TenantConfigError('--promotion-recipient is not the approved recipient');
+  }
   return {
     grant,
+    ...(approval === undefined ? {} : { approval }),
+    ...(liveColour === undefined ? {} : { liveColour }),
+    ...(liveHostname === undefined ? {} : { liveHostname }),
     descriptorPath: requireFlag(argv, 'descriptor'),
     stackDir: flagValue(argv, 'stack-dir'),
     secretsEnv: flagValue(argv, 'secrets-env'),
     imageEnv: flagValue(argv, 'image-env'),
-    ageRecipient: requireFlag(argv, 'age-recipient'),
+    ageRecipient,
     promotionRecipient,
     requestedBy: requireFlag(argv, 'requested-by'),
     deliveredTo: requireFlag(argv, 'delivered-to'),
@@ -154,6 +183,8 @@ export function parseArgs(argv: readonly string[]): CliOptions {
 export interface MainDeps {
   readonly dockerCommand?: string;
   readonly signalTarget?: SignalTarget;
+  /** The compiled in-container program; defaults to the one beside this file in dist/. */
+  readonly programPath?: string;
 }
 
 export async function main(argv: readonly string[], deps: MainDeps = {}): Promise<void> {
@@ -164,6 +195,39 @@ export async function main(argv: readonly string[], deps: MainDeps = {}): Promis
   // refused. test/unit/cli.test.ts proves this call is made and made first.
   await startup({ dockerCommand, signalTarget: deps.signalTarget });
   const opts = parseArgs(argv);
+  if (opts.approval !== undefined) {
+    // The approved route: the demo's own container, never the break-glass client below.
+    const program = await readFile(
+      deps.programPath ?? fileURLToPath(new URL('./containerExport/program.js', import.meta.url)),
+      'utf8'
+    );
+    const result = await runApprovedExport(
+      {
+        dockerCommand,
+        program,
+        mediaProbe: createHttpMediaProbe(10_000),
+        auditLog: createFileAuditLog(opts.auditLogPath),
+        nowIso: () => new Date().toISOString(),
+      },
+      {
+        approval: opts.approval,
+        grant: opts.grant,
+        requestedBy: opts.requestedBy,
+        deliveredTo: opts.deliveredTo,
+        destDir: opts.destDir,
+        erasureDate: opts.erasureDate,
+        carryMediaFiles: opts.carryMediaFiles,
+        uploadCeilingBytes: opts.uploadCeilingBytes,
+        live: {
+          port: opts.loopbackPort,
+          colour: opts.liveColour ?? '',
+          hostname: opts.liveHostname ?? '',
+        },
+      }
+    );
+    reportExport(result, (line) => console.log(line));
+    return;
+  }
 
   let descriptorJson: unknown;
   try {

@@ -1,0 +1,973 @@
+{
+  "ENTRY": {
+    "plan": [
+      {
+        "key": "TENANT_ID_PLACEHOLDER/confirm-register-assignment",
+        "id": "confirm-register-assignment",
+        "order": 1,
+        "entryPoint": "controller",
+        "scope": "setup",
+        "dependsOn": [],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER",
+          "bucket": "BUCKET_PLACEHOLDER",
+          "folder": "MEDIA_FOLDER_PLACEHOLDER"
+        },
+        "inputDigest": "158d6d18ccec6bf9172835b3bd1656a9435c94be964055725ccab2bae515d26a",
+        "priorDigest": "720d9c136515426196b154f79141a02595c08041be0fd8ad156377545112244c"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/create-database",
+        "id": "create-database",
+        "order": 2,
+        "entryPoint": "db-host",
+        "scope": "setup",
+        "dependsOn": ["confirm-register-assignment"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER",
+          "deliverSecretTo": "app-host:SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "9298078973b0550f7f2ed22129dba3a277fcc063cee3699d47d27390ff0edce5"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/mint-media-credential",
+        "id": "mint-media-credential",
+        "order": 3,
+        "entryPoint": "storage-gateway",
+        "scope": "setup",
+        "dependsOn": ["confirm-register-assignment"],
+        "inputs": {
+          "bucket": "BUCKET_PLACEHOLDER",
+          "prefix": "MEDIA_FOLDER_PLACEHOLDER"
+        },
+        "inputDigest": "611727b897f4a5205a81ce23f5ad48f6c110b5a25c7cfa2404fe571c5e8adcb7"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/render-host-secrets",
+        "id": "render-host-secrets",
+        "order": 4,
+        "entryPoint": "app-host",
+        "scope": "setup",
+        "dependsOn": ["create-database", "mint-media-credential"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "priorDigest": "5785de0af2e0c68edb227a9de66d6a42892fc4500b38bb40b00f31896c355f27"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/render-compose-file",
+        "id": "render-compose-file",
+        "order": 5,
+        "entryPoint": "app-host",
+        "scope": "setup",
+        "dependsOn": ["render-host-secrets"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "priorDigest": "5785de0af2e0c68edb227a9de66d6a42892fc4500b38bb40b00f31896c355f27"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/register-host-keys",
+        "id": "register-host-keys",
+        "order": 6,
+        "entryPoint": "controller",
+        "scope": "setup",
+        "dependsOn": ["confirm-register-assignment"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/create-app-host-slot",
+        "id": "create-app-host-slot",
+        "order": 7,
+        "entryPoint": "app-host",
+        "scope": "setup",
+        "dependsOn": ["render-compose-file", "register-host-keys"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "priorDigest": "5785de0af2e0c68edb227a9de66d6a42892fc4500b38bb40b00f31896c355f27"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/publish-mail-dns",
+        "id": "publish-mail-dns",
+        "order": 8,
+        "entryPoint": "dns",
+        "scope": "web-address",
+        "dependsOn": ["create-app-host-slot"],
+        "inputs": {
+          "hostnames": ["host-one.example.invalid", "host-two.example.invalid"]
+        },
+        "inputDigest": "00c4ebe9924538326bf5f4dc8f12922d7db762f32dab21734fbd229acd204a2f"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/first-deploy",
+        "id": "first-deploy",
+        "order": 9,
+        "entryPoint": "app-host",
+        "scope": "first-deploy",
+        "dependsOn": ["create-app-host-slot", "publish-mail-dns"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "priorDigest": "5785de0af2e0c68edb227a9de66d6a42892fc4500b38bb40b00f31896c355f27"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/create-owner-account",
+        "id": "create-owner-account",
+        "order": 10,
+        "entryPoint": "app-host",
+        "scope": "first-deploy",
+        "dependsOn": ["first-deploy"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER",
+          "secretName": "OWNER_SETUP_SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "19ec59d3ac5dd4c5070df2d2a67966159cc62d4350a0f45a41697384911aef31"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/publish-hostnames",
+        "id": "publish-hostnames",
+        "order": 11,
+        "entryPoint": "edge",
+        "scope": "web-address",
+        "dependsOn": ["create-app-host-slot", "create-owner-account"],
+        "inputs": {
+          "hostnames": ["host-one.example.invalid", "host-two.example.invalid"],
+          "slot": "SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "97abd7916c65d700c323bf9684e9d61ac7238e5b319bc582627b5795ad01ab97",
+        "priorDigest": "41a54cbb1c98132cf3140cd8f472b6f33e38820e49d9a8b68b6244bf2bc1e25b"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/enrol-backups",
+        "id": "enrol-backups",
+        "order": 12,
+        "entryPoint": "controller",
+        "scope": "first-deploy",
+        "dependsOn": ["first-deploy"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER",
+          "escrowName": "BACKUP_IDENTITY_SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "11f9b9f3ca9e0cc7571a72a54fa41edf50118d9e8da0706d88ff885968964323"
+      }
+    ],
+    "calls": [
+      {
+        "entryPoint": "controller",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/confirm-register-assignment",
+          "id": "confirm-register-assignment",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/confirm-register-assignment@158d6d18ccec6bf9172835b3bd1656a9435c94be964055725ccab2bae515d26a",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER",
+            "bucket": "BUCKET_PLACEHOLDER",
+            "folder": "MEDIA_FOLDER_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "db-host",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/create-database",
+          "id": "create-database",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/create-database@9298078973b0550f7f2ed22129dba3a277fcc063cee3699d47d27390ff0edce5",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER",
+            "deliverSecretTo": "app-host:SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "storage-gateway",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/mint-media-credential",
+          "id": "mint-media-credential",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/mint-media-credential@611727b897f4a5205a81ce23f5ad48f6c110b5a25c7cfa2404fe571c5e8adcb7",
+          "inputs": {
+            "bucket": "BUCKET_PLACEHOLDER",
+            "prefix": "MEDIA_FOLDER_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "app-host",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/render-host-secrets",
+          "id": "render-host-secrets",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/render-host-secrets@65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "app-host",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/render-compose-file",
+          "id": "render-compose-file",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/render-compose-file@65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "controller",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/register-host-keys",
+          "id": "register-host-keys",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/register-host-keys@65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "app-host",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/create-app-host-slot",
+          "id": "create-app-host-slot",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/create-app-host-slot@65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "dns",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/publish-mail-dns",
+          "id": "publish-mail-dns",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/publish-mail-dns@00c4ebe9924538326bf5f4dc8f12922d7db762f32dab21734fbd229acd204a2f",
+          "inputs": {
+            "hostnames": ["host-one.example.invalid", "host-two.example.invalid"]
+          }
+        }
+      },
+      {
+        "entryPoint": "app-host",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/first-deploy",
+          "id": "first-deploy",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/first-deploy@65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "app-host",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/create-owner-account",
+          "id": "create-owner-account",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/create-owner-account@19ec59d3ac5dd4c5070df2d2a67966159cc62d4350a0f45a41697384911aef31",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER",
+            "secretName": "OWNER_SETUP_SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "edge",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/publish-hostnames",
+          "id": "publish-hostnames",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/publish-hostnames@97abd7916c65d700c323bf9684e9d61ac7238e5b319bc582627b5795ad01ab97",
+          "inputs": {
+            "hostnames": ["host-one.example.invalid", "host-two.example.invalid"],
+            "slot": "SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "controller",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/enrol-backups",
+          "id": "enrol-backups",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/enrol-backups@11f9b9f3ca9e0cc7571a72a54fa41edf50118d9e8da0706d88ff885968964323",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER",
+            "escrowName": "BACKUP_IDENTITY_SLOT_PLACEHOLDER"
+          }
+        }
+      }
+    ],
+    "records": [
+      {
+        "at": "2026-01-01T00:00:01Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/confirm-register-assignment",
+        "inputDigest": "158d6d18ccec6bf9172835b3bd1656a9435c94be964055725ccab2bae515d26a",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:03Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/confirm-register-assignment",
+        "inputDigest": "158d6d18ccec6bf9172835b3bd1656a9435c94be964055725ccab2bae515d26a",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:05Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/create-database",
+        "inputDigest": "9298078973b0550f7f2ed22129dba3a277fcc063cee3699d47d27390ff0edce5",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:07Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/create-database",
+        "inputDigest": "9298078973b0550f7f2ed22129dba3a277fcc063cee3699d47d27390ff0edce5",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:09Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/mint-media-credential",
+        "inputDigest": "611727b897f4a5205a81ce23f5ad48f6c110b5a25c7cfa2404fe571c5e8adcb7",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:11Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/mint-media-credential",
+        "inputDigest": "611727b897f4a5205a81ce23f5ad48f6c110b5a25c7cfa2404fe571c5e8adcb7",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:13Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/render-host-secrets",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:15Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/render-host-secrets",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:17Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/render-compose-file",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:19Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/render-compose-file",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:21Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/register-host-keys",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:23Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/register-host-keys",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:25Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/create-app-host-slot",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:27Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/create-app-host-slot",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:29Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/publish-mail-dns",
+        "inputDigest": "00c4ebe9924538326bf5f4dc8f12922d7db762f32dab21734fbd229acd204a2f",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:31Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/publish-mail-dns",
+        "inputDigest": "00c4ebe9924538326bf5f4dc8f12922d7db762f32dab21734fbd229acd204a2f",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:33Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/first-deploy",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:35Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/first-deploy",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:37Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/create-owner-account",
+        "inputDigest": "19ec59d3ac5dd4c5070df2d2a67966159cc62d4350a0f45a41697384911aef31",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:39Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/create-owner-account",
+        "inputDigest": "19ec59d3ac5dd4c5070df2d2a67966159cc62d4350a0f45a41697384911aef31",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:41Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/publish-hostnames",
+        "inputDigest": "97abd7916c65d700c323bf9684e9d61ac7238e5b319bc582627b5795ad01ab97",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:43Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/publish-hostnames",
+        "inputDigest": "97abd7916c65d700c323bf9684e9d61ac7238e5b319bc582627b5795ad01ab97",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:45Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/enrol-backups",
+        "inputDigest": "11f9b9f3ca9e0cc7571a72a54fa41edf50118d9e8da0706d88ff885968964323",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:47Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/enrol-backups",
+        "inputDigest": "11f9b9f3ca9e0cc7571a72a54fa41edf50118d9e8da0706d88ff885968964323",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:49Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "run-complete"
+      }
+    ],
+    "result": {
+      "status": "complete",
+      "ran": [
+        "TENANT_ID_PLACEHOLDER/confirm-register-assignment",
+        "TENANT_ID_PLACEHOLDER/create-database",
+        "TENANT_ID_PLACEHOLDER/mint-media-credential",
+        "TENANT_ID_PLACEHOLDER/render-host-secrets",
+        "TENANT_ID_PLACEHOLDER/render-compose-file",
+        "TENANT_ID_PLACEHOLDER/register-host-keys",
+        "TENANT_ID_PLACEHOLDER/create-app-host-slot",
+        "TENANT_ID_PLACEHOLDER/publish-mail-dns",
+        "TENANT_ID_PLACEHOLDER/first-deploy",
+        "TENANT_ID_PLACEHOLDER/create-owner-account",
+        "TENANT_ID_PLACEHOLDER/publish-hostnames",
+        "TENANT_ID_PLACEHOLDER/enrol-backups"
+      ],
+      "skipped": [],
+      "notApplicable": []
+    }
+  },
+  "PRIVATE": {
+    "plan": [
+      {
+        "key": "TENANT_ID_PLACEHOLDER/confirm-register-assignment",
+        "id": "confirm-register-assignment",
+        "order": 1,
+        "entryPoint": "controller",
+        "scope": "setup",
+        "dependsOn": [],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER",
+          "bucket": "BUCKET_PLACEHOLDER",
+          "folder": "MEDIA_FOLDER_PLACEHOLDER"
+        },
+        "inputDigest": "158d6d18ccec6bf9172835b3bd1656a9435c94be964055725ccab2bae515d26a",
+        "priorDigest": "720d9c136515426196b154f79141a02595c08041be0fd8ad156377545112244c"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/create-database",
+        "id": "create-database",
+        "order": 2,
+        "entryPoint": "db-host",
+        "scope": "setup",
+        "dependsOn": ["confirm-register-assignment"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER",
+          "deliverSecretTo": "app-host:SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "9298078973b0550f7f2ed22129dba3a277fcc063cee3699d47d27390ff0edce5"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/mint-media-credential",
+        "id": "mint-media-credential",
+        "order": 3,
+        "entryPoint": "storage-gateway",
+        "scope": "setup",
+        "dependsOn": ["confirm-register-assignment"],
+        "inputs": {
+          "bucket": "BUCKET_PLACEHOLDER",
+          "prefix": "MEDIA_FOLDER_PLACEHOLDER",
+          "notApplicable": "s3-media",
+          "placeholders": ["GHOST_S3_ACCESS_KEY_ID", "GHOST_S3_SECRET_ACCESS_KEY"]
+        },
+        "notApplicable": "s3-media",
+        "inputDigest": "b8d2a47a30c42c076a9a8635ffa681a88f393286c64dabe2a4da7c4bdbb928e2"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/render-host-secrets",
+        "id": "render-host-secrets",
+        "order": 4,
+        "entryPoint": "app-host",
+        "scope": "setup",
+        "dependsOn": ["create-database", "mint-media-credential"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "priorDigest": "5785de0af2e0c68edb227a9de66d6a42892fc4500b38bb40b00f31896c355f27"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/render-compose-file",
+        "id": "render-compose-file",
+        "order": 5,
+        "entryPoint": "app-host",
+        "scope": "setup",
+        "dependsOn": ["render-host-secrets"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "priorDigest": "5785de0af2e0c68edb227a9de66d6a42892fc4500b38bb40b00f31896c355f27"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/register-host-keys",
+        "id": "register-host-keys",
+        "order": 6,
+        "entryPoint": "controller",
+        "scope": "setup",
+        "dependsOn": ["confirm-register-assignment"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/create-app-host-slot",
+        "id": "create-app-host-slot",
+        "order": 7,
+        "entryPoint": "app-host",
+        "scope": "setup",
+        "dependsOn": ["render-compose-file", "register-host-keys"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "priorDigest": "5785de0af2e0c68edb227a9de66d6a42892fc4500b38bb40b00f31896c355f27"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/publish-mail-dns",
+        "id": "publish-mail-dns",
+        "order": 8,
+        "entryPoint": "dns",
+        "scope": "web-address",
+        "dependsOn": ["create-app-host-slot"],
+        "inputs": {
+          "hostnames": [],
+          "notApplicable": "no-hostnames"
+        },
+        "notApplicable": "no-hostnames",
+        "inputDigest": "45fb57a78322e762bfdadf1396f8be79a4c1f32372d4571614319515cc34f109"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/first-deploy",
+        "id": "first-deploy",
+        "order": 9,
+        "entryPoint": "app-host",
+        "scope": "first-deploy",
+        "dependsOn": ["create-app-host-slot", "publish-mail-dns"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "priorDigest": "5785de0af2e0c68edb227a9de66d6a42892fc4500b38bb40b00f31896c355f27"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/create-owner-account",
+        "id": "create-owner-account",
+        "order": 10,
+        "entryPoint": "app-host",
+        "scope": "first-deploy",
+        "dependsOn": ["first-deploy"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER",
+          "secretName": "OWNER_SETUP_SLOT_PLACEHOLDER"
+        },
+        "inputDigest": "19ec59d3ac5dd4c5070df2d2a67966159cc62d4350a0f45a41697384911aef31"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/publish-hostnames",
+        "id": "publish-hostnames",
+        "order": 11,
+        "entryPoint": "edge",
+        "scope": "web-address",
+        "dependsOn": ["create-app-host-slot", "create-owner-account"],
+        "inputs": {
+          "hostnames": [],
+          "slot": "SLOT_PLACEHOLDER",
+          "notApplicable": "no-hostnames"
+        },
+        "notApplicable": "no-hostnames",
+        "inputDigest": "3a5d192794b94b4544db1a6e73707c89358c9ed32eec1d925818838622817fe1",
+        "priorDigest": "870f39206eb879f73bebbf000db7d3d3e388dacd64e0f3fcf1d9bf6b2f347d27"
+      },
+      {
+        "key": "TENANT_ID_PLACEHOLDER/enrol-backups",
+        "id": "enrol-backups",
+        "order": 12,
+        "entryPoint": "controller",
+        "scope": "first-deploy",
+        "dependsOn": ["first-deploy"],
+        "inputs": {
+          "slot": "SLOT_PLACEHOLDER",
+          "escrowName": "BACKUP_IDENTITY_SLOT_PLACEHOLDER",
+          "notApplicable": "backups-off"
+        },
+        "notApplicable": "backups-off",
+        "inputDigest": "93fe064518db79864b31d38a356aff0efdfbdf78f2eb1f97631bf62f0398f6e4"
+      }
+    ],
+    "calls": [
+      {
+        "entryPoint": "controller",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/confirm-register-assignment",
+          "id": "confirm-register-assignment",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/confirm-register-assignment@158d6d18ccec6bf9172835b3bd1656a9435c94be964055725ccab2bae515d26a",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER",
+            "bucket": "BUCKET_PLACEHOLDER",
+            "folder": "MEDIA_FOLDER_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "db-host",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/create-database",
+          "id": "create-database",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/create-database@9298078973b0550f7f2ed22129dba3a277fcc063cee3699d47d27390ff0edce5",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER",
+            "deliverSecretTo": "app-host:SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "app-host",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/render-host-secrets",
+          "id": "render-host-secrets",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/render-host-secrets@65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "app-host",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/render-compose-file",
+          "id": "render-compose-file",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/render-compose-file@65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "controller",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/register-host-keys",
+          "id": "register-host-keys",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/register-host-keys@65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "app-host",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/create-app-host-slot",
+          "id": "create-app-host-slot",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/create-app-host-slot@65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "app-host",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/first-deploy",
+          "id": "first-deploy",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/first-deploy@65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER"
+          }
+        }
+      },
+      {
+        "entryPoint": "app-host",
+        "request": {
+          "key": "TENANT_ID_PLACEHOLDER/create-owner-account",
+          "id": "create-owner-account",
+          "idempotencyKey": "TENANT_ID_PLACEHOLDER/create-owner-account@19ec59d3ac5dd4c5070df2d2a67966159cc62d4350a0f45a41697384911aef31",
+          "inputs": {
+            "slot": "SLOT_PLACEHOLDER",
+            "secretName": "OWNER_SETUP_SLOT_PLACEHOLDER"
+          }
+        }
+      }
+    ],
+    "records": [
+      {
+        "at": "2026-01-01T00:00:01Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/confirm-register-assignment",
+        "inputDigest": "158d6d18ccec6bf9172835b3bd1656a9435c94be964055725ccab2bae515d26a",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:03Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/confirm-register-assignment",
+        "inputDigest": "158d6d18ccec6bf9172835b3bd1656a9435c94be964055725ccab2bae515d26a",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:05Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/create-database",
+        "inputDigest": "9298078973b0550f7f2ed22129dba3a277fcc063cee3699d47d27390ff0edce5",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:07Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/create-database",
+        "inputDigest": "9298078973b0550f7f2ed22129dba3a277fcc063cee3699d47d27390ff0edce5",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:09Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "not-applicable",
+        "key": "TENANT_ID_PLACEHOLDER/mint-media-credential",
+        "inputDigest": "b8d2a47a30c42c076a9a8635ffa681a88f393286c64dabe2a4da7c4bdbb928e2",
+        "reason": "s3-media"
+      },
+      {
+        "at": "2026-01-01T00:00:11Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/render-host-secrets",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:13Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/render-host-secrets",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:15Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/render-compose-file",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:17Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/render-compose-file",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:19Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/register-host-keys",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:21Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/register-host-keys",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:23Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/create-app-host-slot",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:25Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/create-app-host-slot",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:27Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "not-applicable",
+        "key": "TENANT_ID_PLACEHOLDER/publish-mail-dns",
+        "inputDigest": "45fb57a78322e762bfdadf1396f8be79a4c1f32372d4571614319515cc34f109",
+        "reason": "no-hostnames"
+      },
+      {
+        "at": "2026-01-01T00:00:29Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/first-deploy",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:31Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/first-deploy",
+        "inputDigest": "65989e7dc1f6953f53835e8dc81a010dd11a67d698c88eb9c0c82c19c2e31742",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:33Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "started",
+        "key": "TENANT_ID_PLACEHOLDER/create-owner-account",
+        "inputDigest": "19ec59d3ac5dd4c5070df2d2a67966159cc62d4350a0f45a41697384911aef31",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:35Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "complete",
+        "key": "TENANT_ID_PLACEHOLDER/create-owner-account",
+        "inputDigest": "19ec59d3ac5dd4c5070df2d2a67966159cc62d4350a0f45a41697384911aef31",
+        "attempt": 1
+      },
+      {
+        "at": "2026-01-01T00:00:37Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "not-applicable",
+        "key": "TENANT_ID_PLACEHOLDER/publish-hostnames",
+        "inputDigest": "3a5d192794b94b4544db1a6e73707c89358c9ed32eec1d925818838622817fe1",
+        "reason": "no-hostnames"
+      },
+      {
+        "at": "2026-01-01T00:00:39Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "not-applicable",
+        "key": "TENANT_ID_PLACEHOLDER/enrol-backups",
+        "inputDigest": "93fe064518db79864b31d38a356aff0efdfbdf78f2eb1f97631bf62f0398f6e4",
+        "reason": "backups-off"
+      },
+      {
+        "at": "2026-01-01T00:00:41Z",
+        "approvalId": "APPROVAL_ID_PLACEHOLDER",
+        "event": "run-complete"
+      }
+    ],
+    "result": {
+      "status": "complete",
+      "ran": [
+        "TENANT_ID_PLACEHOLDER/confirm-register-assignment",
+        "TENANT_ID_PLACEHOLDER/create-database",
+        "TENANT_ID_PLACEHOLDER/render-host-secrets",
+        "TENANT_ID_PLACEHOLDER/render-compose-file",
+        "TENANT_ID_PLACEHOLDER/register-host-keys",
+        "TENANT_ID_PLACEHOLDER/create-app-host-slot",
+        "TENANT_ID_PLACEHOLDER/first-deploy",
+        "TENANT_ID_PLACEHOLDER/create-owner-account"
+      ],
+      "skipped": [],
+      "notApplicable": [
+        "TENANT_ID_PLACEHOLDER/mint-media-credential",
+        "TENANT_ID_PLACEHOLDER/publish-mail-dns",
+        "TENANT_ID_PLACEHOLDER/publish-hostnames",
+        "TENANT_ID_PLACEHOLDER/enrol-backups"
+      ]
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { rm, statfs } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -26,6 +26,20 @@ export interface ImagePushDeps {
   readonly tmpDir: string;
   /** Refuses a declared size above this before a single byte is read. */
   readonly maxBytes: number;
+  /**
+   * Free bytes that must remain on the spool's filesystem after the image
+   * lands. A key that can send images must not be able to fill the host's
+   * disk. Defaults to `IMAGE_MIN_FREE_BYTES`.
+   */
+  readonly minFreeBytes?: number;
+  /** Free bytes on the filesystem holding `dir`. Defaults to `statfs`. */
+  readonly freeBytes?: (dir: string) => Promise<number>;
+  /**
+   * Where Docker keeps the images the load puts down (its data root). The
+   * floor is checked on this filesystem too, since it can be a different
+   * disk from the spool. Omitted, only the spool is checked.
+   */
+  readonly storeDir?: string;
   readonly nowMs: () => number;
   readonly log: (line: string) => void;
 }
@@ -33,6 +47,13 @@ export interface ImagePushDeps {
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const SIZE_PATTERN = /^[0-9]{1,20}$/;
 const IMAGE_PUSH_PATH = '/image';
+/** The floor: an accepted image never leaves less than this free on the spool's disk. */
+export const IMAGE_MIN_FREE_BYTES = 5 * 1024 * 1024 * 1024;
+
+async function statfsFreeBytes(dir: string): Promise<number> {
+  const s = await statfs(dir);
+  return Number(s.bavail) * Number(s.bsize);
+}
 
 /**
  * The literal filename `demo-host/provision/render_slot_sudoers.py`'s
@@ -125,8 +146,10 @@ export type ImageHeaders =
     }
   | { readonly ok: false; readonly status: 400 | 413; readonly body: { readonly error: string } };
 
+/** Which key signed the push: the floor applies to the image-only key, never to the main key. */
 export type ImageAuthResult =
-  { readonly ok: true } | { readonly ok: false; readonly reason: string };
+  | { readonly ok: true; readonly key: 'main' | 'image' }
+  | { readonly ok: false; readonly reason: string };
 
 /** What `receiveImage` ends in: the status and JSON body to send, nothing written yet. */
 export type ImageReceipt =
@@ -186,14 +209,21 @@ export function authenticateImagePush(
   req: IncomingMessage,
   headers: { readonly digest: string; readonly size: string }
 ): ImageAuthResult {
-  const result = verifyRequest(
-    auth,
-    req.method ?? '',
-    IMAGE_PUSH_PATH,
-    authHeaders(req),
-    imagePushManifest(headers.digest, headers.size)
-  );
-  return result.ok ? { ok: true } : { ok: false, reason: result.reason };
+  const method = req.method ?? '';
+  const manifest = imagePushManifest(headers.digest, headers.size);
+  const result = verifyRequest(auth, method, IMAGE_PUSH_PATH, authHeaders(req), manifest);
+  if (result.ok) return { ok: true, key: 'main' };
+  if (auth.imageVerifyKey !== undefined) {
+    const imageOnly = verifyRequest(
+      { ...auth, verifyKey: auth.imageVerifyKey },
+      method,
+      IMAGE_PUSH_PATH,
+      authHeaders(req),
+      manifest
+    );
+    if (imageOnly.ok) return { ok: true, key: 'image' };
+  }
+  return { ok: false, reason: result.reason };
 }
 
 /**
@@ -203,6 +233,37 @@ export function authenticateImagePush(
  * on exactly one path below, and only after the freshly computed digest of
  * every byte received equals the digest the caller declared and signed for.
  */
+/**
+ * The free-space floor for a push that the image-only key signed. Returns the refusal (507, by
+ * name) when the image would leave under the floor on the spool's disk or on Docker's data root,
+ * or when either cannot be read; null when the push may proceed. The main key's pushes are never
+ * checked here: they are as they are on main.
+ */
+export async function floorRefusal(
+  deps: ImagePushDeps,
+  declaredBytes: number
+): Promise<{ readonly status: 507; readonly body: { readonly error: string } } | null> {
+  const floor = deps.minFreeBytes ?? IMAGE_MIN_FREE_BYTES;
+  const freeBytes = deps.freeBytes ?? statfsFreeBytes;
+  const dirs = deps.storeDir === undefined ? [deps.tmpDir] : [deps.tmpDir, deps.storeDir];
+  let free: number;
+  try {
+    free = Math.min(...(await Promise.all(dirs.map((dir) => freeBytes(dir)))));
+  } catch {
+    return {
+      status: 507,
+      body: { error: 'refused: the free space could not be read for the image key' },
+    };
+  }
+  if (free - declaredBytes < floor) {
+    return {
+      status: 507,
+      body: { error: 'refused: the free space after this image would fall under the floor' },
+    };
+  }
+  return null;
+}
+
 export async function receiveImage(
   deps: ImagePushDeps,
   req: IncomingMessage,
@@ -225,6 +286,8 @@ export async function receiveImage(
   pushInFlight.add(deps.tmpDir);
 
   try {
+    // Refused before a byte is written: the image must leave the floor's
+    // worth of disk free, so a stolen key cannot fill the demo host's disk.
     const tarPath = join(deps.tmpDir, IMAGE_STAGING_FILENAME);
     const hash = createHash('sha256');
     let received = 0;
@@ -312,6 +375,14 @@ export async function handleImagePush(
     deps.log(`refused POST ${IMAGE_PUSH_PATH}: ${authResult.reason}`);
     sendJson(res, 401, { error: authResult.reason });
     return;
+  }
+  if (authResult.key === 'image') {
+    const refusal = await floorRefusal(deps, headers.declaredBytes);
+    if (refusal !== null) {
+      req.resume();
+      sendJson(res, refusal.status, refusal.body);
+      return;
+    }
   }
   const receipt = await receiveImage(deps, req, headers);
   sendJson(res, receipt.status, receipt.body);

@@ -384,7 +384,9 @@ describe('runCli with the file adapter: the shipped wiring end to end', () => {
       await work.json('secrets.json', { template: TEMPLATE });
       f = { ...f, ownersFile: await work.json('owners.json', { owners: modes.owners }) };
     }
-    const entry = { ...ENTRY, appHostSlot: SLOT, imageDigest: DIGEST };
+    // Backups are off for this fixture: `enrol-backups` now reaches the root enrolment program,
+    // which these tests do not stand in for (test/unit/backupEnrol.test.ts covers it).
+    const entry = { ...ENTRY, appHostSlot: SLOT, imageDigest: DIGEST, backups: false };
     const handOver = work.path('hand-over');
     await mkdir(handOver, { mode: 0o700 });
     const config = await work.deployment({

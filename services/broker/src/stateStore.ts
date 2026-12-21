@@ -59,6 +59,17 @@ export interface SlotState {
   readonly swapDescriptorHash?: string;
   readonly swapHashId?: HashId;
   /**
+   * The demo UUID and hostname the slot holds, for the slot record the export
+   * reads (`slotRecords.ts`). Written with the colour they belong to, in the
+   * same state write, so a crash cannot leave one without the other. A write
+   * that omits the key carries the old value forward; `undefined` clears it.
+   */
+  readonly demoId?: string;
+  readonly hostname?: string;
+  /** Set only in `swapping`: the demo and hostname the swap is deploying into. */
+  readonly swapDemoId?: string;
+  readonly swapHostname?: string;
+  /**
    * Set only on a `running` state reached by a completed swap: the
    * real-traffic counter's reading for this slot, taken the instant the
    * swap's traffic-moving step finished. `attemptStopOldColour` refuses
@@ -220,10 +231,17 @@ export async function writeSlotState(dir: string, slot: SlotName, state: SlotSta
       `slot "${slot}": refusing to move held evidence to "detached" through writeSlotState -- only releaseHeldEvidence may release held evidence`
     );
   }
-  const carried =
+  const withEvidence =
     state.evidence !== undefined || !holdsUnconfirmedEvidence(existing.evidence)
       ? state
       : { ...state, evidence: existing.evidence };
+  // A key that is absent carries the existing value forward; a key present
+  // with `undefined` (a reset, say) clears it.
+  const carried: SlotState = {
+    ...withEvidence,
+    demoId: 'demoId' in state ? state.demoId : existing.demoId,
+    hostname: 'hostname' in state ? state.hostname : existing.hostname,
+  };
   await writeFileAtomic(statePath(dir, slot), JSON.stringify(carried));
 }
 
@@ -282,6 +300,8 @@ export async function recoverSwapInFlight(
       colour: target,
       descriptorHash: state.swapDescriptorHash,
       lastHashId: state.swapHashId ?? state.lastHashId,
+      demoId: state.swapDemoId,
+      hostname: state.swapHostname,
     });
   }
   async function revertToSource(): Promise<void> {

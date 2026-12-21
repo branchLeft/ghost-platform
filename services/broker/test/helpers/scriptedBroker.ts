@@ -50,6 +50,12 @@ export function scripted(
       broker.order.push('freeze');
       return freeze.length > 1 ? freeze.shift()! : freeze[0]!;
     },
+    async demoDrain() {
+      return 'drained' as const;
+    },
+    async demoUndrain() {
+      return 'released' as const;
+    },
   };
   return broker;
 }

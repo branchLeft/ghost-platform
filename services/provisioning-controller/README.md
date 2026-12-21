@@ -620,7 +620,7 @@ or to the step that stopped it. The approval id is the only per-run input.
   never a question of which the controller trusted. A `database` section then names `host`, `name`,
   `user`, `passwordFile` (absolute; refused if another user could read or write it; the secret is
   never in the configuration or the repository), `tls` (`{}` for the system's authorities, `{
-  "caFile": path }`, or `"off"` for a loopback host alone) and optionally `port` (5432). The login is
+  "caFile": path }`, or `"off"` for a loopback host or a socket directory alone: an absolute path as `host`, which the driver reads as the directory of the server's Unix socket, and a socket has no TLS) and optionally `port` (5432). The login is
   a member of the portal database's `portal_controller` role and inherits nothing: each read is one
   read-only transaction that first drops to that role, which holds SELECT on the approvals, the
   register columns a plan takes and two columns of the connected domains, and nothing else. The

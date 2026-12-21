@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+import { publishSlotRecords } from './slotRecords.js';
 import { mkdir } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -10,6 +12,7 @@ import { createDrainFlagStore } from './drainFlag.js';
 import type { DrainSource } from './drainSource.js';
 import { createSudoEmailBatchChecker, type EmailBatchChecker } from './emailBatchChecker.js';
 import { createHttpGhostReadinessChecker } from './ghostReadiness.js';
+import { createHttpDrainReporter, EDGE_SETTLE_FLOOR_MS } from './demoDrain.js';
 import { createHttpHealthChecker } from './healthCheck.js';
 import type { ImageLoader } from './imagePush.js';
 import { createFileRealTrafficChecker, createZeroRealTrafficChecker } from './realTraffic.js';
@@ -86,6 +89,7 @@ export function buildDeps(
   return {
     auth: {
       verifyKey: config.verifyKey,
+      ...(config.imageVerifyKey === undefined ? {} : { imageVerifyKey: config.imageVerifyKey }),
       replayWindowSeconds: config.replayWindowSeconds,
       nonces: createInMemoryNonceStore(nonceLifetimeMs(config.replayWindowSeconds)),
       processStartSeconds: config.processStartSeconds,
@@ -109,9 +113,27 @@ export function buildDeps(
       nowMs: config.nowMs,
     },
     drainFlags: createDrainFlagStore(config.drainFlagDir),
+    drainReporter: createHttpDrainReporter(
+      '127.0.0.1',
+      config.healthCheckTimeoutMs,
+      config.healthPortBase,
+      config.appPortBase
+    ),
+    drainConfirmTimeoutMs: config.drainConfirmTimeoutMs,
+    // Refused at startup, not per request: a grace that does not outlast the edge's health interval is not a drain.
+    drainEdgeGraceMs:
+      config.drainEdgeGraceMs >= EDGE_SETTLE_FLOOR_MS
+        ? config.drainEdgeGraceMs
+        : (() => {
+            throw new Error(
+              `BROKER_DRAIN_EDGE_GRACE_MS (${config.drainEdgeGraceMs}) must be at least the edge settle floor (${EDGE_SETTLE_FLOOR_MS} ms)`
+            );
+          })(),
     imagePush: {
       loader: imageLoader,
       tmpDir: config.imageTmpDir,
+      // Docker's data root: the disk the loaded image lands on, checked against the floor.
+      storeDir: '/var/lib/docker',
       maxBytes: config.imageMaxBytes,
       nowMs: config.nowMs,
       log: (line) => console.error(line),
@@ -189,6 +211,16 @@ export async function main(): Promise<Server> {
       }),
     }
   );
+  // The slot records are rebuilt from the state the recovery just settled, so a
+  // crash between a state write and its record write cannot leave the export a stale file.
+  await publishSlotRecords({
+    stateDir: config.stateDir,
+    recordsDir: join(config.stateDir, 'records'),
+    slotLiterals: config.slotLiterals,
+    appPortBase: config.appPortBase,
+    freshColour: 'a',
+    now: () => new Date(),
+  });
 
   const renderer = await loadPlugin('BROKER_RENDERER_MODULE', process.env, isRenderer);
   const adminApi = await loadPlugin('BROKER_ADMIN_API_MODULE', process.env, isAdminApiClient);
@@ -215,7 +247,11 @@ export async function main(): Promise<Server> {
   const server = createServer((req, res) => void handler(req, res));
   applyRequestTimeouts(server, {
     headersTimeoutMs: 10_000,
-    requestTimeoutMs: Math.max(60_000, config.drainPollTimeoutMs + 10_000),
+    requestTimeoutMs: Math.max(
+      60_000,
+      config.drainPollTimeoutMs + 10_000,
+      config.drainConfirmTimeoutMs + 10_000
+    ),
   });
   server.listen(config.port, config.host, () => {
     console.log(`broker listening on ${config.host}:${config.port}`);

@@ -22,6 +22,8 @@ export interface BrokerConfig {
   readonly imageMaxBytes: number;
   /** Ed25519 public key the caller's (portal/reaper/harness) requests are verified against. */
   readonly verifyKey: Buffer;
+  /** Optional second key, accepted only on POST /image (see AuthDeps.imageVerifyKey). */
+  readonly imageVerifyKey?: Buffer;
   /** How old a request's timestamp may be before it is refused as stale. */
   readonly replayWindowSeconds: number;
   /** The forced-command wrapper LLD-2 §02 enumerates in sudoers -- overridable so a sandbox can substitute a non-privileged stand-in. */
@@ -43,6 +45,10 @@ export interface BrokerConfig {
   readonly slotLiterals: readonly string[];
   /** How long `GET /drain` holds an open request with nothing to hand over. */
   readonly drainPollTimeoutMs: number;
+  /** How long `POST /demo-drain` waits for the colour's sidecar to report drained. */
+  readonly drainConfirmTimeoutMs: number;
+  /** How long a drain waits after both colours report closed; must exceed the edge's health interval. */
+  readonly drainEdgeGraceMs: number;
   readonly healthCheckTimeoutMs: number;
   /** How long a colour swap waits for the freshly started colour to answer 200 before giving up on it. */
   readonly ghostReadyPollTimeoutMs: number;
@@ -193,6 +199,12 @@ export function loadConfig(
       'BROKER_VERIFY_KEY_FILE must hold exactly 32 raw bytes (an Ed25519 public key)'
     );
   }
+  const imageVerifyKey = env.BROKER_IMAGE_VERIFY_KEY_FILE
+    ? readKey(env.BROKER_IMAGE_VERIFY_KEY_FILE)
+    : undefined;
+  if (imageVerifyKey !== undefined && imageVerifyKey.length !== 32) {
+    throw new Error('BROKER_IMAGE_VERIFY_KEY_FILE must hold exactly 32 raw bytes');
+  }
   const wrapper = wrapperConfigFromEnv(env);
   return {
     port: positiveInteger(env, 'PORT', 8090, 65535),
@@ -210,6 +222,7 @@ export function loadConfig(
       16 * 1024 * 1024 * 1024
     ),
     verifyKey,
+    ...(imageVerifyKey === undefined ? {} : { imageVerifyKey }),
     replayWindowSeconds: positiveInteger(env, 'BROKER_REPLAY_WINDOW_SECONDS', 60, 3600),
     wrapperCommand: wrapper.command,
     wrapperPrefix: wrapper.prefix,
@@ -221,6 +234,8 @@ export function loadConfig(
       .map((s) => s.trim())
       .filter(Boolean),
     drainPollTimeoutMs: positiveInteger(env, 'BROKER_DRAIN_POLL_TIMEOUT_MS', 30_000, 120_000),
+    drainConfirmTimeoutMs: positiveInteger(env, 'BROKER_DRAIN_CONFIRM_TIMEOUT_MS', 30_000, 120_000),
+    drainEdgeGraceMs: positiveInteger(env, 'BROKER_DRAIN_EDGE_GRACE_MS', 4_000, 60_000),
     healthCheckTimeoutMs: positiveInteger(env, 'BROKER_HEALTH_TIMEOUT_MS', 2_000, 30_000),
     ghostReadyPollTimeoutMs: positiveInteger(env, 'BROKER_GHOST_READY_TIMEOUT_MS', 30_000, 300_000),
     healthPortBase: positiveInteger(

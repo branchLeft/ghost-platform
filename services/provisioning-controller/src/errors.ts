@@ -46,6 +46,17 @@ export class PermanentStepError extends Error {
   }
 }
 
+/**
+ * A host entry point throws this when the step has been asked of its host and the answer is not
+ * in yet. The pass ends there, without a retry in the same pass: the next pass asks again.
+ */
+export class StepPendingError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StepPendingError';
+  }
+}
+
 export class StateStoreUnreadableError extends Error {
   constructor(cause: unknown) {
     super('The state store could not be read; nothing was run.', { cause });

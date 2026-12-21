@@ -140,6 +140,32 @@ class TenantSourceTests(unittest.TestCase):
         self.assertEqual(loop.main([]), 1)
 
 
+class NightlyDoesNotReadTheKeyDirectoryTests(unittest.TestCase):
+    """The nightly run is the service account's. The escrowed-identity directory is root's alone
+    (0700), so reading it there crashes the run before any customer is dumped. Written first, red
+    at a19c3e37, where main() listed that directory and died on PermissionError."""
+
+    def test_the_run_dumps_the_listed_tenants_with_the_identity_directory_closed(self) -> None:
+        real_listdir = os.listdir
+
+        def closed(path: str | os.PathLike[str] = ".") -> list[str]:
+            if "restore-drill" in str(path):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_listdir(path)
+
+        with mock.patch.object(loop, "run_nightly_loop", return_value=[]) as dumped, mock.patch.object(
+            loop, "RemoteMysqldumpTransport"
+        ), mock.patch.object(loop, "_RunLock"), mock.patch.dict(
+            os.environ,
+            {"BACKUP_WORKER_DB_HOST": "h", "BACKUP_WORKER_MYSQL_USER": "u", "BACKUP_WORKER_MYSQL_SSL_CA": "c", "DB_DUMP_MYSQL_PWD": "p"},
+        ), mock.patch.object(loop.br, "load_recipients", return_value={}), mock.patch.object(
+            os, "listdir", closed
+        ), mock.patch("sys.stderr", new=io.StringIO()):
+            code = loop.main(["--tenant", "alpha"])
+        dumped.assert_called_once()
+        self.assertEqual(code, 0)
+
+
 class _RealProducerLoopTestCase(unittest.TestCase):
     """Shared setup for tests that run the real db/provision/dump_tenant.py
     through LocalProcessTransport, mirroring test_backup_worker.py."""

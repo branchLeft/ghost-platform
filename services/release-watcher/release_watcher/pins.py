@@ -13,14 +13,18 @@ import subprocess
 import tempfile
 
 PINS_PATH = "widgets/pins.json"
+DIST_PREFIX = "widgets/dist/"
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 WIDGETS_DIR = os.path.join(REPO_ROOT, "widgets")
 SCRIPT = os.path.join("scripts", "fetch-pins.mjs")
 TIMEOUT_SECONDS = 600
 
 
-def regenerate(dockerfile_text, widgets_dir=WIDGETS_DIR, run=subprocess.run):
-    """The exact pins.json text the script writes for this Dockerfile."""
+def regenerate(dockerfile_text, widgets_dir=WIDGETS_DIR, run=subprocess.run, dist_out=None):
+    """The exact pins.json text the script writes for this Dockerfile.
+
+    When dist_out is a dict, it is filled with the vendored bytes the script writes
+    beside the pins (widgets/dist/<name> -> bytes), so the caller can commit them."""
     with tempfile.TemporaryDirectory() as scratch:
         tree = os.path.join(scratch, "widgets")
         shutil.copytree(widgets_dir, tree, ignore=shutil.ignore_patterns("dist", "node_modules"))
@@ -35,5 +39,11 @@ def regenerate(dockerfile_text, widgets_dir=WIDGETS_DIR, run=subprocess.run):
         )
         if result.returncode != 0:
             raise RuntimeError(f"fetch-pins.mjs failed: {result.stderr.strip()[-500:]}")
+        if dist_out is not None:
+            dist_dir = os.path.join(tree, "dist")
+            if os.path.isdir(dist_dir):
+                for name in sorted(os.listdir(dist_dir)):
+                    with open(os.path.join(dist_dir, name), "rb") as handle:
+                        dist_out[name] = handle.read()
         with open(os.path.join(tree, "pins.json"), encoding="utf-8") as handle:
             return handle.read()
