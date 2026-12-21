@@ -8,6 +8,7 @@
  * against the container's own identity before it reads anything.
  */
 import { execFile } from 'node:child_process';
+import { stackName, type Slug } from '@branchleft/ghost-platform-render-core';
 import { promisify } from 'node:util';
 import { assertAgeRecipient } from '../ageEncryption.js';
 import type { AuditRecorder } from '../auditLog.js';
@@ -91,6 +92,8 @@ export function pickDemoContainer(
   binding: ApprovalBinding,
   live: LiveColour
 ): DemoContainer {
+  // The compose project render-core gives the approved slug, the name the broker renders under.
+  const project = stackName(binding.demoSlot as Slug);
   const matches: DemoContainer[] = [];
   for (const c of inspected) {
     const env = envOf(c.Config.Env);
@@ -100,6 +103,7 @@ export function pickDemoContainer(
     const content = (c.Mounts ?? []).find((m) => m.Destination === CONTENT_DIR);
     if (content?.Name === undefined || content.Name === '')
       throw new ApprovedExportRefusedError('no-content-volume');
+    if (c.Config.Labels?.['com.docker.compose.project'] !== project) continue;
     if (c.Config.Labels?.['com.docker.compose.service'] !== `ghost-${live.colour}`)
       throw new ApprovedExportRefusedError('service-not-colour');
     matches.push({
