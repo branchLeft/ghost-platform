@@ -563,9 +563,8 @@ function widgetEnvironment(
 /**
  * A demo may not connect a real Stripe account; a paying tenant keeps Ghost's
  * standard Stripe behaviour. The key is Ghost's own `limitStripeConnect`
- * switch, and the image's settings-model overlay
- * (`adapters/stripe-connect-limit/ghost-core-overlay`) is what makes it refuse
- * every write path. See environment.md#stripe-connect-limit.
+ * switch; Ghost's Connect-token guard honours it, and no other write path is
+ * refused by it. See environment.md#stripe-connect-limit.
  */
 function hostStripeEnvironment(kind: TenantKind): Record<string, boolean> {
   return kind === 'demo' ? { hostSettings__limits__limitStripeConnect__disabled: true } : {};
