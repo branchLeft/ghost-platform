@@ -111,7 +111,8 @@ export const zErrorCode = z.enum([
     'ticket-limit',
     'documents-not-accepted',
     'documents-gate-not-configured',
-    'consent-missing'
+    'consent-missing',
+    'slug-unavailable'
 ]);
 
 export const zErrorBody = z.object({
