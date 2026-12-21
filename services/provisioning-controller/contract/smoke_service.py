@@ -64,8 +64,10 @@ def main() -> int:
     smoke_tenant_credential = hmac.new(
         SMOKE_TENANT_KEY.encode(), walker.TENANT.encode(), hashlib.sha256
     ).hexdigest()
-    walker.TENANT_CREDENTIAL = smoke_tenant_credential
-    walker.OWNER_CREDENTIAL = SMOKE_OWNER_CREDENTIAL
+    # The walk reads its two credentials from its own module; a module loaded by path has no
+    # declared attributes, so they are set by name.
+    setattr(walker, "TENANT_CREDENTIAL", smoke_tenant_credential)
+    setattr(walker, "OWNER_CREDENTIAL", SMOKE_OWNER_CREDENTIAL)
     problems: list[str] = []
     with tempfile.TemporaryDirectory() as scratch:
         root = pathlib.Path(scratch)
