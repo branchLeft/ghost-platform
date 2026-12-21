@@ -522,4 +522,3 @@ describe('the adapter ships in the image, not the content directory', { timeout:
     }
   });
 });
-
