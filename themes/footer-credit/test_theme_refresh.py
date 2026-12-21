@@ -21,6 +21,8 @@ ROOT = HERE.parent.parent
 WRAPPER = ROOT / "docker-entrypoint.branchleft.sh"
 PARTIAL = Path("partials") / "platform-footer-credit.hbs"
 CREDIT = '<span class="platform-footer-credit">PLATFORM</span>'
+# The credit partial the image shipped before the "Published on" wording.
+OLD_CREDIT = '<span class="platform-footer-credit">Powered by PublicPress. Published with Ghost.</span>'
 GHOST_BOOT = ["node", "current/index.js"]
 # Storage guard settings that pass the wrapper's checks without a real S3 setup.
 STORAGE_OK = {
@@ -150,6 +152,33 @@ class ThemeRefreshTest(unittest.TestCase):
         self.assertEqual((kept[0] / "assets" / "platform-fonts" / "fonts.css").read_text(),
                          FONTS_OLDER["assets/platform-fonts/fonts.css"])
         self.assert_no_staged_copies()
+
+    def test_copy_with_an_older_footer_wording_is_replaced(self) -> None:
+        # A shipped image installed "older" with the previous footer wording: its
+        # partial is not the image's own, so the refresh replaces it like an absent one.
+        shipped = {**PRISTINE_OLDER, PARTIAL.as_posix(): OLD_CREDIT}
+        self.write_shipped("older", shipped)
+        for rel, text in shipped.items():
+            write(self.site / "older" / rel, text)
+        result = self.run_wrapper(GHOST_BOOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.site / "older" / "default.hbs").read_text(), "image footer\n")
+        self.assertEqual((self.site / "older" / PARTIAL).read_text(), CREDIT)
+        kept = list((self.content / "theme-backup-pre-footer-credit").glob("older.*"))
+        self.assertEqual(len(kept), 1, "the replaced copy is moved aside, not deleted")
+        self.assertEqual((kept[0] / PARTIAL).read_text(), OLD_CREDIT)
+        self.assert_no_staged_copies()
+
+    def test_older_footer_wording_that_is_not_shipped_is_left_alone(self) -> None:
+        # The same old partial, but the tenant changed the copy: it matches no shipped tree.
+        write(self.site / "older" / "default.hbs", "tenant's own footer\n")
+        write(self.site / "older" / "package.json", PRISTINE_OLDER["package.json"])
+        write(self.site / "older" / PARTIAL, OLD_CREDIT)
+        result = self.run_wrapper(GHOST_BOOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.site / "older" / PARTIAL).read_text(), OLD_CREDIT)
+        self.assertEqual((self.site / "older" / "default.hbs").read_text(), "tenant's own footer\n")
+        self.assertFalse((self.content / "theme-backup-pre-footer-credit").exists())
 
     def test_modified_bundled_theme_is_left_untouched(self) -> None:
         self.site_older_pristine()

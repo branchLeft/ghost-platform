@@ -24,8 +24,9 @@ The upstream seed skips a theme already present in the volume, so an
 existing site would keep a copy from before the platform footer credit
 (`themes/footer-credit/README.md`). `refresh_bundled_themes` runs on Ghost
 starts only, after the storage guard. For each bundled theme that is a real
-directory in the volume and lacks `partials/platform-footer-credit.hbs`, it
-replaces that copy only when the copy's files hash to a tree a shipped image
+directory in the volume and whose `partials/platform-footer-credit.hbs` is not
+the image's own (absent, or an older wording such as the "Published with Ghost"
+credit), it replaces that copy only when the copy's files hash to a tree a shipped image
 installed after its theme steps, fonts included. Those trees are listed in
 `themes/shipped-trees.txt`, generated from git history by `themes/shipped_trees.py`,
 and written into the image as `bundled-theme-pins.txt`. A copy the tenant has
@@ -33,8 +34,8 @@ changed matches none and is left as it is, and the wrapper logs one line saying 
 and renamed into place; the old copy moves to `theme-backup-pre-footer-credit/`
 in the content directory, and the owner is kept when run as root. A failed copy
 prints a warning and leaves the old theme live; Ghost still starts. A symlinked
-theme, a theme the image does not bundle, and a copy that already carries the
-credit are left alone. Tests: `themes/footer-credit/test_theme_refresh.py`.
+theme, a theme the image does not bundle, and a copy whose credit partial is already
+the image's own are left alone. Tests: `themes/footer-credit/test_theme_refresh.py`.
 
 ## Storage-adapter fail-closed guard
 
