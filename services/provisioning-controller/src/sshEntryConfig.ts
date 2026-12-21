@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
 import { isPlatformZone } from './edgeEntryHost.js';
 import { invalidSshSettings, type SshEndpoint, type SshEntryConfig } from './sshEntryTransport.js';
+import type { AttestationStoreSettings } from './offlineProof.js';
 
 /**
  * The run configuration's optional `sshEntry` section: how the app host's forced command is
@@ -58,6 +59,7 @@ const OPTIONAL_KEYS = [
   'maxOutputBytes',
   'maxPayloadBytes',
   'requireImageBeforeDeploy',
+  'offlineAttestation',
 ] as const;
 const ENDPOINT_KEYS = ['user', 'host', 'port'];
 
@@ -124,6 +126,9 @@ export function parseSshEntry(raw: unknown, problems: string[]): ParsedSshEntry 
     ...(raw['maxOutputBytes'] !== undefined && { maxOutputBytes: raw['maxOutputBytes'] as number }),
     ...(raw['maxPayloadBytes'] !== undefined && {
       maxPayloadBytes: raw['maxPayloadBytes'] as number,
+    }),
+    ...(raw['offlineAttestation'] !== undefined && {
+      offlineAttestation: raw['offlineAttestation'] as AttestationStoreSettings,
     }),
     ...(raw['requireImageBeforeDeploy'] !== undefined && {
       requireImageBeforeDeploy: raw['requireImageBeforeDeploy'] as boolean,

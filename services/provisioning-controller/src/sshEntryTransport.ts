@@ -1,6 +1,11 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { childEnvironment, type Env } from './commandHost.js';
 import { PermanentStepError } from './errors.js';
+import {
+  proofRequestBody,
+  type AttestationStoreSettings,
+  type OfflineProof,
+} from './offlineProof.js';
 
 /** One forced-command ssh call per request, argument vector only; see the README's SSH section. */
 
@@ -82,6 +87,11 @@ export interface SshEntryConfig {
    * image on standard input, that it already holds that image. Default off.
    */
   readonly requireImageBeforeDeploy?: boolean;
+  /**
+   * The offline attestation check's switch: present turns it on (the first deploy reads the image's
+   * proof from this release-records bucket and sends it to the host). Absent, nothing is read.
+   */
+  readonly offlineAttestation?: AttestationStoreSettings;
 }
 
 export type SshTransportFailure =
@@ -199,6 +209,31 @@ export function invalidSshSettings(config: SshEntryConfig): string[] {
     typeof config.requireImageBeforeDeploy !== 'boolean'
   ) {
     bad.push('requireImageBeforeDeploy');
+  }
+  if (config.offlineAttestation !== undefined) {
+    const o = config.offlineAttestation;
+    if (typeof o !== 'object' || o === null) bad.push('offlineAttestation');
+    else {
+      if (
+        typeof o.endpoint !== 'string' ||
+        !/^https:\/\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?$/.test(o.endpoint)
+      ) {
+        bad.push('offlineAttestation.endpoint');
+      }
+      if (typeof o.bucket !== 'string' || !/^[a-z0-9][a-z0-9.-]{2,62}$/.test(o.bucket)) {
+        bad.push('offlineAttestation.bucket');
+      }
+      if (typeof o.region !== 'string' || !/^[a-z0-9-]{2,32}$/.test(o.region)) {
+        bad.push('offlineAttestation.region');
+      }
+      if (
+        typeof o.credentialsFile !== 'string' ||
+        !SAFE_PATH.test(o.credentialsFile) ||
+        o.credentialsFile.split('/').includes('..')
+      ) {
+        bad.push('offlineAttestation.credentialsFile');
+      }
+    }
   }
   return bad;
 }
@@ -386,6 +421,38 @@ export class SshEntryTransport {
   /** `prefetch SLUG` with the image on standard input: the host fetches the image ahead of any creation. */
   prefetch(slug: string, image: string): Promise<SshEntryReply> {
     return this.sendImage('prefetch', slug, image, PREFETCH_TIMEOUT_MS);
+  }
+
+  /**
+   * `prefetch SLUG` with the offline proof as one JSON object on standard input (the host's form
+   * when its offline switch is on): the image, and the manifest and bundle as base64. Size is
+   * checked by `proofRequestBody` before a process starts.
+   */
+  prefetchWithProof(slug: string, image: string, proof: OfflineProof): Promise<SshEntryReply> {
+    let argv: string[];
+    let input: Buffer;
+    try {
+      if (!this.verbs.includes('prefetch')) {
+        throw new SshTransportRefusedError(
+          'invalid-request',
+          'The verb is not one the host accepts.'
+        );
+      }
+      if (typeof slug !== 'string' || !SLUG.test(slug)) {
+        throw new SshTransportRefusedError('invalid-request', 'The slug is not a valid slot name.');
+      }
+      if (!IMAGE_REFERENCE.test(image)) {
+        throw new SshTransportRefusedError(
+          'invalid-request',
+          'The image is not one digest-pinned reference.'
+        );
+      }
+      input = Buffer.from(proofRequestBody(image, proof), 'utf8');
+      argv = this.argvFor('prefetch', slug);
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error('invalid request'));
+    }
+    return this.run(argv, input, PREFETCH_TIMEOUT_MS);
   }
 
   private encode(payload: Readonly<Record<string, unknown>> | undefined): Buffer | undefined {

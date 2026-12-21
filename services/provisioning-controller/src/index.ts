@@ -88,6 +88,16 @@ export {
 } from './generatedSecrets.js';
 export type { SshEndpoint, SshEntryConfig } from './sshEntryTransport.js';
 export { FileSlotKeys, generateOpenSshPair } from './slotKeys.js';
+export {
+  ATTESTATIONS_PREFIX,
+  AwsCliProofStore,
+  HostProofRefusedError,
+  MAX_PROOF_REQUEST_BYTES,
+  ProofRefusedError,
+  proofRequestBody,
+  readOfflineProof,
+} from './offlineProof.js';
+export type { OfflineProof, ProofObjectStore, ProofReason } from './offlineProof.js';
 export type { OpenSshPair, SlotKeys } from './slotKeys.js';
 export {
   SlotDeployHost,

@@ -1,7 +1,13 @@
 import { PermanentStepError } from './errors.js';
+import {
+  HostProofRefusedError,
+  hostRefusalWord,
+  readOfflineProof,
+  type ProofObjectStore,
+} from './offlineProof.js';
 import type { HostEntryPoint, StepRequest } from './executePorts.js';
 import type { SlotKeys } from './slotKeys.js';
-import type { SshEntryReply } from './sshEntryTransport.js';
+import type { SshEntryReply, SshEntryTransport } from './sshEntryTransport.js';
 import { ENTRY_EXIT } from './tenantEntryHost.js';
 
 /**
@@ -60,6 +66,15 @@ export interface SlotDeployHostOptions {
   readonly fallback: HostEntryPoint;
   /** The `sshEntry.requireImageBeforeDeploy` setting: off unless the deployment turns it on. */
   readonly requireImage?: boolean;
+  /**
+   * The offline attestation check (`sshEntry.offlineAttestation`): off unless configured. When set,
+   * the first deploy first reads the image's proof from the release-records store and sends it to
+   * the host's `prefetch`, and stops by name if the proof is refused or the host does not pass it.
+   */
+  readonly offlineAttestation?: {
+    readonly store: ProofObjectStore;
+    readonly transport: Pick<SshEntryTransport, 'prefetchWithProof'>;
+  };
 }
 
 /**
@@ -101,6 +116,9 @@ export class SlotDeployHost implements HostEntryPoint {
       throw new PermanentStepError('the register holds no image digest for the first deploy');
     }
     const image = `${TENANT_IMAGE}@${digest}`;
+    if (this.options.offlineAttestation !== undefined) {
+      await this.passOfflineProof(slot, digest, image, this.options.offlineAttestation);
+    }
     if (this.options.requireImage === true) await this.requireHeldImage(slot, image);
     const keyFile = await this.options.keys.privateKeyPath(slot);
     const code = await this.options.transport.deploy(keyFile, DEPLOY_ACCOUNT, image);
@@ -113,6 +131,33 @@ export class SlotDeployHost implements HostEntryPoint {
       );
     }
     throw new Error(`the deploy command failed (exit ${String(code)})`);
+  }
+
+  /**
+   * Reads the image's proof, then has the host verify it offline through `prefetch`. Any refusal of
+   * the proof stops the plan before the host is asked; a host that does not pass it stops the plan
+   * by the host's own word. Only the host's `prefetch=done` with exit 0 lets the deploy go on.
+   */
+  private async passOfflineProof(
+    slot: string,
+    digest: string,
+    image: string,
+    attestation: NonNullable<SlotDeployHostOptions['offlineAttestation']>
+  ): Promise<void> {
+    const proof = await readOfflineProof(attestation.store, digest);
+    const reply = await attestation.transport.prefetchWithProof(slot, image, proof);
+    const lines = reply.stdout.split('\n').map((line) => line.replace(/\r$/, ''));
+    if (reply.code === 0 && lines.includes('prefetch=done')) {
+      // A pass is the host's own line for this digest; `prefetch=done` alone is not a pass.
+      if (lines.includes(`attestation=pass digest=${digest}`)) return;
+      throw new PermanentStepError(
+        `the app host did not print attestation=pass for ${digest}; the first deploy was not started.`
+      );
+    }
+    if (reply.code === 1) {
+      throw new HostProofRefusedError(hostRefusalWord(reply.stdout, reply.stderr));
+    }
+    throw new Error(`the app host did not confirm the offline proof (exit ${String(reply.code)})`);
   }
 
   /** Refuses, before any deploy starts, unless the host reports that it holds `image`. */
