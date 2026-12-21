@@ -228,7 +228,7 @@ jobs:
         working-directory: services/export-bundler
         run: |
           pnpm install --frozen-lockfile
-          node --test test/image/*.test.mjs test/image/promotionUpload.image.test.ts
+          node --test test/image/*.test.mjs test/image/promotionUpload.image.test.ts test/image/siteImportRunner.image.test.ts
           pnpm exec vitest run --config vitest.image.config.ts
         env:
           IMAGE: ghost-platform:ci

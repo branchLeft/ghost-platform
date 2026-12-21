@@ -19,6 +19,7 @@ import {
   type UploadRequest,
   type Uploader,
 } from '../../src/promotionUpload.ts';
+import { mediaFile } from '../helpers/media.ts';
 
 const PASSWORD = 'Xk9-promotion-upload-image-test-1234';
 const REPORT = 'files/report.pdf';
@@ -46,7 +47,7 @@ function makePng(shade: number): Buffer {
   ]);
 }
 
-const MEDIA: MediaFile[] = [
+const MEDIA_BYTES: { rel: string; data: Buffer }[] = [
   { rel: HERO, data: makePng(10) },
   { rel: PHOTO, data: makePng(200) },
   {
@@ -55,6 +56,7 @@ const MEDIA: MediaFile[] = [
   },
   { rel: 'images/2026/11/unused.png', data: makePng(99) },
 ];
+const MEDIA: MediaFile[] = MEDIA_BYTES.map((m) => mediaFile(m.rel, m.data));
 
 const sha256 = (data: Uint8Array): string => crypto.createHash('sha256').update(data).digest('hex');
 
@@ -86,7 +88,11 @@ async function freshGhost(email: string, extraEnv: Record<string, string> = {}) 
 function ghostUploader(admin: GhostAdmin, calls: UploadRequest[]): Uploader {
   return async (request) => {
     calls.push(request);
-    const form = multipart(request.filename, contentTypeOf(request.filename), request.data);
+    const form = multipart(
+      request.filename,
+      contentTypeOf(request.filename),
+      MEDIA_BYTES.find((m) => m.rel === request.rel)!.data
+    );
     const res = await admin.call('POST', `/${request.route}/upload/`, form.body, {
       'content-type': form.contentType,
     });

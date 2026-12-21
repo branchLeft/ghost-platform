@@ -12,7 +12,7 @@ import type { ManifestMediaFile, MediaFilesListing } from './manifest.js';
  *
  * - An original no content references is counted and left out; its path is
  *   named in the manifest inside the archive only.
- * - A file under `media` is listed with its size and checksum, never sent.
+ * - A referenced file under `media` (video, audio) is carried like an image or a file.
  * - Resized variants (`images/size/...`), the quarantine directory and
  *   anything a hold has not released are never carried; a non-file refuses
  *   the export by name.

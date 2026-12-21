@@ -10,6 +10,7 @@ import {
 } from '../../src/bundleReader.js';
 import { tarListing, tarMember } from '../helpers/age.js';
 import { bundleFiles, bundleTar } from '../helpers/promotionBundle.js';
+import { readAll } from '../helpers/media.js';
 
 describe('readTar', () => {
   it('reads back exactly what buildTar wrote, across block boundaries, agreeing with the system tar', () => {
@@ -102,10 +103,13 @@ describe('media entries', () => {
     ];
   }
 
-  it('a bundle carrying media reads back, each file as the manifest lists it', () => {
+  it('a bundle carrying media reads back, each file as the manifest lists it', async () => {
     const files = readTar(buildTar(withMedia(), 0));
     const { mediaFiles } = openBundle(files);
-    expect(mediaFiles.map((f) => [f.path, Buffer.from(f.data).toString()])).toEqual([
+    const read = await Promise.all(
+      mediaFiles.map(async (f) => [f.path, (await readAll(f.open())).toString()])
+    );
+    expect(read).toEqual([
       ['content/images/2026/a.png', 'PNG-A'],
       ['content/files/b.pdf', 'PDF-B'],
     ]);

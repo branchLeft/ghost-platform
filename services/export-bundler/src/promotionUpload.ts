@@ -10,24 +10,28 @@
  * uploaded. The caller keeps the returned map as its record between runs.
  *
  * Pure with respect to I/O: the uploader and the address check are injected,
- * and nothing here reads or writes a file.
+ * and nothing here reads or writes a file (a file's bytes are only streamed by the uploader).
  */
 
+import type { Readable } from 'node:stream';
 import type { UploadMap } from './promotionRewrite.js';
 
-export type UploadRoute = 'images' | 'files';
+export type UploadRoute = 'images' | 'media' | 'files';
 
 /** One carried media file: its path under the demo's content folder, e.g. `images/2026/11/hero.jpg`. */
 export interface MediaFile {
   readonly rel: string;
-  readonly data: Uint8Array;
+  readonly size: number;
+  /** A fresh stream of the file's bytes; a large file is read as it is sent, never held whole. */
+  open(): Readable;
 }
 
 export interface UploadRequest {
   readonly route: UploadRoute;
   readonly rel: string;
   readonly filename: string;
-  readonly data: Uint8Array;
+  readonly size: number;
+  open(): Readable;
 }
 
 export type UploadAnswer =
@@ -94,8 +98,11 @@ export class ScannerRefusedError extends Error {
   }
 }
 
+/** Images to the images route, video and audio to the media route, every other file to the files route. */
 function routeOf(rel: string): UploadRoute {
-  return rel.startsWith('images/') ? 'images' : 'files';
+  if (rel.startsWith('images/')) return 'images';
+  if (rel.startsWith('media/')) return 'media';
+  return 'files';
 }
 
 function filenameOf(rel: string): string {
@@ -127,7 +134,8 @@ export async function uploadPromotionMedia(
       route: routeOf(rel),
       rel,
       filename: filenameOf(rel),
-      data: file.data,
+      size: file.size,
+      open: file.open,
     });
     if (answer.ok === false) {
       if (answer.refusedByScanner) {

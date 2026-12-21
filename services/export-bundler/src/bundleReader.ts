@@ -1,5 +1,8 @@
 import type { ArchiveFile } from './archive.js';
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { open as openFile, stat } from 'node:fs/promises';
+import { Readable } from 'node:stream';
 import { isMediaEntryName, isSafeEntryName } from './entryNames.js';
 import type { ManifestMediaFile } from './manifest.js';
 import { MEMBERS_CSV_ENTRY, MEMBERS_ENTRY } from './extensions.js';
@@ -58,6 +61,29 @@ function checksumOk(header: Buffer): boolean {
   return sum === stored;
 }
 
+/** One tar header, checked: the entry's name and size, or `undefined` for the zero block that ends the archive. */
+function parseHeader(
+  header: Buffer,
+  seen: Set<string>
+): { name: string; size: number } | undefined {
+  if (isZeroBlock(header)) return undefined;
+  if (!checksumOk(header)) throw new BundleReadError('tar header checksum does not match');
+  const prefix = cString(header, 345, 155);
+  const name = prefix === '' ? cString(header, 0, 100) : `${prefix}/${cString(header, 0, 100)}`;
+  // One check for the flat names and the media paths alike: anything that
+  // could leave the bundle, or that this package would never have written.
+  if (!isSafeEntryName(name)) {
+    throw new BundleReadError(`unsafe tar entry name: ${JSON.stringify(name)}`);
+  }
+  const kind = String.fromCharCode(header[156]!);
+  if (kind !== '0' && kind !== '\0') {
+    throw new BundleReadError(`tar entry ${name} is not a regular file`);
+  }
+  if (seen.has(name)) throw new BundleReadError(`duplicate tar entry: ${name}`);
+  seen.add(name);
+  return { name, size: octal(header, 124, 12, 'size') };
+}
+
 /**
  * Reads exactly what `buildTar` writes: plain ustar, regular files, names
  * from the safe set (flat, or a media path split across ustar's prefix). Anything else is refused rather than skipped, so a
@@ -71,34 +97,94 @@ export function readTar(tar: Buffer): ArchiveFile[] {
     if (offset + BLOCK > tar.length) throw new BundleReadError('tar ends before its terminator');
     const header = tar.subarray(offset, offset + BLOCK);
     offset += BLOCK;
-    if (isZeroBlock(header)) {
+    const entryHeader = parseHeader(header, seen);
+    if (entryHeader === undefined) {
       if (offset + BLOCK > tar.length || !isZeroBlock(tar.subarray(offset, offset + BLOCK))) {
         throw new BundleReadError('tar terminator is incomplete');
       }
       return files;
     }
-    if (!checksumOk(header)) throw new BundleReadError('tar header checksum does not match');
-    const prefix = cString(header, 345, 155);
-    const name = prefix === '' ? cString(header, 0, 100) : `${prefix}/${cString(header, 0, 100)}`;
-    // One check for the flat names and the media paths alike: anything that
-    // could leave the bundle, or that this package would never have written.
-    if (!isSafeEntryName(name)) {
-      throw new BundleReadError(`unsafe tar entry name: ${JSON.stringify(name)}`);
-    }
-    const kind = String.fromCharCode(header[156]!);
-    if (kind !== '0' && kind !== '\0') {
-      throw new BundleReadError(`tar entry ${name} is not a regular file`);
-    }
-    if (seen.has(name)) throw new BundleReadError(`duplicate tar entry: ${name}`);
-    seen.add(name);
-    const size = octal(header, 124, 12, 'size');
+    const { name, size } = entryHeader;
     if (offset + size > tar.length) throw new BundleReadError(`tar entry ${name} is truncated`);
     files.push({ name, data: Buffer.from(tar.subarray(offset, offset + size)) });
     offset += Math.ceil(size / BLOCK) * BLOCK;
   }
 }
 
-/** RFC 4180 records: quoted fields may hold commas, doubled quotes and line breaks. */
+/** A media entry of a tar still on disk: its size and checksum are known, its bytes are read when asked for. */
+export interface MediaEntry {
+  readonly name: string;
+  readonly size: number;
+  readonly sha256: string;
+  /** A fresh stream of the entry's bytes, read from the file as it is consumed. */
+  open(): Readable;
+}
+
+export interface TarFile {
+  /** Every entry but the media, in memory: the JSON and CSV parts are small. */
+  readonly files: ArchiveFile[];
+  readonly media: MediaEntry[];
+}
+
+function entryStream(path: string, start: number, size: number): Readable {
+  return size === 0 ? Readable.from([]) : createReadStream(path, { start, end: start + size - 1 });
+}
+
+async function sha256Of(stream: Readable): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of stream) hash.update(chunk as Buffer);
+  return hash.digest('hex');
+}
+
+/**
+ * Reads the same tar as `readTar`, from a file, with the same checks, without holding it whole: a
+ * media entry is hashed as a stream and left on disk, and every other entry is read into memory.
+ * The bundle's size is no longer the program's memory; only its largest non-media entry is.
+ */
+export async function readTarFile(path: string): Promise<TarFile> {
+  const total = (await stat(path)).size;
+  const handle = await openFile(path, 'r');
+  const files: ArchiveFile[] = [];
+  const media: MediaEntry[] = [];
+  const seen = new Set<string>();
+  try {
+    const readAt = async (offset: number, length: number): Promise<Buffer> => {
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, offset);
+      return buffer.subarray(0, bytesRead);
+    };
+    let offset = 0;
+    for (;;) {
+      if (offset + BLOCK > total) throw new BundleReadError('tar ends before its terminator');
+      const header = await readAt(offset, BLOCK);
+      offset += BLOCK;
+      const entryHeader = parseHeader(header, seen);
+      if (entryHeader === undefined) {
+        if (offset + BLOCK > total || !isZeroBlock(await readAt(offset, BLOCK))) {
+          throw new BundleReadError('tar terminator is incomplete');
+        }
+        return { files, media };
+      }
+      const { name, size } = entryHeader;
+      if (offset + size > total) throw new BundleReadError(`tar entry ${name} is truncated`);
+      if (isMediaEntryName(name)) {
+        const start = offset;
+        media.push({
+          name,
+          size,
+          sha256: await sha256Of(entryStream(path, start, size)),
+          open: () => entryStream(path, start, size),
+        });
+      } else {
+        files.push({ name, data: await readAt(offset, size) });
+      }
+      offset += Math.ceil(size / BLOCK) * BLOCK;
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -157,10 +243,17 @@ export interface ExportBundle {
   readonly memberTiers: readonly ExpectedMemberTiers[];
   /** The media files the bundle carries, each checked against the manifest's path, size and checksum. */
   readonly mediaFiles: readonly CarriedMediaFile[];
+  /** The members as the export read them (members.json), with each member's newsletter ids. */
+  readonly members: readonly Row[];
+  /** The source's newsletters, from the content export: the id the source gave and the slug. */
+  readonly newsletters: readonly { readonly id: string; readonly slug: string }[];
+  /** Referenced files the source did not hold at export, as `content/<path>`. Named, not carried. */
+  readonly danglingReferences: readonly string[];
 }
 
 export interface CarriedMediaFile extends ManifestMediaFile {
-  readonly data: Buffer;
+  /** A fresh stream of the file's bytes: read from the bundle's file as it is consumed, never held whole. */
+  open(): Readable;
 }
 
 type Row = Record<string, unknown>;
@@ -177,6 +270,22 @@ function parseJson(buffer: Buffer, name: string): unknown {
   } catch {
     throw new BundleRefusedError(`${name} is not JSON`);
   }
+}
+
+function newslettersOf(contentJson: Buffer): { id: string; slug: string }[] {
+  const parsed = parseJson(contentJson, CONTENT_ENTRY) as {
+    db?: { data?: { newsletters?: unknown } }[];
+  };
+  const rows = parsed?.db?.[0]?.data?.newsletters;
+  if (rows === undefined) return [];
+  if (!Array.isArray(rows))
+    throw new BundleRefusedError(`${CONTENT_ENTRY} holds no newsletter list`);
+  return (rows as Row[]).map((row) => {
+    if (typeof row.id !== 'string' || typeof row.slug !== 'string') {
+      throw new BundleRefusedError(`${CONTENT_ENTRY} has a newsletter with no id or slug`);
+    }
+    return { id: row.id, slug: row.slug };
+  });
 }
 
 function contentRows(contentJson: Buffer): { posts: number; pages: number } {
@@ -231,7 +340,8 @@ function tierSlugsOf(row: Row): string[] {
  */
 export function verifyMediaEntries(
   files: readonly ArchiveFile[],
-  manifest: { mediaFiles?: { files?: unknown } }
+  manifest: { mediaFiles?: { files?: unknown } },
+  streamed: readonly MediaEntry[] = []
 ): CarriedMediaFile[] {
   const listed = Array.isArray(manifest.mediaFiles?.files)
     ? (manifest.mediaFiles.files as ManifestMediaFile[])
@@ -239,22 +349,31 @@ export function verifyMediaEntries(
   const carriedListed = new Map(
     listed.filter((f) => f.status === 'carried').map((f) => [f.path, f])
   );
-  const out: CarriedMediaFile[] = [];
+  const entries: MediaEntry[] = [...streamed];
   for (const file of files) {
     if (!isMediaEntryName(file.name)) continue;
     const data = typeof file.data === 'string' ? Buffer.from(file.data, 'utf8') : file.data;
-    const expected = carriedListed.get(file.name);
+    entries.push({
+      name: file.name,
+      size: data.length,
+      sha256: createHash('sha256').update(data).digest('hex'),
+      open: () => Readable.from([data]),
+    });
+  }
+  const out: CarriedMediaFile[] = [];
+  for (const entry of entries) {
+    const expected = carriedListed.get(entry.name);
     if (
       expected === undefined ||
-      expected.size !== data.length ||
-      expected.sha256 !== createHash('sha256').update(data).digest('hex')
+      expected.size !== entry.size ||
+      expected.sha256 !== entry.sha256
     ) {
       throw new BundleRefusedError(
-        `media entry ${file.name} is not in the manifest, or is not the file it lists`
+        `media entry ${entry.name} is not in the manifest, or is not the file it lists`
       );
     }
-    carriedListed.delete(file.name);
-    out.push({ ...expected, data });
+    carriedListed.delete(entry.name);
+    out.push({ ...expected, open: entry.open });
   }
   if (carriedListed.size > 0) {
     throw new BundleRefusedError(
@@ -271,7 +390,10 @@ export function verifyMediaEntries(
  * say members were read in full. Comments do not make a bundle unimportable; media entries must
  * match the manifest's list of them. Refusal happens before anything is copied.
  */
-export function openBundle(files: readonly ArchiveFile[]): ExportBundle {
+export function openBundle(
+  files: readonly ArchiveFile[],
+  streamed: readonly MediaEntry[] = []
+): ExportBundle {
   const contentJson = entry(files, CONTENT_ENTRY);
   const membersCsv = entry(files, MEMBERS_CSV_ENTRY);
   const members = memberRows(entry(files, MEMBERS_ENTRY));
@@ -306,11 +428,18 @@ export function openBundle(files: readonly ArchiveFile[]): ExportBundle {
       ? []
       : [{ sourceId: typeof m.id === 'string' ? m.id : '', email: emailOf(m), tierSlugs }];
   });
+  const dangling = (manifest as { mediaFiles?: { danglingReferences?: unknown } }).mediaFiles
+    ?.danglingReferences;
   return {
     contentJson,
     membersCsv,
     counts: { ...contentRows(contentJson), members: members.length },
     memberTiers,
-    mediaFiles: verifyMediaEntries(files, manifest),
+    mediaFiles: verifyMediaEntries(files, manifest, streamed),
+    members,
+    newsletters: newslettersOf(contentJson),
+    danglingReferences: Array.isArray(dangling)
+      ? dangling.filter((d): d is string => typeof d === 'string')
+      : [],
   };
 }
