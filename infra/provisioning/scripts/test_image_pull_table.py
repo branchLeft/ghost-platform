@@ -27,6 +27,18 @@ def site_pairs(report: table.Report) -> set[tuple[str, str]]:
     return {(s.path, s.name) for s in report.sites}
 
 
+def host_pull_row(name: str = "portal-apps", path: str = "deploy/x.yml") -> table.Row:
+    return table.Row(
+        table.REPO_GHOST,
+        path,
+        name,
+        table.ROUTE_HOST_PULL,
+        table.CRED_REGISTRY_KEY,
+        "fixture",
+        pull_site=table.PullSite(table.REPO_GHOST, path),
+    )
+
+
 class PullSiteFixtureTests(unittest.TestCase):
     def test_unnamed_site_is_red_then_named_is_green(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -46,7 +58,7 @@ class PullSiteFixtureTests(unittest.TestCase):
                 "deploy/stack.yml",
                 "demo-edge",
                 table.ROUTE_NOT_PULL,
-                table.CRED_NONE_NO_PULL,
+                table.CRED_NOT_APPLICABLE,
                 "fixture",
             )
             green = table.check({table.REPO_GHOST: root}, rows=(row,))
@@ -61,7 +73,7 @@ class PullSiteFixtureTests(unittest.TestCase):
                 "gone/x.yml",
                 "mail-collector",
                 table.ROUTE_NOT_PULL,
-                table.CRED_NONE_NO_PULL,
+                table.CRED_NOT_APPLICABLE,
                 "fixture",
             )
             red = table.check({table.REPO_GHOST: root}, rows=(row,))
@@ -181,36 +193,31 @@ class DeclaredRowTests(unittest.TestCase):
             'sh verify.sh "ghcr.io/branchleft/$name@$digest"\n',
         )
 
+    def _declared(self, path: str = "rr/release.yml") -> table.Row:
+        return table.Row(
+            table.REPO_GHOST,
+            path,
+            "portal-apps",
+            table.ROUTE_CI_READ,
+            table.CRED_RUN_TOKEN,
+            "fixture",
+            declared=True,
+            how="built from a variable",
+            pull_site=table.PullSite(table.REPO_GHOST, path),
+        )
+
     def test_declared_row_is_green_without_a_literal_use(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self._release_tree(root)
-            row = table.Row(
-                table.REPO_GHOST,
-                "rr/release.yml",
-                "portal-apps",
-                table.ROUTE_CI_READ,
-                table.CRED_RUN_TOKEN,
-                "fixture",
-                declared=True,
-                how="built from a variable",
-            )
+            row = self._declared()
             report = table.check({table.REPO_GHOST: root}, rows=(row,))
             self.assertTrue(report.ok, "\n".join(report.lines()))
             self.assertEqual(report.sites, ())
 
     def test_declared_row_is_red_when_file_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            row = table.Row(
-                table.REPO_GHOST,
-                "rr/gone.yml",
-                "portal-apps",
-                table.ROUTE_CI_READ,
-                table.CRED_RUN_TOKEN,
-                "fixture",
-                declared=True,
-                how="built from a variable",
-            )
+            row = self._declared("rr/gone.yml")
             report = table.check({table.REPO_GHOST: Path(tmp)}, rows=(row,))
             self.assertEqual(report.stale, (row,))
 
@@ -218,18 +225,170 @@ class DeclaredRowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write(root, "rr/release.yml", "name=portal-apps-extra\n")
-            row = table.Row(
+            row = self._declared()
+            report = table.check({table.REPO_GHOST: root}, rows=(row,))
+            self.assertEqual(report.stale, (row,))
+
+    def test_declared_row_does_not_answer_a_literal_use(self) -> None:
+        # Red without the literal-only lookup: the declared row alone hid this use.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(
+                root,
+                "rr/release.yml",
+                f"image: ghcr.io/branchleft/portal-apps@{DIGEST}\n",
+            )
+            declared_only = check_with(root, (self._declared(),))
+            self.assertEqual(
+                site_pairs_of(declared_only), {("rr/release.yml", "portal-apps")}
+            )
+            self.assertEqual(
+                len(declared_only.unnamed), 1, "\n".join(declared_only.lines())
+            )
+            literal = table.Row(
                 table.REPO_GHOST,
                 "rr/release.yml",
                 "portal-apps",
                 table.ROUTE_CI_READ,
                 table.CRED_RUN_TOKEN,
                 "fixture",
-                declared=True,
-                how="built from a variable",
+                pull_site=table.PullSite(table.REPO_GHOST, "rr/release.yml"),
             )
-            report = table.check({table.REPO_GHOST: root}, rows=(row,))
-            self.assertEqual(report.stale, (row,))
+            green = check_with(root, (self._declared(), literal))
+            self.assertTrue(green.ok, "\n".join(green.lines()))
+
+
+def check_with(root: Path, rows: tuple[table.Row, ...]) -> table.Report:
+    return table.check({table.REPO_GHOST: root}, rows=rows)
+
+
+def site_pairs_of(report: table.Report) -> set[tuple[str, str]]:
+    return site_pairs(report)
+
+
+class PullRowRuleTests(unittest.TestCase):
+    def test_pull_route_without_a_pull_site_is_red_then_given_is_green(self) -> None:
+        bare = table.Row(
+            table.REPO_GHOST,
+            "deploy/x.yml",
+            "portal-apps",
+            table.ROUTE_HOST_PULL,
+            table.CRED_REGISTRY_KEY,
+            "fixture",
+        )
+        problems = table.table_problems((bare,), (), complete=False)
+        self.assertIn("needs a pull_site", "\n".join(problems))
+        self.assertEqual(
+            table.table_problems((host_pull_row(),), (), complete=False), ()
+        )
+
+    def test_named_only_row_with_a_credential_is_red_then_not_applicable_is_green(
+        self,
+    ) -> None:
+        row = table.Row(
+            table.REPO_GHOST,
+            "deploy/x.yml",
+            "portal-apps",
+            table.ROUTE_NOT_PULL,
+            table.CRED_RUN_TOKEN,
+            "fixture",
+        )
+        problems = table.table_problems((row,), (), complete=False)
+        self.assertIn(
+            "named only, so its credential must be 'not applicable'",
+            "\n".join(problems),
+        )
+        fixed = table.Row(
+            table.REPO_GHOST,
+            "deploy/x.yml",
+            "portal-apps",
+            table.ROUTE_NOT_PULL,
+            table.CRED_NOT_APPLICABLE,
+            "fixture",
+        )
+        self.assertEqual(table.table_problems((fixed,), (), complete=False), ())
+
+    def test_pull_route_with_not_applicable_credential_is_red(self) -> None:
+        row = table.Row(
+            table.REPO_GHOST,
+            "deploy/x.yml",
+            "portal-apps",
+            table.ROUTE_CI_PULL,
+            table.CRED_NOT_APPLICABLE,
+            "fixture",
+            pull_site=table.PullSite(table.REPO_GHOST, "deploy/x.yml"),
+        )
+        problems = table.table_problems((row,), (), complete=False)
+        self.assertIn("needs the credential its pull sends", "\n".join(problems))
+
+    def test_named_only_row_with_a_pull_site_is_red(self) -> None:
+        row = table.Row(
+            table.REPO_GHOST,
+            "deploy/x.yml",
+            "portal-apps",
+            table.ROUTE_NOT_PULL,
+            table.CRED_NOT_APPLICABLE,
+            "fixture",
+            pull_site=table.PullSite(table.REPO_GHOST, "deploy/x.yml"),
+        )
+        problems = table.table_problems((row,), (), complete=False)
+        self.assertIn("named only, so it names no pull site", "\n".join(problems))
+
+    def test_pull_site_file_missing_from_its_tree_is_red_then_present_is_green(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, "deploy/x.yml", "image: portal-apps\n")
+            row = table.Row(
+                table.REPO_GHOST,
+                "deploy/x.yml",
+                "portal-apps",
+                table.ROUTE_HOST_PULL,
+                table.CRED_REGISTRY_KEY,
+                "fixture",
+                pull_site=table.PullSite(table.REPO_GHOST, "deploy/pull.sh"),
+            )
+            red = table.check({table.REPO_GHOST: root}, rows=(row,))
+            self.assertEqual(red.missing_sites, (row,))
+            self.assertIn(
+                "MISSING PULL SITE ghost-platform:deploy/pull.sh",
+                "\n".join(red.lines()),
+            )
+            write(root, "deploy/pull.sh", "docker pull x\n")
+            green = table.check({table.REPO_GHOST: root}, rows=(row,))
+            self.assertEqual(green.missing_sites, ())
+
+
+class CompletenessTests(unittest.TestCase):
+    def test_image_with_no_recorded_pull_is_red_then_recorded_is_green(self) -> None:
+        rows = tuple(
+            host_pull_row(name) for name in table.DERIVED_NAMES if name != "demo-edge"
+        )
+        red = table.table_problems(rows, (), complete=True)
+        self.assertEqual(
+            red, ("demo-edge: no row or unchecked entry records a pull of it",)
+        )
+        pull = table.UncheckedPull(
+            "demo-edge",
+            "a fixture reader",
+            table.ROUTE_PERSON_PULL,
+            table.CRED_PERSON,
+            "fixture",
+        )
+        self.assertEqual(table.table_problems(rows, (pull,), complete=True), ())
+
+    def test_unchecked_entry_must_be_a_pull_with_a_credential(self) -> None:
+        bad = table.UncheckedPull(
+            "demo-edge",
+            "a fixture",
+            table.ROUTE_NOT_PULL,
+            table.CRED_NOT_APPLICABLE,
+            "fixture",
+        )
+        problems = "\n".join(table.table_problems((), (bad,), complete=False))
+        self.assertIn("route must be a pull route", problems)
+        self.assertIn("credential must name the credential its pull sends", problems)
 
 
 class OtherTreeEnvironmentTests(unittest.TestCase):
@@ -258,6 +417,7 @@ class OtherTreeEnvironmentTests(unittest.TestCase):
         report = table.check({table.REPO_SHARED: Path(raw)})
         self.assertEqual(report.unnamed, (), "\n".join(report.lines()))
         self.assertEqual(report.stale, (), "\n".join(report.lines()))
+        self.assertEqual(report.missing_sites, (), "\n".join(report.lines()))
 
     def test_github_workflows_rows_are_held_when_its_tree_is_given(self) -> None:
         raw = os.environ.get(table.WORKFLOWS_TREE_ENV, "")
@@ -268,13 +428,18 @@ class OtherTreeEnvironmentTests(unittest.TestCase):
         report = table.check({table.REPO_WORKFLOWS: Path(raw)})
         self.assertEqual(report.unnamed, (), "\n".join(report.lines()))
         self.assertEqual(report.stale, (), "\n".join(report.lines()))
+        self.assertEqual(report.missing_sites, (), "\n".join(report.lines()))
 
 
 class RealTreeTests(unittest.TestCase):
     def test_ghost_platform_tree_has_a_row_for_every_use(self) -> None:
-        report = table.check({table.REPO_GHOST: table.default_ghost_root()})
+        report = table.check(
+            {table.REPO_GHOST: table.default_ghost_root()}, complete=True
+        )
         self.assertEqual(report.unnamed, (), "\n".join(report.lines()))
         self.assertEqual(report.stale, (), "\n".join(report.lines()))
+        self.assertEqual(report.missing_sites, (), "\n".join(report.lines()))
+        self.assertEqual(report.table_errors, (), "\n".join(report.lines()))
 
 
 class TableShapeTests(unittest.TestCase):

@@ -1,12 +1,16 @@
 """Table of uses of the five derived images, and the scanner that checks it.
 
-Each row says where a file uses one of the five derived images, by which
-route, and with what kind of credential. A row can also be declared: it names
-a file that builds the image name from a variable. The rules, the files not
-counted and the known limits are in image_pull_table.md beside this file.
+Each row says where a file uses one of the five derived images, and what pull
+that use causes: its route (which host, job or person pulls or reads the image)
+and the kind of credential that pull sends. A row can also be declared: it
+names a file that builds the image name from a variable. Pulls the scanner
+cannot see from any file are kept by hand in UNCHECKED_PULLS. The rules, the
+files not counted and the known limits are in image_pull_table.md beside this
+file.
 
 check() returns a Report. test_image_pull_table.py fails on a use with no row,
-and on a row that no longer matches the tree.
+on a row that no longer matches the tree, on a row that names no pull site or
+no credential, and (with complete=True) on an image with no pull recorded.
 """
 
 from __future__ import annotations
@@ -33,41 +37,52 @@ ALL_REPOS: tuple[str, ...] = (REPO_GHOST, REPO_SHARED, REPO_WORKFLOWS)
 SHARED_TREE_ENV = "SHARED_INFRA_TREE"
 WORKFLOWS_TREE_ENV = "GITHUB_WORKFLOWS_TREE"
 
-ROUTE_HOST_PUSH = "pushed to a host by the control plane"
-ROUTE_CI_PULL = "pulled by a CI job"
-ROUTE_CI_READ = "read by a CI job (registry digest lookup or attestation check)"
-ROUTE_CI_BUILD = "built and pushed by its own CI job"
-ROUTE_SCRIPT_RUN = "run by a script (docker run)"
-ROUTE_PASSED_ON = "passed on as an image name, not run by this file"
-ROUTE_NOT_PULL = "named, not pulled (check, placeholder, example, pin or record)"
+ROUTE_CI_PULL = "pulled by CI"
+ROUTE_CI_READ = "read by digest by CI (no layers pulled)"
+ROUTE_HOST_PULL = "pulled by a host"
+ROUTE_HOST_READ = "read by digest by a host (no layers pulled)"
+ROUTE_CONTROL_PULL = "pulled by the control plane, then pushed to a host"
+ROUTE_PERSON_PULL = "pulled by a person at a workstation"
+ROUTE_NOT_PULL = "named only (nothing pulls because of this line)"
 ROUTES: frozenset[str] = frozenset(
     {
-        ROUTE_HOST_PUSH,
         ROUTE_CI_PULL,
         ROUTE_CI_READ,
-        ROUTE_CI_BUILD,
-        ROUTE_SCRIPT_RUN,
-        ROUTE_PASSED_ON,
+        ROUTE_HOST_PULL,
+        ROUTE_HOST_READ,
+        ROUTE_CONTROL_PULL,
+        ROUTE_PERSON_PULL,
         ROUTE_NOT_PULL,
     }
 )
+PULL_ROUTES: frozenset[str] = frozenset(
+    {ROUTE_CI_PULL, ROUTE_HOST_PULL, ROUTE_CONTROL_PULL, ROUTE_PERSON_PULL}
+)
 
 CRED_RUN_TOKEN = "the run's own token"
-CRED_RUN_TOKEN_PUSH = "the run's own token (push)"
-CRED_ANON = "none (anonymous token request)"
-CRED_NONE_PUSH = "none on the host (the control plane pushes)"
-CRED_NOT_IN_FILE = "not stated in the file"
-CRED_NONE_NO_PULL = "none (no pull)"
+CRED_REGISTRY_KEY = "the registry read key on the host"
+CRED_PERSON = "a person's own registry sign-in"
+CRED_ANON = "none (anonymous)"
+CRED_NOT_ESTABLISHED = "not established"
+CRED_NOT_APPLICABLE = "not applicable (named only)"
 CREDENTIALS: frozenset[str] = frozenset(
     {
         CRED_RUN_TOKEN,
-        CRED_RUN_TOKEN_PUSH,
+        CRED_REGISTRY_KEY,
+        CRED_PERSON,
         CRED_ANON,
-        CRED_NONE_PUSH,
-        CRED_NOT_IN_FILE,
-        CRED_NONE_NO_PULL,
+        CRED_NOT_ESTABLISHED,
+        CRED_NOT_APPLICABLE,
     }
 )
+
+
+@dataclass(frozen=True)
+class PullSite:
+    """The repository and file where the pull or read command itself runs."""
+
+    repo: str
+    path: str
 
 
 @dataclass(frozen=True)
@@ -80,26 +95,53 @@ class Row:
     consumer: str
     declared: bool = False
     how: str = ""
+    pull_site: PullSite | None = None
 
+
+@dataclass(frozen=True)
+class UncheckedPull:
+    """A pull no file in a scanned tree names: kept by hand, not tied to a file."""
+
+    image: str
+    who: str
+    route: str
+    credential: str
+    note: str
+
+
+_ACTION_PULL = PullSite(REPO_WORKFLOWS, ".github/actions/image-scan/action.yml")
+_RESOLVE_READ = PullSite(REPO_GHOST, "scripts/resolve-published-image.sh")
+_RELEASE_FETCH = PullSite(
+    REPO_GHOST, "services/release-record/attestation/offline_bundle.py"
+)
+_RESTORE_PULL = PullSite(REPO_GHOST, "infra/provisioning/scripts/restore_drill.py")
+_BROKER_PULL = PullSite(REPO_GHOST, "services/broker/src/controlPlaneImagePush.ts")
+_CONTROL_DB_PULL = PullSite(
+    REPO_SHARED, "ansible/roles/control_plane_db/tasks/_image.yml"
+)
+_VERIFY_READ = PullSite(REPO_GHOST, "scripts/verify-image-attestation.sh")
 
 ROWS: tuple[Row, ...] = (
-    # ghost-platform: build workflows push the image and pin its digest.
+    # ghost-platform: each build workflow pushes its image, then its scan job
+    # pulls it with the run's token through the shared scan action.
     Row(
         REPO_GHOST,
         ".github/workflows/demo-edge-image.yml",
         "demo-edge",
-        ROUTE_CI_BUILD,
+        ROUTE_CI_PULL,
         CRED_RUN_TOKEN,
-        "build, push and attest; the registry-pull job logs in with the run's "
-        "token and pulls the pinned digest",
+        "pushes, then its registry-pull job logs in with the run's token and pulls "
+        "the pushed digest; the scan job pulls it too",
+        pull_site=PullSite(REPO_GHOST, ".github/workflows/demo-edge-image.yml"),
     ),
     Row(
         REPO_GHOST,
         ".github/workflows/drain-sidecar-image.yml",
         "drain-sidecar",
-        ROUTE_CI_BUILD,
-        CRED_RUN_TOKEN_PUSH,
-        "build, push and attest",
+        ROUTE_CI_PULL,
+        CRED_RUN_TOKEN,
+        "pushes, then the scan job pulls the pushed digest with the run's token",
+        pull_site=_ACTION_PULL,
     ),
     Row(
         REPO_GHOST,
@@ -107,31 +149,38 @@ ROWS: tuple[Row, ...] = (
         "portal-apps",
         ROUTE_CI_READ,
         CRED_ANON,
-        "digest lookup before the attestation check",
+        "digest lookup from the newest publish run, before the attestation check; "
+        "the anonymous token request is the read",
+        pull_site=_RESOLVE_READ,
     ),
     Row(
         REPO_GHOST,
         ".github/workflows/mail-collector-image.yml",
         "mail-collector",
-        ROUTE_CI_BUILD,
-        CRED_RUN_TOKEN_PUSH,
-        "build, push and attest",
+        ROUTE_CI_PULL,
+        CRED_RUN_TOKEN,
+        "pushes, then the scan job pulls the pushed digest with the run's token",
+        pull_site=_ACTION_PULL,
     ),
     Row(
         REPO_GHOST,
         ".github/workflows/portal-apps-image.yml",
         "portal-apps",
-        ROUTE_CI_BUILD,
-        CRED_RUN_TOKEN_PUSH,
-        "build and run its tests locally, push and attest",
+        ROUTE_CI_PULL,
+        CRED_RUN_TOKEN,
+        "builds and tests locally, pushes, then the scan job pulls the pushed "
+        "digest with the run's token",
+        pull_site=_ACTION_PULL,
     ),
     Row(
         REPO_GHOST,
         ".github/workflows/recovery-image.yml",
         "db-recovery",
-        ROUTE_CI_BUILD,
-        CRED_RUN_TOKEN_PUSH,
-        "build and verify, push and attest",
+        ROUTE_CI_PULL,
+        CRED_RUN_TOKEN,
+        "builds and verifies, pushes, then the scan job pulls the pushed digest "
+        "with the run's token",
+        pull_site=_ACTION_PULL,
     ),
     Row(
         REPO_GHOST,
@@ -144,6 +193,15 @@ ROWS: tuple[Row, ...] = (
         declared=True,
         how="a path is set to branchleft/portal-apps, and the name is built "
         'as "ghcr.io/$path"',
+        pull_site=PullSite(REPO_GHOST, ".github/workflows/portal-apps-journey.yml"),
+    ),
+    Row(
+        REPO_GHOST,
+        ".github/workflows/portal-apps-journey.yml",
+        "portal-apps",
+        ROUTE_NOT_PULL,
+        CRED_NOT_APPLICABLE,
+        "text of a workflow_dispatch input description; no step reads it",
     ),
     Row(
         REPO_GHOST,
@@ -151,10 +209,11 @@ ROWS: tuple[Row, ...] = (
         "portal-apps",
         ROUTE_CI_READ,
         CRED_RUN_TOKEN,
-        "attestation check by digest, with the run's token in GH_TOKEN",
+        "attestation objects read by digest after a login with the run's token",
         declared=True,
         how="a loop reads each name from an input list; a case arm maps it to "
         'its workflow; the reference is "ghcr.io/branchleft/$name"',
+        pull_site=_RELEASE_FETCH,
     ),
     Row(
         REPO_GHOST,
@@ -162,81 +221,97 @@ ROWS: tuple[Row, ...] = (
         "demo-edge",
         ROUTE_CI_READ,
         CRED_RUN_TOKEN,
-        "attestation check by digest, with the run's token in GH_TOKEN",
+        "attestation objects read by digest after a login with the run's token",
         declared=True,
         how="the same loop and case arm as the portal-apps row",
+        pull_site=_RELEASE_FETCH,
     ),
     Row(
         REPO_GHOST,
         "control/provision/restore-drill.env.example",
         "db-recovery",
-        ROUTE_NOT_PULL,
-        CRED_NONE_NO_PULL,
-        "example environment for the restore drill",
+        ROUTE_HOST_PULL,
+        CRED_REGISTRY_KEY,
+        "the restore drill pulls the image its environment file names, with the "
+        "registry key's directory set by its unit drop-in; the digests here are "
+        "placeholders",
+        pull_site=_RESTORE_PULL,
     ),
     Row(
         REPO_GHOST,
         "control/provision/restore-drill.env.example",
         "drain-sidecar",
-        ROUTE_NOT_PULL,
-        CRED_NONE_NO_PULL,
-        "example environment for the restore drill",
+        ROUTE_HOST_PULL,
+        CRED_REGISTRY_KEY,
+        "the restore drill pulls the image its environment file names, with the "
+        "registry key's directory set by its unit drop-in; the digest here is a "
+        "placeholder",
+        pull_site=_RESTORE_PULL,
     ),
     Row(
         REPO_GHOST,
         "infra/provisioning/scripts/prove-restore-drill.sh",
         "db-recovery",
-        ROUTE_SCRIPT_RUN,
-        CRED_NOT_IN_FILE,
-        "restore proof: runs the image and passes it to the drill",
+        ROUTE_PERSON_PULL,
+        CRED_NOT_ESTABLISHED,
+        "the local proof runs the drill, which pulls this digest; the script does "
+        "not set the credential and the caller is not in the trees",
+        pull_site=_RESTORE_PULL,
     ),
     Row(
         REPO_GHOST,
         "infra/provisioning/scripts/prove-restore-drill.sh",
         "drain-sidecar",
-        ROUTE_PASSED_ON,
-        CRED_NONE_NO_PULL,
-        "restore proof: passes the image to the drill",
+        ROUTE_PERSON_PULL,
+        CRED_NOT_ESTABLISHED,
+        "the local proof passes this digest to the drill, which pulls it; the "
+        "credential is not set in the script",
+        pull_site=_RESTORE_PULL,
     ),
     Row(
         REPO_GHOST,
         "services/broker/src/controlPlaneSidecarPush.ts",
         "drain-sidecar",
-        ROUTE_HOST_PUSH,
-        CRED_NONE_PUSH,
-        "the image reference the control plane pushes to the demo host",
+        ROUTE_CONTROL_PULL,
+        CRED_NOT_ESTABLISHED,
+        "the control plane pulls this digest before it pushes it to the demo host; "
+        "the pull runs with the process environment, which is not in the trees",
+        pull_site=_BROKER_PULL,
     ),
     # shared-infra: pins, checks and lists that name the images.
     Row(
         REPO_SHARED,
         "ansible/owner_vars/ops1.yml",
         "portal-apps",
-        ROUTE_NOT_PULL,
-        CRED_NONE_NO_PULL,
-        "pinned digest for the control-plane stack; this file pulls nothing",
+        ROUTE_HOST_PULL,
+        CRED_REGISTRY_KEY,
+        "the pinned digest the control-plane database role pulls on its host with the "
+        "host's registry configuration; the running control plane pulls the same digest "
+        "through its compose unit, which is not in the trees",
+        pull_site=_CONTROL_DB_PULL,
     ),
     Row(
         REPO_SHARED,
         "ansible/roles/mail_collector/defaults/main.yml",
         "mail-collector",
         ROUTE_NOT_PULL,
-        CRED_NONE_NO_PULL,
-        "role default: a zero-digest placeholder",
+        CRED_NOT_APPLICABLE,
+        "role default: a zero-digest placeholder the role refuses; the pulled pin is the owner's",
     ),
     Row(
         REPO_SHARED,
         "ansible/roles/mail_collector/meta/argument_specs.yml",
         "mail-collector",
         ROUTE_NOT_PULL,
-        CRED_NONE_NO_PULL,
-        "role argument spec: default and description",
+        CRED_NOT_APPLICABLE,
+        "role argument spec: default and description of the placeholder",
     ),
     Row(
         REPO_SHARED,
         "ansible/roles/mail_collector/tasks/main.yml",
         "mail-collector",
         ROUTE_NOT_PULL,
-        CRED_NONE_NO_PULL,
+        CRED_NOT_APPLICABLE,
         "role check: failure message",
     ),
     Row(
@@ -244,23 +319,40 @@ ROWS: tuple[Row, ...] = (
         "ansible/roles/mail_collector/vars/main.yml",
         "mail-collector",
         ROUTE_NOT_PULL,
-        CRED_NONE_NO_PULL,
+        CRED_NOT_APPLICABLE,
         "role vars: placeholder pin and its pattern",
+    ),
+    Row(
+        REPO_SHARED,
+        "ansible/roles/mail_collector/files/mail-collector.service",
+        "mail-collector",
+        ROUTE_HOST_PULL,
+        CRED_REGISTRY_KEY,
+        "the unit's docker run pulls the image unit.env names (set from the role's "
+        "pin) with DOCKER_CONFIG at the registry key's directory",
+        declared=True,
+        how="the run line takes ${MAIL_COLLECTOR_IMAGE} from unit.env; the bare "
+        "name appears as the container name and in the stop line",
+        pull_site=PullSite(
+            REPO_SHARED, "ansible/roles/mail_collector/files/mail-collector.service"
+        ),
     ),
     Row(
         REPO_SHARED,
         "ansible/images/carried_images.json",
         "demo-edge",
-        ROUTE_NOT_PULL,
-        CRED_NONE_NO_PULL,
-        "carry list: names the image",
+        ROUTE_CONTROL_PULL,
+        CRED_REGISTRY_KEY,
+        "the control host's listed-image timer pulls each listed image, with the registry key's "
+        "directory in its unit; the timer is off until the owner sets its command",
+        pull_site=_BROKER_PULL,
     ),
     Row(
         REPO_SHARED,
         "ansible/tools/host_look.py",
         "portal-apps",
         ROUTE_NOT_PULL,
-        CRED_NONE_NO_PULL,
+        CRED_NOT_APPLICABLE,
         "list of image repositories the host look recognises",
     ),
     Row(
@@ -268,25 +360,40 @@ ROWS: tuple[Row, ...] = (
         ".github/workflows/ci-config-validate.yml",
         "portal-apps",
         ROUTE_NOT_PULL,
-        CRED_NONE_NO_PULL,
-        "sets a zero-digest name in a job's environment; the file reads it nowhere",
+        CRED_NOT_APPLICABLE,
+        "sets a zero-digest name in a job's environment; compose config reads it "
+        "without pulling",
     ),
     Row(
         REPO_SHARED,
         "hetzner/provision/branchleft_deploy.py",
         "portal-apps",
-        ROUTE_NOT_PULL,
-        CRED_NONE_NO_PULL,
-        "deploy verifier: maps the image to its attested workflow",
+        ROUTE_HOST_READ,
+        CRED_REGISTRY_KEY,
+        "the host's verifier reads the attestation for the digest with the verifier's "
+        "environment, whose DOCKER_CONFIG is the registry key's directory",
+        pull_site=_VERIFY_READ,
     ),
-    # github-workflows: the image scan report counts the images it lists.
+    # github-workflows: the image-scan report pulls each image it lists.
     Row(
         REPO_WORKFLOWS,
         ".github/actions/image-scan/report-images.txt",
         "portal-apps",
-        ROUTE_NOT_PULL,
-        CRED_NONE_NO_PULL,
-        "list the image-scan report job counts; the job pulls it anonymously",
+        ROUTE_CI_PULL,
+        CRED_ANON,
+        "the report job lists this image and its scan pulls it with no credential",
+        pull_site=_ACTION_PULL,
+    ),
+)
+
+UNCHECKED_PULLS: tuple[UncheckedPull, ...] = (
+    UncheckedPull(
+        "demo-edge",
+        "a reader at a workstation, who pulls the package by digest",
+        ROUTE_PERSON_PULL,
+        CRED_PERSON,
+        "written in services/demo-edge/README.md, which the scanner does not read; "
+        "kept by hand",
     ),
 )
 
@@ -379,6 +486,48 @@ def scan_tree(root: Path, repo: str) -> list[Site]:
     return sites
 
 
+def table_problems(
+    rows: Sequence[Row], unchecked: Sequence[UncheckedPull], complete: bool
+) -> tuple[str, ...]:
+    """Rules about the rows themselves, whatever the trees hold."""
+    problems: list[str] = []
+    for row in rows:
+        where = f"{row.repo}:{row.path} ({row.name})"
+        if row.route == ROUTE_NOT_PULL:
+            if row.credential != CRED_NOT_APPLICABLE:
+                problems.append(
+                    f"{where}: named only, so its credential must be 'not applicable'"
+                )
+            if row.pull_site is not None:
+                problems.append(f"{where}: named only, so it names no pull site")
+            continue
+        if row.pull_site is None:
+            problems.append(f"{where}: route '{row.route}' needs a pull_site")
+        if row.credential == CRED_NOT_APPLICABLE:
+            problems.append(
+                f"{where}: route '{row.route}' needs the credential its pull sends"
+            )
+    for pull in unchecked:
+        where = f"unchecked pull of {pull.image}"
+        if pull.image not in DERIVED_NAMES:
+            problems.append(f"{where}: not one of the five derived images")
+        if pull.route not in PULL_ROUTES:
+            problems.append(f"{where}: route must be a pull route")
+        if pull.credential not in CREDENTIALS or pull.credential == CRED_NOT_APPLICABLE:
+            problems.append(
+                f"{where}: credential must name the credential its pull sends"
+            )
+    if complete:
+        covered = {r.name for r in rows if r.route in PULL_ROUTES}
+        covered |= {p.image for p in unchecked if p.route in PULL_ROUTES}
+        for name in DERIVED_NAMES:
+            if name not in covered:
+                problems.append(
+                    f"{name}: no row or unchecked entry records a pull of it"
+                )
+    return tuple(problems)
+
+
 @dataclass(frozen=True)
 class Report:
     scanned: tuple[str, ...]
@@ -386,10 +535,15 @@ class Report:
     sites: tuple[Site, ...]
     unnamed: tuple[Site, ...]
     stale: tuple[Row, ...]
+    missing_sites: tuple[Row, ...]
+    table_errors: tuple[str, ...]
+    unchecked_count: int
 
     @property
     def ok(self) -> bool:
-        return not self.unnamed and not self.stale
+        return not (
+            self.unnamed or self.stale or self.missing_sites or self.table_errors
+        )
 
     def lines(self) -> list[str]:
         out = [f"scanned: {', '.join(self.scanned)}; {len(self.sites)} use(s) found"]
@@ -405,24 +559,59 @@ class Report:
                 f"STALE {row.repo}:{row.path} names {row.name} but the file no "
                 "longer holds it: remove or fix the row"
             )
+        for row in self.missing_sites:
+            pull = row.pull_site
+            where = f"{pull.repo}:{pull.path}" if pull is not None else "none"
+            out.append(
+                f"MISSING PULL SITE {where} for {row.repo}:{row.path} ({row.name})"
+            )
+        for problem in self.table_errors:
+            out.append(f"TABLE {problem}")
+        out.append(f"unchecked pulls kept by hand: {self.unchecked_count}")
         out.append("ok" if self.ok else "FAILED")
         return out
 
 
-def check(trees: Mapping[str, Path], rows: Sequence[Row] = ROWS) -> Report:
-    """Scan the given repository trees and compare the uses with the rows."""
+def check(
+    trees: Mapping[str, Path],
+    rows: Sequence[Row] = ROWS,
+    unchecked: Sequence[UncheckedPull] = UNCHECKED_PULLS,
+    complete: bool = False,
+) -> Report:
+    """Scan the given repository trees and compare the uses with the rows.
+
+    A use is answered only by a literal row; a declared row names a file that
+    builds the name from a variable, and does not answer a literal use. With
+    complete=True every derived image must have a recorded pull.
+    """
     sites: list[Site] = []
     for repo, root in trees.items():
         sites.extend(scan_tree(root, repo))
     scanned = tuple(repo for repo in ALL_REPOS if repo in trees)
     not_scanned = tuple(repo for repo in ALL_REPOS if repo not in trees)
-    named = {(r.repo, r.path, r.name) for r in rows}
+    literal = {(r.repo, r.path, r.name) for r in rows if not r.declared}
     used = {(s.repo, s.path, s.name) for s in sites}
-    unnamed = tuple(s for s in sites if (s.repo, s.path, s.name) not in named)
+    unnamed = tuple(s for s in sites if (s.repo, s.path, s.name) not in literal)
     stale = tuple(
         r for r in rows if r.repo in trees and _is_stale(r, trees[r.repo], used)
     )
-    return Report(scanned, not_scanned, tuple(sites), unnamed, stale)
+    missing = tuple(
+        r
+        for r in rows
+        if r.pull_site is not None
+        and r.pull_site.repo in trees
+        and not (trees[r.pull_site.repo] / r.pull_site.path).is_file()
+    )
+    return Report(
+        scanned,
+        not_scanned,
+        tuple(sites),
+        unnamed,
+        stale,
+        missing,
+        table_problems(rows, unchecked, complete),
+        len(unchecked),
+    )
 
 
 def _is_stale(row: Row, root: Path, used: set[tuple[str, str, str]]) -> bool:
@@ -462,7 +651,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         trees[REPO_SHARED] = args.shared_infra
     if args.github_workflows is not None:
         trees[REPO_WORKFLOWS] = args.github_workflows
-    report = check(trees)
+    report = check(trees, complete=True)
     for line in report.lines():
         print(line)
     return 0 if report.ok else 1
