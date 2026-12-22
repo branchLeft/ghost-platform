@@ -11,6 +11,7 @@ import {
   type TenantEntryInputs,
   type TenantRegisterReader,
 } from '../../src/index.js';
+import { templateFor } from '../../src/registerTenantEntryInputs.js';
 
 // A second customer, not the test tenant: its own slot, slug, one host name, mail off, s3 media.
 const HERALD: RegisterEntry = {
@@ -33,6 +34,14 @@ const CUSTOMER: CustomerStack = {
   databasePort: 3306,
   s3Region: 'hel1',
   s3Endpoint: 'https://hel1.your-objectstorage.com',
+};
+
+// The same deployment with the gateway facts a gateway row needs.
+const GATEWAY_CUSTOMER: CustomerStack = {
+  ...CUSTOMER,
+  gatewayAddress: 'https://gateway.example.test',
+  gatewayRegion: 'gateway-region',
+  mediaAddress: 'https://media.example.test',
 };
 
 const readerOf = (...rows: RegisterEntry[]): TenantRegisterReader => ({
@@ -70,13 +79,15 @@ const requestFor = (
 
 const CLAIM = { uid: 30000, portA: 40000, portB: 40001, portHealth: 40002 };
 
-const inputsFor = (...rows: RegisterEntry[]) => {
+const inputsFor = (...rows: RegisterEntry[]) => inputsWith(CUSTOMER, ...rows);
+
+function inputsWith(customer: CustomerStack, ...rows: RegisterEntry[]) {
   const { inputs, delivered } = filesStub();
   return {
-    inputs: new RegisterTenantEntryInputs(inputs, readerOf(...rows), CUSTOMER),
+    inputs: new RegisterTenantEntryInputs(inputs, readerOf(...rows), customer),
     delivered,
   };
-};
+}
 
 describe('RegisterTenantEntryInputs: the stack comes from the customer’s own row', () => {
   it("builds the second customer's stack: its own site address, database, tenant label and bucket", async () => {
@@ -147,14 +158,40 @@ describe('RegisterTenantEntryInputs: the stack comes from the customer’s own r
     expect(herald.environment['url']).not.toBe(test.environment['url']);
   });
 
-  it('refuses a row with mail on and gateway media, naming both fields and sending nothing', async () => {
-    const row: RegisterEntry = { ...HERALD, mail: true, mediaMode: 'gateway' };
+  it('refuses a gateway row whose gateway facts are not configured, naming each, and sends nothing', async () => {
+    const row: RegisterEntry = {
+      ...HERALD,
+      mail: true,
+      mediaMode: 'gateway',
+      mediaBucket: 'hel1-shard-01',
+    };
     const { inputs } = inputsFor(row);
     const attempt = inputs.stack(requestFor(row, 'render-compose-file'), CLAIM);
 
     await expect(attempt).rejects.toBeInstanceOf(PermanentStepError);
-    await expect(attempt).rejects.toThrow(/mail/);
-    await expect(attempt).rejects.toThrow(/mediaMode/);
+    await expect(attempt).rejects.toThrow(/facts\.gatewayAddress/);
+    await expect(attempt).rejects.toThrow(/facts\.gatewayRegion/);
+    await expect(attempt).rejects.toThrow(/facts\.mediaAddress/);
+  });
+
+  it('builds a mail-on gateway row: its own sender and sign-in, and its media through the gateway', async () => {
+    const row: RegisterEntry = {
+      ...HERALD,
+      mail: true,
+      mediaMode: 'gateway',
+      mediaBucket: 'hel1-shard-01',
+    };
+    const { inputs } = inputsWith(GATEWAY_CUSTOMER, row);
+    const stack = await inputs.stack(requestFor(row, 'render-compose-file'), CLAIM);
+
+    expect(stack.mail).toBe(true);
+    const env = stack.environment;
+    expect(env['mail__from']).toBe('hello@the-herald.sites.publicpress.co.uk');
+    expect(env['mail__options__auth__user']).toBe('the-herald.sites.publicpress.co.uk');
+    expect(env['bulkEmail__mailgun__domain']).toBe('the-herald.sites.publicpress.co.uk');
+    expect(env['storage__media__wrappedConfig__endpoint']).toBe('https://gateway.example.test');
+    expect(env['storage__media__wrappedConfig__cdnUrl']).toBe('https://media.example.test');
+    expect(env['storage__media__wrappedConfig__tenantPrefix']).toBe('herald-media-opaque');
   });
 
   it('refuses a row with no host name, or more than one, by name', async () => {
@@ -199,16 +236,55 @@ describe('RegisterTenantEntryInputs: the owner and the file-based inputs', () =>
     ).rejects.toThrow(/no slug/);
   });
 
-  it('takes the secrets, the deploy key and the delivery notice from the file-based inputs', async () => {
+  it('takes the values and the deploy key from the file-based inputs, and the storage pair the row uses in the template', async () => {
     const { inputs, delivered } = inputsFor(HERALD);
     const request = requestFor(HERALD, 'render-host-secrets');
 
     expect(await inputs.secrets(request)).toEqual({
-      template: 'GHOST_DB_PASSWORD=\n',
+      template: 'GHOST_DB_PASSWORD=\nGHOST_S3_ACCESS_KEY_ID=\nGHOST_S3_SECRET_ACCESS_KEY=\n',
       values: { GHOST_OWNER_EMAIL: 'x' },
     });
     expect(await inputs.deployKey(request)).toBe('ssh-ed25519 AAAAFILE');
     await inputs.delivered?.(request);
     expect(delivered).toEqual([request.key]);
+  });
+
+  it('names the gateway pair and the bulk key in a mail-on gateway row’s template, and no shared-store key', async () => {
+    const row: RegisterEntry = {
+      ...HERALD,
+      mail: true,
+      mediaMode: 'gateway',
+      mediaBucket: 'hel1-shard-01',
+    };
+    const { inputs } = inputsWith(GATEWAY_CUSTOMER, row);
+    const { template } = await inputs.secrets(requestFor(row, 'render-host-secrets'));
+
+    expect(template).toBe(
+      'GHOST_DB_PASSWORD=\nGHOST_STORAGE_GATEWAY_KEY_ID=\nGHOST_STORAGE_GATEWAY_SECRET=\nGHOST_BULK_EMAIL_API_KEY=\n'
+    );
+  });
+});
+
+describe('templateFor: the storage pair follows the media mode', () => {
+  const BOTH_PAIRS =
+    'GHOST_DB_PASSWORD=\nGHOST_S3_ACCESS_KEY_ID=\nGHOST_S3_SECRET_ACCESS_KEY=\nGHOST_OWNER_EMAIL=\n';
+
+  it('drops the shared-store pair for a gateway row and keeps the rest in order', () => {
+    expect(templateFor(BOTH_PAIRS, { mediaMode: 'gateway', mail: false })).toBe(
+      'GHOST_DB_PASSWORD=\nGHOST_OWNER_EMAIL=\nGHOST_STORAGE_GATEWAY_KEY_ID=\nGHOST_STORAGE_GATEWAY_SECRET=\n'
+    );
+  });
+
+  it('keeps an s3 row’s template as it is when the pair is already named', () => {
+    const s3Only = 'GHOST_DB_PASSWORD=\nGHOST_S3_ACCESS_KEY_ID=\nGHOST_S3_SECRET_ACCESS_KEY=\n';
+    expect(templateFor(s3Only, { mediaMode: 's3', mail: false })).toBe(s3Only);
+  });
+
+  it('names the bulk key for a mail-on row and leaves a mode it does not build alone', () => {
+    expect(templateFor('GHOST_DB_PASSWORD=\n', { mediaMode: 's3', mail: true })).toBe(
+      'GHOST_DB_PASSWORD=\nGHOST_S3_ACCESS_KEY_ID=\nGHOST_S3_SECRET_ACCESS_KEY=\nGHOST_BULK_EMAIL_API_KEY=\n'
+    );
+    // A media mode this builder does not build, cast past the type that names two.
+    expect(templateFor(BOTH_PAIRS, { mediaMode: 'local' as 's3', mail: false })).toBe(BOTH_PAIRS);
   });
 });
