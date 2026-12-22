@@ -4,25 +4,20 @@ import type { StepId } from './plan.js';
 
 /**
  * The adapter for the app host's tenant entry point, the program the host
- * runs for the controller's key (the `tenant_entry` role in
- * branchLeft/shared-infra holds its verbs, order and exit codes). It serves
- * three plan steps and passes every other step to the entry point the
+ * runs for the controller's key (the `tenant_entry` role in branchLeft/shared-infra holds its verbs,
+ * order and exit codes). It serves these plan steps and passes every other to the entry point the
  * deployment configured for it:
  *
  * - `render-host-secrets`: `claim`, then `secrets`.
- * - `render-compose-file`: `stack`, with parameters only. The host builds the
- *   compose file itself from its own template, the claim's uid and ports and
- *   these parameters, judges it, and writes it. The controller never sends
- *   compose text and never an image pin: the first pin is written by
- *   `branchleft-deploy`, after it has verified the image's attestation, in the
- *   plan's `first-deploy` step.
+ * - `render-compose-file`: `stack`, with parameters only. The host builds the compose file from its own
+ *   template, the claim's uid and ports and these parameters, judges it, and writes it. The controller
+ *   never sends compose text and never an image pin: `branchleft-deploy` writes the first pin in the
+ *   plan's `first-deploy` step, after it has verified the image's attestation.
  * - `create-app-host-slot`: `enable`, then `key`.
  * - `create-owner-account`: `owner`, once the unit is enabled: display name, site title and
  *   address, and colour, never the owner's address (the host's script reads that from the secrets
  *   file; see the README, "The owner"). A run again is answered as already set up.
- * - `release-mail`: `restack` (a promotion's site only), with the provider's own SMTP transport, once
- *   the owner's import has passed and the first dump is taken. A promotion's stack holds mail on
- *   `stub` until then (see `renderComposeFile`).
+ * - `release-mail`: `restack`, a promotion's site only (docs/promotion-hosts.md).
  *
  * Every step first asks the host how far the slug has got (`status`) and sends only what is
  * left, so a step run again after the host took effect sends nothing twice. The host enforces
