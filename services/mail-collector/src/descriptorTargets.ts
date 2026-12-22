@@ -43,10 +43,10 @@ export interface DrainTarget {
 /** The sending targets a descriptor's `mail.route.primary` may name. Mirrors render-core's `MailRoute`; this service keeps its own shape check rather than import render-core. */
 export type MailRoute = 'mx1' | 'sweego';
 
-const MAIL_ROUTES: readonly string[] = ['mx1', 'sweego'];
+export const MAIL_ROUTES: readonly string[] = ['mx1', 'sweego'];
 const DEFAULT_MAIL_ROUTE: MailRoute = 'mx1';
 // Mirrors render-core's MAX_SWEEGO_ALLOWANCE; a sanity ceiling, not a plan size.
-const MAX_SWEEGO_ALLOWANCE = 100_000_000;
+export const MAX_SWEEGO_ALLOWANCE = 100_000_000;
 
 /** What a descriptor's `mail.route` says: the target, and the allowance that goes with `sweego`. */
 interface ReadRoute {

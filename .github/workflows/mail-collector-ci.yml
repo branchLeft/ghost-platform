@@ -12,6 +12,9 @@ on:
       - '.github/actions/setup-pnpm-node/**'
       - 'services/mail-collector/**'
       - 'deadmans-switch/**'
+      # The descriptor contract test reads render-core's descriptor files and mail source.
+      - 'render-core/test/**/*.descriptor.json'
+      - 'render-core/src/**'
       - '.github/workflows/mail-collector-ci.yml'
   # A pull request starts this only when its diff touches something the job
   # reads: the service. A push to main starts it on the same paths.
@@ -21,6 +24,9 @@ on:
       - '.github/actions/setup-pnpm-node/**'
       - 'services/mail-collector/**'
       - 'deadmans-switch/**'
+      # The descriptor contract test reads render-core's descriptor files and mail source.
+      - 'render-core/test/**/*.descriptor.json'
+      - 'render-core/src/**'
       - '.github/workflows/mail-collector-ci.yml'
   # A weekly run of the whole tree is the backstop for a read the path lists
   # above miss.
