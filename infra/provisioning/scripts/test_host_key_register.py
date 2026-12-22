@@ -6,15 +6,18 @@ scripts, so this file runs the same way under discover and by file path.
 Key material is built from fixed, non-secret bytes. No real host key, no
 private key and no real address appears here. The address-refusal inputs are
 built at run time from documentation-only ranges (RFC 5737 for IPv4, RFC 3849
-for IPv6) and a reserved name (RFC 2606 for the DNS case).
+for IPv6) and a reserved name (RFC 2606 for the DNS case). Private-key header
+lines are built from two pieces so that no line of this file holds a whole one.
 """
 
 import base64
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
 import shutil
+import stat
 import struct
 import tempfile
 import unittest
@@ -33,7 +36,8 @@ main = host_key_register.main
 
 REGISTER_ON_MAIN = os.path.join(_HERE, "..", "host-key-register.txt")
 ED = "ssh-ed25519"
-PRIVATE_LINE = "-----BEGIN OPENSSH PRIVATE KEY-----"
+PRIVATE_LINE = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
+PUTTY_LINE = "PuTTY-User-" + "Key-File-3: " + ED
 IPV4 = "%d.%d.%d.%d" % (192, 0, 2, 7)
 IPV6 = "%s::%d" % ("2001:db8", 7)
 DNS = "%s.%s" % ("host", "example")
@@ -92,6 +96,10 @@ class RefusesPrivateKeyMaterial(unittest.TestCase):
         self.assertNotIn("OPENSSH", rules)
         self.assertNotIn("-----", rules)
 
+    def test_a_putty_private_key_header_line_is_refused(self) -> None:
+        rules = _rules(check_text(PUTTY_LINE + "\n"))
+        self.assertTrue(any("private key material" in r for r in rules), rules)
+
 
 class RefusesHostAddresses(unittest.TestCase):
     def test_an_ipv4_address_in_the_comment_field_is_refused(self) -> None:
@@ -109,6 +117,22 @@ class RefusesHostAddresses(unittest.TestCase):
     def test_a_label_with_a_dot_is_refused(self) -> None:
         rules = _rules(check_text("%s %s %s\n" % (DNS, ED, KEY_ONE)))
         self.assertTrue(any("reads as an address" in r for r in rules), rules)
+
+    def test_a_comment_line_with_an_ipv4_address_is_refused(self) -> None:
+        rules = _rules(check_text("# reached at %s\n" % IPV4))
+        self.assertTrue(any("IPv4" in r for r in rules), rules)
+
+    def test_a_comment_line_with_an_ipv6_address_is_refused(self) -> None:
+        rules = _rules(check_text("# reached at %s\n" % IPV6))
+        self.assertTrue(any("IPv6" in r for r in rules), rules)
+
+    def test_a_comment_line_with_a_dotted_host_name_is_refused(self) -> None:
+        rules = _rules(check_text("# reached at %s\n" % DNS))
+        self.assertTrue(any("DNS name" in r for r in rules), rules)
+
+    def test_an_indented_comment_line_with_an_address_is_refused(self) -> None:
+        rules = _rules(check_text("    # reached at %s\n" % IPV4))
+        self.assertTrue(any("IPv4" in r for r in rules), rules)
 
 
 class RefusesMalformedEntries(unittest.TestCase):
@@ -175,7 +199,9 @@ class FileRefusals(unittest.TestCase):
         self.assertIn("not a regular file", err)
 
 
-class RecordTests(unittest.TestCase):
+class RegisterCase(unittest.TestCase):
+    """A scratch copy of the register's header, for the record tests to write into."""
+
     def setUp(self) -> None:
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, True)
@@ -189,44 +215,56 @@ class RecordTests(unittest.TestCase):
         with open(self.path, encoding="utf-8") as handle:
             return handle.read()
 
+    def _bytes(self) -> bytes:
+        with open(self.path, "rb") as handle:
+            return handle.read()
+
+
+class RecordTests(RegisterCase):
     def test_records_one_line_and_drops_the_printed_comment(self) -> None:
-        rc, out, _ = _run(["record", self.path, "--label", "edge1"],
-                          stdin="%s %s ops-note\n" % (ED, KEY_ONE))
+        rc, _, _ = _run(["record", "edge1", "--file", self.path],
+                        stdin="%s %s ops-note\n" % (ED, KEY_ONE))
         self.assertEqual(rc, 0)
         self.assertTrue(self._text().endswith("edge1 %s %s\n" % (ED, KEY_ONE)))
         self.assertEqual(check_text(self._text()), [])
 
     def test_the_write_is_atomic_and_leaves_no_temp_file(self) -> None:
-        _run(["record", self.path, "--label", "edge1"],
-             stdin="%s %s\n" % (ED, KEY_ONE))
+        _run(["record", "edge1", "--file", self.path], stdin="%s %s\n" % (ED, KEY_ONE))
         self.assertEqual(sorted(os.listdir(self.dir)), ["host-key-register.txt"])
 
     def test_refuses_a_label_already_present(self) -> None:
-        _run(["record", self.path, "--label", "edge1"], stdin="%s %s\n" % (ED, KEY_ONE))
+        _run(["record", "edge1", "--file", self.path], stdin="%s %s\n" % (ED, KEY_ONE))
         before = self._text()
-        rc, _, err = _run(["record", self.path, "--label", "edge1"],
+        rc, _, err = _run(["record", "edge1", "--file", self.path],
                           stdin="%s %s\n" % (ED, KEY_TWO))
         self.assertEqual(rc, 1)
         self.assertIn("duplicate host label", err)
         self.assertEqual(self._text(), before)
 
     def test_refuses_a_key_already_recorded_under_another_label(self) -> None:
-        _run(["record", self.path, "--label", "edge1"], stdin="%s %s\n" % (ED, KEY_ONE))
-        rc, _, err = _run(["record", self.path, "--label", "db_t1"],
+        _run(["record", "edge1", "--file", self.path], stdin="%s %s\n" % (ED, KEY_ONE))
+        rc, _, err = _run(["record", "db_t1", "--file", self.path],
                           stdin="%s %s\n" % (ED, KEY_ONE))
         self.assertEqual(rc, 1)
         self.assertIn("duplicate key", err)
 
     def test_refuses_private_key_material_on_stdin(self) -> None:
         before = self._text()
-        rc, _, err = _run(["record", self.path, "--label", "edge1"], stdin=PRIVATE_LINE + "\n")
+        rc, _, err = _run(["record", "edge1", "--file", self.path], stdin=PRIVATE_LINE + "\n")
+        self.assertEqual(rc, 1)
+        self.assertIn("private key material", err)
+        self.assertEqual(self._text(), before)
+
+    def test_refuses_a_putty_key_header_on_stdin(self) -> None:
+        before = self._text()
+        rc, _, err = _run(["record", "edge1", "--file", self.path], stdin=PUTTY_LINE + "\n")
         self.assertEqual(rc, 1)
         self.assertIn("private key material", err)
         self.assertEqual(self._text(), before)
 
     def test_refuses_a_host_address_in_the_printed_comment(self) -> None:
         before = self._text()
-        rc, _, err = _run(["record", self.path, "--label", "edge1"],
+        rc, _, err = _run(["record", "edge1", "--file", self.path],
                           stdin="%s %s root@%s\n" % (ED, KEY_ONE, IPV4))
         self.assertEqual(rc, 1)
         self.assertIn("IPv4", err)
@@ -235,13 +273,29 @@ class RecordTests(unittest.TestCase):
     def test_refuses_a_label_that_reads_as_an_address(self) -> None:
         for label in ("edge.example", "app123", "Edge1", "1edge"):
             with self.subTest(label=label):
-                rc, _, _ = _run(["record", self.path, "--label", label],
+                rc, _, _ = _run(["record", label, "--file", self.path],
                                 stdin="%s %s\n" % (ED, KEY_ONE))
                 self.assertEqual(rc, 1)
         self.assertEqual(check_text(self._text()), [])
 
+    def test_refuses_a_label_with_two_digit_runs_or_a_run_longer_than_two(self) -> None:
+        shapes = [
+            "-".join(["edge", "12", "34"]),
+            "_".join(["edge", "1", "2"]),
+            "".join(["edge", "1234"]),
+            "-".join(["edge", "12", "34", "56", "78"]),
+        ]
+        before = self._text()
+        for label in shapes:
+            with self.subTest(label=label):
+                rc, _, err = _run(["record", label, "--file", self.path],
+                                  stdin="%s %s\n" % (ED, KEY_ONE))
+                self.assertEqual(rc, 1)
+                self.assertIn("reads as an address", err)
+        self.assertEqual(self._text(), before)
+
     def test_refuses_more_than_one_line_on_stdin(self) -> None:
-        rc, _, err = _run(["record", self.path, "--label", "edge1"],
+        rc, _, err = _run(["record", "edge1", "--file", self.path],
                           stdin="%s %s\n%s %s\n" % (ED, KEY_ONE, ED, KEY_TWO))
         self.assertEqual(rc, 1)
         self.assertIn("more than one line", err)
@@ -250,11 +304,150 @@ class RecordTests(unittest.TestCase):
         link = os.path.join(self.dir, "link.txt")
         os.symlink(self.path, link)
         before = self._text()
-        rc, _, err = _run(["record", link, "--label", "edge1"],
+        rc, _, err = _run(["record", "edge1", "--file", link],
                           stdin="%s %s\n" % (ED, KEY_ONE))
         self.assertEqual(rc, 1)
         self.assertIn("symbolic link", err)
         self.assertEqual(self._text(), before)
+
+
+class RecordPrintsFingerprint(RegisterCase):
+    def test_the_printed_fingerprint_is_the_sha256_of_the_key_blob(self) -> None:
+        blob = base64.b64decode(KEY_ONE)
+        digest = hashlib.sha256(blob).digest()
+        expected = "SHA256:" + base64.b64encode(digest).decode("ascii").rstrip("=")
+        rc, out, _ = _run(["record", "edge1", "--file", self.path],
+                          stdin="%s %s ops-note\n" % (ED, KEY_ONE))
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, "recorded edge1 %s\n" % expected)
+
+
+class DefaultRegisterPath(RegisterCase):
+    """The default register is found beside the script, and the test points that
+    lookup at a scratch directory so the real register is never written."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.scripts = os.path.join(self.dir, "scripts")
+        os.mkdir(self.scripts)
+        self.default_path = os.path.join(self.dir, "host-key-register.txt")
+        os.replace(self.path, self.default_path)
+        self.path = self.default_path
+
+    def test_record_without_a_file_writes_the_register_beside_the_scripts(self) -> None:
+        with mock.patch.object(host_key_register, "_SCRIPT_DIR", self.scripts):
+            rc, out, _ = _run(["record", "edge1"], stdin="%s %s\n" % (ED, KEY_ONE))
+        self.assertEqual(rc, 0)
+        self.assertIn("recorded edge1 SHA256:", out)
+        self.assertTrue(self._text().endswith("edge1 %s %s\n" % (ED, KEY_ONE)))
+
+    def test_check_without_a_file_reads_the_register_beside_the_scripts(self) -> None:
+        with mock.patch.object(host_key_register, "_SCRIPT_DIR", self.scripts):
+            rc, out, _ = _run(["check"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, "ok: %s\n" % self.default_path)
+
+
+class ReachedThroughTheCatchAll(RegisterCase):
+    def test_an_unexpected_exception_exits_nonzero_and_prints_only_its_type(self) -> None:
+        before = self._bytes()
+        with mock.patch.object(host_key_register, "check_text",
+                               side_effect=RuntimeError("SECRET-DETAIL-7")):
+            rc, _, err = _run(["check", self.path])
+        self.assertEqual(rc, 1)
+        self.assertIn("RuntimeError", err)
+        self.assertNotIn("SECRET-DETAIL-7", err)
+        self.assertEqual(self._bytes(), before)
+
+
+class AtomicWrite(RegisterCase):
+    def test_a_failed_rename_leaves_the_register_unchanged_and_no_temp_file(self) -> None:
+        before = self._bytes()
+        with mock.patch.object(host_key_register.os, "replace",
+                               side_effect=OSError("rename refused")):
+            rc, _, err = _run(["record", "edge1", "--file", self.path],
+                              stdin="%s %s\n" % (ED, KEY_ONE))
+        self.assertEqual(rc, 1)
+        self.assertIn("OSError", err)
+        self.assertEqual(self._bytes(), before)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["host-key-register.txt"])
+
+
+class PreservesMode(RegisterCase):
+    def test_the_file_mode_is_kept_across_a_record(self) -> None:
+        os.chmod(self.path, 0o640)
+        rc, _, _ = _run(["record", "edge1", "--file", self.path],
+                        stdin="%s %s\n" % (ED, KEY_ONE))
+        self.assertEqual(rc, 0)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o640)
+
+
+class StdinLimits(RegisterCase):
+    def test_stdin_longer_than_the_limit_is_refused_and_the_register_is_unchanged(self) -> None:
+        before = self._bytes()
+        rc, _, err = _run(["record", "edge1", "--file", self.path], stdin="a" * 5000)
+        self.assertEqual(rc, 1)
+        self.assertIn("longer than the 4096-character limit", err)
+        self.assertEqual(self._bytes(), before)
+
+    def test_empty_stdin_is_refused_and_the_register_is_unchanged(self) -> None:
+        before = self._bytes()
+        rc, _, err = _run(["record", "edge1", "--file", self.path], stdin="")
+        self.assertEqual(rc, 1)
+        self.assertIn("holds no key line", err)
+        self.assertEqual(self._bytes(), before)
+
+    def test_a_wrong_number_of_fields_is_refused_and_the_register_is_unchanged(self) -> None:
+        before = self._bytes()
+        for line in ("%s" % ED, "%s %s a b" % (ED, KEY_ONE)):
+            with self.subTest(line_fields=len(line.split())):
+                rc, _, err = _run(["record", "edge1", "--file", self.path],
+                                  stdin=line + "\n")
+                self.assertEqual(rc, 1)
+                self.assertIn("must be 'type base64key'", err)
+        self.assertEqual(self._bytes(), before)
+
+
+class RegisterBytes(RegisterCase):
+    def test_a_register_that_is_not_utf8_is_refused_and_left_unchanged(self) -> None:
+        with open(self.path, "wb") as handle:
+            handle.write(b"edge0 \xff\xfe\n")
+        before = self._bytes()
+        rc, _, err = _run(["record", "edge1", "--file", self.path],
+                          stdin="%s %s\n" % (ED, KEY_ONE))
+        self.assertEqual(rc, 1)
+        self.assertIn("not UTF-8 text", err)
+        self.assertEqual(self._bytes(), before)
+
+    def test_a_register_that_already_fails_check_is_refused_and_left_unchanged(self) -> None:
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write("edge0 ssh-rsa %s\n" % KEY_TWO)
+        before = self._bytes()
+        rc, _, err = _run(["record", "edge1", "--file", self.path],
+                          stdin="%s %s\n" % (ED, KEY_ONE))
+        self.assertEqual(rc, 1)
+        self.assertIn("already fails check", err)
+        self.assertEqual(self._bytes(), before)
+
+    def test_a_register_that_cannot_be_opened_is_refused_and_not_created(self) -> None:
+        missing = os.path.join(self.dir, "absent.txt")
+        rc, _, err = _run(["record", "edge1", "--file", missing],
+                          stdin="%s %s\n" % (ED, KEY_ONE))
+        self.assertEqual(rc, 1)
+        self.assertIn("cannot be opened", err)
+        self.assertFalse(os.path.exists(missing))
+
+
+class DirectorySyncAfterRename(RegisterCase):
+    def test_a_failed_directory_sync_after_the_rename_warns_and_exits_0(self) -> None:
+        with mock.patch.object(host_key_register, "_sync_directory",
+                               side_effect=OSError("sync refused")):
+            rc, out, err = _run(["record", "edge1", "--file", self.path],
+                                stdin="%s %s\n" % (ED, KEY_ONE))
+        self.assertEqual(rc, 0)
+        self.assertIn("recorded edge1 SHA256:", out)
+        self.assertIn("could not be synced", err)
+        self.assertTrue(self._text().endswith("edge1 %s %s\n" % (ED, KEY_ONE)))
 
 
 if __name__ == "__main__":
