@@ -12,6 +12,7 @@ import type {
   Instant,
   Port,
   PrivateIpV4,
+  SiteTitle,
   Slug,
   TenantUid,
 } from './brand.js';
@@ -314,7 +315,11 @@ export interface TenantDescriptor {
   readonly slug: Slug;
   readonly siteUrl: AbsoluteUrl;
   readonly image: DigestPinnedRef;
-  /** The one piece of prospect data this schema carries: the address Ghost creates the owner account with. */
+  /**
+   * The address Ghost creates the owner account with: a person's data. Prospect
+   * data is held only by a demo, inline (here and `siteTitle`). See
+   * descriptor.md#tenant-stack-descriptor.
+   */
   readonly ownerEmail: EmailAddress;
   readonly uid: TenantUid;
   readonly ports: PortTriple;
@@ -336,6 +341,13 @@ export interface TenantDescriptor {
   readonly analytics?: AnalyticsSpec;
   /** Absent means off (environment.md#social-web-lock). */
   readonly activitypub?: ActivityPubSpec;
+  /**
+   * The title a trial site opens with: the publication name the visitor typed
+   * on the trial form, copied as typed. Demo only; a paying tenant refuses it.
+   * Absent means no title is set here. Nothing renders from it. See
+   * descriptor.md#site-title.
+   */
+  readonly siteTitle?: SiteTitle;
 }
 
 /**
