@@ -157,6 +157,16 @@ jobs:
       - name: Build image
         run: docker build --tag ghost-platform:ci .
 
+      # Every file Ghost ships under core/ is the base's, except added files in the
+      # four allowed places (scripts/assert_ghost_core_untouched.md). Stdlib only.
+      - name: Ghost core is unchanged from its base
+        run: python3 -I scripts/assert_ghost_core_untouched.py --base-from-dockerfile Dockerfile --image ghost-platform:ci
+
+      # The tools the image build removes are absent, and Ghost's TypeScript folder is kept
+      # (scripts/assert_image_tools.md). Stdlib only.
+      - name: Image carries no package-manager tools and keeps Ghost's TypeScript
+        run: python3 -I scripts/assert_image_tools.py --image ghost-platform:ci
+
       - name: Smoke test (SQLite, boots and serves HTTP 200)
         run: ./scripts/smoke-test.sh ghost-platform:ci
 

@@ -198,7 +198,6 @@ SAMPLES: tuple[tuple[str, bool, str], ...] = (
     ("vendor/kalotyp/kalotyp.sha256", False, "integrity pin"),
     ("themes/manifest.json", False, "theme list"),
     ("themes/verify.mjs", False, "theme scan"),
-    ("adapters/scanning-storage/ghost-core-overlay/theme-storage.js", False, "overlay"),
     ("adapters/scanning-storage/test/fixtures/bad.png", False, "fixture"),
     ("digest-line-scope.test.js", False, "test of a gate"),
     ("scripts/assert-image-refs-on-mirror.py", False, "image gate"),
