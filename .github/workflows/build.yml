@@ -253,6 +253,18 @@ jobs:
         env:
           IMAGE: ghost-platform:ci
 
+      # Whose Mailgun account a real Ghost sends with, from the built image. A
+      # Ghost booted with the bulk mail keys sends its newsletters to those keys,
+      # whatever is typed into its Mailgun settings; one booted without them
+      # sends to the typed account; a reader's log-in email goes by SMTP. Made-up
+      # values against stand-in listeners, one Ghost at a time. Each case's facts
+      # are printed as `own-mailgun:` lines. Needs no install -- Node runs the
+      # TypeScript directly (22.18 or later).
+      - name: Whose Mailgun account a real Ghost sends with
+        run: node --test scripts/mail-spool-proof/own-mailgun.image.test.ts
+        env:
+          IMAGE: ghost-platform:ci
+
       # Every bundled theme, activated in a real Ghost from the built image:
       # it lists exactly the manifest's themes, each renders with no outside
       # origin, its stylesheets and scripts answer, and the platform fonts are
