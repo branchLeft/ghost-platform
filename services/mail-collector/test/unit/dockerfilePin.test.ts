@@ -20,7 +20,7 @@ describe('mail-collector Dockerfile base image', () => {
   });
 
   it('pins the base image by sha256 digest', () => {
-    expect(fromLines[0]).toMatch(/^FROM node:[0-9.]+-alpine@sha256:[0-9a-f]{64}$/);
+    expect(fromLines[0]).toMatch(/^FROM node:[0-9.]+-alpine[0-9.]*@sha256:[0-9a-f]{64}$/);
   });
 
   it('pins the same digest that was scanned', () => {
