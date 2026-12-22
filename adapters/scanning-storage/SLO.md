@@ -25,6 +25,23 @@ The evaluation window for each target is also the owner's. The queries above
 use a window only so that they return a number; none of them is a statement
 about what window the target is judged over.
 
+Reading them:
+
+- **Latency** includes a request that timed out, which is observed at the
+  budget, so a failing channel moves the percentile to the budget and stays
+  there. It is not a measure of the channel when it answers.
+- **Error rate** counts timeouts and thrown errors against every verdict
+  outcome. A tenant with no uploads and no holds has no outcomes and returns
+  nothing, which is no data and not a zero. On the production path a hold
+  decided inside the client is counted as `unavailable`, not as an error, so
+  this rate reads low there (`src/production-verdict-client.md`).
+- **Held age** is 0 when nothing is held, and is dated from the quarantined
+  bytes, so it keeps counting across a restart. A hold that stopped retrying
+  is counted separately by `scanning_storage_held_stuck`.
+- **Refusals** by `unconfigured` is the quantity the owner ruled must be
+  known before a tenant reports it. `verdict` and `sealed` are the control
+  working and are not a service failure.
+
 ## Proposed targets
 
 Each value below is a proposal for the owner or the lead to accept or change.
@@ -39,7 +56,7 @@ reading exists in this repository.
   bucket edges sit at 1 s and 2 s, so the percentile can be read at 1000 ms
   and at the budget.
 - **`SLO_ERROR_RATE`. Proposed: 0.01 (1%).** Timeouts and thrown errors are
-  the `unavailable` outcomes. The metrics are `scanning_storage_verdict_errors_total`
+  the errors counted. The metrics are `scanning_storage_verdict_errors_total`
   and `scanning_storage_verdicts_total` (`src/metrics.md`, rows 67 and 68),
   both emitted by `src/metrics.js`. On the production path a hold decided
   inside the client is not an error, so this rate reads low there
@@ -77,10 +94,11 @@ critical alerts and the listed page alerts only. No scanner alert is in
 `hetzner/monitoring/pageRegister.ts`.
 
 So none of the three pages a phone, and none reaches the owner's off-host
-mailbox today. Both are reviewed lines in `render.ts` and the page register.
-The owner decides them. Proposed: add `owner_action: "true"` to
-`ScannerNotConfigured` and `ScannerUploadsRefused`, because each stops every
-new upload for a tenant until someone acts. This follows the `EdgeBanUnowned`
+mailbox today. Each is one reviewed line, in `render.ts` or the page register.
+Proposed: add `owner_action: "true"` to `ScannerNotConfigured` and
+`ScannerUploadsRefused`, because each stops every new upload for a tenant
+until someone acts, and refusals for want of a verdict source are what the
+owner ruled must be known before a tenant reports them. This follows the `EdgeBanUnowned`
 pattern (`render.ts` 580 and 581). `ScannerVerdictChannelFailing` stays as it
 is, because a channel that recovers clears it without anyone acting. No rule
 is changed by this document.
