@@ -10,17 +10,25 @@ which mounts this directory at /policy and the render-core golden files at
   completes Ghost's setup through the Admin API, and saves a Stripe secret key
   through the Admin API. The key is a fake test-format value assembled at run
   time, so no literal key is in this file.
-- `reach`: exit 0 if the Ghost container can open a TCP connection to
-  api.stripe.com:443, 1 if it cannot. Run before the demo egress policy is
-  applied it must exit 0 (outbound allowed); after, it must exit 1.
+- `reach`: run from the stand-in host. Exit 0 if the Ghost container's own
+  network namespace opens a TCP connection to api.stripe.com:443; 1 if the
+  policy refuses it (connection refused, or no answer within CONNECT_SECONDS);
+  2 for anything else: the Ghost not running, the name not resolving, or an
+  unexpected socket error, each reported on its own line. Before the demo egress
+  policy is applied it must exit 0 (outbound allowed); after, it must exit 1.
+- `connect HOST PORT`: the probe run inside the Ghost's network namespace by
+  `reach`; exit 0 connected, 1 refused or timed out, 3 for a name or socket error.
 
 Stdlib only: the stand-in host ships Python with no packages installed.
 """
 
 from __future__ import annotations
 
+import enum
 import json
+import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -44,6 +52,14 @@ OWNER_PASSWORD: Final = "Stripe-egress-proof-owner-1234"
 # demo host's bind mount, which this container does not have.
 SQLITE_PATH: Final = "/var/lib/ghost/content/data/ghost.db"
 BOOT_TRIES: Final = 180
+CONNECT_SECONDS: Final = 5
+# The probe image the stand-in host has loaded; set by the proof script.
+PROBE_IMAGE_ENV: Final = "DEMO_PROBE_IMAGE"
+PROBE_SCRIPT: Final = "/policy/demo_ghost_stripe_egress.py"
+EXIT_CONNECTED: Final = 0
+EXIT_BLOCKED: Final = 1
+EXIT_ERROR: Final = 2
+EXIT_PROBE_ERROR: Final = 3
 ENV_LINE: Final = re.compile(r"^      ([A-Za-z_]\w*(?:__\w+)*): (.+)$")
 
 
@@ -104,6 +120,15 @@ def admin_call(
             return Reply(response.status, response.read().decode("utf-8"), jar)
     except urllib.error.HTTPError as error:
         return Reply(error.code, error.read().decode("utf-8"), "")
+
+
+def save_succeeded(body: str) -> bool:
+    """True when a settings save answered with a settings list. Ghost omits the secret key from that list, so its value is not echoed."""
+    try:
+        settings = json.loads(body)["settings"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return isinstance(settings, list) and len(settings) > 0
 
 
 def docker(*args: str) -> str:
@@ -198,39 +223,97 @@ def start(image: str) -> int:
     if saved.status != 200:
         print(f"saving the Stripe key through the Admin API answered {saved.status}: {saved.body[:300]}")
         return 1
+    if not save_succeeded(saved.body):
+        print(f"the Stripe key save answered 200 without a settings list: {saved.body[:300]}")
+        return 1
 
     print(f"the demo Ghost saved a Stripe secret key through the Admin API (status {saved.status})")
     return 0
 
 
+class Outcome(enum.Enum):
+    CONNECTED = "connected"
+    REFUSED = "refused"
+    TIMED_OUT = "timed out"
+
+
+def connect(host: str, port: int) -> Outcome:
+    """Runs inside the Ghost's network namespace. Raises OSError for anything but the policy's outcomes."""
+    try:
+        address = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)[0][4]
+    except socket.gaierror as error:
+        raise LookupError(f"name resolution failed for {host}: {error}") from error
+    try:
+        with socket.create_connection(address, timeout=CONNECT_SECONDS):
+            return Outcome.CONNECTED
+    except ConnectionRefusedError:
+        return Outcome.REFUSED
+    except TimeoutError:
+        return Outcome.TIMED_OUT
+
+
+def connect_main(host: str, port: str) -> int:
+    try:
+        outcome = connect(host, int(port))
+    except LookupError as error:
+        print(f"error: {error}")
+        return EXIT_PROBE_ERROR
+    except OSError as error:
+        print(f"error: unexpected socket error to {host}:{port}: {error}")
+        return EXIT_PROBE_ERROR
+    print(outcome.value)
+    return EXIT_CONNECTED if outcome is Outcome.CONNECTED else EXIT_BLOCKED
+
+
+def verdict(running: str, probe_code: int, probe_output: str) -> tuple[int, str]:
+    """Maps the container state and the probe's result to reach's exit code and one line of output."""
+    target = f"{STRIPE_HOST}:{STRIPE_PORT}"
+    if running.strip() != "true":
+        return EXIT_ERROR, f"the demo Ghost is not running (state {running.strip() or 'unknown'}); cannot test {target}"
+    if probe_code == EXIT_CONNECTED:
+        return EXIT_CONNECTED, f"the demo Ghost reaches {target}"
+    if probe_code == EXIT_BLOCKED:
+        return EXIT_BLOCKED, f"the demo Ghost is refused by {target}: {probe_output.strip()}"
+    return EXIT_ERROR, f"the probe could not test {target}: exit {probe_code}: {probe_output.strip()[:300]}"
+
+
 def reach() -> int:
-    """Exit 0 when Ghost's container opens a TCP connection to Stripe, 1 when it cannot."""
+    """Run on the stand-in host: exit 0 connected, 1 blocked by the policy, 2 for any error."""
+    running = container_state()
+    if running != "true":
+        code, line = verdict(running, EXIT_ERROR, "")
+        print(line)
+        return code
+    image = os.environ.get(PROBE_IMAGE_ENV, "")
+    if not image:
+        print(f"{PROBE_IMAGE_ENV} is not set; the probe needs an image the stand-in host has loaded")
+        return EXIT_ERROR
     try:
         done = subprocess.run(
             [
-                "docker",
-                "exec",
-                GHOST_NAME,
-                "nc",
-                "-z",
-                "-w",
-                "5",
-                STRIPE_HOST,
-                str(STRIPE_PORT),
+                "docker", "run", "--rm",
+                "--network", f"container:{GHOST_NAME}",
+                "-v", "/policy:/policy:ro",
+                image,
+                "python3", PROBE_SCRIPT, "connect", STRIPE_HOST, str(STRIPE_PORT),
             ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=60,
+            capture_output=True, text=True, check=False, timeout=CONNECT_SECONDS * 4 + 30,
         )
     except subprocess.TimeoutExpired:
-        print(f"{STRIPE_HOST}:{STRIPE_PORT} did not answer within 60s from the demo Ghost")
-        return 1
-    if done.returncode == 0:
-        print(f"the demo Ghost reaches {STRIPE_HOST}:{STRIPE_PORT}")
-        return 0
-    print(f"the demo Ghost cannot reach {STRIPE_HOST}:{STRIPE_PORT} (exit {done.returncode})")
-    return 1
+        print(f"the probe did not finish testing {STRIPE_HOST}:{STRIPE_PORT}")
+        return EXIT_ERROR
+    code, line = verdict("true", done.returncode, done.stdout + done.stderr)
+    print(line)
+    return code
+
+
+def container_state() -> str:
+    """The Ghost container's running flag as docker reports it, or 'missing'."""
+    done = subprocess.run(
+        ["docker", "inspect", "-f", "{{.State.Running}}", GHOST_NAME],
+        capture_output=True, text=True, check=False,
+    )
+    return done.stdout.strip() if done.returncode == 0 else "missing"
 
 
 def main(argv: list[str]) -> int:
@@ -238,7 +321,9 @@ def main(argv: list[str]) -> int:
         return start(argv[2])
     if len(argv) == 2 and argv[1] == "reach":
         return reach()
-    print("usage: demo_ghost_stripe_egress.py start IMAGE | reach")
+    if len(argv) == 4 and argv[1] == "connect":
+        return connect_main(argv[2], argv[3])
+    print("usage: demo_ghost_stripe_egress.py start IMAGE | reach | connect HOST PORT")
     return 2
 
 

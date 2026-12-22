@@ -115,9 +115,9 @@ echo "== the demo Ghost and its Stripe key, before the policy"
 # The demo's own Ghost on the demo network: setup and a Stripe key saved through
 # the Admin API, by the program in demo-host/provision. Its outbound is the control.
 expect_reach "the demo Ghost saves a Stripe key through its Admin API" \
-    "on_host \"python3 /policy/demo_ghost_stripe_egress.py start $GHOST_TAG\" >/dev/null"
+    "on_host \"python3 /policy/demo_ghost_stripe_egress.py start $GHOST_TAG\""
 expect_reach "control: the demo Ghost reaches api.stripe.com:443 before the policy" \
-    "on_host \"python3 /policy/demo_ghost_stripe_egress.py reach\" >/dev/null"
+    "on_host \"DEMO_PROBE_IMAGE=$PROBE_IMAGE python3 /policy/demo_ghost_stripe_egress.py reach\""
 
 echo "== the wrong host is refused"
 if on_host "BRANCHLEFT_DEMO_EGRESS_HOST=app1 python3 /policy/branchleft_demo_egress.py" >/dev/null 2>&1; then
@@ -151,8 +151,14 @@ expect_reach "the IPv6 family carries the same rules (rule presence only; no IPv
     "on_host \"ip6tables -S BRANCHLEFT-DEMO-EGRESS | grep -q -- '-i br-+ ! -o br-+ -j REJECT'\""
 
 echo "== the demo Ghost after the policy"
-expect_blocked "the demo Ghost cannot reach api.stripe.com:443 after the policy" \
-    "on_host \"python3 /policy/demo_ghost_stripe_egress.py reach\" >/dev/null"
+# reach exits 0 if connected, 1 if the policy refused it, 2 for any error (Ghost
+# not running, name unresolved, unexpected socket error). Only 1 passes.
+on_host "DEMO_PROBE_IMAGE=$PROBE_IMAGE python3 /policy/demo_ghost_stripe_egress.py reach" && reach_rc=0 || reach_rc=$?
+if [ "$reach_rc" -eq 1 ]; then
+    pass "the demo Ghost is refused by api.stripe.com:443 after the policy"
+else
+    fail "the demo Ghost after the policy: exit $reach_rc (0 = reached, 1 = refused, 2 = error; see the line above)"
+fi
 
 echo
 echo "$PASSES passed, $FAILURES failed"
