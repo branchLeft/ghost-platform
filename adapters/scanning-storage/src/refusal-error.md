@@ -29,6 +29,14 @@ hashed or checked, so it names no classification. Its message and context
 are the placeholders `VIDEO_AUDIO_REFUSED_MESSAGE` and
 `VIDEO_AUDIO_REFUSED_CONTEXT`; the owner supplies the real wording.
 
+## Not-an-image refusal
+
+`buildNotImageRefusedError` is a typed `UnsupportedMediaTypeError` (415) for a
+file that is not a picture of an accepted kind (`image-kind.md`), on a tier
+that takes only images. Nothing was hashed or checked. Its message and context
+are the placeholders `NOT_IMAGE_REFUSED_MESSAGE` and
+`NOT_IMAGE_REFUSED_CONTEXT`; the owner supplies the real wording.
+
 ## Upload-name table errors
 
 `buildNamesFullError` and `buildNameLapsedError` are typed `MaintenanceError`
