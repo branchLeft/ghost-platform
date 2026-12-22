@@ -123,8 +123,6 @@ export async function signIn(options: {
   redirectUri: string;
   projectId: string;
   user: TestUser;
-  /** Finds the user by what they type; by their id when absent. */
-  loginName?: string;
   extraScopes?: readonly string[];
 }): Promise<SignInOutcome> {
   const verifier = randomBytes(32).toString('base64url');
@@ -165,10 +163,7 @@ export async function signIn(options: {
     '/v2/sessions',
     {
       checks: {
-        user:
-          options.loginName === undefined
-            ? { userId: options.user.userId }
-            : { loginName: options.loginName },
+        user: { userId: options.user.userId },
         password: { password: options.user.password },
       },
     },

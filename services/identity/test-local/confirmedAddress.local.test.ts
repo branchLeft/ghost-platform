@@ -23,10 +23,8 @@ const config = validateConfig({
     frontdoor: 'front.proof.test',
     identity: 'id.proof.test',
   },
-  tenants: [
-    { slug: 'alpha', displayName: 'ALPHA' },
-    { slug: 'beta', displayName: 'BETA' },
-  ],
+  // None: the proof that creates tenants must find none made here, whichever runs first.
+  tenants: [],
 });
 const client = managementClient({
   baseUrl: instanceUrl,
@@ -112,7 +110,11 @@ describe('a visitor’s address, from a real sign-in service', () => {
     const token = await tokenFor(['email']);
     expect((await whole.verify(token)).ok).toBe(true);
     await api(`/v2/users/${visitor.userId}/email`, { email: `new-${address}`, returnCode: {} });
+    // The service reads the user from a view it updates a moment after the change.
+    await expect
+      .poll(async () => (await whole.verify(token)).ok, { timeout: 15000, interval: 250 })
+      .toBe(false);
+    // Refused for the address alone: the token itself still passes.
     expect((await tokenAlone.verify(token)).ok).toBe(true);
-    expect((await whole.verify(token)).ok).toBe(false);
-  });
+  }, 30000);
 });
