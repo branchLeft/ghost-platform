@@ -12,7 +12,9 @@ const DOMAIN = 'tenant.example.com';
 const ADDRESS = 'member@example.com';
 
 /** The removal table's rows, read straight from the file, after the store is closed. */
-function removalRows(file: string): Array<{ domain: string; recipient: string; removed_at: number }> {
+function removalRows(
+  file: string
+): Array<{ domain: string; recipient: string; removed_at: number }> {
   const raw = new Database(file, { readonly: true });
   try {
     return raw
@@ -49,9 +51,7 @@ describe('suppression removals: the file and the sweep', () => {
     store.removeSuppression(DOMAIN, 'bounces', ADDRESS, 50);
     store.close();
 
-    expect(removalRows(file)).toEqual([
-      { domain: DOMAIN, recipient: ADDRESS, removed_at: 50 },
-    ]);
+    expect(removalRows(file)).toEqual([{ domain: DOMAIN, recipient: ADDRESS, removed_at: 50 }]);
   });
 
   it('removing again updates the one row for the address', () => {
@@ -60,9 +60,7 @@ describe('suppression removals: the file and the sweep', () => {
     store.removeSuppression(DOMAIN, 'bounces', ADDRESS, 70);
     store.close();
 
-    expect(removalRows(file)).toEqual([
-      { domain: DOMAIN, recipient: ADDRESS, removed_at: 70 },
-    ]);
+    expect(removalRows(file)).toEqual([{ domain: DOMAIN, recipient: ADDRESS, removed_at: 70 }]);
   });
 
   it('a removal older than the event retention cutoff is swept with the events', () => {

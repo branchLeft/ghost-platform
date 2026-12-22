@@ -459,10 +459,7 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
       .select({ removedAt: suppressionRemovals.removedAt })
       .from(suppressionRemovals)
       .where(
-        and(
-          eq(suppressionRemovals.domain, domain),
-          eq(suppressionRemovals.recipient, recipient)
-        )
+        and(eq(suppressionRemovals.domain, domain), eq(suppressionRemovals.recipient, recipient))
       )
       .get();
     // Newest first. The loop stops at the fifth message, a delivery or the
