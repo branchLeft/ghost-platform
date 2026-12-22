@@ -6,6 +6,7 @@ import {
   count,
   desc,
   eq,
+  gt,
   inArray,
   isNotNull,
   isNull,
@@ -22,7 +23,14 @@ import { createLogger } from './log.js';
 import { MAIL_CLASS_RANK } from './mailClass.js';
 import { migrateStore } from './migrate.js';
 import { isSafeRecipientAddress } from './recipientSafety.js';
-import { events, queueBatches, queueRecipients, suppressions, tenants } from './schema.js';
+import {
+  events,
+  queueBatches,
+  queueRecipients,
+  suppressionRemovals,
+  suppressions,
+  tenants,
+} from './schema.js';
 
 // The store's design, its schema history and its concurrency guarantees: store.md.
 
@@ -273,7 +281,12 @@ export interface ShimStore {
   listEvents(domain: string, options: ListEventsOptions): ListEventsResult;
 
   addSuppression(domain: string, type: SuppressionType, email: string): void;
-  removeSuppression(domain: string, type: SuppressionType, email: string): void;
+  /**
+   * Deletes the suppression. For 'bounces' it also records `now` (seconds, the
+   * events' clock) as the address's removal time, which the temporary-failure
+   * count stops at. See store.md#temporary-failures-in-a-row.
+   */
+  removeSuppression(domain: string, type: SuppressionType, email: string, now?: number): void;
   isSuppressed(domain: string, type: SuppressionType, email: string): boolean;
 
   /** Inserts the batch row and every recipient row (each given its own stable drain id) in one transaction. */
@@ -441,6 +454,19 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
    * counts nor ends the run. See store.md#temporary-failures-in-a-row.
    */
   function temporaryFailuresInARow(q: Db | Tx, domain: string, recipient: string): number {
+    // A removal ends the run as a delivery does: only events strictly after it count.
+    const removal = q
+      .select({ removedAt: suppressionRemovals.removedAt })
+      .from(suppressionRemovals)
+      .where(
+        and(
+          eq(suppressionRemovals.domain, domain),
+          eq(suppressionRemovals.recipient, recipient)
+        )
+      )
+      .get();
+    // Newest first, read lazily: the walk stops at the fifth message, a delivery
+    // or the removal, so it never reads further back than it needs.
     const rows = q
       .select({
         type: events.type,
@@ -453,11 +479,12 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
         and(
           eq(events.domain, domain),
           eq(events.recipient, recipient),
-          inArray(events.type, ['delivered', 'failed'])
+          inArray(events.type, ['delivered', 'failed']),
+          gt(events.timestamp, removal?.removedAt ?? Number.NEGATIVE_INFINITY)
         )
       )
       .orderBy(desc(events.timestamp), desc(events.seq))
-      .all();
+      .iterate();
     const messages = new Set<string>();
     for (const row of rows) {
       if (row.type === 'delivered') {
@@ -467,6 +494,9 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
         continue;
       }
       messages.add(row.emailId === null ? `event:${row.seq}` : `email:${row.emailId}`);
+      if (messages.size >= REPEATED_TEMPORARY_FAILURE_LIMIT) {
+        break;
+      }
     }
     return messages.size;
   }
@@ -748,17 +778,28 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
       db.insert(suppressions).values({ domain, type, email }).onConflictDoNothing().run();
     },
 
-    removeSuppression(domain, type, email) {
+    removeSuppression(domain, type, email, now = Date.now() / 1000) {
       assertSuppressionType(type);
-      db.delete(suppressions)
-        .where(
-          and(
-            eq(suppressions.domain, domain),
-            eq(suppressions.type, type),
-            eq(suppressions.email, email)
+      db.transaction((tx) => {
+        tx.delete(suppressions)
+          .where(
+            and(
+              eq(suppressions.domain, domain),
+              eq(suppressions.type, type),
+              eq(suppressions.email, email)
+            )
           )
-        )
-        .run();
+          .run();
+        if (type === 'bounces') {
+          tx.insert(suppressionRemovals)
+            .values({ domain, recipient: email, removedAt: now })
+            .onConflictDoUpdate({
+              target: [suppressionRemovals.domain, suppressionRemovals.recipient],
+              set: { removedAt: now },
+            })
+            .run();
+        }
+      });
     },
 
     isSuppressed(domain, type, email) {
@@ -1075,7 +1116,12 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
     },
 
     pruneEvents(olderThan) {
-      return db.delete(events).where(lt(events.timestamp, olderThan)).run().changes;
+      return db.transaction((tx) => {
+        const pruned = tx.delete(events).where(lt(events.timestamp, olderThan)).run().changes;
+        // A removal older than the cutoff has no surviving event it could stop.
+        tx.delete(suppressionRemovals).where(lt(suppressionRemovals.removedAt, olderThan)).run();
+        return pruned;
+      });
     },
 
     ping() {

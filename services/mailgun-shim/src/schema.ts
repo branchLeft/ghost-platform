@@ -62,6 +62,19 @@ export const suppressions = sqliteTable(
   (table) => [primaryKey({ columns: [table.domain, table.type, table.email] })]
 );
 
+// The time an operator last removed a bounces suppression, in seconds (the
+// clock the events use). One row per address; removing again moves the time.
+// See store.md#temporary-failures-in-a-row.
+export const suppressionRemovals = sqliteTable(
+  'suppression_removals',
+  {
+    domain: text('domain').notNull(),
+    recipient: text('recipient').notNull(),
+    removedAt: real('removed_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.domain, table.recipient] })]
+);
+
 export const queueBatches = sqliteTable(
   'queue_batches',
   {

@@ -65,6 +65,7 @@ migration in `drizzle/meta/`:
 | 3   | `0003_sender_local_part`  | Adds `tenants.sender_local_part` (NULL on every existing row) and the unique index `idx_tenants_sender_address`. Generated.      |
 | 4   | `0004_replay_dedupe_index` | Adds the index `idx_queue_batches_domain_email`. Generated; see [a replayed batch is refused](#a-replayed-batch-is-refused).       |
 | 5   | `0005_demo_lease`         | Adds `tenants.lease_id` and `queue_batches.lease_id` (NULL on every existing row) and the index `idx_queue_batches_lease`. Generated; see [the lease a batch belongs to](#the-lease-a-batch-belongs-to). |
+| 6   | `0006_suppression_removals` | Adds the table `suppression_removals` (domain, recipient, removed_at). Hand-written to drizzle-kit's shape; see [temporary failures in a row](#temporary-failures-in-a-row). |
 
 To change the schema: edit `schema.ts`, run
 `pnpm exec drizzle-kit generate --name <what-it-does>` in this package, and commit
@@ -369,8 +370,8 @@ accepts on submission and delivers afterwards can still bounce.
 
 ## Temporary failures in a row
 
-The count is derived from the `events` table, with no counter column and no
-migration. For a temporary report, `recordOutcomes` inserts the event, then
+The count is derived from the `events` table, with no counter column. The one
+schema change, the removal table, is under "Removal" below. For a temporary report, `recordOutcomes` inserts the event, then
 walks that address's events at that sending domain (`domain` and `recipient`,
 `delivered` and `failed` only) newest first, ordered by each event's own
 `timestamp` then `seq`:
@@ -393,11 +394,26 @@ Because the walk orders by event time, a delivery reported late but made earlier
 does not reset the count, and failures made before a delivery do not count after
 it, however late they are reported.
 
-**Not handled: removal.** `removeSuppression` deletes the row and records nothing,
-so the store cannot tell when a suppression was removed. An address whose
-suppression was removed by an operator still has its earlier temporary failures
-in the walk: its next temporary failure suppresses it again at once. Only a
-removal record would close this.
+**Removal.** `removeSuppression` deletes the suppression and, for `bounces`, writes
+the address's removal time into `suppression_removals` (one row per domain and
+address, `removed_at` in seconds, the events' clock; removing again moves it).
+The walk stops at that time as it stops at a delivery: only events strictly
+after `removed_at` count, so a failure at exactly the removal time does not.
+`removeSuppression` takes `now` (default `Date.now() / 1000`).
+
+**Bounded.** The walk reads lazily, newest first, and stops at the fifth counted
+message, a delivery or the removal, whichever comes first. It never reads further
+back than that.
+
+**Erasure and sweep.** The store has no per-address erasure. The one sweep that
+removes event history, `pruneEvents`, also deletes every removal row older than
+its cutoff, in the same transaction. That is safe: a removal older than the cutoff
+means every event that could have been counted before it is already gone too.
+`removeTenant` and `purgeLease` do not touch `suppression_removals`.
+
+**Schema.** Migration `0006_suppression_removals` adds the table, an expand
+(a new table, nothing existing changes). A database file written before it opens
+through the ordinary migration path: the ledger records 0 to 5, then 6 applies.
 
 A report is checked against the row exactly as an ack is: an unknown id, a stale
 generation, or a row not yet acked is `unknown`; a row already `delivered` or

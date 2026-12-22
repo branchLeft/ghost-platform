@@ -144,4 +144,48 @@ describe('createSqliteStore — temporary failures in a row', () => {
     failTimes(DOMAIN, ADDRESS, 5, 1);
     expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(false);
   });
+
+  describe('after an operator removes the suppression', () => {
+    beforeEach(() => {
+      failTimes(DOMAIN, ADDRESS, REPEATED_TEMPORARY_FAILURE_LIMIT, 10);
+      expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(true);
+      store.removeSuppression(DOMAIN, 'bounces', ADDRESS, 50);
+    });
+
+    it('four new failures do not suppress again and the fifth does', () => {
+      failTimes(DOMAIN, ADDRESS, REPEATED_TEMPORARY_FAILURE_LIMIT - 1, 51);
+      expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(false);
+
+      temporary(DOMAIN, ADDRESS, 55);
+      expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(true);
+    });
+
+    it('old failures never bring the suppression back', () => {
+      temporary(DOMAIN, ADDRESS, 51);
+      expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(false);
+    });
+
+    it('a failure at exactly the removal time does not count', () => {
+      // Four messages whose event time is exactly the removal time: none counts.
+      for (let i = 0; i < REPEATED_TEMPORARY_FAILURE_LIMIT - 1; i += 1) {
+        temporary(DOMAIN, ADDRESS, 50);
+      }
+      failTimes(DOMAIN, ADDRESS, REPEATED_TEMPORARY_FAILURE_LIMIT - 1, 51);
+      expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(false);
+
+      temporary(DOMAIN, ADDRESS, 55);
+      expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(true);
+    });
+
+    it('removing again moves the removal time forward', () => {
+      failTimes(DOMAIN, ADDRESS, REPEATED_TEMPORARY_FAILURE_LIMIT - 1, 51);
+      store.removeSuppression(DOMAIN, 'bounces', ADDRESS, 60);
+
+      failTimes(DOMAIN, ADDRESS, REPEATED_TEMPORARY_FAILURE_LIMIT - 1, 61);
+      expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(false);
+
+      temporary(DOMAIN, ADDRESS, 65);
+      expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(true);
+    });
+  });
 });
