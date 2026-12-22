@@ -23,6 +23,8 @@ It is deterministic software. No agent takes part in it.
      database host;
    - no port is published and the host network is never used, so nothing outside
      the scratch network can reach it either;
+   - Ghost's address is `https://127.0.0.1`, because Ghost refuses to start on plain
+     http when Stripe is connected; the checks still reach it over plain loopback;
    - the Ghost container is given the scratch server's name as its database
      host, the restored database, and the scratch password as an environment
      value (never argv);

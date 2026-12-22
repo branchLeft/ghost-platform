@@ -67,6 +67,8 @@ It is deterministic scheduled software. No agent takes part in it.
 7. **Verify on a drained colour.** The drain flag is set first. Then the run
    starts the tenant image's Ghost on the restored database, with the drain
    sidecar sharing its network namespace, both published on loopback only.
+   Its address is `https://127.0.0.1`, because Ghost refuses to start on plain
+   http when Stripe is connected; the requests still go over plain loopback.
    Ghost acts on the Stripe key in the restored database when it starts, so
    it gets the export job's isolation settings, a random webhook secret, and
    `api.stripe.com` resolved to loopback.
