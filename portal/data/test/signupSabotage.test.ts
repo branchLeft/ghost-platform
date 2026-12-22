@@ -16,10 +16,12 @@ import { createFixture, ORG_A, type Fixture } from './helpers.js';
 // nothing throws, so a sabotage cannot turn into a no-op when the function moves.
 
 const MIGRATION = readFileSync(
-  new URL('../drizzle/0029_tenant_signup.sql', import.meta.url),
+  new URL('../drizzle/0033_signup_reserved_name.sql', import.meta.url),
   'utf8'
 );
-const FUNCTION_TEXT = /CREATE FUNCTION portal\.accept_signup[\s\S]*?\n\$\$;/.exec(MIGRATION)?.[0];
+const FUNCTION_TEXT = /CREATE (?:OR REPLACE )?FUNCTION portal\.accept_signup[\s\S]*?\n\$\$;/.exec(
+  MIGRATION
+)?.[0];
 
 const RESERVED_RAISE = `    RAISE EXCEPTION 'the sign-up name is reserved'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'signup_name_reserved';`;

@@ -376,7 +376,15 @@ const MIGRATION = readFileSync(
   new URL('../drizzle/0029_tenant_signup.sql', import.meta.url),
   'utf8'
 );
-const SIGNUP_FUNCTION = /CREATE FUNCTION portal\.accept_signup[\s\S]*?\n\$\$;/.exec(MIGRATION)?.[0];
+// The sign-up function is read from the migration that last replaced it (0033).
+const SIGNUP_MIGRATION = readFileSync(
+  new URL('../drizzle/0033_signup_reserved_name.sql', import.meta.url),
+  'utf8'
+);
+const SIGNUP_FUNCTION =
+  /CREATE (?:OR REPLACE )?FUNCTION portal\.accept_signup[\s\S]*?\n\$\$;/.exec(
+    SIGNUP_MIGRATION
+  )?.[0];
 const ERASE_FUNCTION =
   /CREATE OR REPLACE FUNCTION portal\.erase_tenant_history[\s\S]*?\n\$\$;/.exec(MIGRATION)?.[0];
 const KEY_LOOKUP = 'WHERE a.signup_key = v_key;';
