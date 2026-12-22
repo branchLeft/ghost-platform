@@ -12,6 +12,8 @@ OUTSIDE="$PREFIX-outside"
 NET="$PREFIX-net"
 DIND_IMAGE="docker:27-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce"
 PROBE_IMAGE="python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
+# The Ghost base image the Dockerfile builds from, read from its one ARG line.
+GHOST_IMAGE="$(sed -n 's/^ARG GHOST_BASE=//p' "$HERE/Dockerfile")"
 
 PASSES=0
 FAILURES=0
@@ -56,6 +58,11 @@ expect_blocked() {
 
 docker image inspect "$PROBE_IMAGE" >/dev/null 2>&1 || docker pull -q "$PROBE_IMAGE" >/dev/null
 docker image inspect "$DIND_IMAGE" >/dev/null 2>&1 || docker pull -q "$DIND_IMAGE" >/dev/null
+docker image inspect "$GHOST_IMAGE" >/dev/null 2>&1 || docker pull -q "$GHOST_IMAGE" >/dev/null
+# A digest-only reference loads into the stand-in with no tag, and dockerd then
+# tries to pull it; a plain name keeps the load usable offline.
+GHOST_TAG="bl-demo-ghost-proof:base"
+docker tag "$GHOST_IMAGE" "$GHOST_TAG"
 
 docker network create "$NET" >/dev/null
 docker run -d --name "$OUTSIDE" --network "$NET" "$PROBE_IMAGE" \
@@ -65,6 +72,7 @@ OUTSIDE_IP="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IP
 docker run -d --privileged --name "$HOST" --hostname demo1 --network "$NET" \
     -e DOCKER_TLS_CERTDIR= \
     -v "$HERE/demo-host/provision:/policy:ro" \
+    -v "$HERE/render-core/test/golden:/golden:ro" \
     "$DIND_IMAGE" >/dev/null
 
 tries=0
@@ -81,6 +89,7 @@ DOCKERD_PATH="$(on_host 'tr "\0" "\n" < /proc/$(pidof dockerd)/environ | sed -n 
 on_host "apk add --no-cache python3 >/dev/null"
 
 docker save "$PROBE_IMAGE" | docker exec -i "$HOST" docker load >/dev/null
+docker save "$GHOST_TAG" | docker exec -i "$HOST" docker load >/dev/null
 
 on_host "docker network create demo >/dev/null"
 on_host "docker run -d --name slot --network demo -p 127.0.0.1:18080:8080 $PROBE_IMAGE python -m http.server 8080 >/dev/null"
@@ -101,6 +110,14 @@ echo "== controls, before the policy"
 expect_reach "a demo-network container reaches the outside" "probe demo \"$TO_OUTSIDE\""
 expect_reach "a default-bridge container reaches the outside" "probe bridge \"$TO_OUTSIDE\""
 expect_reach "a demo-network container reaches a host service" "probe demo \"$TO_HOST\""
+
+echo "== the demo Ghost and its Stripe key, before the policy"
+# The demo's own Ghost on the demo network: setup and a Stripe key saved through
+# the Admin API, by the program in demo-host/provision. Its outbound is the control.
+expect_reach "the demo Ghost saves a Stripe key through its Admin API" \
+    "on_host \"python3 /policy/demo_ghost_stripe_egress.py start $GHOST_TAG\" >/dev/null"
+expect_reach "control: the demo Ghost reaches api.stripe.com:443 before the policy" \
+    "on_host \"python3 /policy/demo_ghost_stripe_egress.py reach\" >/dev/null"
 
 echo "== the wrong host is refused"
 if on_host "BRANCHLEFT_DEMO_EGRESS_HOST=app1 python3 /policy/branchleft_demo_egress.py" >/dev/null 2>&1; then
@@ -132,6 +149,10 @@ expect_reach "a container still reaches another on its own network" \
     "probe demo \"wget -q -T 3 -O /dev/null http://slot:8080/\""
 expect_reach "the IPv6 family carries the same rules (rule presence only; no IPv6 traffic is sent)" \
     "on_host \"ip6tables -S BRANCHLEFT-DEMO-EGRESS | grep -q -- '-i br-+ ! -o br-+ -j REJECT'\""
+
+echo "== the demo Ghost after the policy"
+expect_blocked "the demo Ghost cannot reach api.stripe.com:443 after the policy" \
+    "on_host \"python3 /policy/demo_ghost_stripe_egress.py reach\" >/dev/null"
 
 echo
 echo "$PASSES passed, $FAILURES failed"
