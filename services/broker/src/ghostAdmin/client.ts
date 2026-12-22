@@ -282,9 +282,8 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
     );
     refuseIfAccessLost(page, slot, 'looking up the About page');
     expectStatus(page, 200, 'looking up the About page');
-    const about = (
-      page.body as { pages?: { id?: unknown; updated_at?: unknown }[] } | undefined
-    )?.pages?.[0];
+    const about = (page.body as { pages?: { id?: unknown; updated_at?: unknown }[] } | undefined)
+      ?.pages?.[0];
     if (about === undefined) return; // no About page: nothing to replace, as the paid path's update
     const aboutId = about.id;
     if (typeof aboutId !== 'string' || !/^[0-9a-f]{24}$/.test(aboutId)) {
