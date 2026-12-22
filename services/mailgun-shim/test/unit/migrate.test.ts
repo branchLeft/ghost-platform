@@ -6,6 +6,12 @@ import { getTableConfig, real, sqliteTable, text, uniqueIndex } from 'drizzle-or
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { failureReason, MIGRATIONS_FOLDER, migrateStore } from '../../src/migrate.js';
 import * as schema from '../../src/schema.js';
+
+// The schema as the shapes older than the ledger had it: every table but the
+// removal table, which migration 6 creates on those files.
+const schemaBeforeRemovals = Object.fromEntries(
+  Object.entries(schema).filter(([name]) => name !== 'suppressionRemovals')
+);
 import { createSqliteStore } from '../../src/store.js';
 import * as preDrain from '../helpers/preDrainSchema.js';
 import {
@@ -46,7 +52,7 @@ const tenantsWithoutLease = sqliteTable(
 // The newest shape a database older than the ledger can have: every table as it
 // was before the replay-dedupe index and the demo lease.
 const releaseBeforeReplayIndex = {
-  ...schema,
+  ...schemaBeforeRemovals,
   tenants: tenantsWithoutLease,
   queueBatches: queueBatchesWithoutReplayIndex,
 };
@@ -219,7 +225,7 @@ describe('migrateStore — the demo-lease migration', () => {
     const { client, db } = openFixture(dbPath);
     try {
       await createTables(db, {
-        ...schema,
+        ...schemaBeforeRemovals,
         tenants: previousTenants,
         queueBatches: preDrain.queueBatches,
       });
