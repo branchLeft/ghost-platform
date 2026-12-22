@@ -15,18 +15,28 @@ adapter's `policy.js`, and `matchAction.test.ts` runs one table through both.
 
 ## The plan
 
-`planMatch(verdict)` reads as facts: `seal` and `startReportingClock` are
-tier two; `freeze` is tier one. A tier-two match is sealed and never deleted,
-and it is the same on a demo and on a tenant: nothing about the plan depends on
-the estate. A demo slot is never reset or detached for a match. A live tenant is
-never taken down for one upload either: the site keeps serving, and what is
-withheld is withheld on the host. No flag or option in this file releases a
-freeze or removes evidence.
+`planMatch(verdict, estate)` reads as facts: `seal` and `startReportingClock`
+are tier two; `freeze` is tier one; `freezeSlot` is tier two on a demo and
+nothing else. A tier-one freeze is identical on both estates. A live tenant is
+never taken down for one upload: the site keeps serving, and what is withheld
+is withheld on the host.
+
+## The freeze of a demo slot
+
+`freezeDemoSlot` sends `POST /freeze` through the broker. The freeze seals the
+held evidence, hashes it and moves it to the held area, and deletes nothing.
+It is retried while the broker says `pending`, `locked` or `unanswered`, and a
+`refused` reply is final. `frozen` is the only result that leaves the evidence
+sealed and out of the slot; `already-free` means the slot held nothing to
+freeze; anything else is `evidence-not-detached`, with the last reply, and the
+caller pages. Nothing here returns any wording about why.
+
+This code never sends a reset. A demo slot that matched is frozen and kept, not
+reset. No flag or option in this file releases the freeze.
 
 ## What this does not do
 
-It sends nothing to any broker. The demo's slot is not reset, and its evidence
-is not detached, for any match. The plain 404 the demo's hostname answers once
-a slot is free belongs to the edge and the gate, not here. Nothing calls
-`actOnMatch` yet: the safety service's dial-in, which holds a verdict and knows
-the host, is where it is called from.
+It sends no reset to any broker, for any match. The plain 404 the demo's
+hostname answers once a slot is free belongs to the edge and the gate, not
+here. Nothing calls `actOnMatch` yet: the safety service's dial-in, which holds
+a verdict and knows the host, is where it is called from.
