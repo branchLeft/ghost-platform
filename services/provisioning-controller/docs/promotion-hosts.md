@@ -22,11 +22,23 @@ What a promotion rests on, and how a rerun is kept safe:
 The held mail is released before publishing, not after: `release-mail` sends `restack` once the
 import has passed and the first dump is taken, with the same stack on the provider's own `SMTP`
 transport. A promoted stack holds `mail__transport` at `stub` until then (`renderComposeFile` in
-`tenantEntryHost.ts`), so the import's own mail is discarded. `publish-hostnames` depends on the
-release, so nothing sends between it and publication. A failed release is a failed step like any
-other before publishing: the demo reopens and nothing is published. The host must accept the
-`stub` to `SMTP` change to `mail__transport` first; until it does, `restack` refuses with
-`frozen-setting`.
+`tenantEntryHost.ts`), so the import's own transactional mail is discarded; newsletters go by
+another path that this does not hold. `publish-hostnames` depends on the release.
+
+The release is committed when the restack is sent: `release-mail` appends `publish-attempt` to the
+ledger before it sends, as `publish-hostnames` does. From then on a refused or failed release does
+not reopen the demo: it stays drained, nothing is imported again, and the next pass carries the move
+on; a person is alerted after three stops. Before the restack is sent, a failure is an ordinary
+failed step and the demo reopens.
+
+After the restack the adapter waits for the unit to report `active`, reading `status` once per
+interval (30 seconds, the unit's RestartSec) for at most 3600 seconds, the unit's own
+StartLimitIntervalSec. `active` means Ghost answered its healthcheck inside the container. A
+`failed` unit, or the limit, is a plain error and is tried again; a restack that says the unit is
+not running is refused. A host that does not print `unit=` is refused before anything is sent.
+
+The host must accept the `stub` to `SMTP` change to `mail__transport` first; until it does,
+`restack` refuses with `frozen-setting`.
 
 `record-promoted` is the controller's own record (`ProvisioningStore.markPromoted`), taken only
 when the import passed and the first dump and the publication are recorded; a refusal of it is an

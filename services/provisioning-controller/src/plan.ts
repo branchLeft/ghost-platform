@@ -329,14 +329,14 @@ const SPECS: readonly StepSpec[] = [
   {
     // A promotion's site was held on the `stub` mail transport through its import, so the owner's
     // import mail went nowhere. This restarts it on SMTP after the first dump and before the edge
-    // publishes; nothing sends between this and publication. Mail off, or no hostname, has nothing to release.
+    // publishes, and waits until the unit is active again. Mail off has nothing to release.
     id: 'release-mail',
     entryPoint: 'app-host',
     scope: 'first-deploy',
     dependsOn: ['create-owner-account'],
     promotionDependsOn: ['confirm-import-status', 'enrol-backups'],
     inputs: (e) => ({ ...slotOf(e), ...promotionOf(e) }),
-    notApplicable: (e) => noHostnames(e) ?? (e.mail === false ? 'mail-off' : undefined),
+    notApplicable: (e) => (e.mail === false ? 'mail-off' : undefined),
     promotionOnly: true,
   },
   {

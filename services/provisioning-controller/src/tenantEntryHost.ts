@@ -142,6 +142,8 @@ export interface TenantEntryHostOptions {
   readonly inputs: TenantEntryInputs;
   /** Serves every step this adapter does not. */
   readonly fallback: HostEntryPoint;
+  /** The clock `release-mail` waits on. Absent, the real clock. */
+  readonly clock?: EntryClock;
 }
 
 /** How far the host says a slug has got. */
@@ -154,7 +156,33 @@ export interface SlugStatus {
   readonly stack: boolean;
   readonly enabled: boolean;
   readonly slot: boolean;
+  /** The unit's state as systemd names it (`active`, `activating`, `failed`...); null on a host that does not print it. */
+  readonly unit: string | null;
 }
+
+/** The waits and the clock `release-mail` uses, injected so a test does not wait. Production uses the real ones. */
+export interface EntryClock {
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+
+const REAL_CLOCK: EntryClock = {
+  now: () => Date.now(),
+  sleep: (ms) => new Promise<void>((done) => setTimeout(done, ms)),
+};
+
+/**
+ * How often `release-mail` reads the unit's state after its restart: the unit's own RestartSec, 30 s
+ * (hetzner/provision/branchleft-compose@.service). The first read waits one of these, since a queued
+ * restart has not begun when `restack` returns.
+ */
+const RELEASE_POLL_MS = 30_000;
+/**
+ * How long `release-mail` waits for `active`: the unit's own StartLimitIntervalSec, 3600 s. Five starts,
+ * each at most TimeoutStartSec (600 s) with RestartSec (30 s) between, end in 5 x 600 + 4 x 30 = 3120 s,
+ * so a unit still not active at this limit has not settled.
+ */
+const RELEASE_LIMIT_MS = 3_600_000;
 
 const SERVED: ReadonlySet<StepId> = new Set<StepId>([
   'render-host-secrets',
@@ -228,6 +256,7 @@ function parseStatus(reply: EntryReply): SlugStatus {
     stack: yes(lines, 'stack'),
     enabled: yes(lines, 'enabled'),
     slot: yes(lines, 'slot'),
+    unit: lines.get('unit') ?? null,
   };
 }
 
@@ -361,6 +390,12 @@ export class TenantEntryHost implements HostEntryPoint {
         'the unit is not enabled on the host with its secrets and stack; no mail is released'
       );
     }
+    // An older host does not print the unit's state, so there is nothing to wait on: refused here, before anything is sent.
+    if (status.unit === null) {
+      throw new PermanentStepError(
+        'the host does not report the unit state (an older host); no mail is released'
+      );
+    }
     const parameters = await this.options.inputs.stack(request, status.claim);
     if (!parameters.mail) {
       throw new PermanentStepError('the stack has mail off; there is no held mail to release');
@@ -370,11 +405,42 @@ export class TenantEntryHost implements HostEntryPoint {
         `the stack's mail__transport is not ${RELEASED_TRANSPORT}; no mail is released`
       );
     }
-    await this.call('restack', slug, {
+    const reply = await this.call('restack', slug, {
       size: parameters.size,
       mail: parameters.mail,
       environment: parameters.environment,
     });
+    // A unit that is not running is not restarted, so there is no restart to wait for and no start to see.
+    if (reply.stdout.includes('not restarted')) {
+      throw new PermanentStepError(
+        'the unit is not running on the host, so the release cannot be confirmed'
+      );
+    }
+    await this.awaitActive(slug);
+  }
+
+  /**
+   * Reads the unit's state until it is `active`: one interval first, since the queued restart has not begun,
+   * then one read per interval. `failed`, or the limit, throws a plain error, which the executor tries again.
+   * A repeat of `restack` restarts the site again, so nothing here sends one.
+   */
+  private async awaitActive(slug: string): Promise<void> {
+    const clock = this.options.clock ?? REAL_CLOCK;
+    await clock.sleep(RELEASE_POLL_MS);
+    const started = clock.now();
+    for (;;) {
+      const unit = (await this.status(slug)).unit;
+      if (unit === 'active') return;
+      if (unit === 'failed') {
+        throw new Error('the unit failed after its mail was released; the release is tried again');
+      }
+      if (clock.now() - started >= RELEASE_LIMIT_MS) {
+        throw new Error(
+          `the unit is still ${unit ?? 'unreported'} after the limit; the release is tried again`
+        );
+      }
+      await clock.sleep(RELEASE_POLL_MS);
+    }
   }
 
   private async createAppHostSlot(request: StepRequest, slug: string): Promise<void> {
