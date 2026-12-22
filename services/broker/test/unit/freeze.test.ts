@@ -172,10 +172,12 @@ describe('POST /freeze', () => {
     expect((await wrapperVerbs(b)).filter((v) => v.endsWith('reset'))).toEqual([]);
     expect((await readSlotState(b.stateDir, SLOT)).evidence).toBe('frozen');
 
-    // The retry resumes and converges; the reset is then let through.
+    // The retry resumes and converges; the confirmed detach then holds the slot, so the reset is still refused.
     const retry = await b.signedFetch('POST', '/freeze', { slot: '0' });
     expect(retry.status).toBe(200);
-    expect((await b.signedFetch('POST', '/reset', { slot: '0' })).status).toBe(200);
+    const held = await b.signedFetch('POST', '/reset', { slot: '0' });
+    expect(held.status).toBe(409);
+    expect(((await held.json()) as { reason?: string }).reason).toBe('held-evidence');
   });
 
   it('leaves the slot detaching and frozen when revoking access fails, before any detach', async () => {
@@ -238,17 +240,18 @@ describe('POST /freeze', () => {
     expect((await wrapperVerbs(b)).filter((v) => v.endsWith('detach')).length).toBe(1);
   });
 
-  it('lets /reset through once the detach is confirmed, and the reset forgets the marker and receipt', async () => {
+  it('refuses /reset once the detach is confirmed, and keeps the marker and receipt', async () => {
     const b = await running();
     await b.signedFetch('POST', '/freeze', { slot: '0' });
+    const before = await readSlotState(b.stateDir, SLOT);
 
     const res = await b.signedFetch('POST', '/reset', { slot: '0' });
 
-    expect(res.status).toBe(200);
-    const after = await readSlotState(b.stateDir, SLOT);
-    expect(after.phase).toBe('free');
-    expect(after.evidence).toBeUndefined();
-    expect(after.heldReceipt).toBeUndefined();
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { reason?: string }).reason).toBe('held-evidence');
+    expect(await readSlotState(b.stateDir, SLOT)).toEqual(before);
+    expect(before.evidence).toBe('detached');
+    expect(before.heldReceipt).toBeDefined();
   });
 
   it('refuses a free slot with nothing to freeze, writing nothing and calling nothing', async () => {

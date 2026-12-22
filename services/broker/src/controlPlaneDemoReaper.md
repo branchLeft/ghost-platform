@@ -16,6 +16,10 @@ cannot be ended is logged and left for the next sweep.
 3. only when the reset answers `free`, retires the demo's hostname in the
    register and records PURGED.
 
+A reset answered `held-evidence` (the slot holds evidence, which is never
+reset) is the quiet outcome `held-evidence`: not retried in the sweep, not
+counted as a failure, and the hostname and demo are left as they are.
+
 Any other reset answer (`refused`, `locked`, `unanswered`) leaves the
 hostname unretired and the demo unrecorded: the next sweep asks again. The
 reaper holds no key of its own; it is handed the control plane's `DemoBroker`

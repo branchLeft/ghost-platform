@@ -170,7 +170,7 @@ describe('createTunnelBroker', () => {
       status: 500,
     });
     expect(await answering(409, locked).reset(SLOT)).toBe('locked');
-    expect(await answering(409, held).reset(SLOT)).toBe('refused');
+    expect(await answering(409, held).reset(SLOT)).toBe('held-evidence');
     expect(await answering(409, occupied).reset(SLOT)).toBe('refused');
     expect(await answering(500, locked).reset(SLOT)).toBe('refused');
   });

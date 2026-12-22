@@ -76,7 +76,13 @@ export interface ReaperDeps {
   readonly log: (line: string) => void;
 }
 
-export type ReapOutcome = 'purged' | 'held' | 'slot-unknown' | 'no-longer-due' | 'failed';
+export type ReapOutcome =
+  | 'purged'
+  | 'held'
+  | 'held-evidence'
+  | 'slot-unknown'
+  | 'no-longer-due'
+  | 'failed';
 
 export interface SweepReport {
   readonly outcomes: ReadonlyMap<string, ReapOutcome>;
@@ -101,6 +107,11 @@ async function reapOne(deps: ReaperDeps, term: ExpiredTerm): Promise<ReapOutcome
       return 'no-longer-due';
     }
     const reply = await broker.reset(slot);
+    if (reply === 'held-evidence') {
+      // Never reset, never retried in this sweep, never counted as a failure.
+      log(`reap demo ${term.demoId} slot ${slot}: slot holds held evidence, left as it is`);
+      return 'held-evidence';
+    }
     if (reply !== 'free') {
       log(
         `reap demo ${term.demoId} slot ${slot}: reset answered ${reply}, held for the next sweep`

@@ -330,8 +330,8 @@ describe('the recycle: /reset leaves no residue of the previous occupant', () =>
     });
   });
 
-  describe('a slot that is frozen, detached and then reset is recycled like any other', () => {
-    it('purges the occupant: the freeze keeps nothing the host does not hold', async () => {
+  describe('a slot that is frozen and detached is never reset, so it is never recycled', () => {
+    it('refuses the reset and leaves the frozen slot exactly as the freeze left it', async () => {
       rig = await startRig();
       const a = await occupy('aaaa-first', hashOf('one'));
       rig.spool.submit(a.slot, 'queued-before-the-freeze');
@@ -340,27 +340,27 @@ describe('the recycle: /reset leaves no residue of the previous occupant', () =>
       expect(frozen.status).toBe(200);
       expect(await readLease(rig.broker, '0')).toBeNull();
       expect((await readSlotState(rig.broker.stateDir, '0' as SlotName)).evidence).toBe('detached');
+      const before = await readFile(join(rig.broker.stateDir, '0.json'), 'utf8');
 
       const res = await rig.broker.signedFetch('POST', '/reset', { slot: '0' });
 
-      expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ slot: '0', phase: 'free' });
-      expect(await residueOf(rig, a)).toEqual([]);
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { reason?: string }).reason).toBe('held-evidence');
+      expect(await readFile(join(rig.broker.stateDir, '0.json'), 'utf8')).toBe(before);
     });
 
-    it('a frozen slot whose reset fails ends error, not free, and the retry finishes it', async () => {
+    it('a detached slot stays put even where the wrapper reset would fail: the reset never reaches the wrapper', async () => {
       rig = await startRig();
-      const a = await occupy('aaaa-first', hashOf('one'));
+      await occupy('aaaa-first', hashOf('one'));
       await rig.broker.signedFetch('POST', '/freeze', { slot: '0' });
+      const before = await readFile(join(rig.broker.stateDir, '0.json'), 'utf8');
       rig.knobs.failWrapperReset = true;
 
-      const failed = await rig.broker.signedFetch('POST', '/reset', { slot: '0' });
+      const refused = await rig.broker.signedFetch('POST', '/reset', { slot: '0' });
 
-      expect(failed.status).toBe(503);
-
-      rig.knobs.failWrapperReset = false;
-      expect((await rig.broker.signedFetch('POST', '/reset', { slot: '0' })).status).toBe(200);
-      expect(await residueOf(rig, a)).toEqual([]);
+      expect(refused.status).toBe(409);
+      expect(((await refused.json()) as { reason?: string }).reason).toBe('held-evidence');
+      expect(await readFile(join(rig.broker.stateDir, '0.json'), 'utf8')).toBe(before);
     });
   });
 

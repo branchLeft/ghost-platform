@@ -42,13 +42,13 @@ from the moment this was taken (see `realTraffic.ts`'s doc comment).
 
 ## resetRefusal
 
-The evidence leaves by `detaching` before the slot resets, so `/reset`
-refuses a slot that is `detaching`, or whose `evidence` marker is anything
-but absent or `detached` (so `frozen`, and any unrecognised value, fail
-closed; `frozen` is a freeze not yet confirmed as sealed, hashed and moved to the held area)
-whatever its phase. That covers a crashed detach left in `error`. The
-refusal runs before any write, so a refused slot is untouched. Only a
-confirmed detach (`evidence: 'detached'`, or no marker) releases it.
+A slot whose `evidence` marker is set in any state is never reset. `/reset`
+refuses a slot that is `detaching`, and one whose marker is `frozen` or any
+unrecognised value (fail closed; `frozen` is a freeze not yet confirmed as
+sealed, hashed and moved to the held area), whatever its phase. That covers a
+crashed detach left in `error`. A confirmed `detached` marker is refused too,
+at expiry or by a reset call: a held slot is never reset. The refusal runs
+before any write, so a refused slot is untouched.
 
 `/reconcile` asks the same question of a `free` slot, because its
 fresh-deploy failure path resets the slot. Boot recovery never moves a
