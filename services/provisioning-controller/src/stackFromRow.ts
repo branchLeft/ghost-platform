@@ -73,6 +73,12 @@ const SCANNER_METRICS_PATH = '/var/lib/ghost/metrics/scanner.prom';
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
 
+/** The host name of an `https://` site address with no path, or undefined for anything else. */
+const hostOf = (siteUrl: string | undefined): string | undefined =>
+  siteUrl !== undefined && /^https:\/\/[^/]+$/.test(siteUrl)
+    ? siteUrl.slice('https://'.length)
+    : undefined;
+
 /** Builds the environment block for one tenant, or names every field it cannot build. */
 export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRow {
   const refusals: Refusal[] = [];
@@ -80,17 +86,21 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
     refusals.push({ field, reason });
   };
 
-  // Scope of slice 2a: mail off, no connected domain, s3 media. Anything else is named, not built.
+  // Scope: mail off, s3 media, and at most the site's own host name. Anything else is named, not built.
   if (row.mail === undefined) refuse('mail', 'the register row holds no mail switch');
   else if (row.mail) refuse('mail', 'a tenant that sends mail is not built yet (slice 2b)');
   if (row.mediaMode === undefined) refuse('mediaMode', 'the register row holds no media mode');
   else if (row.mediaMode !== 's3') {
     refuse('mediaMode', `media mode "${row.mediaMode}" is not built yet (slice 2a is s3)`);
   }
-  if (row.hostnames.length > 0) {
-    refuse('hostnames', 'a connected domain is not mapped yet (slice 2a is no domain)');
+  // One name is built only when it is the host the site address names; any other is refused by name.
+  if (row.hostnames.length > 1) {
+    refuse('hostnames', 'more than one connected domain is not built yet');
+  } else if (row.hostnames.length === 1 && row.hostnames[0] !== hostOf(facts.siteUrl)) {
+    refuse('hostnames', 'the connected domain is not the host the site address names');
   }
 
+  if (!isText(row.appHostSlot)) refuse('appHostSlot', 'the register row holds no app host slot');
   if (!isText(row.mediaFolder)) refuse('mediaFolder', 'the register row holds no media folder');
   if (!isText(row.mediaBucket)) refuse('mediaBucket', 'the register row holds no media bucket');
 
@@ -134,7 +144,7 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
     environment[`${p}__wraps`] = 'S3Storage';
     environment[`${p}__quarantinePath`] = QUARANTINE_PATH;
     environment[`${p}__metricsTextfilePath`] = SCANNER_METRICS_PATH;
-    environment[`${p}__metricsTenant`] = row.mediaFolder;
+    environment[`${p}__metricsTenant`] = row.appHostSlot;
     environment[`${p}__wrappedConfig__bucket`] = bucket;
     environment[`${p}__wrappedConfig__region`] = facts.s3Region as string;
     environment[`${p}__wrappedConfig__endpoint`] = endpoint;

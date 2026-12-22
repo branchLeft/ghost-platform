@@ -611,7 +611,12 @@ or to the step that stopped it. The approval id is the only per-run input.
   register are read from (`source`, below); `hosts`, a map from entry point to `{ argv, timeoutMs? }`;
   optional `sshEntry`, `retry` and `reportTimeoutMs`. A key it does not know is refused.
   `argv[0]` must be an absolute path: the program is started directly, never
-  through a shell and never found on the path.
+  through a shell and never found on the path. With `source: database` and `sshEntry`,
+  `customerStack` is required: `{ size, databaseHost, databasePort, s3Region, s3Endpoint }`, the
+  facts of the customer's stack the register does not hold (`size` small, standard or large;
+  `databasePort` 1 to 65535; `s3Endpoint` an `https://` address with no trailing slash; the rest
+  non-empty text). A run that names it with the file source, or leaves it out where it is
+  required, refuses to start, so no customer is left half made.
 - **Where the approvals and the register come from** (`source`): `file` (the default, and what a
   configuration that says nothing means) reads `approvalsFile` and `registerFile`, both absolute,
   as it always has. `database` reads the owner's approvals and the register from the portal
@@ -631,7 +636,10 @@ or to the step that stopped it. The approval id is the only per-run input.
   (column-level `SELECT`), and is absent for a demo slot, which has none. A database that cannot be read stops the run
   before any step (`PortalDatabaseError`, with the SQLSTATE and never the database's message).
   Switching a deployment from `file` to `database` is one edit of this file; switching back is
-  the reverse.
+  the reverse. With `database` and `sshEntry` the controller serves `confirm-register-assignment`
+  itself (`src/confirmRegisterHost.ts`): it reads the tenant's row again and refuses, naming the
+  field and never a value, when the row's slot, media bucket or media folder is not the one the
+  plan was made for. The row also builds the tenant's stack and owner (see "Tenant entry inputs").
 - **SSH entry point** (`src/sshEntryConfig.ts`, `src/composeHostPorts.ts`): off unless the
   configuration has an `sshEntry` section, and it has no default host, key path or hop. It names
   `keyFile`, `knownHostsFile`, `jumpHops` (empty for a direct host), `target` and `inputs`, and optionally
@@ -650,7 +658,16 @@ or to the step that stopped it. The approval id is the only per-run input.
   controller makes it (`slotKeys`). Each file is opened without following a link and refused unless it is a
   regular file under 1 MiB, owned by root or the controller's user, with no group or other
   write; the secrets file is also refused if others can read it (a group may). Each file is read
-  when a verb needs it and kept never. An error names the path, the slot and the field, never
+  when a verb needs it and kept never. With `source: database` (`src/registerTenantEntryInputs.ts`)
+  the secrets, the deploy key and the delivery notice still come from these files, but the stack
+  and the owner come from the tenant's own register row: `stack` builds it with `stackFromRow`
+  from the row and the `customerStack` facts, and refuses by name when the row is missing, its
+  slot is not the step's, it holds no host name or more than one, or it asks for mail or gateway
+  media (neither is built yet). The stack's database name and user are `ghost_` and the slot with
+  hyphens as underscores, the name the db host creates. The site address is `https://` and the
+  row's one host name, and the owner is colour `a`, named by the row's slug (the publication's own
+  name is not yet in the register). The stack file's `stack` and `owner` are not read then. An
+  error names the path, the slot and the field, never
   anything the file held, and not the parser's message.
 - **Trusted files** (`src/trustedFile.ts`): the configuration, the approvals
   file (`{ "approvals": [...] }`) and the register file (`{ "entries": [...] }`)

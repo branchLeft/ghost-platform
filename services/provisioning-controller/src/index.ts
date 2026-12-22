@@ -72,7 +72,7 @@ export type {
 export { FileEdgeHostnames } from './edgeHostnames.js';
 export type { HoldResult, PublishedHostnames } from './edgeHostnames.js';
 export { DB_ENTRY_VERBS, SshEntryTransport, hopConfigProblems } from './sshEntryTransport.js';
-export { DB_EXIT, DbEntryHost } from './dbEntryHost.js';
+export { DB_EXIT, DbEntryHost, databaseNameOf } from './dbEntryHost.js';
 export type { DbEntryHostOptions, DbEntryTransport } from './dbEntryHost.js';
 export { DB_PASSWORD_SHAPE, FileDatabaseHandOver } from './dbHandOver.js';
 export type { DatabaseHandOver } from './dbHandOver.js';
@@ -108,8 +108,10 @@ export {
 } from './slotDeployHost.js';
 export type { DeployTransport, HostImage } from './slotDeployHost.js';
 export { ControllerHost } from './controllerHost.js';
+export { ConfirmRegisterHost } from './confirmRegisterHost.js';
+export { RegisterTenantEntryInputs } from './registerTenantEntryInputs.js';
 export { parseRunConfig, RunConfigError } from './runConfig.js';
-export type { RunConfig } from './runConfig.js';
+export type { CustomerStack, RunConfig } from './runConfig.js';
 export { FileApprovalLedger, FileRegisterReader } from './fileReaders.js';
 export {
   CONTROLLER_ROLE,
