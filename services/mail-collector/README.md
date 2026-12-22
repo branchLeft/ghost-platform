@@ -293,7 +293,7 @@ separately maintained host list. A descriptor that expired, that fails
 the shape check, or that simply is not on disk here contributes no
 target, however reachable its host still is on the network.
 
-`test/unit/descriptorContract.test.ts` runs this reader over render-core's own committed descriptor files and checks the route names and Sweego allowance ceiling against render-core's source. It fails when the reader stops accepting those descriptors or when its copies drift from render-core's values.
+`test/unit/descriptorContract.test.ts` runs this reader over the descriptor files render-core commits under `render-core/test/contract`: one per mail route, one with no route and one demo, each held by render-core's own tests to its typed descriptor. The test states what the reader must make of each file, so it fails when render-core renames a field the reader takes, adds a route, or moves the Sweego allowance ceiling.
 
 Mirrors odask's `DescriptorStore`: `targets` keeps answering from the
 last good read while a refresh is in flight or fails, but only up to
