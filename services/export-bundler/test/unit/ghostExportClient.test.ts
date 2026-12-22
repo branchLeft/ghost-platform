@@ -33,6 +33,8 @@ function listen(opts: {
   omitContentType?: boolean;
   lateSessionRefusals?: number;
   sessionNeverStored?: boolean;
+  /** Every request after the sign-in has its socket destroyed after this many ms. */
+  dropConnectionsAfterMs?: number;
 }): Promise<Listening> {
   const requests: Listening['requests'] = [];
   const validCookie = 'ghost-admin-api-session=s%3Afaketoken';
@@ -54,6 +56,13 @@ function listen(opts: {
           'Set-Cookie': `${validCookie}; Path=/ghost; HttpOnly; Secure`,
         });
         res.end();
+        return;
+      }
+
+      if (opts.dropConnectionsAfterMs !== undefined) {
+        // Ghost accepts the connection and then drops it, so every attempt fails at the socket.
+        const dropAfterMs = opts.dropConnectionsAfterMs;
+        setTimeout(() => req.socket.destroy(), dropAfterMs);
         return;
       }
 
@@ -228,6 +237,24 @@ describe('createHttpGhostExportClient', () => {
     // Ghost's own refusal, not the abort of an attempt cut off by the deadline.
     expect(String(failure)).toContain('answered 403');
     expect(String(failure)).toContain('Authorization failed');
+
+    expect(listening.requests.some((r) => r.url.startsWith('/ghost/api/admin/db/'))).toBe(false);
+    const signIns = listening.requests.filter((r) => r.url.startsWith('/ghost/?bl_break_glass='));
+    expect(signIns).toHaveLength(1);
+    expect(tokens.obtainCalls).toBe(1);
+  });
+
+  it('connection dropped on every attempt: the error names the connection failure, not the abort of the last attempt, and signs in once with no export route requested', async () => {
+    const listening = await listen({ dropConnectionsAfterMs: 60 });
+    close = listening.close;
+    const tokens = fakeTokens();
+
+    const failure: unknown = await createHttpGhostExportClient(tokens, 5000, 120)
+      .fetchContentAndSettings(listening.baseUrl)
+      .catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(BreakGlassSessionError);
+    expect(String(failure)).toContain('request failed');
+    expect(String(failure)).not.toContain('AbortError');
 
     expect(listening.requests.some((r) => r.url.startsWith('/ghost/api/admin/db/'))).toBe(false);
     const signIns = listening.requests.filter((r) => r.url.startsWith('/ghost/?bl_break_glass='));
