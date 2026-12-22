@@ -14,6 +14,7 @@ import {
 import type { SshEntryConfig } from './sshEntryTransport.js';
 import { parsePromotionConfig, type PromotionConfig } from './promotionConfig.js';
 import type { StackSize } from './tenantEntryHost.js';
+import { parseStorageGatewayConfig, type StorageGatewayConfig } from './storageGatewayConfig.js';
 
 /** What one deployment decides: where the files are and which program serves each entry point. */
 export interface RunConfig {
@@ -46,6 +47,12 @@ export interface RunConfig {
   readonly customerStack?: CustomerStack;
   /** Present only when the promotion switch is on (`promotion.enabled: true`). Absent, nothing of it runs. */
   readonly promotion?: PromotionConfig;
+  /**
+   * The storage gateway's admin interface for `mint-media-credential`. Needs `dbEntry`, whose
+   * hand-over directory holds the gateway copies too. Absent, the `storage-gateway` entry point is
+   * the configured program, or a refusal.
+   */
+  readonly storageGateway?: StorageGatewayConfig;
 }
 
 /** The customer stack facts, named in the configuration because the register does not hold them. */
@@ -79,6 +86,7 @@ const TOP_KEYS = [
   'reportTimeoutMs',
   'promotion',
   'customerStack',
+  'storageGateway',
 ];
 const MAX_TIMEOUT_MS = 3_600_000;
 
@@ -284,6 +292,13 @@ export function parseRunConfig(value: unknown): RunConfig {
       ? undefined
       : parsePromotionConfig(value['promotion'], problems);
 
+  const rawGateway = value['storageGateway'];
+  const gateway =
+    rawGateway === undefined ? undefined : parseStorageGatewayConfig(rawGateway, problems);
+  if (gateway !== undefined && db === undefined) {
+    problems.push('storageGateway needs dbEntry: its hand-over directory holds the gateway copies');
+  }
+
   if (promotion !== undefined && ssh === undefined)
     problems.push('promotion needs sshEntry: the tenant host is reached through it');
 
@@ -304,5 +319,6 @@ export function parseRunConfig(value: unknown): RunConfig {
     ...(reportTimeoutMs !== undefined && { reportTimeoutMs: reportTimeoutMs as number }),
     ...(promotion !== undefined && { promotion }),
     ...(customerStack !== undefined && { customerStack }),
+    ...(gateway !== undefined && { storageGateway: gateway }),
   };
 }

@@ -4,29 +4,11 @@ import Database from 'better-sqlite3';
 import { and, asc, eq } from 'drizzle-orm';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import type { CredentialProfile, CredentialRecord, CredentialStore } from '../contracts.js';
+import type { CredentialRecord, CredentialStore } from '../contracts.js';
 import { credentials } from './schema.js';
 
 /** Where drizzle-kit writes the migrations: `../../drizzle` from both `src/credentials/` and `dist/credentials/`. */
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../../drizzle', import.meta.url));
-
-/** A stored credential: the record the router reads, plus its key id. */
-export interface StoredCredential extends CredentialRecord {
-  readonly keyId: string;
-  /** When the credential moved from active to disabled; null while active, and for rows disabled before the column existed. */
-  readonly disabledAt: string | null;
-}
-
-export interface NewCredential {
-  readonly keyId: string;
-  readonly folder: string;
-  readonly bucket: string;
-  readonly createdAt: string;
-  /** Which listener the credential is for; absent stores `media`. */
-  readonly profile?: CredentialProfile;
-  /** The tenant's upload ceiling in MiB; absent stores NULL, which the upload path refuses. The caller validates it; mint requires it. */
-  readonly uploadCeilingMib?: number;
-}
 
 /**
  * Maps a row to the stored record. A NULL ceiling is left out of the record,
@@ -37,14 +19,8 @@ function toStored(row: typeof credentials.$inferSelect): StoredCredential {
   return uploadCeilingMib === null ? { ...rest } : { ...rest, uploadCeilingMib };
 }
 
-export type InsertResult =
-  | { readonly ok: true; readonly credential: StoredCredential }
-  /** The key id was minted before, in any state. It is never issued again. */
-  | { readonly ok: false; readonly reason: 'key-id-taken' }
-  /** The folder already has an active credential; disable it first. */
-  | { readonly ok: false; readonly reason: 'folder-has-active-credential' };
-
-export type DisableResult = 'disabled' | 'not-active' | 'unknown';
+export type { DisableResult, InsertResult, NewCredential, StoredCredential } from './storeTypes.js';
+import type { DisableResult, InsertResult, NewCredential, StoredCredential } from './storeTypes.js';
 
 /**
  * Thrown at open when the database file is older than the last write this host
