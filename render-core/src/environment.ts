@@ -272,10 +272,10 @@ function mediaEnvironment(
         // same guard refuses a decorator wrapping a `Local*Storage` value
         // too — see that constant's own comment.
         env[`storage__${feature}__adapter`] = SCANNING_STORAGE_ADAPTER;
-        // No `verdictSource` is rendered for a demo: validate() refuses a
-        // demo that names one, so the decorator has no source and refuses
-        // every upload. A demo must never name the in-process fake. See
-        // environment.md#verdict-source.
+        // The verdict source is rendered below, by verdictEnvironment(), and
+        // only when the descriptor names production: with none named the
+        // decorator has no source and refuses every upload. A demo must
+        // never name the in-process fake. See environment.md#verdict-source.
         env[`storage__${feature}__wraps`] = LOCAL_WRAPPED_ADAPTER[feature];
         env[`storage__${feature}__quarantinePath`] = QUARANTINE_PATH;
       } else {

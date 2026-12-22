@@ -56,9 +56,9 @@ descriptor names it.
   slot's own verdict volume (compose.md#the-verdict-volume). The decorator
   then asks the slot's verdict host end, and holds any upload it gets no
   clean answer for.
-- `"production"` on a demo is refused by `validate()`. A demo keeps refusing
-  uploads until its own go-live gate reads a real verdict source; that gate
-  is what lifts this refusal.
+- `"production"` on a demo is accepted by `validate()`. A demo keeps refusing
+  uploads until its own go-live gate reads a real verdict source: that gate
+  refuses a slot whose broker does not report `productionVerdictSource: true`.
 
 Nothing renders the decorator's in-process fake, which scans nothing; it is
 for a test harness's own environment. Any other value of the field, a
