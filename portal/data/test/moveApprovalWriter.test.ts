@@ -205,8 +205,6 @@ describe('the owner approves a move', () => {
     await expect(
       owner.recordMoveApproval(
         moveOf({
-          tenantId,
-          demoId,
           approvalId: randomUUID(),
           requestId,
           tenantId: randomUUID(),
