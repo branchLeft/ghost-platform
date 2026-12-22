@@ -23,6 +23,7 @@ import branchleft_slot as bs
 import recycle_residue as rr
 
 SLOT = "1"
+OCCUPANCY = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 CONTENT = "ghost-demo-2-content"
 COMPOSE = (
     "volumes:\n"
@@ -147,6 +148,22 @@ class RecycleResidueTests(unittest.TestCase):
         self.reset()
         self.assertEqual(self.residue(), [])
         self.assertEqual((adapters / "marker").read_text(), "platform code")
+
+    def test_after_the_reset_the_slot_is_free_for_the_next_lease(self):
+        """No occupancy record survives the reset, its mail is purged, and the
+        slot directory is there and empty for the next lease to start on."""
+        occupancy_dir = self.slot_dir.parent / "occupancy"
+        with mock.patch.object(bs, "OCCUPANCY_DIR", str(occupancy_dir)), \
+                mock.patch.object(bs, "OCCUPANCY_OWNER_UID", os.getuid()), \
+                mock.patch.object(bs.RealSlotOps, "purge_occupancy_mail") as purge:
+            bs.RealSlotOps().write_occupancy(SLOT, OCCUPANCY)
+            self.occupy()
+            self.reset()
+            purge.assert_called_once_with(SLOT, OCCUPANCY)
+            self.assertIsNone(bs.RealSlotOps().read_occupancy(SLOT))
+        self.assertEqual(self.residue(), [])
+        self.assertTrue(self.slot_dir.is_dir())
+        self.assertEqual(list(self.slot_dir.iterdir()), [])
 
     def test_a_volume_that_is_a_link_is_reported_as_nothing_rather_than_followed(self):
         os.rmdir(self.data)

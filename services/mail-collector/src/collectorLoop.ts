@@ -12,6 +12,7 @@ import { mx1Lane } from './mx1Lane.js';
 import { checkHeaderFrom } from './headerFromScope.js';
 import type { Logger } from './log.js';
 import type { OutcomeRunner } from './outcomeRunner.js';
+import { isReservedTestRecipient } from './reservedRecipient.js';
 import type { ComplaintPuller } from './complaints/complaintPuller.js';
 import type { SentJournal } from './sentJournal.js';
 import {
@@ -192,6 +193,15 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     // Asked afresh on every offer: only a message the latest offer left held at
     // the cap is protected from the pin sweep.
     heldAtCapIds.delete(message.id);
+    // The reserved test class is never submitted to any relay. A test arrival
+    // is diverted before it reaches the collector, so nothing here is let
+    // through for the class. Checked before every other gate, and unconditionally.
+    if (isReservedTestRecipient(message.to)) {
+      // Labels only: no address is logged.
+      deps.log.warn('recipient_reserved_refused', { target: target.id, message: message.id });
+      deps.dedupe.markSubmitted(message.id, true);
+      return 'refused';
+    }
     if (deps.enforceHeaderFrom) {
       const verdict = checkHeaderFrom(message, target.sendingDomain);
       if (!verdict.ok) {

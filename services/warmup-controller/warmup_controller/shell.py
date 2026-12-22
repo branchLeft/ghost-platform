@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -278,18 +279,39 @@ def _args(argv: Sequence[str]) -> ShellArgs:
     )
 
 
+HEARTBEAT_ENV = "WARMUP_CONTROLLER_HEARTBEAT_FILE"
+
+
+def heartbeat_from(environ: Mapping[str, str]) -> Path | None:
+    """The collector's textfile gauge, named by an environment variable the unit sets. Unset writes
+    no gauge. Set, it must be an absolute path ending `.prom`, as the verdict host's is.
+
+    Raises:
+        EvidenceFileError: the variable is set and is not an absolute path ending `.prom`.
+    """
+    raw = environ.get(HEARTBEAT_ENV)
+    if raw is None:
+        return None
+    path = Path(raw)
+    if not path.is_absolute() or path.suffix != ".prom":
+        raise EvidenceFileError(HEARTBEAT_ENV, "an absolute path ending .prom")
+    return path
+
+
 def main(
     argv: Sequence[str] | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    environ: Mapping[str, str] | None = None,
 ) -> int:
     """Runs the controller once. Exit 0 on a decision; 2 when an input is refused and nothing is
     written; 3 when the ledger cannot be written and nothing is written.
     """
     args = _args(sys.argv[1:] if argv is None else argv)
     try:
+        heartbeat = heartbeat_from(os.environ if environ is None else environ)
         evidence = load_evidence(args.evidence)
         cards = load_cards(args.cards)
-        decision = run_once(evidence, clock, args.paths, cards)
+        decision = run_once(evidence, clock, replace(args.paths, heartbeat=heartbeat), cards)
     except (EvidenceFileError, StateCorruptError, NaiveClockError) as error:
         print(f"warmup_controller refused: {error}", file=sys.stderr)
         return EXIT_REFUSED
@@ -300,4 +322,6 @@ def main(
         f"warmup_controller: day={decision.day.isoformat()} action={decision.action.value} "
         f"stage={decision.state.stage} cap={decision.effective_cap}"
     )
+    for alert in decision.alerts:
+        print(f"alert {alert}", file=sys.stderr)
     return EXIT_OK
