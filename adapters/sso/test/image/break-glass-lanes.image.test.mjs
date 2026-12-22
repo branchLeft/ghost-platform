@@ -314,6 +314,27 @@ class Tenant {
   }
 
   /**
+   * Polls /users/me with the cookie until it answers 200, at most 5 seconds.
+   * The check is the request itself rather than a session-row count: a
+   * regenerated session replaces its row, so a count cannot tell the new
+   * session from the old one.
+   */
+  async #untilSignedIn(cookie) {
+    const deadline = Date.now() + 5000;
+    let last = await this.me(cookie);
+    while (last.status !== 200 && Date.now() < deadline) {
+      await sleep(25);
+      last = await this.me(cookie);
+    }
+    if (last.status !== 200) {
+      throw new Error(
+        `open(): waited 5 s for the session row after the token sign-in; /users/me still answers ${last.status}`
+      );
+    }
+    return last;
+  }
+
+  /**
    * Opens /ghost/ with the token, as the operator's browser would. With
    * `expected`, any other status throws with what explains it: header names,
    * the body and the container's last 40 log lines. Tokens and cookie values
@@ -328,7 +349,11 @@ class Tenant {
       .getSetCookie()
       .map((c) => c.split(';')[0])
       .join('; ');
-    const me = await this.me(cookie || undefined);
+    // Ghost answers the token sign-in before its session row is stored:
+    // express-session sends Set-Cookie with the response and writes the session
+    // to the store afterwards. A /users/me sent at once can therefore arrive
+    // before the session exists and get 403. Poll until it answers 200.
+    const me = cookie ? await this.#untilSignedIn(cookie) : await this.me(undefined);
     await sleep(300);
     const result = { ...me, cookie, adapter: this.adapterReasons().slice(before) };
     if (expected !== undefined && result.status !== expected) {
