@@ -481,6 +481,62 @@ describe('the reporting clock', () => {
   });
 });
 
+describe('the sealed-item series', () => {
+  const SEALED = 'scanning_storage_tier_two_sealed_timestamp_seconds';
+  const STARTED = 'scanning_storage_reporting_clock_started_timestamp_seconds';
+  const sampleLines = (text) => text.match(new RegExp(`^${SEALED}\\{`, 'gm')) ?? [];
+
+  it('writes one series per held item, with its item label and seal time in Unix seconds', () => {
+    const metrics = new ScannerMetrics({ tenant: 'acme' });
+    metrics.setSealedItems([
+      { item: 1, sealedAt: '2023-11-14T22:13:20.000Z' },
+      { item: 2, sealedAt: 1_700_000_500_123 },
+    ]);
+    const text = metrics.render();
+    expect(valueOf(text, SEALED, { tenant: 'acme', item: '1' })).toBe(1_700_000_000);
+    expect(valueOf(text, SEALED, { tenant: 'acme', item: '2' })).toBe(1_700_000_500);
+    expect(sampleLines(text)).toHaveLength(2);
+  });
+
+  it('adds or updates one item through the single-item method', () => {
+    const metrics = new ScannerMetrics({ tenant: 'acme' });
+    metrics.setSealedItems([{ item: 1, sealedAt: 1_700_000_500_123 }]);
+    metrics.recordSealedItem(3, 1_700_000_600_000);
+    metrics.recordSealedItem(1, 1_700_000_700_000);
+    const text = metrics.render();
+    expect(valueOf(text, SEALED, { item: '3' })).toBe(1_700_000_600);
+    expect(valueOf(text, SEALED, { item: '1' })).toBe(1_700_000_700);
+    expect(sampleLines(text)).toHaveLength(2);
+  });
+
+  it('ignores a bad entry: a non-positive or fractional item, or an unusable time', () => {
+    const metrics = new ScannerMetrics({ tenant: 'acme' });
+    metrics.setSealedItems([
+      { item: 0, sealedAt: 1_700_000_500_123 },
+      { item: 1.5, sealedAt: 1_700_000_500_123 },
+      { item: 4, sealedAt: 'not a time' },
+      { item: 5, sealedAt: 1_700_000_500_123 },
+      null,
+    ]);
+    const text = metrics.render();
+    expect(sampleLines(text)).toHaveLength(1);
+    expect(valueOf(text, SEALED, { item: '5' })).toBe(1_700_000_500);
+  });
+
+  it('writes its HELP and TYPE lines and no sample line when no item is held', () => {
+    const text = new ScannerMetrics({ tenant: 'acme' }).render();
+    expect(text).toMatch(new RegExp(`# TYPE ${SEALED} gauge`));
+    expect(sampleLines(text)).toHaveLength(0);
+  });
+
+  it('leaves the reporting clock alone: sealing an item starts no clock', () => {
+    const metrics = new ScannerMetrics({ tenant: 'acme' });
+    metrics.setSealedItems([{ item: 1, sealedAt: 1_700_000_500_123 }]);
+    metrics.recordSealedItem(2, 1_700_000_600_000);
+    expect(metrics.render()).not.toMatch(new RegExp(`^${STARTED}[ {]`, 'm'));
+  });
+});
+
 describe('the check reports what it sees', () => {
   const computeDigest = (buffer) => buffer.toString('hex');
 

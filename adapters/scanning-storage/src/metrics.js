@@ -66,6 +66,8 @@ class ScannerMetrics {
     // Unix seconds. Set while a tier-two reporting clock runs, null otherwise.
     this.reportingClockStartedAt = null;
     this.reportingClockStoppedAt = null;
+    // Item number -> Unix seconds the item was sealed. One series per entry.
+    this.sealedItems = new Map();
   }
 
   recordRefusal(reason) {
@@ -94,6 +96,27 @@ class ScannerMetrics {
       if (this.reportingClockStartedAt === null) return;
       this.reportingClockStoppedAt = Math.floor(this.now() / 1000);
       this.reportingClockStartedAt = null;
+    });
+  }
+
+  // Replaces the held sealed items with `[{ item, sealedAt }]`, read from the
+  // lasting records at start-up. A bad entry is ignored.
+  setSealedItems(items) {
+    this.#safely(() => {
+      this.sealedItems = new Map();
+      if (!Array.isArray(items)) return;
+      for (const entry of items) this.recordSealedItem(entry?.item, entry?.sealedAt);
+    });
+  }
+
+  // Adds or updates one sealed item. `sealedAt` is an ISO string or a number
+  // of milliseconds, as sealRefusal writes it; it is held in whole Unix seconds.
+  recordSealedItem(item, sealedAt) {
+    this.#safely(() => {
+      const ms = typeof sealedAt === 'number' ? sealedAt : Date.parse(sealedAt);
+      if (!Number.isSafeInteger(item) || item <= 0) return;
+      if (!Number.isFinite(ms) || ms < 0) return;
+      this.sealedItems.set(item, Math.floor(ms / 1000));
     });
   }
 
@@ -224,6 +247,17 @@ class ScannerMetrics {
     if (this.reportingClockStoppedAt !== null) {
       lines.push(
         `${METRIC_PREFIX}reporting_clock_stopped_timestamp_seconds${labels()} ${this.reportingClockStoppedAt}`
+      );
+    }
+
+    family(
+      'tier_two_sealed_timestamp_seconds',
+      'gauge',
+      'Unix time a tier-two item was sealed; one series per sealed item, read at start-up.'
+    );
+    for (const [item, seconds] of [...this.sealedItems].sort(([a], [b]) => a - b)) {
+      lines.push(
+        `${METRIC_PREFIX}tier_two_sealed_timestamp_seconds${labels(['item', String(item)])} ${seconds}`
       );
     }
 

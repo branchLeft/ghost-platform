@@ -188,6 +188,30 @@ describe('the tier a verdict falls in', () => {
   });
 });
 
+describe('the sealed-item series', () => {
+  const SEALED = 'scanning_storage_tier_two_sealed_timestamp_seconds';
+  const seriesFor = (text: string, item: number): string | undefined =>
+    text.split('\n').find((line) => line.startsWith(`${SEALED}{`) && line.includes(`item="${item}"`));
+
+  it('writes a series for the item a tier-two match seals', async () => {
+    const { adapter, metrics } = build();
+    await storeAll(adapter, PROCESSED, OTHER);
+    await adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
+    expect(seriesFor(metrics.render(), 1)).toMatch(/ \d+$/);
+  });
+
+  it('is written again by a second adapter over the same quarantine, with no new match', async () => {
+    const first = build();
+    await storeAll(first.adapter, PROCESSED, OTHER);
+    await first.adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
+    const before = seriesFor(first.metrics.render(), 1);
+    expect(before).toBeDefined();
+
+    const restarted = build();
+    expect(seriesFor(restarted.metrics.render(), 1)).toBe(before);
+  });
+});
+
 describe('the refusal record', () => {
   const bytes = Buffer.from('refused');
   const digest = digestBytes(bytes);

@@ -7,6 +7,7 @@ const fs = require('node:fs/promises');
 const {
   readRefusal,
   sealRefusal,
+  listSealedItems,
   recordCopy,
   familyKeyOf,
   familiesToFreeze,
@@ -510,6 +511,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       this.hold.resumeFromQuarantine((targetPath) => this.#buildHoldCallbacks(targetPath));
       if (this.metrics) {
         this.metrics.addHeldSource(() => this.hold.heldSummary());
+        this.#loadSealedItems();
       }
 
       if (this.refuseUploadsReason) {
@@ -816,6 +818,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       try {
         record = readRefusal(this.quarantinePath, digest);
         this.#count('recordMatch', record.tier);
+        this.#countSealedItem(record);
         this.logger.error(
           `${MATCH_LOG_PREFIX} tier=${record.tier} action=${record.action ?? 'seal'} wraps=${this.wrapsName} digest=${digest}`
         );
@@ -964,6 +967,40 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // A metric a test double may not implement, and one that is not wired.
     #count(method, ...args) {
       if (typeof this.metrics?.[method] === 'function') this.metrics[method](...args);
+    }
+
+    // Start-up: the sealed-item series come from the lasting records, so a
+    // restart writes the same series. Never throws out of the constructor.
+    #loadSealedItems() {
+      try {
+        const { items, skipped } = listSealedItems(this.quarantinePath);
+        this.#count('setSealedItems', items);
+        if (skipped > 0) {
+          this.logger.error(
+            `ScanningStorageAdapter: ${skipped} sealed record(s) could not be read for metrics wraps=${this.wrapsName}`
+          );
+        }
+      } catch (error) {
+        this.logger.error(
+          `ScanningStorageAdapter: could not list sealed items wraps=${this.wrapsName}`,
+          error
+        );
+      }
+    }
+
+    // A tier-two seal gets its series the moment it is recorded. Best effort:
+    // a failure here is logged and never changes the match handling.
+    #countSealedItem(record) {
+      try {
+        if (record.tier === 'two' && record.item !== undefined) {
+          this.#count('recordSealedItem', record.item, record.sealedAt);
+        }
+      } catch (error) {
+        this.logger.error(
+          `ScanningStorageAdapter: could not record a sealed item wraps=${this.wrapsName}`,
+          error
+        );
+      }
     }
 
     #recordCopy(storedPath, buffer) {
