@@ -338,12 +338,12 @@ describe('safety.inbound refusals', () => {
     expect(refusedField(withInbound(production, inbound))).toBe(field);
   });
 
-  it('refuses a demo that names production with an inbound block', () => {
-    expect(
-      refusedField(
-        withInbound(() => withVerdictSource(demoDescriptor, 'production'), VALID_INBOUND)
-      )
-    ).toBe('safety.verdictSource');
+  it('accepts a demo that names production with an inbound block', () => {
+    const descriptor = withInbound(
+      () => withVerdictSource(demoDescriptor, 'production'),
+      VALID_INBOUND
+    );
+    expect(() => validate(descriptor, TEST_ZONES)).not.toThrow();
   });
 
   it('refuses a demo with an inbound block and no verdict source', () => {

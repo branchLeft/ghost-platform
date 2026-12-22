@@ -51,7 +51,8 @@ export const VERDICT_HOST_SERVICE = 'verdict-host';
  * at this path; `verdict-host-image-path.test.ts` fails if the two disagree.
  * See compose.md#the-verdict-host-sidecar.
  */
-export const VERDICT_HOST_ENTRYPOINT = '/opt/branchleft/adapters/scanning-storage/verdict-host/main.js';
+export const VERDICT_HOST_ENTRYPOINT =
+  '/opt/branchleft/adapters/scanning-storage/verdict-host/main.js';
 
 /**
  * The sidecar has no network at all: `network_mode: none` gives its container a
