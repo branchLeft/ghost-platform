@@ -21,6 +21,9 @@ const HOLDS_SUFFIX = '.holds.json';
 // made (the processed image, its `_o` original, any responsive derivative),
 // so a freeze can reach every one of them. See recordCopy().
 const COPIES_SUFFIX = '.copies.json';
+// The counter of sealed tier-two items: `{ "last": N }`, N being the last item
+// number given in this directory. Never a digest's bytes, so no sweep removes it.
+const SEALED_ITEMS_FILE = 'sealed-items.json';
 // Every orphan the sweep removes is logged with this prefix, so a log search
 // or alert has one fixed string to match.
 const ORPHAN_LOG_PREFIX = 'ScanningStorageAdapter: orphaned quarantine bytes';
@@ -177,6 +180,22 @@ function hasHoldSidecar(quarantinePath, digest) {
   return sidecar !== undefined || hasSplitAside(quarantinePath, digest);
 }
 
+// The tier a parsed record says it was sealed or frozen at; when an older
+// release wrote it without one, the tier its verdict derives.
+function tierOfRecord(parsed) {
+  if (parsed.tier === TIER_ONE || parsed.tier === TIER_TWO) return parsed.tier;
+  return tierOf(parsed) ?? TIER_TWO;
+}
+
+// Throws when the file cannot be read or is not a JSON object.
+function parseRecord(file) {
+  const parsed = JSON.parse(fsSync.readFileSync(file, 'utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`refusal record ${path.basename(file)} is not an object`);
+  }
+  return parsed;
+}
+
 // Returns the verdict a refusal was recorded with, or null when the digest
 // was never refused. A record that exists but cannot be parsed is still a
 // refusal: it reads back as one with no classification, which the refusal
@@ -194,11 +213,7 @@ function readRefusal(quarantinePath, digest) {
   try {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const tier =
-        parsed.tier === TIER_ONE || parsed.tier === TIER_TWO
-          ? parsed.tier
-          : (tierOf(parsed) ?? TIER_TWO);
-      return { ...parsed, tier, evidence: digest };
+      return { ...parsed, tier: tierOfRecord(parsed), evidence: digest };
     }
   } catch {
     // fall through
@@ -224,6 +239,57 @@ function recordFor(verdict, tier, existing, nowIso) {
   return record;
 }
 
+function isItemNumber(value) {
+  return Number.isInteger(value) && value >= 1;
+}
+
+// The last item number the counter file gives. 0 when the file is missing or
+// cannot be read or parsed, so the numbers the records carry decide instead.
+function lastItemGiven(quarantinePath) {
+  try {
+    const parsed = JSON.parse(
+      fsSync.readFileSync(path.join(quarantinePath, SEALED_ITEMS_FILE), 'utf8')
+    );
+    if (parsed && Number.isInteger(parsed.last) && parsed.last >= 0) return parsed.last;
+  } catch {
+    // Missing, unreadable or unparseable: the records decide the number.
+  }
+  return 0;
+}
+
+function writeLastItem(quarantinePath, last) {
+  writeFileAtomicSync(path.join(quarantinePath, SEALED_ITEMS_FILE), JSON.stringify({ last }));
+}
+
+// The highest item any readable record carries. A file that cannot be read is
+// skipped here; listSealedItems counts it.
+function highestItemInRecords(quarantinePath) {
+  let highest = 0;
+  for (const name of listEntries(quarantinePath).filter((n) => n.endsWith(REFUSED_SUFFIX))) {
+    try {
+      const { item } = parseRecord(path.join(quarantinePath, name));
+      if (isItemNumber(item) && item > highest) highest = item;
+    } catch {
+      // Skipped, and counted by listSealedItems.
+    }
+  }
+  return highest;
+}
+
+// One more than the highest number the counter or any record carries, so a
+// number is never reused, even when the counter file is lost. The counter is
+// written best-effort: the record carries the number, so the seal still
+// happens and the records still stop a reuse if the counter cannot be written.
+function allocateItem(quarantinePath) {
+  const item = Math.max(lastItemGiven(quarantinePath), highestItemInRecords(quarantinePath)) + 1;
+  try {
+    writeLastItem(quarantinePath, item);
+  } catch {
+    // See above.
+  }
+  return item;
+}
+
 // Record first, bytes second: see the README's "Sealing order", which also
 // covers releaseBytes. `onRecordWritten` is a test seam between the steps.
 // A refused digest is never downgraded: a tier-one freeze is replaced by a
@@ -243,10 +309,9 @@ async function sealRefusal(
   const existing = isRefused(quarantinePath, digest) ? readRefusal(quarantinePath, digest) : null;
   if (!existing || (existing.tier === TIER_ONE && tier === TIER_TWO)) {
     await fs.mkdir(quarantinePath, { recursive: true });
-    await writeFileAtomic(
-      refusalPath(quarantinePath, digest),
-      JSON.stringify(recordFor(verdict, tier, existing, now()))
-    );
+    const record = recordFor(verdict, tier, existing, now());
+    if (tier === TIER_TWO) record.item = allocateItem(quarantinePath);
+    await writeFileAtomic(refusalPath(quarantinePath, digest), JSON.stringify(record));
   }
   if (onRecordWritten) await onRecordWritten();
   if (await quarantinedBytesMatch(quarantinePath, digest, computeDigest)) return;
@@ -355,6 +420,7 @@ function sweepReleasing(quarantinePath, computeDigest, logger) {
 function isOrphanCandidateName(name) {
   return !(
     name.startsWith('.') ||
+    name === SEALED_ITEMS_FILE ||
     name.includes(RELEASING_INFIX) ||
     name.endsWith(HOLDS_SUFFIX) ||
     name.endsWith(COPIES_SUFFIX) ||
@@ -464,6 +530,66 @@ function liftFreeze(quarantinePath, digest) {
   if (record.tier !== TIER_ONE) return 'sealed';
   fsSync.rmSync(refusalPath(quarantinePath, digest), { force: true });
   return 'lifted';
+}
+
+function compareText(a, b) {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
+// Every sealed tier-two item in the directory, as `{ items, skipped }`: `items`
+// is `{ item, sealedAt }` for each, sorted by item; `skipped` counts the
+// records that could not be read, parsed or numbered. A record sealed before
+// items existed has no number: it is given the next ones in sealedAt order
+// (ties by file name), written back into its record, and the counter advances,
+// so the next start-up reads the same numbers. Never throws for one bad file.
+function listSealedItems(quarantinePath) {
+  let skipped = 0;
+  const items = [];
+  const unnumbered = [];
+  for (const name of listEntries(quarantinePath).filter((n) => n.endsWith(REFUSED_SUFFIX))) {
+    const file = path.join(quarantinePath, name);
+    let record;
+    try {
+      record = parseRecord(file);
+    } catch {
+      skipped += 1;
+      continue;
+    }
+    if (tierOfRecord(record) !== TIER_TWO) continue;
+    if (
+      typeof record.sealedAt !== 'string' ||
+      (record.item !== undefined && !isItemNumber(record.item))
+    ) {
+      skipped += 1;
+    } else if (record.item === undefined) {
+      unnumbered.push({ file, name, record });
+    } else {
+      items.push({ item: record.item, sealedAt: record.sealedAt });
+    }
+  }
+  if (unnumbered.length > 0) {
+    unnumbered.sort(
+      (a, b) => compareText(a.record.sealedAt, b.record.sealedAt) || compareText(a.name, b.name)
+    );
+    let last = Math.max(lastItemGiven(quarantinePath), ...items.map((i) => i.item));
+    for (const entry of unnumbered) {
+      last += 1;
+      try {
+        writeFileAtomicSync(entry.file, JSON.stringify({ ...entry.record, item: last }));
+        items.push({ item: last, sealedAt: entry.record.sealedAt });
+      } catch {
+        skipped += 1;
+      }
+    }
+    try {
+      writeLastItem(quarantinePath, last);
+    } catch {
+      // The numbers are in the records, so the records still stop a reuse.
+    }
+  }
+  items.sort((a, b) => a.item - b.item);
+  return { items, skipped };
 }
 
 // ---- The copy ledger -------------------------------------------------------
@@ -625,6 +751,7 @@ module.exports = {
   isRefused,
   readRefusal,
   sealRefusal,
+  listSealedItems,
   releaseBytes,
   sweepReleasing,
   sweepOrphans,

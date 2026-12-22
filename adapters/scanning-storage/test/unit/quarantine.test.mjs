@@ -13,8 +13,10 @@ const {
   isRefused,
   readRefusal,
   sealRefusal,
+  listSealedItems,
   releaseBytes,
   sweepReleasing,
+  sweepOrphans,
 } = require('../../src/quarantine.js');
 const { digestBytes } = require('../../src/pdq.js');
 
@@ -401,5 +403,129 @@ describe('sealRefusal restoring an aside copy', () => {
     await sealRefusal(quarantinePath, digest, bytes, { classification: 'csam' }, digestBytes);
 
     await expect(fs.readFile(path.join(quarantinePath, digest))).resolves.toEqual(bytes);
+  });
+});
+
+describe('listSealedItems', () => {
+  const verdict = { classification: 'csam', matchType: 'exact', source: 'test' };
+  const freeze = { classification: 'harmful-abusive-material', source: 'test' };
+  const digestOf = (text) => digestBytes(Buffer.from(text));
+  const FIRST_AT = '2026-11-20T10:00:00.000Z';
+  const SECOND_AT = '2026-11-21T10:00:00.000Z';
+  let quarantinePath;
+
+  beforeEach(() => {
+    quarantinePath = path.join(tmpDir, 'quarantine');
+  });
+
+  // Seals the bytes of `text` under their own digest, at `at` when given.
+  const seal = (text, sealVerdict = verdict, at = undefined) =>
+    sealRefusal(quarantinePath, digestOf(text), Buffer.from(text), sealVerdict, digestBytes, {
+      now: () => at ?? new Date().toISOString(),
+    });
+
+  // A fresh copy of the module, as a restarted process would load it.
+  function loadAfterRestart() {
+    delete require.cache[require.resolve('../../src/quarantine.js')];
+    return require('../../src/quarantine.js');
+  }
+
+  it('numbers two seals 1 and 2, and lists both with their sealedAt, sorted', async () => {
+    await seal('first', verdict, FIRST_AT);
+    await seal('second', verdict, SECOND_AT);
+
+    expect(readRefusal(quarantinePath, digestOf('first')).item).toBe(1);
+    expect(readRefusal(quarantinePath, digestOf('second')).item).toBe(2);
+    expect(listSealedItems(quarantinePath)).toEqual({
+      items: [
+        { item: 1, sealedAt: FIRST_AT },
+        { item: 2, sealedAt: SECOND_AT },
+      ],
+      skipped: 0,
+    });
+  });
+
+  it('a restarted process lists the same numbers and seals on from them', async () => {
+    await seal('first', verdict, FIRST_AT);
+    await seal('second', verdict, SECOND_AT);
+
+    const restarted = loadAfterRestart();
+    expect(restarted.listSealedItems(quarantinePath)).toEqual({
+      items: [
+        { item: 1, sealedAt: FIRST_AT },
+        { item: 2, sealedAt: SECOND_AT },
+      ],
+      skipped: 0,
+    });
+    await restarted.sealRefusal(
+      quarantinePath,
+      digestOf('third'),
+      Buffer.from('third'),
+      verdict,
+      digestBytes
+    );
+    expect(restarted.readRefusal(quarantinePath, digestOf('third')).item).toBe(3);
+  });
+
+  it('after the counter file is deleted, the next seal gets 3, not 1', async () => {
+    await seal('first');
+    await seal('second');
+    await fs.rm(path.join(quarantinePath, 'sealed-items.json'));
+
+    await seal('third');
+    expect(readRefusal(quarantinePath, digestOf('third')).item).toBe(3);
+  });
+
+  it('a tier-one freeze gets no item and is not listed', async () => {
+    await seal('frozen', freeze);
+
+    expect(readRefusal(quarantinePath, digestOf('frozen')).item).toBeUndefined();
+    expect(listSealedItems(quarantinePath)).toEqual({ items: [], skipped: 0 });
+  });
+
+  it('gives a legacy record a number on the first list and keeps it on the second', async () => {
+    const digest = digestOf('legacy');
+    await fs.mkdir(quarantinePath, { recursive: true });
+    const legacy = {
+      classification: 'csam',
+      matchType: 'exact',
+      source: 'test',
+      tier: 'two',
+      action: 'seal',
+      sealedAt: FIRST_AT,
+    };
+    await fs.writeFile(path.join(quarantinePath, `${digest}.refused.json`), JSON.stringify(legacy));
+
+    const expected = { items: [{ item: 1, sealedAt: FIRST_AT }], skipped: 0 };
+    expect(listSealedItems(quarantinePath)).toEqual(expected);
+    expect(listSealedItems(quarantinePath)).toEqual(expected);
+    expect(readRefusal(quarantinePath, digest).item).toBe(1);
+  });
+
+  it('skips and counts an unparseable record, and still lists the others', async () => {
+    await seal('first', verdict, FIRST_AT);
+    const broken = path.join(quarantinePath, `${digestOf('broken')}.refused.json`);
+    await fs.writeFile(broken, '{not json');
+
+    expect(listSealedItems(quarantinePath)).toEqual({
+      items: [{ item: 1, sealedAt: FIRST_AT }],
+      skipped: 1,
+    });
+  });
+
+  it('sealing the same digest twice keeps its first number', async () => {
+    await seal('first');
+    await seal('second');
+    await seal('first');
+
+    expect(readRefusal(quarantinePath, digestOf('first')).item).toBe(1);
+    expect(listSealedItems(quarantinePath).items.map((i) => i.item)).toEqual([1, 2]);
+  });
+
+  it('the orphan sweep never removes the counter file', async () => {
+    await seal('first');
+    const logger = { error() {} };
+    sweepOrphans(quarantinePath, { minAgeMs: 0, now: () => Date.now() + 120_000, logger });
+    expect(await fs.readdir(quarantinePath)).toContain('sealed-items.json');
   });
 });
