@@ -13,6 +13,10 @@ import {
 } from './sshEntryConfig.js';
 import type { SshEntryConfig } from './sshEntryTransport.js';
 import { parsePromotionConfig, type PromotionConfig } from './promotionConfig.js';
+import {
+  parseStorageGatewayConfig,
+  type StorageGatewayConfig,
+} from './storageGatewayConfig.js';
 
 /** What one deployment decides: where the files are and which program serves each entry point. */
 export interface RunConfig {
@@ -40,6 +44,12 @@ export interface RunConfig {
   readonly reportTimeoutMs?: number;
   /** Present only when the promotion switch is on (`promotion.enabled: true`). Absent, nothing of it runs. */
   readonly promotion?: PromotionConfig;
+  /**
+   * The storage gateway's admin interface for `mint-media-credential`. Needs `dbEntry`, whose
+   * hand-over directory holds the gateway copies too. Absent, the `storage-gateway` entry point is
+   * the configured program, or a refusal.
+   */
+  readonly storageGateway?: StorageGatewayConfig;
 }
 
 export class RunConfigError extends Error {
