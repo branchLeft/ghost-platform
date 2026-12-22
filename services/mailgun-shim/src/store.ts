@@ -4,6 +4,7 @@ import {
   and,
   asc,
   count,
+  desc,
   eq,
   inArray,
   isNotNull,
@@ -17,6 +18,7 @@ import {
 } from 'drizzle-orm';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { hashApiKey, keyMatchesSync, verifyApiKey } from './crypto.js';
+import { createLogger } from './log.js';
 import { MAIL_CLASS_RANK } from './mailClass.js';
 import { migrateStore } from './migrate.js';
 import { isSafeRecipientAddress } from './recipientSafety.js';
@@ -126,6 +128,14 @@ export interface PurgeLeaseResult {
 
 /** A lease id is a 26-character Crockford base32 ULID, the shape `render-core` issues. */
 const LEASE_ID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+
+/**
+ * Temporary failures in a row, for one address at one sending domain, that
+ * suppress it. The design's proposal; see store.md#temporary-failures-in-a-row.
+ */
+export const REPEATED_TEMPORARY_FAILURE_LIMIT = 5;
+
+const log = createLogger();
 
 export function isLeaseId(value: string): boolean {
   return LEASE_ID_PATTERN.test(value);
@@ -421,6 +431,64 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
     q.insert(events)
       .values({ id: randomUUID(), ...event })
       .run();
+  }
+
+  /**
+   * Temporary failures in a row for one address at one sending domain, newest
+   * event first by the event's own time (then seq). The last delivery ends the
+   * run. One Ghost email id is one message, however many reports it has; an
+   * event with no email id is one message each. A permanent failure neither
+   * counts nor ends the run. See store.md#temporary-failures-in-a-row.
+   */
+  function temporaryFailuresInARow(q: Db | Tx, domain: string, recipient: string): number {
+    const rows = q
+      .select({
+        type: events.type,
+        severity: events.severity,
+        emailId: events.emailId,
+        seq: events.seq,
+      })
+      .from(events)
+      .where(
+        and(
+          eq(events.domain, domain),
+          eq(events.recipient, recipient),
+          inArray(events.type, ['delivered', 'failed'])
+        )
+      )
+      .orderBy(desc(events.timestamp), desc(events.seq))
+      .all();
+    const messages = new Set<string>();
+    for (const row of rows) {
+      if (row.type === 'delivered') {
+        break;
+      }
+      if (row.severity !== 'temporary') {
+        continue;
+      }
+      messages.add(row.emailId === null ? `event:${row.seq}` : `email:${row.emailId}`);
+    }
+    return messages.size;
+  }
+
+  /**
+   * Writes the same 'bounces' suppression a permanent failure writes, unless
+   * one is already there (then it is left as it is and nothing is logged). The
+   * log line carries the reason and the domain, never the address.
+   */
+  function suppressAfterTemporaryFailures(tx: Tx, domain: string, recipient: string): void {
+    const written = tx
+      .insert(suppressions)
+      .values({ domain, type: 'bounces', email: recipient })
+      .onConflictDoNothing()
+      .run();
+    if (written.changes === 1) {
+      log.info('address_suppressed', {
+        reason: 'repeated_temporary_failures',
+        domain,
+        limit: REPEATED_TEMPORARY_FAILURE_LIMIT,
+      });
+    }
   }
 
   function maybeCompleteBatch(tx: Tx, batchId: string, now: number): void {
@@ -959,6 +1027,10 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
               errorCode: report.code ?? null,
               errorMessage: report.message ?? null,
             });
+            const inARow = temporaryFailuresInARow(tx, row.domain, row.recipient);
+            if (inARow >= REPEATED_TEMPORARY_FAILURE_LIMIT) {
+              suppressAfterTemporaryFailures(tx, row.domain, row.recipient);
+            }
           }
           recorded.push(report.id);
         }

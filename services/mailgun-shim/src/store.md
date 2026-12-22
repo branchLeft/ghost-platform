@@ -364,6 +364,40 @@ accepts on submission and delivers afterwards can still bounce.
   again.
 - **failed, temporary**: an event only. The row stays `sent`, because the
   receiving MTA may still deliver and a later final outcome must still land.
+  Each temporary report also counts toward the address's run of temporary
+  failures, below.
+
+## Temporary failures in a row
+
+The count is derived from the `events` table, with no counter column and no
+migration. For a temporary report, `recordOutcomes` inserts the event, then
+walks that address's events at that sending domain (`domain` and `recipient`,
+`delivered` and `failed` only) newest first, ordered by each event's own
+`timestamp` then `seq`:
+
+- a `delivered` event ends the walk, so a delivery resets the count;
+- a `failed` event with severity `temporary` counts, once per message: the key is
+  the event's `emailId`, so two reports about one newsletter message count once.
+  An event with no `emailId` (welcome, sign-in) counts as its own message, so two
+  reports about one such message count twice. Not solved here; it needs a message
+  key on the event;
+- a `failed` event with severity `permanent` neither counts nor ends the walk.
+
+When the count reaches `REPEATED_TEMPORARY_FAILURE_LIMIT` (five, a named constant
+in `store.ts`), the store writes the same `bounces` suppression a permanent failure
+writes, into the same transaction. A suppression already there is left as it is
+and logs nothing. The log line (`address_suppressed`) carries the reason
+`repeated_temporary_failures` and the domain, never the address.
+
+Because the walk orders by event time, a delivery reported late but made earlier
+does not reset the count, and failures made before a delivery do not count after
+it, however late they are reported.
+
+**Not handled: removal.** `removeSuppression` deletes the row and records nothing,
+so the store cannot tell when a suppression was removed. An address whose
+suppression was removed by an operator still has its earlier temporary failures
+in the walk: its next temporary failure suppresses it again at once. Only a
+removal record would close this.
 
 A report is checked against the row exactly as an ack is: an unknown id, a stale
 generation, or a row not yet acked is `unknown`; a row already `delivered` or
