@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import cast
 
 from warmup_controller.evidence_writer import evidence_document, write_evidence
 from warmup_controller.model import DayEvidence, Deferral, Evidence, Feed, SeedPlacement
@@ -50,8 +51,7 @@ class EvidenceWriterTests(unittest.TestCase):
 
     def test_a_missing_feed_is_written_as_null_and_stays_missing(self) -> None:
         document = evidence_document(_evidence(dmarc=None))
-        feeds = document["feeds"]
-        assert isinstance(feeds, dict)
+        feeds = cast(dict[str, object], document["feeds"])
         self.assertIsNone(feeds["dmarc"])
         self.assertIsNone(parse_evidence(document).feeds[Feed.DMARC])
 
