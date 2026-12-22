@@ -49,9 +49,10 @@ describe('createTunnelBroker', () => {
     const { tunnel } = await started();
     await tunnel.reconcile(SLOT, descriptorForSlot(SLOT));
     expect(await tunnel.freeze(SLOT)).toBe('detached');
-    // The slot is held, not reset: the reset is a separate, later call.
+    // The slot is held with its evidence, and a later reset is refused by name.
     expect(await tunnel.status(SLOT)).toMatchObject({ phase: 'error' });
-    expect(await tunnel.reset(SLOT)).toBe('free');
+    expect(await tunnel.reset(SLOT)).toBe('held-evidence');
+    expect(await tunnel.status(SLOT)).toMatchObject({ phase: 'error' });
   });
 
   it('says a slot that is free has nothing to freeze', async () => {

@@ -77,12 +77,7 @@ export interface ReaperDeps {
 }
 
 export type ReapOutcome =
-  | 'purged'
-  | 'held'
-  | 'held-evidence'
-  | 'slot-unknown'
-  | 'no-longer-due'
-  | 'failed';
+  'purged' | 'held' | 'held-evidence' | 'slot-unknown' | 'no-longer-due' | 'failed';
 
 export interface SweepReport {
   readonly outcomes: ReadonlyMap<string, ReapOutcome>;
