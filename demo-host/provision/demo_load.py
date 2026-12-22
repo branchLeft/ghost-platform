@@ -28,8 +28,9 @@ from render_slot_sudoers import SLOT_NAMES
 
 # The hosts this tool may target: exactly the demo hostnames the repository
 # already names (scripts/test-demo-gate.sh). A host outside this list is refused
-# before anything is sent. The live demo zone is not named on main; adding it
-# is a step for the owner, not for this file.
+# before anything is sent. No live host is named here: the change that plans
+# a run adds the live slots' names from the estate's demo DNS zone file, so
+# the list stays closed and reviewed.
 ALLOWED_HOSTS: tuple[str, ...] = ("slot0.demo.test", "slot1.demo.test")
 
 # Hard caps. No argument can raise them.

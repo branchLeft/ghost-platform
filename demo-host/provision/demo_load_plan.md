@@ -8,8 +8,8 @@ only (`urllib`): one GET at a time, paced by a sleep. No
 vendor tool, no new dependency, no spend.
 
 The script sends nothing unless `--send` is given. Without it, it prints the
-plan and exits 0. The run itself is not part of this change; it is a later
-step on a card, against demo1 only.
+plan and exits 0. The run itself is not part of this change; it is a later,
+separately approved step, against the demo host only.
 
 ## The figures
 
@@ -42,9 +42,11 @@ them.
   The gate is in front of the slot, so a load run passes through it too.
 - **Hosts.** `ALLOWED_HOSTS` in the script holds `slot0.demo.test` and
   `slot1.demo.test`, the names `scripts/test-demo-gate.sh` (lines 28 and 29)
-  already uses. The live demo zone is not named on main, so the live run needs
-  its hostnames added. Owner, live step: the owner supplies the demo zone's
-  slot hostnames; the change to `ALLOWED_HOSTS` is then made by the run's own PR.
+  already uses. It names no live host, so this plan can merge before any run
+  is planned. The live slots' names are in the estate's demo DNS zone file
+  (`branchLeft/shared-infra`, `hetzner/dns/trypublicpress.co.uk.json`). The
+  change that plans the run adds them to `ALLOWED_HOSTS` from that file, so
+  the list stays closed and reviewed.
 
 ## What is measured and where it is read
 
@@ -52,8 +54,9 @@ them.
   client side. Read: the summary line `p95 ... ms`.
 - **Status, per request:** the HTTP status the client receives. 200 to 399 is a
   pass; anything else, or no answer, is an error. Read: the `errors` count.
-- Not measured here: the slot's own CPU or memory during the run. The run card
-  reads those from the host (not verified here: the exact command on demo1).
+- Not measured here: the slot's own CPU or memory during the run. The run
+  reads those through the estate's read-only host look (not verified here:
+  which look prints them).
 
 ## What stops a run
 
@@ -69,13 +72,15 @@ them.
 `check_production_mode` refuses unless every slot in `SLOT_NAMES` reports
 `NODE_ENV` as `production`. A missing slot, or any other value, is named in the
 one refusal. Decided: the check runs before any send, and the same check is
-the gate the run card uses.
+the gate the run uses.
 
 Not verified here: how a slot reports its `NODE_ENV` on main. The broker status
 shape (`services/broker`, read by `demo_go_live.py`) carries no such field, and
-`gate-set/node_env_gate.py` reads the image default, not a running slot. So the
-`--modes-json` file is supplied by whoever runs the card, and the source of
-that file is a step for the run card.
+`gate-set/node_env_gate.py` reads the image default, not a running slot. So
+nothing on main can fill the `--modes-json` file yet. Decided: no person types
+that file. The part that plans the run first adds a read-only look that
+prints each slot's mode as one closed word, and the file is that look's
+output. Until then `--send` has nothing to read and refuses.
 
 ## Tests
 
