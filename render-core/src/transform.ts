@@ -65,6 +65,8 @@ export const ATTRIBUTABLE_PROMOTION_FIELDS: ReadonlySet<keyof TenantDescriptor> 
   'limits',
   'caps',
   'expiresAt',
+  // Dropped below: the trial visitor's title stays in the site's own database.
+  'siteTitle',
 ]);
 
 /** Thrown by `assertAttributablePromotionDiff`, naming every field the
@@ -183,9 +185,12 @@ export function transform(
 
   const slug = demo.slug;
   const sqlIdentity = databaseAndUserName(slug);
+  // A paying tenant refuses siteTitle. The title already lives in the site's
+  // own database by promotion time, so nothing is lost by dropping it here.
+  const { siteTitle: _siteTitle, ...demoWithoutTitle } = demo;
 
   return {
-    ...demo,
+    ...demoWithoutTitle,
     kind: 'tenant',
     siteUrl: promotedSiteUrl(demo.hostname.sub, zones.platformZone),
     database: {
