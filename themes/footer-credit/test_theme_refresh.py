@@ -21,6 +21,8 @@ ROOT = HERE.parent.parent
 WRAPPER = ROOT / "docker-entrypoint.branchleft.sh"
 PARTIAL = Path("partials") / "platform-footer-credit.hbs"
 CREDIT = '<span class="platform-footer-credit">PLATFORM</span>'
+# The credit partial the image shipped before the "Published on" wording.
+OLD_CREDIT = '<span class="platform-footer-credit">Powered by PublicPress. Published with Ghost.</span>'
 GHOST_BOOT = ["node", "current/index.js"]
 # Storage guard settings that pass the wrapper's checks without a real S3 setup.
 STORAGE_OK = {
@@ -151,6 +153,33 @@ class ThemeRefreshTest(unittest.TestCase):
                          FONTS_OLDER["assets/platform-fonts/fonts.css"])
         self.assert_no_staged_copies()
 
+    def test_copy_with_an_older_footer_wording_is_replaced(self) -> None:
+        # A shipped image installed "older" with the previous footer wording: its
+        # partial is not the image's own, so the refresh replaces it like an absent one.
+        shipped = {**PRISTINE_OLDER, PARTIAL.as_posix(): OLD_CREDIT}
+        self.write_shipped("older", shipped)
+        for rel, text in shipped.items():
+            write(self.site / "older" / rel, text)
+        result = self.run_wrapper(GHOST_BOOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.site / "older" / "default.hbs").read_text(), "image footer\n")
+        self.assertEqual((self.site / "older" / PARTIAL).read_text(), CREDIT)
+        kept = list((self.content / "theme-backup-pre-footer-credit").glob("older.*"))
+        self.assertEqual(len(kept), 1, "the replaced copy is moved aside, not deleted")
+        self.assertEqual((kept[0] / PARTIAL).read_text(), OLD_CREDIT)
+        self.assert_no_staged_copies()
+
+    def test_older_footer_wording_that_is_not_shipped_is_left_alone(self) -> None:
+        # The same old partial, but the tenant changed the copy: it matches no shipped tree.
+        write(self.site / "older" / "default.hbs", "tenant's own footer\n")
+        write(self.site / "older" / "package.json", PRISTINE_OLDER["package.json"])
+        write(self.site / "older" / PARTIAL, OLD_CREDIT)
+        result = self.run_wrapper(GHOST_BOOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.site / "older" / PARTIAL).read_text(), OLD_CREDIT)
+        self.assertEqual((self.site / "older" / "default.hbs").read_text(), "tenant's own footer\n")
+        self.assertFalse((self.content / "theme-backup-pre-footer-credit").exists())
+
     def test_modified_bundled_theme_is_left_untouched(self) -> None:
         self.site_older_pristine()
         write(self.site / "older" / "default.hbs", "tenant's own footer\n")
@@ -228,6 +257,44 @@ class ThemeRefreshTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("FATAL:", result.stderr)
         self.assertEqual((self.site / "older" / "default.hbs").read_text(), "pristine footer\n")
+
+
+# The installed tree of each bundled theme that carries the previous footer wording
+# ("Powered by PublicPress. Published with Ghost."), as the image installed it from
+# e9f16425 until this change. Taken from the generator's output at the PR's base.
+PREVIOUS_WORDING_TREES = {
+    "bulletin": "8b93bdd8e70d74026c2b59c6c376eb17501de1582a5d5ae3565cc0ef2955d035",
+    "digest": "2e22a6efd3a1c7bd1b0e23fd7465f8d4500658a9f14ad5878aa7bb1a355a13a7",
+    "edition": "4ece5afd21fb1a1e08c670e19935de03b67c1e2f10d51faa191762bbf7a6ffba",
+    "episode": "030c9ccaf62c18f24303a9e0b081f3687ce3ba8a082245c8472ae2b6fb25bd5b",
+    "headline": "c9cfe5d0cdb74e11109e6f40afced9f5366adeb2a363194b0b28d53b92f5c5c2",
+    "journal": "907cc2f5436945ef2b4993e0360a66499a65302a442d6d7b43c9c925bae75822",
+    "london": "cacbfd7d7fa30caf0e2cb79779c927f1df6d3cc6503fd4a5e86d5d4b865bdfd0",
+    "ruby": "6b65f75ea17caf036310f23465473591cd5940e7fabeb2554de665c922d4f5cb",
+    "solo": "82ea2f936991e7e73ed48025dda21fb4e3ef0a977420e6e0c14314f38c099217",
+    "starter": "376c8ffb6c6805423a7383e5cca96a4a00f8817969d76615de754e99775ab3ab",
+}
+
+
+class RealShippedList(unittest.TestCase):
+    """The committed themes/shipped-trees.txt, not a list the test writes itself."""
+
+    def test_previous_wording_trees_are_listed(self) -> None:
+        listed = set()
+        for line in (ROOT / "themes" / "shipped-trees.txt").read_text().splitlines():
+            name, _, digest = line.partition(" ")
+            listed.add((name, digest))
+        missing = sorted(
+            f"{name} {digest}"
+            for name, digest in PREVIOUS_WORDING_TREES.items()
+            if (name, digest) not in listed
+        )
+        self.assertEqual(
+            missing,
+            [],
+            "themes/shipped-trees.txt lacks the trees that carry the previous footer "
+            "wording, so a site holding them would never be refreshed",
+        )
 
 
 if __name__ == "__main__":

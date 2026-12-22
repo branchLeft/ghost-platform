@@ -90,7 +90,7 @@ export function footerCredits(html) {
   return { platform, ghostOutsideCredit, ghostInCredit };
 }
 
-// The platform's credit is the page's only Ghost credit: "Powered by PublicPress. Published with
+// The platform's credit is the page's only Ghost credit: "Published on PublicPress. Powered by
 // Ghost." once, in the owner's words with both links, and no second Ghost link beside it.
 // A page that must carry it has it exactly once; one that need not has it once or not at all.
 export function assertOneCredit(label, html, { required }) {
@@ -277,7 +277,7 @@ describe('the built image', { skip: IMAGE ? false : 'IMAGE is not set' }, () => 
           `${theme.name}: on Theme default the page must not link the fonts stylesheet`
         );
 
-        // The platform's default credit stands in place of Ghost's own, so "Published with Ghost"
+        // The platform's default credit stands in place of Ghost's own, so "Powered by Ghost"
         // shows once, on the home page and on the theme's error page (Starter has its credit in
         // both templates).
         assertOneCredit(`${theme.name} home page`, html, { required: true });
