@@ -20,7 +20,7 @@ import type { Credentials } from '../target.ts';
 import type { TenantHandle } from '../world.ts';
 import { containerImageId, docker, inspectImage, pinnedBases, removeAll } from './docker.ts';
 import { GUARD_MOUNT, renderCaddyfile, type EdgeTenant } from './edge.ts';
-import { derivePolicy, type RenderedPolicy } from './policy.ts';
+import { customerPolicy, type RenderedPolicy } from './policy.ts';
 
 const run = promisify(execFile);
 
@@ -65,6 +65,37 @@ async function waitFor(
   }
 }
 
+/**
+ * Ghost's seven widget address keys, each pointed at the tenant's own address
+ * the way a customer's site is set: render-core's `OWN_ORIGIN_WIDGETS`
+ * (environment.ts) with `own-origin`. Kept as a literal because environment.ts
+ * is not importable here; the widgets' own tests pin the same list.
+ */
+const OWN_ORIGIN_WIDGETS: Readonly<Record<string, string>> = {
+  portal__url: 'portal.min.js',
+  sodoSearch__url: 'sodo-search.min.js',
+  sodoSearch__styles: 'sodo-search.min.css',
+  announcementBar__url: 'announcement-bar.min.js',
+  comments__url: 'comments-ui.min.js',
+  adminToolbar__url: 'admin-toolbar.min.js',
+  signupForm__url: 'signup-form.min.js',
+};
+
+/** render-core's own-origin switches: Portal's Sentry reporting, and two third-party integrations. */
+const OWN_ORIGIN_SWITCHES: Readonly<Record<string, string>> = {
+  client_sentry__disabled: 'true',
+  hostSettings__settingsOverrides__firstpromoter: 'false',
+  hostSettings__settingsOverrides__transistor: 'false',
+};
+
+function ownOriginEnvironment(edgeOrigin: string): string[] {
+  const widgets = Object.entries(OWN_ORIGIN_WIDGETS).map(
+    ([key, file]) => `${key}=${edgeOrigin}/bl-assets/${file}`
+  );
+  const switches = Object.entries(OWN_ORIGIN_SWITCHES).map(([key, value]) => `${key}=${value}`);
+  return [...widgets, ...switches].flatMap((pair) => ['-e', pair]);
+}
+
 /** The environment the platform image runs under in every live gate (see csp/gate/lib.sh). */
 function ghostArgs(
   name: string,
@@ -106,11 +137,7 @@ function ghostArgs(
     '-e',
     'logging__transports=["stdout"]',
     '-e',
-    `portal__url=${edgeOrigin}/bl-assets/portal.min.js`,
-    '-e',
-    `sodoSearch__url=${edgeOrigin}/bl-assets/sodo-search.min.js`,
-    '-e',
-    `sodoSearch__styles=${edgeOrigin}/bl-assets/sodo-search.min.css`,
+    ...ownOriginEnvironment(edgeOrigin),
     image,
   ];
 }
@@ -232,16 +259,14 @@ export class LocalRig {
       });
     }
 
-    log("edge up with no content policy, to read each tenant's clean pages");
+    log('edge up with no content policy, while each tenant is set up');
     await this.setMode('no-csp');
 
-    const content: Record<'a' | 'b', { slug: string; tag: string; author: string }> = {
-      a: await this.becomeOwner(this.a, this.credentials.a, 'Victim tenant'),
-      b: await this.becomeOwner(this.b, this.credentials.b, 'Attacker tenant'),
-    };
-    const derive = (t: TenantHandle, c: { slug: string; tag: string; author: string }) =>
-      derivePolicy(t.origin, ['/', `/${c.slug}/`, `/tag/${c.tag}/`, `/author/${c.author}/`]);
-    this.policies = { a: await derive(this.a, content.a), b: await derive(this.b, content.b) };
+    await this.becomeOwner(this.a, this.credentials.a, 'Victim tenant');
+    await this.becomeOwner(this.b, this.credentials.b, 'Attacker tenant');
+    // Both tenants are served the one customer policy, the value the customer edge sends.
+    const policy = customerPolicy();
+    this.policies = { a: policy, b: policy };
     await this.setMode('full');
   }
 

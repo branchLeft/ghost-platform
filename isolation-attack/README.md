@@ -9,12 +9,15 @@ It runs against two disposable local tenants, or against a deployed shared domai
 | Case | The attack | The control under test | Switched off for the red run |
 | --- | --- | --- | --- |
 | `uploaded-script` | Tenant B uploads a script, an HTML document and an SVG through Ghost's file upload, then loads them | The edge refuses an uploaded file a browser would run (the guard `demo-host/provision/render_demo_site.py --print-upload-guard` prints) | `no-upload-guard` |
-| `inline-script` | Tenant B injects script by site-wide head and foot injection, a post's HTML card and an event-handler attribute | The edge content policy: `script-src 'self'` plus derived hashes (render-core `renderEdgeSiteBlock`) | `no-csp` |
+| `inline-script` | Tenant B injects script by site-wide head and foot injection, a post's HTML card and an event-handler attribute | The edge content policy: `script-src 'self'` plus the hashes in `csp/customer-policy/customer-policy.json`, the value every customer site is served | `no-csp` |
 | `cookie-tossing` | A reader signed in to tenant A browses tenant B, whose script writes cookies for the shared domain, A's session cookie name among them | No tenant script runs on the shared domain, so no cookie is written | `no-csp` |
 | `portal-host-cookies` | With script assumed to be running on a tenant, it tries to replace, widen or shadow each cookie the portal sets | The `__Host-` prefix on the portal's cookies (`portal/apps/src/shell/cookies.ts`) | `portal-prefix-off` |
 | `cookie-bomb` | Tenant B writes enough cookie bytes for the shared domain that A's next request is refused | No tenant script runs on the shared domain | `no-csp` |
 | `cross-site-request` | A forged POST to A's "copy post" action, by form and by opaque fetch, from the attacker's own site and from tenant B | Ghost's admin API refuses a request whose Origin is not the tenant's own | `origin-spoof` (the edge rewrites Origin) |
 | `theme-script` | Tenant B uploads and activates a theme with an inline script and a script file | A tenant cannot serve a theme the platform has not admitted | `no-csp` |
+| `site-under-policy` | Not an attack: a customer's own pages, Portal's sign-in and magic-link sign-up, each shipped theme's inline script, Ghost Admin's editor and comments, under the policy | The policy must not break a working site. `breached` means it did; `not-exercised` names a check the rig could not run | None (green only) |
+
+`site-under-policy` has no red run, so its verdict is judged on its own. Each check is listed with its evidence: a check the rig could not run, such as posting a comment (no member sign-in in the rig), is named as not covered and fails the suite rather than passing silently.
 
 ### Residual measurements
 
@@ -37,7 +40,7 @@ The rig builds the repository's own platform image and the proof origin image, s
 
 Everything is removed at the end and named `isoattack-`, so a killed run's leftovers are swept at the next start. The suite runs once: build one result, write the report. Set `ATTACK_GHOST_IMAGE` to attack an image you already have instead of building one.
 
-What the rig stands in for, and does not: the edge is the proof origin's Caddy with the demo edge's upload refusal and render-core's policy, not the deployed tenant edge; the portal is a stand-in that calls the portal's own cookie functions, because the real portal needs a database and an identity provider; and the tenants are served over plain HTTP, where Ghost sets `SameSite=Lax` on its session cookie (over HTTPS it sets `SameSite=None`, so a deployed run is the stronger test of `cross-site-request`).
+What the rig stands in for, and does not: the edge is the proof origin's Caddy with the demo edge's upload refusal and the customer content policy (`csp/customer-policy`), not the deployed tenant edge; the portal is a stand-in that calls the portal's own cookie functions, because the real portal needs a database and an identity provider; and the tenants are served over plain HTTP, where Ghost sets `SameSite=Lax` on its session cookie (over HTTPS it sets `SameSite=None`, so a deployed run is the stronger test of `cross-site-request`).
 
 ## Run it against a deployed shared domain
 
