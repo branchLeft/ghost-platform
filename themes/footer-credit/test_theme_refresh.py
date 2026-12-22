@@ -259,5 +259,43 @@ class ThemeRefreshTest(unittest.TestCase):
         self.assertEqual((self.site / "older" / "default.hbs").read_text(), "pristine footer\n")
 
 
+# The installed tree of each bundled theme that carries the previous footer wording
+# ("Powered by PublicPress. Published with Ghost."), as the image installed it from
+# e9f16425 until this change. Taken from the generator's output at the PR's base.
+PREVIOUS_WORDING_TREES = {
+    "bulletin": "8b93bdd8e70d74026c2b59c6c376eb17501de1582a5d5ae3565cc0ef2955d035",
+    "digest": "2e22a6efd3a1c7bd1b0e23fd7465f8d4500658a9f14ad5878aa7bb1a355a13a7",
+    "edition": "4ece5afd21fb1a1e08c670e19935de03b67c1e2f10d51faa191762bbf7a6ffba",
+    "episode": "030c9ccaf62c18f24303a9e0b081f3687ce3ba8a082245c8472ae2b6fb25bd5b",
+    "headline": "c9cfe5d0cdb74e11109e6f40afced9f5366adeb2a363194b0b28d53b92f5c5c2",
+    "journal": "907cc2f5436945ef2b4993e0360a66499a65302a442d6d7b43c9c925bae75822",
+    "london": "cacbfd7d7fa30caf0e2cb79779c927f1df6d3cc6503fd4a5e86d5d4b865bdfd0",
+    "ruby": "6b65f75ea17caf036310f23465473591cd5940e7fabeb2554de665c922d4f5cb",
+    "solo": "82ea2f936991e7e73ed48025dda21fb4e3ef0a977420e6e0c14314f38c099217",
+    "starter": "376c8ffb6c6805423a7383e5cca96a4a00f8817969d76615de754e99775ab3ab",
+}
+
+
+class RealShippedList(unittest.TestCase):
+    """The committed themes/shipped-trees.txt, not a list the test writes itself."""
+
+    def test_previous_wording_trees_are_listed(self) -> None:
+        listed = set()
+        for line in (ROOT / "themes" / "shipped-trees.txt").read_text().splitlines():
+            name, _, digest = line.partition(" ")
+            listed.add((name, digest))
+        missing = sorted(
+            f"{name} {digest}"
+            for name, digest in PREVIOUS_WORDING_TREES.items()
+            if (name, digest) not in listed
+        )
+        self.assertEqual(
+            missing,
+            [],
+            "themes/shipped-trees.txt lacks the trees that carry the previous footer "
+            "wording, so a site holding them would never be refreshed",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
