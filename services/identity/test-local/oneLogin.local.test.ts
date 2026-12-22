@@ -23,10 +23,8 @@ const config = validateConfig({
     frontdoor: 'front.proof.test',
     identity: 'id.proof.test',
   },
-  tenants: [
-    { slug: 'alpha', displayName: 'ALPHA' },
-    { slug: 'beta', displayName: 'BETA' },
-  ],
+  // None: the proof that creates tenants must find none made here, whichever runs first.
+  tenants: [],
 });
 const client = managementClient({
   baseUrl: instanceUrl,
