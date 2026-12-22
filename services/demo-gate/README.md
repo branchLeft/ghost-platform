@@ -14,12 +14,12 @@ enters the cookie.
 
 ## The image and its publish path
 
-The image is built from `Dockerfile` on `node:26.13.1-alpine3.24`, pinned by
+The image is built from `Dockerfile` on `node:26.15.1-alpine3.24`, pinned by
 digest to the same base `portal/Dockerfile` pins. It carries the same OS upgrade
 (zlib for CVE-2026-4738, and libcrypto3 and libssl3 for their 3.5.9-r1 fixes).
 Its install RUN also removes npm and pnpm, and the pnpm store, so the running
 image holds only the compiled gate, its two `link:` packages and no npm package
-at run time. The shipped Node is 26.13.1; `.nvmrc` stays at 26.5.0, which is the
+at run time. The shipped Node is 26.15.1; `.nvmrc` stays at 26.5.0, which is the
 version the unit tests run on, so the two differ on purpose.
 
 `demo-gate-image.yml` builds the image, runs the real-Caddy proofs and the three
@@ -108,7 +108,7 @@ the edge access log with `demo-host/provision/scan_edge_access_log.py`
 ## The signing key file
 
 The container runs as `node` — uid 1000, the user baked into the
-`node:26.13.1-alpine3.24` base image (`USER node` in the Dockerfile). It never
+`node:26.15.1-alpine3.24` base image (`USER node` in the Dockerfile). It never
 runs as root. A real host gives the key file to the gate's own uid, **mode
 `0400`**: readable by the gate and nobody else, not even its own group.
 `scripts/test-demo-gate.sh` mounts a throwaway key world-readable instead,
