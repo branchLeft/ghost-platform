@@ -8,6 +8,7 @@ the probe asks and how it reads the answers, never what the real backend does.
 from __future__ import annotations
 
 import ast
+import contextlib
 import dataclasses
 import datetime
 import hashlib
@@ -937,6 +938,111 @@ class ShebangTests(unittest.TestCase):
     def test_the_program_is_isolated_mode(self) -> None:
         first = (_HERE / "probe-gateway-storage.py").read_text().splitlines()[0]
         self.assertEqual(first, "#!/usr/bin/python3 -I")
+
+
+# Hyphenated lowercase names in backticks, e.g. `upload-no-crc32`. A name the
+# page gives for a probe must be one the program runs.
+_BACKTICK_HYPHEN_NAME = re.compile(r"`([a-z][a-z0-9]*(?:-[a-z0-9]+)+)`")
+_OPTION = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
+
+
+def program_options() -> frozenset[str]:
+    """Every option the program's parser accepts, read from its own --help."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.suppress(SystemExit):
+        probe.parse_args(["--help"])
+    return frozenset(_OPTION.findall(buf.getvalue()))
+
+
+def page_problems(text: str) -> list[str]:
+    """Probe names and options the page gives that the program does not have."""
+    problems = []
+    known_options = program_options()
+    for option in sorted(set(_OPTION.findall(text))):
+        if option not in known_options:
+            problems.append(
+                f"page names option {option}, which the program does not have"
+            )
+    for name in sorted(set(_BACKTICK_HYPHEN_NAME.findall(text))):
+        if name in probe.PROBE_NAMES:
+            continue
+        problems.append(f"page names probe {name!r}, which the program does not run")
+    return problems
+
+
+def run_command_argv(text: str) -> list[str]:
+    """The argv (after the script name) of the fenced command that runs the probe."""
+    for block in re.findall(r"```sh\n(.*?)```", text, flags=re.DOTALL):
+        if "probe-gateway-storage.py" in block:
+            joined = block.replace("\\\n", " ")
+            tokens = joined.split()
+            index = next(
+                i
+                for i, t in enumerate(tokens)
+                if t.endswith("probe-gateway-storage.py")
+            )
+            return tokens[index + 1 :]
+    raise AssertionError("the page has no fenced command that runs the probe")
+
+
+class PageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = (_HERE / "probe-gateway-storage.md").read_text()
+
+    def test_the_page_names_only_probes_and_options_the_program_has(self) -> None:
+        self.assertEqual(page_problems(self.text), [])
+
+    def test_a_page_naming_a_probe_the_program_lacks_fails(self) -> None:
+        bad = self.text + "\nAlso run `limit-counting-per-slash64`.\n"
+        self.assertEqual(
+            page_problems(bad),
+            [
+                "page names probe 'limit-counting-per-slash64', which the program does not run"
+            ],
+        )
+
+    def test_a_page_naming_an_option_the_program_lacks_fails(self) -> None:
+        bad = self.text + "\nPass --probe-only to pick one probe.\n"
+        self.assertEqual(
+            page_problems(bad),
+            ["page names option --probe-only, which the program does not have"],
+        )
+
+    def test_the_run_command_parses_with_the_programs_own_parser(self) -> None:
+        argv = run_command_argv(self.text)
+        parsed = probe.parse_args(argv)
+        for side in ("target", "control"):
+            for what in ("endpoint", "location", "bucket"):
+                self.assertIsNotNone(getattr(parsed, f"{side}_{what}_env"))
+        self.assertTrue(
+            all(
+                probe._NAME.match(v)
+                for v in vars(parsed).values()
+                if isinstance(v, str) and v.startswith("GW_")
+            )
+        )
+
+    def test_every_option_the_command_uses_is_documented_and_real(self) -> None:
+        argv = run_command_argv(self.text)
+        used = {t for t in argv if t.startswith("--")}
+        self.assertEqual(used - program_options(), set())
+        self.assertEqual(len(used), 10)
+
+    def test_the_page_says_one_run_executes_all_six_probes(self) -> None:
+        self.assertIn("One run executes all six probes", self.text)
+        for name in probe.PROBE_NAMES:
+            self.assertIn(f"`{name}`", self.text)
+
+    def test_the_command_passes_only_variable_names_never_values(self) -> None:
+        argv = run_command_argv(self.text)
+        values = [
+            argv[i + 1]
+            for i, t in enumerate(argv)
+            if t.startswith("--") and i + 1 < len(argv)
+        ]
+        for value in values:
+            self.assertTrue(value.startswith("GW_"), value)
+            self.assertIsNotNone(probe._NAME.match(value), value)
 
 
 if __name__ == "__main__":
