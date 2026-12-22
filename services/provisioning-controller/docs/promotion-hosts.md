@@ -19,6 +19,15 @@ What a promotion rests on, and how a rerun is kept safe:
   past `UNAVAILABLE_LIMIT`; but never once publishing may have happened (a `publish-attempt` is
   in the ledger), and an undrain that was cut short is sent again until it is confirmed.
 
+The held mail is released before publishing, not after: `release-mail` sends `restack` once the
+import has passed and the first dump is taken, with the same stack on the provider's own `SMTP`
+transport. A promoted stack holds `mail__transport` at `stub` until then (`renderComposeFile` in
+`tenantEntryHost.ts`), so the import's own mail is discarded. `publish-hostnames` depends on the
+release, so nothing sends between it and publication. A failed release is a failed step like any
+other before publishing: the demo reopens and nothing is published. The host must accept the
+`stub` to `SMTP` change to `mail__transport` first; until it does, `restack` refuses with
+`frozen-setting`.
+
 `record-promoted` is the controller's own record (`ProvisioningStore.markPromoted`), taken only
 when the import passed and the first dump and the publication are recorded; a refusal of it is an
 error. The portal's lifecycle retires the demo's name and resets its slot after it reads

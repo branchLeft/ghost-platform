@@ -14,6 +14,7 @@ import type {
 } from '../../src/index.js';
 import { promotionHostPorts, type PromotionDeps } from '../../src/promotionHosts.js';
 import type { PromotionRecord } from '../../src/promotionImport.js';
+import { PermanentStepError } from '../../src/errors.js';
 import { Killed } from './doubles.js';
 import { answerFromTranscript, documentKeys } from './tenantTranscript.js';
 import {
@@ -152,6 +153,10 @@ export class PromotionWorld {
   garbleStatusAfterImport: false | 'once' | 'always' = false;
   /** Lose the reply of the next import after it has taken effect. */
   loseImportReply = false;
+  /** The host refuses `release-mail` (the restack), as a permanent refusal. */
+  refuseRelease = false;
+  /** Whether the held mail was released (the restack) before the site was published. */
+  released = false;
   /** The demo host answers busy to the next export, after it recorded the attempt. */
   busyExports = 0;
   drainReplies: string[] = [];
@@ -502,11 +507,23 @@ export class PromotionWorld {
               this.tick('first-dump');
             }
             return;
+          case 'release-mail':
+            if (this.refuseRelease) throw new PermanentStepError('refused: restack');
+            if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing')
+              this.violations.push('mail released without a passed import');
+            if (!this.dumpTaken) this.violations.push('mail released without a first dump');
+            if (!this.released) {
+              this.released = true;
+              this.tick('mail-released');
+            }
+            return;
           case 'publish-hostnames':
             if (promoted) {
               if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing')
                 this.violations.push('published without a passed import');
               if (!this.dumpTaken) this.violations.push('published without a first dump');
+              if (!this.released && this.entry.mail !== false)
+                this.violations.push('published before the held mail was released');
               if (this.demoOpen) this.violations.push('published while the demo was open');
             }
             if (!this.publishingTold)

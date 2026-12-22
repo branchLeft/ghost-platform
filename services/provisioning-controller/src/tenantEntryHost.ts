@@ -20,6 +20,9 @@ import type { StepId } from './plan.js';
  * - `create-owner-account`: `owner`, once the unit is enabled: display name, site title and
  *   address, and colour, never the owner's address (the host's script reads that from the secrets
  *   file; see the README, "The owner"). A run again is answered as already set up.
+ * - `release-mail`: `restack` (a promotion's site only), with the provider's own SMTP transport, once
+ *   the owner's import has passed and the first dump is taken. A promotion's stack holds mail on
+ *   `stub` until then (see `renderComposeFile`).
  *
  * Every step first asks the host how far the slug has got (`status`) and sends only what is
  * left, so a step run again after the host took effect sends nothing twice. The host enforces
@@ -37,6 +40,8 @@ export const ENTRY_VERBS = [
   'owner',
   // A promotion's site only (shared-infra#1661): writes the awaiting-import record before the stack.
   'await-import',
+  // A promotion's site only: replaces an enabled unit's stack and restarts it (`release-mail`).
+  'restack',
 ] as const;
 export type EntryVerb = (typeof ENTRY_VERBS)[number];
 
@@ -156,7 +161,12 @@ const SERVED: ReadonlySet<StepId> = new Set<StepId>([
   'render-compose-file',
   'create-app-host-slot',
   'create-owner-account',
+  'release-mail',
 ]);
+
+/** The transport a promotion's stack holds mail on until release, and the one it is released to. */
+const HELD_TRANSPORT = 'stub';
+const RELEASED_TRANSPORT = 'SMTP';
 
 /** A refusal that is only a matter of time: the colour's container is not yet running. */
 const RETRIED_REFUSALS: ReadonlySet<string> = new Set(['container-not-running']);
@@ -270,6 +280,8 @@ export class TenantEntryHost implements HostEntryPoint {
         return this.renderComposeFile(request, slug);
       case 'create-owner-account':
         return this.createOwnerAccount(request, slug);
+      case 'release-mail':
+        return this.releaseMail(request, slug);
       default:
         return this.createAppHostSlot(request, slug);
     }
@@ -301,16 +313,64 @@ export class TenantEntryHost implements HostEntryPoint {
       throw new PermanentStepError('the secrets step is not done on the host; no stack is sent');
     }
     if (status.stack) return;
+    const parameters = await this.options.inputs.stack(request, status.claim);
     // A site made for a promotion gets its awaiting-import record before its stack is in place,
     // which is before Ghost first starts; the host refuses it once a stack is there. A direct
     // sign-up carries no promotion id and sends nothing more than it always did.
     const promotion = request.inputs['promotion_id'];
-    if (typeof promotion === 'string' && promotion !== '') {
-      await this.call('await-import', slug, { promotion });
+    const promoted = typeof promotion === 'string' && promotion !== '';
+    // A promotion's site with mail on is held: its stack names the `stub` transport, so nothing
+    // leaves while the import runs, until `release-mail` restarts it on SMTP. Refused here, before
+    // anything is sent, when the provider's transport is not SMTP: the held stack would differ from
+    // the released one in more than the transport, and the host would refuse the release.
+    const held = promoted && parameters.mail;
+    if (held && parameters.environment['mail__transport'] !== RELEASED_TRANSPORT) {
+      throw new PermanentStepError(
+        `the stack's mail__transport is not ${RELEASED_TRANSPORT}: a promotion's mail is not held; no stack is sent`
+      );
     }
-    const parameters = await this.options.inputs.stack(request, status.claim);
+    if (promoted) await this.call('await-import', slug, { promotion });
     // Exactly the three fields, picked here: whatever else a provider returned is not sent.
     await this.call('stack', slug, {
+      size: parameters.size,
+      mail: parameters.mail,
+      environment: held
+        ? { ...parameters.environment, mail__transport: HELD_TRANSPORT }
+        : parameters.environment,
+    });
+  }
+
+  /**
+   * Releases a promotion's held mail: the same stack with the provider's own SMTP transport, sent as
+   * `restack`, which the host checks against the installed stack and restarts. Nothing else changes.
+   */
+  private async releaseMail(request: StepRequest, slug: string): Promise<void> {
+    const promotion = request.inputs['promotion_id'];
+    if (typeof promotion !== 'string' || promotion === '') {
+      throw new PermanentStepError('release-mail is for a promotion only; no mail is released');
+    }
+    const status = await this.status(slug);
+    if (
+      !status.claimed ||
+      status.claim === null ||
+      !status.secrets ||
+      !status.stack ||
+      !status.enabled
+    ) {
+      throw new PermanentStepError(
+        'the unit is not enabled on the host with its secrets and stack; no mail is released'
+      );
+    }
+    const parameters = await this.options.inputs.stack(request, status.claim);
+    if (!parameters.mail) {
+      throw new PermanentStepError('the stack has mail off; there is no held mail to release');
+    }
+    if (parameters.environment['mail__transport'] !== RELEASED_TRANSPORT) {
+      throw new PermanentStepError(
+        `the stack's mail__transport is not ${RELEASED_TRANSPORT}; no mail is released`
+      );
+    }
+    await this.call('restack', slug, {
       size: parameters.size,
       mail: parameters.mail,
       environment: parameters.environment,

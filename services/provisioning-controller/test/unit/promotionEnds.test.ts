@@ -397,6 +397,8 @@ describe('killed at every single write, generated', () => {
     expect(total).toBeGreaterThan(15);
   });
 
+  // One whole run per write, and a promotion has one more write now (release-mail), so the sweep
+  // takes about 12 s alone and needs more than the default 15 s under coverage.
   it('a move that goes through: whatever write it dies at, it ends PROMOTED, or the demo is open and nothing is public', async () => {
     await sweep(
       () => undefined,
@@ -406,7 +408,7 @@ describe('killed at every single write, generated', () => {
         );
       }
     );
-  });
+  }, 60_000);
 });
 
 describe('an error after publishing was attempted: carried forward, never reopened', () => {
