@@ -215,7 +215,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=localhost" \
     -keyout "$WORK/certs/s3.key" -out "$WORK/certs/s3.crt" >/dev/null 2>&1
 chmod 0644 "$WORK/certs/s3.key"
 docker network create "$NET" >/dev/null
-docker run -d --name "$S3" --network "$NET" -p "127.0.0.1:$S3_PORT:7070" \
+docker run --init -d --name "$S3" --network "$NET" -p "127.0.0.1:$S3_PORT:7070" \
     -v "$WORK/certs:/certs:ro" -v "$WORK/s3data:/data" \
     -e ROOT_ACCESS_KEY_ID="$S3_KEY" -e ROOT_SECRET_ACCESS_KEY="$S3_SECRET" \
     "$S3_IMAGE" --cert /certs/s3.crt --key /certs/s3.key posix /data >/dev/null
@@ -228,21 +228,21 @@ s3 "$SCRIPTS" mkbucket "localhost:$S3_PORT" drill-secondary
 pass "gateway up over TLS with buckets drill-primary and drill-secondary"
 
 note "The source database: pinned MySQL 8.0, and a TLS-only backup account with the control host's grants"
-docker run -d --name "$SOURCE_DB" --network "$NET" -e MYSQL_ROOT_PASSWORD="$DB_ROOT_PW" \
+docker run --init -d --name "$SOURCE_DB" --network "$NET" -e MYSQL_ROOT_PASSWORD="$DB_ROOT_PW" \
     -e MYSQL_DATABASE="ghost_$TENANT" "$MYSQL_IMAGE" >/dev/null
 deadline=$(($(date +%s) + 120))
 until docker exec "$SOURCE_DB" mysqladmin ping -h 127.0.0.1 -uroot -p"$DB_ROOT_PW" --silent >/dev/null 2>&1; do
     [ "$(date +%s)" -lt "$deadline" ] || { echo "FAILED: source MySQL never ready" >&2; exit 1; }
     sleep 1
 done
-docker exec "$SOURCE_DB" mysql -uroot -p"$DB_ROOT_PW" -e \
+docker exec "$SOURCE_DB" mysql -h 127.0.0.1 -uroot -p"$DB_ROOT_PW" -e \
     "CREATE USER 'backup_drill'@'%' IDENTIFIED BY '$DUMP_PW' REQUIRE SSL; GRANT SELECT, RELOAD, PROCESS, REPLICATION CLIENT, SHOW VIEW, TRIGGER ON *.* TO 'backup_drill'@'%';" 2>/dev/null
 docker cp "$SOURCE_DB:/var/lib/mysql/ca.pem" "$WORK/certs/db-ca.pem" >/dev/null
 chmod 0644 "$WORK/certs/db-ca.pem"
 pass "source MySQL ready; backup_drill has SELECT, RELOAD, PROCESS, REPLICATION CLIENT, SHOW VIEW, TRIGGER, TLS required"
 
 note "A synthetic tenant: a real Ghost, a real owner, a titled site, a named post and a member"
-docker run -d --name "$SOURCE_GHOST" --network "$NET" -p "127.0.0.1:${SOURCE_GHOST_PORT}:2368" \
+docker run --init -d --name "$SOURCE_GHOST" --network "$NET" -p "127.0.0.1:${SOURCE_GHOST_PORT}:2368" \
     -e url="http://localhost:${SOURCE_GHOST_PORT}" \
     -e database__client=mysql -e database__connection__host="$SOURCE_DB" -e database__connection__port=3306 \
     -e database__connection__database="ghost_$TENANT" -e database__connection__user=root \
@@ -277,14 +277,14 @@ curl -sf -b "$COOKIES" -H "Origin: $ORIGIN" -H "Content-Type: application/json" 
 pass "source Ghost titled $SITE_TITLE, with $KNOWN_POST published and one member"
 
 note "The tenant's own age key, held where the drill reads identities"
-docker run --rm --network none "$RECOVERY_IMAGE" age-keygen >"$WORK/identities/$TENANT.key" 2>/dev/null
+docker run --init --rm --network none "$RECOVERY_IMAGE" age-keygen >"$WORK/identities/$TENANT.key" 2>/dev/null
 chmod 0600 "$WORK/identities/$TENANT.key"
 RECIPIENT="$(sed -n 's/^# public key: //p' "$WORK/identities/$TENANT.key")"
 echo "$TENANT" >"$WORK/tenants"
 echo "$TENANT $RECIPIENT" >"$WORK/recipients"
 
 note "The REAL backup worker (nightly_dump_loop.py over RemoteMysqldumpTransport), inside the recovery image's toolchain, writing both copies"
-docker run --rm --network "$NET" -v "$REPO_ROOT:/repo:ro" -v "$WORK/certs:/certs:ro" -v "$WORK/recipients:/recipients:ro" \
+docker run --init --rm --network "$NET" -v "$REPO_ROOT:/repo:ro" -v "$WORK/certs:/certs:ro" -v "$WORK/recipients:/recipients:ro" \
     -e BACKUP_WORKER_DB_HOST="$SOURCE_DB" -e BACKUP_WORKER_MYSQL_USER=backup_drill \
     -e BACKUP_WORKER_MYSQL_SSL_CA=/certs/db-ca.pem -e DB_DUMP_MYSQL_PWD="$DUMP_PW" \
     -e BACKUP_WORKER_RECIPIENTS_FILE=/recipients -e SSL_CERT_FILE=/certs/s3.crt \
@@ -322,7 +322,7 @@ no_leftovers "GREEN secondary"
 
 note "CONTROL: an empty backup object, newer than the real one"
 : >"$WORK/empty.sql"
-docker run --rm -i --network none "$RECOVERY_IMAGE" age -r "$RECIPIENT" <"$WORK/empty.sql" >"$WORK/empty.sql.age"
+docker run --init --rm -i --network none "$RECOVERY_IMAGE" age -r "$RECIPIENT" <"$WORK/empty.sql" >"$WORK/empty.sql.age"
 EMPTY_KEY="dumps/$TENANT/$(date -u -v+1M +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -d '+1 min' +%Y%m%dT%H%M%SZ).sql.age"
 s3 "$SCRIPTS" put "localhost:$S3_PORT" drill-primary "$EMPTY_KEY" "$WORK/empty.sql.age"
 drill_expect fail "carries no manifest" "CONTROL: the empty backup is refused: it carries no manifest" --copy primary
@@ -340,10 +340,10 @@ import shared_objectstorage as s3
 sys.stdout.buffer.write(s3.get_object(endpoint='localhost:$S3_PORT', region='us-east-1', access_key='$S3_KEY',
     secret_key='$S3_SECRET', bucket='drill-primary', key='$1'))"
 }
-s3get "$REAL_KEY" | docker run --rm -i --log-driver none --network none --user "$(id -u):$(id -g)" -v "$WORK/identities:/ids:ro" "$RECOVERY_IMAGE" \
+s3get "$REAL_KEY" | docker run --init --rm -i --log-driver none --network none --user "$(id -u):$(id -g)" -v "$WORK/identities:/ids:ro" "$RECOVERY_IMAGE" \
     age --decrypt -i "/ids/$TENANT.key" | grep '^-- branchleft-backup-manifest v1 ' >"$WORK/manifest-only.sql"
 [ -s "$WORK/manifest-only.sql" ] || { echo "FAILED: the real backup carries no manifest line" >&2; exit 1; }
-docker run --rm -i --network none "$RECOVERY_IMAGE" age -r "$RECIPIENT" <"$WORK/manifest-only.sql" >"$WORK/defaults.sql.age"
+docker run --init --rm -i --network none "$RECOVERY_IMAGE" age -r "$RECIPIENT" <"$WORK/manifest-only.sql" >"$WORK/defaults.sql.age"
 DEFAULTS_KEY="dumps/$TENANT/$(date -u -v+2M +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -d '+2 min' +%Y%m%dT%H%M%SZ).sql.age"
 s3 "$SCRIPTS" put "localhost:$S3_PORT" drill-primary "$DEFAULTS_KEY" "$WORK/defaults.sql.age"
 drill_expect fail "no Ghost schema" "DEFAULTS: refused before any colour starts -- nothing to compare with the backup" --copy primary
@@ -358,8 +358,8 @@ s3 "$SCRIPTS" delete "localhost:$S3_PORT" drill-primary "$DEFAULTS_KEY"
 no_leftovers "DEFAULTS"
 
 note "CONTROL: a real-shaped backup object with a second recipient"
-docker run --rm --network none "$RECOVERY_IMAGE" age-keygen 2>/dev/null | sed -n 's/^# public key: //p' >"$WORK/second.pub"
-echo "SECOND_RECIPIENT_CANARY" | docker run --rm -i --network none "$RECOVERY_IMAGE" \
+docker run --init --rm --network none "$RECOVERY_IMAGE" age-keygen 2>/dev/null | sed -n 's/^# public key: //p' >"$WORK/second.pub"
+echo "SECOND_RECIPIENT_CANARY" | docker run --init --rm -i --network none "$RECOVERY_IMAGE" \
     age -r "$RECIPIENT" -r "$(cat "$WORK/second.pub")" >"$WORK/two.sql.age"
 s3 "$SCRIPTS" put "localhost:$S3_PORT" drill-primary "dumps/$TENANT/20000101T000000Z.sql.age" "$WORK/two.sql.age"
 drill_expect fail "names 2 recipients" "CONTROL: an object with two recipients fails the recipient check" --copy primary
