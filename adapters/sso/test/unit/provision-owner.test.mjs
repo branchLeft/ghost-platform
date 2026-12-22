@@ -166,6 +166,18 @@ describe('provisionOwner', () => {
     expect(script).not.toContain('OWNER_NAME');
   });
 
+  it("blanks Ghost's default tagline and X and Facebook settings on a fresh build, as empty values", () => {
+    const execFile = vi.fn(() => '{"created":true,"alreadySetUp":false,"linkRequested":true}');
+    provisionOwner(input, execFile);
+    const script = execFile.mock.calls[0][1].at(-1);
+    for (const key of ['description', 'twitter', 'facebook']) {
+      expect(script).toContain(`'${key}'`);
+    }
+    expect(script).toMatch(/update\(\{ value: '' \}\)/);
+    expect(script).toMatch(/if \(removeFixturePosts\)/);
+    expect(script).not.toMatch(/value: '(?!')[^']+'/);
+  });
+
   it('never passes a password: the container generates one and drops it', () => {
     const execFile = vi.fn(() => '{"created":true,"alreadySetUp":false,"linkRequested":true}');
     provisionOwner(input, execFile);
