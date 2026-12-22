@@ -20,7 +20,10 @@ const HOST_TREE_SOURCE = 'adapters/scanning-storage/verdict-host/';
 function imageVerdictHostDestination(dockerfile: string): string | undefined {
   for (const line of dockerfile.split('\n')) {
     if (!line.startsWith('COPY ')) continue;
-    const tokens = line.trim().split(/\s+/).filter((t) => !t.startsWith('--'));
+    const tokens = line
+      .trim()
+      .split(/\s+/)
+      .filter((t) => !t.startsWith('--'));
     const sources = tokens.slice(1, -1);
     if (sources.includes(HOST_TREE_SOURCE)) return tokens[tokens.length - 1];
   }
