@@ -367,7 +367,11 @@ describe('a fresh tenant Ghost against a first visitor', { timeout: 600_000 }, (
       const result = provisionOwner({ container: provisioned.name, ...owner });
       assert.deepEqual(result, { created: false, alreadySetUp: true });
     }
-    assert.deepEqual(await readBlankedSettings(provisioned), before, 'a second run changed a setting');
+    assert.deepEqual(
+      await readBlankedSettings(provisioned),
+      before,
+      'a second run changed a setting'
+    );
   });
 
   it('is a no-op the second time: no new owner, no second email', async () => {
