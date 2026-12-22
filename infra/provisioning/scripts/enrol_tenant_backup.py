@@ -943,7 +943,7 @@ class _EnrolLock:
         except OSError:
             os.close(fd)
             raise Refusal(
-                "another enrolment is running; nothing changed; the next run tries again", EXIT_TRY_AGAIN
+                "another enrolment is running; nothing changed; run this again once it has finished", EXIT_TRY_AGAIN
             ) from None
         self._fd = fd
         return self

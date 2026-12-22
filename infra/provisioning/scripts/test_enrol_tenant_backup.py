@@ -769,7 +769,7 @@ class RefusalGateTests(WorldCase):
         before = world.state()
         self._assert_refused_and_unchanged(
             world.enrol("bravo"),
-            "another enrolment is running; nothing changed; the next run tries again",
+            "another enrolment is running; nothing changed; run this again once it has finished",
             exit_code=et.EXIT_TRY_AGAIN,
         )
         self.assertEqual(world.state(), before)
@@ -1372,7 +1372,7 @@ class DatabaseSourceTests(unittest.TestCase):
             return [name]
 
         self.assert_refused_with_nothing_changed(
-            names, et.EXIT_TRY_AGAIN, "another enrolment is running; nothing changed; the next run tries again"
+            names, et.EXIT_TRY_AGAIN, "another enrolment is running; nothing changed; run this again once it has finished"
         )
         self.assertEqual(asked, [])
 
