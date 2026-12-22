@@ -82,13 +82,26 @@ hold, each re-read live:
   the replaced line is the pin on `main`. A new major is never merged.
 - A ruleset on `main` requires `Digest-only line scope`, which has succeeded on
   the head sha (reported by `github-actions`), and every other required check
-  has passed. The checks are polled every 30 seconds for at most 30 minutes.
+  has reported.
+- Every check on the head sha has passed, whether or not a ruleset requires it:
+  each check run has finished as success, neutral or skipped, and every workflow
+  run on the head has ended. No person reads this PR before it merges, so a red
+  check that nobody made required stops it as a required one does. The checks
+  are polled every 30 seconds for at most 30 minutes.
 
 The call is one squash merge pinned to the head sha it checked, so a push in
 between is refused by GitHub. There is no admin or bypass flag, and the repo's
-auto-merge setting is neither read nor changed. A failed required check, a
-timeout, a refusal from GitHub or a diff that is more than the `FROM` line fails
-the job, leaves the PR open, and so leaves the poll-age gauge unwritten.
+auto-merge setting is neither read nor changed. A failed check, a check or
+workflow run still unfinished at the end of the wait, a refusal from GitHub or a
+diff that is more than the `FROM` line fails the job, leaves the PR open, and so
+leaves the poll-age gauge unwritten. The next scheduled run reads the same PR
+again, so a merge that only ran out of time waiting for slow checks happens then.
+
+What the gate reads is check runs and check suites. A workflow run counts as
+unfinished while its check suite is open, which covers a later job that does not
+exist yet. A suite from another App that holds no check run is not waited for:
+an installed App may register one on every push and never report in it. Commit
+statuses (the older API) are not read; nothing in this repository reports one.
 
 The merge itself relies on the App being a bypass actor on the default-branch
 ruleset (it does not hold an approval), and on a second ruleset it cannot

@@ -53,12 +53,33 @@ def good_files():
              "patch": patch(OLD_FROM, NEW_FROM)}, pins_entry()]
 
 
-def check(name, conclusion="success", status="completed", app="github-actions"):
-    return {"name": name, "status": status, "conclusion": conclusion, "app": {"slug": app}}
+def check(name, conclusion="success", status="completed", app="github-actions", suite=1):
+    return {"name": name, "status": status, "conclusion": conclusion, "app": {"slug": app},
+            "check_suite": {"id": suite}}
 
 
 def all_green():
     return [check(name) for name in REQUIRED]
+
+
+# A check on the head that no ruleset requires.
+NOT_REQUIRED = "Broker type check and test"
+
+
+def suite(status="completed", conclusion="success", app="github-actions", runs=1, number=1):
+    return {"id": number, "status": status, "conclusion": conclusion, "app": {"slug": app},
+            "latest_check_runs_count": runs}
+
+
+def silent_app_suite():
+    """What an installed App that never reports a check leaves on every push."""
+    return suite(status="queued", conclusion=None, app="claude", runs=0, number=99)
+
+
+def captured(name):
+    path = os.path.join(os.path.dirname(__file__), "fixtures", name)
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
 
 
 class Clock:
@@ -82,6 +103,7 @@ class FakeGitHub:
         self.texts = {"Dockerfile": HEAD_DOCKERFILE, PINS_PATH: PINS_TEXT}
         self.required = list(REQUIRED)
         self.polls = [all_green()]
+        self.suites = [[suite(), silent_app_suite()]]
         self.merge_calls = []
         self.merge_error = None
         self.merge_result = {"merged": True}
@@ -102,6 +124,10 @@ class FakeGitHub:
     def check_runs(self, sha):
         assert sha == HEAD
         return self.polls.pop(0) if len(self.polls) > 1 else self.polls[0]
+
+    def check_suites(self, sha):
+        assert sha == HEAD
+        return self.suites.pop(0) if len(self.suites) > 1 else self.suites[0]
 
     def merge_pull(self, number, sha):
         if self.merge_error:
@@ -182,6 +208,95 @@ class MergeTests(unittest.TestCase):
         with self.assertRaisesRegex(merge.Refused, "github-actions"):
             self.go()
         self.assertEqual(self.github.merge_calls, [])
+
+    def test_a_failed_check_that_no_ruleset_requires_refuses_at_once(self):
+        self.github.polls = [all_green() + [check(NOT_REQUIRED, "failure")]]
+        with self.assertRaisesRegex(merge.Refused, NOT_REQUIRED):
+            self.go()
+        self.assertEqual(self.github.merge_calls, [])
+        self.assertEqual(self.clock.now, 0)
+
+    def test_only_a_pass_is_accepted_from_a_check_that_no_ruleset_requires(self):
+        for conclusion in ("failure", "cancelled", "timed_out", "action_required", "stale",
+                           "startup_failure", "a conclusion nobody has seen", None):
+            with self.subTest(conclusion=conclusion):
+                self.github.polls = [all_green() + [check(NOT_REQUIRED, conclusion)]]
+                with self.assertRaisesRegex(merge.Refused, NOT_REQUIRED):
+                    self.go()
+        self.assertEqual(self.github.merge_calls, [])
+
+    def test_a_skipped_or_neutral_check_that_no_ruleset_requires_does_not_hold_the_merge(self):
+        self.github.polls = [all_green() + [check(NOT_REQUIRED, "skipped"), check("Code scan", "neutral")]]
+        self.go()
+        self.assertEqual(self.github.merge_calls, [(7, HEAD)])
+        self.assertEqual(self.clock.now, 0)
+
+    def test_a_check_that_no_ruleset_requires_is_waited_for_while_it_runs(self):
+        self.github.polls = [
+            all_green() + [check(NOT_REQUIRED, status="queued", conclusion=None)],
+            all_green() + [check(NOT_REQUIRED, status="in_progress", conclusion=None)],
+            all_green() + [check(NOT_REQUIRED)],
+        ]
+        self.go()
+        self.assertEqual(self.github.merge_calls, [(7, HEAD)])
+        self.assertEqual(self.clock.now, 20)
+
+    def test_a_check_that_no_ruleset_requires_and_never_finishes_times_out_without_merging(self):
+        self.github.polls = [all_green() + [check(NOT_REQUIRED, status="in_progress", conclusion=None)]]
+        with self.assertRaisesRegex(merge.Refused, "timed out.*" + NOT_REQUIRED):
+            self.go(timeout=60)
+        self.assertEqual(self.github.merge_calls, [])
+
+    def test_a_check_that_fails_after_the_required_ones_passed_refuses(self):
+        self.github.polls = [
+            all_green() + [check(NOT_REQUIRED, status="in_progress", conclusion=None)],
+            all_green() + [check(NOT_REQUIRED, "failure")],
+        ]
+        with self.assertRaisesRegex(merge.Refused, NOT_REQUIRED):
+            self.go()
+        self.assertEqual(self.github.merge_calls, [])
+
+    def test_two_checks_of_one_name_are_both_judged(self):
+        self.github.polls = [[check("docker build", "failure", suite=2)] + all_green()]
+        with self.assertRaisesRegex(merge.Refused, "docker build"):
+            self.go()
+        self.assertEqual(self.github.merge_calls, [])
+
+    def test_a_workflow_run_whose_next_job_does_not_exist_yet_is_waited_for(self):
+        # Every job it has reported has passed; the run itself has not ended.
+        self.github.suites = [[suite(status="in_progress", conclusion=None)], [suite()]]
+        self.go()
+        self.assertEqual(self.github.merge_calls, [(7, HEAD)])
+        self.assertEqual(self.clock.now, 10)
+
+    def test_a_workflow_run_that_never_finishes_times_out_without_merging(self):
+        self.github.suites = [[suite(), suite(status="queued", conclusion=None, runs=0, number=2)]]
+        with self.assertRaisesRegex(merge.Refused, "timed out.*workflow run"):
+            self.go(timeout=60)
+        self.assertEqual(self.github.merge_calls, [])
+
+    def test_a_workflow_run_that_ended_badly_without_reporting_a_job_refuses(self):
+        for conclusion in ("startup_failure", "failure", "cancelled", "timed_out", None):
+            with self.subTest(conclusion=conclusion):
+                self.github.suites = [[suite(), suite(conclusion=conclusion, runs=0, number=2)]]
+                with self.assertRaisesRegex(merge.Refused, "workflow run"):
+                    self.go()
+        self.assertEqual(self.github.merge_calls, [])
+        self.assertEqual(self.clock.now, 0)
+
+    def test_a_suite_from_an_app_that_never_reports_a_check_does_not_hold_the_merge(self):
+        self.github.suites = [[silent_app_suite(), suite()]]
+        self.go()
+        self.assertEqual(self.github.merge_calls, [(7, HEAD)])
+        self.assertEqual(self.clock.now, 0)
+
+    def test_a_failed_job_is_named_once_and_not_again_as_its_workflow_run(self):
+        self.github.polls = [all_green() + [check(NOT_REQUIRED, "failure", suite=5)]]
+        self.github.suites = [[suite(), suite(conclusion="failure", number=5)]]
+        with self.assertRaises(merge.Refused) as refused:
+            self.go()
+        self.assertIn(NOT_REQUIRED, str(refused.exception))
+        self.assertNotIn("workflow run", str(refused.exception))
 
     def test_a_ruleset_that_does_not_require_the_line_scope_check_refuses(self):
         self.github.required = ["docker build"]
@@ -353,6 +468,80 @@ class MergeTests(unittest.TestCase):
             self.go()
 
 
+class SabotageTests(unittest.TestCase):
+    """A red check that no ruleset requires is stopped by the every-check rule
+    and by nothing else: with that one rule narrowed back to the required
+    checks, the same pull request merges."""
+
+    def attempt(self):
+        github, clock = FakeGitHub(), Clock()
+        github.polls = [all_green() + [check(NOT_REQUIRED, "failure")]]
+        try:
+            merge.run(github, DOCKERFILE, env(), clock=clock, sleep=clock.sleep, timeout=300,
+                      interval=10, regenerate=regenerate_from)
+        except merge.Refused as refused:
+            return github.merge_calls, str(refused)
+        return github.merge_calls, None
+
+    def test_judging_only_the_required_checks_lets_the_red_check_merge(self):
+        def required_only(required, runs):
+            return [run for run in runs if run.get("name") in required]
+
+        with mock.patch.object(merge, "runs_to_judge", required_only):
+            merged, refusal = self.attempt()
+        self.assertEqual(merged, [(7, HEAD)], "the sabotage did not open the gate")
+        self.assertIsNone(refusal)
+
+    def test_with_the_rule_in_place_the_same_pull_request_is_refused(self):
+        merged, refusal = self.attempt()
+        self.assertEqual(merged, [])
+        self.assertIn(NOT_REQUIRED, refusal)
+
+
+# What the rulesets on main required when the samples below were captured.
+REQUIRED_WHEN_CAPTURED = ["Digest-only line scope", "Format and lint", "Tenant type check",
+                          "docker build", "standards / Standards gates"]
+
+
+class RealHeadTests(unittest.TestCase):
+    """GitHub's own answers for two heads of this repository, captured on
+    2026-12-22 and cut down to the fields the gate reads. `green` is a head
+    whose every check passed; `red` is a bump the watcher opened whose image
+    did not build."""
+
+    def answers(self, colour):
+        runs = captured(f"github-check-runs-{colour}-2026-12-22.json")
+        suites = captured(f"github-check-suites-{colour}-2026-12-22.json")
+        self.assertEqual(len(runs["check_runs"]), runs["total_count"])
+        self.assertEqual(len(suites["check_suites"]), suites["total_count"])
+        return runs["check_runs"], suites["check_suites"]
+
+    def test_a_head_whose_every_check_passed_has_nothing_left_to_wait_for(self):
+        runs, suites = self.answers("green")
+        # It carries a suite from an App that reported nothing, still queued.
+        self.assertTrue([s for s in suites if s["status"] != "completed"])
+        self.assertEqual(merge.assess_checks(REQUIRED_WHEN_CAPTURED, runs, suites), [])
+
+    def test_the_bump_that_did_not_build_is_refused_naming_each_red_check(self):
+        runs, suites = self.answers("red")
+        with self.assertRaises(merge.Refused) as refused:
+            merge.assess_checks(REQUIRED_WHEN_CAPTURED, runs, suites)
+        for name in ("docker build", "Format and lint", "Build and test the image",
+                     "Arrival link against the built image"):
+            self.assertIn(f"{name} (failure)", str(refused.exception))
+        self.assertNotIn("workflow run", str(refused.exception))
+
+    def test_the_same_bump_with_its_required_checks_made_green_is_still_refused(self):
+        runs, suites = self.answers("red")
+        for run in runs:
+            if run["name"] in REQUIRED_WHEN_CAPTURED:
+                run["conclusion"] = "success"
+        with self.assertRaises(merge.Refused) as refused:
+            merge.assess_checks(REQUIRED_WHEN_CAPTURED, runs, suites)
+        self.assertIn("Build and test the image (failure)", str(refused.exception))
+        self.assertNotIn("docker build (", str(refused.exception))
+
+
 class MainTests(unittest.TestCase):
     def setUp(self):
         self._dir = tempfile.TemporaryDirectory()
@@ -443,6 +632,27 @@ class ClientTests(unittest.TestCase):
         api = GitHubApi("branchLeft/ghost-platform", "t", request=request)
         self.assertEqual([r["name"] for r in api.check_runs(HEAD)], ["a", "b", "c"])
         self.assertIn("filter=latest", urls[0])
+
+    def test_check_suites_are_paged_until_the_total_is_read(self):
+        pages = [{"total_count": 3, "check_suites": [{"id": 1}, {"id": 2}]},
+                 {"total_count": 3, "check_suites": [{"id": 3}]}]
+        urls = []
+
+        def request(url, method="GET", headers=None, body=None):
+            urls.append(url)
+            return 200, {}, json.dumps(pages[len(urls) - 1]).encode()
+
+        api = GitHubApi("branchLeft/ghost-platform", "t", request=request)
+        self.assertEqual([s["id"] for s in api.check_suites(HEAD)], [1, 2, 3])
+        self.assertEqual(urls, [
+            f"https://api.github.com/repos/branchLeft/ghost-platform/commits/{HEAD}/check-suites?per_page=100&page=1",
+            f"https://api.github.com/repos/branchLeft/ghost-platform/commits/{HEAD}/check-suites?per_page=100&page=2"])
+
+    def test_a_real_answer_reads_as_one_whole_page(self):
+        answer = captured("github-check-suites-green-2026-12-22.json")
+        api = GitHubApi("branchLeft/ghost-platform", "t",
+                        request=lambda *a, **k: (200, {}, json.dumps(answer).encode()))
+        self.assertEqual(api.check_suites(HEAD), answer["check_suites"])
 
 
 if __name__ == "__main__":
