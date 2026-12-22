@@ -362,7 +362,7 @@ describe('the identity organisation', () => {
     await nothingHappened(tenantId);
     expect(await owner.approvalReadinessOf(tenantId, estate())).toMatchObject({
       signIn: 'refused',
-      blockers: ['sign-in-not-ready'],
+      blockers: ['sign-up-broken'],
     });
   });
 
@@ -421,7 +421,7 @@ describe('what the owner sees before approving', () => {
     expect(await owner.approvalReadinessOf(tenantId, full)).toMatchObject({
       signIn: 'refused',
       place: 'full',
-      blockers: ['not-paid', 'sign-in-not-ready', 'no-free-place'],
+      blockers: ['not-paid', 'no-sign-in', 'no-free-place'],
     });
   });
 
