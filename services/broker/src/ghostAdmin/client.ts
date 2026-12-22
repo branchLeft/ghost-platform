@@ -282,14 +282,23 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
     );
     refuseIfAccessLost(page, slot, 'looking up the About page');
     expectStatus(page, 200, 'looking up the About page');
-    const about = (page.body as { pages?: { id?: unknown }[] } | undefined)?.pages?.[0];
+    const about = (
+      page.body as { pages?: { id?: unknown; updated_at?: unknown }[] } | undefined
+    )?.pages?.[0];
     if (about === undefined) return; // no About page: nothing to replace, as the paid path's update
     const aboutId = about.id;
     if (typeof aboutId !== 'string' || !/^[0-9a-f]{24}$/.test(aboutId)) {
       throw new Error('Ghost returned no usable id for the About page');
     }
+    // Ghost refuses an edit without the updated_at it last returned (two-edits check).
+    const aboutUpdatedAt = about.updated_at;
+    if (typeof aboutUpdatedAt !== 'string' || aboutUpdatedAt === '') {
+      throw new Error('Ghost returned no usable updated_at for the About page');
+    }
     const set = await call(target, 'PUT', `/pages/${aboutId}/`, {
-      body: { pages: [{ title: ABOUT_PAGE_TITLE, lexical: aboutLexical() }] },
+      body: {
+        pages: [{ title: ABOUT_PAGE_TITLE, lexical: aboutLexical(), updated_at: aboutUpdatedAt }],
+      },
       headers,
     });
     refuseIfAccessLost(set, slot, 'setting the About page');

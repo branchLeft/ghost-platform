@@ -207,6 +207,20 @@ describe('the Ghost admin client', () => {
       expect(ghost.posts).toEqual([]);
     });
 
+    it('refuses, and sends no page edit, when the About page lookup has no updated_at', async () => {
+      ghost.overrides.set('GET /pages/', {
+        status: 200,
+        body: { pages: [{ id: 'c'.repeat(24) }] },
+      });
+      await expect(client().configure(baseUrl(), demoDescriptor(), SLOT)).rejects.toThrow(
+        'Ghost returned no usable updated_at for the About page'
+      );
+      expect(ghost.requests.some((r) => r.method === 'PUT' && r.path.startsWith('/pages/'))).toBe(
+        false
+      );
+      expect(ghost.pages[0]?.title).toBe('About this site');
+    });
+
     it('refuses, and adds no owner reader, when deleting the Coming soon post fails', async () => {
       ghost.overrides.set(`DELETE /posts/${'b'.repeat(24)}/`, {
         status: 500,

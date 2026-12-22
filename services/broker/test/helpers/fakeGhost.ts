@@ -18,7 +18,13 @@ export interface FakeGhost {
   /** Posts, starting with Ghost's fixture "coming-soon" post. */
   readonly posts: { id: string; slug: string }[];
   /** Pages, starting with Ghost's fixture "about" page. */
-  readonly pages: { id: string; slug: string; title: string; lexical?: string }[];
+  readonly pages: {
+    id: string;
+    slug: string;
+    title: string;
+    lexical?: string;
+    updated_at: string;
+  }[];
   setupBody: Record<string, unknown> | undefined;
   /** Answer 503 to this many readiness polls before answering normally. */
   bootPolls: number;
@@ -78,7 +84,12 @@ export async function startFakeGhost(): Promise<FakeGhost> {
   const staffAdded: FakeGhost['staffAdded'] = [];
   const posts: FakeGhost['posts'] = [{ id: 'b'.repeat(24), slug: 'coming-soon' }];
   const pages: FakeGhost['pages'] = [
-    { id: 'c'.repeat(24), slug: 'about', title: 'About this site' },
+    {
+      id: 'c'.repeat(24),
+      slug: 'about',
+      title: 'About this site',
+      updated_at: '2026-01-01T00:00:00.000Z',
+    },
   ];
   const settings = new Map<string, string | null>([['members_support_address', 'noreply']]);
   const overrides: FakeGhost['overrides'] = new Map();
@@ -197,18 +208,30 @@ export async function startFakeGhost(): Promise<FakeGhost> {
       }
       if (req.method === 'GET' && path === '/pages/') {
         const found = pages.filter((p) => p.slug === slugFilter);
-        return send(200, { pages: found.map((p) => ({ id: p.id })) });
+        return send(200, {
+          pages: found.map((p) => ({ id: p.id, updated_at: p.updated_at })),
+        });
       }
       if (req.method === 'PUT' && pageId !== undefined) {
         const page = pages.find((p) => p.id === pageId);
         if (!page) return send(404, { errors: [{ message: 'Page not found' }] });
-        const entry = (body.pages as { title: string; lexical: string }[])[0] as {
-          title: string;
-          lexical: string;
-        };
+        type Edit = { title: string; lexical: string; updated_at?: string };
+        const entry = (body.pages as Edit[])[0] as Edit;
+        // As Ghost does: an edit must say which version it edits.
+        if (entry.updated_at === undefined) {
+          return send(422, { errors: [{ message: 'updated_at is required' }] });
+        }
+        if (entry.updated_at !== page.updated_at) {
+          return send(409, {
+            errors: [{ message: 'Resource modified adversely by third party.' }],
+          });
+        }
         page.title = entry.title;
         page.lexical = entry.lexical;
-        return send(200, { pages: [{ id: page.id, slug: page.slug, title: page.title }] });
+        page.updated_at = '2026-01-01T00:00:01.000Z';
+        return send(200, {
+          pages: [{ id: page.id, slug: page.slug, title: page.title, updated_at: page.updated_at }],
+        });
       }
       if (req.method === 'POST' && (path === '/invites/' || path === '/users/')) {
         const entry = ((body.invites ?? body.users) as { email: string; role?: string }[])[0] as {
