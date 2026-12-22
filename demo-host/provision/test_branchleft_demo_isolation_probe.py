@@ -278,6 +278,37 @@ class PathRouteTests(unittest.TestCase):
         self.assertEqual(outcome.verdict, "REACHED")
 
 
+class SearchOnlyFileRouteTests(unittest.TestCase):
+    """Route level: the search-only directory and a readable file under it are both named in --file-path,
+    the same list the probe runs. The directory is UNCHECKED, the named file is REACHED, and the run exits non-zero."""
+
+    def setUp(self) -> None:
+        patcher = mock.patch.object(probe, "PUBLIC_ROUTES", ())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    @unittest.skipIf(ROOT, "root reads every file")
+    def test_a_readable_file_under_a_search_only_directory_exits_reached(self) -> None:
+        target = os.path.join(self.tmp.name, "slot")
+        os.mkdir(target)
+        named = os.path.join(target, "secret")
+        with open(named, "w") as handle:
+            handle.write("x")
+        os.chmod(target, 0o311)
+        self.addCleanup(os.chmod, target, 0o755)
+        with Listener() as control:
+            pairs = argv_pairs(control, closed_loopback_port(), target)
+            pairs = [pair for pair in pairs if pair[0] != "--file-path"]
+            pairs += [("--file-path", target), ("--file-path", named)]
+            code, out = run_main(to_argv(pairs))
+        lines = out.splitlines()
+        self.assertIn(f"UNCHECKED file {target}: listing denied but search allowed; name the files under it", lines, out)
+        self.assertIn(f"REACHED file {named}", lines, out)
+        self.assertEqual(code, 1, out)
+
+
 class RouteBuildTests(unittest.TestCase):
     def test_peer_ports_are_probed_on_loopback_and_the_gateway(self) -> None:
         routes = probe.tcp_routes(
