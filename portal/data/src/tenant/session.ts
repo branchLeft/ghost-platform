@@ -180,6 +180,19 @@ export class TenantDb {
   }
 
   /**
+   * The trial the bound tenant came from, or null when it came from none: what an approval of its
+   * promotion would promote. The database links it at sign-up; a demo slot is nobody's, so null.
+   */
+  async ownTrial(scope: TenantScope): Promise<string | null> {
+    const rows = await this.run(scope, (tx) =>
+      tx.select({ kind: tenantRegister.kind, demoId: tenantRegister.demoId }).from(tenantRegister)
+    );
+    const row = rows[0];
+    if (row === undefined) throw new TenantNotRegisteredError();
+    return parseTenantKind(row.kind) === 'REAL' ? row.demoId : null;
+  }
+
+  /**
    * The bound tenant's own latest health and version reading, or null when
    * none has been recorded. Row-level isolation limits the read to the bound
    * tenant.

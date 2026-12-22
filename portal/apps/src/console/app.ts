@@ -24,7 +24,6 @@ import {
   type ProvisioningOptions,
   type WaitingStep,
 } from './requestsScreen.js';
-import { moveRecorder } from './moveRecord.js';
 import { createSignupLock, type SignupLock } from './signupLock.js';
 import { createTicketsScreen } from './ticketsScreen.js';
 
@@ -96,7 +95,8 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   // estate's settings; the console asks the same questions before it calls the provisioning API.
   const estate = options.estate;
   const checks = {
-    readinessOf: (tenantId: string) => options.db.approvalReadinessOf(tenantId, estate),
+    readinessOf: (tenantId: string, demoId: string) =>
+      options.db.approvalReadinessOf(tenantId, estate, demoId),
     markPaid: (tenantId: string, reference: string) => options.db.markPaid(tenantId, reference),
   };
   const requests = createRequestsScreen(
@@ -106,8 +106,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     recorder,
     (tenantIds) => options.db.registeredAmong(tenantIds),
     signupLock,
-    checks,
-    moveRecorder(options.db)
+    checks
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(

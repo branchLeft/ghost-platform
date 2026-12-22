@@ -422,10 +422,14 @@ role and by organisation. `test/units.test.ts` fails if anything under
 
 ## Ask for Essentials, and the Professional enquiry
 
-Two pages for a signed-in **demo** tenant (`TenantDb.ownKind` is `DEMO`, read
-fresh from the register row). A tenant of any other kind sees the placeholder
-`NOT_FOR_THIS_TENANT` where the form would be, and a post is refused (`REFUSED`,
-the error name `PromotionError` logged, nothing sent or recorded).
+Two pages, each for one sort of tenant, read fresh from the register row.
+`/essentials` is for the customer who signed up from a trial: signing up makes
+them a `REAL` tenant whose row names that trial (`TenantDb.ownTrial`), and the
+owner's Approve promotes it. `/professional` is for a **demo** tenant
+(`TenantDb.ownKind` is `DEMO`). Any other tenant, on `/essentials` a customer with
+no trial and a demo slot among them, sees the placeholder `NOT_FOR_THIS_TENANT`
+where the form would be, and a post is refused (`REFUSED`, the error name
+`PromotionError` logged, nothing sent or recorded).
 
 **`/essentials`** is one button and no field. It posts to `/essentials/request`,
 which asks the provisioning API to record one `essentials` promotion request for
@@ -724,7 +728,8 @@ are deployed.** Setting it turns placement on, and without the checks an
 approval would place a customer who has not paid or has no way to sign in.
 
 **Approval checks.** Whatever `CONSOLE_PLACEMENT_FILE` says, the console holds the
-database's three rules for a real tenant (paid; named; a real or well-formed pending identity
+database's rules for a real tenant (it came from a trial, and the request names that
+same one; paid; named; a real or well-formed pending identity
 organisation whose account holds its key, `portal/data/README.md`, "The approval checks payment and
 sign-in") and runs them before it calls the provisioning API, so the API's ledger
 never holds an approval the database refused. The queue then shows, for each
@@ -736,7 +741,10 @@ filled meanwhile, a payment marked back) sends the owner to
 `/requests/waiting/<reason>` (`APPROVAL_WAITING_*`: the approval is waiting and is
 tried again every pass with no further click; it names no setting or value) or,
 for a customer who has left, `/requests/return-refused` (`APPROVAL_RETURN_REFUSED`:
-not tried again). The reconcile counts a waiting approval under its reason
+not tried again). A tenant with no trial to promote, a demo slot among them, is refused
+at `/requests/blocked/no-trial` (`APPROVE_BLOCKED_NO_TRIAL`) before anything is sent or
+recorded. The approval and the move it starts are one database transaction, from the
+click and from the reconcile alike. The reconcile counts a waiting approval under its reason
 (`waiting`, never `failed`), tries it again at each pass, and goes on to the
 approvals after it; the queue says `APPROVALS_WAITING_*` with the count.
 
@@ -855,7 +863,10 @@ provider and the mail double are never in the image.
   double holding one message. `REFUSED_JOURNEY` and `ACCEPTED_JOURNEY`
   (`test/journey/steps/documents.ts`) are the promotion gate: with terms and
   usage published, Approve is refused by name and the request stays waiting; once
-  the tenant has accepted both, Approve proceeds. To add a screen, add one `JourneyStep`: whose page
+  the tenant has accepted both, Approve proceeds. These walks sign in as a customer the
+  rig makes with the product's own writers (request, trial, sign-up); the rig stands in
+  for the job that makes the identity organisation and for the invoice being paid.
+  `NO_TRIAL_JOURNEY` is the refused case: a demo slot's request, stopped by name. To add a screen, add one `JourneyStep`: whose page
   it is, how to reach the screen, and the placeholder text it must show.
 - Each delivered feature with a screen has its own walk in the same file, with
   its own screenshot directory (one CI artifact each): `MODERATION_SETTINGS_WALK`

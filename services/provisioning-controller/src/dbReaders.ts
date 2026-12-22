@@ -15,7 +15,8 @@ import {
  * is one read-only transaction that drops to that role first, so a login that
  * holds more still reads with what the role holds (SELECT on the approvals,
  * the register columns the plan takes and two columns of the connected
- * domains). Nothing here writes, and no statement is built from a value.
+ * domains). The provisioning API's login is no member of that role: its reads
+ * run as `portal_provisioning_api`, the same reads and no write at all. Nothing here writes, and no statement is built from a value.
  *
  * Like the file readers, each call reads again, so an approval is seen at the
  * step that checks it. Anything unreadable or malformed throws, and a throw
@@ -27,6 +28,9 @@ import {
 
 /** The role every read runs as. The login that connects is a member of it and inherits nothing. */
 export const CONTROLLER_ROLE = 'portal_controller';
+
+/** The role the provisioning API's reads run as, which its login alone is a member of. */
+export const PROVISIONING_API_ROLE = 'portal_provisioning_api';
 
 /** One statement's rows. */
 export interface SqlResult {
@@ -72,9 +76,12 @@ type Query = (
   values?: readonly unknown[]
 ) => Promise<readonly Record<string, unknown>[]>;
 
-/** Runs reads as the controller role, each in its own read-only transaction. */
+/** Runs reads as one fixed role, the controller's unless told otherwise, each in its own read-only transaction. */
 export class PortalDbReader {
-  constructor(private readonly pool: SqlPool) {}
+  constructor(
+    private readonly pool: SqlPool,
+    private readonly role: typeof CONTROLLER_ROLE | typeof PROVISIONING_API_ROLE = CONTROLLER_ROLE
+  ) {}
 
   async read<T>(work: (query: Query) => Promise<T>): Promise<T> {
     let session: SqlSession;
@@ -86,7 +93,7 @@ export class PortalDbReader {
     let discard: Error | undefined;
     try {
       await session.query('BEGIN READ ONLY');
-      await session.query(`SET LOCAL ROLE ${CONTROLLER_ROLE}`);
+      await session.query(`SET LOCAL ROLE ${this.role}`);
       const result = await work(async (text, values) => (await session.query(text, values)).rows);
       await session.query('COMMIT');
       return result;
@@ -269,8 +276,8 @@ export async function countReadableApprovals(reader: PortalDbReader): Promise<nu
 }
 
 /**
- * Which tenants the register holds and whether each has a place: the four columns the API's
- * admission needs (`tenant_id`, `kind`, `host`, `slot`), every row, at most `limit` + 1 so a caller
+ * Which tenants the register holds, whether each has a place and which trial each came from: the
+ * five columns the API needs (`tenant_id`, `kind`, `host`, `slot`, `demo_id`), every row, at most `limit` + 1 so a caller
  * can tell the register is too big to take whole. One fixed statement with no value in it.
  */
 export async function readRegisterRows(
@@ -280,7 +287,7 @@ export async function readRegisterRows(
   if (!Number.isInteger(limit) || limit < 1) throw unexpected('the register read limit');
   return reader.read((query) =>
     query(
-      `SELECT r.tenant_id, r.kind, r.host, r.slot FROM portal.tenant_register r
+      `SELECT r.tenant_id, r.kind, r.host, r.slot, r.demo_id FROM portal.tenant_register r
         ORDER BY r.tenant_id LIMIT ${String(limit + 1)}`
     )
   );

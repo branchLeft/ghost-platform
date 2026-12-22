@@ -464,8 +464,10 @@ the service is.
   after, the service's own record is.
 - **Or from the portal database's register** (`PROVISIONING_TENANT_SOURCE=database`, chosen by
   nothing else; unset or `file` is the register of demos above, and neither ever stands in for
-  the other). The service reads `portal.tenant_register` as the database's `portal_controller`
-  role, in one read-only transaction per call, and only `tenant_id`, `kind`, `host` and `slot`.
+  the other). The service reads `portal.tenant_register` as the database's
+  `portal_provisioning_api` role, in one read-only transaction per call, and only `tenant_id`,
+  `kind`, `host`, `slot` and `demo_id` (so the portal migration that adds the role and that
+  column goes in first).
   Each call that carries a credential is answered from the register as it was read for that call,
   never from an earlier one: a customer added after the service started is served at its next
   call, with no restart, and one removed is refused at its next. A call with no credential reads
@@ -474,9 +476,11 @@ the service is.
   unplaced one); it refuses an id the register does not hold, a `DEMO` slot, and a tenant that has
   left (an approved departure whose place the host has cleared; while the departure runs it is
   still placed and still served). A tenant it serves that has no record yet is given one at its
-  first call: tier `demo`, no hostnames, and a demo in `LIVE` with no address, so a signed-up
-  customer can ask. A record the service already holds (demo-tenant's, restored from `state.json`)
-  is never touched. An approval is the tenant of its request, checked against the register on
+  first call: tier `demo`, no hostnames, and the trial the register links it to (`demo_id`), in
+  `LIVE` with no address, so a customer who signed up from a trial can ask. The trial's id is
+  never made here: a tenant linked to none has no demo and cannot ask (404 `demo-not-found`). A
+  record the service already holds (demo-tenant's, restored from `state.json`) is kept; only the
+  trial's id of one still at tier `demo` is brought to the register's. An approval is the tenant of its request, checked against the register on
   every call. If the register cannot be read (an error, a timeout, a row not in the shape the
   table promises, a tenant twice, more than 10,000 tenants) the call is answered 503 before
   anything is looked at, nothing is recorded, and the log carries one code
@@ -486,7 +490,7 @@ the service is.
   only, or `system`; `_TLS_CA_FILE` names an authority), `_PORT` (5432) and `_TIMEOUT_MS`
   (5000, at most 30000). `PROVISIONING_DEMOS_FILE` is not read in this mode. A password file that
   cannot be used stops the service at start; it never starts on the file instead. The login is a
-  member of `portal_controller` and holds nothing wider.
+  member of `portal_provisioning_api` and holds nothing wider.
 - **State survives a restart.** `PROVISIONING_STATE_DIR` holds `state.json` (replaced whole by
   a rename after the new content is on disk, mode 0600, refused at start if damaged,
   linked or readable by others) and `approvals.json`, the approval ledger in the shape

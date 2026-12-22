@@ -444,9 +444,20 @@ own. Called again with the same approval it returns what is there and writes
 nothing; with no room it throws `NoPlacementCapacityError` and nothing is
 allocated or recorded (retry when a place opens). A return is not designed and
 is refused: a tenant that once held a host, or whose departure is recorded, gets
-no place (`TenantReturnRefusedError`, never retried). A departure, and a demo slot, are recorded and
+no place (`TenantReturnRefusedError`, never retried). A departure is recorded and
 placed nowhere. The port and uid are not set: the app host's claim is their
 authority. It uses only the owner role's existing grants.
+
+**The approval promotes the customer's trial.** An approval is always the promotion
+of the trial the tenant came from, `tenant_register.demo_id`, which the database
+links at sign-up. A tenant with none, and a demo slot the operator registered, are
+refused (`TenantTrialError`, `no-trial`) before the other rules, and so is a request
+that names another trial (`other-trial`). The console hands `approveAndPlace` the
+move the approval starts (the request, the trial, the consent and the window), and
+the approval, the place and the `move_approval` row are one transaction: if the
+table refuses the move, no approval is on record either. An approval recorded
+before this rule is replayed as it was. `TenantDb.ownTrial` gives the bound tenant
+its own trial, for the page where it asks. Nothing here sets `promotion_id`.
 
 **The approval checks payment and sign-in.** Before it places or records a new
 approval for a real tenant, `approveAndPlace` holds three rules (`approvalChecks.ts`,
@@ -464,8 +475,8 @@ sign-up by that key and a placeholder without it can never be given an organisat
 A refusal records nothing and places nothing, and a tenant that pays or is given an
 organisation later is approved by the same approval. A replay of an approval already
 recorded for a placed tenant is never refused, so a tenant that went overdue afterwards
-keeps its approval. A departure and a demo slot are checked for neither.
-`OwnerDb.approvalReadinessOf(tenant, estate)` reads the same rules, and whether a
+keeps its approval. A departure is checked for neither.
+`OwnerDb.approvalReadinessOf(tenant, estate, demoId)` reads the same rules, and whether a
 place is free, for the console to show and to check first; the write still decides.
 `OwnerDb.markPaid(tenant, reference)` writes the invoice reference and the paid state
 in one statement, so it is safe to repeat and never leaves one without the other.

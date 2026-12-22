@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
@@ -6,6 +6,8 @@ import { parseApproval } from '../src/approvals.js';
 import { recordApprovalIn } from '../src/approvalWrite.js';
 import { connect, type PortalDb, type Tx } from '../src/db.js';
 import { migrateSchema } from '../src/migrate.js';
+import { ProspectDb } from '../src/prospect/index.js';
+import { ProvisionerDb } from '../src/provisioner/index.js';
 import { account, tenantRegister } from '../src/schema.js';
 import { connectionOptions, provisionPortal } from '../provision/provisionPortal.js';
 import { scramVerifier } from '../provision/scram.js';
@@ -108,6 +110,92 @@ export async function nameTenant(fx: Fixture, tenantId: string, name: string): P
     .update(tenantRegister)
     .set({ tenantName: name })
     .where(eq(tenantRegister.tenantId, tenantId));
+}
+
+/**
+ * Links a tenant a test registered directly to a trial of its own, as the database links a
+ * sign-up to the prospect's live demo: an approval promotes that trial. Returns the trial's id.
+ * A test of the link itself goes through the production writers instead (`signUpFromTrial`).
+ */
+export async function linkTrial(fx: Fixture, tenantId: string): Promise<string> {
+  const { demoId } = await new ProspectDb(fx.prospect).submit(trialRequest(`trial-${tenantId}`));
+  await fx.adminDb
+    .update(tenantRegister)
+    .set({ demoId })
+    .where(eq(tenantRegister.tenantId, tenantId));
+  return demoId;
+}
+
+/**
+ * Gives a signed-up customer a real identity organisation. It stands in for the sign-in job that
+ * makes one in the identity provider, which is not part of this package: until it has run, a
+ * sign-up holds a placeholder that no login matches.
+ */
+export async function attachOrganisation(
+  fx: Fixture,
+  tenantId: string,
+  organisation: string
+): Promise<void> {
+  const [row] = await fx.adminDb
+    .update(tenantRegister)
+    .set({ zitadelOrgId: organisation })
+    .where(eq(tenantRegister.tenantId, tenantId))
+    .returning({ accountId: tenantRegister.accountId });
+  if (row === undefined) throw new Error('no such tenant');
+  await fx.adminDb
+    .update(account)
+    .set({ identityOrgId: organisation })
+    .where(eq(account.accountId, row.accountId));
+}
+
+/** Makes the fixture's demo slot what a prospect is after signing up: a `REAL` tenant with a trial. */
+export async function afterSignUp(fx: Fixture, tenantId: string): Promise<string> {
+  await fx.adminDb
+    .update(tenantRegister)
+    .set({ kind: 'REAL' })
+    .where(eq(tenantRegister.tenantId, tenantId));
+  return linkTrial(fx, tenantId);
+}
+
+const trialRequest = (verifiedSubject: string) => ({
+  verifiedSubject,
+  verifiedAddress: `${randomUUID()}@example.invalid`,
+  publicationName: 'PUBLICATION_NAME',
+  newToGhost: false,
+  outletType: 'outlet-type',
+  consentWording: 'CONSENT_CONTACT_WORDING',
+  explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
+});
+
+/**
+ * A customer made the way the product makes one, with nothing handed in: the prospect's login
+ * records the request, the lifecycle worker's login brings the demo to LIVE in `slot`, and the
+ * same verified subject signs up under `name`. The link between the two is the database's own.
+ */
+export async function signUpFromTrial(
+  fx: Fixture,
+  slot: number,
+  name: string
+): Promise<{ readonly tenantId: string; readonly demoId: string; readonly label: string }> {
+  const prospect = new ProspectDb(fx.prospect);
+  const provisioner = new ProvisionerDb(fx.provisioner);
+  const subject = `subject-${randomUUID()}`;
+  const { demoId } = await prospect.submit(trialRequest(subject));
+  await provisioner.beginDemo(demoId);
+  await provisioner.transition(demoId, 'CLAIMED');
+  const label = await provisioner.allocateHostname(demoId);
+  await provisioner.transition(demoId, 'PROVISIONING');
+  await provisioner.bindSlot(demoId, slot);
+  await provisioner.transition(demoId, 'LIVE');
+  await prospect.signUp(subject, name);
+  const [row] = await fx.adminDb
+    .select({ tenantId: tenantRegister.tenantId, demoId: tenantRegister.demoId })
+    .from(tenantRegister)
+    .where(eq(tenantRegister.tenantName, name));
+  if (row === undefined || row.demoId !== demoId) {
+    throw new Error('the sign-up was not linked to its trial');
+  }
+  return { tenantId: row.tenantId, demoId, label };
 }
 
 /** The deepest message in an error's cause chain: the database's own, under the ORM's wrapper. */

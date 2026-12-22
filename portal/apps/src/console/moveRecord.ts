@@ -1,79 +1,48 @@
-/**
- * The console's writer of an approved move. Kept apart from the requests screen so it can be tested
- * without the portal's database package: the screen passes the database in.
- */
+import type {
+  Approval,
+  PromotionRequest,
+} from 'ghost-platform-provisioning-controller/provisioning-api';
 
 /** The move's approval window: the controller's approval lasts a day, and the table holds at most that. */
 const APPROVAL_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-/** The owner's writes of a demo's move, as the database offers them. */
-export interface MoveWriter {
-  recordMoveApproval(input: {
-    approvalId: string;
-    requestId: string;
-    tenantId: string;
-    demoId: string;
-    consentId: string;
-    consentRecordedAt: Date;
-    consentWordingVersion: string;
-    approvedAt: Date;
-    expiresAt: Date;
-    signature: string | null;
-  }): Promise<number>;
-}
-
-/** The customer's consent to the exact words, as the promotion request holds it. */
-export interface MoveConsentOf {
-  readonly id: string;
-  readonly recordedAt: string;
-  readonly wordingVersion: string;
-}
-
-/**
- * The move an approval starts: the request, its demo, the tenant, the consent the approval rests on
- * (null when the request holds none), and the approval's time.
- */
-export interface MoveApprovalOf {
+/** The move an approval starts, as the database's owner entry point takes it with the approval. */
+export interface ApprovedMove {
   readonly approvalId: string;
   readonly requestId: string;
   readonly tenantId: string;
   readonly demoId: string;
-  readonly consent: MoveConsentOf | null;
-  readonly approvedAt: string;
-}
-
-/** Writes an approved move. Resolves only once the row is written; a refusal throws. */
-export type RecordMove = (move: MoveApprovalOf) => Promise<void>;
-
-/** Raised when a request holds no consent, so its move has no consent to be written with. */
-export class MoveWithoutConsentError extends Error {
-  constructor() {
-    super('move-no-consent');
-    this.name = 'MoveWithoutConsentError';
-  }
+  readonly consentId: string;
+  readonly consentRecordedAt: Date;
+  readonly consentWordingVersion: string;
+  readonly approvedAt: Date;
+  readonly expiresAt: Date;
+  readonly signature: string | null;
 }
 
 /**
- * The console's move writer. The row carries the demo, the consent the approval rests on, and the
- * approval's time with its expiry, all in the shape migration 0032 holds. The signature is not
- * passed: the approve answer does not carry it, so the row is written without one, and nothing in
- * this path shows, returns or logs it.
+ * The move an approved request starts: its demo, the consent the approval rests on, and the
+ * approval's time with its expiry, all in the shape migration 0032 holds. It is written with the
+ * approval, in one transaction (`OwnerDb.approveAndPlace`). The signature is null: the approve
+ * answer does not carry it, and nothing in this path shows, returns or logs one.
+ *
+ * Undefined for a request that holds no consent. The provisioning API approves none, so that is
+ * only an approval from before consent was recorded: it is written as it was, with no move, and
+ * a tenant with no move row has nothing for the controller to export.
  */
-export function moveRecorder(db: MoveWriter): RecordMove {
-  return async (move) => {
-    if (move.consent === null) throw new MoveWithoutConsentError();
-    const approvedAt = new Date(move.approvedAt);
-    await db.recordMoveApproval({
-      approvalId: move.approvalId,
-      requestId: move.requestId,
-      tenantId: move.tenantId,
-      demoId: move.demoId,
-      consentId: move.consent.id,
-      consentRecordedAt: new Date(move.consent.recordedAt),
-      consentWordingVersion: move.consent.wordingVersion,
-      approvedAt,
-      expiresAt: new Date(approvedAt.getTime() + APPROVAL_WINDOW_MS),
-      signature: null,
-    });
+export function moveOf(request: PromotionRequest, approval: Approval): ApprovedMove | undefined {
+  if (request.consent === null) return undefined;
+  const approvedAt = new Date(approval.approved_at);
+  return {
+    approvalId: approval.approval_id,
+    requestId: request.request_id,
+    tenantId: approval.tenant_id,
+    demoId: request.demo_id,
+    consentId: request.consent.id,
+    consentRecordedAt: new Date(request.consent.recorded_at),
+    consentWordingVersion: request.consent.wording_version,
+    approvedAt,
+    expiresAt: new Date(approvedAt.getTime() + APPROVAL_WINDOW_MS),
+    signature: null,
   };
 }
