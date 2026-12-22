@@ -2,6 +2,13 @@
 
 The narrative behind `probe-gateway-storage.py`, moved out of the code.
 
+**Read before running anything.** This program writes to the storage supplier. It puts test
+objects into each of the two throwaway buckets, under a per-run prefix `gw-probe-<id>/`,
+writes one bucket policy in each during the fence probe, and makes one 1 MB write. It removes
+only what it wrote: its own keys under that prefix, and the bucket policy only if the policy
+read back is the one it wrote. It never deletes a bucket. It refuses to write at all if a
+bucket already has a bucket policy or holds any key outside its prefix.
+
 ## What it is for
 
 The storage gateway re-signs what it forwards to the object storage backend. Several
@@ -20,10 +27,10 @@ one probe; a run always does all six, and `limit-counting` always reports `INCON
 
 Run it from the root of a checkout of `ghost-platform` at `main`, with the system Python
 (`/usr/bin/python3`, 3.9). Make the two buckets first, in the console, as described under
-"Which buckets it will touch". Paste the block below one step at a time in the owner's
-terminal; each line that reads a value stops the block if it fails (`&&`).
+"Which buckets it will touch". Paste each block below on its own. A block with `read` waits
+for you to type; type the value, press Return, and only then paste the next block.
 
-Step 1, check the account and the script's place:
+Step 1, the account and the script's place. Paste this block alone:
 
 ```
 whoami && ls infra/provisioning/scripts/probe-gateway-storage.py
@@ -32,43 +39,104 @@ whoami && ls infra/provisioning/scripts/probe-gateway-storage.py
 Good: your user name, then the path printed back. If `ls` says there is no such file, you
 are not at the root of the checkout; stop and go there.
 
-Step 2, the two locations (names from the repo, not secret):
+Step 2, the two locations (names from the repo, not secret). Paste this block alone:
 
 ```
-export GW_PROBE_TARGET_LOCATION=nbg1 && export GW_PROBE_CONTROL_LOCATION=fsn1 && echo ok
+export GW_PROBE_TARGET_LOCATION=nbg1 && export GW_PROBE_CONTROL_LOCATION=fsn1
 ```
 
-Step 3, the endpoints and bucket names. Each is read on its own line:
+Step 3, the endpoints and bucket names. Each is a `read` of one line, so paste each block
+alone and type the value when it waits.
 
-- `GW_PROBE_TARGET_ENDPOINT`: the storage endpoint host for nbg1, in your password manager.
-- `GW_PROBE_CONTROL_ENDPOINT`: the storage endpoint host for fsn1, in your password manager.
-- `GW_PROBE_TARGET_BUCKET` and `GW_PROBE_CONTROL_BUCKET`: the two bucket names you made in
-  the console. Each starts `branchleft-gw-probe-`; the program refuses any other name.
+3a. Type the storage endpoint host for nbg1 (from your password manager, not from this
+page), then press Return. Paste this block alone:
 
 ```
-read -r GW_PROBE_TARGET_ENDPOINT && export GW_PROBE_TARGET_ENDPOINT && echo ok
-read -r GW_PROBE_CONTROL_ENDPOINT && export GW_PROBE_CONTROL_ENDPOINT && echo ok
-read -r GW_PROBE_TARGET_BUCKET && export GW_PROBE_TARGET_BUCKET && echo ok
-read -r GW_PROBE_CONTROL_BUCKET && export GW_PROBE_CONTROL_BUCKET && echo ok
+read -r GW_PROBE_TARGET_ENDPOINT && export GW_PROBE_TARGET_ENDPOINT
+```
+
+3b. Type the storage endpoint host for fsn1 (from your password manager), then press
+Return. Paste this block alone:
+
+```
+read -r GW_PROBE_CONTROL_ENDPOINT && export GW_PROBE_CONTROL_ENDPOINT
+```
+
+3c. Type the name of the nbg1 throwaway bucket you made in the console; it starts
+`branchleft-gw-probe-`. Then press Return. Paste this block alone:
+
+```
+read -r GW_PROBE_TARGET_BUCKET && export GW_PROBE_TARGET_BUCKET
+```
+
+3d. Type the name of the fsn1 throwaway bucket you made in the console; it starts
+`branchleft-gw-probe-`. Then press Return. Paste this block alone:
+
+```
+read -r GW_PROBE_CONTROL_BUCKET && export GW_PROBE_CONTROL_BUCKET
 ```
 
 Step 4, the two keys. The owner key is the bucket's own project key; the fence key is the
-key from the separate key-only project. Both are in your password manager. The key ids are
-read as plain text; each secret is read silently, and the length is shown so you can see it
-arrived, never its value:
+key from the separate key-only project. Both are in your password manager. A key id is
+typed as plain text. A secret is typed without showing on screen, then checked by its
+length only, so you can see it arrived without seeing it.
+
+4a. Type the owner key id, then press Return. Paste this block alone:
 
 ```
-read -r GW_PROBE_OWNER_KEY_ID && export GW_PROBE_OWNER_KEY_ID && echo ok
-read -rs GW_PROBE_OWNER_SECRET && export GW_PROBE_OWNER_SECRET && echo ${#GW_PROBE_OWNER_SECRET}
-read -r GW_PROBE_FENCE_KEY_ID && export GW_PROBE_FENCE_KEY_ID && echo ok
-read -rs GW_PROBE_FENCE_SECRET && export GW_PROBE_FENCE_SECRET && echo ${#GW_PROBE_FENCE_SECRET}
+read -r GW_PROBE_OWNER_KEY_ID && export GW_PROBE_OWNER_KEY_ID
+```
+
+4b. Type the owner secret (nothing shows as you type), then press Return. Paste this block
+alone:
+
+```
+read -rs GW_PROBE_OWNER_SECRET && export GW_PROBE_OWNER_SECRET
+```
+
+4c. Then paste this block alone. It prints a number, the length of the owner secret. If it
+prints 0, the secret did not arrive: go back to 4b.
+
+```
+echo ${#GW_PROBE_OWNER_SECRET}
+```
+
+4d. Type the fence key id, then press Return. Paste this block alone:
+
+```
+read -r GW_PROBE_FENCE_KEY_ID && export GW_PROBE_FENCE_KEY_ID
+```
+
+4e. Type the fence secret (nothing shows as you type), then press Return. Paste this block
+alone:
+
+```
+read -rs GW_PROBE_FENCE_SECRET && export GW_PROBE_FENCE_SECRET
+```
+
+4f. Then paste this block alone. It prints the length of the fence secret; 0 means it did
+not arrive, so go back to 4e.
+
+```
+echo ${#GW_PROBE_FENCE_SECRET}
 ```
 
 Step 5, the run. It takes several minutes: the fence probe waits up to five minutes for the
-policy to take effect at each location, and the two locations run side by side:
+policy to take effect at each location, and the two locations run side by side. Paste this
+one command alone:
 
 ```
-/usr/bin/python3 infra/provisioning/scripts/probe-gateway-storage.py --target-endpoint-env GW_PROBE_TARGET_ENDPOINT --target-location-env GW_PROBE_TARGET_LOCATION --target-bucket-env GW_PROBE_TARGET_BUCKET --control-endpoint-env GW_PROBE_CONTROL_ENDPOINT --control-location-env GW_PROBE_CONTROL_LOCATION --control-bucket-env GW_PROBE_CONTROL_BUCKET --owner-key-id-env GW_PROBE_OWNER_KEY_ID --owner-secret-env GW_PROBE_OWNER_SECRET --fence-key-id-env GW_PROBE_FENCE_KEY_ID --fence-secret-env GW_PROBE_FENCE_SECRET
+/usr/bin/python3 infra/provisioning/scripts/probe-gateway-storage.py \
+  --target-endpoint-env GW_PROBE_TARGET_ENDPOINT \
+  --target-location-env GW_PROBE_TARGET_LOCATION \
+  --target-bucket-env GW_PROBE_TARGET_BUCKET \
+  --control-endpoint-env GW_PROBE_CONTROL_ENDPOINT \
+  --control-location-env GW_PROBE_CONTROL_LOCATION \
+  --control-bucket-env GW_PROBE_CONTROL_BUCKET \
+  --owner-key-id-env GW_PROBE_OWNER_KEY_ID \
+  --owner-secret-env GW_PROBE_OWNER_SECRET \
+  --fence-key-id-env GW_PROBE_FENCE_KEY_ID \
+  --fence-secret-env GW_PROBE_FENCE_SECRET
 ```
 
 Good output: a line `started nbg1` and `started fsn1` on the error stream, then one line
@@ -207,4 +275,7 @@ deleting it is a console step.
 whose behaviour is set per location. The fake behaves differently per location in the
 discriminating case, and identically in the case that must come out inconclusive. The
 fake sees only key ids; a test asserts the secrets never cross the wire or reach any
-output.
+output. The same file also checks the run command on this page against the program's own
+parser: every option the page names must exist, every probe the page tells the owner to
+read must be one the program has, and every required option must appear in the run
+command.

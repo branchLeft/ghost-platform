@@ -939,5 +939,61 @@ class ShebangTests(unittest.TestCase):
         self.assertEqual(first, "#!/usr/bin/python3 -I")
 
 
+def _page_text() -> str:
+    return (_HERE / "probe-gateway-storage.md").read_text()
+
+
+def _fenced_blocks(text: str) -> list[str]:
+    return re.findall(r"```[a-z]*\n(.*?)```", text, flags=re.DOTALL)
+
+
+class RunPageTests(unittest.TestCase):
+    """The run command on the page must match the program's own parser."""
+
+    def test_every_option_on_the_page_is_one_the_parser_defines(self) -> None:
+        defined = {
+            option
+            for action in probe.build_parser()._actions
+            for option in action.option_strings
+        }
+        blocks = "\n".join(_fenced_blocks(_page_text()))
+        named = set(re.findall(r"--[a-z][a-z0-9-]*", blocks))
+        self.assertEqual(
+            sorted(named - defined),
+            [],
+            "the page names options the program does not define",
+        )
+
+    def test_every_probe_the_page_tells_the_owner_to_read_is_a_probe(self) -> None:
+        sentences = re.findall(r"[^.]*results you read[^.]*\.", _page_text())
+        self.assertEqual(len(sentences), 1, "the page must say which lines to read, once")
+        named = re.findall(r"`([a-z0-9-]+)`", sentences[0])
+        self.assertGreaterEqual(len(named), 2)
+        self.assertEqual(
+            sorted(set(named) - set(probe.PROBE_NAMES)),
+            [],
+            "the page tells the owner to read a probe the program does not have",
+        )
+
+    def test_every_required_option_appears_in_the_run_command(self) -> None:
+        required = {
+            option
+            for action in probe.build_parser()._actions
+            if action.required
+            for option in action.option_strings
+        }
+        runs = [
+            block
+            for block in _fenced_blocks(_page_text())
+            if "probe-gateway-storage.py" in block and "--" in block
+        ]
+        self.assertEqual(len(runs), 1, "the page must hold exactly one run command")
+        self.assertEqual(
+            sorted(required - set(re.findall(r"--[a-z][a-z0-9-]*", runs[0]))),
+            [],
+            "a required option is missing from the page's run command",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

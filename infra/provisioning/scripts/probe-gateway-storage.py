@@ -1040,7 +1040,7 @@ def build_context(
     )
 
 
-def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run the gateway's storage probes at a location and a control. "
         "Every option takes the NAME of an environment variable, never a value."
@@ -1053,7 +1053,11 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         parser.add_argument(f"--{who}-secret-env", required=True, metavar="NAME")
     parser.add_argument("--dwell-seconds", type=float, default=DEFAULT_DWELL_SECONDS)
     parser.add_argument("--ack-seconds", type=float, default=DEFAULT_ACK_SECONDS)
-    return parser.parse_args(list(argv))
+    return parser
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    return build_parser().parse_args(list(argv))
 
 
 def main(
