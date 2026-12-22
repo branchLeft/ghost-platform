@@ -737,10 +737,13 @@ describe('TenantEntryHost: create-owner-account through the host’s owner verb'
 
   it('keeps the customer’s words out of the run’s record when the host repeats them', async () => {
     const { world, entry, inputs, ports } = rig();
-    inputs.ownerParameters = { ...OWNER, siteTitle: 'Title-canary', tagline: 'Tagline-canary' };
+    // The tagline holds the title and an address: neither may leave a part of it behind.
+    const siteTitle = 'Title-canary';
+    const tagline = 'Title-canary, more-canary: write to news@example.invalid today-canary';
+    inputs.ownerParameters = { ...OWNER, siteTitle, tagline };
     entry.forced.set(
       'owner',
-      reply(ENTRY_EXIT.refused, '', 'refused: field-name\nTitle-canary and Tagline-canary\n')
+      reply(ENTRY_EXIT.refused, '', `refused: field-name\n${siteTitle} and ${tagline}\n`)
     );
     const result = await executeOnboarding(DEMO_APPROVAL.approvalId, ports);
     expect(result.status).toBe('stopped');

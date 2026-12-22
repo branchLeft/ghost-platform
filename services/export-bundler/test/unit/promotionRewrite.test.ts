@@ -135,6 +135,8 @@ describe('rewriteExport', () => {
       ['description', ''],
       ['description', '  '],
       ['description', null],
+      // Ghost's own default, which a trial built before its tagline was blanked still holds.
+      ['description', 'Thoughts, stories and ideas'],
     ])('drops a %s the editor never wrote (%j), so the sign-up’s stays', (key, value) => {
       expect(kept(key, value)).toBeUndefined();
     });

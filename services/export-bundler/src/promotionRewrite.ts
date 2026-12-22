@@ -30,15 +30,24 @@ export const TENANT_OWNED_SETTINGS = [
 /** The title a trial opens with until its editor writes one (the broker's own placeholder). */
 export const TRIAL_TITLE_PLACEHOLDER = 'ALL_CAPS_PLACEHOLDER_SITE_TITLE';
 
+/** Ghost's own default tagline, which a trial holds when nothing has blanked it. */
+export const GHOST_DEFAULT_TAGLINE = 'Thoughts, stories and ideas';
+
 /**
  * The site's title and tagline come over from the trial, where the editor may have written them.
- * One the editor never wrote (blank, or the trial's placeholder title) is dropped, so the words
- * the customer gave at sign-up, already on the new site, stay.
+ * One the editor never wrote (blank, the trial's placeholder title, or Ghost's default tagline)
+ * is dropped, so the words the customer gave at sign-up, already on the new site, stay.
  */
 function isUnwrittenSiteWord(row: Json): boolean {
-  if (row.key !== 'title' && row.key !== 'description') return false;
+  const unwritten =
+    row.key === 'title'
+      ? TRIAL_TITLE_PLACEHOLDER
+      : row.key === 'description'
+        ? GHOST_DEFAULT_TAGLINE
+        : undefined;
+  if (unwritten === undefined) return false;
   const value = typeof row.value === 'string' ? row.value.trim() : '';
-  return value === '' || (row.key === 'title' && value === TRIAL_TITLE_PLACEHOLDER);
+  return value === '' || value === unwritten;
 }
 
 /*

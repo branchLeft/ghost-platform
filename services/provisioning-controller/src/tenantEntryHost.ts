@@ -262,12 +262,14 @@ export class StatusClaims {
 
 /** A line of the host's message with no control characters and none of the values the request carried. */
 function clean(text: string, withheld: readonly string[]): string {
-  // An address in a message is withheld whoever's it is: the owner's is never the adapter's to repeat.
-  let out = text.replace(/\p{Cc}+/gu, ' ').replace(/[^\s@]+@[^\s@]+/g, '[address]');
-  for (const value of withheld) {
+  let out = text.replace(/\p{Cc}+/gu, ' ');
+  // Longest first, and before the addresses: a value that holds another one, or an address, must
+  // still be found whole.
+  for (const value of [...withheld].sort((a, b) => b.length - a.length)) {
     if (value.length > 0) out = out.split(value).join('[withheld]');
   }
-  return out.slice(0, DETAIL_LIMIT);
+  // An address in a message is withheld whoever's it is: the owner's is never the adapter's to repeat.
+  return out.replace(/[^\s@]+@[^\s@]+/g, '[address]').slice(0, DETAIL_LIMIT);
 }
 
 export class TenantEntryHost implements HostEntryPoint {
