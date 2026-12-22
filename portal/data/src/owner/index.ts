@@ -98,7 +98,6 @@ import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
 import {
   endMoveApprovalIn,
   recordMoveApprovalIn,
-  recordMoveConsentIn,
   type MoveApprovalInput,
 } from './moveApproval.js';
 import {
@@ -336,11 +335,6 @@ export class OwnerDb {
    */
   recordMoveApproval(input: MoveApprovalInput): Promise<number> {
     return this.run((tx) => recordMoveApprovalIn(tx, input));
-  }
-
-  /** A customer asks again: the consent is recorded on the live approval. */
-  recordMoveConsent(approvalId: string, at: Date): Promise<void> {
-    return this.run((tx) => recordMoveConsentIn(tx, approvalId, at));
   }
 
   /** An approval ends. Refuses one that is not live. */

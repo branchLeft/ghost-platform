@@ -109,6 +109,14 @@ async function recordMoveOf(
     requestId: request.request_id,
     tenantId: approval.tenant_id,
     demoId: request.demo_id,
+    consent:
+      request.consent === null
+        ? null
+        : {
+            id: request.consent.id,
+            recordedAt: request.consent.recorded_at,
+            wordingVersion: request.consent.wording_version,
+          },
     approvedAt: approval.approved_at,
   });
 }
