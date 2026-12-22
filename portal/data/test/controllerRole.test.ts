@@ -85,8 +85,10 @@ const PLAN_COLUMNS = [
   'mail_enabled',
   'backups_enabled',
   'media_mode',
-  // The promotion the tenant came from (migration 0031).
+  // The promotion the tenant came from (migration 0032).
   'promotion_id',
+  // The demo it came from, which the approval signs (migration 0032).
+  'demo_id',
 ];
 
 /**
@@ -119,22 +121,34 @@ async function held(client: pg.Pool | pg.PoolClient): Promise<string[]> {
   ].sort();
 }
 
-// Added with the controller's facts (migration 0031): the approvals of a move,
-// the promotion column of the register, the two binding columns of a demo's
-// slot, and INSERT on its append-only marks. Nothing else.
+// Added with the controller's facts (migration 0032): the approved facts of a move, its
+// own marks (read three columns, insert six), the promotion column of the register, the
+// demo's slot and name by demo id. Nothing else.
 const EXPECTED_HELD = [
   'approval:SELECT',
   'move_approval.approval_id:SELECT',
   'move_approval.request_id:SELECT',
-  'move_approval.tenant_id:SELECT',
-  'move_approval.demo_name:SELECT',
-  'move_approval.state:SELECT',
+  'move_approval.demo_id:SELECT',
+  'move_approval.consent_id:SELECT',
   'move_approval.consent_recorded_at:SELECT',
+  'move_approval.consent_wording_version:SELECT',
   'move_approval.approved_at:SELECT',
+  'move_approval.expires_at:SELECT',
   'move_approval.signature:SELECT',
-  'controller_fact:INSERT',
+  'move_approval.state:SELECT',
+  'controller_fact.kind:SELECT',
+  'controller_fact.request_id:SELECT',
+  'controller_fact.approval_id:SELECT',
+  'controller_fact.kind:INSERT',
+  'controller_fact.request_id:INSERT',
+  'controller_fact.approval_id:INSERT',
+  'controller_fact.step:INSERT',
+  'controller_fact.reason:INSERT',
+  'controller_fact.hostname:INSERT',
   'demo_slot_binding.demo_id:SELECT',
   'demo_slot_binding.slot:SELECT',
+  'hostname_register.demo_id:SELECT',
+  'hostname_register.label:SELECT',
   'connected_domain.fqdn:SELECT',
   'connected_domain.tenant_id:SELECT',
   ...PLAN_COLUMNS.map((c) => `tenant_register.${c}:SELECT`),

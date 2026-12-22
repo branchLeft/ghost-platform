@@ -79,6 +79,7 @@ const PRINCIPALS: readonly Principal[] = [
   'provisionerRole',
   'prospectRole',
   'controllerRole',
+  'provisioningApiRole',
   'documentsReaderRole',
   'tenantLogin',
   'ownerLogin',
@@ -457,6 +458,22 @@ async function roleAttributes(
   return { mechanism: 'M01', actual: found.map(text), expected };
 }
 
+/** The membership edge the manifest expects of `login` in `role`, as the catalog reports it. */
+function membershipEdge(
+  checkpoint: Checkpoint,
+  login: Principal,
+  role: Principal
+): Record<string, unknown> {
+  return {
+    member: checkpoint.names[login],
+    role: checkpoint.names[role],
+    admin_option: false,
+    inherit_option: false,
+    set_option: true,
+    grantor: 'a superuser',
+  };
+}
+
 async function membership(
   client: ClientBase,
   checkpoint: Checkpoint,
@@ -484,18 +501,30 @@ async function membership(
   const expectedReach: string[] = [];
   for (const [login, role] of MEMBERSHIPS) {
     if (!checkpoint.present.has(login) || !checkpoint.present.has(role)) continue;
-    expectedEdges.push(
-      edgeText({
-        member: checkpoint.names[login],
-        role: checkpoint.names[role],
-        admin_option: false,
-        inherit_option: false,
-        set_option: true,
-        grantor: 'a superuser',
-      })
-    );
+    expectedEdges.push(edgeText(membershipEdge(checkpoint, login, role)));
     expectedReach.push(`${checkpoint.names[login]} reaches ${checkpoint.names[role]}`);
     expectedReach.push(`${checkpoint.names[role]} is reached by ${checkpoint.names[login]}`);
+  }
+  // A server main provisioned before the read-only API role existed may have its
+  // API login in portal_controller. That edge is tolerated only while the role is
+  // absent: the run that creates the role revokes it in the same transaction.
+  const legacy =
+    checkpoint.present.has('provisioningApiLogin') &&
+    !checkpoint.present.has('provisioningApiRole') &&
+    checkpoint.present.has('controllerRole') &&
+    edges.some(
+      (e) =>
+        e['member'] === checkpoint.names.provisioningApiLogin &&
+        e['role'] === checkpoint.names.controllerRole
+    );
+  if (legacy) {
+    const login = checkpoint.names.provisioningApiLogin;
+    const controller = checkpoint.names.controllerRole;
+    expectedEdges.push(
+      edgeText(membershipEdge(checkpoint, 'provisioningApiLogin', 'controllerRole'))
+    );
+    expectedReach.push(`${login} reaches ${controller}`);
+    expectedReach.push(`${controller} is reached by ${login}`);
   }
   // Whoever owns the database is a member of `pg_database_owner` there. That
   // is the migrator, and it reaches nothing else.

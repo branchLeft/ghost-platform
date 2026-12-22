@@ -481,11 +481,12 @@ grant is pinned by the provisioning manifest, and `test/controllerRole.test.ts`
 reads what the server says the role holds, apart from the manifest: it is red
 with any extra grant (the sabotage cases there) and green as shipped.
 
-**The provisioning API's login.** `portal_provisioning_api_login` is a second login of
-`portal_controller`, the provisioning API's own, so that the API can be told apart in the
-server's logs and cut off without touching the controller's login. It is a member of that
-role and of no other, holds no privilege of its own, and so reads exactly what the controller
-reads and writes nothing. `test/provisioningApiLogin.test.ts` reads membership and direct
+**The provisioning API's login.** `portal_provisioning_api_login` is the provisioning API's own
+login, so that the API can be told apart in the server's logs and cut off without touching the
+controller's login. It is a member of `portal_provisioning_api`, a read-only role that holds the
+same SELECTs and read policies as `portal_controller` and no write, and of no other role. It
+holds no privilege of its own. It reads exactly what the controller reads and writes nothing:
+`portal_controller` (the only role with INSERT on `controller_fact`) is not reachable from it. `test/provisioningApiLogin.test.ts` reads membership and direct
 privileges from the server and is red with one more role or one direct grant. Its password is
 optional in a full run (`PORTAL_PROVISIONING_API_PASSWORD_FILE`, name `PORTAL_PROVISIONING_API_LOGIN`),
 as the documents reader's is: with none, the login is created with a password no one holds, and

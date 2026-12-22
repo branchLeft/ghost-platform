@@ -23,6 +23,7 @@ const PROSPECT_LOGIN = 'portal_test_prospect_login';
 export const CONTROLLER_LOGIN = 'portal_test_controller_login';
 const DOCUMENTS_READER_LOGIN = 'portal_test_documents_reader_login';
 export const PROVISIONING_API_LOGIN = 'portal_test_provisioning_api_login';
+export const PROVISIONING_API_ROLE = 'portal_provisioning_api';
 const MIGRATOR_LOGIN = 'portal_test_migrator_login';
 const DUAL_LOGIN = 'portal_test_dual_login';
 export const LOGIN_PASSWORD = 'test-only-not-a-secret';
@@ -49,7 +50,7 @@ export interface Fixture {
   controller: pg.Pool;
   /** Connected as a login that is a member of `portal_documents_reader` alone. */
   documentsReader: pg.Pool;
-  /** Connected as the provisioning API's login, a member of `portal_controller` alone. */
+  /** Connected as the provisioning API's login, a member of `portal_provisioning_api` alone (read-only). */
   provisioningApi: pg.Pool;
   /** A login that holds both roles and can itself bypass row-level policies. */
   dual: pg.Pool;
@@ -151,6 +152,11 @@ export function testPool(database: string, user?: string, password?: string, max
 }
 
 const FIXTURE_MIGRATIONS = fileURLToPath(new URL('./drizzle/', import.meta.url));
+
+/** An empty database on the test server, for a test that builds its own schema state. The caller drops it. */
+export async function createDatabase(admin: pg.Pool, name: string): Promise<void> {
+  await admin.query(`CREATE DATABASE "${name}"`);
+}
 
 /** Retries: `Pool.end()` resolves before the server has seen every socket close. */
 export async function dropDatabase(admin: pg.Pool, name: string): Promise<void> {

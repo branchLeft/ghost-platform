@@ -180,7 +180,8 @@ describe('--migrate-only on a real server', () => {
   it('applies the pending migration with its grants and changes no password or role', async () => {
     await provisionedBeforeDocuments();
     const before = await logins();
-    expect(before).toHaveLength(14);
+    // Fifteen principals: the fourteen logins and roles, and the provisioning API's read-only role.
+    expect(before).toHaveLength(15);
     const result = await migrate();
     expect(result.err).toEqual([]);
     expect(result.code).toBe(0);
@@ -214,7 +215,7 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0028_demo_slot_binding',
       'applied migration 0029_tenant_signup',
       'applied migration 0030_signup_expiry',
-      'applied migration 0031_controller_fact',
+      'applied migration 0032_controller_fact',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',
       'portal database migrated',

@@ -686,7 +686,7 @@ describe('the statements the command writes', () => {
     expect(provisioner).toEqual([
       'GRANT USAGE ON SCHEMA portal TO "portal_provisioner"',
       'GRANT SELECT ("fact_id", "kind", "request_id", "hostname", "recorded_at") ON TABLE portal.controller_fact TO "portal_provisioner"',
-      'GRANT SELECT ("request_id", "demo_name", "state") ON TABLE portal.move_approval TO "portal_provisioner"',
+      'GRANT SELECT ("request_id", "demo_id") ON TABLE portal.move_approval TO "portal_provisioner"',
       'GRANT SELECT ON TABLE portal.demo_state_event TO "portal_provisioner"',
       'GRANT INSERT ("demo_id", "sequence", "previous_sequence", "from_state", "to_state", "lease_issued_at", "lease_ends_at", "extension_days") ON TABLE portal.demo_state_event TO "portal_provisioner"',
       'GRANT SELECT ON TABLE portal.hostname_register TO "portal_provisioner"',
@@ -700,10 +700,11 @@ describe('the statements the command writes', () => {
       'GRANT SELECT ON TABLE portal.demo_extension_request TO "portal_provisioner"',
       'GRANT SELECT ON TABLE portal.demo_end_request TO "portal_provisioner"',
     ]);
-    // An INSERT never names a stamp the database sets. Reads and updates may: the lifecycle
-    // worker orders a host name's facts by recorded_at, and consent_recorded_at is written by the owner.
     for (const stamp of ['recorded_at', 'allocated_at', 'retired_at']) {
-      expect(all.filter((s) => s.startsWith('GRANT INSERT') && s.includes(stamp))).toEqual([]);
+      // No INSERT names a stamp; the worker's SELECT of the marks' time is a read.
+      expect(all.filter((s) => s.startsWith('GRANT INSERT') && s.includes(`"${stamp}"`))).toEqual(
+        []
+      );
     }
   });
 
@@ -735,7 +736,7 @@ describe('the statements the command writes', () => {
     ]);
     expect(all.filter((s) => s.includes('UPDATE'))).toEqual([
       'GRANT INSERT, SELECT, UPDATE ON TABLE portal.health_reading TO "portal_owner"',
-      'GRANT UPDATE ("state", "consent_recorded_at") ON TABLE portal.move_approval TO "portal_owner"',
+      'GRANT UPDATE ("state") ON TABLE portal.move_approval TO "portal_owner"',
       'GRANT INSERT, SELECT, UPDATE ON TABLE portal.support_access_reading TO "portal_owner"',
       'GRANT SELECT, UPDATE ON TABLE portal.support_access_request TO "portal_owner"',
       'GRANT INSERT, SELECT, UPDATE ON TABLE portal.tenant_billing TO "portal_owner"',
