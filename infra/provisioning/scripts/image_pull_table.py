@@ -95,6 +95,7 @@ class Row:
     consumer: str
     declared: bool = False
     how: str = ""
+    step: str = ""
     pull_site: PullSite | None = None
 
 
@@ -188,11 +189,28 @@ ROWS: tuple[Row, ...] = (
         "portal-apps",
         ROUTE_CI_PULL,
         CRED_RUN_TOKEN,
-        "attestation check, then login with the run's token, docker pull and "
-        "docker run; the digest lookups before it are anonymous",
+        "login with the run's token (after the anonymous reads), then docker pull "
+        "of the verified digest",
         declared=True,
         how="a path is set to branchleft/portal-apps, and the name is built "
         'as "ghcr.io/$path"',
+        step="login, then docker pull",
+        pull_site=PullSite(REPO_GHOST, ".github/workflows/portal-apps-journey.yml"),
+    ),
+    Row(
+        REPO_GHOST,
+        ".github/workflows/portal-apps-journey.yml",
+        "portal-apps",
+        ROUTE_CI_READ,
+        CRED_ANON,
+        "anonymous reads before the login: the token request and manifest read "
+        "(curl, about line 166), resolve-published-image.sh (about line 173), and "
+        "verify-image-attestation.sh --bundle-from-oci (about lines 218 and 228) "
+        "read the registry with no credential; the login is about line 236",
+        declared=True,
+        how="a path is set to branchleft/portal-apps, and the name is built "
+        'as "ghcr.io/$path"',
+        step="anonymous reads before the login",
         pull_site=PullSite(REPO_GHOST, ".github/workflows/portal-apps-journey.yml"),
     ),
     Row(
@@ -213,6 +231,7 @@ ROWS: tuple[Row, ...] = (
         declared=True,
         how="a loop reads each name from an input list; a case arm maps it to "
         'its workflow; the reference is "ghcr.io/branchleft/$name"',
+        step="fetch and verify after the login",
         pull_site=_RELEASE_FETCH,
     ),
     Row(
@@ -224,7 +243,37 @@ ROWS: tuple[Row, ...] = (
         "attestation objects read by digest after a login with the run's token",
         declared=True,
         how="the same loop and case arm as the portal-apps row",
+        step="fetch and verify after the login",
         pull_site=_RELEASE_FETCH,
+    ),
+    Row(
+        REPO_GHOST,
+        ".github/workflows/release-record.yml",
+        "portal-apps",
+        ROUTE_CI_READ,
+        CRED_ANON,
+        "the attestation check on each name=digest pair runs before the login, "
+        "with the attestation script, which reads the image with no credential; "
+        "the login is about line 158",
+        declared=True,
+        how="a loop reads each name from an input list; a case arm maps it to "
+        'its workflow; the reference is "ghcr.io/branchleft/$name@$digest"',
+        step="attestation check before the login",
+        pull_site=_VERIFY_READ,
+    ),
+    Row(
+        REPO_GHOST,
+        ".github/workflows/release-record.yml",
+        "demo-edge",
+        ROUTE_CI_READ,
+        CRED_ANON,
+        "the attestation check on each name=digest pair runs before the login, "
+        "with the attestation script, which reads the image with no credential; "
+        "the login is about line 158",
+        declared=True,
+        how="the same loop and case arm as the portal-apps anonymous row",
+        step="attestation check before the login",
+        pull_site=_VERIFY_READ,
     ),
     Row(
         REPO_GHOST,
@@ -286,8 +335,12 @@ ROWS: tuple[Row, ...] = (
         ROUTE_HOST_PULL,
         CRED_REGISTRY_KEY,
         "the pinned digest the control-plane database role pulls on its host with the "
-        "host's registry configuration; the running control plane pulls the same digest "
-        "through its compose unit, which is not in the trees",
+        "host's registry configuration. The running stack's compose unit also pulls a "
+        "pin with the registry key: shared-infra hetzner/provision/branchleft-compose@.service "
+        "sets DOCKER_CONFIG (line 52) and its ExecStartPre pull (line 57) runs with it. "
+        "The unit reads its pin from the image env file (line 43); whether that file "
+        "holds this pin is not verified here. Both sites are named here because the "
+        "row key allows one pull site",
         pull_site=_CONTROL_DB_PULL,
     ),
     Row(
@@ -333,6 +386,7 @@ ROWS: tuple[Row, ...] = (
         declared=True,
         how="the run line takes ${MAIL_COLLECTOR_IMAGE} from unit.env; the bare "
         "name appears as the container name and in the stop line",
+        step="docker run line",
         pull_site=PullSite(
             REPO_SHARED, "ansible/roles/mail_collector/files/mail-collector.service"
         ),
@@ -491,8 +545,17 @@ def table_problems(
 ) -> tuple[str, ...]:
     """Rules about the rows themselves, whatever the trees hold."""
     problems: list[str] = []
+    declared_keys = [(r.repo, r.path, r.name, r.step) for r in rows if r.declared]
+    for key in sorted(set(declared_keys)):
+        if declared_keys.count(key) > 1:
+            problems.append(
+                f"{key[0]}:{key[1]} ({key[2]}): two declared rows share the step "
+                f"'{key[3]}'; give each its own step"
+            )
     for row in rows:
         where = f"{row.repo}:{row.path} ({row.name})"
+        if row.declared and not row.step:
+            problems.append(f"{where}: a declared row needs a step")
         if row.route == ROUTE_NOT_PULL:
             if row.credential != CRED_NOT_APPLICABLE:
                 problems.append(

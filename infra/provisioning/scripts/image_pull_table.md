@@ -43,7 +43,9 @@ So each row says what pull the use causes.
 Each row holds a repository, a file, an image name, a route, a credential, a
 pull site and a short note. The key is the repository, the file and the name.
 A row does not record line numbers, so a line that moves does not break the
-table.
+table. A declared row also has a `step`, a few words naming the step that makes
+the read or pull. Two declared rows for the same file and name need different
+steps; the test refuses a repeat.
 
 The route and the credential describe **the pull that happens because of this
 use**, whoever runs it. For a pin or a default, that is the host or job that
@@ -117,6 +119,14 @@ is a pull. The test fails for an image with none.
 - The other two repositories are checked only when their trees are passed in.
   Their pull sites are checked the same way.
 - `UNCHECKED_PULLS` is kept by hand. Nothing checks it against a file.
+
+## Reads that send no credential
+
+Some rows record a read that sends no credential. The row's credential is
+"none (anonymous)". Such a read works only while the image is public. When an
+image is made private, each of these reads stops working. A job that makes
+such a read must log in to the registry before that step. The table records
+which reads these are; this page does not list them.
 
 ## Running it
 
