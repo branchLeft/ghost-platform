@@ -14,7 +14,7 @@ export default defineConfig({
       // The host end (verdict-host/) is held to the same floor. Its process
       // entry, main.js, only wires the guard to the service and is driven by
       // the no-egress test as a real child process, which coverage cannot see.
-      include: ['src/**/*.js', 'verdict-host/**/*.js'],
+      include: ['src/**/*.js', 'verdict-host/**/*.js', 'verdict-host/listener/**/*.mts'],
       // src/pdq-ts is the vendored pdq-ts build: it is tested at its own source
       // against the C++ reference, and here by test/unit/pdq.test.ts.
       exclude: ['src/ScanningStorageAdapter.js', 'src/pdq-ts/**', 'verdict-host/main.js'],

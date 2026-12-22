@@ -15,12 +15,13 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedIndexedAccess": true,
     "allowJs": true,
+    "allowImportingTsExtensions": true,
     "checkJs": false,
     "skipLibCheck": true,
     "noEmit": true,
     "types": ["node"]
   },
   // Recursive rather than a flat glob, which matches root-level files only.
-  "include": ["test/**/*.ts"],
+  "include": ["test/**/*.ts", "verdict-host/listener/**/*.mts"],
   "exclude": ["node_modules"]
 }

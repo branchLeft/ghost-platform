@@ -27,7 +27,26 @@ function resolverNames(target) {
   );
 }
 
-function installNoEgress() {
+// The path a connect() names when it is a unix socket, and undefined for any
+// TCP or other target. Node normalises net.connect's arguments inside
+// Socket#connect, so both the options object and a bare path reach here. Node
+// 24 passes them as one array, `[options, callback]`, which is unwrapped first.
+// Node dials a unix socket whenever `path` is a non-empty string, even when
+// `host` or `port` is also set (http.request({ socketPath }) sets both), so
+// host and port do not change the answer here.
+function unixPathOf(args) {
+  const [target] = args;
+  if (Array.isArray(target)) return unixPathOf(target);
+  if (typeof target === 'string') return target;
+  if (target !== null && typeof target === 'object' && typeof target.path === 'string') {
+    return target.path === '' ? undefined : target.path;
+  }
+  return undefined;
+}
+
+// `allowUnixSocket` is given only by the listener, which dials the hop sockets
+// and nothing else. The host end passes nothing, so every connect is refused.
+function installNoEgress({ allowUnixSocket = () => false } = {}) {
   let refused = 0;
   const restores = [];
 
@@ -53,7 +72,10 @@ function installNoEgress() {
 
   // net.connect, http.request, fetch and tls.connect all reach a socket's
   // connect(): one patch covers them. An accepted connection never calls it.
-  replace(net.Socket.prototype, 'connect', throwing);
+  replace(net.Socket.prototype, 'connect', throwing, (args) => {
+    const unixPath = unixPathOf(args);
+    return unixPath !== undefined && allowUnixSocket(unixPath);
+  });
   replace(dgram.Socket.prototype, 'send', throwing);
   replace(dgram.Socket.prototype, 'connect', throwing);
   const isLiteral = ([host]) => typeof host === 'string' && net.isIP(host) !== 0;
