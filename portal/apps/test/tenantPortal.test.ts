@@ -144,10 +144,20 @@ describe('the tenant portal sign-in', () => {
     await signIn(browser, tenantToken(ORG_A));
     const page = await browser.request('/');
     expect(page.body).toContain('SITE_HEALTH');
-    expect(page.body).toContain('HEALTHY');
+    expect(page.body).toContain('HEALTH_WORD_OK');
     expect(page.body).toContain('6.55.0');
     expect(page.body).toContain('VERSION_MATCHES');
     expect(showsB(page.body)).toBe(false);
+  });
+
+  it('marks the menu link of the page shown, and titles that page on its own', async () => {
+    const browser = new Browser(app.origin);
+    await signIn(browser, tenantToken(ORG_A));
+    const page = await browser.request('/erasure');
+    expect(page.body).toContain('<a href="/erasure" aria-current="page">NAV_ERASURE</a>');
+    expect(page.body).toContain('<a href="/documents">NAV_DOCUMENTS</a>');
+    expect(page.body).toContain('<title>PAGE_TITLE_ERASURE</title>');
+    expect(page.body).toContain('<strong>TENANT_PORTAL</strong>');
   });
 
   it("shows tenant B its own dated mismatch, and nothing of A's reading", async () => {

@@ -4,7 +4,7 @@ import type { TokenVerifier } from 'ghost-platform-identity/dist/index.js';
 import { createClientLimit, type ClientLimitOptions } from './clientLimit.js';
 import { assertCookiePrefix, cookieName, parseCookies, setCookie } from './cookies.js';
 import { portalErrorLine, type PortalErrorStep } from './errorLine.js';
-import { escapeHtml, renderPage, STYLESHEET, type NavItem } from './html.js';
+import { escapeHtml, pageTitleKey, renderPage, STYLESHEET, type NavItem } from './html.js';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
 import { authorizeUrl, expiryOf, exchangeCode, newPkce, type OidcClient } from './oidc.js';
 import { PendingLoginSealer } from './pendingLogin.js';
@@ -242,6 +242,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       response.end();
       return;
     }
+    const url = new URL(request.url ?? '/', options.publicOrigin);
     let body: string;
     try {
       body = await render(
@@ -250,7 +251,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
           subject: session.subject,
           orgId: session.orgId,
         },
-        new URL(request.url ?? '/', options.publicOrigin).searchParams
+        url.searchParams
       );
     } catch (error) {
       report('landing', error);
@@ -261,7 +262,9 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       200,
       'text/html; charset=utf-8',
       renderPage({
-        title: options.title,
+        title: pageTitleKey(url.pathname),
+        brand: options.title,
+        currentPath: url.pathname,
         nav: options.nav,
         signOutLabel: options.signOutLabel,
         body,

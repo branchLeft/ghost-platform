@@ -1,4 +1,5 @@
 import { escapeHtml } from './html.js';
+import { timeElement } from './dates.js';
 
 /** Shown on every document: it is best-effort and has not had professional review. */
 export const BEST_EFFORT_MARKING = 'BEST_EFFORT_NOT_PROFESSIONALLY_REVIEWED';
@@ -25,8 +26,6 @@ export interface UpcomingShown {
   readonly added: readonly { readonly name: string; readonly purpose: string }[];
   readonly removed: readonly { readonly name: string; readonly purpose: string }[];
 }
-
-const day = (date: Date): string => date.toISOString().slice(0, 10);
 
 /**
  * One document as the tenant portal shows it: its kind, effective version and
@@ -55,7 +54,7 @@ export function renderDocument(document: DocumentShown, pending: boolean): strin
     `<p><strong>${BEST_EFFORT_MARKING}</strong></p>` +
     `<dl><dt>DOCUMENT_KIND</dt><dd>${escapeHtml(document.kind.toUpperCase())}</dd>` +
     `<dt>VERSION</dt><dd>${document.version}</dd>` +
-    `<dt>EFFECTIVE</dt><dd><time datetime="${document.effectiveAt.toISOString()}">${day(document.effectiveAt)}</time></dd></dl>` +
+    `<dt>EFFECTIVE</dt><dd>${timeElement(document.effectiveAt)}</dd></dl>` +
     `<p>${escapeHtml(document.body)}</p>${entries}${form}</section>`
   );
 }
@@ -76,7 +75,7 @@ export function renderUpcoming(upcoming: UpcomingShown): string {
     `<section class="upcoming"><h3>${escapeHtml(document.title)}</h3>` +
     `<p><strong>UPCOMING_NOT_YET_LIVE</strong> <strong>${BEST_EFFORT_MARKING}</strong></p>` +
     `<dl><dt>VERSION</dt><dd>${document.version}</dd>` +
-    `<dt>TAKES_EFFECT</dt><dd><time datetime="${document.effectiveAt.toISOString()}">${day(document.effectiveAt)}</time></dd></dl>` +
+    `<dt>TAKES_EFFECT</dt><dd>${timeElement(document.effectiveAt)}</dd></dl>` +
     `<h4>ENTRIES_ADDED</h4>${names(upcoming.added)}` +
     `<h4>ENTRIES_REMOVED</h4>${names(upcoming.removed)}` +
     `<p>HOW_TO_OBJECT_PLACEHOLDER</p></section>`
@@ -102,7 +101,7 @@ export function renderDocuments(
           .map(
             (a) =>
               `<li>${escapeHtml(a.kind.toUpperCase())} VERSION ${a.version} ACCEPTED_BY ` +
-              `${escapeHtml(a.acceptedBy)} ON <time datetime="${a.acceptedAt.toISOString()}">${day(a.acceptedAt)}</time></li>`
+              `${escapeHtml(a.acceptedBy)} ON ${timeElement(a.acceptedAt)}</li>`
           )
           .join('')}</ul>`;
   const coming =

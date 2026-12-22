@@ -4,6 +4,7 @@ import {
   type OpenedItem,
   type QueueItemView,
 } from 'ghost-platform-portal-data/tenant';
+import { timeElement } from '../shell/dates.js';
 import { escapeHtml } from '../shell/html.js';
 import { kindFrom } from './moderationSettings.js';
 
@@ -42,7 +43,7 @@ function summary(item: QueueItemView): string {
     `<dl><dt>CLASSIFIERS</dt><dd>${classifiers}</dd>` +
     `<dt>MEMBER_ID</dt><dd>${esc(item.memberId)}</dd>` +
     `<dt>STATUS</dt><dd>${esc(`STATUS_${item.status.toUpperCase()}`)}</dd>` +
-    `<dt>FIRST_SEEN</dt><dd>${esc(item.decidedAt.toISOString())}</dd></dl>`
+    `<dt>FIRST_SEEN</dt><dd>${timeElement(item.decidedAt)}</dd></dl>`
   );
 }
 

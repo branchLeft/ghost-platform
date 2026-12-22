@@ -1,3 +1,4 @@
+import { timeElement as time } from './dates.js';
 import { escapeHtml } from './html.js';
 
 /** The reading the tenant page shows; the storage layer's own view satisfies it. */
@@ -11,9 +12,6 @@ export interface SupportRequestShown {
   readonly requestedAt: Date;
   readonly status: string;
 }
-
-const time = (value: Date): string =>
-  `<time datetime="${value.toISOString()}">${value.toISOString()}</time>`;
 
 /**
  * The words for a state. Anything that is not exactly `open` or `closed` is

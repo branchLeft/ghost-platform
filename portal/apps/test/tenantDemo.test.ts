@@ -9,6 +9,7 @@ import {
   type Fixture,
 } from '../../data/test/helpers.js';
 import { DEMO_STATES } from '../../data/src/demoStates.js';
+import { timeElement } from '../src/shell/dates.js';
 import { createTenantPortal } from '../src/tenant/app.js';
 import type { ProvisioningSettings } from '../src/tenant/provisioningSettings.js';
 import { Browser, serve, type Running } from './browser.js';
@@ -120,7 +121,9 @@ describe('See my demo', () => {
     expect(page.body).toContain(`<code>${addressOf(TENANT_A)}</code>`);
     expect(addressOf(TENANT_A)).not.toBe(addressOf(TENANT_B));
     expect(page.body).toContain('DEMO_STATE_LIVE');
-    expect(page.body).toContain(`<time datetime="${EXPIRES_A}">${EXPIRES_A}</time>`);
+    // The expiry reads as words (the shared formatter); the ISO form stays in `datetime`.
+    expect(page.body).toContain(timeElement(new Date(EXPIRES_A)));
+    expect(page.body).not.toContain(`>${EXPIRES_A}</time>`);
   });
 
   it('shows the other tenant its own demo, and nothing of the first', async () => {

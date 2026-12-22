@@ -4,6 +4,7 @@ import {
   type DemoState,
 } from 'ghost-platform-provisioning-controller/provisioning-api';
 import type { TenantScope } from 'ghost-platform-portal-data/tenant';
+import { timeElement } from '../shell/dates.js';
 import { escapeHtml, type NavItem } from '../shell/html.js';
 import type { ProvisioningSettings } from './provisioningSettings.js';
 
@@ -102,10 +103,7 @@ export function renderDemo(reading: DemoReading): string {
   const expiry = reading.expires_at === null ? null : new Date(reading.expires_at);
   const address =
     reading.address === null ? 'NO_ADDRESS_YET' : `<code>${escapeHtml(reading.address)}</code>`;
-  const expires =
-    expiry === null
-      ? 'NO_EXPIRY_YET'
-      : `<time datetime="${expiry.toISOString()}">${expiry.toISOString()}</time>`;
+  const expires = expiry === null ? 'NO_EXPIRY_YET' : timeElement(expiry);
   return (
     '<h1>SEE_MY_DEMO_HEADING</h1>' +
     `<dl><dt>DEMO_ADDRESS</dt><dd>${address}</dd>` +

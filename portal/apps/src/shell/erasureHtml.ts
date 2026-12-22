@@ -1,3 +1,4 @@
+import { timeElement as time } from './dates.js';
 import { escapeHtml } from './html.js';
 
 /**
@@ -18,9 +19,6 @@ export type ErasureShown =
         readonly reason: string;
       };
     };
-
-const time = (value: Date): string =>
-  `<time datetime="${value.toISOString()}">${value.toISOString()}</time>`;
 
 const REQUEST_PATH = '/erasure/request';
 
