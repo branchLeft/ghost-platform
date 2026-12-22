@@ -20,12 +20,13 @@ from warmup_controller.shell import (
     EXIT_LEDGER,
     EXIT_OK,
     EXIT_REFUSED,
+    HEARTBEAT_ENV,
     EvidenceFileError,
     main,
     parse_cards,
     parse_evidence,
 )
-from warmup_controller.store import Ledger, LedgerError
+from warmup_controller.store import HEARTBEAT_METRIC, Ledger, LedgerError
 
 Doc = dict[str, object]
 
@@ -133,11 +134,34 @@ class MainTests(unittest.TestCase):
         ]
         self.at = NOW
 
-    def run_main(self) -> tuple[int, str]:
+    def run_main(self, environ: dict[str, str] | None = None) -> tuple[int, str]:
         out = io.StringIO()
+        env = {} if environ is None else environ
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = main(self.args, clock=lambda: self.at)
+            code = main(self.args, clock=lambda: self.at, environ=env)
         return code, out.getvalue()
+
+    def test_the_gauge_is_written_when_the_variable_names_a_prom_file(self) -> None:
+        self.write(document())
+        gauge = self.root / "warmup.prom"
+        code, _ = self.run_main({HEARTBEAT_ENV: str(gauge)})
+        self.assertEqual(code, EXIT_OK)
+        self.assertTrue(gauge.exists(), "a finished tick must record its finish time in the gauge")
+        self.assertIn(f"{HEARTBEAT_METRIC} {int(self.at.timestamp())}\n", gauge.read_text())
+
+    def test_an_unset_variable_writes_no_gauge(self) -> None:
+        self.write(document())
+        code, _ = self.run_main({})
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(list(self.root.glob("*.prom")), [])
+
+    def test_a_relative_or_non_prom_path_is_refused_before_any_write(self) -> None:
+        self.write(document())
+        for bad in ("relative.prom", str(self.root / "gauge.txt")):
+            with self.subTest(value=bad):
+                code, _ = self.run_main({HEARTBEAT_ENV: bad})
+                self.assertEqual(code, EXIT_REFUSED)
+                self.assertFalse((self.root / "controller.json").exists())
 
     def write(self, raw: object) -> None:
         self.evidence.write_text(json.dumps(raw))
