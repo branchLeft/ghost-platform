@@ -98,6 +98,11 @@ import {
 import { mintMediaFolder } from '../mediaFolder.js';
 import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
 import {
+  recordSafetyReportIn,
+  type SafetyReportInput,
+  type SafetyReportResult,
+} from './safetyReport.js';
+import {
   endMoveApprovalIn,
   recordMoveApprovalIn,
   recordMoveConsentIn,
@@ -178,6 +183,14 @@ import { FOREIGN_KEY_VIOLATION, readDatabaseError, UNIQUE_VIOLATION } from '../d
 import { TenantNotRegisteredError, type TenantRegistration } from '../tenant/session.js';
 
 export { InvalidTenantNameError, TenantNameTakenError } from '../tenantName.js';
+export {
+  InvalidSafetyReportItemError,
+  InvalidSafetyReportOutcomeError,
+  SAFETY_REPORT_OUTCOMES,
+  type SafetyReportInput,
+  type SafetyReportOutcome,
+  type SafetyReportResult,
+} from './safetyReport.js';
 export {
   PENDING_ORGANISATION_PREFIX,
   isPendingOrganisation,
@@ -364,6 +377,14 @@ export class OwnerDb {
   /** An approval ends. Refuses one that is not live. */
   endMoveApproval(approvalId: string): Promise<void> {
     return this.run((tx) => endMoveApprovalIn(tx, approvalId));
+  }
+
+  /**
+   * The owner records that a sealed item was dealt with. A second row for the same site and
+   * item comes back as `already-recorded`, decided by the table's unique constraint.
+   */
+  recordSafetyReport(input: SafetyReportInput): Promise<SafetyReportResult> {
+    return this.run((tx) => recordSafetyReportIn(tx, input));
   }
 
   /** One unit of work as the `portal_owner` role. */

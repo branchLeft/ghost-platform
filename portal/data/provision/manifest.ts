@@ -218,6 +218,7 @@ const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
 const SIGNUP_EXPIRY = '0030_signup_expiry';
 const CONTROLLER_FACT = '0031_controller_fact';
+const SAFETY_REPORT = '0032_safety_report';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -529,6 +530,21 @@ export function manifest(major: number, database: string): readonly ManifestObje
           grantee: 'provisionerRole',
           privileges: ['SELECT'],
           columns: ['fact_id', 'kind', 'request_id', 'hostname', 'recorded_at'],
+        },
+      ],
+    },
+    // The owner's record that a sealed item was dealt with (page 46). The owner role
+    // inserts four columns; no role reads, updates or deletes it. A unique constraint
+    // refuses a second row for the same site and item.
+    {
+      kind: 'table',
+      identity: 'portal.safety_report',
+      since: SAFETY_REPORT,
+      grants: [
+        {
+          grantee: 'ownerRole',
+          privileges: ['INSERT'],
+          columns: ['site_slug', 'item_number', 'outcome', 'report_made_at'],
         },
       ],
     },
@@ -901,6 +917,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.demo_slot_binding': { enabled: false, forced: false },
   'portal.controller_fact': { enabled: false, forced: false },
   'portal.move_approval': { enabled: true, forced: false },
+  'portal.safety_report': { enabled: false, forced: false },
   'portal.demo_end_request': { enabled: true, forced: false },
   'drizzle.__drizzle_migrations': { enabled: false, forced: false },
 };
@@ -1694,6 +1711,29 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint move_approval_tenant_id_tenant_register_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES portal.tenant_register(tenant_id)',
       "index portal.move_approval_one_live CREATE UNIQUE INDEX move_approval_one_live ON portal.move_approval USING btree (request_id) WHERE (state = 'live'::text)",
       'index portal.move_approval_pkey CREATE UNIQUE INDEX move_approval_pkey ON portal.move_approval USING btree (approval_id)',
+    ],
+  },
+  'portal.safety_report': {
+    since: SAFETY_REPORT,
+    lines: [
+      `column report_id uuid notnull=true ${PLAIN}`,
+      `column site_slug text notnull=true ${PLAIN}`,
+      `column item_number integer notnull=true ${PLAIN}`,
+      `column outcome text notnull=true ${PLAIN}`,
+      `column report_made_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column recorded_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column recorded_by_login text notnull=true ${PLAIN}`,
+      'default report_id gen_random_uuid()',
+      'default recorded_at clock_timestamp()',
+      'default recorded_by_login session_user',
+      "constraint safety_report_site_slug_shape CHECK ((site_slug ~ '^[a-z][a-z0-9-]{1,24}[a-z0-9]$'::text))",
+      'constraint safety_report_item_number_positive CHECK ((item_number > 0))',
+      "constraint safety_report_outcome_known CHECK ((outcome = ANY (ARRAY['reported'::text, 'test'::text])))",
+      'constraint safety_report_made_not_future CHECK ((report_made_at <= recorded_at))',
+      'constraint safety_report_pkey PRIMARY KEY (report_id)',
+      'constraint safety_report_site_item_unique UNIQUE (site_slug, item_number)',
+      'index portal.safety_report_pkey CREATE UNIQUE INDEX safety_report_pkey ON portal.safety_report USING btree (report_id)',
+      'index portal.safety_report_site_item_unique CREATE UNIQUE INDEX safety_report_site_item_unique ON portal.safety_report USING btree (site_slug, item_number)',
     ],
   },
   'portal.controller_fact': {

@@ -1060,6 +1060,40 @@ export const moveApproval = portal
   .enableRLS();
 
 /**
+ * The owner's record that a sealed item was dealt with (page 46): one row per site and item.
+ * The owner login inserts it and nothing else touches it. The unique constraint refuses a
+ * second row for the same site and item; the shape checks hold the slug, the positive item
+ * number, the closed outcome list and a report time no later than the write. No hash, digest,
+ * reporting body name or free text is held. Migration 0032_safety_report.
+ */
+export const safetyReport = portal.table(
+  'safety_report',
+  {
+    reportId: uuid('report_id').primaryKey().defaultRandom(),
+    siteSlug: text('site_slug').notNull(),
+    itemNumber: integer('item_number').notNull(),
+    outcome: text('outcome').notNull(),
+    reportMadeAt: timestamp('report_made_at', { withTimezone: true }).notNull(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    recordedByLogin: text('recorded_by_login')
+      .notNull()
+      .default(sql`session_user`),
+  },
+  (table) => [
+    unique('safety_report_site_item_unique').on(table.siteSlug, table.itemNumber),
+    check(
+      'safety_report_site_slug_shape',
+      sql`${table.siteSlug} ~ ${sql.raw(`'${TENANT_NAME_PATTERN}'`)}`
+    ),
+    check('safety_report_item_number_positive', sql`${table.itemNumber} > 0`),
+    check('safety_report_outcome_known', sql`${table.outcome} IN ('reported', 'test')`),
+    check('safety_report_made_not_future', sql`${table.reportMadeAt} <= ${table.recordedAt}`),
+  ]
+);
+
+/**
  * The controller's append-only marks for the lifecycle worker: a terminal mark
  * (promoted, or failed with a step and a reason word) against a live approval of
  * its request, and name facts (published or withdrawn) for a host name. Append-only

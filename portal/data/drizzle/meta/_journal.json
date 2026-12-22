@@ -225,6 +225,13 @@
       "when": 1797200000000,
       "tag": "0031_controller_fact",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797300000000,
+      "tag": "0032_safety_report",
+      "breakpoints": true
     }
   ]
 }
