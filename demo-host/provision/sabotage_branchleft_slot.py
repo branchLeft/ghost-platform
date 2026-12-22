@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Sabotage proof for branchleft_slot: loosen one control at a time (the mount-point
-refusal, the reset's stopped-unit ruling, the volumes `start` creates, the tag `load` gives a loaded image, the sidecar and gate pins it reads) in a scratch copy and require the suite red, then the untouched copy green.
+refusal, the reset's stopped-unit ruling, the reset's held-evidence check, the volumes `start` creates, the tag `load` gives a loaded image, the sidecar and gate pins it reads) in a scratch copy and require the suite red, then the untouched copy green.
 
 Usage: sabotage_branchleft_slot.py
 
@@ -17,7 +17,14 @@ import subprocess
 import sys
 import tempfile
 
-HERE = pathlib.Path(__file__).parent
+HERE = pathlib.Path(__file__).resolve().parent
+REPO = pathlib.Path(__file__).resolve().parents[2]
+# Sources the contract tests read from the repo root; the scratch copy carries them too.
+CONTRACT_SOURCES = (
+    "adapters/scanning-storage/src/quarantine.js",
+    "render-core/src/brand.ts",
+    "render-core/test/golden/demo.compose.yml",
+)
 
 # (name, old text, new text) -- each edits branchleft_slot.py only.
 SABOTAGES = [
@@ -310,6 +317,81 @@ SABOTAGES = [
     ("the key is parsed from the first word the shim prints, which is no key",
      '        key = printed[-1] if printed else ""\n',
      '        key = printed[0] if printed else ""\n'),
+    # The reset refuses to wipe a content volume whose quarantine holds a refusal record.
+    ("the held-evidence check is not called (a reset wipes a held quarantine)",
+     '            ops.refuse_if_evidence_held(str(_content_directory(content_volume)))\n',
+     '            pass\n'),
+    ("the held-evidence check runs after the wipes (the gap is open again)",
+     "        # A refusal record in the content volume's quarantine keeps the refused\n"
+     "        # bytes as evidence. Checked after both stops and before any change on\n"
+     "        # disk, so an upload refused just now cannot be wiped in the gap.\n"
+     "        if content_volume is not None:\n"
+     "            ops.refuse_if_evidence_held(str(_content_directory(content_volume)))\n"
+     "        # The occupant's mail goes before anything is wiped, and only now that\n"
+     "        # both colours are stopped: a running Ghost could queue more under it.\n"
+     "        # A bad record refuses here, with the slot untouched. The credential and\n"
+     "        # the batches go first, the record after: a retry still finds it.\n"
+     "        occupancy = ops.read_occupancy(invocation.slot)\n"
+     "        if occupancy is not None:\n"
+     "            ops.purge_occupancy_mail(invocation.slot, occupancy)\n"
+     "            ops.delete_occupancy(invocation.slot)\n"
+     "        ops.remove_volume_contents(str(_data_directory(invocation.slot)))\n"
+     "        if content_volume is not None:\n"
+     "            ops.remove_volume_contents(str(_content_directory(content_volume)))\n",
+     "        # The occupant's mail goes before anything is wiped, and only now that\n"
+     "        # both colours are stopped: a running Ghost could queue more under it.\n"
+     "        # A bad record refuses here, with the slot untouched. The credential and\n"
+     "        # the batches go first, the record after: a retry still finds it.\n"
+     "        occupancy = ops.read_occupancy(invocation.slot)\n"
+     "        if occupancy is not None:\n"
+     "            ops.purge_occupancy_mail(invocation.slot, occupancy)\n"
+     "            ops.delete_occupancy(invocation.slot)\n"
+     "        ops.remove_volume_contents(str(_data_directory(invocation.slot)))\n"
+     "        if content_volume is not None:\n"
+     "            ops.remove_volume_contents(str(_content_directory(content_volume)))\n"
+     "            ops.refuse_if_evidence_held(str(_content_directory(content_volume)))\n"),
+    ("the held-evidence check runs before the stops, so a volume read and check precede them",
+     "        for colour in COLOURS:\n"
+     "            unit = UNIT_TEMPLATE.format(slot=invocation.slot, colour=colour)\n"
+     "            _stop_colour_for_reset(ops, unit)\n"
+     "\n"
+     "        # The tenant's Ghost data lives in two Docker volumes outside the slot\n"
+     "        # directory. The content volume's name is only on disk in that\n"
+     "        # directory's `compose.yml`, so it is read first, and an ambiguous file\n"
+     "        # refuses before anything is wiped. Contents only; the adapters volume is\n"
+     "        # never named. See branchleft_slot.md#content-volume-emptying.\n"
+     "        slot_dir = SLOT_DIR.format(slot=invocation.slot)\n"
+     "        content_volume = ops.read_content_volume_name(slot_dir)\n"
+     "        # A refusal record in the content volume's quarantine keeps the refused\n"
+     "        # bytes as evidence. Checked after both stops and before any change on\n"
+     "        # disk, so an upload refused just now cannot be wiped in the gap.\n"
+     "        if content_volume is not None:\n"
+     "            ops.refuse_if_evidence_held(str(_content_directory(content_volume)))\n",
+     "        slot_dir = SLOT_DIR.format(slot=invocation.slot)\n"
+     "        content_volume = ops.read_content_volume_name(slot_dir)\n"
+     "        if content_volume is not None:\n"
+     "            ops.refuse_if_evidence_held(str(_content_directory(content_volume)))\n"
+     "        for colour in COLOURS:\n"
+     "            unit = UNIT_TEMPLATE.format(slot=invocation.slot, colour=colour)\n"
+     "            _stop_colour_for_reset(ops, unit)\n"),
+    ("an unreadable quarantine is taken as holding nothing",
+     '        except OSError as exc:\n            raise RefusedQuarantine(_QUARANTINE_UNREADABLE) from exc\n',
+     '        except OSError:\n            return\n'),
+    ("only a record whose name ends in the suffix is held (a temporary record name is wiped)",
+     '        if any(REFUSED_SUFFIX in name or _is_claim_name(name) for name in names):\n',
+     '        if any(name.endswith(REFUSED_SUFFIX) or _is_claim_name(name) for name in names):\n'),
+    ("a sealed-item claim with no record is not held (a cut-short seal is wiped)",
+     '        if any(REFUSED_SUFFIX in name or _is_claim_name(name) for name in names):\n',
+     '        if any(REFUSED_SUFFIX in name for name in names):\n'),
+    ("the claim suffix is changed (the contract test goes red)",
+     'CLAIM_SUFFIX = ".claim"\n',
+     'CLAIM_SUFFIX = ".claims"\n'),
+    ("the refusal suffix is changed (the contract test goes red)",
+     'REFUSED_SUFFIX = ".refused.json"\n',
+     'REFUSED_SUFFIX = ".refused.jsn"\n'),
+    ("the quarantine directory name is changed (the contract test goes red)",
+     'QUARANTINE_DIR = "quarantine"\n',
+     'QUARANTINE_DIR = "quarantines"\n'),
 ]
 
 
@@ -328,8 +410,14 @@ def run_suite(directory: pathlib.Path) -> tuple[bool, list[str]]:
 
 
 def scratch_copy(tmp: str) -> pathlib.Path:
-    scratch = pathlib.Path(tmp) / "provision"
+    # Placed two levels below the scratch root, as in the repo, so a test that
+    # reads a repo source by `parents[2]` finds the copy of that source.
+    root = pathlib.Path(tmp) / "repo"
+    scratch = root / "demo-host" / "provision"
     shutil.copytree(HERE, scratch, ignore=shutil.ignore_patterns("__pycache__"))
+    for relative in CONTRACT_SOURCES:
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO / relative, root / relative)
     return scratch
 
 
