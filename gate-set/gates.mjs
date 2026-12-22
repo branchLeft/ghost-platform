@@ -40,11 +40,6 @@ const GHOST_ROOT = '/var/lib/ghost/current/core/server';
 // whose own hash is the expected bytes.
 export const OVERLAYS = [
   {
-    name: 'session-from-token',
-    imagePath: `${GHOST_ROOT}/auth/session/session-from-token.js`,
-    pin: 'adapters/sso/ghost-core-overlay/session-from-token.patched.sha256',
-  },
-  {
     name: 'stripe-connect-limit',
     imagePath: `${GHOST_ROOT}/models/settings.js`,
     pin: 'adapters/stripe-connect-limit/ghost-core-overlay/stripe-connect-limit.patched.sha256',

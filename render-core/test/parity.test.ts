@@ -199,6 +199,8 @@ const EXTRA_IN_CORE_KEYS = [
   'hostSettings__limits__limitSocialWeb__disabled',
   // The Gravatar switch is new in render-core; the frozen snapshot predates it.
   'privacy__useGravatar',
+  // The welcome-email switch is new in render-core; the frozen snapshot predates it.
+  'sendWelcomeEmail',
 ].sort();
 
 // The actual diff loop, factored out so the control case below can run it

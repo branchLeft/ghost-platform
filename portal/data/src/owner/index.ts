@@ -90,7 +90,9 @@ import {
   assertApprovable,
   failedChecks,
   signInOf,
+  signInRefusalOf,
   type CheckedTenant,
+  type CheckFailure,
   type SignInState,
 } from '../approvalChecks.js';
 import { mintMediaFolder } from '../mediaFolder.js';
@@ -297,7 +299,23 @@ export type ApprovalBlocker =
   | 'name-missing'
   | 'no-free-place'
   /** The tenant has left; a return is not designed. */
-  | 'returned';
+  | 'returned'
+  /** An internal tenant no login may reach: no approval is meant for it. */
+  | 'no-sign-in'
+  /** A sign-up whose account holds no matching key: it can never be given an organisation. */
+  | 'sign-up-broken';
+
+/**
+ * The owner's reason for a failed rule. A refused sign-in is named by its kind, so the owner is
+ * told which of the three it is rather than a generic sign-in fault.
+ */
+function blockerOf(failure: CheckFailure, checked: CheckedTenant): ApprovalBlocker {
+  if (failure !== 'sign-in-not-ready') return failure;
+  const refusal = signInRefusalOf(checked.zitadelOrgId);
+  if (refusal === 'no-sign-in') return 'no-sign-in';
+  if (refusal === 'left') return 'returned';
+  return 'sign-up-broken';
+}
 
 /** Where a real tenant stands before its approval; see `OwnerDb.approvalReadinessOf`. */
 export interface ApprovalReadiness {
@@ -860,7 +878,9 @@ export class OwnerDb {
       if (settings !== undefined && (await hasLeft(tx, row))) {
         return { ...base, place: 'placed', blockers: ['returned'] };
       }
-      const blockers: ApprovalBlocker[] = failedChecks(checked, payment);
+      const blockers: ApprovalBlocker[] = failedChecks(checked, payment).map((failure) =>
+        blockerOf(failure, checked)
+      );
       // With no estate settings nothing is allocated, so there is no capacity to read.
       let place: ApprovalReadiness['place'] = settings === undefined ? 'not-allocated' : 'placed';
       if (settings !== undefined && row.host === null) {
