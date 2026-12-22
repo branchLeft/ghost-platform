@@ -2,12 +2,29 @@
 
 The narrative behind `probe-gateway-storage.py`, moved out of the code.
 
-**Read before running anything.** This program writes to the storage supplier. It puts test
-objects into each of the two throwaway buckets, under a per-run prefix `gw-probe-<id>/`,
-writes one bucket policy in each during the fence probe, and makes one 1 MB write. It removes
-only what it wrote: its own keys under that prefix, and the bucket policy only if the policy
-read back is the one it wrote. It never deletes a bucket. It refuses to write at all if a
-bucket already has a bucket policy or holds any key outside its prefix.
+**Read before running anything.** This program writes to the storage supplier. It reads
+both throwaway buckets first: with the bucket's own key it reads the bucket policy and one
+page of 100 keys of each bucket, and it reads back what it wrote. With the fence key it
+lists the service root once, which names that key's project number. It sends unsigned
+requests to the bucket (one unsigned GET and one unsigned list), and it looks up the
+endpoint's IPv6 addresses in DNS.
+
+It writes test objects into each of the two throwaway buckets, under a per-run prefix
+`gw-probe-<id>/`: small objects of a few hundred bytes to 4 KiB, and one 1 MB object. At each
+location it also starts a multipart upload (a 5 MiB part and a 1 KiB part). During the fence
+probe it writes one bucket policy in each bucket. It removes what it wrote: its own keys
+under that prefix, its multipart uploads, and the bucket policy only if the policy read back
+is the one it wrote. It never deletes a bucket. It refuses to write at all if a bucket
+already has a bucket policy or holds any key outside its prefix.
+
+**If a run dies, nothing is cleaned up.** Closing the terminal or killing the process skips
+the cleanup step. What can stay behind is the bucket policy (if the fence probe had written
+it), objects under the run's prefix, and unfinished multipart uploads. The run's id is
+printed only at the very end, so after a dead run you may not be able to name the prefix.
+The next run then stops at its preflight with exit status 3 and writes nothing, because it
+finds the old policy or the old keys outside its new prefix. Do not change the value. In the
+supplier's console, delete the bucket policy and the objects in both buckets, and abort any
+unfinished multipart upload; or make two new throwaway buckets. Then run again.
 
 ## What it is for
 
@@ -30,14 +47,30 @@ Run it from the root of a checkout of `ghost-platform` at `main`, with the syste
 "Which buckets it will touch". Paste each block below on its own. A block with `read` waits
 for you to type; type the value, press Return, and only then paste the next block.
 
+Step 0, the checkout. Paste this block alone, then type the path to the root of your
+`ghost-platform` checkout, then press Return:
+
+```
+read -r GW_PROBE_CHECKOUT
+```
+
+Then paste this block alone. It moves into that checkout, fetches main from the remote, and
+shows the branch and both commits. Good: the branch line reads `refs/heads/main`, the two
+commit ids are the same, and the status line reads `## main...origin/main` with nothing after
+it and no changed files. Anything else, stop and fix the checkout before going on:
+
+```
+cd "$GW_PROBE_CHECKOUT" && git fetch -q origin main && git symbolic-ref HEAD && git rev-parse HEAD origin/main && git status -sb
+```
+
 Step 1, the account and the script's place. Paste this block alone:
 
 ```
 whoami && ls infra/provisioning/scripts/probe-gateway-storage.py
 ```
 
-Good: your user name, then the path printed back. If `ls` says there is no such file, you
-are not at the root of the checkout; stop and go there.
+Good: your user name, then the path printed back. If `ls` says there is no such file, the
+checkout in step 0 is wrong; stop and fix it.
 
 Step 2, the two locations (names from the repo, not secret). Paste this block alone:
 
@@ -136,22 +169,47 @@ one command alone:
   --owner-key-id-env GW_PROBE_OWNER_KEY_ID \
   --owner-secret-env GW_PROBE_OWNER_SECRET \
   --fence-key-id-env GW_PROBE_FENCE_KEY_ID \
-  --fence-secret-env GW_PROBE_FENCE_SECRET
+  --fence-secret-env GW_PROBE_FENCE_SECRET; echo "exit status: $?"
 ```
+
+The last line printed is `exit status:` and a number. This page explains 0, 2 and 3. Keep
+that line with the output.
 
 Good output: a line `started nbg1` and `started fsn1` on the error stream, then one line
 `run <id> target=nbg1 control=fsn1`, then twelve probe lines (`<location> <probe> <VERDICT>:
 <reason>`), six `compare` lines, and two `cleanup` lines. The two results you read are the
 `upload-no-crc32` and `ipv6` lines at each location. A `PASS` or `FAIL` is a measurement;
-`INCONCLUSIVE` is not a pass. A `cleanup` line that ends `not removed 0` means nothing was
-left behind.
+`INCONCLUSIVE` is not a pass. A `cleanup` line that says `removed N, not removed 0` means
+every object and bucket policy the run knows it wrote was deleted. It does not prove that
+nothing was left. Four things can stay behind while the count reads 0:
+
+1. An upload that timed out on our side but was stored. The run never registers it for
+   removal.
+2. A bucket policy write that timed out but took effect. The run has no cleanup for it.
+3. A multipart upload whose final step timed out but completed. The run then aborts it, the
+   supplier answers not found, and the run counts it as removed.
+4. A write the run abandons on purpose, which can land after its own delete.
+
+So the count alone is not the check. Do the console check described after this run.
 
 Failure: a line starting `refused:` names the option that was wrong and says nothing was
-written. Exit code 2 means a value is missing or malformed; exit code 3 means a bucket is
-not clean or not throwaway. Fix the value and run again from step 3. Any other exit code, or
-a traceback, is not expected: stop, keep the output, and do not run it again.
+written. Exit code 2 means a value is missing or malformed: fix the value and run again from
+step 3. Exit code 3 means a bucket is not clean (it holds a bucket policy or keys outside a
+new prefix): nothing was written, so read "If a run dies" at the top of this page. Any other
+exit code, or a traceback, is not expected: stop, keep the output, and do not run it again.
 
-Clean up the two buckets in the console afterwards; the program does not delete buckets.
+Cleanup, in the supplier's console, in both buckets. The program does not delete buckets.
+Look for three things: anything under `gw-probe-<id>/` (the id is on the `run` line, or on
+the dead run's prefix), any bucket policy, and any unfinished multipart upload. Each one you
+find was left behind: delete it. When you are finished, delete the two throwaway buckets.
+
+Then paste this block alone. It unsets every variable this page had you read or export. The
+two secrets would otherwise stay in this terminal's environment. Closing the terminal also
+clears them.
+
+```sh
+unset GW_PROBE_CHECKOUT GW_PROBE_TARGET_LOCATION GW_PROBE_CONTROL_LOCATION GW_PROBE_TARGET_ENDPOINT GW_PROBE_CONTROL_ENDPOINT GW_PROBE_TARGET_BUCKET GW_PROBE_CONTROL_BUCKET GW_PROBE_OWNER_KEY_ID GW_PROBE_OWNER_SECRET GW_PROBE_FENCE_KEY_ID GW_PROBE_FENCE_SECRET
+```
 
 ## Which buckets it will touch
 
