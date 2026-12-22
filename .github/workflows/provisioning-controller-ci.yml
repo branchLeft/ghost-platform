@@ -18,9 +18,29 @@ on:
       - '.github/workflows/provisioning-controller-bundle.yml'
       - 'workflow-provisioning-controller-bundle.test.ts'
       - 'test-support/workflow-text.ts'
+      - 'services/storage-gateway/src/admin-listener.ts'
+      - 'services/storage-gateway/src/admit.ts'
+      - 'services/storage-gateway/src/aws-chunked.ts'
+      - 'services/storage-gateway/src/body.ts'
+      - 'services/storage-gateway/src/contracts.ts'
+      - 'services/storage-gateway/src/credentials/admin.ts'
+      - 'services/storage-gateway/src/credentials/adminAuth.ts'
+      - 'services/storage-gateway/src/credentials/derive.ts'
+      - 'services/storage-gateway/src/credentials/masterSecret.ts'
+      - 'services/storage-gateway/src/credentials/storeTypes.ts'
+      - 'services/storage-gateway/src/limits/index.ts'
+      - 'services/storage-gateway/src/limits/killswitch.ts'
+      - 'services/storage-gateway/src/limits/quota.ts'
+      - 'services/storage-gateway/src/limits/rate.ts'
+      - 'services/storage-gateway/src/refusal.ts'
+      - 'services/storage-gateway/src/router.ts'
+      - 'services/storage-gateway/src/secretFile.ts'
+      - 'services/storage-gateway/src/sigv4-verifier.ts'
+      - 'services/storage-gateway/src/uploads.ts'
+      - 'services/storage-gateway/src/upstream.ts'
   # A pull request starts this only when its diff touches something the job
-  # reads: the package or this workflow. A push to main starts it on the same
-  # paths.
+  # reads: the package, the storage gateway modules its test imports, or this
+  # workflow. A push to main starts it on the same paths.
   pull_request:
     branches: [main]
     paths:
@@ -30,6 +50,26 @@ on:
       - '.github/workflows/provisioning-controller-bundle.yml'
       - 'workflow-provisioning-controller-bundle.test.ts'
       - 'test-support/workflow-text.ts'
+      - 'services/storage-gateway/src/admin-listener.ts'
+      - 'services/storage-gateway/src/admit.ts'
+      - 'services/storage-gateway/src/aws-chunked.ts'
+      - 'services/storage-gateway/src/body.ts'
+      - 'services/storage-gateway/src/contracts.ts'
+      - 'services/storage-gateway/src/credentials/admin.ts'
+      - 'services/storage-gateway/src/credentials/adminAuth.ts'
+      - 'services/storage-gateway/src/credentials/derive.ts'
+      - 'services/storage-gateway/src/credentials/masterSecret.ts'
+      - 'services/storage-gateway/src/credentials/storeTypes.ts'
+      - 'services/storage-gateway/src/limits/index.ts'
+      - 'services/storage-gateway/src/limits/killswitch.ts'
+      - 'services/storage-gateway/src/limits/quota.ts'
+      - 'services/storage-gateway/src/limits/rate.ts'
+      - 'services/storage-gateway/src/refusal.ts'
+      - 'services/storage-gateway/src/router.ts'
+      - 'services/storage-gateway/src/secretFile.ts'
+      - 'services/storage-gateway/src/sigv4-verifier.ts'
+      - 'services/storage-gateway/src/uploads.ts'
+      - 'services/storage-gateway/src/upstream.ts'
 
 # One run per pull request: a newer push cancels the superseded run. A push
 # to main is its own group and is never cancelled.
