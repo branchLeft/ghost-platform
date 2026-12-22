@@ -13,11 +13,21 @@ from __future__ import annotations
 
 import json
 import os
+import pathlib
+import re
 import tempfile
 import unittest
 from unittest import mock
 
 import provision_tenant_volume as ptv
+
+# The component's volume-name functions, read as text. Each is a single
+# template literal of the form `ghost-${slug}<suffix>`.
+NAMING_TS = pathlib.Path(__file__).resolve().parents[2] / "infra" / "tenant" / "naming.ts"
+TS_VOLUME_RE = re.compile(
+    r"export function (contentVolumeName|adaptersVolumeName)\(slug: string\): string \{\s*"
+    r"return `([a-z-]*)\$\{slug\}([a-z-]*)`;"
+)
 
 # Literal, so these tests do not depend on the list under test.
 INFRASTRUCTURE_NAMES = ("website", "edge", "db", "monitoring", "nextcloud1", "mail-spool")
@@ -516,6 +526,35 @@ class NoFollowTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 ptv._RealFs().write_text(link, "x", 0o600)
             self.assertFalse(os.path.exists(target))
+
+
+class TestVolumeNamesAgreeWithTheComponentSource(unittest.TestCase):
+    """The host creates these volumes and the rendered stack declares them by
+    name. If the component's template and this script's constants drift, the
+    stack refers to volumes that were never created."""
+
+    def test_the_component_templates_render_the_names_this_script_creates(self) -> None:
+        text = NAMING_TS.read_text(encoding="utf-8")
+        found = {m.group(1): (m.group(2), m.group(3)) for m in TS_VOLUME_RE.finditer(text)}
+        self.assertEqual(
+            set(found),
+            {"contentVolumeName", "adaptersVolumeName"},
+            f"{NAMING_TS} does not hold both volume-name templates in the expected form; "
+            "provision_tenant_volume.py cannot be compared with it",
+        )
+        rendered = {
+            "content": (f"{found['contentVolumeName'][0]}blog{found['contentVolumeName'][1]}",
+                        ptv.content_volume_name("blog")),
+            "adapters": (f"{found['adaptersVolumeName'][0]}blog{found['adaptersVolumeName'][1]}",
+                         ptv.adapters_volume_name("blog")),
+        }
+        for kind, (from_ts, from_python) in rendered.items():
+            self.assertEqual(
+                from_ts,
+                from_python,
+                f"{kind} volume name: {NAMING_TS} renders {from_ts!r} for slug 'blog' but "
+                "provision_tenant_volume.py creates a different name",
+            )
 
 
 if __name__ == "__main__":
