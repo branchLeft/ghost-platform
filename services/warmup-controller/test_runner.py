@@ -214,6 +214,21 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(Ledger(self.paths.ledger).rows()[-1]["action"], "advance")
 
 
+    def test_a_gauge_that_cannot_be_written_is_an_alert_and_the_tick_stands(self) -> None:
+        paths = dataclasses.replace(
+            self.paths, heartbeat=self.heartbeat.parent / "no-such-dir" / "warmup.prom"
+        )
+        decision = run_once(clean_evidence(real=3), clock, paths)
+        self.assertIn(
+            "heartbeat_unwritable",
+            decision.alerts,
+            "a gauge that cannot be written must be reported by name as an alert",
+        )
+        self.assertTrue(paths.controller_state.exists(), "a finished tick must still save its state")
+        self.assertTrue(paths.published_state.exists(), "a finished tick must still publish")
+        self.assertEqual(len(Ledger(paths.ledger).rows()), 1, "a finished tick must still log")
+
+
 class NaiveClockRunTests(unittest.TestCase):
     def test_a_clock_with_no_timezone_is_refused_before_any_write(self) -> None:
         holder = tempfile.TemporaryDirectory()

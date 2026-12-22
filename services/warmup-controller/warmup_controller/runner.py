@@ -52,7 +52,8 @@ def run_once(
     is best effort, and a row that cannot be written is an alert on the returned decision.
     A state file that exists and cannot be read stops the run before any write.
     The heartbeat gauge is written last, with the time the tick finished. A tick that raises
-    before that point leaves the previous finish time in place.
+    before that point leaves the previous finish time in place. A gauge that cannot be written
+    is an alert on the returned decision, not an error: the tick has already stood.
 
     Raises:
         NaiveClockError: the clock returned a time with no timezone.
@@ -74,7 +75,13 @@ def run_once(
         _write_files(paths, decision)
 
     if paths.heartbeat is not None:
-        write_heartbeat(paths.heartbeat, _aware_now(clock))
+        finished = _aware_now(clock)
+        try:
+            write_heartbeat(paths.heartbeat, finished)
+        except OSError:
+            # The tick finished and is recorded; only the gauge is stale. Raising here would
+            # fail the unit and skip its dead-man ping for a run that did happen.
+            result = replace(result, alerts=(*result.alerts, "heartbeat_unwritable"))
     return result
 
 
