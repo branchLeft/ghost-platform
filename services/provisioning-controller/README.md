@@ -262,7 +262,7 @@ A mint runs in this order. If the hand-over already holds the tenant's copy, the
 
 The names of the secrets a gateway customer's template holds follow in a separate change. The section is not read until configured, so nothing here runs before then.
 
-If the state file is lost, every step runs again from the start, and the mint runs in the order above: a copy still in the hand-over directory makes it done, and with no copy the app host is asked first, so a site that already has its secrets is done with nothing sent. Only a site the host holds no secrets for is minted.
+If the state file is lost, the run starts again from its first step, and an earlier step may stop it. If it reaches the mint, the order above applies: a copy still in the hand-over directory makes it done, and with no copy the app host is asked first, so a site that already has its secrets is done with nothing sent. Only a site the host holds no secrets for is minted.
 
 If the copy is lost after the mint is recorded and before the secrets are written, the mint is not run again (a recorded step is skipped), and `render-host-secrets` refuses by name when the secrets template names the gateway's keys, because no copy is held for them. The run stops there, so nothing downstream goes live.
 
