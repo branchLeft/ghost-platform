@@ -49,32 +49,35 @@ describe('descriptor reader accepts render-core descriptors', () => {
 
   // Each file gets its own directory: the reader refuses two descriptors sharing a
   // slug in one directory, and the tenant-zero and blog-tenant-ring files both name `blog`.
-  it.each(COMMITTED_DESCRIPTORS)('reads %s as one target with its slug and host', async (relative) => {
-    const source = renderCorePath(relative);
-    const json = JSON.parse(readRenderCore(relative)) as CommittedDescriptor;
-    copyFileSync(source, join(dir, 'descriptor.json'));
+  it.each(COMMITTED_DESCRIPTORS)(
+    'reads %s as one target with its slug and host',
+    async (relative) => {
+      const source = renderCorePath(relative);
+      const json = JSON.parse(readRenderCore(relative)) as CommittedDescriptor;
+      copyFileSync(source, join(dir, 'descriptor.json'));
 
-    const events: string[] = [];
-    const log = createLogger((line) => {
-      events.push((JSON.parse(line) as { event: string }).event);
-    });
-    const store = new DescriptorTargetStore({
-      descriptorDir: dir,
-      shimScheme: 'http',
-      shimPort: SHIM_PORT,
-      maxStalenessMs: 60_000,
-      log,
-    });
-    await store.refresh();
+      const events: string[] = [];
+      const log = createLogger((line) => {
+        events.push((JSON.parse(line) as { event: string }).event);
+      });
+      const store = new DescriptorTargetStore({
+        descriptorDir: dir,
+        shimScheme: 'http',
+        shimPort: SHIM_PORT,
+        maxStalenessMs: 60_000,
+        log,
+      });
+      await store.refresh();
 
-    expect(events).toEqual([]);
-    expect(store.targets).toEqual([
-      expect.objectContaining({
-        id: json.slug,
-        baseUrl: `http://${json.appHostIp}:${SHIM_PORT}`,
-      }),
-    ]);
-  });
+      expect(events).toEqual([]);
+      expect(store.targets).toEqual([
+        expect.objectContaining({
+          id: json.slug,
+          baseUrl: `http://${json.appHostIp}:${SHIM_PORT}`,
+        }),
+      ]);
+    }
+  );
 });
 
 describe('mail route constants match render-core', () => {
