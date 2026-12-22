@@ -255,9 +255,11 @@ passwords for the same address.
 
 **Sign-up forms are off.** The reconciler sets two things before it makes any
 organisation or user: the default login policy's `allowRegister` is false, and the
-instance restriction `disallowPublicOrgRegistration` is true. Accounts and
-organisations are made by the portal through the management interface, never by the
-sign-in service's own sign-up forms.
+instance restriction `disallowPublicOrgRegistration` is true. Accounts are made for
+approved customers, by the step that attaches a customer to their site; the sign-in
+service's own sign-up forms are not used. Both settings sit together as
+`SIGN_UP_FORMS_OFF` in `src/desired.ts`, so a later change to either is one deliberate
+edit there.
 
 - **The login policy write replaces the whole policy.** The reconciler reads it and
   sends back every request field exactly as read (the list is typed over every
