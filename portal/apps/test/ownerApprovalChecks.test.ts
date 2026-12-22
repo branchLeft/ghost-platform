@@ -131,6 +131,20 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
     );
   });
 
+  it('names an internal no-sign-in tenant and a broken sign-up each with its own reason, Approve off', async () => {
+    for (const [blocker, word] of [
+      ['no-sign-in', 'APPROVE_BLOCKED_NO_SIGN_IN'],
+      ['sign-up-broken', 'APPROVE_BLOCKED_SIGN_UP_BROKEN'],
+    ] as const) {
+      const r = await start({ ...READY, signIn: 'refused', blockers: [blocker] });
+      const page = (await (await r.ownerBrowser()).request('/requests')).body;
+      expect(page).toContain(word);
+      expect(page).not.toContain('APPROVE_BLOCKED_SIGN_IN');
+      expect(page).toContain(button('APPROVE', true));
+      await rig?.close();
+    }
+  });
+
   it('says so when the tenant is not in the register, and leaves Approve off', async () => {
     const r = await start(null);
     const page = (await (await r.ownerBrowser()).request('/requests')).body;

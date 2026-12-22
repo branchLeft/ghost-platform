@@ -1,4 +1,5 @@
 import type { PaymentState } from './billing.js';
+import { isNoSignInOrganisation } from './tenant/noSignIn.js';
 import { isPendingOrganisation } from './signup.js';
 
 /**
@@ -114,6 +115,23 @@ export function failedChecks(tenant: CheckedTenant, payment: PaymentState | null
   if (tenant.tenantName === null) failed.push('name-missing');
   if (signInOf(tenant) === 'refused') failed.push('sign-in-not-ready');
   return failed;
+}
+
+/** The mark an erased tenant's organisation carries, set by tenant erasure; a return is not designed. */
+export const ERASED_ORGANISATION_PREFIX = 'erased:';
+
+/**
+ * Why a tenant's sign-in cannot work, so the owner's screen can say which of the three it is:
+ * an internal tenant no login may reach (`none:`), a tenant that has left (`erased:`), or any
+ * other organisation that can never be matched to a customer (a placeholder with no key, or a
+ * malformed one). Only meaningful for a tenant `signInOf` calls `refused`.
+ */
+export type SignInRefusal = 'no-sign-in' | 'left' | 'broken';
+
+export function signInRefusalOf(organisationId: string): SignInRefusal {
+  if (isNoSignInOrganisation(organisationId)) return 'no-sign-in';
+  if (organisationId.startsWith(ERASED_ORGANISATION_PREFIX)) return 'left';
+  return 'broken';
 }
 
 /** Throws the error for the first rule failed, payment first. */
