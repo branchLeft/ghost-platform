@@ -1,13 +1,15 @@
 /**
- * LIVE: the real admin client against the pinned Ghost image, two colours
- * on one data volume as a swap runs them. Skips unless Docker answers and
- * the pinned image is already present locally. See
- * ghostAdminClient.live.test.md.
+ * LIVE: the real admin client against the Ghost image the root Dockerfile
+ * ships, two colours on one data volume as a swap runs them. Skips on a
+ * developer's machine unless Docker answers and that image is present
+ * locally; under CI it never skips. See ghostAdminClient.live.test.md.
  */
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EmailAddress, SlotName } from '@branchleft/ghost-platform-render-core';
 import { makeTempDir } from '../../src/atomicFile.js';
@@ -18,8 +20,16 @@ import { adminApiToken } from '../../src/ghostAdmin/token.js';
 import { demoDescriptor, TEST_ZONES } from '../helpers/fixtures.js';
 import { findFreePort } from '../helpers/spawnBroker.js';
 
-const IMAGE =
-  'ghost:6.55.0-alpine@sha256:de23ea18e09f1f6e94dd323c831c3821494fa054b7a55984a5bd0b817fcab918';
+const DOCKERFILE = fileURLToPath(new URL('../../../../Dockerfile', import.meta.url));
+
+// The image the root Dockerfile ships: the value of its `ARG GHOST_BASE=` line.
+function shippedGhostImage(dockerfile: string): string {
+  const value = /^ARG GHOST_BASE=(\S+)\s*$/m.exec(dockerfile)?.[1];
+  if (!value) throw new Error(`no "ARG GHOST_BASE=" line in ${DOCKERFILE}`);
+  return value;
+}
+
+const IMAGE = shippedGhostImage(readFileSync(DOCKERFILE, 'utf8'));
 const SLOT = '0' as SlotName;
 const RUN = randomBytes(4).toString('hex');
 const VOLUME = `broker-admin-live-${RUN}`;
@@ -97,7 +107,7 @@ async function putSettings(port: number, key: string, values: Record<string, str
   });
 }
 
-describe.skipIf(!canRun)('LIVE — the admin client against Ghost 6.55.0', () => {
+describe.skipIf(!canRun)('LIVE — the admin client against the shipped Ghost image', () => {
   const colourA = `broker-admin-live-a-${RUN}`;
   const colourB = `broker-admin-live-b-${RUN}`;
   let portA = 0;
@@ -202,7 +212,10 @@ describe.skipIf(!canRun)('LIVE — the admin client against Ghost 6.55.0', () =>
 });
 
 describe.skipIf(canRun)('LIVE admin client proof — skipped', () => {
-  it('needs Docker and the pinned Ghost image present locally', () => {
+  it('needs Docker and the Ghost image present locally', () => {
+    if (process.env.CI) {
+      throw new Error('this suite must run in CI: Docker or the Ghost image is missing');
+    }
     expect(canRun).toBe(false);
   });
 });

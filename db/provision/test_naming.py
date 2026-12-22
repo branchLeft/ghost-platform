@@ -7,9 +7,16 @@ result of `sql_identifier`/`database_and_user_name` directly, so a gap here
 is a SQL-injection or cross-tenant-access gap everywhere else.
 """
 
+import pathlib
+import re
 import unittest
 
 import naming
+
+# The TypeScript naming tests, read as text. Each database-name example there
+# has the form `expect(databaseAndUserName('<slug>')).toBe('<db name>')`.
+NAMING_TEST_TS = pathlib.Path(__file__).resolve().parents[2] / "infra" / "tenant" / "naming.test.ts"
+TS_DB_NAME_RE = re.compile(r"expect\(databaseAndUserName\('([a-z0-9-]+)'\)\)\.toBe\('([a-z0-9_]+)'\)")
 
 
 class ValidateTenantNameTests(unittest.TestCase):
@@ -102,6 +109,29 @@ class DatabaseAndUserNameTests(unittest.TestCase):
         sql_id = naming.sql_identifier("a" * naming.MAX_TENANT_NAME_LENGTH)
         name = naming.database_and_user_name(sql_id)
         self.assertEqual(len(name), naming.MAX_MYSQL_ACCOUNT_NAME_LENGTH)
+
+
+class DatabaseNameAgreesWithTheTypeScriptExamplesTests(unittest.TestCase):
+    """infra/tenant/naming.test.ts states that its database names agree with
+    this module. Its examples are compared here, so a change to either side
+    that the other does not follow fails in this suite."""
+
+    def test_every_example_in_naming_test_ts_is_produced_here(self) -> None:
+        text = NAMING_TEST_TS.read_text(encoding="utf-8")
+        pairs = TS_DB_NAME_RE.findall(text)
+        self.assertTrue(
+            pairs,
+            f"{NAMING_TEST_TS} has no `databaseAndUserName` examples in the expected form; "
+            "naming.py cannot be compared with it",
+        )
+        for slug, expected in pairs:
+            with self.subTest(slug=slug):
+                self.assertEqual(
+                    naming.database_and_user_name(naming.sql_identifier(slug)),
+                    expected,
+                    f"{NAMING_TEST_TS} expects {expected!r} for slug {slug!r}, "
+                    "and naming.py produces a different name",
+                )
 
 
 if __name__ == "__main__":

@@ -1,10 +1,12 @@
 # ghostAdminClient.live.test.ts
 
-The admin client's proof against a real Ghost: the pinned image
-(`../../../../Dockerfile`'s `FROM`), production mode, sqlite, run twice on
-one data volume the way a colour swap runs two colours. It skips unless
-Docker answers and that image is already present locally, so CI never
-pulls it implicitly.
+The admin client's proof against a real Ghost: the image the root
+`Dockerfile` ships (its `ARG GHOST_BASE=` line), production mode, sqlite,
+run twice on one data volume the way a colour swap runs two colours. CI
+runs it on every broker change and every Dockerfile change: the broker
+job pulls that image first, and under CI (`CI` set) the suite cannot skip,
+so a missing Docker or image fails the run. On a developer's machine it
+skips unless Docker answers and that image is present locally.
 
 In order, on one site:
 
@@ -22,4 +24,4 @@ In order, on one site:
 4. **Reset**: `forget` deletes the token file.
 
 Run it with `pnpm exec vitest run test/live/ghostAdminClient.live.test.ts` after
-`docker pull` of the pinned image.
+`docker pull` of the image the `Dockerfile` names (the `ARG GHOST_BASE=` value).
