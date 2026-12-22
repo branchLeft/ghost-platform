@@ -14,9 +14,13 @@ const { startVerdictHost } = require('../../verdict-host/service.js');
 
 // A request over the hop socket, answered as a fetch Response so the tests read
 // the same way they did over TCP. fetch cannot dial a unix socket.
+// agent: false gives each request its own connection. The global agent pools
+// keep-alive sockets by path, and a restarted host reuses the same socket path,
+// so a pooled socket from the old host would be written to after it closed
+// (EPIPE). TCP never hit this: each start listened on a new port.
 export function hopFetch(socketPath, method, url, { headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ socketPath, method, path: url, headers }, (res) => {
+    const req = http.request({ socketPath, method, path: url, headers, agent: false }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('error', reject);
