@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { applyMigrations, MIGRATIONS_FOLDER } from '../../src/migrate.js';
+import { suppressionRemovals } from '../../src/schema.js';
 import { createSqliteStore, type ShimStore } from '../../src/store.js';
 
 const DOMAIN = 'tenant.example.com';
@@ -17,9 +18,14 @@ function removalRows(
 ): Array<{ domain: string; recipient: string; removed_at: number }> {
   const raw = new Database(file, { readonly: true });
   try {
-    return raw
-      .prepare('SELECT domain, recipient, removed_at FROM suppression_removals')
-      .all() as Array<{ domain: string; recipient: string; removed_at: number }>;
+    return drizzle(raw)
+      .select({
+        domain: suppressionRemovals.domain,
+        recipient: suppressionRemovals.recipient,
+        removed_at: suppressionRemovals.removedAt,
+      })
+      .from(suppressionRemovals)
+      .all();
   } finally {
     raw.close();
   }

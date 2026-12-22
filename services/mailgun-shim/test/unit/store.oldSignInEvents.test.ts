@@ -2,7 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { events } from '../../src/schema.js';
 import { createSqliteStore, type QueueBatchPayload } from '../../src/store.js';
 
 const DOMAIN = 'tenant.example.com';
@@ -34,11 +36,18 @@ describe('old temporary reports with no queue row and no email id are not counte
   it('four old sign-in reports plus one new report on a sign-in message do not suppress', () => {
     // Written before queue_id existed: no queue row, no email id, so no message identity.
     const raw = new Database(file);
-    const insert = raw.prepare(
-      "INSERT INTO events (id, domain, type, severity, recipient, timestamp) VALUES (?, ?, 'failed', 'temporary', ?, 1)"
-    );
+    const db = drizzle(raw);
     for (let i = 0; i < 4; i += 1) {
-      insert.run(`old-${i}`, DOMAIN, ADDRESS);
+      db.insert(events)
+        .values({
+          id: `old-${i}`,
+          domain: DOMAIN,
+          type: 'failed',
+          severity: 'temporary',
+          recipient: ADDRESS,
+          timestamp: 1,
+        })
+        .run();
     }
     raw.close();
 
