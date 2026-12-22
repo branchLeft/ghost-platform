@@ -130,7 +130,7 @@ export function resetRefusal(state: SlotState, slot: SlotName): string | undefin
     return `slot "${slot}" holds frozen evidence not yet confirmed detached (phase "${state.phase}") -- refusing to reset it`;
   }
   if (state.evidence === 'detached') {
-    return `slot "${slot}" holds confirmed held evidence (phase "${state.phase}") -- refusing to reset it: a held slot is never reset`;
+    return `slot "${slot}" holds evidence confirmed detached (phase "${state.phase}") -- refusing to reset it: a held slot is never reset`;
   }
   return undefined;
 }
