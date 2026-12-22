@@ -1,0 +1,93 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import * as real from '../src/frontdoor/signIn.js';
+import { Browser, serve, type Running } from './browser.js';
+import {
+  CLIENT_PROSPECT,
+  FakeIssuer,
+  ISSUER,
+  jwks,
+  mint,
+  NOW,
+  PROJECT_ID,
+  PROSPECT_ORG,
+} from './idp.js';
+import { clearMutants, importSabotaged } from './sourceSabotage.js';
+
+// The front door takes a visitor's address from the sign-in service, never from the token,
+// which does not carry it, and admits nobody whose address is not confirmed.
+
+type SignInModule = typeof real;
+const issuer = new FakeIssuer();
+const running: Running[] = [];
+
+/** The front door's sign-in alone, answering with the address it holds for the session. */
+async function frontDoor({ createFrontDoorSignIn }: SignInModule = real): Promise<Browser> {
+  const app = await serve((origin) => {
+    const shell = createFrontDoorSignIn(
+      {
+        publicOrigin: origin,
+        secureCookies: false,
+        issuer: ISSUER,
+        clientId: CLIENT_PROSPECT,
+        projectId: PROJECT_ID,
+        prospectOrgId: PROSPECT_ORG,
+        databaseUrl: '',
+        port: 0,
+      },
+      { fetch: issuer.fetch, fetchKeys: async () => jwks, clock: () => NOW }
+    );
+    return async (request, response) => {
+      if (request.url !== '/address') return shell(request, response);
+      response.end(JSON.stringify(shell.signedIn(request) ?? null));
+    };
+  });
+  running.push(app);
+  return new Browser(app.origin);
+}
+
+const visitor = (emailVerified: boolean): string =>
+  mint({
+    org: PROSPECT_ORG,
+    client: CLIENT_PROSPECT,
+    role: 'prospect',
+    subject: 'visitor',
+    email: 'visitor@example.invalid',
+    emailVerified,
+  });
+
+let browser: Browser;
+beforeAll(async () => {
+  browser = await frontDoor();
+});
+
+afterAll(async () => {
+  await Promise.all(running.map((app) => app.close()));
+  clearMutants();
+});
+
+describe('signing in at the front door', () => {
+  it('green: admits a confirmed address, and holds it for the visitor’s forms', async () => {
+    expect((await browser.finish(issuer.issue(visitor(true)))).status).toBe(302);
+    expect(JSON.parse((await browser.request('/address')).body)).toMatchObject({
+      subject: 'visitor',
+      address: 'visitor@example.invalid',
+    });
+  });
+
+  it('green: refuses an address that is not confirmed', async () => {
+    const other = await frontDoor();
+    expect((await other.finish(issuer.issue(visitor(false)))).status).toBe(403);
+    expect((await other.request('/address')).body).toBe('null');
+  });
+
+  it('red: without the question, an address that is not confirmed is admitted', async () => {
+    const mutant = await importSabotaged<SignInModule>(
+      'frontDoorWithoutTheQuestion',
+      'verifier: confirmed,',
+      'verifier,',
+      'frontdoor/signIn.ts'
+    );
+    const open = await frontDoor(mutant);
+    expect((await open.finish(issuer.issue(visitor(false)))).status).toBe(302);
+  });
+});
