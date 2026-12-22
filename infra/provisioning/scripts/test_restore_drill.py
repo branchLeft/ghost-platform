@@ -14,6 +14,7 @@ import gc
 import io
 import os
 import pathlib
+import re
 import shutil
 import signal
 import subprocess
@@ -616,6 +617,11 @@ class ContainersTests(unittest.TestCase):
         self.assertTrue(env.get("bulkEmail__mailgun__apiKey"))
         self.assertTrue(env.get("bulkEmail__mailgun__domain", "").endswith(".invalid"))
 
+    def test_ghost_address_is_https_because_ghost_refuses_plain_http_with_stripe_connected(self):
+        docker, containers = self.start_drill_colour()
+        env = env_args(self.ghost_run(docker, containers))
+        self.assertEqual(env.get("url"), f"https://127.0.0.1:{rd.GHOST_PORT}")
+
     def test_webhook_secret_is_named_in_argv_and_valued_in_the_environment_per_run(self):
         docker, containers = self.start_drill_colour()
         argv = self.ghost_run(docker, containers)
@@ -695,6 +701,40 @@ class ContainersTests(unittest.TestCase):
         docker = FakeDocker(fail={"docker port": _completed([], out="")})
         with self.assertRaisesRegex(rd.DrillError, "publishes nothing"):
             rd.Containers(runner=docker, run_id="r").host_port(2368)
+
+
+# The export colour's overrides, which the drill's isolation mirrors. Read from
+# the source, never copied, so a rename on either side fails a test.
+EXPORT_BUNDLER_ISOLATION = (
+    pathlib.Path(__file__).resolve().parents[3] / "services" / "export-bundler" / "src" / "colourIsolation.ts"
+)
+# Settings where the two sides carry different labels on purpose: the drill's
+# dummy API key and domain name its own sink, so only the names are compared.
+LABEL_ONLY_SETTINGS = {"bulkEmail__mailgun__apiKey", "bulkEmail__mailgun__domain"}
+_TS_CONSTANT = re.compile(r"^export const (\w+) = '([^']*)';", re.M)
+_TS_SETTING = re.compile(r"^[ \t]+(\w+):[ \t]*(?:'([^']*)'|(\w+))[ \t]*,?[ \t]*$", re.M)
+
+
+class ExportBundlerIsolationTests(unittest.TestCase):
+    def test_drill_isolation_names_and_values_match_the_export_colour(self):
+        """Each of the seven GHOST_ISOLATION_ENV names must be set by
+        exportColourOverrides in colourIsolation.ts. Values are compared where
+        both are fixed text; apiKey and domain are compared by name only
+        (LABEL_ONLY_SETTINGS). The test fails, not skips, if the file is missing."""
+        source = EXPORT_BUNDLER_ISOLATION
+        self.assertTrue(source.is_file(), f"{source} is missing, so the isolation cannot be compared")
+        text = source.read_text(encoding="utf-8")
+        self.assertIn("export function exportColourOverrides", text)
+        body = text.split("export function exportColourOverrides", 1)[1].split("\n}\n", 1)[0]
+        constants = dict(_TS_CONSTANT.findall(text))
+        overrides = {name: literal or constants.get(ident, "")
+                     for name, literal, ident in _TS_SETTING.findall(body)}
+        self.assertGreaterEqual(len(overrides), len(rd.GHOST_ISOLATION_ENV))
+        self.assertEqual(len(rd.GHOST_ISOLATION_ENV), 7)
+        for name, value in rd.GHOST_ISOLATION_ENV:
+            self.assertIn(name, overrides, f"{name} is not set by colourIsolation.ts")
+            if name not in LABEL_ONLY_SETTINGS:
+                self.assertEqual(overrides[name], value, name)
 
 
 class WaitForStatusTests(unittest.TestCase):

@@ -116,7 +116,7 @@ class GreenColour:
         for name, value in rd.GHOST_STATIC_ENV + rd.GHOST_ISOLATION_ENV:
             env_args += ["-e", f"{name}={value}"]
         env_args += [
-            "-e", f"url=http://127.0.0.1:{rd.GHOST_PORT}",
+            "-e", f"url=https://127.0.0.1:{rd.GHOST_PORT}",
             "-e", f"database__connection__host={self.scratch.container}",
             "-e", f"database__connection__database={database}",
             "-e", "database__connection__password",
