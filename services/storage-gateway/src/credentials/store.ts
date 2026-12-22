@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import { and, asc, eq } from 'drizzle-orm';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import type { CredentialProfile, CredentialRecord, CredentialStore } from '../contracts.js';
+import type { CredentialRecord, CredentialStore } from '../contracts.js';
 import { credentials } from './schema.js';
 
 /** Where drizzle-kit writes the migrations: `../../drizzle` from both `src/credentials/` and `dist/credentials/`. */

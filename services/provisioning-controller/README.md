@@ -250,7 +250,7 @@ works; until a role does, the step is recorded failed as `program-missing`.
 The `storage-gateway` entry point serves `mint-media-credential` and refuses every other step by name. It is configured by the `storageGateway` section, which needs `dbEntry` (its hand-over directory holds these copies too). Absent the section, the entry point is the configured program or a refusal, as before.
 
 - `adminUrl`: the gateway admin interface's origin, `https://host[:port]`; no path, query or user.
-- `caFile`: an absolute path to the CA (PEM) the admin certificate must chain to. The file must hold at least one certificate, or the step is refused by name before any request.
+- `caFile`: an absolute path to the CA (PEM) the admin certificate must chain to. A file with no certificate block in it is refused by name before any request; a damaged certificate fails the connection, and the system's own trusted roots are never used.
 - `keyFile`: an absolute path to the controller's Ed25519 private key (PEM, PKCS#8), read by path at each use. Make one with `openssl genpkey -algorithm ed25519`; give its public half to the gateway as the `provisioning-controller` caller key.
 
 Ownership, for both `caFile` and `keyFile`: each must be owned by the user the controller runs as, not by root or anyone else, even where the controller could read a root-owned file. The key must have no group or other access at all. The CA must not be writable by group or others. Anything else is refused by name.

@@ -36,9 +36,9 @@ export type DisableResult = 'disabled' | 'not-active' | 'unknown';
 
 /** The store methods `admin.ts` calls. `SqliteCredentialStore` satisfies this; the admin code is given nothing more. */
 export interface AdminCredentialStore {
-  insert(credential: NewCredential): InsertResult;
-  disable(keyId: string, disabledAt: string): DisableResult;
-  get(keyId: string): StoredCredential | undefined;
-  disableFolder(folder: string, disabledAt: string): number;
-  listByFolder(folder: string): StoredCredential[];
+  readonly insert: (credential: NewCredential) => InsertResult;
+  readonly disable: (keyId: string, disabledAt: string) => DisableResult;
+  readonly get: (keyId: string) => StoredCredential | undefined;
+  readonly disableFolder: (folder: string, disabledAt: string) => number;
+  readonly listByFolder: (folder: string) => StoredCredential[];
 }
