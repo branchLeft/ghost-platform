@@ -229,6 +229,29 @@ renders `sendWelcomeEmail=false` for every kind of tenant, trial (demo)
 included, under both widget sources. A consumer gets the key when it raises its
 pin on this package.
 
+## Code-injection override
+
+With a `codeInjection` of `blocked` or `granted`, `tenantEnvironment()` renders
+`hostSettings__settingsOverrides__codeinjection_head` and
+`hostSettings__settingsOverrides__codeinjection_foot`, both set to the empty
+string. These are Ghost's site-wide code-injection boxes, and neither kind
+carries script (settings.md). The same host override the widget origin
+section describes (`hostSettings:settingsOverrides`, Ghost 6.78.0 and 6.85.1)
+pins each to `''` and makes it read-only in Admin, whatever the database holds.
+The two keys render whether or not `blockThirdPartyIntegrations` is set: it
+is not a named option.
+
+A `managed` codeInjection renders neither key. That kind carries script in
+both boxes, and the override would erase it.
+
+The empty string is written as `''` in `compose.yml`, not dropped and not
+YAML `null`: Compose would read `null` as "take the value from the host's
+environment", so the explicit quoted empty string is what holds the box empty.
+
+**This covers the two site-wide boxes only.** The code-injection boxes on a
+single post or tag are not settings, so the override does not reach them. The
+edge's script policy covers those.
+
 ## Widget origin
 
 Ghost loads six front-end widgets (Portal, search, comments, the announcement

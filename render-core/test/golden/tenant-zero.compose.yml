@@ -43,6 +43,8 @@ services:
       - '10.20.1.100:8101:2368'
     environment:
       url: 'https://blog.branchleft.co.uk'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'mysql'
       database__connection__host: '10.20.1.20'
       database__connection__port: 3306
@@ -166,6 +168,8 @@ services:
       - '10.20.1.100:8102:2368'
     environment:
       url: 'https://blog.branchleft.co.uk'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'mysql'
       database__connection__host: '10.20.1.20'
       database__connection__port: 3306
