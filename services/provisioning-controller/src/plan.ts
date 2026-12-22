@@ -358,13 +358,14 @@ const SPECS: readonly StepSpec[] = [
     dependsOn: ['first-deploy'],
     // A promotion's first dump is of the imported site: it waits for the import status check.
     promotionDependsOn: ['confirm-import-status'],
-    // The tenant's slug is the key the root enrolment looks the tenant up by (its own record on ops1);
-    // a tenant the register holds no slug for is refused by the host, never guessed.
+    // The key is the slot's name, which names the database the db host makes. Only a tenant whose
+    // publication name differs from its slot changes: such a tenant could never match its database,
+    // so no finished run was ever recorded under the old key.
     inputs: (e) => ({
       slot: e.appHostSlot,
       escrowName: `BACKUP_IDENTITY_${e.appHostSlot}`,
       ...promotionOf(e),
-      ...(e.slug !== undefined && { tenantSlug: e.slug }),
+      ...(e.slug !== undefined && { tenantSlug: e.appHostSlot }),
     }),
     notApplicable: (e) => (e.backups === false ? 'backups-off' : undefined),
   },

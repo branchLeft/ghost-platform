@@ -242,6 +242,12 @@ describe('BackupEnrolHost', () => {
     await expect(host.run(step('demo-tenant'))).rejects.not.toBeInstanceOf(StepPendingError);
   });
 
+  it('accepts a slot name such as app-t1-7 as the key: it is requested, not refused', async () => {
+    const { host } = hostWith();
+    await expect(host.run(step('app-t1-7'))).rejects.toBeInstanceOf(StepPendingError);
+    expect((await requestId('app-t1-7')).length).toBe(32);
+  });
+
   it('refuses a slug of the wrong shape before anything is written', async () => {
     const { host } = hostWith();
     for (const bad of ['Demo', 'a--b-', '-x', 'x'.repeat(27), '', 7, undefined]) {
