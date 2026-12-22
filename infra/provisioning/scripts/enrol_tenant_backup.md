@@ -43,15 +43,16 @@ a hex literal, so it is never read as SQL or as a pattern, and every name the
 server reports is compared again in the program. Its answer is:
 
 - one such database: the enrolment goes on as for the other sources;
-- none, or a name that differs only in case or by a wildcard: refused
-  (exit 1), nothing changed. The same answer comes when the backup account
+- none: refused (exit 1), nothing changed. A database whose name differs
+  only in case or by a wildcard is not the tenant's, and the server does
+  not list it. The same answer comes when the backup account
   has lost every privilege on the tenant's database: the server lists only
   the databases an account holds some privilege on, so the database is not
   listed, and the run reads it as "not there" (exit 1), not as a server
   fault;
 - the server cannot be asked (no connection, a refused login, no answer
-  within 10 seconds, or an answer that cannot be read): exit 7, nothing
-  changed, the next run tries again.
+  within 10 seconds, or an answer that is anything but that one name):
+  exit 7, nothing changed, the next run tries again.
 
 A missing or unreadable worker setting stays exit 1, because a person must
 look at it: the database host, user, CA or password not set, a port that is

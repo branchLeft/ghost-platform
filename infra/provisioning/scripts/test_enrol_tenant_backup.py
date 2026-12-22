@@ -1312,14 +1312,13 @@ class DatabaseSourceTests(unittest.TestCase):
     def test_no_such_database_is_refused_and_nothing_changes(self) -> None:
         self.assert_refused_with_nothing_changed(lambda name: [], et.EXIT_REFUSED, "holds no database named ghost_bravo")
 
-    def test_a_name_differing_only_in_case_is_not_the_database(self) -> None:
-        self.assert_refused_with_nothing_changed(lambda name: ["GHOST_BRAVO"], et.EXIT_REFUSED, "holds no database named ghost_bravo")
-
-    def test_a_name_that_differs_by_a_wildcard_is_not_the_database(self) -> None:
-        self.assert_refused_with_nothing_changed(lambda name: ["ghost%", "ghost_brav_"], et.EXIT_REFUSED, "holds no database named ghost_bravo")
-
-    def test_an_answer_naming_the_database_twice_is_unreadable_and_tries_again(self) -> None:
-        self.assert_refused_with_nothing_changed(lambda name: [name, name], et.EXIT_TRY_AGAIN, "more than once")
+    def test_an_answer_that_is_not_the_name_alone_is_unreadable_and_tries_again(self) -> None:
+        name = bw.tenant_database_name("bravo")
+        for answer in (["GHOST_BRAVO"], ["ghost%", "ghost_brav_"], [name, name], [name, "other"], ["mysql: a warning"], [name + " "]):
+            with self.subTest(answer=answer):
+                self.assert_refused_with_nothing_changed(
+                    lambda _name, answer=answer: answer, et.EXIT_TRY_AGAIN, "is not the tenant's database name alone"
+                )
 
     def test_a_server_that_cannot_be_asked_tries_again(self) -> None:
         def unreachable(name: str) -> list[str]:

@@ -450,9 +450,9 @@ def ask_database_server(
 
 
 def database_is_present(tenant: str, names: Callable[[str], Sequence[str]]) -> None:
-    """Refuses unless the server holds exactly one database named as the tenant's own. Every
-    name the server reports is compared exactly here too, so a server that answers with a
-    case difference or a pattern is never taken for the database."""
+    """Refuses unless the server's answer is the tenant's own database name and nothing else.
+    Only an empty answer means the database is not there. The question asks for one exact
+    name, so any other text is an answer that cannot be read, and the next run asks again."""
     name = bw.tenant_database_name(tenant)
     try:
         answer = list(names(name))
@@ -465,15 +465,14 @@ def database_is_present(tenant: str, names: Callable[[str], Sequence[str]]) -> N
             f"the database server could not be asked ({type(exc).__name__}); nothing changed; the next run tries again",
             EXIT_TRY_AGAIN,
         ) from None
-    matches = [found for found in answer if found == name]
-    if len(matches) > 1:
+    if not answer:
+        raise Refusal(f"the database server holds no database named {name}; nothing changed")
+    if answer != [name]:
         raise Refusal(
-            "the database server's answer names the tenant's database more than once; nothing changed; "
+            "the database server's answer is not the tenant's database name alone; nothing changed; "
             "the next run tries again",
             EXIT_TRY_AGAIN,
         )
-    if not matches:
-        raise Refusal(f"the database server holds no database named {name}; nothing changed")
 
 
 # ---------------------------------------------------------------------------
