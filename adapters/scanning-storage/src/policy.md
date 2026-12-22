@@ -17,8 +17,8 @@ match it was, and the tier is what the rest of the adapter acts on.
 
 Nothing is sent to a third party at either tier, and no human views the
 material. A tier-one freeze is the same on a demo and on a tenant. The one
-thing that differs by estate is a tier-two match on a demo, which kills the
-slot; that is the control plane's (`services/broker/src/matchAction.md`), and
+thing that differs by estate is a tier-two match on a demo, which freezes the
+slot and never resets it; that is the control plane's (`services/broker/src/matchAction.md`), and
 the adapter never dials out. `matchAction.test.ts` holds the two `tierOf`
 functions to one table.
 

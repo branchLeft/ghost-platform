@@ -3,7 +3,7 @@
 // in matchAction.md.
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import {
   actOnMatch,
@@ -16,6 +16,7 @@ import {
 import { demoDescriptor } from '../helpers/fixtures.js';
 import { tunnelTo } from '../helpers/demoProvisionRig.js';
 import { scripted } from '../helpers/scriptedBroker.js';
+import { cleanupSabotageTmp, importSabotaged } from '../helpers/sourceSabotage.js';
 import { startTestBroker, type TestBroker } from '../helpers/testBroker.js';
 
 const SLOT = '0' as SlotName;
@@ -248,5 +249,39 @@ describe('against the real broker', () => {
 
     expect(await verbs(b)).toEqual(before);
     expect(await tunnel.status(SLOT)).toMatchObject({ phase: 'running' });
+  });
+});
+
+describe('sabotage of the demo freeze', () => {
+  afterAll(() => {
+    cleanupSabotageTmp();
+  });
+
+  type Module = typeof import('../../src/matchAction.js');
+
+  async function sabotaged(target: string, replacement: string): Promise<Module> {
+    return importSabotaged<Module>('matchAction.ts', (source) => {
+      if (!source.includes(target)) {
+        throw new Error('sabotage target not found in matchAction.ts: update it');
+      }
+      return source.replace(target, replacement);
+    });
+  }
+
+  it('sabotage: with the freeze removed, no freeze is sent', async () => {
+    const mod = await sabotaged('frozen = await broker.freeze(slot);', "frozen = 'detached';");
+    const broker = scripted();
+    await mod.actOnMatch(EXACT_CSAM, DEMO, broker, NOW);
+    expect(broker.freezes).toBe(0);
+  });
+
+  it('sabotage: a reset put back is seen', async () => {
+    const mod = await sabotaged(
+      "if (frozen === 'detached') return { kind: 'frozen' };",
+      "await broker.reset(slot);\n  if (frozen === 'detached') return { kind: 'frozen' };"
+    );
+    const broker = scripted();
+    await mod.actOnMatch(EXACT_CSAM, DEMO, broker, NOW);
+    expect(broker.resets).toBe(1);
   });
 });

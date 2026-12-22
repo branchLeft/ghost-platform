@@ -74,7 +74,7 @@ export function planMatch(
   };
 }
 
-/** How the freeze ended. Only `frozen` and `already-free` leave the held evidence sealed and out of the slot. */
+/** How the freeze ended. Only `frozen` leaves the held evidence sealed and out of the slot; `already-free` means the slot held nothing. */
 export type FreezeResult =
   | { readonly kind: 'frozen' }
   /** The broker said the slot was free and held nothing to freeze. */
