@@ -100,7 +100,13 @@ describe('a newsletter keeps its one-click unsubscribe headers to the Sweego rel
 
     expect(relay.accepted).toHaveLength(1);
     const accepted = relay.accepted[0]!;
-    expect(accepted.headers.get('list-unsubscribe')).toBe(UNSUBSCRIBE);
-    expect(accepted.headers.get('list-unsubscribe-post')).toBe(UNSUBSCRIBE_POST);
+    // The parser folds every List-* header into one `list` object, so the headers are read as sent.
+    const sent = (key: string): string | undefined =>
+      accepted.headerLines
+        .find((header) => header.key === key)
+        ?.line.replace(/\r?\n[ \t]+/g, ' ')
+        .replace(/^[^:]*:\s*/, '');
+    expect(sent('list-unsubscribe')).toBe(UNSUBSCRIBE);
+    expect(sent('list-unsubscribe-post')).toBe(UNSUBSCRIBE_POST);
   });
 });
