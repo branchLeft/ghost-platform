@@ -39,6 +39,7 @@ import {
 } from './migrations.js';
 import {
   addedGrantStatements,
+  asCreated,
   catchUpGrantStatements,
   createPrincipal,
   grantMemberships,
@@ -1442,7 +1443,7 @@ async function applyInPortal(
           const pending = migrations.slice(state.checkpoint.applied.length);
           await replayMigrations(client, pending, async (migration) => {
             for (const object of objects.filter((o) => o.since === migration.tag)) {
-              for (const statement of grantStatements(object, names, major)) {
+              for (const statement of grantStatements(asCreated(object), names, major)) {
                 await client.query(statement);
               }
             }

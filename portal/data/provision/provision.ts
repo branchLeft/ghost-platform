@@ -194,13 +194,24 @@ export function catchUpGrantStatements(
 }
 
 /**
+ * `object` as its creating migration leaves it: with the ACL a later migration
+ * replaces, where the manifest records one.
+ */
+export function asCreated(object: ManifestObject): ManifestObject {
+  return object.earlier === undefined ? object : { ...object, grants: object.earlier.grants };
+}
+
+/**
  * The statements for what migration `tag` added to an object an earlier
- * migration made: only the grants the manifest records as added by `tag`.
+ * migration made: the grants the manifest records as added by `tag`, and the
+ * whole ACL of an object `tag` remade.
  */
 export function addedGrantStatements(object: ManifestObject, tag: string, names: Names): string[] {
-  return (object.added ?? [])
+  const remade = object.earlier?.until === tag ? object.grants : [];
+  const added = (object.added ?? [])
     .filter((later) => later.since === tag)
-    .flatMap((later) => later.grants)
+    .flatMap((later) => later.grants);
+  return [...remade, ...added]
     .filter((grant) => grant.grantee !== 'PUBLIC')
     .map((grant) => grantStatement(object, grant, names));
 }

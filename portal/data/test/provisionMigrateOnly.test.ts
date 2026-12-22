@@ -215,6 +215,7 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0028_demo_slot_binding',
       'applied migration 0029_tenant_signup',
       'applied migration 0030_signup_expiry',
+      'applied migration 0031_controller_fact',
       'applied migration 0032_controller_fact',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',

@@ -12,6 +12,7 @@ import {
   SETTINGS,
   TABLE_SHAPES,
   grantsAt,
+  inForce,
   manifest,
   rowSecurityEnabled,
   type ManifestObject,
@@ -155,7 +156,7 @@ export function expectedObjects(checkpoint: Checkpoint): ManifestObject[] {
 /** Whether the manifest expects `object` to exist at this checkpoint. */
 export function isExpected(object: ManifestObject, checkpoint: Checkpoint): boolean {
   if (checkpoint.databaseState === 'absent') return false;
-  return object.since === INIT || checkpoint.applied.includes(object.since);
+  return object.since === INIT || inForce(object, checkpoint.applied);
 }
 
 interface Scope {
@@ -943,7 +944,7 @@ async function functionDefinitions(
     [names]
   );
   const expected = names
-    .filter((n) => checkpoint.applied.includes(FUNCTIONS[n]!.since))
+    .filter((n) => inForce(FUNCTIONS[n]!, checkpoint.applied))
     .map((n) => {
       const revision = (FUNCTIONS[n]!.revised ?? []).filter((r) =>
         checkpoint.applied.includes(r.since)
@@ -962,9 +963,7 @@ async function functionDefinitions(
       mechanism: 'M10',
       actual: definers.map((r) => r.text),
       expected: names
-        .filter(
-          (n) => FUNCTIONS[n]!.definer === true && checkpoint.applied.includes(FUNCTIONS[n]!.since)
-        )
+        .filter((n) => FUNCTIONS[n]!.definer === true && inForce(FUNCTIONS[n]!, checkpoint.applied))
         .map((n) => `SECURITY DEFINER function ${n}`),
     },
   ];
@@ -1168,8 +1167,8 @@ function derivedParams(
     expected.filter((o) => o.kind === 'function').map((o) => o.identity),
     expected.filter((o) => o.kind === 'schema').map((o) => o.identity),
     policiesAt(checkpoint.applied).map((p) => `${p.table}:${p.name}`),
-    NAMED_INDEXES.filter((i) => checkpoint.applied.includes(i.since)).map((i) => i.identity),
-    NAMED_TRIGGERS.filter((t) => checkpoint.applied.includes(t.since)).map((t) => t.identity),
+    NAMED_INDEXES.filter((i) => inForce(i, checkpoint.applied)).map((i) => i.identity),
+    NAMED_TRIGGERS.filter((t) => inForce(t, checkpoint.applied)).map((t) => t.identity),
   ];
 }
 
