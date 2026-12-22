@@ -3,10 +3,12 @@
 ## What the register is
 
 `infra/provisioning/host-key-register.txt` holds each estate host's SSH public
-host key, one line per host role, in the form `role ssh-ed25519 base64key`. The
-tenant provisioning run reads the `app1` line to fill a known_hosts file, so a
-key that is wrong here is trusted everywhere the register is read. The register
-holds public keys only, and no address or host name.
+host key, one line per host role, in the form `role ssh-ed25519 base64key`.
+Nothing on main reads the register yet. It is kept so that a program which
+connects to a host can take the host's key from here instead of trusting
+whatever answers first, so a key that is wrong here would be trusted wherever
+the register comes to be read. The register holds public keys only, and no
+address or host name.
 
 This tool is the checker every edit to the register must pass, and the one way a
 new key is recorded.

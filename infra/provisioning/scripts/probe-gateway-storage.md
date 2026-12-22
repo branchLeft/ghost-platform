@@ -34,8 +34,9 @@ asks them of a throwaway bucket in two locations: the one under test (the target
 second one (the control). It prints one line per probe per location, then one comparison
 line per probe.
 
-It is run by hand. It makes no change to anything but the two throwaway buckets, and it
-removes what it wrote before it exits.
+It is run by hand. It makes no change to anything but the two throwaway buckets, and a run
+that finishes removes what it knows it wrote before it exits. A run that is killed removes
+nothing: see "If a run dies" above.
 
 ## The run command
 
@@ -47,8 +48,9 @@ Run it from the root of a checkout of `ghost-platform` at `main`, with the syste
 "Which buckets it will touch". Paste each block below on its own. A block with `read` waits
 for you to type; type the value, press Return, and only then paste the next block.
 
-Step 0, the checkout. Paste this block alone, then type the path to the root of your
-`ghost-platform` checkout, then press Return:
+Step 0, the checkout. Paste this block alone, then type the full path to the root of your
+`ghost-platform` checkout (starting with `/`; a `~` typed here is not expanded), then press
+Return:
 
 ```
 read -r GW_PROBE_CHECKOUT
@@ -194,8 +196,11 @@ So the count alone is not the check. Do the console check described after this r
 
 Failure: a line starting `refused:` names the option that was wrong and says nothing was
 written. Exit code 2 means a value is missing or malformed: fix the value and run again from
-step 3. Exit code 3 means a bucket is not clean (it holds a bucket policy or keys outside a
-new prefix): nothing was written, so read "If a run dies" at the top of this page. Any other
+step 3. Exit code 3 means the check before any write refused a bucket, and nothing was
+written. Read the reason on the `refused:` line. If it says the bucket's policy could not be
+read or the bucket could not be listed, a key, a secret or an endpoint is wrong: fix the
+value and run again from step 3. If it says the bucket is not clean (it holds a bucket
+policy or keys outside a new prefix), read "If a run dies" at the top of this page. Any other
 exit code, or a traceback, is not expected: stop, keep the output, and do not run it again.
 
 Cleanup, in the supplier's console, in both buckets. The program does not delete buckets.
