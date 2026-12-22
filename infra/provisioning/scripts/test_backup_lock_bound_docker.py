@@ -25,6 +25,7 @@ from collections.abc import Callable
 from unittest import mock
 
 import backup_worker as bw
+import enrol_tenant_backup as et
 import nightly_dump_loop as ndl
 from dial_in_transport import RemoteMysqldumpTransport
 
@@ -592,6 +593,83 @@ class BackupLockBoundAgainstDb1sImageTests(unittest.TestCase):
 
     def test_the_proof_ran_on_db1s_server_line(self) -> None:
         self.assertTrue(self.server_version.startswith("8.0."), self.server_version)
+
+
+WRONG_PASSWORD = "throwaway-wrong-pwd"
+
+
+class DatabaseQueryAgainstPinnedImageTests(unittest.TestCase):
+    """The enrolment's `--from-database-server` question, asked of db1's pinned image
+    with the backup account's grants. The same rule as the class above: CI fails when
+    Docker or the image is missing, and a local run skips."""
+
+    container: _Container
+    tenant_database = bw.tenant_database_name("bravo")
+    # One character differs where the asked name has `_`: a LIKE pattern would match it.
+    look_alike = bw.tenant_database_name("charlie").replace("_", "X", 1)
+    missing_database = bw.tenant_database_name("nobody")
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if shutil.which("docker") is None:
+            _unavailable("docker is not installed")
+        if subprocess.run(["docker", "info"], capture_output=True, check=False).returncode != 0:
+            _unavailable("docker is not running")
+        image = pinned_image()
+        pulled = subprocess.run(
+            ["docker", "pull", "--platform", "linux/amd64", "-q", image], capture_output=True, text=True, check=False
+        )
+        if pulled.returncode != 0 and subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False).returncode != 0:
+            _unavailable(f"cannot pull {image}: {pulled.stderr.strip()}")
+        cls.container = _Container(image)
+        cls.addClassCleanup(cls.container.stop)
+        cls.container.start()
+        # Created: the tenant's own database, and the look-alike of another tenant's name.
+        # Not created: that other tenant's own name, which is what the look-alike test asks for.
+        # The backup account gets the same grants the worker's account has.
+        cls.container.root_ok(
+            "; ".join(
+                [
+                    f"CREATE DATABASE {cls.tenant_database}",
+                    f"CREATE DATABASE {cls.look_alike}",
+                    f"CREATE USER 'backup_ops1'@'%' IDENTIFIED BY '{WORKER_PASSWORD}' REQUIRE SSL",
+                    "GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES, BACKUP_ADMIN ON *.* TO 'backup_ops1'@'%'",
+                ]
+            )
+            + ";"
+        )
+
+    def worker(self, **overrides: str) -> dict[str, str]:
+        """The worker environment the way db1's dial-in transport sees it: the client runs
+        inside the container, so the host is its own loopback and the CA is the image's own."""
+        values = {
+            "BACKUP_WORKER_DB_HOST": "127.0.0.1",
+            "BACKUP_WORKER_DB_PORT": "3306",
+            "BACKUP_WORKER_MYSQL_USER": "backup_ops1",
+            "BACKUP_WORKER_MYSQL_SSL_CA": CA_IN_CONTAINER,
+            "DB_DUMP_MYSQL_PWD": WORKER_PASSWORD,
+        }
+        values.update(overrides)
+        return values
+
+    def ask(self, name: str, **overrides: str) -> list[str]:
+        return et.ask_database_server(name, self.worker(**overrides), popen=self.container.popen)
+
+    def test_the_tenants_database_is_answered_with_exactly_its_name(self) -> None:
+        self.assertEqual(self.ask(self.tenant_database), [self.tenant_database])
+
+    def test_a_database_that_does_not_exist_is_an_empty_answer(self) -> None:
+        self.assertEqual(self.ask(self.missing_database), [])
+
+    def test_a_name_differing_in_one_character_where_the_asked_name_has_an_underscore_is_an_empty_answer(self) -> None:
+        self.assertEqual(self.ask(bw.tenant_database_name("charlie")), [])
+
+    def test_a_wrong_password_is_a_try_again_naming_neither_the_password_nor_the_host(self) -> None:
+        with self.assertRaises(et.DatabaseAnswerError) as raised:
+            self.ask(self.tenant_database, DB_DUMP_MYSQL_PWD=WRONG_PASSWORD)
+        text = str(raised.exception)
+        self.assertNotIn(WRONG_PASSWORD, text)
+        self.assertNotIn("127.0.0.1", text)
 
 
 if __name__ == "__main__":

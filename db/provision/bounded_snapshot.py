@@ -338,6 +338,15 @@ def list_tables_sql(schemas: Sequence[str] | None) -> str:
     )
 
 
+def database_lookup_sql(name: str) -> str:
+    """Exact and byte for byte. The name is a hex literal, so it is never read as SQL and
+    never as a LIKE pattern, and the server's collation cannot make a case difference match."""
+    return (
+        "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA "
+        f"WHERE BINARY SCHEMA_NAME = X'{name.encode('utf-8').hex()}';\n"
+    )
+
+
 def lock_tables_sql(tables: Sequence[tuple[str, str]]) -> str:
     return "LOCK TABLES " + ", ".join(
         f"{_quote_identifier(schema)}.{_quote_identifier(table)} READ" for schema, table in tables
