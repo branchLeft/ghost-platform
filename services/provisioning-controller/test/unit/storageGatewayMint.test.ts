@@ -91,6 +91,9 @@ class MemoryCredentialStore {
   }
 }
 
+/** A gateway customer's row: a real bucket and folder, as the gateway accepts them. */
+const gatewayEntry = (): RegisterEntry => ({ ...ENTRY, mediaBucket: BUCKET, mediaFolder: FOLDER });
+
 /** The controller's own Ed25519 key, made here and written to a private file the host reads by path. */
 const controller = generateKeyPairSync('ed25519');
 const erasure = generateKeyPairSync('ed25519');
@@ -287,7 +290,7 @@ describe('mint-media-credential: a lost answer', () => {
 describe('mint-media-credential: a completed step is not run again', () => {
   it('a second run of the plan sends nothing to the gateway for a completed mint', async () => {
     const world = new World();
-    world.entry = ENTRY as RegisterEntry;
+    world.entry = gatewayEntry();
     const handOver = new FileGatewayHandOver(dir);
     const ports = world.ports();
     const host = hostWith(handOver);
@@ -390,7 +393,7 @@ describe('mint-media-credential: nothing secret in any output', () => {
       });
     try {
       const world = new World();
-      world.entry = ENTRY as RegisterEntry;
+      world.entry = gatewayEntry();
       const real = new FileGatewayHandOver(dir);
       let crashing = true;
       const crashyHandOver: GatewayHandOver = {
@@ -411,7 +414,7 @@ describe('mint-media-credential: nothing secret in any output', () => {
       const done = await executeOnboarding(APPROVAL.approvalId, ports);
       expect(done.status).toBe('complete');
 
-      const secret = (await real.read(TENANT))!.secret;
+      const secret = (await real.read(ENTRY.tenantId))!.secret;
       expect(secret.length).toBe(43);
       const captured = [
         ...written,
