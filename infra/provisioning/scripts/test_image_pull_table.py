@@ -1,12 +1,13 @@
-"""Tests for image_pull_table: fixtures red then green, and the real tree.
+"""Tests for image_pull_table: fixtures, the real tree, and the other trees.
 
-Run by infra-provisioning-scripts-ci.yml (job "test", the step that runs
-`python3 -m unittest discover -s scripts -p 'test_*.py'`, from the working
-directory infra/provisioning), which picks up every test_*.py in this folder.
+Run by infra-provisioning-scripts-ci.yml, step "Run provisioning scripts'
+unit tests", from infra/provisioning. The shared-infra and github-workflows
+tests are skipped unless their tree variable is set for the run.
 """
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +21,10 @@ def write(root: Path, rel: str, text: str) -> None:
     target = root / rel
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
+
+
+def site_pairs(report: table.Report) -> set[tuple[str, str]]:
+    return {(s.path, s.name) for s in report.sites}
 
 
 class PullSiteFixtureTests(unittest.TestCase):
@@ -40,8 +45,8 @@ class PullSiteFixtureTests(unittest.TestCase):
                 table.REPO_GHOST,
                 "deploy/stack.yml",
                 "demo-edge",
-                table.ROUTE_HOST_PULL,
-                table.CRED_READ_KEY,
+                table.ROUTE_NOT_PULL,
+                table.CRED_NONE_NO_PULL,
                 "fixture",
             )
             green = table.check({table.REPO_GHOST: root}, rows=(row,))
@@ -55,8 +60,8 @@ class PullSiteFixtureTests(unittest.TestCase):
                 table.REPO_GHOST,
                 "gone/x.yml",
                 "mail-collector",
-                table.ROUTE_HOST_PULL,
-                table.CRED_READ_KEY,
+                table.ROUTE_NOT_PULL,
+                table.CRED_NONE_NO_PULL,
                 "fixture",
             )
             red = table.check({table.REPO_GHOST: root}, rows=(row,))
@@ -81,16 +86,17 @@ class PullSiteFixtureTests(unittest.TestCase):
             for rel, text in uses.items():
                 write(root, rel, text + "\n")
             report = table.check({table.REPO_GHOST: root}, rows=())
-            found = {(s.path, s.name) for s in report.sites}
-            expected = {
-                ("a/job.sh", "drain-sidecar"),
-                ("b/config.json", "portal-apps"),
-                ("c/role.j2", "db-recovery"),
-                ("d/driver.ts", "mail-collector"),
-                ("e/unit.service", "demo-edge"),
-                ("f/example.env.example", "portal-apps"),
-            }
-            self.assertEqual(found, expected)
+            self.assertEqual(
+                site_pairs(report),
+                {
+                    ("a/job.sh", "drain-sidecar"),
+                    ("b/config.json", "portal-apps"),
+                    ("c/role.j2", "db-recovery"),
+                    ("d/driver.ts", "mail-collector"),
+                    ("e/unit.service", "demo-edge"),
+                    ("f/example.env.example", "portal-apps"),
+                },
+            )
 
     def test_not_counted_kinds_give_no_site(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -105,6 +111,7 @@ class PullSiteFixtureTests(unittest.TestCase):
                 "x/notes.js": "const I = 'ghcr.io/branchleft/drain-sidecar';\n",
                 ".image-scan-exemptions.json": '{"image": "ghcr.io/branchleft/db-recovery"}\n',
                 "x/mirror.yml": "image: ghcr.io/branchleft/mailgun-shim\n",
+                "x/plain-notes": "image: ghcr.io/branchleft/demo-edge\n",
             }
             for rel, text in quiet.items():
                 write(root, rel, text)
@@ -112,20 +119,162 @@ class PullSiteFixtureTests(unittest.TestCase):
             self.assertEqual(report.sites, ())
             self.assertTrue(report.ok)
 
+    def test_double_dash_and_html_comment_lines_are_uses(self) -> None:
+        # Red without the narrowed comment rule: these two lines were skipped.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, "run/flags.sh", "  --image ghcr.io/branchleft/mail-collector\n")
+            write(root, "run/page.j2", "<!-- ghcr.io/branchleft/demo-edge -->\n")
+            report = table.check({table.REPO_GHOST: root}, rows=())
+            self.assertEqual(
+                site_pairs(report),
+                {("run/flags.sh", "mail-collector"), ("run/page.j2", "demo-edge")},
+            )
 
-class RealTreeTests(unittest.TestCase):
-    def test_ghost_platform_tree_has_a_row_for_every_use(self) -> None:
-        root = table.default_ghost_root()
-        report = table.check({table.REPO_GHOST: root})
+    def test_dockerfile_env_and_shebang_files_are_counted(self) -> None:
+        # Red without the file-kind rules: none of these four files was read.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, "img/Dockerfile", "FROM ghcr.io/branchleft/db-recovery:v1\n")
+            write(
+                root,
+                "img/Dockerfile.prod",
+                "COPY --from=ghcr.io/branchleft/drain-sidecar /x /y\n",
+            )
+            write(root, "env/.env.prod", "IMAGE=ghcr.io/branchleft/demo-edge\n")
+            write(
+                root,
+                "bin/tool",
+                "#!/bin/sh\ndocker pull ghcr.io/branchleft/mail-collector\n",
+            )
+            write(root, "bin/notes", "docker pull ghcr.io/branchleft/portal-apps\n")
+            report = table.check({table.REPO_GHOST: root}, rows=())
+            self.assertEqual(
+                site_pairs(report),
+                {
+                    ("img/Dockerfile", "db-recovery"),
+                    ("img/Dockerfile.prod", "drain-sidecar"),
+                    ("env/.env.prod", "demo-edge"),
+                    ("bin/tool", "mail-collector"),
+                },
+            )
+
+    def test_names_match_without_regard_to_case(self) -> None:
+        # Red without case-insensitive matching: this line matched nothing.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(
+                root,
+                "up/job.yml",
+                "image: GHCR.IO/BranchLeft/Portal-Apps@" + DIGEST + "\n",
+            )
+            report = table.check({table.REPO_GHOST: root}, rows=())
+            self.assertEqual(site_pairs(report), {("up/job.yml", "portal-apps")})
+
+
+class DeclaredRowTests(unittest.TestCase):
+    def _release_tree(self, root: Path) -> None:
+        write(
+            root,
+            "rr/release.yml",
+            'case "$name" in\n  portal-apps) workflow=x.yml ;;\nesac\n'
+            'sh verify.sh "ghcr.io/branchleft/$name@$digest"\n',
+        )
+
+    def test_declared_row_is_green_without_a_literal_use(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._release_tree(root)
+            row = table.Row(
+                table.REPO_GHOST,
+                "rr/release.yml",
+                "portal-apps",
+                table.ROUTE_CI_READ,
+                table.CRED_RUN_TOKEN,
+                "fixture",
+                declared=True,
+                how="built from a variable",
+            )
+            report = table.check({table.REPO_GHOST: root}, rows=(row,))
+            self.assertTrue(report.ok, "\n".join(report.lines()))
+            self.assertEqual(report.sites, ())
+
+    def test_declared_row_is_red_when_file_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            row = table.Row(
+                table.REPO_GHOST,
+                "rr/gone.yml",
+                "portal-apps",
+                table.ROUTE_CI_READ,
+                table.CRED_RUN_TOKEN,
+                "fixture",
+                declared=True,
+                how="built from a variable",
+            )
+            report = table.check({table.REPO_GHOST: Path(tmp)}, rows=(row,))
+            self.assertEqual(report.stale, (row,))
+
+    def test_declared_row_is_red_when_bare_name_is_not_a_whole_word(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, "rr/release.yml", "name=portal-apps-extra\n")
+            row = table.Row(
+                table.REPO_GHOST,
+                "rr/release.yml",
+                "portal-apps",
+                table.ROUTE_CI_READ,
+                table.CRED_RUN_TOKEN,
+                "fixture",
+                declared=True,
+                how="built from a variable",
+            )
+            report = table.check({table.REPO_GHOST: root}, rows=(row,))
+            self.assertEqual(report.stale, (row,))
+
+
+class OtherTreeEnvironmentTests(unittest.TestCase):
+    def test_variable_set_adds_the_tree_to_the_scan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            trees = table.trees_from_environment(
+                {table.SHARED_TREE_ENV: tmp}, Path("/unused")
+            )
+            self.assertEqual(trees[table.REPO_SHARED], Path(tmp))
+            self.assertNotIn(table.REPO_WORKFLOWS, trees)
+
+    def test_variable_unset_leaves_the_tree_out(self) -> None:
+        trees = table.trees_from_environment({}, Path("/unused"))
+        self.assertEqual(set(trees), {table.REPO_GHOST})
+        report = table.check(trees)
+        self.assertIn(
+            f"not scanned: {table.REPO_SHARED} (no tree given)", report.lines()
+        )
+
+    def test_shared_infra_rows_are_held_when_its_tree_is_given(self) -> None:
+        raw = os.environ.get(table.SHARED_TREE_ENV, "")
+        if not raw:
+            self.skipTest(
+                f"{table.SHARED_TREE_ENV} not set: shared-infra rows were not checked in this run"
+            )
+        report = table.check({table.REPO_SHARED: Path(raw)})
         self.assertEqual(report.unnamed, (), "\n".join(report.lines()))
         self.assertEqual(report.stale, (), "\n".join(report.lines()))
 
-    def test_other_repositories_are_reported_as_not_scanned(self) -> None:
+    def test_github_workflows_rows_are_held_when_its_tree_is_given(self) -> None:
+        raw = os.environ.get(table.WORKFLOWS_TREE_ENV, "")
+        if not raw:
+            self.skipTest(
+                f"{table.WORKFLOWS_TREE_ENV} not set: github-workflows rows were not checked in this run"
+            )
+        report = table.check({table.REPO_WORKFLOWS: Path(raw)})
+        self.assertEqual(report.unnamed, (), "\n".join(report.lines()))
+        self.assertEqual(report.stale, (), "\n".join(report.lines()))
+
+
+class RealTreeTests(unittest.TestCase):
+    def test_ghost_platform_tree_has_a_row_for_every_use(self) -> None:
         report = table.check({table.REPO_GHOST: table.default_ghost_root()})
-        self.assertEqual(report.not_scanned, (table.REPO_SHARED, table.REPO_WORKFLOWS))
-        text = "\n".join(report.lines())
-        self.assertIn("not scanned: shared-infra", text)
-        self.assertIn("not scanned: github-workflows", text)
+        self.assertEqual(report.unnamed, (), "\n".join(report.lines()))
+        self.assertEqual(report.stale, (), "\n".join(report.lines()))
 
 
 class TableShapeTests(unittest.TestCase):
@@ -138,8 +287,8 @@ class TableShapeTests(unittest.TestCase):
             self.assertFalse(row.path.startswith("/"), row.path)
             self.assertNotIn("..", row.path.split("/"))
 
-    def test_no_duplicate_rows(self) -> None:
-        keys = [(r.repo, r.path, r.name) for r in table.ROWS]
+    def test_no_duplicate_literal_rows(self) -> None:
+        keys = [(r.repo, r.path, r.name) for r in table.ROWS if not r.declared]
         self.assertEqual(len(keys), len(set(keys)))
 
 
