@@ -190,25 +190,39 @@ describe('the tier a verdict falls in', () => {
 
 describe('the sealed-item series', () => {
   const SEALED = 'scanning_storage_tier_two_sealed_timestamp_seconds';
-  const seriesFor = (text: string, item: number): string | undefined =>
-    text.split('\n').find((line) => line.startsWith(`${SEALED}{`) && line.includes(`item="${item}"`));
+  const sealedLines = (text: string): string[] =>
+    text.split('\n').filter((line) => line.startsWith(`${SEALED}{`));
+  const lineFor = (text: string, item: number): string | undefined =>
+    sealedLines(text).find((line) => line.includes(`item="${item}"`));
 
-  it('writes a series for the item a tier-two match seals', async () => {
+  it('writes one line for the item a tier-two match seals, shared by its copies', async () => {
     const { adapter, metrics } = build();
-    await storeAll(adapter, PROCESSED, OTHER);
+    await storeAll(adapter, PROCESSED, ORIGINAL, VARIANT, OTHER);
     await adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
-    expect(seriesFor(metrics.render(), 1)).toMatch(/ \d+$/);
+    const text = metrics.render();
+    expect(sealedLines(text)).toHaveLength(1);
+    expect(lineFor(text, 1)).toMatch(/ \d+$/);
   });
 
-  it('is written again by a second adapter over the same quarantine, with no new match', async () => {
+  it('writes the same one line from a second adapter over the same quarantine, with no new match', async () => {
     const first = build();
-    await storeAll(first.adapter, PROCESSED, OTHER);
+    await storeAll(first.adapter, PROCESSED, ORIGINAL, VARIANT, OTHER);
     await first.adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
-    const before = seriesFor(first.metrics.render(), 1);
-    expect(before).toBeDefined();
+    const before = sealedLines(first.metrics.render());
+    expect(before).toHaveLength(1);
 
     const restarted = build();
-    expect(seriesFor(restarted.metrics.render(), 1)).toBe(before);
+    expect(sealedLines(restarted.metrics.render())).toEqual(before);
+  });
+
+  it('gives a second matched upload item 2, so two lines', async () => {
+    const { adapter, metrics } = build();
+    await storeAll(adapter, PROCESSED, ORIGINAL, VARIANT, OTHER);
+    await adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
+    await adapter.applyVerdict(digestBytes(OTHER.bytes), EXACT_CSAM);
+    const text = metrics.render();
+    expect(sealedLines(text)).toHaveLength(2);
+    expect(lineFor(text, 2)).toMatch(/ \d+$/);
   });
 });
 
