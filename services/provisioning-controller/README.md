@@ -245,6 +245,25 @@ on approval; the relay that copies it is built in shared-infra, and the `ownersF
 controller read it is switched on there, by the role's gate, once the pinned bundle reads the key); the edge steps need the `edgeEntry` section (below), or no program serves them; `confirm-register-assignment` goes through the fallback, having no program of its own. The host needs the owner script and node installed before the `owner` verb
 works; until a role does, the step is recorded failed as `program-missing`.
 
+### The storage gateway's mint (`src/storageGatewayHost.ts`, `src/storageGatewayAdmin.ts`, `src/gatewayHandOver.ts`)
+
+The `storage-gateway` entry point serves `mint-media-credential` and refuses every other step by name. It is configured by the `storageGateway` section, which needs `dbEntry` (its hand-over directory holds these copies too). Absent the section, the entry point is the configured program or a refusal, as before.
+
+- `adminUrl`: the gateway admin interface's origin, `https://host[:port]`; no path, query or user.
+- `caFile`: an absolute path to the CA (PEM) the admin certificate must chain to. A file with no certificate block in it is refused by name before any request; a damaged certificate fails the connection, and the system's own trusted roots are never used.
+- `keyFile`: an absolute path to the controller's Ed25519 private key (PEM, PKCS#8), read by path at each use. Make one with `openssl genpkey -algorithm ed25519`; give its public half to the gateway as the `provisioning-controller` caller key.
+
+Ownership, for both `caFile` and `keyFile`: each must be owned by the user the controller runs as, not by root or anyone else, even where the controller could read a root-owned file. The key must have no group or other access at all. The CA must not be writable by group or others. Anything else is refused by name.
+- `uploadCeilingMib`: the ceiling every mint carries, a whole number from 1 to 5120.
+
+A mint runs in this order. If the hand-over already holds the tenant's copy, the step is done and nothing is sent. Otherwise any leftover copy is removed, the folder's keys are disabled, one key is minted, and its answer is held. The gateway gives a secret in one answer only, so a run that died after the mint and before the hand-over leaves one live key after the next run: that run disables the folder first. The copy is keyed by tenant, taken from the step's key, because the step's inputs carry no slot.
+
+`generatedSecrets.ts` fills `GHOST_STORAGE_GATEWAY_KEY_ID` and `GHOST_STORAGE_GATEWAY_SECRET` from that copy only. A template that names either refuses when no copy is held, and a literal for either is refused; neither is ever a random value. `delivered` discards the copy after the host confirms the secrets file.
+
+The names of the secrets a gateway customer's template holds follow in a separate change. The section is not read until configured, so nothing here runs before then.
+
+If the state file is lost, the mint runs again: the folder's keys are disabled and a new key is minted. But the site's secrets are already on the host, so the render step finds them in place, sends nothing and discards the new key. The site keeps the old key, which the gateway has now disabled, so uploads are refused until the secrets are replaced by hand. A guard against this comes with the change that names the gateway's keys in a customer's template; it is not built here.
+
 ### The tenant edge's entry point (`src/edgeEntryHost.ts`, `src/edgeHostnames.ts`)
 
 `EdgeEntryHost` serves the `edge` entry point's two onboarding and departure steps over the same
