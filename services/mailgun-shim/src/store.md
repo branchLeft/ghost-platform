@@ -379,9 +379,14 @@ temporary failures at that sending domain in a row:
    from the store's own record of when each was recorded.
 2. The count is the number of distinct messages among the `failed` events with
    severity `temporary` recorded strictly after that start. A message is its
-   queue row (`events.queue_id`, the report's `id`); an event written before
-   `queue_id` existed falls back to its `emailId`, then to the event itself.
-   Five reports about one sign-in message are one message.
+   queue row (`events.queue_id`, the report's `id`). An event written before
+   `queue_id` existed is keyed by its `emailId`. An event with neither has no
+   message identity and is not counted: an old sign-in report no longer counts,
+   and the old reports are not a message of their own. Five reports about one
+   sign-in message, recorded since the column, are one message.
+   Upgrade effect: an old newsletter report counts by its email id; a newsletter
+   counts twice only if its reports straddle the upgrade (some keyed by email id,
+   some by queue row).
 3. The query stops at the fifth distinct message (`LIMIT 5`), so it never reads
    further than that.
 

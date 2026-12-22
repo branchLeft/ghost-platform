@@ -145,6 +145,50 @@ export const REPEATED_TEMPORARY_FAILURE_LIMIT = 5;
 
 const log = createLogger();
 
+/**
+ * The latest delivery to one address at one domain: the count reads it first.
+ * Exported so the index test can explain the statement the store runs.
+ */
+export function latestDeliveryQuery(q: Db | Tx, domain: string, recipient: string) {
+  return q
+    .select({ at: max(events.timestamp) })
+    .from(events)
+    .where(
+      and(eq(events.domain, domain), eq(events.recipient, recipient), eq(events.type, 'delivered'))
+    );
+}
+
+/**
+ * Distinct message keys of one address's temporary failures recorded after
+ * `resetAt`, at most REPEATED_TEMPORARY_FAILURE_LIMIT, so the query stops there.
+ * An event with neither a queue row nor an email id has no message identity
+ * (written before queue_id existed, sign-in mail), so it is not counted.
+ * Exported so the index test can explain the statement the store runs.
+ */
+export function temporaryFailureKeysQuery(
+  q: Db | Tx,
+  domain: string,
+  recipient: string,
+  resetAt: number
+) {
+  return q
+    .selectDistinct({
+      key: sql<string>`coalesce('q:' || ${events.queueId}, 'e:' || ${events.emailId})`,
+    })
+    .from(events)
+    .where(
+      and(
+        eq(events.domain, domain),
+        eq(events.recipient, recipient),
+        eq(events.type, 'failed'),
+        eq(events.severity, 'temporary'),
+        or(isNotNull(events.queueId), isNotNull(events.emailId)),
+        gt(events.timestamp, resetAt)
+      )
+    )
+    .limit(REPEATED_TEMPORARY_FAILURE_LIMIT);
+}
+
 export function isLeaseId(value: string): boolean {
   return LEASE_ID_PATTERN.test(value);
 }
@@ -463,40 +507,12 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
         and(eq(suppressionRemovals.domain, domain), eq(suppressionRemovals.recipient, recipient))
       )
       .get();
-    const delivery = q
-      .select({ at: max(events.timestamp) })
-      .from(events)
-      .where(
-        and(
-          eq(events.domain, domain),
-          eq(events.recipient, recipient),
-          eq(events.type, 'delivered')
-        )
-      )
-      .get();
+    const delivery = latestDeliveryQuery(q, domain, recipient).get();
     const resetAt = Math.max(
       removal?.removedAt ?? Number.NEGATIVE_INFINITY,
       delivery?.at ?? Number.NEGATIVE_INFINITY
     );
-    // The query itself stops at the fifth distinct message (LIMIT), so it never
-    // reads further than that; the (domain, recipient, timestamp) index serves it.
-    const keys = q
-      .selectDistinct({
-        key: sql<string>`coalesce('q:' || ${events.queueId}, 'e:' || ${events.emailId}, 'v:' || ${events.seq})`,
-      })
-      .from(events)
-      .where(
-        and(
-          eq(events.domain, domain),
-          eq(events.recipient, recipient),
-          eq(events.type, 'failed'),
-          eq(events.severity, 'temporary'),
-          gt(events.timestamp, resetAt)
-        )
-      )
-      .limit(REPEATED_TEMPORARY_FAILURE_LIMIT)
-      .all();
-    return keys.length;
+    return temporaryFailureKeysQuery(q, domain, recipient, resetAt).all().length;
   }
 
   /**
