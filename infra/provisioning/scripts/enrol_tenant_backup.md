@@ -18,11 +18,40 @@ closed:
 
 ```text
 enrol_tenant_backup.py --tenant SLUG --tenant-config STACK_FILE
+enrol_tenant_backup.py --tenant SLUG --controller-record RECORD
+enrol_tenant_backup.py --tenant SLUG --from-database-server
 ```
+
+Exactly one of the three sources is given; giving two, or none, is a usage
+refusal (exit 2) before anything is read.
 
 `STACK_FILE` is the tenant's own Pulumi stack file. It must hold exactly
 one `<project>-infra:slug:` line, and that slug must equal `--tenant` and
 pass the repository's one slug rule (`backup_worker.validate_tenant_name`).
+
+`RECORD` is the controller's own record of the tenant (root's, not writable
+by group or others), which must name exactly one entry for the tenant's
+database.
+
+`--from-database-server` asks the database server whether a database named
+exactly `backup_worker.tenant_database_name(SLUG)` exists, before any key,
+file, list or spare object is touched. The question uses the worker
+environment file (`--worker-env-file`) and the same `mysql` client, TLS
+options and password passing as the backup worker's dial-in transport. The
+name is compared exactly, byte for byte: it is written into the question as
+a hex literal, so it is never read as SQL or as a pattern, and every name the
+server reports is compared again in the program. Its answer is:
+
+- one such database: the enrolment goes on as for the other sources;
+- none, or a name that differs only in case or by a wildcard: refused
+  (exit 1), nothing changed;
+- the server cannot be asked (no connection, a refused login, no answer
+  within 10 seconds, or an answer that cannot be read): exit 7, nothing
+  changed, the next run tries again.
+
+Its messages never hold the password, the host address or the client's
+output.
+
 Every other path has a root-only default and an override flag; see `--help`.
 
 This is the only enrolment entry point. It has no second dump path: the
@@ -62,7 +91,9 @@ The whole run holds a non-blocking exclusive lock, so a second enrolment is
 refused rather than interleaved. Everything before step 5 changes nothing.
 
 1. The caller is root; the slug is valid.
-2. The slug in the stack file is the one asked for.
+2. The source agrees with the tenant: the slug in the stack file is the one
+   asked for, the controller record names the tenant's database, or the
+   database server holds exactly that database (see above).
 3. Configuration is read and checked: the spare configuration (root-owned,
    `0600`, every name set); the worker and drill environment files; the
    identity directory (root-owned, `0700`); both lists; the pinned wrapping
@@ -157,13 +188,16 @@ database is bounded.
 | 4 | The stored first dump does not open with the tenant's own key, or another identity opens it; the listing is retracted |
 | 5 | Enrolled, but the first dump failed, was deferred, timed out or produced no new object; `ALERT` on stderr |
 | 6 | Rollback incomplete; `ALERT` names what is left behind |
-| 7 | The drill's listing or the spare store could not be reached; nothing changed; the next run tries again |
+| 7 | The drill's listing, the spare store or the database server could not be reached or asked, or its answer could not be read; nothing changed; the next run tries again |
 
 ## Seams
 
 `enrol(...)` takes `euid`, `owner_uid`, `group_gid`, `store`, `keygen`,
-`runner`, `start_dump` and `dump_reader`, so CI runs it as an ordinary user
-against real `age`, in-memory fake buckets and a fake `systemctl`.
+`runner`, `start_dump`, `dump_reader`, `from_database_server` and
+`database_query`, so CI runs it as an ordinary user against real `age`,
+in-memory fake buckets and a fake `systemctl`. `database_query(name)` gives
+the names the database server reports for `name`; without it the program asks
+the server itself.
 `S3SpareStore` is the production store on the repository's one SigV4
 implementation. The configuration file is described by
 `control/provision/enrol-tenant-backup.env.example`.

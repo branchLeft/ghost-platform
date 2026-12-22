@@ -74,7 +74,9 @@ including the lock-wait gauge's proxy nature under
 ## Enrolling a tenant
 
 A tenant is added to this loop by `enrol_tenant_backup.py`, run once as root
-on the control host with the tenant's slug and its own stack file. It mints
+on the control host with the tenant's slug and one source: its own stack file,
+the controller's record of it, or `--from-database-server`, which asks the
+database server whether the tenant's database exists. It mints
 the tenant's age key, keeps the private half in the identity directory the
 restore drill reads and, encrypted, in a private spare bucket, adds the
 tenant to the tenants and recipients files, and has the first dump taken by

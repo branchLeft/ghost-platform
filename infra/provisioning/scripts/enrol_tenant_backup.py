@@ -31,6 +31,7 @@ sys.path.insert(0, str(_REPO_ROOT / "control" / "provision"))
 
 import backup_recipients as br  # noqa: E402
 import backup_worker as bw  # noqa: E402
+import dial_in_transport as dit  # noqa: E402
 import install_backup_worker as ibw  # noqa: E402
 import media_backup_restore as mbr  # noqa: E402
 import restore_drill as rd  # noqa: E402
@@ -378,6 +379,107 @@ def list_file_problems(paths: Paths, *, owner_uid: int, group_gid: int | None, t
         pathlib.Path(paths.recipients_file), tenants, owner_uid=owner_uid, group_gid=group_gid
     )
     return problems
+
+
+DATABASE_QUERY_TIMEOUT_S = 10.0
+_WORKER_DATABASE_NAMES = (
+    "BACKUP_WORKER_DB_HOST",
+    "BACKUP_WORKER_MYSQL_USER",
+    "BACKUP_WORKER_MYSQL_SSL_CA",
+    "DB_DUMP_MYSQL_PWD",
+)
+
+
+class DatabaseAnswerError(Exception):
+    """The database server could not be asked, or its answer was not readable. The message
+    names no host, password or client output."""
+
+
+def database_lookup_sql(name: str) -> str:
+    """Exact and byte for byte. The name is a hex literal, so it is never read as SQL and
+    never as a LIKE pattern, and the server's collation cannot make a case difference match."""
+    return (
+        "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA "
+        f"WHERE BINARY SCHEMA_NAME = X'{name.encode('utf-8').hex()}';\n"
+    )
+
+
+def ask_database_server(
+    name: str, worker: Mapping[str, str], *, popen=subprocess.Popen, timeout: float = DATABASE_QUERY_TIMEOUT_S
+) -> list[str]:
+    """Asks the database server which database names it holds that match `name`, with the
+    client, TLS options and password passing of the backup worker's own dial-in transport.
+    Returns the names the server reports, one per line."""
+    missing = [key for key in _WORKER_DATABASE_NAMES if not worker.get(key)]
+    if missing:
+        raise Refusal(f"the worker environment does not set {', '.join(missing)}; nothing changed")
+    port = worker.get("BACKUP_WORKER_DB_PORT", "3306")
+    if not port.isdigit():
+        raise Refusal("the worker environment's database port is not a number; nothing changed")
+    factory = dit.bounded_snapshot.ClientFactory(
+        connection_args=[
+            "--host", worker["BACKUP_WORKER_DB_HOST"],
+            "--port", port,
+            "--user", worker["BACKUP_WORKER_MYSQL_USER"],
+            "--ssl-mode=VERIFY_CA",
+            "--ssl-ca", worker["BACKUP_WORKER_MYSQL_SSL_CA"],
+        ],
+        password=worker["DB_DUMP_MYSQL_PWD"],
+        env={"PATH": os.environ.get("PATH", _DEFAULT_PATH)},
+        popen=popen,
+    )
+    try:
+        process = factory.spawn(
+            "mysql",
+            ["--batch", "--skip-column-names", "--connect-timeout=5"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        raise DatabaseAnswerError("the mysql client cannot be started") from None
+    try:
+        output, _ = process.communicate(database_lookup_sql(name).encode("utf-8"), timeout=timeout)
+    except subprocess.TimeoutExpired:
+        dit.bounded_snapshot.kill_process(process)
+        raise DatabaseAnswerError("the database server did not answer in time") from None
+    if process.returncode != 0:
+        raise DatabaseAnswerError(
+            f"the database server refused the question or could not be reached (exit {process.returncode})"
+        )
+    try:
+        text = output.decode("utf-8")
+    except UnicodeDecodeError:
+        raise DatabaseAnswerError("the database server's answer is not text") from None
+    return [line for line in text.splitlines() if line]
+
+
+def database_is_present(tenant: str, names: Callable[[str], Sequence[str]]) -> None:
+    """Refuses unless the server holds exactly one database named as the tenant's own. Every
+    name the server reports is compared exactly here too, so a server that answers with a
+    case difference or a pattern is never taken for the database."""
+    name = bw.tenant_database_name(tenant)
+    try:
+        answer = list(names(name))
+    except Refusal:
+        raise
+    except DatabaseAnswerError as exc:
+        raise Refusal(f"{exc}; nothing changed; the next run tries again", EXIT_TRY_AGAIN) from None
+    except Exception as exc:  # noqa: BLE001 -- the class name only: a message could carry the host or the password
+        raise Refusal(
+            f"the database server could not be asked ({type(exc).__name__}); nothing changed; the next run tries again",
+            EXIT_TRY_AGAIN,
+        ) from None
+    matches = [found for found in answer if found == name]
+    if len(matches) > 1:
+        raise Refusal(
+            "the database server's answer names the tenant's database more than once; nothing changed; "
+            "the next run tries again",
+            EXIT_TRY_AGAIN,
+        )
+    if not matches:
+        raise Refusal(f"the database server holds no database named {name}; nothing changed")
 
 
 # ---------------------------------------------------------------------------
@@ -861,6 +963,7 @@ def _enrol(
     run: Runner,
     start_dump: Callable[[str], int] | None,
     dump_reader: DumpReader | None,
+    database_query: Callable[[str], Sequence[str]] | None,
 ) -> int:
     # 1. Root, and a slug the shared rule accepts.
     if euid != 0:
@@ -872,14 +975,15 @@ def _enrol(
 
     with _EnrolLock(paths.lock_path):
         # 2. The tenant is one the controller deployed (its own record, root-owned and not
-        #    writable by others), or the slug is the one in the tenant's own configuration.
+        #    writable by others), or the slug is the one in the tenant's own configuration, or
+        #    the database server holds the tenant's database. Nothing is changed before this.
         if controller_record is not None:
             info, raw_record = _read_regular_file(controller_record, what="the controller record")
             if info.st_uid != owner_uid or info.st_mode & 0o022:
                 raise Refusal("the controller record must be root's and not writable by group or others; nothing changed")
             controller_record_entry(raw_record, tenant)
-        else:
-            _, raw_stack = _read_regular_file(tenant_config or "", what="the tenant configuration")
+        elif tenant_config is not None:
+            _, raw_stack = _read_regular_file(tenant_config, what="the tenant configuration")
             configured = stack_slug(raw_stack)
             try:
                 bw.validate_tenant_name(configured)
@@ -887,6 +991,12 @@ def _enrol(
                 raise Refusal("the slug in the tenant configuration is not a valid tenant name; nothing changed") from None
             if configured != tenant:
                 raise Refusal("the slug in the tenant configuration is not the one asked for; nothing changed")
+        else:
+            # The database server is the only source left (enrol() allows exactly one).
+            worker = read_env_file(paths.worker_env, owner_uid=owner_uid, what="the worker environment")
+            names = database_query if database_query is not None else (lambda name: ask_database_server(name, worker))
+            database_is_present(tenant, names)
+            _say(f"{tenant}: its database is on the database server")
 
         # 3. Configuration, the lists, the pinned wrapping recipient.
         spare = load_spare_config(paths.spare_config, owner_uid=owner_uid)
@@ -1081,13 +1191,21 @@ def enrol(
     runner: Runner = subprocess.run,
     start_dump: Callable[[str], int] | None = None,
     dump_reader: DumpReader | None = None,
+    from_database_server: bool = False,
+    database_query: Callable[[str], Sequence[str]] | None = None,
 ) -> int:
-    """The whole enrolment; returns the exit code. The keyword arguments after
-    `paths` are the seams CI uses to run it without root, a bucket or systemd."""
+    """The whole enrolment; returns the exit code. Exactly one source is given: a tenant
+    configuration, a controller record, or the database server. The keyword arguments after
+    `paths` are the seams CI uses to run it without root, a bucket, a database or systemd;
+    `database_query(name)` returns the database names the server reports for `name`."""
     run = make_run(runner)
     try:
-        if (tenant_config is None) == (controller_record is None):
-            raise Refusal("give exactly one of a tenant configuration or a controller record; nothing changed", EXIT_USAGE)
+        given = [tenant_config is not None, controller_record is not None, from_database_server]
+        if sum(given) != 1:
+            raise Refusal(
+                "give exactly one of a tenant configuration, a controller record or the database server; nothing changed",
+                EXIT_USAGE,
+            )
         return _enrol(
             tenant=tenant,
             tenant_config=tenant_config,
@@ -1101,6 +1219,7 @@ def enrol(
             run=run,
             start_dump=start_dump,
             dump_reader=dump_reader,
+            database_query=database_query,
         )
     except RollbackIncomplete as exc:
         _alert(str(exc))
@@ -1125,6 +1244,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--controller-record",
         help="the controller's own record of the tenant (stack.json, root's, not writable by others)",
     )
+    source.add_argument(
+        "--from-database-server",
+        action="store_true",
+        help="ask the database server whether the tenant's database exists (its name comes from the slug)",
+    )
     parser.add_argument("--spare-config", default=DEFAULT_SPARE_CONFIG)
     parser.add_argument("--worker-env-file", default=DEFAULT_WORKER_ENV)
     parser.add_argument("--drill-env-file", default=DEFAULT_DRILL_ENV)
@@ -1146,6 +1270,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         tenant=args.tenant,
         tenant_config=args.tenant_config,
         controller_record=args.controller_record,
+        from_database_server=args.from_database_server,
         paths=paths,
     )
 
