@@ -48,6 +48,7 @@ describe('suppression removals: the file and the sweep', () => {
     client.close();
 
     const store: ShimStore = createSqliteStore(file);
+    store.addSuppression(DOMAIN, 'bounces', ADDRESS);
     store.removeSuppression(DOMAIN, 'bounces', ADDRESS, 50);
     store.close();
 
@@ -56,15 +57,27 @@ describe('suppression removals: the file and the sweep', () => {
 
   it('removing again updates the one row for the address', () => {
     const store = createSqliteStore(file);
+    store.addSuppression(DOMAIN, 'bounces', ADDRESS);
     store.removeSuppression(DOMAIN, 'bounces', ADDRESS, 50);
+    store.addSuppression(DOMAIN, 'bounces', ADDRESS);
     store.removeSuppression(DOMAIN, 'bounces', ADDRESS, 70);
     store.close();
 
     expect(removalRows(file)).toEqual([{ domain: DOMAIN, recipient: ADDRESS, removed_at: 70 }]);
   });
 
+  it('removing an address that was never suppressed writes no removal row', () => {
+    const store = createSqliteStore(file);
+    store.removeSuppression(DOMAIN, 'bounces', 'never@example.com', 50);
+    store.close();
+
+    expect(removalRows(file)).toEqual([]);
+  });
+
   it('a removal older than the event retention cutoff is swept with the events', () => {
     const store = createSqliteStore(file);
+    store.addSuppression(DOMAIN, 'bounces', 'old@example.com');
+    store.addSuppression(DOMAIN, 'bounces', 'recent@example.com');
     store.removeSuppression(DOMAIN, 'bounces', 'old@example.com', 10);
     store.removeSuppression(DOMAIN, 'bounces', 'recent@example.com', 30);
     store.pruneEvents(20);

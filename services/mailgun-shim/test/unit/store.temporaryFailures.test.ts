@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createSqliteStore,
   REPEATED_TEMPORARY_FAILURE_LIMIT,
@@ -129,19 +129,18 @@ describe('createSqliteStore — temporary failures in a row', () => {
     expect(store.isSuppressed(OTHER_DOMAIN, 'bounces', ADDRESS)).toBe(false);
   });
 
-  it('a delivery reported late but made earlier does not reset the count', () => {
-    failTimes(DOMAIN, ADDRESS, 4, 10);
-    // Recorded now, but its own event time (5) is before the four failures.
-    delivered(DOMAIN, ADDRESS, 5);
-
-    temporary(DOMAIN, ADDRESS, 14);
+  it('a report recorded after a delivery counts from that point', () => {
+    // A report carries no time of its own: the store orders by the time it records it.
+    delivered(DOMAIN, ADDRESS, 10);
+    failTimes(DOMAIN, ADDRESS, REPEATED_TEMPORARY_FAILURE_LIMIT, 11);
     expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(true);
   });
 
-  it('failures that happened before a delivery, reported after it, do not count', () => {
-    delivered(DOMAIN, ADDRESS, 50);
-    // Reported after the delivery, but their own event times (1 to 5) are before it.
-    failTimes(DOMAIN, ADDRESS, 5, 1);
+  it('a failure recorded at exactly the time of a delivery does not count', () => {
+    delivered(DOMAIN, ADDRESS, 20);
+    for (let i = 0; i < REPEATED_TEMPORARY_FAILURE_LIMIT; i += 1) {
+      temporary(DOMAIN, ADDRESS, 20);
+    }
     expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(false);
   });
 
@@ -179,6 +178,7 @@ describe('createSqliteStore — temporary failures in a row', () => {
 
     it('removing again moves the removal time forward', () => {
       failTimes(DOMAIN, ADDRESS, REPEATED_TEMPORARY_FAILURE_LIMIT - 1, 51);
+      store.addSuppression(DOMAIN, 'bounces', ADDRESS);
       store.removeSuppression(DOMAIN, 'bounces', ADDRESS, 60);
 
       failTimes(DOMAIN, ADDRESS, REPEATED_TEMPORARY_FAILURE_LIMIT - 1, 61);
@@ -187,5 +187,125 @@ describe('createSqliteStore — temporary failures in a row', () => {
       temporary(DOMAIN, ADDRESS, 65);
       expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(true);
     });
+  });
+});
+
+describe('temporary failures — messages with no email id (sign-in, welcome)', () => {
+  let store: ShimStore;
+  let messages = 0;
+
+  /** Queues one sign-in message (no email id), claims and acks it. */
+  function signIn(recipient: string, now: number) {
+    messages += 1;
+    const batchId = `signin-${messages}`;
+    store.enqueueBatch({
+      batchId,
+      domain: DOMAIN,
+      emailId: null,
+      payload: PAYLOAD,
+      recipients: [recipient],
+      now,
+    });
+    const row = store.claimForDrain(now, 30, 10).find((r) => r.batchId === batchId);
+    if (!row) {
+      throw new Error('expected the sign-in message to be drained');
+    }
+    store.ackDrain([{ id: row.id, drainCount: row.drainCount }], now);
+    return { id: row.id, drainCount: row.drainCount };
+  }
+
+  function report(sent: { id: string; drainCount: number }, now: number): void {
+    store.recordOutcomes([{ ...sent, outcome: 'failed', severity: 'temporary' }], now);
+  }
+
+  beforeEach(() => {
+    store = createSqliteStore(':memory:');
+    messages = 0;
+  });
+
+  afterEach(() => {
+    store.close();
+  });
+
+  it('five temporary reports on one sign-in message do not suppress the address', () => {
+    const sent = signIn(ADDRESS, 10);
+    for (let i = 0; i < REPEATED_TEMPORARY_FAILURE_LIMIT; i += 1) {
+      report(sent, 11 + i);
+    }
+    expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(false);
+  });
+
+  it('two sign-in messages with three reports each do not suppress the address', () => {
+    const first = signIn(ADDRESS, 10);
+    const second = signIn(ADDRESS, 10);
+    for (let i = 0; i < 3; i += 1) {
+      report(first, 11 + i);
+      report(second, 11 + i);
+    }
+    expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(false);
+  });
+
+  it('five different sign-in messages suppress the address', () => {
+    for (let i = 0; i < REPEATED_TEMPORARY_FAILURE_LIMIT; i += 1) {
+      report(signIn(ADDRESS, 10 + i), 11 + i);
+    }
+    expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(true);
+  });
+
+  it('the same report sent again after a failed retry counts once', () => {
+    const sent = signIn(ADDRESS, 10);
+    report(sent, 11);
+    report(sent, 12);
+    for (let i = 0; i < REPEATED_TEMPORARY_FAILURE_LIMIT - 2; i += 1) {
+      report(signIn(ADDRESS, 20 + i), 21 + i);
+    }
+    expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(false);
+
+    report(signIn(ADDRESS, 40), 41);
+    expect(store.isSuppressed(DOMAIN, 'bounces', ADDRESS)).toBe(true);
+  });
+});
+
+describe('temporary failures — the log line', () => {
+  let store: ShimStore;
+
+  beforeEach(() => {
+    store = createSqliteStore(':memory:');
+  });
+
+  afterEach(() => {
+    store.close();
+    vi.restoreAllMocks();
+  });
+
+  it('writes one suppression line with the reason and the domain, never the address', () => {
+    const writes: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+      writes.push(String(chunk));
+      return true;
+    });
+    for (let i = 0; i < REPEATED_TEMPORARY_FAILURE_LIMIT + 2; i += 1) {
+      store.enqueueBatch({
+        batchId: `log-${i}`,
+        domain: DOMAIN,
+        emailId: `log-email-${i}`,
+        payload: PAYLOAD,
+        recipients: [ADDRESS],
+        now: i,
+      });
+      const row = store.claimForDrain(i, 30, 10).find((r) => r.batchId === `log-${i}`);
+      if (row) {
+        store.ackDrain([{ id: row.id, drainCount: row.drainCount }], i);
+        store.recordOutcomes(
+          [{ id: row.id, drainCount: row.drainCount, outcome: 'failed', severity: 'temporary' }],
+          i
+        );
+      }
+    }
+    const lines = writes.filter((line) => line.includes('address_suppressed'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('"domain":"tenant.example.com"');
+    expect(lines[0]).toContain('"reason":"repeated_temporary_failures"');
+    expect(lines[0]).not.toContain(ADDRESS);
   });
 });

@@ -83,12 +83,24 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "queue_id": {
+          "name": "queue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
         "idx_events_domain_seq": {
           "name": "idx_events_domain_seq",
           "columns": ["domain", "seq"],
+          "isUnique": false
+        },
+        "idx_events_recipient_time": {
+          "name": "idx_events_recipient_time",
+          "columns": ["domain", "recipient", "timestamp"],
           "isUnique": false
         }
       },

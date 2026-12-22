@@ -48,8 +48,16 @@ export const events = sqliteTable(
     timestamp: real('timestamp').notNull(),
     errorCode: integer('error_code'),
     errorMessage: text('error_message'),
+    // The queue row a report is about (queue_recipients.id): the message's own
+    // identity, which counts a message once. Null for events written before it.
+    // Not part of the public event shape. See store.md#temporary-failures-in-a-row.
+    queueId: text('queue_id'),
   },
-  (table) => [index('idx_events_domain_seq').on(table.domain, table.seq)]
+  (table) => [
+    index('idx_events_domain_seq').on(table.domain, table.seq),
+    // The temporary-failure walk reads one address's events at one domain.
+    index('idx_events_recipient_time').on(table.domain, table.recipient, table.timestamp),
+  ]
 );
 
 export const suppressions = sqliteTable(
