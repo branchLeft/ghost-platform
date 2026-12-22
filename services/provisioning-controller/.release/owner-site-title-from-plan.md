@@ -1,4 +1,4 @@
 ---
 bump: none
 ---
-The owner step takes the site title from the publication name the plan carries when there is one, and from the stack file as before when there is not; no plan carries one yet, so what an operator sees is unchanged.
+The controller uses a stored publication name as a new site's title when the plan gives one, and keeps the stack file's title otherwise; no plan gives one yet, so nothing an operator sees changes today.
