@@ -4,10 +4,13 @@
 # to vitest, so `prove.sh test-local/attach.local.test.ts` runs the attach proof alone.
 #
 # First, an upgrade rehearsal on one database. The previous sign-in service version starts on a
-# fresh database and a person is made and signs in; that version stops; the pinned version starts
-# on the same database with start-from-setup, as production runs it, and the same person, the
-# reconciler's check, a password reset and an invitation are proven again. The rest of the proof
-# then runs on the pinned version.
+# fresh database and a person is made and signs in; a copy of the database is taken the way
+# production's backup takes it; that version stops; the pinned version starts on the same database
+# with start-from-setup, as production runs it, and the same person, the reconciler's check, a
+# password reset and an invitation are proven again. A probe then starts the previous version on the
+# upgraded database, with nothing restored, and records whether it runs there. The way back is
+# proven next: the copy is restored and the previous version starts on it. The pinned version starts
+# on the restored copy too. The rest of the proof then runs on the pinned version.
 #
 # Creates no cloud resource and leaves nothing behind (volumes included).
 set -euo pipefail
@@ -27,6 +30,8 @@ PROOF_SMTP_USER="noreply@proof.test"
 PROOF_SMTP_PASSWORD="$(openssl rand -hex 16)"
 PROOF_STATE_DIR="$(mktemp -d)"
 chmod 777 "$PROOF_STATE_DIR"
+# The copy of the zitadel database, taken before the version changes. Readable by this user only.
+DATABASE_COPY="$PROOF_STATE_DIR/zitadel-before-upgrade.sql.gz"
 export PROOF_DB_PASSWORD PROOF_ZITADEL_DB_PASSWORD PROOF_MASTERKEY PROOF_ZITADEL_PORT PROOF_STATE_DIR
 export PROOF_SMTP_USER PROOF_SMTP_PASSWORD PROOF_SINK_PORT
 
@@ -43,20 +48,100 @@ trap cleanup EXIT
 "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
 
 # The image has no shell or curl, and its own `ready` subcommand probes over
-# TLS, so readiness is read from the published port instead. The label names the
-# start in the log, with how long it took.
-wait_ready() {
-  local label="$1" started="$SECONDS"
-  for _ in $(seq 1 120); do
-    if curl -fsS "http://localhost:${PROOF_ZITADEL_PORT}/debug/ready" >/dev/null 2>&1 && [ -s "$PROOF_STATE_DIR/reconciler.pat" ]; then
-      echo "${label}: ready after $((SECONDS - started))s"
+# TLS, so readiness is read from the published port instead.
+# Waits up to $1 seconds for the service to answer and to hold its reconciler token. It returns a
+# status and never exits, so the caller decides what a time-out means.
+ready_within() {
+  local limit="$1" started="$SECONDS"
+  while [ $((SECONDS - started)) -lt "$limit" ]; do
+    if curl -fsS --max-time 5 "http://localhost:${PROOF_ZITADEL_PORT}/debug/ready" >/dev/null 2>&1 && [ -s "$PROOF_STATE_DIR/reconciler.pat" ]; then
       return 0
     fi
     sleep 2
   done
+  return 1
+}
+
+# The label names the start in the log, with how long it took. The optional second argument is the
+# window in seconds (default 120). A time-out fails the script.
+wait_ready() {
+  local label="$1" limit="${2:-120}" started="$SECONDS"
+  if ready_within "$limit"; then
+    echo "${label}: ready after $((SECONDS - started))s"
+    return 0
+  fi
   "${compose[@]}" logs zitadel | tail -30
   echo "${label}: Zitadel did not become ready" >&2
   exit 1
+}
+
+# Copies the zitadel database the way production's backup does. Run while the previous version is
+# still up, after its person is made, so the copy holds that person.
+copy_database() {
+  (
+    umask 077
+    "${compose[@]}" exec -T db pg_dump -U postgres -d zitadel --no-owner --no-acl | gzip > "$DATABASE_COPY"
+  )
+  chmod 600 "$DATABASE_COPY"
+}
+
+# Runs one probe case in its own vitest run, selected by name. A failure is recorded on its line and
+# never stops the script: this call is an `if` condition, so set -e does not apply inside it.
+probe_case() {
+  local what="$1" name="$2"
+  if PROOF_UPGRADE_PHASE=probe pnpm exec vitest run --config vitest.local.config.ts test-local/upgrade.local.test.ts -t "$name"; then
+    echo "probe: ${what}: yes"
+  else
+    echo "probe: ${what}: no"
+    PROBE_OK=no
+  fi
+}
+
+# The probe: the previous version on the upgraded database, with nothing restored. Whether it runs
+# there is not known in advance, so every answer is recorded and none fails the script. It is
+# the evidence for whether production may start the previous version by itself on a changed database.
+probe_previous_on_upgraded() {
+  local started="$SECONDS"
+  PROBE_OK=yes
+  PROOF_ZITADEL_IMAGE="$PREVIOUS_ZITADEL_IMAGE" "${compose[@]}" up --detach
+  if ! ready_within 120; then
+    echo "probe: the previous version on the upgraded database: did not become ready"
+    "${compose[@]}" logs --tail 20 zitadel || true
+    echo "probe: the previous version runs correctly on the upgraded database: no"
+    return 0
+  fi
+  echo "probe: the previous version on the upgraded database: ready after $((SECONDS - started))s"
+  probe_case "the reconciler's check finds nothing to change" "probe reconciler check"
+  probe_case "a password reset email is sent" "probe password reset"
+  probe_case "an invitation reaches a new person" "probe invitation"
+  echo "probe: the previous version runs correctly on the upgraded database: ${PROBE_OK}"
+}
+
+# The way back: the database is dropped and made again, and the copy loads as the service's own
+# login, so its tables belong to that login. Each statement runs on its own. Any failure fails the script.
+restore_copy() {
+  local started="$SECONDS"
+  "${compose[@]}" stop zitadel
+  "${compose[@]}" exec -T db psql -X -q -U postgres -d postgres -v ON_ERROR_STOP=1 -c "drop database zitadel with (force)"
+  "${compose[@]}" exec -T db psql -X -q -U postgres -d postgres -v ON_ERROR_STOP=1 -c "create database zitadel owner zitadel"
+  { printf 'set role zitadel;\n'; gunzip -c "$DATABASE_COPY"; } | "${compose[@]}" exec -T db psql -X -q -U postgres -d zitadel -v ON_ERROR_STOP=1
+  echo "restore of the copy: ready after $((SECONDS - started))s"
+}
+
+# The previous version starts on the restored copy. The person made before the upgrade signs in, the
+# person invited after the upgrade is gone, and so is the person invited during the probe.
+go_back_on_copy() {
+  PROOF_ZITADEL_IMAGE="$PREVIOUS_ZITADEL_IMAGE" "${compose[@]}" up --detach
+  wait_ready "previous version on the restored copy" 90
+  PROOF_UPGRADE_PHASE=back pnpm exec vitest run --config vitest.local.config.ts test-local/upgrade.local.test.ts
+}
+
+# The pinned version starts on the restored copy, so the rest of the proof runs on it again.
+start_pinned_on_copy() {
+  "${compose[@]}" stop zitadel
+  unset PROOF_ZITADEL_IMAGE
+  "${compose[@]}" up --detach
+  wait_ready "pinned version on the restored copy" 90
 }
 
 export ZITADEL_URL="http://localhost:${PROOF_ZITADEL_PORT}"
@@ -68,6 +153,7 @@ export PROOF_ZITADEL_IMAGE="$PREVIOUS_ZITADEL_IMAGE"
 "${first_start[@]}" up --detach
 wait_ready "previous version, first start"
 PROOF_UPGRADE_PHASE=before pnpm exec vitest run --config vitest.local.config.ts test-local/upgrade.local.test.ts
+copy_database
 
 # 2. The pinned version starts on that database, login only, with start-from-setup. The
 # compose file's default image is the pinned one, so unsetting the override selects it.
@@ -86,5 +172,13 @@ echo "the service's database login is not a superuser"
 
 PROOF_UPGRADE_PHASE=after pnpm exec vitest run --config vitest.local.config.ts test-local/upgrade.local.test.ts
 
-# 3. The rest of the proof, on the pinned version.
+# 3. The probe, then the way back, on the copy taken before the upgrade.
+probe_previous_on_upgraded
+restore_copy
+go_back_on_copy
+
+# 4. The pinned version starts again on the restored copy, so upgrading a second time is proven too.
+start_pinned_on_copy
+
+# 5. The rest of the proof, on the pinned version.
 pnpm exec vitest run --config vitest.local.config.ts "$@"
