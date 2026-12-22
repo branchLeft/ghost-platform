@@ -238,8 +238,6 @@ COPY --from=themes /var/lib/ghost/bundled-theme-pins.txt /var/lib/ghost/bundled-
 #   behaviour, and the base's own entrypoint still finds it as `gosu`.
 # - pnpm's content store: a build-time download cache (about 560 MB). The
 #   running tree under versions/ does not read it.
-# - TypeScript's native compiler: a Go binary in a peer dependency tree that
-#   nothing loads at runtime (Ghost ships its core compiled).
 # - npm: the Node image's own package manager, with its own bundled
 #   dependency tree. Nothing in this image runs it: Ghost starts with
 #   `node current/index.js`, and the entrypoint never calls npm or npx.
@@ -250,7 +248,6 @@ COPY --from=themes /var/lib/ghost/bundled-theme-pins.txt /var/lib/ghost/bundled-
 RUN apk add --no-cache 'zlib>=1.4' su-exec \
     && ln -sf /sbin/su-exec /usr/local/bin/gosu \
     && rm -rf /var/lib/ghost/.pnpm-store \
-    && find /var/lib/ghost/versions -type d -path '*/node_modules/.pnpm/@typescript+typescript-*' -prune -exec rm -rf '{}' + \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
     && rm -rf /usr/local/lib/ghost-cli /usr/local/bin/ghost
 
