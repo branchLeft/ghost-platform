@@ -23,10 +23,12 @@ points it at one.
   `prospect` only and is neither the owner's nor a tenant's. One tenant role
   serves MVP (one login per tenant); a second role is a new entry in
   `src/desired.ts` and one grant row, not a new shape.
-- **A verified address for prospects.** The prospect application's verifier is
-  built with `requireVerifiedAddress`: the token must carry `email` with
-  `email_verified` true, or it is refused. The tenant portal asks the same of a customer
-  who signs in as a prospect, and keeps no address. The console never reads one.
+- **A confirmed address for prospects.** An access token carries no address, so the
+  prospect application's verifier is wrapped in `withConfirmedAddress`: once the token
+  has passed, the sign-in service is asked who it belongs to (`/oidc/v1/userinfo`), and
+  the answer must hold the same subject and an address with `email_verified` true, or
+  the sign-in is refused. The tenant portal asks the same of a customer who signs in as
+  a prospect, and keeps no address. The console never reads one.
 - **One organisation per tenant**, named `tenant-<slug>`, plus the owner's own
   organisation. The tenant a request belongs to comes from its verified token and
   nothing else: the organisation it carries or, for a customer who signed up (all in

@@ -30,8 +30,8 @@ token carries picks one (`src/tenant/admission.ts`):
   customers share that organisation, so the tenant is the one this person's own subject
   signed up (`TenantDb.scopeForSignup`). It works from the sign-up on, before any
   approval, and stops when the sign-up lapses or the tenant is erased. The sign-in
-  service must have confirmed their address (the portal asks for the `email` scope for
-  this alone, and keeps no address in its session).
+  service must have confirmed their address (the portal asks for the `email` scope and
+  asks the service for this alone, and keeps no address in its session).
 - **A user of an organisation the register names**, holding `tenant-admin` there
   (`TenantDb.scopeForOrganisation`). The prospect organisation is never looked up this
   way, even if a register row names it.

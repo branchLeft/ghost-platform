@@ -6,6 +6,7 @@ import { desiredState, ROLE_OWNER, ROLE_PROSPECT, ROLE_TENANT_ADMIN } from '../s
 import { managementClient } from '../src/management.js';
 import { reconcile } from '../src/reconcile.js';
 import type { Outputs } from '../src/reconcile.js';
+import { withConfirmedAddress } from '../src/confirmedAddress.js';
 import { createTokenVerifier } from '../src/verifier.js';
 import { api, createUser, instanceUrl, projectGrantId, signIn } from './signin.js';
 import type { TestUser } from './signin.js';
@@ -44,20 +45,28 @@ const verifierFor = (clientId: string, requiredRole: string, orgId: string) =>
     clientId,
     requiredRole,
     allowedOrgIds: new Set([orgId]),
-    // As the front door and the portal ask it of a customer.
-    requireVerifiedAddress: requiredRole === ROLE_PROSPECT,
     leewaySeconds: 30,
   });
 
+/** As the front door and the portal ask it of a customer: the address must be confirmed too. */
+const customerVerifier = (clientId: string) =>
+  withConfirmedAddress(verifierFor(clientId, ROLE_PROSPECT, prospectOrgId), {
+    issuer: instanceUrl,
+  });
+
 /** Signs in by typing the email address, as the customer does; never by the user's id. */
-async function signInByAddress(host: string, clientId: string): Promise<string> {
+async function signInByAddress(
+  host: string,
+  clientId: string,
+  extraScopes: readonly string[] = ['email']
+): Promise<string> {
   const outcome = await signIn({
     clientId,
     redirectUri: `https://${host}.proof.test/auth/callback`,
     projectId: outputs.projectId,
     user: customer,
     loginName: address,
-    extraScopes: ['email'],
+    extraScopes,
   });
   if (outcome.token === undefined) throw new Error(`refused: ${outcome.refusal ?? 'no reason'}`);
   return outcome.token;
@@ -80,14 +89,22 @@ describe('a customer with one login', () => {
   it('signs in to the front door and to the portal by email address, as the same person', async () => {
     const frontdoorClient = outputs.clientIds.prospect;
     if (frontdoorClient === undefined) throw new Error('no front door client');
-    const front = await verifierFor(frontdoorClient, ROLE_PROSPECT, prospectOrgId).verify(
+    const front = await customerVerifier(frontdoorClient).verify(
       await signInByAddress('front', frontdoorClient)
     );
-    const portal = await verifierFor(outputs.clientIds.portal, ROLE_PROSPECT, prospectOrgId).verify(
+    const portal = await customerVerifier(outputs.clientIds.portal).verify(
       await signInByAddress('portal', outputs.clientIds.portal)
     );
-    expect(front).toMatchObject({ ok: true, orgId: prospectOrgId, subject: customer.userId });
-    expect(portal).toMatchObject({ ok: true, orgId: prospectOrgId, subject: customer.userId });
+    const same = { ok: true, orgId: prospectOrgId, subject: customer.userId, address };
+    expect(front).toEqual(same);
+    expect(portal).toEqual(same);
+  });
+
+  it('is refused when the sign-in service gives no address, though the token itself passes', async () => {
+    const { portal } = outputs.clientIds;
+    const token = await signInByAddress('portal', portal, []);
+    expect((await verifierFor(portal, ROLE_PROSPECT, prospectOrgId).verify(token)).ok).toBe(true);
+    expect((await customerVerifier(portal).verify(token)).ok).toBe(false);
   });
 
   it('holds neither the tenant role nor the owner role, so the other checks refuse it', async () => {

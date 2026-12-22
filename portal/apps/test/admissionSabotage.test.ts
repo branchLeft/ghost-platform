@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { bindTenant, type TenantScope } from 'ghost-platform-portal-data/tenant';
 import * as real from '../src/tenant/admission.js';
-import { CLIENT_PORTAL, ISSUER, jwks, mint, NOW, PROSPECT_ORG } from './idp.js';
+import { CLIENT_PORTAL, FakeIssuer, ISSUER, jwks, mint, NOW, PROSPECT_ORG } from './idp.js';
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
 
 // Each rule that keeps one customer out of another's tenant is broken on its own in a copy
@@ -28,6 +28,7 @@ const admissionOf = (module: AdmissionModule): real.Admission =>
     leewaySeconds: 30,
     clock: () => NOW,
     fetchKeys: async () => jwks,
+    fetch: new FakeIssuer().fetch,
   });
 
 const verdict = async (
@@ -113,8 +114,8 @@ describe('an account whose address is not confirmed is nobody’s', () => {
   it('red: without the rule, it is admitted', async () => {
     const mutant = await importSabotaged<AdmissionModule>(
       'admissionWithoutConfirmedAddress',
-      'requireVerifiedAddress: true',
-      'requireVerifiedAddress: false',
+      'await confirmed.verify(token)',
+      'await bySignup.verify(token)',
       SOURCE
     );
     expect(await verdict(mutant, PROSPECT_ORG, 'prospect', false)).toBe(true);

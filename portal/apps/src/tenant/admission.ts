@@ -4,6 +4,7 @@ import {
   ROLE_TENANT_ADMIN,
   type TokenVerifier,
   type TokenVerifierOptions,
+  withConfirmedAddress,
 } from 'ghost-platform-identity/dist/index.js';
 import type { TenantScope } from 'ghost-platform-portal-data/tenant';
 import type { Signed } from '../shell/app.js';
@@ -16,8 +17,10 @@ export interface AdmissionReader {
 
 export interface AdmissionOptions extends Omit<
   TokenVerifierOptions,
-  'requiredRole' | 'allowedOrgIds' | 'requireVerifiedAddress'
+  'requiredRole' | 'allowedOrgIds'
 > {
+  /** How the sign-in service is asked whether a customer's address is confirmed. */
+  readonly fetch?: typeof fetch;
   /**
    * The organisation every customer signs up into. Absent (the sign-in service has not
    * been given one yet), nobody is admitted by their sign-up.
@@ -46,7 +49,7 @@ export interface Admission {
  * if a register row names it, or one row would admit every customer to one tenant.
  */
 export function createAdmission(reader: AdmissionReader, options: AdmissionOptions): Admission {
-  const { prospectOrgId, ...shared } = options;
+  const { prospectOrgId, fetch, ...shared } = options;
   const byOrganisation = createTokenVerifier({
     ...shared,
     requiredRole: ROLE_TENANT_ADMIN,
@@ -66,12 +69,12 @@ export function createAdmission(reader: AdmissionReader, options: AdmissionOptio
     ...shared,
     requiredRole: ROLE_PROSPECT,
     allowedOrgIds: new Set([prospectOrgId]),
-    requireVerifiedAddress: true,
   });
+  const confirmed = withConfirmedAddress(bySignup, { issuer: shared.issuer, fetch });
   return {
     verifier: {
       verify: async (token) => {
-        const customer = await bySignup.verify(token);
+        const customer = await confirmed.verify(token);
         const verdict = customer.ok ? customer : await byOrganisation.verify(token);
         // The address has done its work here; the portal keeps none in its sessions.
         return verdict.ok ? { ok: true, orgId: verdict.orgId, subject: verdict.subject } : verdict;

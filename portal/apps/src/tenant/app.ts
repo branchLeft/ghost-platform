@@ -93,6 +93,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     leewaySeconds: 30,
     clock: options.clock,
     fetchKeys: options.fetchKeys,
+    fetch: options.fetch,
   });
   const now = (): Date =>
     new Date((options.clock ?? (() => Math.floor(Date.now() / 1000)))() * 1000);
@@ -173,7 +174,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
       : { clientLimit: { trustedProxies: options.trustedProxies } }),
     bind: admission.bind,
     rebindEachRequest: true,
-    // A customer is admitted only with an address the sign-in service has confirmed.
+    // Without this scope the sign-in service gives no address, and no customer is admitted.
     extraScopes: ['email'],
     landing: async (scope) => {
       const own = await options.db.ownRegistration(scope);
