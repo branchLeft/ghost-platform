@@ -221,9 +221,13 @@ describe('createHttpGhostExportClient', () => {
     close = listening.close;
     const tokens = fakeTokens();
 
-    await expect(
-      createHttpGhostExportClient(tokens, 5000, 300).fetchContentAndSettings(listening.baseUrl)
-    ).rejects.toThrow(BreakGlassSessionError);
+    const failure: unknown = await createHttpGhostExportClient(tokens, 5000, 300)
+      .fetchContentAndSettings(listening.baseUrl)
+      .catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(BreakGlassSessionError);
+    // Ghost's own refusal, not the abort of an attempt cut off by the deadline.
+    expect(String(failure)).toContain('answered 403');
+    expect(String(failure)).toContain('Authorization failed');
 
     expect(listening.requests.some((r) => r.url.startsWith('/ghost/api/admin/db/'))).toBe(false);
     const signIns = listening.requests.filter((r) => r.url.startsWith('/ghost/?bl_break_glass='));

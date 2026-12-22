@@ -107,12 +107,17 @@ async function waitForSessionReady(
         signal: controller.signal,
         redirect: 'manual',
       });
-      lastStatus = response.status;
-      lastBody = await response.text();
+      const body = await response.text();
       if (response.status === 200) return;
+      lastStatus = response.status;
+      lastBody = body;
     } catch (err) {
-      lastStatus = 0;
-      lastBody = `(request failed: ${String(err)})`;
+      // An attempt this client cut off says nothing about Ghost, so it never
+      // replaces an answer Ghost did give.
+      if (!controller.signal.aborted || lastStatus === 0) {
+        lastStatus = 0;
+        lastBody = `(request failed: ${String(err)})`;
+      }
     } finally {
       clearTimeout(timer);
     }
