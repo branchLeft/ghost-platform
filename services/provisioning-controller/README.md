@@ -262,7 +262,7 @@ A mint runs in this order. If the hand-over already holds the tenant's copy, the
 
 The names of the secrets a gateway customer's template holds follow in a separate change. The section is not read until configured, so nothing here runs before then.
 
-If the state file is lost, the executor asks the mint's entry point whether a recorded mint still holds (`holds`). It holds while a copy is held, or while the app host says the site has its secrets, and then nothing is sent. It does not hold when neither is true, so the mint runs again, and the render step gets the key it mints. A throw from `holds` counts as not holding: the step then runs, asks the app host itself, and fails before anything is sent, if the host still cannot be asked. Any other step on the entry point always holds.
+If the state file is lost, the mint runs again in the order above, and a site that already has its secrets is done. When the mint is recorded, the executor asks its entry point whether it still holds (`holds`). It holds while a copy is held, or while the app host says the site has its secrets, and then nothing is sent. It does not hold when neither is true, so the mint runs again, and the render step gets the key it mints. A throw from `holds` counts as not holding: the step then runs, asks the app host itself, and fails before anything is sent, if the host still cannot be asked. Any other step on the entry point always holds.
 
 A site whose secrets file lacks the gateway's two names (a site set up before its template named them) is done by the mint too, because the app host says it has its secrets. The app host's judge refuses a stack that names a secret its secrets file lacks, so `render-compose-file` stops by name for that site. The mint itself sends nothing.
 
