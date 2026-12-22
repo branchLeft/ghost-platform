@@ -1,11 +1,22 @@
+import { execFile as execFileCb } from 'node:child_process';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpsServer } from 'node:https';
+import { promisify } from 'node:util';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { executeOnboarding, type RegisterEntry } from '../../src/index.js';
+import {
+  composeHostPorts,
+  executeOnboarding,
+  parseRunConfig,
+  type RegisterEntry,
+  type SlotKeys,
+} from '../../src/index.js';
+
+const execFile = promisify(execFileCb);
 import { FileGatewayHandOver, tenantOf, type GatewayHandOver } from '../../src/gatewayHandOver.js';
 import { GeneratedTenantEntryInputs, PLACEHOLDER_PREFIX } from '../../src/generatedSecrets.js';
 import type { DatabaseHandOver } from '../../src/dbHandOver.js';
@@ -132,6 +143,31 @@ const loopbackWire: AdminWire = {
     }),
 };
 
+/** The gateway's real admin handler, over the test's credential store and controller key. */
+function gatewayHandler() {
+  return createAdminHandler(
+    createAdminInterface({
+    auth: {
+      callerKeys: {
+        'provisioning-controller': publicKeyFromRaw(
+          Buffer.from(controller.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32))
+        ),
+        'erasure-job': publicKeyFromRaw(
+          Buffer.from(erasure.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32))
+        ),
+      },
+      replayWindowSeconds: 300,
+      nonces: createInMemoryNonceStore(),
+      processStartSeconds: Math.floor(Date.now() / 1000) - 3600,
+      nowMs: () => Date.now(),
+    },
+    store: store as never,
+    master: MASTER,
+    logger: { admin: () => undefined },
+    })
+  );
+}
+
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'gateway-mint-'));
   chmodSync(dir, 0o700);
@@ -140,27 +176,7 @@ beforeEach(async () => {
   chmodSync(keyFile, 0o600);
   store = new MemoryCredentialStore();
   wireLog.length = 0;
-  const handler = createAdminHandler(
-    createAdminInterface({
-      auth: {
-        callerKeys: {
-          'provisioning-controller': publicKeyFromRaw(
-            Buffer.from(controller.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32))
-          ),
-          'erasure-job': publicKeyFromRaw(
-            Buffer.from(erasure.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32))
-          ),
-        },
-        replayWindowSeconds: 300,
-        nonces: createInMemoryNonceStore(),
-        processStartSeconds: Math.floor(Date.now() / 1000) - 3600,
-        nowMs: () => Date.now(),
-      },
-      store: store as never,
-      master: MASTER,
-      logger: { admin: () => undefined },
-    })
-  );
+  const handler = gatewayHandler();
   server = createServer(handler);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   port = (server.address() as AddressInfo).port;
@@ -438,5 +454,90 @@ describe('tenantOf', () => {
     expect(() => tenantOf({ ...mintRequest(), key: `${TENANT}/render-host-secrets` })).toThrow(
       PermanentStepError
     );
+  });
+});
+
+// The configured chain: a configuration read by parseRunConfig, composed by composeHostPorts, and a
+// mint over real HTTPS to the gateway's listener, trusting only the configured CA.
+describe('the configured chain: a parsed configuration reaches a mint at the gateway', () => {
+  const KEY_PATH = '/etc/controller/entry_key';
+  const KNOWN = '/etc/controller/known_hosts';
+  const PINNED = [
+    'stricthostkeychecking true',
+    'batchmode yes',
+    'identitiesonly yes',
+    `userknownhostsfile ${KNOWN}`,
+    'globalknownhostsfile /dev/null',
+    `identityfile ${KEY_PATH}`,
+  ];
+
+  it('mints through the configured section, and holds the copy where the step reads it', async () => {
+    const certPath = join(dir, 'gateway-cert.pem');
+    const certKeyPath = join(dir, 'gateway-cert-key.pem');
+    await execFile('openssl', [
+      'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+      '-keyout', certKeyPath, '-out', certPath, '-days', '1', '-subj', '/CN=localhost',
+      '-addext', 'subjectAltName=DNS:localhost',
+    ]);
+    const https = createHttpsServer(
+      { key: readFileSync(certKeyPath), cert: readFileSync(certPath) },
+      gatewayHandler()
+    );
+    await new Promise<void>((resolve) => https.listen(0, 'localhost', resolve));
+    const gatewayPort = (https.address() as AddressInfo).port;
+    try {
+      const handOverDir = join(dir, 'hand-over');
+      mkdirSync(handOverDir, { mode: 0o700 });
+      chmodSync(handOverDir, 0o700);
+      const sshProgram = join(dir, 'ssh');
+      writeFileSync(
+        sshProgram,
+        `#!/bin/sh\nif [ "$1" = "-G" ]; then printf '%s\\n' ${PINNED.map((l) => `'${l}'`).join(' ')}; fi\nexit 0\n`
+      );
+      chmodSync(sshProgram, 0o755);
+
+      const config = parseRunConfig({
+        stateFile: join(dir, 'state.jsonl'),
+        approvalsFile: join(dir, 'approvals.json'),
+        registerFile: join(dir, 'register.json'),
+        hosts: {},
+        sshEntry: {
+          keyFile: KEY_PATH,
+          knownHostsFile: KNOWN,
+          sshConfigFile: '/etc/controller/ssh_config',
+          jumpHops: [{ user: 'jumper', host: 'edge1.example.test' }],
+          target: { user: 'tenant-entry', host: 'app1.example.test' },
+          inputs: { secretsFile: '/etc/controller/secrets.json', stackFile: '/etc/controller/stack.json' },
+          sshProgram,
+        },
+        dbEntry: {
+          target: { user: 'tenantdb', host: 'db1.example.test' },
+          handOverDir,
+        },
+        storageGateway: {
+          adminUrl: `https://localhost:${gatewayPort}`,
+          caFile: certPath,
+          keyFile,
+          uploadCeilingMib: 5,
+        },
+      });
+      const inputs = {} as TenantEntryInputs;
+      const keys = {} as SlotKeys;
+      const hosts = await composeHostPorts(config, { PATH: '/usr/bin:/bin' }, {
+        tenantEntryInputs: inputs,
+        slotKeys: keys,
+      });
+      expect(hosts['storage-gateway']).toBeInstanceOf(StorageGatewayHost);
+
+      await hosts['storage-gateway'].run(mintRequest());
+
+      const active = store.activeFor(FOLDER);
+      expect(active).toHaveLength(1);
+      const held = await new FileGatewayHandOver(handOverDir).read(TENANT);
+      expect(held?.keyId).toBe(active[0]?.keyId);
+      expect(held?.secret).toBe(deriveTenantSecret(MASTER, held!.keyId));
+    } finally {
+      await new Promise<void>((resolve) => https.close(() => resolve()));
+    }
   });
 });
