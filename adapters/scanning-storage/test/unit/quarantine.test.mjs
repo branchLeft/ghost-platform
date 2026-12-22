@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const require = createRequire(import.meta.url);
 const {
@@ -149,6 +149,7 @@ describe('sealRefusal', () => {
       tier: 'two',
       action: 'seal',
       sealedAt: '2026-11-20T10:00:00.000Z',
+      item: 1,
       evidence: digest,
     });
   });
@@ -418,24 +419,25 @@ describe('listSealedItems', () => {
     quarantinePath = path.join(tmpDir, 'quarantine');
   });
 
-  // Seals the bytes of `text` under their own digest, at `at` when given.
-  const seal = (text, sealVerdict = verdict, at = undefined) =>
+  // Seals the bytes of `text` under their own digest, at `at` and with `item`
+  // when given.
+  const seal = (text, sealVerdict = verdict, at = undefined, item = undefined) =>
     sealRefusal(quarantinePath, digestOf(text), Buffer.from(text), sealVerdict, digestBytes, {
       now: () => at ?? new Date().toISOString(),
+      item,
     });
 
-  // A fresh copy of the module, as a restarted process would load it.
-  function loadAfterRestart() {
-    delete require.cache[require.resolve('../../src/quarantine.js')];
-    return require('../../src/quarantine.js');
-  }
+  // The claim files in the directory, sorted by name.
+  const claimFiles = async () =>
+    (await fs.readdir(quarantinePath)).filter((n) => n.endsWith('.claim')).sort();
 
-  it('numbers two seals 1 and 2, and lists both with their sealedAt, sorted', async () => {
+  it('numbers two seals 1 and 2, claims both, and lists both sorted', async () => {
     await seal('first', verdict, FIRST_AT);
     await seal('second', verdict, SECOND_AT);
 
     expect(readRefusal(quarantinePath, digestOf('first')).item).toBe(1);
     expect(readRefusal(quarantinePath, digestOf('second')).item).toBe(2);
+    expect(await claimFiles()).toEqual(['sealed-item-1.claim', 'sealed-item-2.claim']);
     expect(listSealedItems(quarantinePath)).toEqual({
       items: [
         { item: 1, sealedAt: FIRST_AT },
@@ -445,41 +447,93 @@ describe('listSealedItems', () => {
     });
   });
 
-  it('a restarted process lists the same numbers and seals on from them', async () => {
+  it('takes the number after a claim file made by hand before the seal', async () => {
+    await fs.mkdir(quarantinePath, { recursive: true });
+    await fs.writeFile(path.join(quarantinePath, 'sealed-item-1.claim'), '');
+
+    await seal('first');
+    expect(readRefusal(quarantinePath, digestOf('first')).item).toBe(2);
+  });
+
+  it('after every claim file is deleted, takes one more than the highest item', async () => {
+    await seal('first');
+    await seal('second');
+    for (const name of await claimFiles()) {
+      await fs.rm(path.join(quarantinePath, name));
+    }
+
+    await seal('third');
+    expect(readRefusal(quarantinePath, digestOf('third')).item).toBe(3);
+  });
+
+  it('a second call over the same directory lists the same numbers and seals on', async () => {
     await seal('first', verdict, FIRST_AT);
     await seal('second', verdict, SECOND_AT);
 
-    const restarted = loadAfterRestart();
-    expect(restarted.listSealedItems(quarantinePath)).toEqual({
+    expect(listSealedItems(quarantinePath)).toEqual({
       items: [
         { item: 1, sealedAt: FIRST_AT },
         { item: 2, sealedAt: SECOND_AT },
       ],
       skipped: 0,
     });
-    await restarted.sealRefusal(
-      quarantinePath,
-      digestOf('third'),
-      Buffer.from('third'),
-      verdict,
-      digestBytes
-    );
-    expect(restarted.readRefusal(quarantinePath, digestOf('third')).item).toBe(3);
-  });
-
-  it('after the counter file is deleted, the next seal gets 3, not 1', async () => {
-    await seal('first');
-    await seal('second');
-    await fs.rm(path.join(quarantinePath, 'sealed-items.json'));
-
     await seal('third');
     expect(readRefusal(quarantinePath, digestOf('third')).item).toBe(3);
   });
 
-  it('a tier-one freeze gets no item and is not listed', async () => {
+  it('a seal given an item carries it and takes no claim', async () => {
+    await seal('first');
+    const second = digestOf('second');
+    await sealRefusal(quarantinePath, second, Buffer.from('second'), verdict, digestBytes, {
+      item: 1,
+    });
+
+    expect(readRefusal(quarantinePath, second).item).toBe(1);
+    expect(await claimFiles()).toEqual(['sealed-item-1.claim']);
+  });
+
+  it('lists one entry per item, with the earliest sealedAt of its records', async () => {
+    await seal('a', verdict, SECOND_AT, 1);
+    await seal('b', verdict, FIRST_AT, 1);
+    await seal('c', verdict, '2026-11-22T10:00:00.000Z', 1);
+
+    expect(listSealedItems(quarantinePath)).toEqual({
+      items: [{ item: 1, sealedAt: FIRST_AT }],
+      skipped: 0,
+    });
+  });
+
+  it('still seals when no number can be claimed; the next list numbers it', async () => {
+    const real = fsSync.writeFileSync;
+    const spy = vi.spyOn(fsSync, 'writeFileSync').mockImplementation((file, ...rest) => {
+      if (String(file).endsWith('sealed-item-1.claim')) {
+        const err = new Error('EACCES: permission denied');
+        err.code = 'EACCES';
+        throw err;
+      }
+      return real(file, ...rest);
+    });
+    try {
+      await seal('first', verdict, FIRST_AT);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(readRefusal(quarantinePath, digestOf('first')).item).toBeUndefined();
+    expect(await fs.readFile(path.join(quarantinePath, digestOf('first')))).toEqual(
+      Buffer.from('first')
+    );
+    expect(listSealedItems(quarantinePath)).toEqual({
+      items: [{ item: 1, sealedAt: FIRST_AT }],
+      skipped: 0,
+    });
+  });
+
+  it('a tier-one freeze gets no item, takes no claim, and is not listed', async () => {
     await seal('frozen', freeze);
 
     expect(readRefusal(quarantinePath, digestOf('frozen')).item).toBeUndefined();
+    expect(await claimFiles()).toEqual([]);
     expect(listSealedItems(quarantinePath)).toEqual({ items: [], skipped: 0 });
   });
 
@@ -513,19 +567,20 @@ describe('listSealedItems', () => {
     });
   });
 
-  it('sealing the same digest twice keeps its first number', async () => {
+  it('sealing the same digest twice keeps its number and takes no second claim', async () => {
     await seal('first');
     await seal('second');
     await seal('first');
 
     expect(readRefusal(quarantinePath, digestOf('first')).item).toBe(1);
     expect(listSealedItems(quarantinePath).items.map((i) => i.item)).toEqual([1, 2]);
+    expect(await claimFiles()).toEqual(['sealed-item-1.claim', 'sealed-item-2.claim']);
   });
 
-  it('the orphan sweep never removes the counter file', async () => {
+  it('the orphan sweep leaves claim files alone', async () => {
     await seal('first');
     const logger = { error() {} };
     sweepOrphans(quarantinePath, { minAgeMs: 0, now: () => Date.now() + 120_000, logger });
-    expect(await fs.readdir(quarantinePath)).toContain('sealed-items.json');
+    expect(await claimFiles()).toEqual(['sealed-item-1.claim']);
   });
 });
