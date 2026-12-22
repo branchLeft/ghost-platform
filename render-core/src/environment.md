@@ -219,6 +219,16 @@ sources, with nothing to switch it back on: a reader without a picture shows
 Ghost's initial avatar instead. A consumer gets the key when it raises its pin
 on this package.
 
+## Welcome email
+
+Ghost's set-up route (`authentication/setup/`) sends its own welcome email
+unless its config key `sendWelcomeEmail` is false (`core/server/auth/setup.js`
+reads it with `config.get`). The platform sets the owner's password, so that
+email would name a password the owner never chose. `tenantEnvironment()`
+renders `sendWelcomeEmail=false` for every kind of tenant, trial (demo)
+included, under both widget sources. A consumer gets the key when it raises its
+pin on this package.
+
 ## Widget origin
 
 Ghost loads six front-end widgets (Portal, search, comments, the announcement

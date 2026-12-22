@@ -45,6 +45,7 @@
     "privacy__useGravatar",
     "privacy__useUpdateCheck",
     "security__allowWebhookInternalIPs",
+    "sendWelcomeEmail",
     "signupForm__url",
     "sodoSearch__styles",
     "sodoSearch__url",

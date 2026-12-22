@@ -82,6 +82,12 @@
     "reason": "Turns Ghost's Gravatar lookup off for every tenant; the 5.0.0 render did not set it, so the blog's members saw a Gravatar picture built from a hash of their address, and now see Ghost's initial avatar."
   },
   {
+    "id": "welcome-email-off",
+    "status": "intended",
+    "paths": ["compose.services.ghost-a.environment.sendWelcomeEmail"],
+    "reason": "Turns Ghost's own welcome email off for every tenant; the 5.0.0 render did not set it, so a site's set-up sent its owner an email Ghost wrote, which named a password the owner never chose. Now the platform sends no such email."
+  },
+  {
     "id": "owner-address-secret",
     "status": "intended",
     "paths": ["secrets.GHOST_OWNER_EMAIL"],

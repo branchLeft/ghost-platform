@@ -687,6 +687,10 @@ export function tenantEnvironment(
     // would send every signed-in reader's hash to a third party. Off for every
     // kind of tenant, under both widget sources. See environment.md#gravatar.
     privacy__useGravatar: false,
+    // Ghost's set-up route sends its own welcome email unless this is off; the
+    // platform sets the owner's password, so no welcome email is wanted for any
+    // kind of tenant. Ghost reads it from config only (core/server/auth/setup.js).
+    sendWelcomeEmail: false,
     logging__transports: '["stdout"]',
   };
 
