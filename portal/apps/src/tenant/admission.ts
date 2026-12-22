@@ -37,7 +37,8 @@ export interface Admission {
  * - A customer, by the one login they made to sign up. It lives in the prospect
  *   organisation, which every customer shares, so that organisation names no tenant:
  *   the tenant is the one the person's own subject signed up. It is there from the
- *   moment they sign up, before any approval.
+ *   moment they sign up, before any approval. Their address must be confirmed: an
+ *   account anybody can make proves nothing until then.
  * - A user of an organisation the register names, holding the tenant role there.
  *
  * The organisation the signed token carries picks the way, never the request, and the
@@ -65,12 +66,15 @@ export function createAdmission(reader: AdmissionReader, options: AdmissionOptio
     ...shared,
     requiredRole: ROLE_PROSPECT,
     allowedOrgIds: new Set([prospectOrgId]),
+    requireVerifiedAddress: true,
   });
   return {
     verifier: {
       verify: async (token) => {
         const customer = await bySignup.verify(token);
-        return customer.ok ? customer : byOrganisation.verify(token);
+        const verdict = customer.ok ? customer : await byOrganisation.verify(token);
+        // The address has done its work here; the portal keeps none in its sessions.
+        return verdict.ok ? { ok: true, orgId: verdict.orgId, subject: verdict.subject } : verdict;
       },
     },
     bind: ({ orgId, subject }) =>

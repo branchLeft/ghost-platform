@@ -232,6 +232,13 @@
       "when": 1797300000000,
       "tag": "0032_controller_fact",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797400000000,
+      "tag": "0033_signup_expiry_own_records",
+      "breakpoints": true
     }
   ]
 }

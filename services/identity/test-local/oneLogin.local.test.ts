@@ -44,6 +44,8 @@ const verifierFor = (clientId: string, requiredRole: string, orgId: string) =>
     clientId,
     requiredRole,
     allowedOrgIds: new Set([orgId]),
+    // As the front door and the portal ask it of a customer.
+    requireVerifiedAddress: requiredRole === ROLE_PROSPECT,
     leewaySeconds: 30,
   });
 
@@ -55,6 +57,7 @@ async function signInByAddress(host: string, clientId: string): Promise<string> 
     projectId: outputs.projectId,
     user: customer,
     loginName: address,
+    extraScopes: ['email'],
   });
   if (outcome.token === undefined) throw new Error(`refused: ${outcome.refusal ?? 'no reason'}`);
   return outcome.token;

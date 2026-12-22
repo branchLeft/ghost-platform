@@ -20,6 +20,7 @@ import {
   NOW,
   PROJECT_ID,
   PROSPECT_ORG,
+  type TokenSpec,
 } from './idp.js';
 
 export const CREDENTIAL_A = 'TEST_CREDENTIAL_FOR_A';
@@ -146,11 +147,17 @@ export const signedIn = (origin: string, org: string): Promise<Browser> =>
 
 /** A customer, signed in with the one login they made to sign up. */
 export const signedInAsCustomer = (origin: string, subject: string): Promise<Browser> =>
-  signedInWith(origin, { org: PROSPECT_ORG, role: 'prospect', subject });
+  signedInWith(origin, {
+    org: PROSPECT_ORG,
+    role: 'prospect',
+    subject,
+    email: 'customer@example.invalid',
+    emailVerified: true,
+  });
 
 async function signedInWith(
   origin: string,
-  who: { readonly org: string; readonly role: string; readonly subject?: string }
+  who: Omit<TokenSpec, 'client' | 'exp'>
 ): Promise<Browser> {
   const browser = new Browser(origin);
   const token = mint({ ...who, client: CLIENT_PORTAL, exp: NOW + 1_000_000 });

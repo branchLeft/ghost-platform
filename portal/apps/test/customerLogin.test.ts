@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import { ProspectDb } from 'ghost-platform-portal-data/prospect';
-import { TenantDb } from 'ghost-platform-portal-data/tenant';
+import { bindTenant, COMMENT_CHECKS, TenantDb } from 'ghost-platform-portal-data/tenant';
 import {
   createFixture,
   makeLapsedSignup,
@@ -10,8 +10,9 @@ import {
   TENANT_A,
   type Fixture,
 } from '../../data/test/helpers.js';
-import { createTenantPortal } from '../src/tenant/app.js';
+import * as realApp from '../src/tenant/app.js';
 import { Browser, serve, type Running } from './browser.js';
+import { clearMutants, importSabotaged } from './sourceSabotage.js';
 import {
   CLIENT_PORTAL,
   FakeIssuer,
@@ -19,6 +20,7 @@ import {
   jwks,
   mint,
   NOW,
+  OWNER_ORG,
   PROJECT_ID,
   PROSPECT_ORG,
   type TokenSpec,
@@ -35,7 +37,12 @@ let fixture: Fixture;
 let app: Running;
 const issuer = new FakeIssuer();
 
-const portalOn = (origin: string, db: TenantDb, prospectOrgId?: string) =>
+const portalOn = (
+  origin: string,
+  db: TenantDb,
+  prospectOrgId?: string,
+  { createTenantPortal }: typeof realApp = realApp
+) =>
   createTenantPortal({
     issuer: ISSUER,
     clientId: CLIENT_PORTAL,
@@ -51,7 +58,15 @@ const portalOn = (origin: string, db: TenantDb, prospectOrgId?: string) =>
   });
 
 const customer = (subject: string, over: Partial<TokenSpec> = {}): string =>
-  mint({ org: PROSPECT_ORG, client: CLIENT_PORTAL, role: 'prospect', subject, ...over });
+  mint({
+    org: PROSPECT_ORG,
+    client: CLIENT_PORTAL,
+    role: 'prospect',
+    subject,
+    email: `${subject}@example.invalid`,
+    emailVerified: true,
+    ...over,
+  });
 
 async function signIn(jwt: string, at: Running = app) {
   const browser = new Browser(at.origin);
@@ -73,6 +88,15 @@ async function tenantNamed(name: string): Promise<string> {
   return (result.rows[0] as { tenant_id: string }).tenant_id;
 }
 
+/** Leaves what the erasure function leaves in place of the sign-up's mark. */
+async function erase(tenant: string): Promise<void> {
+  await fixture.admin.query(
+    `UPDATE portal.tenant_register SET zitadel_org_id = replace(zitadel_org_id, 'pending:', 'erased:')
+      WHERE tenant_id = $1`,
+    [tenant]
+  );
+}
+
 let joans: string;
 let priyas: string;
 
@@ -89,6 +113,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close();
   await fixture.close();
+  clearMutants();
 });
 
 describe('a customer who has signed up and not been approved', () => {
@@ -109,7 +134,111 @@ describe('a customer who has signed up and not been approved', () => {
   });
 });
 
+describe('a signed-in customer who asks for another customer’s tenant', () => {
+  it('is shown their own, or nothing, by address, by changed id and by a direct request', async () => {
+    const { browser } = await signIn(customer(JOAN));
+    const asked = [
+      `/?tenant=${priyas}`,
+      `/?tenant_id=${priyas}&org=${ORG_A}`,
+      `/${priyas}`,
+      `/documents?tenant=${priyas}`,
+      `/moderation?tenant=${priyas}`,
+      `/erasure?id=${priyas}`,
+      `/site-access?tenant=${priyas}`,
+    ];
+    for (const path of asked) {
+      const page = await browser.request(path, {
+        headers: { 'x-tenant': priyas, 'x-zitadel-orgid': ORG_A },
+      });
+      expect(page.body, path).not.toContain(priyas);
+      expect(page.body, path).not.toContain(TENANT_A);
+    }
+    expect((await browser.request(`/?tenant=${priyas}`)).body).toContain(joans);
+  });
+
+  it('changes their own settings and never the other’s, whether the form or the address names the other', async () => {
+    const db = new TenantDb(fixture.tenant);
+    const settingsOf = (tenant: string) => db.moderationSettings(bindTenant(tenant));
+    const [joansBefore, priyasBefore] = [await settingsOf(joans), await settingsOf(priyas)];
+    const { browser } = await signIn(customer(JOAN));
+    const save = (extra: Record<string, string>) => {
+      const form = new URLSearchParams(extra);
+      for (const check of COMMENT_CHECKS) form.set(`comment.${check}.sensitivity`, 'high');
+      return browser.request(`/moderation/save?tenant=${priyas}`, {
+        method: 'POST',
+        headers: { origin: app.origin, 'content-type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      });
+    };
+    expect((await save({ tenant: priyas })).status).toBe(400);
+    expect(await settingsOf(joans)).toEqual(joansBefore);
+    expect((await save({})).location).toBe('/moderation');
+    expect(await settingsOf(joans)).not.toEqual(joansBefore);
+    expect(await settingsOf(priyas)).toEqual(priyasBefore);
+  });
+});
+
+describe('a customer whose tenant is erased while they are signed in', () => {
+  it('is refused at their next page and form, in the same process', async () => {
+    const leaver = 'subject-leaver';
+    await new ProspectDb(fixture.prospect).signUp(leaver, 'leavers-paper');
+    const tenant = await tenantNamed('leavers-paper');
+    const first = (await signIn(customer(leaver))).browser;
+    const second = (await signIn(customer(leaver))).browser;
+    expect((await first.request('/')).body).toContain(tenant);
+    await erase(tenant);
+    const page = await first.request('/');
+    expect(page.status).toBe(302);
+    expect(page.location).toBe('/login');
+    const form = await second.request('/moderation/save', {
+      method: 'POST',
+      headers: { origin: app.origin, 'content-type': 'application/x-www-form-urlencoded' },
+      body: '',
+    });
+    expect(form.location).toBe('/login');
+    await refused(customer(leaver));
+  });
+
+  it('red: a portal that asks only at sign-in goes on serving them', async () => {
+    const mutant = await importSabotaged<typeof realApp>(
+      'portalThatAsksOnce',
+      'rebindEachRequest: true',
+      'rebindEachRequest: false',
+      'tenant/app.ts'
+    );
+    const asksOnce = await serve((origin) =>
+      portalOn(origin, new TenantDb(fixture.tenant), PROSPECT_ORG, mutant)
+    );
+    try {
+      const lingerer = 'subject-lingerer';
+      await new ProspectDb(fixture.prospect).signUp(lingerer, 'lingerers-paper');
+      const tenant = await tenantNamed('lingerers-paper');
+      const { browser } = await signIn(customer(lingerer), asksOnce);
+      await erase(tenant);
+      const page = await browser.request('/');
+      expect(page.status).toBe(200);
+      expect(page.body).toContain(tenant);
+    } finally {
+      await asksOnce.close();
+    }
+  });
+});
+
 describe('who a sign-up does not let in', () => {
+  it('refuses a second account that holds the same address, and the right one until its address is confirmed', async () => {
+    await refused(customer('subject-second-account', { email: `${JOAN}@example.invalid` }));
+    await refused(customer(JOAN, { emailVerified: false }));
+    await refused(
+      mint({ org: PROSPECT_ORG, client: CLIENT_PORTAL, role: 'prospect', subject: JOAN })
+    );
+  });
+
+  it('refuses an account in the owner’s organisation, whatever role it holds, though its subject is a customer’s', async () => {
+    for (const role of ['owner', 'prospect', 'tenant-admin']) {
+      await refused(customer(JOAN, { org: OWNER_ORG, role }));
+    }
+  });
+
   it('refuses a person in the prospect organisation who never signed up', async () => {
     await refused(customer('subject-who-only-tried'));
   });

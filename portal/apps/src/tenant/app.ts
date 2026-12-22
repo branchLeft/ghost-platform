@@ -78,9 +78,9 @@ export interface TenantPortalOptions {
 
 /**
  * The tenant portal. The tenant comes from the signed-in session's identity
- * and from nothing else (`admission.ts`): it is resolved once, at sign-in, into a
- * bound scope kept with the session, and the landing page is rendered from that
- * scope with no access to the request. The tenant's kind (a real tenant or a
+ * and from nothing else (`admission.ts`): it is resolved at sign-in, and again from the
+ * same identity at each request, into a bound scope, and the landing page is rendered
+ * from that scope with no access to the request. The tenant's kind (a real tenant or a
  * demo slot) comes from the same place, its own register row, and is supplied
  * here from `options.db`, so it is not an option a caller can leave out. This
  * module imports only the tenant entry point of the data layer.
@@ -172,6 +172,9 @@ export function createTenantPortal(options: TenantPortalOptions) {
       ? {}
       : { clientLimit: { trustedProxies: options.trustedProxies } }),
     bind: admission.bind,
+    rebindEachRequest: true,
+    // A customer is admitted only with an address the sign-in service has confirmed.
+    extraScopes: ['email'],
     landing: async (scope) => {
       const own = await options.db.ownRegistration(scope);
       const id = own ? escapeHtml(own.tenantId) : 'NO_TENANT';

@@ -30,10 +30,22 @@ const admissionOf = (module: AdmissionModule): real.Admission =>
     fetchKeys: async () => jwks,
   });
 
-const verdict = async (module: AdmissionModule, org: string, role: string): Promise<boolean> =>
+const verdict = async (
+  module: AdmissionModule,
+  org: string,
+  role: string,
+  emailVerified = true
+): Promise<boolean> =>
   (
     await admissionOf(module).verifier.verify(
-      mint({ org, role, client: CLIENT_PORTAL, subject: 'stranger' })
+      mint({
+        org,
+        role,
+        client: CLIENT_PORTAL,
+        subject: 'stranger',
+        email: 'stranger@example.invalid',
+        emailVerified,
+      })
     )
   ).ok;
 
@@ -90,5 +102,38 @@ describe('the prospect role opens the portal only from the prospect organisation
       SOURCE
     );
     expect(await verdict(mutant, 'org-elsewhere', 'prospect')).toBe(true);
+  });
+});
+
+describe('an account whose address is not confirmed is nobody’s', () => {
+  it('green: it is refused', async () => {
+    expect(await verdict(real, PROSPECT_ORG, 'prospect', false)).toBe(false);
+  });
+
+  it('red: without the rule, it is admitted', async () => {
+    const mutant = await importSabotaged<AdmissionModule>(
+      'admissionWithoutConfirmedAddress',
+      'requireVerifiedAddress: true',
+      'requireVerifiedAddress: false',
+      SOURCE
+    );
+    expect(await verdict(mutant, PROSPECT_ORG, 'prospect', false)).toBe(true);
+  });
+});
+
+describe('the owner’s role and a customer’s are never taken for each other', () => {
+  it('green: the owner role is refused, even in the prospect organisation', async () => {
+    expect(await verdict(real, PROSPECT_ORG, 'owner')).toBe(false);
+  });
+
+  it('red: with the owner role asked for in its place, it is admitted', async () => {
+    const mutant = await importSabotaged<AdmissionModule>(
+      'admissionForTheWrongRole',
+      'requiredRole: ROLE_PROSPECT',
+      "requiredRole: 'owner'",
+      SOURCE
+    );
+    expect(await verdict(mutant, PROSPECT_ORG, 'owner')).toBe(true);
+    expect(await verdict(mutant, PROSPECT_ORG, 'prospect')).toBe(false);
   });
 });

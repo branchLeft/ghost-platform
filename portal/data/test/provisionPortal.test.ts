@@ -126,6 +126,7 @@ describe('the provisioning lifecycle', () => {
       'applied migration 0030_signup_expiry',
       'applied migration 0031_controller_fact',
       'applied migration 0032_controller_fact',
+      'applied migration 0033_signup_expiry_own_records',
       // The post-check ran as the migrator, which cannot read everything: it
       // names, per mechanism, what it did not observe.
       expect.stringMatching(new RegExp(`^not observed as ${MIGRATOR}, M01: `)),
@@ -592,7 +593,7 @@ describe('the provisioning lifecycle', () => {
     const before = await stateSnapshot();
     const result = await run();
     expect(result.code).toBe(1);
-    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 34 \(f00d\)/);
+    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 35 \(f00d\)/);
     expect(await stateSnapshot()).toEqual(before);
   });
 

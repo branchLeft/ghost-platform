@@ -273,6 +273,8 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
           subject: CUSTOMER_SUBJECT,
           org: PROSPECT_ORG_ID,
           role: ROLE_PROSPECT,
+          email: 'customer@example.invalid',
+          emailVerified: true,
         },
         {
           id: 'real-admin',

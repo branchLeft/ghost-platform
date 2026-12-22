@@ -85,6 +85,10 @@ describe('a customer who signed up from a trial', () => {
     const customer = await signedInAsCustomer(portal.origin, subject);
     expect(await owner.approvalsOf(tenantId)).toEqual([]);
     expect((await customer.request('/essentials')).body).toContain('REQUEST_ESSENTIALS');
+    // Before approval there is no site to show, only the way to ask for one.
+    const before = (await customer.request('/site')).body;
+    expect(before).toContain('SITE_NOT_PROMOTED');
+    expect(before).not.toContain('SITE_HOSTNAMES_LABEL');
     const asked = await postForm(customer, portal.origin, '/essentials/request', {
       consent: 'yes',
     });

@@ -244,6 +244,8 @@ const DEMO_END = '0027_demo_end_request';
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
 const SIGNUP_EXPIRY = '0030_signup_expiry';
+/** The expiry again, letting go of what an unapproved customer wrote in the portal too. */
+const SIGNUP_EXPIRY_OWN_RECORDS = '0033_signup_expiry_own_records';
 /**
  * The first move-approval tables, and the replacement that drops and remakes
  * them. A server at the first is what the replacement is applied to, so both
@@ -1253,6 +1255,14 @@ export const FUNCTIONS: Record<
     definer: true,
     fingerprint:
       'src=48d2cfdf4903b5ae26296fe812f4f9705655888b49d1c78b80b3f73d21fb5bb1 lang=plpgsql volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: SIGNUP_EXPIRY_OWN_RECORDS,
+        fingerprint:
+          'src=646dee2c114e22ac8e42a44090b69ef49568e98a9b32a9fd81ccb8bf811c0ae9 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   'public.bound_address()': {
     since: STATUS_READ,

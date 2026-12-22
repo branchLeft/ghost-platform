@@ -149,14 +149,16 @@ The reserved names are read by a test from `infra/hosts/projects.ts`, the placem
 rings, the tiers and the products, which fails when one is not reserved.
 
 **Expiry.** A sign-up the owner has not approved and whose invoice is not recorded as paid
-is let go 30 days after it was made: `portal.expire_signups()` (migration 0030) removes its
-register row, history, unpaid billing record and account, so the name and the identity are
+is let go 30 days after it was made: `portal.expire_signups()` (migration 0030, replaced by 0033)
+removes its register row, history, unpaid billing record and account, and what the customer
+wrote in the portal while they waited (documents accepted, moderation settings, a request for
+support access, an enquiry, a request to erase), so the name and the identity are
 free again and its place among the 500 comes back. The 30 days is one named constant inside
 the function, which takes no argument. It is the owner role's alone. Never let go: a sign-up
 with any approval the database holds (approvals are never removed, so an approved customer
 keeps the name even after leaving), one with a billing record that says paid, one not made by
 a sign-up (no key), one that has a place or a site (any placement column set: approved or
-not), one with any other record naming it (an erasure request, say) and one whose account
+not), one with any other record naming it (a health reading, say) and one whose account
 already names a real identity organisation. The last three are counted as held back in the
 function's answer and left alone: a real organisation exists only in the identity service,
 and nothing here removes one. A sign-up never makes one, so in practice an expired

@@ -25,8 +25,8 @@ points it at one.
   `src/desired.ts` and one grant row, not a new shape.
 - **A verified address for prospects.** The prospect application's verifier is
   built with `requireVerifiedAddress`: the token must carry `email` with
-  `email_verified` true, or it is refused. The other applications never read an
-  address.
+  `email_verified` true, or it is refused. The tenant portal asks the same of a customer
+  who signs in as a prospect, and keeps no address. The console never reads one.
 - **One organisation per tenant**, named `tenant-<slug>`, plus the owner's own
   organisation. The tenant a request belongs to comes from its verified token and
   nothing else: the organisation it carries or, for a customer who signed up (all in

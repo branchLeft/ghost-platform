@@ -29,13 +29,21 @@ token carries picks one (`src/tenant/admission.ts`):
   role in the prospect organisation (`prospectOrgId` in the identity outputs). All
   customers share that organisation, so the tenant is the one this person's own subject
   signed up (`TenantDb.scopeForSignup`). It works from the sign-up on, before any
-  approval, and stops when the sign-up lapses or the tenant is erased.
+  approval, and stops when the sign-up lapses or the tenant is erased. The sign-in
+  service must have confirmed their address (the portal asks for the `email` scope for
+  this alone, and keeps no address in its session).
 - **A user of an organisation the register names**, holding `tenant-admin` there
   (`TenantDb.scopeForOrganisation`). The prospect organisation is never looked up this
   way, even if a register row names it.
 
 Anyone else gets no session: a person who never signed up, an organisation with no
-row, or a customer while the identity outputs name no prospect organisation. The resulting `TenantScope` is kept with the server-side session and is
+row, or a customer while the identity outputs name no prospect organisation. The
+register is asked again, for the same signed-in identity, before every page and every
+form (`rebindEachRequest`), so a person who may no longer sign in loses what they have
+open at their next request, with no restart. A login switched off in the sign-in service
+alone is different: it stops new sign-ins, and an open session lasts until it expires
+(an hour unless configured otherwise).
+The resulting `TenantScope` is kept with the server-side session and is
 the only thing the landing page is given: the request is not an argument, so a
 URL, a form field or a header cannot name a tenant. Without a scope a tenant
 query does not compile, and the database refuses an unbound one.

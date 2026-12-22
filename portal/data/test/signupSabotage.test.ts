@@ -7,6 +7,7 @@ import {
   TenantNameLookalikeError,
   TenantNameReservedError,
 } from '../src/prospect/index.js';
+import { COMMENT_CHECKS, TenantDb } from '../src/tenant/index.js';
 import { createFixture, ORG_A, type Fixture } from './helpers.js';
 
 // Each control of the sign-up function is proven by sabotage: the same scenario
@@ -219,15 +220,15 @@ describe('sabotage: the identity organisation is never the visitor own', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// An abandoned sign-up frees its name (migration 0030). Every rule of `portal.expire_signups`
+// An abandoned sign-up frees its name (migration 0030, replaced whole by 0033). Every rule of `portal.expire_signups`
 // is proven the same way: the scenario runs against the function as committed (nothing is
 // harmed) and against the same function with that one rule cut out (the harm shows).
 
 const EXPIRY_MIGRATION = readFileSync(
-  new URL('../drizzle/0030_signup_expiry.sql', import.meta.url),
+  new URL('../drizzle/0033_signup_expiry_own_records.sql', import.meta.url),
   'utf8'
 );
-const EXPIRY_TEXT = /CREATE FUNCTION portal\.expire_signups[\s\S]*?\n\$\$;/.exec(
+const EXPIRY_TEXT = /CREATE OR REPLACE FUNCTION portal\.expire_signups[\s\S]*?\n\$\$;/.exec(
   EXPIRY_MIGRATION
 )?.[0];
 
@@ -319,11 +320,71 @@ async function rows(who: Made): Promise<{ register: number; account: number; his
   return result.rows[0] as { register: number; account: number; history: number };
 }
 
+/** What a customer can write in the portal before the owner has approved anything. */
+const OWN_RECORDS = [
+  'document_acceptance',
+  'moderation_setting',
+  'support_access_request',
+  'professional_enquiry',
+  'tenant_erasure_request',
+] as const;
+
+/** Signs in as the person who signed up and uses every form that writes to this database. */
+async function usedThePortal(who: Made): Promise<void> {
+  const db = new TenantDb(fx.tenant);
+  const scope = await db.scopeForSignup(who.subject);
+  if (scope?.tenantId !== who.tenantId) throw new Error('the sign-up could not sign in');
+  if ((await db.currentDocument(scope, 'terms', new Date())) === null) {
+    await owner().publishDocument({
+      kind: 'terms',
+      title: 'TERMS_TITLE',
+      body: 'TERMS_BODY',
+      effectiveAt: new Date('2026-01-01T00:00:00Z'),
+    });
+  }
+  const [document] = await db.pendingAcceptances(scope, new Date());
+  if (document === undefined) throw new Error('no document to accept');
+  await db.acceptDocument(
+    scope,
+    { kind: document.kind, version: document.version, acceptedBy: who.subject },
+    new Date()
+  );
+  await fx.admin.query(
+    `INSERT INTO portal.moderation_setting
+       (tenant_id, check_id, enabled, sensitivity, updated_by, updated_at)
+     VALUES ($1, $2, true, 'medium', 'user', now())`,
+    [who.tenantId, COMMENT_CHECKS[0]]
+  );
+  await db.requestSupportAccess(scope);
+  await db.recordProfessionalEnquiry(scope);
+  await db.requestOwnErasure(scope);
+}
+
+/** A record that is not the customer's own, so nothing lets the sign-up go. */
+async function healthReported(who: Made): Promise<void> {
+  await fx.admin.query(
+    `INSERT INTO portal.health_reading (tenant_id, health, observed_at)
+     VALUES ($1, 'unknown', now())`,
+    [who.tenantId]
+  );
+}
+
+async function ownRecords(who: Made): Promise<[string, boolean][]> {
+  const held: [string, boolean][] = [];
+  for (const table of OWN_RECORDS) {
+    const found = await fx.admin.query(`SELECT 1 FROM portal.${table} WHERE tenant_id = $1`, [
+      who.tenantId,
+    ]);
+    held.push([table, found.rows.length > 0]);
+  }
+  return held;
+}
+
 /** Takes away what an unapproved scenario left, so a later scenario's counts are its own. */
 async function discard(who: Made): Promise<void> {
-  await fx.admin.query('DELETE FROM portal.tenant_erasure_request WHERE tenant_id = $1', [
-    who.tenantId,
-  ]);
+  for (const table of [...OWN_RECORDS, 'health_reading']) {
+    await fx.admin.query(`DELETE FROM portal.${table} WHERE tenant_id = $1`, [who.tenantId]);
+  }
   await fx.admin.query('DELETE FROM portal.tenant_billing WHERE tenant_id = $1', [who.tenantId]);
   await fx.admin.query('DELETE FROM portal.tenant_history WHERE tenant_id = $1', [who.tenantId]);
   await fx.admin.query('DELETE FROM portal.tenant_register WHERE tenant_id = $1', [who.tenantId]);
@@ -571,10 +632,8 @@ const RULES: Rule[] = [
     rule: 'one sign-up another record names does not stop the rest being freed',
     edits: [[HELD_CATCH, 'EXCEPTION WHEN division_by_zero THEN', 1]],
     harm: async () => {
-      const asked = await signedUp('erasing', '45 days');
-      await fx.admin.query('INSERT INTO portal.tenant_erasure_request (tenant_id) VALUES ($1)', [
-        asked.tenantId,
-      ]);
+      const asked = await signedUp('observed', '45 days');
+      await healthReported(asked);
       const other = await signedUp('beside', '45 days');
       let stopped = false;
       try {
@@ -659,16 +718,40 @@ describe('expiry: what it does', () => {
     await expect(prospect.signUp(subjectOf(), departed.name)).rejects.toThrow();
   });
 
-  it('holds back a sign-up under an erasure request, with nothing of it undone half-way', async () => {
-    const asked = await signedUp('asked', '60 days');
-    const before = await rows(asked);
-    await fx.admin.query('INSERT INTO portal.tenant_erasure_request (tenant_id) VALUES ($1)', [
-      asked.tenantId,
-    ]);
+  it('holds back a sign-up some other record names, with nothing of it undone half-way', async () => {
+    const named = await signedUp('named', '60 days');
+    await usedThePortal(named);
+    const before = [await rows(named), await ownRecords(named)];
+    await healthReported(named);
     expect(await owner().expireSignups()).toEqual({ freed: 0, heldBack: 1 });
-    expect(await rows(asked)).toEqual(before);
-    await discard(asked);
+    expect([await rows(named), await ownRecords(named)]).toEqual(before);
+    await discard(named);
   });
+
+  it('frees a sign-up that used the portal while it waited, with everything it wrote there', async () => {
+    const used = await signedUp('used', '31 days');
+    await usedThePortal(used);
+    expect(await ownRecords(used)).toEqual(OWN_RECORDS.map((table) => [table, true]));
+    expect(await owner().expireSignups()).toEqual({ freed: 1, heldBack: 0 });
+    expect(await rows(used)).toEqual({ register: 0, account: 0, history: 0 });
+    expect(await ownRecords(used)).toEqual(OWN_RECORDS.map((table) => [table, false]));
+  });
+
+  it.each(OWN_RECORDS)(
+    'is red without the step for %s: the sign-up is held back for good',
+    async (table) => {
+      const stuck = await signedUp('stuck', '31 days');
+      await usedThePortal(stuck);
+      const step = new RegExp(
+        `DELETE FROM portal\\.${table} AS \\w WHERE \\w\\.tenant_id = v_tenant;`
+      );
+      const line = step.exec(EXPIRY_TEXT ?? '')?.[0];
+      if (line === undefined) throw new Error(`the expiry has no step for ${table}`);
+      const outcome = await expiryMutated([[line, '', 1]], () => owner().expireSignups());
+      expect(outcome).toEqual({ freed: 0, heldBack: 1 });
+      expect(await owner().expireSignups()).toEqual({ freed: 1, heldBack: 0 });
+    }
+  );
 
   it('holds back a sign-up whose account already names a real organisation, and names it in the count', async () => {
     const organised = await signedUp('named', '60 days');

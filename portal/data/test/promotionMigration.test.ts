@@ -60,7 +60,7 @@ function migrationsBefore0032(): string {
   const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as {
     entries: { tag: string }[];
   };
-  journal.entries = journal.entries.filter((entry) => entry.tag !== MIGRATION_TAG);
+  journal.entries = journal.entries.filter((entry) => entry.tag < MIGRATION_TAG);
   writeFileSync(journalPath, JSON.stringify(journal, null, 2));
   return dir;
 }
@@ -134,7 +134,7 @@ describe('migration 0032', () => {
         .orderBy(oldTenantRegister.tenantId);
       expect(before.length).toBeGreaterThanOrEqual(3);
 
-      // The real migrator, over the full folder: applies 0032 and nothing else.
+      // The real migrator, over the full folder: applies 0032 and what follows it.
       await migrateSchema(pre, { migrationsTable: '__pre0032_migrations' });
 
       const after = await db
