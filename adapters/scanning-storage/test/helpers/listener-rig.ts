@@ -154,6 +154,10 @@ export function pinnedRequest(options: PinnedOptions): PinnedCall {
     req.on('error', reject);
     req.end(options.body);
   });
+  // A call the test aborts rejects here, and the test that aborted it does not
+  // await that rejection. Marking it handled keeps it from being reported as
+  // unhandled; a caller that does await the response still gets the rejection.
+  response.catch(() => undefined);
   return { response, abort: () => abortRequest() };
 }
 

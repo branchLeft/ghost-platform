@@ -42,7 +42,6 @@ let hopRoot: string;
 let tlsDir: string;
 let certFile: string;
 let keyFile: string;
-let pin: string;
 let running: RunningListener | undefined;
 let standIns: StandIn[] = [];
 let calls: PinnedCall[] = [];
@@ -52,7 +51,7 @@ beforeEach(() => {
   tlsDir = fs.mkdtempSync(path.join(hopRoot, 'tls-'));
   certFile = path.join(tlsDir, 'cert.pem');
   keyFile = path.join(tlsDir, 'key.pem');
-  pin = ensureTlsIdentity({ certFile, keyFile }).pin;
+  ensureTlsIdentity({ certFile, keyFile });
   standIns = [];
   calls = [];
 });
@@ -327,17 +326,24 @@ describe('the poll fan-out (cases 6 to 12)', () => {
   });
 
   it('case 12: an unsigned request is forwarded unchanged and the sidecar refuses it with 401', async () => {
-    const a = await sidecar(1, (req) =>
-      req.headers['x-broker-signature'] === undefined ? { status: 401 } : { status: 200, body: EMPTY_REPLY }
-    );
+    // A POST is forwarded only for a batch a poll issued, so the signed poll
+    // below issues it first; the unsigned POST then reaches the sidecar.
+    const batch = batchId('unsigned');
+    const a = await sidecar(1, (req) => {
+      if (req.headers['x-broker-signature'] === undefined) return { status: 401 };
+      return req.method === 'GET' ? { status: 200, body: replyBody(batch, ['h1']) } : { status: 204 };
+    });
     await start();
-    const body = postBody(batchId('unsigned'));
-    const response = await verdicts(body, { 'x-probe': 'p' }).response;
+    expect((await poll().response).status).toBe(200);
+    const response = await verdicts(postBody(batch), { 'x-probe': 'p' }).response;
     expect(response.status).toBe(401);
-    expect(count(a)).toBe(0);
+    const posts = a.requests.filter((req) => req.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.headers['x-probe']).toBe('p');
+    expect(posts[0]?.headers['x-broker-signature']).toBeUndefined();
     const polled = await poll({}).response;
     expect(polled.status).toBe(401);
-    const forwarded: Recorded = a.requests[0] as Recorded;
+    const forwarded = a.requests[a.requests.length - 1] as Recorded;
     expect(forwarded.url).toBe(PENDING_PATH);
     expect(forwarded.headers['x-broker-signature']).toBeUndefined();
   });

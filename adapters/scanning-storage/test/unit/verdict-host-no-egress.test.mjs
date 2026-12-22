@@ -119,6 +119,93 @@ describe('no code that dials', () => {
   });
 });
 
+// ---- 1b. The verdict listener dials its hop sockets and nothing else -------
+
+// The listener is TypeScript (.mts) and uses ES imports, which the require()
+// scan above does not see, so its own scan reads both. It may dial in exactly
+// one form: an http.request given a socketPath, which the runtime guard then
+// confines to a hop socket. Any other client call, or any TCP connect, fails.
+const LISTENER_DIR = path.join(root, 'verdict-host/listener');
+const LISTENER_BUILTINS = new Set(['fs', 'http', 'https', 'module', 'net', 'path']);
+const LISTENER_NET_MEMBERS = new Set(['createServer', 'isIPv4', 'isIPv6']);
+const HOP_SOCKET_REQUEST = /\bhttp\s*\.\s*request\s*\(\s*\{\s*socketPath\b/g;
+
+export function listenerDialFindings(file, source) {
+  const code = stripComments(source);
+  const findings = [];
+  for (const match of code.matchAll(/(?:require\(\s*|\bfrom\s+|\bimport\s+)['"]([^'"]+)['"]/g)) {
+    const target = match[1];
+    if (target.startsWith('.')) continue;
+    const name = target.replace(/^node:/, '');
+    if (!LISTENER_BUILTINS.has(name)) findings.push(`requires ${target}`);
+  }
+  for (const match of code.matchAll(/\bnet\.(\w+)/g)) {
+    if (!LISTENER_NET_MEMBERS.has(match[1])) findings.push(`uses net.${match[1]}`);
+  }
+  if (/\bnet\s*\.\s*Socket\b|new\s+Socket\b/.test(code)) findings.push('makes a Socket by hand');
+  // The one allowed client call is removed first, so any other client call
+  // in the same file still matches the rules below.
+  const others = code.replace(HOP_SOCKET_REQUEST, '');
+  if (/\.\s*connect\s*\(/.test(others)) findings.push('calls connect()');
+  if (
+    /createConnection|\bhttps?\s*\.\s*(request|get|Agent)\b|\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource/.test(
+      others
+    )
+  ) {
+    findings.push('names a client API');
+  }
+  if (/child_process|worker_threads|process\.binding|\beval\s*\(|new\s+Function\b/.test(code)) {
+    findings.push('names a way around the guard');
+  }
+  return findings;
+}
+
+describe('the verdict listener dials its hop sockets and nothing else', () => {
+  it('finds nothing in the listener files or the JavaScript they load', () => {
+    const listenerFiles = fs
+      .readdirSync(LISTENER_DIR)
+      .filter((name) => name.endsWith('.mts'))
+      .map((name) => path.join(LISTENER_DIR, name));
+    expect(listenerFiles.length).toBeGreaterThanOrEqual(3);
+    const loaded = new Set([
+      ...reachableFrom(path.join(root, 'verdict-host/tls-identity.js')),
+      ...reachableFrom(path.join(root, 'verdict-host/verdicts-body.js')),
+    ]);
+    const report = {};
+    for (const file of listenerFiles) {
+      report[path.relative(root, file)] = listenerDialFindings(file, fs.readFileSync(file, 'utf8'));
+    }
+    for (const file of loaded) {
+      report[path.relative(root, file)] = dialFindings(file, fs.readFileSync(file, 'utf8'));
+    }
+    expect(Object.values(report).flat()).toEqual([]);
+  });
+
+  it('would flag each way the listener could dial out (the scan itself works)', () => {
+    const cases = [
+      "import https from 'node:https';\nhttps.request({ host: 'x', port: 443 });",
+      "import http from 'node:http';\nhttp.request({ host: '10.0.0.1', port: 443 });",
+      "import http from 'node:http';\nhttp.request({ socketPath: s }); http.get('http://x');",
+      "import net from 'node:net';\nnet.connect(80);",
+      "import net from 'node:net';\nnet.isIPv6('x'); new net.Socket();",
+      "import tls from 'node:tls';\ntls.connect(443);",
+      "import dns from 'node:dns';\ndns.lookup('x');",
+      "import cp from 'node:child_process';",
+      'await fetch(url);',
+    ];
+    for (const source of cases) expect(listenerDialFindings('x.mts', source), source).not.toEqual([]);
+    expect(
+      listenerDialFindings(
+        'x.mts',
+        "import http from 'node:http';\n// http.get('http://x')\nhttp.request({ socketPath: socket, path: p }).end();"
+      )
+    ).toEqual([]);
+    expect(
+      listenerDialFindings('x.mts', "import https from 'node:https';\nhttps.createServer({}, () => {});")
+    ).toEqual([]);
+  });
+});
+
 // ---- 2. The guard refuses a dial ------------------------------------------
 
 describe('the guard', () => {

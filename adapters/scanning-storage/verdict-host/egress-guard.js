@@ -29,9 +29,11 @@ function resolverNames(target) {
 
 // The path a connect() names when it is a unix socket, and undefined for any
 // TCP or other target. Node normalises net.connect's arguments inside
-// Socket#connect, so both the options object and a bare path reach here.
+// Socket#connect, so both the options object and a bare path reach here. Node
+// 24 passes them as one array, `[options, callback]`, which is unwrapped first.
 function unixPathOf(args) {
   const [target] = args;
+  if (Array.isArray(target)) return unixPathOf(target);
   if (typeof target === 'string') return target;
   if (
     target !== null &&
