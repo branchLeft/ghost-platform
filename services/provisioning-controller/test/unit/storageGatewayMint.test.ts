@@ -642,7 +642,9 @@ describe('the HTTPS wire to the gateway', () => {
     chmodSync(notCert, 0o644);
     try {
       for (const file of [empty, notCert]) {
-        const failure = await httpsWire(url, file).send(request).catch((e: unknown) => e);
+        const failure = await httpsWire(url, file)
+          .send(request)
+          .catch((e: unknown) => e);
         expect(failure).toBeInstanceOf(Permanent);
         expect((failure as Error).message).toContain('holds no certificate');
       }
