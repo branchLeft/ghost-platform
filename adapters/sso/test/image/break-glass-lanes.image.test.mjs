@@ -17,6 +17,7 @@ import {
   reservePort,
   runStep,
   sleep,
+  untilSignedIn,
 } from '../../../../test-support/image-harness.mjs';
 import {
   defaultDeps,
@@ -320,12 +321,7 @@ class Tenant {
    * session from the old one.
    */
   async #untilSignedIn(cookie) {
-    const deadline = Date.now() + 5000;
-    let last = await this.me(cookie);
-    while (last.status !== 200 && Date.now() < deadline) {
-      await sleep(25);
-      last = await this.me(cookie);
-    }
+    const last = await untilSignedIn(() => this.me(cookie));
     if (last.status !== 200) {
       throw new Error(
         `open(): waited 5 s for the session row after the token sign-in; /users/me still answers ${last.status}`
