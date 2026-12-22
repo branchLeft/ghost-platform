@@ -40,3 +40,9 @@ It sends no reset to any broker, for any match. The plain 404 the demo's
 hostname answers once a slot is free belongs to the edge and the gate, not
 here. Nothing calls `actOnMatch` yet: the safety service's dial-in, which holds
 a verdict and knows the host, is where it is called from.
+
+## Sabotage
+
+`test/unit/matchAction.test.ts` holds the freeze by sabotage. With the freeze
+call removed from `freezeDemoSlot`, no freeze is sent. With a reset put back
+before the `frozen` result, the scripted broker counts one reset.
