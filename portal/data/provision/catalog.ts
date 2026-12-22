@@ -27,10 +27,10 @@ import {
 
 /**
  * The read-only login the host's database look connects as. It is not a
- * principal the manifest makes. When it exists it may hold exactly the three
- * grants in `lookGrants` and nothing else: no attribute beyond a plain login,
- * no membership, and no other privilege on any object. When it is absent the
- * check expects nothing of it.
+ * principal the manifest makes. Its three grants in `lookGrants` are allowed,
+ * not required: it may hold any subset of them, and nothing else: no attribute
+ * beyond a plain login, no membership, and no other privilege on any object.
+ * When it is absent the check expects nothing of it.
  */
 export const LOOK_LOGIN = 'look';
 
@@ -434,6 +434,7 @@ async function manifestAcls(
       checkpoint.databaseState === 'created-empty' && object.since === INIT
         ? createdEmptyGrants(object, checkpoint.major)
         : grantsAt(object, checkpoint.applied);
+    // The look grants are allowed, not required: a login that exists with none is accepted.
     const lookLines =
       wanted && scope.lookExists
         ? lookGrants(checkpoint.database)
@@ -446,6 +447,7 @@ async function manifestAcls(
                 grantable: false,
               })
             )
+            .filter((line) => actual.includes(line))
         : [];
     out.push({
       mechanism: ACL_MECHANISM[object.kind]!,
@@ -477,13 +479,9 @@ async function roleAttributes(
                 : 'NULL::text'
             } AS password
        FROM ${passwords ? 'pg_authid' : 'pg_roles'} WHERE rolname = ANY($1) ORDER BY rolname`,
-    [
-      [
-        ...PRINCIPALS.map((p) => checkpoint.names[p]),
-        ...(scope.lookExists ? [LOOK_LOGIN] : []),
-      ],
-    ]
-  );  const text = (r: Record<string, unknown>): string =>
+    [[...PRINCIPALS.map((p) => checkpoint.names[p]), ...(scope.lookExists ? [LOOK_LOGIN] : [])]]
+  );
+  const text = (r: Record<string, unknown>): string =>
     `role ${String(r['rolname'])}: superuser=${String(r['rolsuper'])} inherit=${String(r['rolinherit'])} ` +
     `createrole=${String(r['rolcreaterole'])} createdb=${String(r['rolcreatedb'])} ` +
     `login=${String(r['rolcanlogin'])} replication=${String(r['rolreplication'])} ` +
@@ -820,12 +818,14 @@ async function mentions(
     }
   }
   if (scope.lookExists) {
+    // Allowed, not required: a dependency on the look login is expected only where the server holds one.
+    const held = new Set(found.map((row) => row.text));
     const objects = expectedObjects(checkpoint);
     for (const grant of lookGrants(checkpoint.database)) {
       if (grant.kind !== 'database' && !inDatabase) continue;
-      if (objects.some((o) => o.kind === grant.kind && o.identity === grant.identity)) {
-        expected.push(`a ${grant.kind} ${grant.identity} -> ${LOOK_LOGIN}`);
-      }
+      if (!objects.some((o) => o.kind === grant.kind && o.identity === grant.identity)) continue;
+      const line = `a ${grant.kind} ${grant.identity} -> ${LOOK_LOGIN}`;
+      if (held.has(line)) expected.push(line);
     }
   }
   return [
