@@ -455,6 +455,28 @@ describe('listSealedItems', () => {
     expect(readRefusal(quarantinePath, digestOf('first')).item).toBe(2);
   });
 
+  it('a claim taken by another process in between gives the next number', async () => {
+    const real = fsSync.writeFileSync;
+    let raced = false;
+    const spy = vi.spyOn(fsSync, 'writeFileSync').mockImplementation((file, ...rest) => {
+      if (!raced && String(file).endsWith('sealed-item-1.claim')) {
+        raced = true;
+        // The other process takes number 1 first, with the same arguments.
+        real(file, ...rest);
+      }
+      // The adapter's own call now fails with EEXIST.
+      return real(file, ...rest);
+    });
+    try {
+      await seal('first');
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(readRefusal(quarantinePath, digestOf('first')).item).toBe(2);
+    expect(await claimFiles()).toEqual(['sealed-item-1.claim', 'sealed-item-2.claim']);
+  });
+
   it('after every claim file is deleted, takes one more than the highest item', async () => {
     await seal('first');
     await seal('second');

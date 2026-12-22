@@ -512,7 +512,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       if (this.metrics) {
         this.metrics.addHeldSource(() => this.hold.heldSummary());
         // Read from the lasting records each time the metrics are written.
-        this.metrics.setSealedItemsSource(() => listSealedItems(this.quarantinePath));
+        this.#count('setSealedItemsSource', () => listSealedItems(this.quarantinePath));
         this.#logSealedRecordsSkipped();
       }
 
