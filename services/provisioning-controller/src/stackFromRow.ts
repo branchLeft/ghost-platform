@@ -95,6 +95,8 @@ const FIXED_ENVIRONMENT: Readonly<Record<string, EnvironmentValue>> = {
   theme__uploadLimits__totalUncompressedBytes: 67108864,
   privacy__useUpdateCheck: false,
   privacy__useGravatar: false,
+  // Ghost's set-up route sends its own welcome email unless this is false; the platform sets the owner's password.
+  sendWelcomeEmail: false,
   logging__transports: '["stdout"]',
 };
 

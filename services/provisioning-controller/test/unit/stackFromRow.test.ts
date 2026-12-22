@@ -106,6 +106,7 @@ const demoBlock = {
     theme__uploadLimits__totalUncompressedBytes: 67108864,
     privacy__useUpdateCheck: false,
     privacy__useGravatar: false,
+    sendWelcomeEmail: false,
     logging__transports: '["stdout"]',
     database__connection__password: { secret: 'GHOST_DB_PASSWORD' },
     storage__images__wrappedConfig__accessKeyId: { secret: 'GHOST_S3_ACCESS_KEY_ID' },

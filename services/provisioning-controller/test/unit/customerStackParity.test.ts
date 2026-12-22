@@ -158,16 +158,6 @@ interface Excused {
   readonly reason: string;
 }
 
-/** Keys render-core renders that this builder does not, for every customer. Each is a deliberate gap. */
-const NOT_BUILT: Record<string, Excused> = {
-  sendWelcomeEmail: {
-    render: 'value:false',
-    builder: ABSENT,
-    reason:
-      'the host program refuses this name: its ENVIRONMENT_NAMES list does not hold it yet (another issue owns that list)',
-  },
-};
-
 /** The keys this builder and render-core set to different values for the same customer, and why. */
 const DIFFERENT: Record<string, Excused> = {
   database__connection__database: {
@@ -246,18 +236,18 @@ function checkMix(
 
 describe('customer stack parity: the same customer, built by render-core and by this builder', () => {
   it('s3 media, mail off: every key differs only as listed, with both values', () => {
-    checkMix('s3', false, { ...NOT_BUILT, ...DIFFERENT, ...BUILDER_ONLY_FOLDER_PREFIX });
+    checkMix('s3', false, { ...DIFFERENT, ...BUILDER_ONLY_FOLDER_PREFIX });
   });
 
   it('s3 media, mail on: every key differs only as listed, with both values', () => {
-    checkMix('s3', true, { ...NOT_BUILT, ...DIFFERENT, ...BUILDER_ONLY_FOLDER_PREFIX });
+    checkMix('s3', true, { ...DIFFERENT, ...BUILDER_ONLY_FOLDER_PREFIX });
   });
 
   it('gateway media, mail off: every key differs only as listed, with both values', () => {
-    checkMix('gateway', false, { ...NOT_BUILT, ...DIFFERENT });
+    checkMix('gateway', false, { ...DIFFERENT });
   });
 
   it('gateway media, mail on: every key differs only as listed, with both values', () => {
-    checkMix('gateway', true, { ...NOT_BUILT, ...DIFFERENT });
+    checkMix('gateway', true, { ...DIFFERENT });
   });
 });
