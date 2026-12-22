@@ -71,6 +71,12 @@ describe('parseRunConfig: the storageGateway section', () => {
     );
   });
 
+  it('is refused by name without sshEntry, which is the only way to ask the app host', () => {
+    expect(problemsOf({ ...WHOLE, dbEntry: dbEntry(), storageGateway: gateway() })).toContain(
+      'storageGateway needs sshEntry: the app host is asked whether a site already has its secrets before a media key is minted'
+    );
+  });
+
   it('lists its own problems with the others, by name', () => {
     const problems = problemsOf({
       ...WHOLE,

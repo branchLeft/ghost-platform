@@ -140,7 +140,7 @@ export interface TenantEntryHostOptions {
 }
 
 /** How far the host says a slug has got. */
-interface SlugStatus {
+export interface SlugStatus {
   readonly claimed: boolean;
   /** The claim's numbers; present exactly when `claimed`. */
   readonly claim: EntryClaim | null;
@@ -224,11 +224,16 @@ export class StatusClaims {
 
   /** The slug's claim, or null for one the host never claimed. A reply that is not a status throws. */
   async claimOf(slug: string): Promise<EntryClaim | null> {
+    return (await this.statusOf(slug)).claim;
+  }
+
+  /** The slug's status as the host reports it. A failed or unreadable reply throws. */
+  async statusOf(slug: string): Promise<SlugStatus> {
     const reply = await this.transport.send('status', slug);
     if (reply.code !== ENTRY_EXIT.done) {
       throw new Error(`tenant entry status failed (exit ${String(reply.code)})`);
     }
-    return parseStatus(reply).claim;
+    return parseStatus(reply);
   }
 }
 
