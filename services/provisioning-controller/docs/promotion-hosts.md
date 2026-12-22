@@ -25,17 +25,25 @@ transport. A promoted stack holds `mail__transport` at `stub` until then (`rende
 `tenantEntryHost.ts`), so the import's own transactional mail is discarded; newsletters go by
 another path that this does not hold. `publish-hostnames` depends on the release.
 
-The release is committed when the restack is sent: `release-mail` appends `publish-attempt` to the
-ledger before it sends, as `publish-hostnames` does. From then on a refused or failed release does
-not reopen the demo: it stays drained, nothing is imported again, and the next pass carries the move
-on; a person is alerted after three stops. Before the restack is sent, a failure is an ordinary
-failed step and the demo reopens.
+The release is committed before anything is sent: `release-mail` appends `publish-attempt` to the
+ledger first, as `publish-hostnames` does. From then on the demo stays closed, even when the host was
+sent nothing: a refused or failed release is never reopened, nothing is imported again, and the next
+pass carries the move on. A person is alerted after three stops. A failure before `publish-attempt`
+is an ordinary failed step, and the demo reopens.
 
-After the restack the adapter waits for the unit to report `active`, reading `status` once per
-interval (30 seconds, the unit's RestartSec) for at most 3600 seconds, the unit's own
-StartLimitIntervalSec. `active` means Ghost answered its healthcheck inside the container. A
-`failed` unit, or the limit, is a plain error and is tried again; a restack that says the unit is
-not running is refused. A host that does not print `unit=` is refused before anything is sent.
+The restack is sent once. The adapter returns when the host has accepted it; the step then records
+`mail-release-sent` in the ledger and ends its pass as pending. Each later pass asks the host for the
+unit's state (`status`, read fresh) and sends nothing: `active` completes the step; `failed` stops the
+move for a person, since a restart does not start a failed unit; any other state, or none, is pending
+until one hour after `mail-release-sent`, and after that stops the move, naming the last state. A
+pending step is not a stop: it alerts nothing, counts nothing and reopens nothing.
+
+Within one pass an executor retry never sends a second restack: after a lost or failed reply, the
+retry ends the pass pending, and the next pass sends the restack once more. A death between the host's
+acceptance and the `mail-release-sent` record does the same on the next pass. A host that refuses the
+restack, or says the unit is not running (`not restarted`), stops the move.
+
+A host that does not print `unit=` is refused before anything is sent.
 
 The host must accept the `stub` to `SMTP` change to `mail__transport` first; until it does,
 `restack` refuses with `frozen-setting`.

@@ -21,17 +21,18 @@ executes nothing and writes nothing.
 - **A promotion's mail is held until it is released.** A promoted site's stack names mail's
   transport `stub` while the import runs, so the import's own transactional mail (sign-in links,
   staff notices, the import notice) goes nowhere. Newsletters go by another path that this does
-  not hold. `release-mail` (promotion only, `app-host`) sends `restack` with the same stack on the
-  provider's own `SMTP` transport, once the import has passed and the first dump is taken. It then
-  waits until the unit reports `active`: one interval, then one read of `status` per interval, up to
-  3600 seconds, the unit's own start-limit window. `active` means Ghost answered its healthcheck
-  inside the container, not only that the container started. `publish-hostnames` waits for the
-  release. A promotion with mail off has nothing to release (`release-mail` is `mail-off`). Once the
-  restack is sent the release counts as committed: a refused or failed release stops the move before
-  publishing and the demo stays drained, so the next pass carries the move on, and a person is
+  not hold. `release-mail` (promotion only, `app-host`) sends `restack` once, with the same stack on the
+  provider's own `SMTP` transport, once the import has passed and the first dump is taken. Each later
+  pass asks the unit's state (`status`) and sends nothing more: `active` completes the step; `failed`
+  stops the move for a person, since a restart does not start a failed unit; any other state is
+  pending until one hour after the restack was sent, and then stops the move. `active` means Ghost
+  answered its healthcheck inside the container, not only that the container started.
+  `publish-hostnames` waits for the release. A promotion with mail off has nothing to release
+  (`release-mail` is `mail-off`). Once the restack is attempted the demo stays closed: a refused or
+  failed release stops the move before publishing, the next pass carries the move on, and a person is
   alerted after three stops, as for a refused publish. The host must accept the `stub` to `SMTP`
-  change (`mail__transport`, frozen by `restack` until then) before any controller that carries
-  this sends a promotion.
+  change (`mail__transport`, frozen by `restack` until then) before any controller that carries this
+  sends a promotion.
 - **Steps that do not apply.** A step the register makes empty is planned in its place with a typed
   `notApplicable` reason, which is also one of its `inputs`, so its `inputDigest` is its own. The
   register's facts are: no hostnames (`publish-mail-dns` and `publish-hostnames` are
