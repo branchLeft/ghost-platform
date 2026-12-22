@@ -399,6 +399,88 @@ describe('configureProcessExport', () => {
   });
 });
 
+describe('the reporting clock', () => {
+  const STARTED = 'scanning_storage_reporting_clock_started_timestamp_seconds';
+  const STOPPED = 'scanning_storage_reporting_clock_stopped_timestamp_seconds';
+  const SEALED_AT_MS = 1_700_000_500_123;
+
+  it('is absent before any seal, so the alert reads no clock rather than a zero one', () => {
+    const text = new ScannerMetrics({ tenant: 'acme', now: () => SEALED_AT_MS }).render();
+    expect(text).not.toMatch(new RegExp(`^${STARTED}[ {]`, 'm'));
+    expect(text).not.toMatch(new RegExp(`^${STOPPED}[ {]`, 'm'));
+    expect(text).toMatch(new RegExp(`# TYPE ${STARTED} gauge`));
+  });
+
+  it('starts at the seal, in whole Unix seconds, with the tenant label', () => {
+    const metrics = new ScannerMetrics({ tenant: 'acme', now: () => SEALED_AT_MS });
+    metrics.recordMatch('two');
+    expect(valueOf(metrics.render(), STARTED, { tenant: 'acme' })).toBe(1_700_000_500);
+  });
+
+  it('does not start on a tier-one match', () => {
+    const metrics = new ScannerMetrics({ now: () => SEALED_AT_MS });
+    metrics.recordMatch('one');
+    expect(metrics.render()).not.toMatch(new RegExp(`^${STARTED}[ {]`, 'm'));
+  });
+
+  it('keeps the first seal as the start: a later tier-two match does not move it', () => {
+    let clock = SEALED_AT_MS;
+    const metrics = new ScannerMetrics({ now: () => clock });
+    metrics.recordMatch('two');
+    clock += 3_600_000;
+    metrics.recordMatch('two');
+    expect(valueOf(metrics.render(), STARTED)).toBe(1_700_000_500);
+  });
+
+  it('is withdrawn when a report is recorded, and the stop time is written', () => {
+    let clock = SEALED_AT_MS;
+    const metrics = new ScannerMetrics({ now: () => clock });
+    metrics.recordMatch('two');
+    clock += 60_000;
+    metrics.recordReportMade();
+    const text = metrics.render();
+    expect(text).not.toMatch(new RegExp(`^${STARTED}[ {]`, 'm'));
+    expect(valueOf(text, STOPPED)).toBe(1_700_000_560);
+  });
+
+  it('does nothing when a report is recorded with no clock running', () => {
+    const metrics = new ScannerMetrics({ now: () => SEALED_AT_MS });
+    metrics.recordReportMade();
+    expect(metrics.render()).not.toMatch(new RegExp(`^${STOPPED}[ {]`, 'm'));
+  });
+
+  it('is started by a real tier-two seal through the decorator, not only by a direct call', async () => {
+    const metrics = new ScannerMetrics({ now: () => SEALED_AT_MS });
+    const Adapter = defineScanningStorageAdapter(FakeStorageBase, {
+      loadWrappedAdapterClass: makeLoadWrappedAdapterClass({ FakeAdapter: FakeWrappedAdapter }),
+      GhostErrors,
+    });
+    const adapter = new Adapter({
+      wraps: 'FakeAdapter',
+      wrappedConfig: { storagePath: 'wrapped' },
+      quarantinePath: path.join(tmpDir, 'quarantine'),
+      checks: [
+        createPdqKnownMaterialCheck(
+          new FakeVerdictClient({
+            refuse: new Map([[BAD_DIGEST, { classification: 'csam', matchType: 'exact' }]]),
+          }),
+          { computeVerdictKey: keyByDigest, computeDigest: digestBytes, metrics }
+        ),
+      ],
+      policy: new SafetyPolicy(),
+      computeDigest: digestBytes,
+      holdRetryMs: RETRY_MS,
+      holdMaxRetryMs: RETRY_MS,
+      holdLogger: SILENT_LOGGER,
+      metrics,
+    });
+    await expect(adapter.saveRaw(BAD_BYTES, '2026/10/bad.png')).rejects.toMatchObject({
+      statusCode: 415,
+    });
+    expect(valueOf(metrics.render(), STARTED)).toBe(1_700_000_500);
+  });
+});
+
 describe('the check reports what it sees', () => {
   const computeDigest = (buffer) => buffer.toString('hex');
 

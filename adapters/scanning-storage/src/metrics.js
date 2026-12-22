@@ -63,6 +63,9 @@ class ScannerMetrics {
     this.latencyBuckets = LATENCY_BUCKETS_SECONDS.map(() => 0);
     this.latencyCount = 0;
     this.latencySum = 0;
+    // Unix seconds. Set while a tier-two reporting clock runs, null otherwise.
+    this.reportingClockStartedAt = null;
+    this.reportingClockStoppedAt = null;
   }
 
   recordRefusal(reason) {
@@ -75,6 +78,22 @@ class ScannerMetrics {
   recordMatch(tier) {
     this.#safely(() => {
       if (this.matches.has(tier)) this.matches.set(tier, this.matches.get(tier) + 1);
+      // A tier-two match is a seal, and the seal starts the reporting clock.
+      // The first seal sets the start; a later one does not move it.
+      if (tier === 'two' && this.reportingClockStartedAt === null) {
+        this.reportingClockStartedAt = Math.floor(this.now() / 1000);
+      }
+    });
+  }
+
+  // A recorded report stops the reporting clock: the started series is
+  // withdrawn (the alert reads only that series, and time() minus an absent
+  // series is no result), and the stopped series records when it stopped.
+  recordReportMade() {
+    this.#safely(() => {
+      if (this.reportingClockStartedAt === null) return;
+      this.reportingClockStoppedAt = Math.floor(this.now() / 1000);
+      this.reportingClockStartedAt = null;
     });
   }
 
@@ -182,6 +201,30 @@ class ScannerMetrics {
     family('matches_total', 'counter', 'Matches acted on, by tier (policy.md).');
     for (const [tier, value] of this.matches) {
       lines.push(`${METRIC_PREFIX}matches_total${labels(['tier', tier])} ${value}`);
+    }
+
+    // Present only while a clock runs: the alert on this series must not read
+    // an unstarted clock as a value of zero.
+    family(
+      'reporting_clock_started_timestamp_seconds',
+      'gauge',
+      'Unix time a tier-two reporting clock started; absent when no clock is running.'
+    );
+    if (this.reportingClockStartedAt !== null) {
+      lines.push(
+        `${METRIC_PREFIX}reporting_clock_started_timestamp_seconds${labels()} ${this.reportingClockStartedAt}`
+      );
+    }
+
+    family(
+      'reporting_clock_stopped_timestamp_seconds',
+      'gauge',
+      'Unix time the last reporting clock was stopped by a recorded report; absent until one is.'
+    );
+    if (this.reportingClockStoppedAt !== null) {
+      lines.push(
+        `${METRIC_PREFIX}reporting_clock_stopped_timestamp_seconds${labels()} ${this.reportingClockStoppedAt}`
+      );
     }
 
     family(

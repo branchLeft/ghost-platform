@@ -221,6 +221,8 @@ const BLOCKERS: readonly (ApprovalBlocker | 'not-registered')[] = [
   'sign-in-not-ready',
   'no-free-place',
   'returned',
+  'no-sign-in',
+  'sign-up-broken',
   'not-registered',
 ];
 /** Where an approval refused for documents the tenant has not accepted lands; the kinds are in the path. */
@@ -520,6 +522,10 @@ function blockedLine(blocker: ApprovalBlocker | 'not-registered'): string {
       return 'APPROVE_BLOCKED_NO_FREE_PLACE';
     case 'returned':
       return 'APPROVE_BLOCKED_RETURNED';
+    case 'no-sign-in':
+      return 'APPROVE_BLOCKED_NO_SIGN_IN';
+    case 'sign-up-broken':
+      return 'APPROVE_BLOCKED_SIGN_UP_BROKEN';
     case 'not-registered':
       return 'APPROVE_BLOCKED_NOT_REGISTERED';
   }
