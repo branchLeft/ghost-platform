@@ -95,11 +95,7 @@ import {
 } from '../approvalChecks.js';
 import { mintMediaFolder } from '../mediaFolder.js';
 import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
-import {
-  endMoveApprovalIn,
-  recordMoveApprovalIn,
-  type MoveApprovalInput,
-} from './moveApproval.js';
+import { endMoveApprovalIn, recordMoveApprovalIn, type MoveApprovalInput } from './moveApproval.js';
 import {
   EntryRefusedError,
   type RegisterAndPlaceOutcome,

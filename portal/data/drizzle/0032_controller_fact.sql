@@ -210,6 +210,8 @@ GRANT SELECT ("approval_id", "request_id", "tenant_id", "state") ON "portal"."mo
 GRANT UPDATE ("state") ON "portal"."move_approval" TO portal_owner;--> statement-breakpoint
 GRANT SELECT ("kind", "request_id", "approval_id", "step", "reason") ON "portal"."controller_fact" TO portal_owner;--> statement-breakpoint
 GRANT UPDATE ("promotion_id") ON "portal"."tenant_register" TO portal_owner;--> statement-breakpoint
+-- 0031 (main) granted this column to the provisioner; the owner login now writes it alone.
+REVOKE UPDATE ("promotion_id") ON "portal"."tenant_register" FROM portal_provisioner;--> statement-breakpoint
 -- Controller: reads the approved facts, the demo it names and its own marks; writes marks by column.
 GRANT SELECT ("approval_id", "request_id", "demo_id", "consent_id", "consent_recorded_at", "consent_wording_version", "approved_at", "expires_at", "signature", "state") ON "portal"."move_approval" TO portal_controller;--> statement-breakpoint
 GRANT SELECT ("kind", "request_id", "approval_id") ON "portal"."controller_fact" TO portal_controller;--> statement-breakpoint
