@@ -18,6 +18,8 @@ on:
       - '.github/workflows/provisioning-controller-bundle.yml'
       - 'workflow-provisioning-controller-bundle.test.ts'
       - 'test-support/workflow-text.ts'
+      # A test here reads render-core's source, so a render-core change must start it.
+      - 'render-core/src/**'
   # A pull request starts this only when its diff touches something the job
   # reads: the package or this workflow. A push to main starts it on the same
   # paths.
@@ -30,6 +32,8 @@ on:
       - '.github/workflows/provisioning-controller-bundle.yml'
       - 'workflow-provisioning-controller-bundle.test.ts'
       - 'test-support/workflow-text.ts'
+      # A test here reads render-core's source, so a render-core change must start it.
+      - 'render-core/src/**'
 
 # One run per pull request: a newer push cancels the superseded run. A push
 # to main is its own group and is never cancelled.
