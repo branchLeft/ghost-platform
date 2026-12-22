@@ -11,7 +11,7 @@ wrapper translates that convention into Ghost's own env-var config keys
 mapping) before handing off to the upstream image's entrypoint.
 
 The upstream entrypoint (`docker-entrypoint.sh`, shipped by the base
-`ghost:6.55.0-alpine` image) still needs to run first: it steps down from
+`ghost:6.78.0-alpine` image, pinned by digest in the `Dockerfile`) still needs to run first: it steps down from
 root to the `node` user via `gosu`, and seeds the content directory from `content.orig`, theme by theme, only
 where that theme is absent — that seeding is what puts the default Casper
 theme and fixture settings in place on a fresh volume. This wrapper does not
