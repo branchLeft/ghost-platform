@@ -827,7 +827,7 @@ export type ResetSlotErrors = {
      */
     401: unknown;
     /**
-     * The slot is locked by a concurrent request (`reason` is `locked`, retry later), or is detaching or holding frozen evidence not yet confirmed detached (`reason` is `held-evidence`, never retry, page); the slot is left untouched.
+     * The slot is locked by a concurrent request (`reason` is `locked`, retry later), or is detaching or holds frozen or detached evidence (`reason` is `held-evidence`, never retry, page); the slot is left untouched and is never reset.
      */
     409: ErrorBody;
     /**

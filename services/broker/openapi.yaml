@@ -126,10 +126,10 @@ paths:
       description: >-
         Revokes the slot's lease and gate hash, then tears down both colours
         via the sudoers-wrapped `reset` verb, and marks both colours drained.
-        Ends the slot `free` on success, whatever it held before, except that
-        a slot still `detaching`, or holding frozen evidence not yet confirmed
-        detached, is refused untouched. Requires the broker's signature
-        scheme; the signed bytes are the raw JSON request body.
+        Ends the slot `free` on success, except that a slot that is detaching,
+        or that holds frozen or detached evidence, is refused untouched and is
+        never reset. Requires the broker's signature scheme; the signed bytes
+        are the raw JSON request body.
       security:
         - brokerSignature: []
       parameters:
@@ -160,9 +160,9 @@ paths:
         '409':
           description: >-
             The slot is locked by a concurrent request (`reason` is `locked`,
-            retry later), or is detaching or holding frozen evidence not yet
-            confirmed detached (`reason` is `held-evidence`, never retry, page);
-            the slot is left untouched.
+            retry later), or is detaching or holds frozen or detached evidence
+            (`reason` is `held-evidence`, never retry, page); the slot is left
+            untouched and is never reset.
           content:
             application/json:
               schema:
@@ -336,11 +336,11 @@ paths:
         into the held area, seals, hashes and verifies it. Only when the
         wrapper's receipt parses and names this slot does the broker, in one
         write, record evidence `detached`, store the receipt and move the slot
-        to `error`, which is what lets a later `POST /reset` through. Idempotent:
-        a slot already `detached` answers from its stored receipt, and a slot
-        left `detaching` or `error` with evidence `frozen` resumes. Never
-        resets and never destroys. Requires the broker's signature scheme; the
-        signed bytes are the raw JSON request body.
+        to `error`, and a later `POST /reset` is refused (`held-evidence`).
+        Idempotent: a slot already `detached` answers from its stored receipt,
+        and a slot left `detaching` or `error` with evidence `frozen` resumes.
+        Never resets and never destroys. Requires the broker's signature
+        scheme; the signed bytes are the raw JSON request body.
       security:
         - brokerSignature: []
       parameters:

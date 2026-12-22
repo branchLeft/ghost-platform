@@ -164,8 +164,8 @@ design). Under the per-slot lock it:
 4. calls `wrapper.detach`, and takes the receipt only if it parses and names this
    slot's entry;
 5. in one `releaseHeldEvidence` write, records `detached`, stores the receipt
-   and moves the slot to `error`, the phase every other path already treats as
-   "needs an explicit reset".
+   and moves the slot to `error`. The slot is then held: `/reset` refuses it,
+   and it is never reset.
 
 Any failure after step 2 answers 503 and leaves the slot `detaching`, `frozen`;
 the retry resumes, because every step is idempotent. The handler never resets

@@ -218,10 +218,11 @@ export async function releaseHeldEvidence(
 
 /**
  * Writes a slot's state. A state that does not name an `evidence` marker
- * inherits any unconfirmed one already on disk, so no transition (a
- * reconcile colour swap, a drain, a stop, a recovery) can drop held
- * evidence by building a fresh object. Only a write that names an
- * unconfirmed marker changes it. Moving a held marker to `'detached'` is
+ * inherits any marker already on disk, whether `frozen`, `detached` or an
+ * unrecognised value, so no transition (a reconcile colour swap, a drain, a
+ * stop, a recovery) can drop held evidence by building a fresh object. A
+ * `detached` marker carries its `heldReceipt` forward with it. Only a write
+ * that names a marker changes one. Moving a held marker to `'detached'` is
  * refused here: that is a release, and only `releaseHeldEvidence` performs
  * it. A state already `'detached'` on disk may carry that value forward.
  * An unreadable existing file fails the write rather than risking a drop.
@@ -237,9 +238,9 @@ export async function writeSlotState(dir: string, slot: SlotName, state: SlotSta
     );
   }
   const withEvidence =
-    state.evidence !== undefined || !holdsUnconfirmedEvidence(existing.evidence)
+    state.evidence !== undefined || existing.evidence === undefined
       ? state
-      : { ...state, evidence: existing.evidence };
+      : { ...state, evidence: existing.evidence, heldReceipt: existing.heldReceipt };
   // A key that is absent carries the existing value forward; a key present
   // with `undefined` (a reset, say) clears it.
   const carried: SlotState = {

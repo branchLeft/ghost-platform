@@ -64,7 +64,7 @@ export const pollDrainQueue = <ThrowOnError extends boolean = false>(options: Op
 /**
  * Freeze a slot's held evidence and detach it to the held area
  *
- * The only writer of the held-evidence marker. Writes the slot `detaching` with evidence `frozen` before any side effect, revokes the slot's lease, gate hash, drain flags and Ghost access key, then runs the sudoers-wrapped `detach` verb, which moves the slot's whole held set (slot directory, content volume with its quarantine, data volume) into the held area, seals, hashes and verifies it. Only when the wrapper's receipt parses and names this slot does the broker, in one write, record evidence `detached`, store the receipt and move the slot to `error`, which is what lets a later `POST /reset` through. Idempotent: a slot already `detached` answers from its stored receipt, and a slot left `detaching` or `error` with evidence `frozen` resumes. Never resets and never destroys. Requires the broker's signature scheme; the signed bytes are the raw JSON request body.
+ * The only writer of the held-evidence marker. Writes the slot `detaching` with evidence `frozen` before any side effect, revokes the slot's lease, gate hash, drain flags and Ghost access key, then runs the sudoers-wrapped `detach` verb, which moves the slot's whole held set (slot directory, content volume with its quarantine, data volume) into the held area, seals, hashes and verifies it. Only when the wrapper's receipt parses and names this slot does the broker, in one write, record evidence `detached`, store the receipt and move the slot to `error`, and a later `POST /reset` is refused (`held-evidence`). Idempotent: a slot already `detached` answers from its stored receipt, and a slot left `detaching` or `error` with evidence `frozen` resumes. Never resets and never destroys. Requires the broker's signature scheme; the signed bytes are the raw JSON request body.
  */
 export const freezeSlot = <ThrowOnError extends boolean = false>(options: Options<FreezeSlotData, ThrowOnError>): RequestResult<FreezeSlotResponses, FreezeSlotErrors, ThrowOnError> => (options.client ?? client).post<FreezeSlotResponses, FreezeSlotErrors, ThrowOnError>({
     security: [{ name: 'X-Broker-Signature', type: 'apiKey' }],
@@ -111,7 +111,7 @@ export const reconcileSlot = <ThrowOnError extends boolean = false>(options: Opt
 /**
  * Tear down a slot back to free
  *
- * Revokes the slot's lease and gate hash, then tears down both colours via the sudoers-wrapped `reset` verb, and marks both colours drained. Ends the slot `free` on success, whatever it held before, except that a slot still `detaching`, or holding frozen evidence not yet confirmed detached, is refused untouched. Requires the broker's signature scheme; the signed bytes are the raw JSON request body.
+ * Revokes the slot's lease and gate hash, then tears down both colours via the sudoers-wrapped `reset` verb, and marks both colours drained. Ends the slot `free` on success, except that a slot that is detaching, or that holds frozen or detached evidence, is refused untouched and is never reset. Requires the broker's signature scheme; the signed bytes are the raw JSON request body.
  */
 export const resetSlot = <ThrowOnError extends boolean = false>(options: Options<ResetSlotData, ThrowOnError>): RequestResult<ResetSlotResponses, ResetSlotErrors, ThrowOnError> => (options.client ?? client).post<ResetSlotResponses, ResetSlotErrors, ThrowOnError>({
     security: [{ name: 'X-Broker-Signature', type: 'apiKey' }],

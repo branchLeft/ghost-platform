@@ -39,12 +39,13 @@ After `free` is returned, the caller on ops1 retires the hostname in the
 register. The broker never holds a credential for ops1 and never reaches its
 database.
 
-## A frozen slot is recycled the same way
+## A frozen slot is never reset
 
 `POST /freeze` removes the lease record and detaches the slot's evidence. A
-`/reset` after the detach runs the same wrapper `reset`, which purges the
-occupancy by the host's own record, so the broker keeps nothing from the lease
-record for it. `recycle.test.ts` covers freeze, then reset.
+slot holding frozen or detached evidence is never reset: a `/reset` after the
+freeze is refused (`held-evidence`) before the wrapper `reset` runs, so the slot
+is never recycled and the occupancy is never purged. `recycle.test.ts` covers
+freeze, then reset.
 
 ## A failure never ends `free`
 

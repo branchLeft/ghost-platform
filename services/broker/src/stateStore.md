@@ -56,10 +56,11 @@ fresh-deploy failure path resets the slot. Boot recovery never moves a
 `errorStateOf`, which carries the marker forward so a fail-closed recovery
 cannot release held evidence.
 
-`writeSlotState` carries any unconfirmed marker already on disk into a write
-whose `evidence` is absent or `undefined`, so no transition (a reconcile colour
-swap, a stop, a recovery) can drop it. Only a write that names an unconfirmed
-marker changes it.
+`writeSlotState` carries any evidence marker already on disk, `frozen`,
+`detached` or an unrecognised value, into a write whose `evidence` is absent or
+`undefined`, so no transition (a reconcile colour swap, a stop, a recovery) can
+drop it. A carried `detached` marker takes its `heldReceipt` with it. Nothing in
+this broker clears a marker: only a write that names a marker changes it.
 
 ## releaseHeldEvidence
 
@@ -80,8 +81,9 @@ this rule together.
 `POST /freeze` is that path's one caller (`app.md#freeze`). It stores the
 wrapper's receipt in `heldReceipt` in the same write, so a replayed `/freeze`
 answers from it, and `errorStateOf` carries the receipt with a confirmed
-marker. A reset drops marker and receipt together: the held area and the
-control estate's custody row hold that memory, not the broker.
+marker. Nothing drops marker and receipt together: a held slot is never reset,
+and the held area and the control estate's custody row hold that memory, not
+the broker.
 
 `evidenceStatusOf` is what `GET /status` reports of the marker: `absent`,
 `frozen` or `detached`, with any value this code does not recognise read as

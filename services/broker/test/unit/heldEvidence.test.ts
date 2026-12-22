@@ -349,8 +349,16 @@ describe('writeSlotState and held evidence', () => {
     });
   });
 
-  it('does not invent or keep a confirmed marker', async () => {
-    await releaseHeldEvidence(dir, SLOT, { phase: 'error' });
+  it('keeps a confirmed marker and its receipt through a write that omits them', async () => {
+    const heldReceipt = { entry: '0-1', sha256: 'a'.repeat(64), bytes: 1 };
+    await releaseHeldEvidence(dir, SLOT, { phase: 'error', heldReceipt });
+    await writeSlotState(dir, SLOT, { phase: 'free' });
+    const after = await readSlotState(dir, SLOT);
+    expect(after).toEqual({ phase: 'free', evidence: 'detached', heldReceipt });
+    expect(resetRefusal(after, SLOT)).toContain('detached');
+  });
+
+  it('does not invent a confirmed marker', async () => {
     await writeSlotState(dir, SLOT, { phase: 'free' });
     expect('evidence' in (await readSlotState(dir, SLOT))).toBe(false);
   });
