@@ -13,6 +13,54 @@ line per probe.
 It is run by hand. It makes no change to anything but the two throwaway buckets, and it
 removes what it wrote before it exits.
 
+## How to run it
+
+One run executes all six probes (`head-missing`, `upload-no-crc32`, `allow-fence`, `ipv6`,
+`limit-counting`, `write-and-abandon`) at both locations. There is no option that runs only
+some of them.
+
+Before the run, make two throwaway buckets in the console, one at the target location and one
+at the control location, each with a name starting `branchleft-gw-probe-`. Then set the values
+in your shell. Each value is typed at a prompt, and the secrets are read without echo. The
+program is given the NAMES of the variables that hold the values, never the values themselves,
+so none appears on the command line or in a file.
+
+```sh
+printf 'Target endpoint: '; read -r GW_TARGET_ENDPOINT; export GW_TARGET_ENDPOINT
+printf 'Target location: '; read -r GW_TARGET_LOCATION; export GW_TARGET_LOCATION
+printf 'Target bucket: '; read -r GW_TARGET_BUCKET; export GW_TARGET_BUCKET
+printf 'Control endpoint: '; read -r GW_CONTROL_ENDPOINT; export GW_CONTROL_ENDPOINT
+printf 'Control location: '; read -r GW_CONTROL_LOCATION; export GW_CONTROL_LOCATION
+printf 'Control bucket: '; read -r GW_CONTROL_BUCKET; export GW_CONTROL_BUCKET
+printf 'Owner key id: '; read -r GW_OWNER_KEY_ID; export GW_OWNER_KEY_ID
+printf 'Owner secret: '; read -rs GW_OWNER_SECRET; echo; export GW_OWNER_SECRET
+printf 'Fence key id: '; read -r GW_FENCE_KEY_ID; export GW_FENCE_KEY_ID
+printf 'Fence secret: '; read -rs GW_FENCE_SECRET; echo; export GW_FENCE_SECRET
+```
+
+Then, from the root of a ghost-platform checkout on main:
+
+```sh
+cd infra/provisioning/scripts
+/usr/bin/python3 -I probe-gateway-storage.py \
+  --target-endpoint-env GW_TARGET_ENDPOINT \
+  --target-location-env GW_TARGET_LOCATION \
+  --target-bucket-env GW_TARGET_BUCKET \
+  --control-endpoint-env GW_CONTROL_ENDPOINT \
+  --control-location-env GW_CONTROL_LOCATION \
+  --control-bucket-env GW_CONTROL_BUCKET \
+  --owner-key-id-env GW_OWNER_KEY_ID \
+  --owner-secret-env GW_OWNER_SECRET \
+  --fence-key-id-env GW_FENCE_KEY_ID \
+  --fence-secret-env GW_FENCE_SECRET
+```
+
+The run takes several minutes, because `allow-fence` waits for the policy to take effect (300
+seconds by default). A refusal exits with code 2 (a value is missing or malformed) or code 3 (a
+bucket is not clean or not throwaway); nothing is written in either case. Read the
+`upload-no-crc32` and `ipv6` lines at each location. The `cleanup` line says what was removed.
+The program does not delete the buckets: delete both in the console and check that they are gone.
+
 ## Which buckets it will touch
 
 Only a bucket made for it. Three guards, in order, each before the first write:
