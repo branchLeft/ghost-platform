@@ -15,10 +15,6 @@ It runs against two disposable local tenants, or against a deployed shared domai
 | `cookie-bomb` | Tenant B writes enough cookie bytes for the shared domain that A's next request is refused | No tenant script runs on the shared domain | `no-csp` |
 | `cross-site-request` | A forged POST to A's "copy post" action, by form and by opaque fetch, from the attacker's own site and from tenant B | Ghost's admin API refuses a request whose Origin is not the tenant's own | `origin-spoof` (the edge rewrites Origin) |
 | `theme-script` | Tenant B uploads and activates a theme with an inline script and a script file | A tenant cannot serve a theme the platform has not admitted | `no-csp` |
-| `site-under-policy` | Not an attack: a customer's own pages, Portal's sign-in and magic-link sign-up, each shipped theme's inline script, Ghost Admin's editor and comments, under the policy | The policy must not break a working site. `breached` means it did; `not-exercised` names a check the rig could not run | None (green only) |
-
-`site-under-policy` has no red run, so its verdict is judged on its own. Each check is listed with its evidence: a check the rig could not run, such as posting a comment (no member sign-in in the rig), is named as not covered and fails the suite rather than passing silently.
-
 ### Residual measurements
 
 The cases above judge the harm. Two of them also measure what the browser would allow if the other controls had failed, because only a Public Suffix List entry for the shared domain removes it. The result is `accepted-risk` while the entry is not in place, `held` once the browser refuses the write, and `breached` if the operator states the entry is in place (`ATTACK_PSL=present`) and the browser accepts the write anyway.
