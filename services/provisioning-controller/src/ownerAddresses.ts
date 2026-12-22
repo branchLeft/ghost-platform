@@ -34,7 +34,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** The tenant a step belongs to: its key is `TENANT/STEP`. */
-function tenantOf(request: StepRequest): string {
+export function tenantOf(request: StepRequest): string {
   const suffix = `/${request.id}`;
   const tenant = request.key.endsWith(suffix) ? request.key.slice(0, -suffix.length) : '';
   if (tenant === '') throw new PermanentStepError(`step ${request.id} has no tenant to act for`);

@@ -148,4 +148,43 @@ describe('stackFromRow', () => {
       );
     }
   });
+
+  it('builds a row whose one host name is the host of the site address', () => {
+    const result = stackFromRow(
+      { ...demoRow, hostnames: ['demo-tenant.sites.publicpress.co.uk'] },
+      demoFacts
+    );
+    expect(result).toEqual({ ok: true, entry: demoBlock });
+  });
+
+  it('refuses one host name that is not the host of the site address, and more than one', () => {
+    const other = stackFromRow({ ...demoRow, hostnames: ['other.example.invalid'] }, demoFacts);
+    expect(other.ok).toBe(false);
+    if (!other.ok) expect(other.refusals.map((r) => r.field)).toEqual(['hostnames']);
+
+    const two = stackFromRow(
+      { ...demoRow, hostnames: ['demo-tenant.sites.publicpress.co.uk', 'a.example.invalid'] },
+      demoFacts
+    );
+    expect(two.ok).toBe(false);
+    if (!two.ok) expect(two.refusals.map((r) => r.field)).toEqual(['hostnames']);
+  });
+
+  it('names the tenant label by the app host slot, not the media folder', () => {
+    const result = stackFromRow(
+      { ...demoRow, appHostSlot: 'app-t1-7', mediaFolder: 'opaque-media-folder' },
+      demoFacts
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.entry.environment['storage__media__metricsTenant']).toBe('app-t1-7');
+      expect(result.entry.environment['storage__images__metricsTenant']).toBe('app-t1-7');
+    }
+  });
+
+  it('refuses a row with no app host slot, naming it', () => {
+    const result = stackFromRow({ ...demoRow, appHostSlot: '' }, demoFacts);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.refusals.map((r) => r.field)).toContain('appHostSlot');
+  });
 });
