@@ -207,6 +207,22 @@ async function runSidecar(composeText: string): Promise<Run> {
     // The hop volume is the machine's, shared by every slot on the host: created
     // if absent, and never removed or re-owned by this test.
     docker('volume', 'create', VERDICT_HOP_VOLUME);
+    // The slot's own subpath of the hop volume, as the machine's set-up makes it:
+    // owned by the slot's uid, the machine's hop group, setgid so the socket the
+    // sidecar creates inherits that group. Compose does not create it.
+    docker(
+      'run',
+      '--rm',
+      '--user',
+      '0',
+      '--entrypoint',
+      'sh',
+      '-v',
+      `${VERDICT_HOP_VOLUME}:/v`,
+      IMAGE,
+      '-c',
+      `mkdir -p /v/slot-${UID} && chown ${UID}:30900 /v/slot-${UID} && chmod 2770 /v/slot-${UID}`
+    );
     for (const volume of VOLUMES) {
       docker('volume', 'create', volume);
       // A fresh named volume is root-owned and the host end runs as the slot's

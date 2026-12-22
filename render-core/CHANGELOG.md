@@ -2,10 +2,6 @@
 
 All notable changes to `@branchleft/ghost-platform-render-core` are recorded here.
 
-## Unreleased
-
-- The verdict host end's inbound socket lives in the slot's own subpath of the machine's hop volume (`verdict-hop`), and the sidecar gets the machine's hop group as its only supplementary group. `render()` takes it as `RenderOptions.verdictHopGid`, required for a production verdict source. The sidecar's TCP route and TLS settings are gone from the compose render. See `compose.md#the-hop-socket`.
-
 ## 0.12.0
 
 - **Breaking, for a caller of `validate()` or `validateTenantStack()`:** a tenant is named by its record in
