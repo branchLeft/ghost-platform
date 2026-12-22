@@ -317,7 +317,7 @@ test('the workflow checker reports each way the publish workflow can go wrong', 
 test('the Dockerfile checker reports each way the image can go wrong', () => {
   const cases = [
     [swap(DOCKERFILE, `FROM ${BASE}`, 'FROM node:26.13.0-alpine'), 'base image'],
-    [swap(DOCKERFILE, `FROM ${BASE}`, `FROM ${BASE.replace('@sha256:', '@sha256:c')}`), 'base image'],
+    [swap(DOCKERFILE, `FROM ${BASE}`, `FROM ${BASE.replace('256:', '256:c')}`), 'base image'],
     [
       swap(
         DOCKERFILE,
