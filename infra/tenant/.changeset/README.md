@@ -35,4 +35,4 @@ One line for the changelog.
 
 There is no release pull request for this package yet. The changeset is gated but nothing
 consumes it: the version bump and the `vX.Y.Z` tag are still made by hand. See
-[RELEASING.md](../../RELEASING.md).
+[RELEASING.md](../../../RELEASING.md).
