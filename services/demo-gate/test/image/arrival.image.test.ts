@@ -76,8 +76,22 @@ async function proveMailPath(h: ArrivalHarness): Promise<boolean> {
   return false;
 }
 
+/**
+ * Ghost sends its session cookie before the session is stored, so a browser
+ * that holds one is asked again until it answers 200, at most 5 seconds.
+ */
 async function meAs(browser: Browser): Promise<{ status: number; email: string | null }> {
-  const reply = await browser.request('GET', '/ghost/api/admin/users/me/');
+  const ask = () => browser.request('GET', '/ghost/api/admin/users/me/');
+  const deadline = Date.now() + 5_000;
+  let reply = await ask();
+  while (
+    reply.status !== 200 &&
+    browser.cookieNames.includes('ghost-admin-api-session') &&
+    Date.now() < deadline
+  ) {
+    await sleep(25);
+    reply = await ask();
+  }
   const email = (JSON.parse(reply.text || '{}') as { users?: { email?: string }[] }).users?.[0]
     ?.email;
   return { status: reply.status, email: email ?? null };
