@@ -1391,8 +1391,9 @@ function assertVerdictInbound(safety: Record<string, unknown>): void {
 
 /**
  * Both flags are on for every tenant today — see SafetySpec's own doc
- * comment. A demo may name the production verdict source; its go-live gate
- * (demo-host/provision/demo_go_live.py) refuses a demo that does not.
+ * comment. A demo may not name the production verdict source: its upload
+ * route stays refusing until the demo's own go-live gate reads a real
+ * source (environment.md#verdict-source).
  */
 function checkSafety(descriptor: TenantStackDescriptor): void {
   if (!descriptor.safety.near || !descriptor.safety.exact) {
@@ -1400,6 +1401,14 @@ function checkSafety(descriptor: TenantStackDescriptor): void {
       'safety',
       `safety.near and safety.exact must both be true, got near=${descriptor.safety.near} ` +
         `exact=${descriptor.safety.exact}.`
+    );
+  }
+  const verdictSource = descriptor.safety.verdictSource;
+  if (descriptor.kind === 'demo' && verdictSource === 'production') {
+    throw new FieldValidationError(
+      'safety.verdictSource',
+      'safety.verdictSource "production" is refused for a demo: a demo keeps refusing uploads ' +
+        'until its go-live gate reads a real verdict source.'
     );
   }
 }

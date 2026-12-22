@@ -170,8 +170,9 @@ describe('off unless a descriptor names it', () => {
   });
 });
 
-// A demo may name the production verdict source: the demo's own go-live gate
-// (demo-host/provision/demo_go_live.py) refuses a demo that does not.
+// The owner's ruling keeps a demo's upload route refusing until the demo's own
+// go-live gate sees a real verdict source. A demo descriptor that names one is
+// refused outright, not rendered.
 describe('a demo', () => {
   it('renders no verdict key and no verdict volume by default', () => {
     const descriptor = validate(demoDescriptor(), TEST_ZONES);
@@ -179,14 +180,38 @@ describe('a demo', () => {
     expect(composeOf(descriptor)).not.toContain('-verdict');
   });
 
-  it('may name production and is accepted', () => {
-    const descriptor = validate(withVerdictSource(demoDescriptor, 'production'), TEST_ZONES);
-    expect(descriptor.kind).toBe('demo');
-    expect(descriptor.safety.verdictSource).toBe('production');
+  it('is refused when it names production, with the field named', () => {
+    expect(() => validate(withVerdictSource(demoDescriptor, 'production'), TEST_ZONES)).toThrow(
+      expect.objectContaining({ name: 'FieldValidationError', field: 'safety.verdictSource' })
+    );
   });
 
   it('may say "none" outright', () => {
     expect(() => validate(withVerdictSource(demoDescriptor, 'none'), TEST_ZONES)).not.toThrow();
+  });
+
+  it('SABOTAGE — a validate.ts without the demo refusal is caught; the real one is not', async () => {
+    // RED: remove the demo refusal.
+    const sabotaged = await importSabotaged<{ validate: typeof ValidateFn }>(
+      'validate.ts',
+      (source) => {
+        const target = "descriptor.kind === 'demo' && verdictSource === 'production'";
+        if (!source.includes(target)) {
+          throw new Error('sabotage target not found in validate.ts -- update the mutation');
+        }
+        return source.replace(target, 'false');
+      }
+    );
+    const accepted = sabotaged.validate(
+      withVerdictSource(demoDescriptor, 'production'),
+      TEST_ZONES
+    );
+    expect(accepted.kind).toBe('demo');
+
+    // GREEN: the real one refuses.
+    expect(() => validate(withVerdictSource(demoDescriptor, 'production'), TEST_ZONES)).toThrow(
+      FieldValidationError
+    );
   });
 });
 
@@ -338,12 +363,12 @@ describe('safety.inbound refusals', () => {
     expect(refusedField(withInbound(production, inbound))).toBe(field);
   });
 
-  it('accepts a demo that names production with an inbound block', () => {
-    const descriptor = withInbound(
-      () => withVerdictSource(demoDescriptor, 'production'),
-      VALID_INBOUND
-    );
-    expect(() => validate(descriptor, TEST_ZONES)).not.toThrow();
+  it('refuses a demo that names production with an inbound block', () => {
+    expect(
+      refusedField(
+        withInbound(() => withVerdictSource(demoDescriptor, 'production'), VALID_INBOUND)
+      )
+    ).toBe('safety.verdictSource');
   });
 
   it('refuses a demo with an inbound block and no verdict source', () => {
