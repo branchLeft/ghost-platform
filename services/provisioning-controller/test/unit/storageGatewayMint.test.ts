@@ -628,6 +628,30 @@ describe('the HTTPS wire to the gateway', () => {
     }
   });
 
+  it('refuses a CA file that is empty or holds no certificate, by name, before any request', async () => {
+    const { https, url } = await servingCert(10);
+    let hits = 0;
+    https.on('request', () => {
+      hits += 1;
+    });
+    const empty = join(dir, 'empty-ca.pem');
+    const notCert = join(dir, 'not-a-cert-ca.pem');
+    writeFileSync(empty, '');
+    writeFileSync(notCert, 'this is not a certificate\n');
+    chmodSync(empty, 0o644);
+    chmodSync(notCert, 0o644);
+    try {
+      for (const file of [empty, notCert]) {
+        const failure = await httpsWire(url, file).send(request).catch((e: unknown) => e);
+        expect(failure).toBeInstanceOf(Permanent);
+        expect((failure as Error).message).toContain('holds no certificate');
+      }
+      expect(hits).toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => https.close(() => resolve()));
+    }
+  });
+
   it('refuses an answer larger than the cap', async () => {
     const { https, certPath, url } = await servingCert(MAX_ANSWER_BYTES + 1024);
     try {
