@@ -4,7 +4,7 @@
 // case with -t); with back, on the previous version started on the copy taken before the upgrade. Any other run
 // skips every block. It uses its own tenant, so the proof's tenant expectations are unchanged.
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkReconcile } from '../src/check.js';
@@ -12,17 +12,23 @@ import { validateConfig } from '../src/config.js';
 import { ROLE_TENANT_ADMIN, desiredState } from '../src/desired.js';
 import { managementClient } from '../src/management.js';
 import { reconcile } from '../src/reconcile.js';
+import { readSmtpPassword } from '../src/smtp.js';
 import { api, createUser, instanceUrl, projectGrantId, signIn } from './signin.js';
 import type { TestUser } from './signin.js';
 
 const phase = process.env['PROOF_UPGRADE_PHASE'];
 const stateDir = process.env['PROOF_STATE_DIR'] ?? '';
 const tokenFile = process.env['ZITADEL_TOKEN_FILE'] ?? '';
+const smtpUser = process.env['PROOF_SMTP_USER'] ?? '';
+const smtpPassword = process.env['PROOF_SMTP_PASSWORD'] ?? '';
 const statePath = join(stateDir, 'upgrade.json');
 const probePath = join(stateDir, 'probe.json');
 const sinkLog = join(stateDir, 'sink.ndjson');
+const smtpPasswordPath = join(stateDir, 'smtp-password');
 const portalRedirect = 'https://portal.proof.test/auth/callback';
 
+// The same mail provider the other local proofs configure, so this rehearsal's database holds the
+// provider the later proofs expect to find as wanted.
 const config = validateConfig({
   hostnames: {
     console: 'console.proof.test',
@@ -31,7 +37,15 @@ const config = validateConfig({
     identity: 'id.proof.test',
   },
   tenants: [{ slug: 'rehearsal', displayName: 'REHEARSAL' }],
+  smtp: { host: 'localhost', port: 2525, tls: false, senderAddress: smtpUser, senderName: 'PROOF' },
 });
+
+/** The reconciler's secrets: the SMTP password, written to a 0600 file in the state directory. */
+function reconcileSecrets(): { smtpPassword: string } {
+  writeFileSync(smtpPasswordPath, `${smtpPassword}\n`, { mode: 0o600 });
+  chmodSync(smtpPasswordPath, 0o600);
+  return { smtpPassword: readSmtpPassword(smtpPasswordPath) };
+}
 
 const client = managementClient({
   baseUrl: instanceUrl,
@@ -88,7 +102,7 @@ async function expectPersonSignsIn(saved: Saved): Promise<void> {
 
 /** The reconciler's read-only check finds the configuration as wanted. */
 async function expectCheckFindsNothing(): Promise<void> {
-  const report = await checkReconcile(client, desiredState(config), {});
+  const report = await checkReconcile(client, desiredState(config), reconcileSecrets());
   expect(report.problem).toBeUndefined();
   expect(report.code).toBe(0);
 }
@@ -128,7 +142,7 @@ describe.skipIf(phase !== 'before')(
   'the previous sign-in service version, before the upgrade',
   () => {
     it('reconciles the rehearsal tenant, and a person made there signs in', async () => {
-      const result = await reconcile(client, desiredState(config));
+      const result = await reconcile(client, desiredState(config), reconcileSecrets());
       expect(result.drift).toBe(false);
       const orgId = result.outputs.tenantOrgIds['rehearsal'] ?? '';
       expect(orgId).not.toBe('');
@@ -161,7 +175,7 @@ describe.skipIf(phase !== 'after')(
     it('finds the configuration as wanted, and a second run changes nothing', async () => {
       await expectCheckFindsNothing();
 
-      const again = await reconcile(client, desiredState(config));
+      const again = await reconcile(client, desiredState(config), reconcileSecrets());
       expect(again.drift).toBe(false);
       expect(again.actions.every((action) => action.status === 'unchanged')).toBe(true);
     });
