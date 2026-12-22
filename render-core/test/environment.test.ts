@@ -197,3 +197,32 @@ describe('tenantEnvironment() — Gravatar off', () => {
     expect(rendered[KEY]).toBe(false);
   });
 });
+
+// Ghost's set-up route sends its own welcome email ("Your New Ghost Site")
+// unless its config key `sendWelcomeEmail` is false. A site's owner is sent
+// that message only when the platform, not the owner, set the password, so the
+// key is off for every kind of tenant, the trial (demo) site included.
+describe('tenantEnvironment() — Ghost welcome email off', () => {
+  const KEY = 'sendWelcomeEmail';
+
+  it.each([
+    ['trial (demo)', demoDescriptor],
+    ['tenant fixture', tenantDescriptor],
+    ['entry tenant', entryTenantDescriptor],
+    ['professional tenant', professionalTenantDescriptor],
+  ] as const)('renders the %s with the welcome email off', (_label, fixture) => {
+    expect(env(fixture())[KEY]).toBe(false);
+  });
+
+  it.each(['cdn', 'own-origin'] as const)('renders it off with the %s widget source', (source) => {
+    const descriptor = tenantDescriptor();
+    const rendered = tenantEnvironment(
+      descriptor,
+      LIMITS,
+      secretsEnvPath(descriptor.slug),
+      TEST_ZONES,
+      source
+    );
+    expect(rendered[KEY]).toBe(false);
+  });
+});
