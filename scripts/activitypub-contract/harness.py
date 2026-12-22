@@ -129,7 +129,17 @@ def build_images(workdir: Path) -> tuple[str, str]:
     short = head[:12]
     service = f"apc-upstream-service:{short}"
     migrate = f"apc-upstream-migrate:{short}"
-    docker("build", "--target", "production", "--tag", service, str(source), timeout=1800)
+    docker(
+        "build",
+        "--target",
+        "production",
+        "--build-context",
+        contract.NODE_BUILD_CONTEXT,
+        "--tag",
+        service,
+        str(source),
+        timeout=1800,
+    )
     docker("build", "--tag", migrate, str(source / "migrate"), timeout=1800)
     return service, migrate
 

@@ -25,6 +25,12 @@ const IMAGE_SCAN =
 const ATTEST =
   'branchLeft/github-workflows/.github/actions/attest-and-verify-image@2a3dec60864abc9e30bf5099b3554713aa6027b2';
 const SIGNER = 'branchLeft/ghost-platform/.github/workflows/activitypub-image.yml';
+// The upstream Dockerfile's Node base at the pinned commit, and the 26.15.1 image
+// that replaces it at build time. Both are full references, digests included.
+const UPSTREAM_BASE =
+  'node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5';
+const NODE_OVERRIDE =
+  'docker-image://docker.io/library/node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33';
 
 // Whole-line comments go, so text inside a comment can never satisfy a check.
 export const withoutComments = (text: string): string => text.replace(/^[ \t]*#.*$/gm, '');
@@ -125,6 +131,9 @@ export function problems(workflow: string): string[] {
     )
   ) {
     found.push('the migrate binary is not rebuilt from source on the licensed image');
+  }
+  if (!build.includes(`${UPSTREAM_BASE}=${NODE_OVERRIDE}`)) {
+    found.push('the build does not override the upstream Node base to 26.15.1');
   }
   if (!/--platform linux\/amd64/.test(build))
     found.push('the images are not built for linux/amd64');
@@ -295,6 +304,10 @@ test('the checker reports each way the workflow can drift', () => {
       'does not scan the pushed migrate image',
     ],
     [real.replace('--target production', ''), 'not the upstream production target'],
+    [
+      real.replace(`${UPSTREAM_BASE}=${NODE_OVERRIDE}`, NODE_OVERRIDE),
+      'does not override the upstream Node base to 26.15.1',
+    ],
     [
       real.replace('ref: ${{ steps.pin.outputs.commit }}', 'ref: main'),
       'not fetched at the pinned commit',
