@@ -240,11 +240,11 @@ class Outcome(enum.Enum):
 def connect(host: str, port: int) -> Outcome:
     """Runs inside the Ghost's network namespace. Raises OSError for anything but the policy's outcomes."""
     try:
-        address = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)[0][4]
+        address = str(socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)[0][4][0])
     except socket.gaierror as error:
         raise LookupError(f"name resolution failed for {host}: {error}") from error
     try:
-        with socket.create_connection(address, timeout=CONNECT_SECONDS):
+        with socket.create_connection((address, port), timeout=CONNECT_SECONDS):
             return Outcome.CONNECTED
     except ConnectionRefusedError:
         return Outcome.REFUSED
