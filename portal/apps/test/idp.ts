@@ -8,6 +8,8 @@ export const CLIENT_PORTAL = 'client-portal';
 export const CLIENT_CONSOLE = 'client-console';
 export const CLIENT_PROSPECT = 'client-prospect';
 export const OWNER_ORG = 'org-owner';
+/** The organisation every customer signs up into, and keeps their one login in. */
+export const PROSPECT_ORG = 'org-prospects';
 export const NOW = 1_800_000_000;
 
 const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });

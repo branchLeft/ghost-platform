@@ -13,7 +13,6 @@ import {
 import { DocumentsReaderDb } from 'ghost-platform-portal-data/documents-reader';
 import { OwnerDb } from 'ghost-platform-portal-data/owner';
 import {
-  attachOrganisation,
   createFixture,
   FIXTURE_DATABASE,
   ORG_A,
@@ -36,7 +35,8 @@ import type { Target } from './target.js';
 
 export const OWNER_ORG_ID = 'org-owner-journey';
 /** The organisation of the customer who signed up from a trial. */
-const CUSTOMER_ORG_ID = 'org-customer-journey';
+/** The customer's one login: the same person signs up and signs in to the portal. */
+const CUSTOMER_SUBJECT = 'journey-customer-admin';
 /** The organisation prospects sign up into; the front door admits only it. */
 export const PROSPECT_ORG_ID = 'org-prospects-journey';
 /** Throwaway addresses on a reserved name, read by nothing outside this run. */
@@ -270,9 +270,9 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
         {
           id: 'customer-admin',
           label: 'CUSTOMER_ADMIN',
-          subject: 'journey-customer-admin',
-          org: CUSTOMER_ORG_ID,
-          role: ROLE_TENANT_ADMIN,
+          subject: CUSTOMER_SUBJECT,
+          org: PROSPECT_ORG_ID,
+          role: ROLE_PROSPECT,
         },
         {
           id: 'real-admin',
@@ -354,10 +354,9 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
     idp.allowRedirect(CLIENT_PROSPECT, `${frontdoorOrigin}${CALLBACK_PATH}`);
 
     // The customer, made by the product's own writers: the prospect's request, the lifecycle to
-    // LIVE and the sign-up, linked to the trial by the database. Two later events are stood in
-    // for: the sign-in job that makes the identity organisation, and the invoice being paid.
-    const customer = await signUpFromTrial(fixture, 1, 'journey-customer');
-    await attachOrganisation(fixture, customer.tenantId, CUSTOMER_ORG_ID);
+    // LIVE and the sign-up, linked to the trial by the database. One later event is stood in
+    // for: the invoice being paid.
+    const customer = await signUpFromTrial(fixture, 1, 'journey-customer', CUSTOMER_SUBJECT);
     await ownerDb.markPaid(customer.tenantId, 'JOURNEY-INVOICE-1');
 
     const TENANT_KEY = randomBytes(32).toString('hex');

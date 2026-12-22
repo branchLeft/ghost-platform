@@ -126,28 +126,6 @@ export async function linkTrial(fx: Fixture, tenantId: string): Promise<string> 
   return demoId;
 }
 
-/**
- * Gives a signed-up customer a real identity organisation. It stands in for the sign-in job that
- * makes one in the identity provider, which is not part of this package: until it has run, a
- * sign-up holds a placeholder that no login matches.
- */
-export async function attachOrganisation(
-  fx: Fixture,
-  tenantId: string,
-  organisation: string
-): Promise<void> {
-  const [row] = await fx.adminDb
-    .update(tenantRegister)
-    .set({ zitadelOrgId: organisation })
-    .where(eq(tenantRegister.tenantId, tenantId))
-    .returning({ accountId: tenantRegister.accountId });
-  if (row === undefined) throw new Error('no such tenant');
-  await fx.adminDb
-    .update(account)
-    .set({ identityOrgId: organisation })
-    .where(eq(account.accountId, row.accountId));
-}
-
 /** Makes the fixture's demo slot what a prospect is after signing up: a `REAL` tenant with a trial. */
 export async function afterSignUp(fx: Fixture, tenantId: string): Promise<string> {
   await fx.adminDb
@@ -175,11 +153,17 @@ const trialRequest = (verifiedSubject: string) => ({
 export async function signUpFromTrial(
   fx: Fixture,
   slot: number,
-  name: string
-): Promise<{ readonly tenantId: string; readonly demoId: string; readonly label: string }> {
+  name: string,
+  subject = `subject-${randomUUID()}`
+): Promise<{
+  readonly tenantId: string;
+  readonly demoId: string;
+  readonly label: string;
+  /** The person's own sign-in: what they signed up as, and sign in to the portal as. */
+  readonly subject: string;
+}> {
   const prospect = new ProspectDb(fx.prospect);
   const provisioner = new ProvisionerDb(fx.provisioner);
-  const subject = `subject-${randomUUID()}`;
   const { demoId } = await prospect.submit(trialRequest(subject));
   await provisioner.beginDemo(demoId);
   await provisioner.transition(demoId, 'CLAIMED');
@@ -195,7 +179,7 @@ export async function signUpFromTrial(
   if (row === undefined || row.demoId !== demoId) {
     throw new Error('the sign-up was not linked to its trial');
   }
-  return { tenantId: row.tenantId, demoId, label };
+  return { tenantId: row.tenantId, demoId, label, subject };
 }
 
 /** The deepest message in an error's cause chain: the database's own, under the ORM's wrapper. */
