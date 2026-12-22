@@ -25,7 +25,7 @@ functions to one table.
 ## The record
 
 A refusal's record (`<digest>.refused.json`) now names the tier and what was
-done: `tier`, `action` (`seal` or `freeze`), and `sealedAt` or `frozenAt`.
+done: `tier`, `action` (`seal` or `freeze`), and `sealedAt` or `frozenAt`. A tier-two record carries `item`, the number of the match it belongs to.
 `sealedAt` is when the reporting clock started; the alarm on it is another
 story. A tier-one freeze is replaced by a seal when a later verdict says
 `exact`, with `sealedAt` taken then. A seal is never replaced by anything. A
