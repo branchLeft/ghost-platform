@@ -229,6 +229,7 @@ const UNCLAIMED: SlugStatus = {
   stack: false,
   enabled: false,
   slot: false,
+  unit: null,
 };
 
 /** Claimed, its volumes made, and no secrets file yet. */

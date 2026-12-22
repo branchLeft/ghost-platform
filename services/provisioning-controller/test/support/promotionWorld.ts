@@ -14,6 +14,7 @@ import type {
 } from '../../src/index.js';
 import { promotionHostPorts, type PromotionDeps } from '../../src/promotionHosts.js';
 import type { PromotionRecord } from '../../src/promotionImport.js';
+import { PermanentStepError } from '../../src/errors.js';
 import { Killed } from './doubles.js';
 import { answerFromTranscript, documentKeys } from './tenantTranscript.js';
 import {
@@ -152,6 +153,14 @@ export class PromotionWorld {
   garbleStatusAfterImport: false | 'once' | 'always' = false;
   /** Lose the reply of the next import after it has taken effect. */
   loseImportReply = false;
+  /** The host refuses `release-mail` (the restack), as a permanent refusal. */
+  refuseRelease = false;
+  /** The next release is done by the host and its reply is lost. */
+  loseReleaseReply = false;
+  /** The record of the release is not seen by the check that a promotion's steps are all recorded. */
+  hideReleaseRecord = false;
+  /** Whether the held mail was released (the restack) before the site was published. */
+  released = false;
   /** The demo host answers busy to the next export, after it recorded the attempt. */
   busyExports = 0;
   drainReplies: string[] = [];
@@ -163,6 +172,10 @@ export class PromotionWorld {
   readonly alerts: string[] = [];
   /** The waits the promotion asked for between cut-short undrains, in ms. */
   readonly waits: number[] = [];
+  /** The unit's state, one per ask in order; the last one holds once the list is used up. `null`: a host that prints none. */
+  unitStates: Array<string | null> = ['active'];
+  /** The slugs the release asked the unit's state of, in order. */
+  readonly unitAsks: string[] = [];
   /** The demo's slot was reset after PROMOTED: no binding is found for the demo any more. */
   bindingGone = false;
   /** The demo host answers this instead of a bundle (after it recorded the attempt and read the document). */
@@ -502,11 +515,29 @@ export class PromotionWorld {
               this.tick('first-dump');
             }
             return;
+          case 'release-mail':
+            if (this.refuseRelease) throw new PermanentStepError('refused: restack');
+            if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing')
+              this.violations.push('mail released without a passed import');
+            if (!this.dumpTaken) this.violations.push('mail released without a first dump');
+            if (this.demoOpen) this.violations.push('mail released while the demo was open');
+            if (!this.released) {
+              this.released = true;
+              this.tick('mail-released');
+              if (this.loseReleaseReply) {
+                // The host restarted the site, and the reply did not come back.
+                this.loseReleaseReply = false;
+                throw new Error('the reply to restack was lost');
+              }
+            }
+            return;
           case 'publish-hostnames':
             if (promoted) {
               if (this.tenantRecord !== 'passed' && this.tenantRecord !== 'publishing')
                 this.violations.push('published without a passed import');
               if (!this.dumpTaken) this.violations.push('published without a first dump');
+              if (!this.released && this.entry.mail !== false)
+                this.violations.push('published before the held mail was released');
               if (this.demoOpen) this.violations.push('published while the demo was open');
             }
             if (!this.publishingTold)
@@ -593,11 +624,13 @@ export class PromotionWorld {
         : { drain: { drain: this.brokerDrain, undrain: this.brokerUndrain } }),
       steps: {
         isComplete: async (key: string) =>
+          !(this.hideReleaseRecord && key.endsWith('/release-mail')) &&
           this.history.some(
             (r) => (r.event === 'complete' || r.event === 'not-applicable') && r.key === key
           ),
       },
       colourOf: async () => 'a',
+      unitStateOf: this.unitStateOf,
       sleep: async (ms: number) => {
         this.waits.push(ms);
       },
@@ -608,6 +641,13 @@ export class PromotionWorld {
       },
     } as unknown as PromotionDeps;
   }
+
+  /** The unit's state as the release asks it: the next of `unitStates`, and the last one once they are used up. */
+  readonly unitStateOf = async (slug: string): Promise<string | null> => {
+    this.unitAsks.push(slug);
+    const state = this.unitStates.length > 1 ? this.unitStates.shift() : this.unitStates[0];
+    return state === undefined ? 'active' : state;
+  };
 
   /** The controller's own record that the promotion is PROMOTED, as the store would write it. */
   recordPromoted(): string {

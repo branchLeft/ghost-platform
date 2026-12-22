@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,7 +13,7 @@ import {
   type HostEntryPoint,
   type StepRequest,
 } from '../../src/index.js';
-import type { PromotionRequests } from '../../src/promotionWiring.js';
+import { sshPromotionTransports, type PromotionRequests } from '../../src/promotionWiring.js';
 import { promotionMarks } from '../../src/promotionStores.js';
 import { ProvisioningStore } from '../../src/service/store.js';
 import { CONSENT } from './consentRecord.js';
@@ -28,11 +28,20 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+/** Passes until one completes: the release is sent on one pass and the unit is confirmed on a later one. */
+async function untilDone(world: PromotionWorld, config: ReturnType<typeof configIn>) {
+  let result = await world.runWith(wiredPorts(world, config));
+  for (let i = 1; i < 4 && (result === 'died' || result.status !== 'complete'); i += 1) {
+    result = await world.runWith(wiredPorts(world, config));
+  }
+  return result;
+}
+
 describe('a whole move through the real wiring, with stand-in hosts that keep state', () => {
   it('goes from an approved request to PROMOTED, once, with the demo and the site never both open', async () => {
     const world = new PromotionWorld();
     const config = configIn(dir);
-    expect(await world.runWith(wiredPorts(world, config))).toMatchObject({ status: 'complete' });
+    expect(await untilDone(world, config)).toMatchObject({ status: 'complete' });
     expect(world.promoted).toBe(true);
     expect(world.published).toBe(true);
     expect(world.importsRun).toBe(1);
@@ -49,7 +58,7 @@ describe('a whole move through the real wiring, with stand-in hosts that keep st
   it('with a death in the middle, a second run carries on from the files and ends PROMOTED, or stops with the demo open', async () => {
     // Where the demo is closed, found on a run with no death.
     const probe = new PromotionWorld();
-    await probe.runWith(wiredPorts(probe, configIn(mkdtempSync(join(tmpdir(), 'pc-probe-')))));
+    await untilDone(probe, configIn(mkdtempSync(join(tmpdir(), 'pc-probe-'))));
     const closedAt =
       probe.log.filter((l) => l.startsWith('write:')).indexOf('write:demo-drained') + 1;
     const total = probe.writes;
@@ -60,9 +69,13 @@ describe('a whole move through the real wiring, with stand-in hosts that keep st
         const world = new PromotionWorld();
         const config = configIn(root);
         world.deathAt = at;
-        expect(await world.runWith(wiredPorts(world, config))).toBe('died');
-        world.revive();
-        await world.runWith(wiredPorts(world, config));
+        // The death is one-shot (the write count only rises): `dead` is cleared between passes, and the move goes on.
+        let died = false;
+        for (let pass = 0; pass < 4; pass += 1) {
+          if ((await world.runWith(wiredPorts(world, config))) === 'died') died = true;
+          world.dead = false;
+        }
+        expect(died, `death at write ${String(at)}`).toBe(true);
         expect(world.invariants(), `death after write ${String(at)}`).toEqual([]);
         expect(world.promoted || world.demoOpen, `death after write ${String(at)}`).toBe(true);
         if (at === closedAt) {
@@ -123,7 +136,7 @@ const inputs = {
   stack: async () => ({
     size: 'standard' as const,
     mail: true,
-    environment: { url: 'https://site.example.test' },
+    environment: { url: 'https://site.example.test', mail__transport: 'SMTP' },
   }),
   deployKey: async () => 'k',
   owner: async () => ({
@@ -333,5 +346,64 @@ describe('the failed mark goes to the store, and a promoted request is never mar
     await world.runWith(wiredPorts(world, configIn(dir)));
     expect(world.failedMarks).toHaveLength(1);
     expect(world.failedMarks[0]?.[1]).toMatch(/^[a-z-]+:[a-z-]+$/);
+  });
+});
+
+describe('the unit state the release reads: status for its slug, the unit’s own word, read fresh', () => {
+  /** A fake ssh program: it records its words, then prints the status lines and the `unit=` line in `unit.txt`. */
+  function statusProgram(): string {
+    const program = join(dir, 'ssh');
+    writeFileSync(
+      program,
+      [
+        '#!/bin/sh',
+        `printf "%s\\n" "$@" > "${dir}/argv"`,
+        "printf 'claimed-here=yes\\nuid=30000\\nport_a=40000\\nport_b=40001\\nport_health=40002\\nvolumes=yes\\nsecrets=yes\\nstack=yes\\nenabled=yes\\nslot=no\\n'",
+        `cat "${dir}/unit.txt"`,
+        '',
+      ].join('\n')
+    );
+    chmodSync(program, 0o755);
+    return program;
+  }
+  const unitTxt = (line: string): void => writeFileSync(join(dir, 'unit.txt'), `${line}\n`);
+  const lastWordsSent = (): string[] =>
+    readFileSync(join(dir, 'argv'), 'utf8').trim().split('\n').slice(-2);
+
+  it('sends status for the slug and returns the unit’s word, reading it again on every call', async () => {
+    const transports = sshPromotionTransports(
+      {
+        keyFile: '/etc/controller/entry_key',
+        knownHostsFile: '/etc/controller/known_hosts',
+        jumpHops: [],
+        target: { user: 'entry', host: 'host.example.test' },
+        sshProgram: statusProgram(),
+        timeoutMs: 5000,
+      },
+      configIn(dir),
+      { PATH: process.env['PATH'] ?? '', HOME: dir }
+    );
+    unitTxt('unit=activating');
+    expect(await transports.unitStateOf('site-a')).toBe('activating');
+    expect(lastWordsSent()).toEqual(['status', 'site-a']);
+    unitTxt('unit=active');
+    expect(await transports.unitStateOf('site-a')).toBe('active');
+  });
+
+  it('returns null for a host that prints no unit line', async () => {
+    const transports = sshPromotionTransports(
+      {
+        keyFile: '/etc/controller/entry_key',
+        knownHostsFile: '/etc/controller/known_hosts',
+        jumpHops: [],
+        target: { user: 'entry', host: 'host.example.test' },
+        sshProgram: statusProgram(),
+        timeoutMs: 5000,
+      },
+      configIn(dir),
+      { PATH: process.env['PATH'] ?? '', HOME: dir }
+    );
+    writeFileSync(join(dir, 'unit.txt'), '');
+    expect(await transports.unitStateOf('site-a')).toBeNull();
   });
 });

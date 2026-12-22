@@ -103,6 +103,7 @@ export function wiredPorts(
         transfer: { pipe: world.pipe },
         demo: { exportApproved: world.demoExport as never, discardBundle: world.discardBundle },
         colourOf: async () => 'a',
+        unitStateOf: world.unitStateOf,
       },
       {
         state,

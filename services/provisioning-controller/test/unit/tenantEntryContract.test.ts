@@ -44,6 +44,12 @@ const PARAMETERS: StackParameters = {
   mail: false,
   environment: { url: 'https://example.invalid' },
 };
+/** A promotion's released stack: mail on, on the provider's own transport (what `release-mail` restacks with). */
+const RELEASED: StackParameters = {
+  size: 'standard',
+  mail: true,
+  environment: { url: 'https://example.invalid', mail__transport: 'SMTP' },
+};
 const OWNER: OwnerParameters = {
   colour: 'a',
   name: 'Example Owner',
@@ -99,7 +105,7 @@ interface Outcome {
 }
 
 /** What the adapter does for one step, given a status reply: the verbs it sends and whether it refuses. */
-async function outcome(id: StepId, status: EntryReply): Promise<Outcome> {
+async function outcome(id: StepId, status: EntryReply, promoted = false): Promise<Outcome> {
   const transport = new StubHost(status);
   const claims: EntryClaim[] = [];
   const inputs: TenantEntryInputs = {
@@ -107,7 +113,7 @@ async function outcome(id: StepId, status: EntryReply): Promise<Outcome> {
     secrets: async () => ({ template: TEMPLATE, values: VALUES }),
     stack: async (_request, claim) => {
       claims.push(claim);
-      return PARAMETERS;
+      return promoted ? RELEASED : PARAMETERS;
     },
     deployKey: async () => KEY,
   };
@@ -118,7 +124,7 @@ async function outcome(id: StepId, status: EntryReply): Promise<Outcome> {
       key: `${SLOT}/${id}`,
       id,
       idempotencyKey: `${SLOT}/${id}@digest`,
-      inputs: { slot: SLOT },
+      inputs: promoted ? { slot: SLOT, promotion_id: 'promo-example' } : { slot: SLOT },
     });
   } catch (error) {
     threw = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
@@ -157,6 +163,8 @@ describe('the status reply: every key the contract lists is read, and changes wh
     ['port_a', 'render-compose-file', { port_a: null }, { stack: 'no' }],
     ['port_b', 'render-compose-file', { port_b: null }, { stack: 'no' }],
     ['port_health', 'render-compose-file', { port_health: null }, { stack: 'no' }],
+    // A promotion's release reads the unit's state: an older host that prints none is refused before the restack.
+    ['unit', 'release-mail', { unit: null }, {}],
   ];
 
   it('has a case for every key the contract lists, and no other', () => {
@@ -166,8 +174,9 @@ describe('the status reply: every key the contract lists is read, and changes wh
   it.each(CASES)(
     '%s: a changed or missing key changes what the %s step does',
     async (_key, id, change, base) => {
-      const before = await outcome(id, statusReply(base));
-      const after = await outcome(id, statusReply({ ...base, ...change }));
+      const promoted = id === 'release-mail';
+      const before = await outcome(id, statusReply(base), promoted);
+      const after = await outcome(id, statusReply({ ...base, ...change }), promoted);
       expect(after).not.toEqual(before);
     }
   );
@@ -184,11 +193,11 @@ describe('the status reply: every key the contract lists is read, and changes wh
 
 describe('the status keys the parser looks up match entryStatusKeys, both ways', () => {
   // parseStatus builds its map inside itself, so a reply cannot show which keys it asked for. The
-  // three call shapes below are the only places the status keys are looked up in the source.
+  // call shapes below are the only places the status keys are looked up in the source.
   const source = readFileSync(new URL('../../src/tenantEntryHost.ts', import.meta.url), 'utf8');
-  const looked = [...source.matchAll(/(?:yes\(lines, |number\(|lines\.has\()'([^']+)'/g)].map(
-    (match) => match[1] ?? ''
-  );
+  const looked = [
+    ...source.matchAll(/(?:yes\(lines, |number\(|lines\.(?:has|get)\()'([^']+)'/g),
+  ].map((match) => match[1] ?? '');
 
   it('every key the parser or claimOf looks up is in entryStatusKeys, and every listed key is looked up', () => {
     expect([...new Set(looked)].sort()).toEqual([...contract.entryStatusKeys].sort());

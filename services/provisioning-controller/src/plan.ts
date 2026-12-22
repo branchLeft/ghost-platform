@@ -41,6 +41,7 @@ export const PROMOTION_ONLY_STEP_IDS = [
   'export-demo',
   'import-promotion',
   'confirm-import-status',
+  'release-mail',
   'record-promoted',
 ] as const;
 
@@ -326,6 +327,19 @@ const SPECS: readonly StepSpec[] = [
     promotionOnly: true,
   },
   {
+    // A promotion's site was held on the `stub` mail transport through its import, so the owner's
+    // import mail went nowhere. This restarts it on SMTP after the first dump and before the edge
+    // publishes, and waits until the unit is active again. Mail off has nothing to release.
+    id: 'release-mail',
+    entryPoint: 'app-host',
+    scope: 'first-deploy',
+    dependsOn: ['create-owner-account'],
+    promotionDependsOn: ['confirm-import-status', 'enrol-backups'],
+    inputs: (e) => ({ ...slotOf(e), ...promotionOf(e) }),
+    notApplicable: (e) => (e.mail === false ? 'mail-off' : undefined),
+    promotionOnly: true,
+  },
+  {
     // Publication waits for this: the tenant host's answer must be `passed` for a promotion, or
     // `no record` for a direct sign-up. It applies to both, so a direct sign-up is still checked.
     id: 'confirm-import-status',
@@ -345,7 +359,7 @@ const SPECS: readonly StepSpec[] = [
     scope: 'web-address',
     dependsOn: ['create-app-host-slot', 'create-owner-account'],
     // A promotion publishes only after its import passed and its first dump (`enrol-backups`) is taken.
-    promotionDependsOn: ['confirm-import-status', 'enrol-backups'],
+    promotionDependsOn: ['confirm-import-status', 'enrol-backups', 'release-mail'],
     inputs: (e) => ({ hostnames: e.hostnames, slot: e.appHostSlot, ...promotionOf(e) }),
     notApplicable: noHostnames,
     formerly: PORT_ONLY,

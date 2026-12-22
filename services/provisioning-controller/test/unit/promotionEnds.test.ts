@@ -195,10 +195,15 @@ describe('the approval ends while the demo is closed', () => {
       approval: { approval_id: 'approval-2', approved_at: '2026-12-20T09:30:00.000Z' },
     };
     const ports = wiredPorts(w, config, { record: () => fresh }, NOW, 99);
-    const result = await executeOnboarding('approval-2', {
-      ...ports,
-      approvals: { find: async () => ({ ...APPROVAL, approvalId: 'approval-2' }) },
-    });
+    // The release is sent on one pass and confirmed on a later one.
+    const runSecond = () =>
+      executeOnboarding('approval-2', {
+        ...ports,
+        approvals: { find: async () => ({ ...APPROVAL, approvalId: 'approval-2' }) },
+      });
+    let result = await runSecond();
+    for (let pass = 1; pass < 4 && result.status !== 'complete'; pass += 1)
+      result = await runSecond();
     expect(result).toMatchObject({ status: 'complete' });
     expect(w.promoted).toBe(true);
     expect(w.invariants()).toEqual([]);
@@ -224,6 +229,8 @@ describe('once publishing was attempted: never failed, never reopened, carried o
     const w = new PromotionWorld();
     const config = configIn(dir);
     w.markPromotedReply = 'refused';
+    // The release is sent on the first pass; the publish and the refused record come on the second.
+    await w.runWith(wiredPorts(w, config, portal(w)));
     await w.runWith(wiredPorts(w, config, portal(w)));
     expect(w.promoted).toBe(false);
     expect(w.published).toBe(true);
@@ -241,11 +248,17 @@ describe('every ending has a way out (fifth review)', () => {
     ...RECORD,
     approval: { approval_id: 'approval-2', approved_at: '2026-12-20T10:00:00.000Z' },
   });
-  const second = (w: PromotionWorld, config: Parameters<typeof wiredPorts>[1]) =>
-    executeOnboarding('approval-2', {
-      ...wiredPorts(w, config, { record: () => fresh() }, NOW, 99),
-      approvals: { find: async () => ({ ...APPROVAL, approvalId: 'approval-2' }) },
-    });
+  // The release is sent on one pass and confirmed on a later one, so a fresh approval may take two passes.
+  const second = async (w: PromotionWorld, config: Parameters<typeof wiredPorts>[1]) => {
+    const run = () =>
+      executeOnboarding('approval-2', {
+        ...wiredPorts(w, config, { record: () => fresh() }, NOW, 99),
+        approvals: { find: async () => ({ ...APPROVAL, approvalId: 'approval-2' }) },
+      });
+    let result = await run();
+    for (let pass = 1; pass < 4 && result.status !== 'complete'; pass += 1) result = await run();
+    return result;
+  };
 
   it('the approval expires before the demo is closed: nothing moved, marked failed, demo open, and a fresh approval then runs through', async () => {
     const w = new PromotionWorld();
@@ -324,6 +337,7 @@ describe('every ending has a way out (fifth review)', () => {
 describe('the kept bundle is discarded', () => {
   it('after PROMOTED, and after a reopen that ends an attempt', async () => {
     const done = new PromotionWorld();
+    await done.runWith(wiredPorts(done, configIn(dir), portal(done)));
     expect(await done.runWith(wiredPorts(done, configIn(dir), portal(done)))).toMatchObject({
       status: 'complete',
     });
@@ -348,14 +362,16 @@ describe('killed at every single write, generated', () => {
   /** Every write the controller makes (ledger facts, the failed mark, the host and broker writes) is a place to die. */
   async function sweep(
     arrange: (w: PromotionWorld) => void,
-    ends: (w: PromotionWorld, at: number) => void
+    ends: (w: PromotionWorld, at: number) => void,
+    probePasses = 1
   ): Promise<number> {
     const probe = new PromotionWorld();
     probe.countFileWrites = true;
     arrange(probe);
-    await probe.runWith(
-      wiredPorts(probe, configIn(mkdtempSync(join(tmpdir(), 'pc-probe-'))), portal(probe), NOW, 99)
-    );
+    const probeConfig = configIn(mkdtempSync(join(tmpdir(), 'pc-probe-')));
+    // The writes of every pass the move needs: a release is sent on one pass and confirmed on a later one.
+    for (let pass = 0; pass < probePasses; pass += 1)
+      await probe.runWith(wiredPorts(probe, probeConfig, portal(probe), NOW, 99));
     const total = probe.writes;
     expect(total).toBeGreaterThan(10);
     for (let at = 1; at <= total; at += 1) {
@@ -366,11 +382,12 @@ describe('killed at every single write, generated', () => {
         arrange(w);
         const config = configIn(root);
         w.deathAt = at;
-        await w.runWith(wiredPorts(w, config, portal(w), NOW, 99)).catch(() => undefined);
-        w.revive();
-        // The next passes, as the timer would run them, until nothing more happens.
-        for (let pass = 0; pass < 3; pass += 1)
+        // One pass after another, as the timer would run them. A death is one-shot (the write count only
+        // rises), so only `dead` is cleared between passes: `revive` would also cancel a death not yet due.
+        for (let pass = 0; pass < 4; pass += 1) {
           await w.runWith(wiredPorts(w, config, portal(w), NOW, 99)).catch(() => undefined);
+          w.dead = false;
+        }
         expect(w.invariants(), `killed at write ${String(at)}`).toEqual([]);
         ends(w, at);
       } finally {
@@ -397,6 +414,8 @@ describe('killed at every single write, generated', () => {
     expect(total).toBeGreaterThan(15);
   });
 
+  // One whole move per write, over the passes it needs (the release is sent, then confirmed), so the sweep
+  // takes about 12 s alone and needs more than the default 15 s under coverage.
   it('a move that goes through: whatever write it dies at, it ends PROMOTED, or the demo is open and nothing is public', async () => {
     await sweep(
       () => undefined,
@@ -404,9 +423,10 @@ describe('killed at every single write, generated', () => {
         expect(w.promoted || (w.demoOpen && !w.published), `killed at write ${String(at)}`).toBe(
           true
         );
-      }
+      },
+      3
     );
-  });
+  }, 60_000);
 });
 
 describe('an error after publishing was attempted: carried forward, never reopened', () => {
@@ -453,6 +473,7 @@ describe('before a site is published, its host is told', () => {
   it('the host is told straight before the edge, and the edge goes only on its answer', async () => {
     const w = new PromotionWorld();
     const config = configIn(dir);
+    await w.runWith(wiredPorts(w, config, portal(w)));
     expect(await w.runWith(wiredPorts(w, config, portal(w)))).toMatchObject({ status: 'complete' });
     const told = w.log.indexOf('write:import-publishing');
     expect(told).toBeGreaterThan(-1);
@@ -466,6 +487,8 @@ describe('before a site is published, its host is told', () => {
     w.onHostCall = (label) => {
       if (label === 'import-publishing') throw new PermanentStepError('refused: not-ready');
     };
+    // The release is sent on the first pass; the publish is attempted and refused on the second.
+    await w.runWith(wiredPorts(w, config, portal(w), NOW, 99));
     await w.runWith(wiredPorts(w, config, portal(w), NOW, 99));
     expect(ledger(config)).toContain('publish-attempt');
     expect(w.published).toBe(false);
