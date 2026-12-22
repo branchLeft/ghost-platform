@@ -163,6 +163,44 @@ class MainTests(unittest.TestCase):
                 self.assertEqual(code, EXIT_REFUSED)
                 self.assertFalse((self.root / "controller.json").exists())
 
+    def run_main_with_errors(self, environ: dict[str, str]) -> tuple[int, str, str]:
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(self.args, clock=lambda: self.at, environ=environ)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_each_alert_the_run_raised_is_printed_on_stderr_in_order(self) -> None:
+        raw = document()
+        raw["seedPlacement"] = "spam"
+        self.write(raw)
+        # A half-written ledger row makes the stop's ledger row fail: ledger_unwritable.
+        self.paths_ledger().write_text('{"kind": "ev')
+        # A gauge in a directory that does not exist: heartbeat_unwritable.
+        gauge = self.root / "missing-dir" / "warmup.prom"
+        code, out, err = self.run_main_with_errors({HEARTBEAT_ENV: str(gauge)})
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(
+            err.splitlines(),
+            ["alert ledger_unwritable", "alert heartbeat_unwritable"],
+            "each alert the decision holds is one stderr line, in the order it is held",
+        )
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertTrue(out.startswith("warmup_controller: day="), out)
+        self.assertIn("action=stop", out)
+
+    def test_a_run_with_no_alert_prints_no_alert_line_on_stderr(self) -> None:
+        self.write(document())
+        code, _, err = self.run_main_with_errors({})
+        self.assertEqual(code, EXIT_OK)
+        self.assertFalse(
+            [line for line in err.splitlines() if line.startswith("alert")],
+            "a run with no alert must not print an alert line",
+        )
+
+    def paths_ledger(self) -> Path:
+        return self.root / "ledger.jsonl"
+
     def write(self, raw: object) -> None:
         self.evidence.write_text(json.dumps(raw))
 

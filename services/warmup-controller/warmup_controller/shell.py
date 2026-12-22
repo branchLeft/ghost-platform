@@ -322,4 +322,6 @@ def main(
         f"warmup_controller: day={decision.day.isoformat()} action={decision.action.value} "
         f"stage={decision.state.stage} cap={decision.effective_cap}"
     )
+    for alert in decision.alerts:
+        print(f"alert {alert}", file=sys.stderr)
     return EXIT_OK
