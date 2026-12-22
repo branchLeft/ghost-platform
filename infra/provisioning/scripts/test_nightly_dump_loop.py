@@ -582,6 +582,120 @@ class MetricsWiringThroughLoopTests(_RealProducerLoopTestCase):
 
 
 
+class ConfiguredTenantsThroughMainTests(unittest.TestCase):
+    """`main()` writes the configured-tenant gauge from a `--tenants-file` run
+    before anything can refuse it, and a `--tenant`-only run never writes it.
+    Only the full-run case needs the `age` binary; the rest refuse before
+    any dump, so they run without it."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.metrics_dir = os.path.join(self.tmp.name, "metrics")
+        self.copies_dir = os.path.join(self.tmp.name, "copies")
+        os.makedirs(self.copies_dir)
+        self.configured_path = pathlib.Path(self.metrics_dir) / bw.BACKUP_CONFIGURED_METRIC_FILENAME
+        self.run_lock = os.path.join(self.tmp.name, "run.lock")
+        # Absent on purpose: main() refuses on the recipients file before any dump.
+        self.recipients_path = os.path.join(self.tmp.name, "no-such-recipients")
+
+    def _tenants_file(self, names: str) -> str:
+        path = os.path.join(self.tmp.name, "tenants.txt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(names)
+        return path
+
+    def _configured_tenants(self) -> list[str]:
+        if not self.configured_path.exists():
+            return []
+        prefix = bw.BACKUP_CONFIGURED_METRIC_NAME + "{"
+        return [line.split('"')[1] for line in self.configured_path.read_text().splitlines() if line.startswith(prefix)]
+
+    def _main(self, argv: list[str], *, env: dict[str, str] | None = None, unset: tuple[str, ...] = ()) -> int:
+        with mock.patch.dict(os.environ, {"BACKUP_WORKER_METRICS_DIR": self.metrics_dir, **(env or {})}):
+            for name in unset:
+                os.environ.pop(name, None)
+            def copies_for(*, tenant: str) -> list[CopyTarget]:
+                return [_FileCopy(f"{tenant}-primary", self.copies_dir).as_target()]
+
+            with mock.patch.object(bw, "_copies_from_env", side_effect=copies_for):
+                with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                    return loop.main(argv)
+
+    def test_a_refused_recipients_file_still_writes_every_listed_tenant(self) -> None:
+        code = self._main(
+            [
+                "--tenants-file", self._tenants_file("blog\nshop\ncafe\n"),
+                "--recipients-file", os.path.join(self.tmp.name, "no-such-file"),
+                "--run-lock-path", self.run_lock,
+                "--local-test-transport",
+            ],
+            env={"DB_DUMP_MYSQL_PWD": "x"},
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(self._configured_tenants(), ["blog", "cafe", "shop"])
+
+    def test_a_missing_required_environment_variable_still_writes_every_listed_tenant(self) -> None:
+        with self.assertRaises(SystemExit):
+            self._main(
+                [
+                    "--tenants-file", self._tenants_file("blog\nshop\n"),
+                    "--recipients-file", self.recipients_path,
+                    "--run-lock-path", self.run_lock,
+                ],
+                unset=("BACKUP_WORKER_DB_HOST", "DB_DUMP_MYSQL_PWD"),
+            )
+        self.assertEqual(self._configured_tenants(), ["blog", "shop"])
+
+    def test_a_tenant_only_run_writes_nothing_and_leaves_an_existing_file_unchanged(self) -> None:
+        bw.record_configured_tenants(tenants=["blog", "shop", "cafe"], metrics_dir=self.metrics_dir)
+        before = self.configured_path.read_text()
+
+        code = self._main(
+            [
+                "--tenant", "blog",
+                "--recipients-file", self.recipients_path,
+                "--run-lock-path", self.run_lock,
+                "--local-test-transport",
+            ],
+            env={"DB_DUMP_MYSQL_PWD": "x"},
+        )
+
+        self.assertEqual(code, 1)  # refused on the absent recipients file, before any dump
+        self.assertEqual(self.configured_path.read_text(), before)
+
+    def test_a_tenant_whose_dump_fails_is_configured_but_has_no_last_success_line(self) -> None:
+        # Needs the real `age` binary (CI installs it); the fake mysql and mysqldump
+        # below make `shop` fail its settings floor while `blog` succeeds.
+        bin_dir = os.path.join(self.tmp.name, "bin")
+        os.makedirs(bin_dir)
+        _write_fake_bin(bin_dir, "mysql", _FAKE_MYSQL)
+        _write_fake_bin(bin_dir, "mysqldump", _DISPATCHING_MYSQLDUMP)
+        recipients_path = os.path.join(self.tmp.name, "recipients")
+        with open(recipients_path, "w", encoding="utf-8") as handle:
+            for tenant in ("blog", "shop"):
+                handle.write(f"{tenant} {_generate_age_identity()[1]}\n")
+
+        with mock.patch.dict(os.environ, {"PATH": bin_dir + os.pathsep + os.environ.get("PATH", "")}):
+            code = self._main(
+                [
+                    "--tenants-file", self._tenants_file("blog\nshop\n"),
+                    "--recipients-file", recipients_path,
+                    "--run-lock-path", self.run_lock,
+                    "--local-test-transport",
+                ],
+                env={"DB_DUMP_MYSQL_PWD": "x"},
+            )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(self._configured_tenants(), ["blog", "shop"])
+        ages = bw._parse_previous_backup_age_metrics(
+            (pathlib.Path(self.metrics_dir) / bw.BACKUP_AGE_METRIC_FILENAME).read_text()
+        )
+        self.assertIn("blog", ages)
+        self.assertNotIn("shop", ages)
+
+
 class ReportLineTests(unittest.TestCase):
     def test_an_ok_tenant_reports_its_wait_hold_and_aborts(self) -> None:
         result = bw.DumpResult(
