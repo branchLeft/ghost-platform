@@ -258,7 +258,7 @@ A mint runs in this order. If the hand-over already holds the tenant's copy, the
 
 `generatedSecrets.ts` fills `GHOST_STORAGE_GATEWAY_KEY_ID` and `GHOST_STORAGE_GATEWAY_SECRET` from that copy only. A template that names either refuses when no copy is held, and a literal for either is refused; neither is ever a random value. `delivered` discards the copy after the host confirms the secrets file.
 
-Known gap: the secrets template is one file for every tenant, and the stack's secret references come from `src/stackFromRow.ts`, which refuses media mode `gateway`. A gateway customer's template must name the gateway pair; choosing it by row needs changes to `stackFromRow.ts` and `registerTenantEntryInputs.ts`, not made here.
+Known gap: the secrets template is one file for every tenant, and the stack's secret references come from `src/stackFromRow.ts`, which refuses media mode `gateway`. A gateway customer's template must name the gateway pair; choosing it by row needs a change to `stackFromRow.ts`, not made here.
 
 ### The tenant edge's entry point (`src/edgeEntryHost.ts`, `src/edgeHostnames.ts`)
 
