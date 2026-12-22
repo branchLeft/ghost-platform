@@ -372,8 +372,10 @@ class Tenant {
   }
 
   #failure({ token, cookie, expected, result, redirect, redirectHeaders }) {
-    const secrets = [token, ...cookie.split('; ').map((c) => c.split('=').slice(1).join('='))]
-      .filter((s) => s.length >= 8);
+    const secrets = [
+      token,
+      ...cookie.split('; ').map((c) => c.split('=').slice(1).join('=')),
+    ].filter((s) => s.length >= 8);
     const redact = (text) =>
       secrets
         .reduce((t, s) => t.replaceAll(s, '<redacted>'), text)
