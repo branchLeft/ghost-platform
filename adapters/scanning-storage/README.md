@@ -104,58 +104,11 @@ fact about the tier decides the rest: `storage__<feature>__tier`.
 
 ## Theme uploads
 
-Ghost's theme upload (and its install from GitHub) never resolves a
-`storage:*` adapter: `services/themes/storage.js` builds its own
-`ThemeStorage`, which copies the extracted zip's whole tree into the themes
-directory, and the active theme's files are then served from the site root
-(everything but `.hbs`, `.md`, `.json`, `.lock` and `.log`). A theme zip can
-therefore carry image bytes no `save()` or `saveRaw()` ever sees, and no
-`storage__*` setting can change that.
-
-So the gate is placed where Ghost writes: `ghost-core-overlay/` replaces
-`theme-storage.js` in the image with a subclass (`src/theme-gate.js`) whose
-`save()` first asks the `storage:images` decorator Ghost already built to
-`screenTree()` the extracted directory, then lets Ghost copy it. The theme
-meets the same verdict source, refusal records and policy as an editor upload:
-
-| State | A theme upload |
-|---|---|
-| No verdict source | Typed 503, the same error and log line as an upload; nothing read. |
-| A file matches | Typed 415, that file sealed in quarantine exactly as an upload's is. |
-| A verdict is `unavailable` | Typed 503, nothing kept. A tree cannot be accepted and held: its files are served from where they land. |
-| A link, device or socket in the tree | Typed 415: a copy would follow it, so the checks cannot vouch for it. |
-| More than `treeMaxEntries` files and directories | Typed 415, before anything is read or asked. |
-| The verdicts take longer than `treeDeadlineMs` in all | Typed 503, nothing kept. |
-| `storage:images` is not this decorator | Typed 503: unchecked is declined. |
-| Every file is clean | Saved by Ghost as before. |
-
-Every file in the tree is checked, not only those named like images: the
-served directory returns almost any extension, so the name proves nothing.
-`saveRaw()` on the theme storage is declined outright; no Ghost code calls it.
-
-**A refused re-upload leaves the installed theme alone, and that is Ghost's
-flow, which the gate relies on.** Ghost's `setFromZip` copies the extracted
-tree in under a staging name with `save()` first; only after that succeeds does
-it move the installed theme aside to a backup directory and move the staging
-copy into place, awaiting its own restore if a step fails. The gate screens
-inside that first `save()`, so a refusal happens before anything has moved and
-there is nothing to restore. Any other `rename` or `delete` passes straight
-through. (Older Ghost moved the installed theme aside before calling `save()`,
-and the gate held that move; re-read `setFromZip` before trusting this on a
-Ghost upgrade, see the overlay README.)
-
-This holds for one upload of a theme name at a time. Ghost does not serialise
-uploads of one name, so two overlapping uploads of the same name can still
-lose the installed theme or land one of them under a suffixed name (`<name>-1`).
-A first upload of a name that fails part way leaves its partial directory, as
-Ghost does.
-
-What is still outside the gate: themes already on a tenant's disk before this
-landed, which keep being served as stored; and the bundled default themes
-shipped in the image. Text files Ghost parses and does not serve
-(`routes.yaml`, redirects) are not media and are not scanned. Reads, theme
-download and delete are untouched. With `BRANCHLEFT_ALLOW_LOCAL_STORAGE`
-leaving the images feature unwrapped, theme upload is declined too.
+Ghost's own theme upload is refused at the edge, so a theme zip never reaches
+Ghost. Theme install goes through the portal: the screening of a theme tree
+lives in that upload path, where we control the Admin API call and can apply the
+same verdict source, refusal records and policy as an editor upload. The image
+does not replace Ghost's theme storage, so no core file is changed for this.
 
 ## Replacing a same-name thumbnail
 
@@ -265,8 +218,8 @@ container, one block per storage feature (`images`, `media`, `files`):
 | `storage__images__holdMaxFailures` | How many consecutive retries may *fail* (a throw from the filesystem or the wrapped adapter, not a verdict that is still pending) before the hold is stuck. Defaults to 8. |
 | `storage__images__holdOrphanMinAgeMs` | How old quarantined bytes with no sidecar and no refusal record must be before they are logged and removed (see "The hold branch"). Defaults to 10 minutes; zero, negative or non-numeric values use the default. |
 | `storage__images__holdOrphanSweepIntervalMs` | How often that sweep runs after start-up. Defaults to 5 minutes. |
-| `storage__images__treeMaxEntries` | The most files and directories a theme tree may hold before it is declined unread (see "Theme uploads"). Read from the images feature only. Defaults to 5000. |
-| `storage__images__treeDeadlineMs` | How long a theme tree's verdicts may take in all before the tree is declined. Checked between files, so it overruns by at most one verdict timeout. Read from the images feature only. Defaults to 30000. |
+| `storage__images__treeMaxEntries` | The most files and directories a screened tree may hold before it is declined unread. Read from the images feature only. Defaults to 5000. |
+| `storage__images__treeDeadlineMs` | How long a screened tree's verdicts may take in all before the tree is declined. Checked between files, so it overruns by at most one verdict timeout. Read from the images feature only. Defaults to 30000. |
 
 The same keys apply under `storage__media__*` and `storage__files__*`.
 
@@ -595,8 +548,9 @@ same-name overwrite, and after a held upload is promoted. Why this and not the
 other two ways out:
 
 - **Size URLs through Ghost** needs Ghost core patched in both places (the
-  serializer and `blog-icon.js`), each pinned by hash like the other overlays,
-  and re-derived on every Ghost bump. The adapter API is the stable seam.
+  serializer and `blog-icon.js`). The build's core-untouched check refuses
+  any change to Ghost's core, so this is not an option. The adapter API is the
+  stable seam.
 - **Resize hooks** do not exist: `handle-image-sizes.js` calls `exists`,
   `read` and `saveRaw` on the adapter and nothing else, and it only runs for
   requests that reach Ghost.

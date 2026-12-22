@@ -15,7 +15,7 @@ import type {
 } from '../../../src/releaseSource.js';
 
 export const GATES = [
-  'overlay-check',
+  'core-untouched',
   'smoke',
   'storage',
   'theme-scan',
