@@ -98,17 +98,20 @@ fact about the tier decides the rest: `storage__<feature>__tier`.
 - **What this does not cover.** A video in a container the detector does not
   recognise is not refused: it is checked as bytes by the existing check
   like any other file, which is not a video check. Arbitrary non-video files
-  have no tier policy of their own beyond the existing check. Theme files
-  are screened by `screenTree()` as before and are not treated as media
-  uploads.
+  have no tier policy of their own beyond the existing check. Theme trees are
+  not treated as media uploads.
 
 ## Theme uploads
 
 Ghost's own theme upload is refused at the edge, so a theme zip never reaches
-Ghost. Theme install goes through the portal: the screening of a theme tree
-lives in that upload path, where we control the Admin API call and can apply the
-same verdict source, refusal records and policy as an editor upload. The image
-does not replace Ghost's theme storage, so no core file is changed for this.
+Ghost. Today that refusal is the only theme control: the image does not replace
+Ghost's theme storage, and no core file is changed for this.
+
+`screenTree()` is kept for the portal's theme screening, which is not built
+yet. Nothing in this repository calls it: the image no longer wraps Ghost's
+theme storage, so its tree screen has no caller. Its unit tests are in
+`test/unit/screen-tree.test.mjs`. When the portal's theme install is built, it
+will be the call that screens a theme tree before install.
 
 ## Replacing a same-name thumbnail
 
