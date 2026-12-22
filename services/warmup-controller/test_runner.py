@@ -42,6 +42,9 @@ class RunnerTests(unittest.TestCase):
         finished = NOW + timedelta(minutes=5)
         moments = iter([started, finished])
         run_once(clean_evidence(real=3), lambda: next(moments), self.paths)
+        self.assertTrue(
+            self.heartbeat.exists(), "a finished tick must record its finish time in the gauge"
+        )
         text = self.heartbeat.read_text(encoding="utf-8")
         self.assertIn(f"\n{HEARTBEAT_METRIC} {int(finished.timestamp())}\n", text)
         self.assertEqual(text.count(f"\n{HEARTBEAT_METRIC} "), 1)
@@ -54,6 +57,9 @@ class RunnerTests(unittest.TestCase):
 
     def test_a_tick_that_raises_leaves_the_recorded_time_unchanged(self) -> None:
         run_once(clean_evidence(real=3), clock, self.paths)
+        self.assertTrue(
+            self.heartbeat.exists(), "a finished tick must record its finish time in the gauge"
+        )
         recorded = self.heartbeat.read_bytes()
         later = NOW + timedelta(days=1)
         with (
@@ -65,6 +71,9 @@ class RunnerTests(unittest.TestCase):
 
     def test_a_ledger_refusal_leaves_the_recorded_time_unchanged(self) -> None:
         run_once(clean_evidence(real=3), clock, self.paths)
+        self.assertTrue(
+            self.heartbeat.exists(), "a finished tick must record its finish time in the gauge"
+        )
         recorded = self.heartbeat.read_bytes()
         later = NOW + timedelta(days=1)
         with (
