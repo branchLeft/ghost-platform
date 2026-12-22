@@ -57,15 +57,15 @@ last as long as `cleanupCompletedBatches` keeps the batch.
 the versioned migrations drizzle-kit writes from it, with a snapshot per
 migration in `drizzle/meta/`:
 
-| #   | Migration                 | What it does                                                                                                                     |
-| --- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 0   | `0000_pre_drain_baseline` | The schema as a host running the pre-drain release has it: the baseline. Generated.                                              |
-| 1   | `0001_drain_handover`     | Converts the queue to the drain shape in place. Hand-written; see [the drain-handover migration](#the-drain-handover-migration). |
-| 2   | `0002_sender_domain`      | Adds `tenants.sender_domain`. Generated.                                                                                         |
-| 3   | `0003_sender_local_part`  | Adds `tenants.sender_local_part` (NULL on every existing row) and the unique index `idx_tenants_sender_address`. Generated.      |
-| 4   | `0004_replay_dedupe_index` | Adds the index `idx_queue_batches_domain_email`. Generated; see [a replayed batch is refused](#a-replayed-batch-is-refused).       |
-| 5   | `0005_demo_lease`         | Adds `tenants.lease_id` and `queue_batches.lease_id` (NULL on every existing row) and the index `idx_queue_batches_lease`. Generated; see [the lease a batch belongs to](#the-lease-a-batch-belongs-to). |
-| 6   | `0006_suppression_removals` | Adds the table `suppression_removals` (domain, recipient, removed_at). Hand-written to drizzle-kit's shape; see [temporary failures in a row](#temporary-failures-in-a-row). |
+| #   | Migration                   | What it does                                                                                                                                                                                             |
+| --- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0   | `0000_pre_drain_baseline`   | The schema as a host running the pre-drain release has it: the baseline. Generated.                                                                                                                      |
+| 1   | `0001_drain_handover`       | Converts the queue to the drain shape in place. Hand-written; see [the drain-handover migration](#the-drain-handover-migration).                                                                         |
+| 2   | `0002_sender_domain`        | Adds `tenants.sender_domain`. Generated.                                                                                                                                                                 |
+| 3   | `0003_sender_local_part`    | Adds `tenants.sender_local_part` (NULL on every existing row) and the unique index `idx_tenants_sender_address`. Generated.                                                                              |
+| 4   | `0004_replay_dedupe_index`  | Adds the index `idx_queue_batches_domain_email`. Generated; see [a replayed batch is refused](#a-replayed-batch-is-refused).                                                                             |
+| 5   | `0005_demo_lease`           | Adds `tenants.lease_id` and `queue_batches.lease_id` (NULL on every existing row) and the index `idx_queue_batches_lease`. Generated; see [the lease a batch belongs to](#the-lease-a-batch-belongs-to). |
+| 6   | `0006_suppression_removals` | Adds the table `suppression_removals` (domain, recipient, removed_at). Hand-written to drizzle-kit's shape; see [temporary failures in a row](#temporary-failures-in-a-row).                             |
 
 To change the schema: edit `schema.ts`, run
 `pnpm exec drizzle-kit generate --name <what-it-does>` in this package, and commit
@@ -97,13 +97,13 @@ A file written before this release has no `__drizzle_migrations` table. When the
 ledger is empty but a `tenants` table exists, the runner records every migration
 the file's shape already reflects, then applies the rest as usual:
 
-| `queue_recipients` columns                                       | `tenants` has `sender_domain` | Recorded as applied |
-| ---------------------------------------------------------------- | ----------------------------- | ------------------- |
-| pre-drain (`attempts`, `next_attempt_at`) or no table at all     | no                            | 0                   |
-| drain-shaped (`id`, `drain_count`, `available_at`, `held_until`) | no                            | 0, 1                |
-| drain-shaped                                                     | yes                           | 0, 1, 2             |
-| drain-shaped                                                     | yes, and `sender_local_part`  | 0, 1, 2, 3          |
-| drain-shaped                                                     | yes, `sender_local_part` and `lease_id` | 0, 1, 2, 3, 4 |
+| `queue_recipients` columns                                       | `tenants` has `sender_domain`           | Recorded as applied |
+| ---------------------------------------------------------------- | --------------------------------------- | ------------------- |
+| pre-drain (`attempts`, `next_attempt_at`) or no table at all     | no                                      | 0                   |
+| drain-shaped (`id`, `drain_count`, `available_at`, `held_until`) | no                                      | 0, 1                |
+| drain-shaped                                                     | yes                                     | 0, 1, 2             |
+| drain-shaped                                                     | yes, and `sender_local_part`            | 0, 1, 2, 3          |
+| drain-shaped                                                     | yes, `sender_local_part` and `lease_id` | 0, 1, 2, 3, 4       |
 
 For the first row it also creates any baseline table or index the file lacks,
 which is what the pre-drain release's own `CREATE TABLE IF NOT EXISTS` did on
