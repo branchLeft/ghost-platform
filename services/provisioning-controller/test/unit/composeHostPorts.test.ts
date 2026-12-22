@@ -15,6 +15,7 @@ import {
   type TenantEntryInputs,
 } from '../../src/index.js';
 import { DbEntryHost } from '../../src/dbEntryHost.js';
+import type { HostEntryPoint } from '../../src/executePorts.js';
 import { TenantEntryHost } from '../../src/tenantEntryHost.js';
 import { APPROVAL } from '../support/doubles.js';
 import { Workdir } from '../support/workdir.js';
@@ -260,3 +261,22 @@ const STEP = {
   idempotencyKey: 'k@d',
   inputs: { slot: 'acme-blog' },
 } as const;
+
+describe('composeHostPorts: the register confirmation is passed on to the controller', () => {
+  it('serves confirm-register-assignment from the registerConfirm the composition gives, not the configured program', async () => {
+    const program = await fakeSsh(PINNED);
+    const confirmed: string[] = [];
+    const registerConfirm: HostEntryPoint = {
+      run: async (request) => {
+        confirmed.push(request.id);
+      },
+    };
+    const hosts = await composeHostPorts(configWith(sshEntry(program)), ENV, {
+      ...WITH_INPUTS,
+      registerConfirm,
+    });
+
+    await hosts['controller'].run({ ...STEP, id: 'confirm-register-assignment' });
+    expect(confirmed).toEqual(['confirm-register-assignment']);
+  });
+});

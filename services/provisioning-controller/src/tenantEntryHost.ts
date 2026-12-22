@@ -140,7 +140,7 @@ export interface TenantEntryHostOptions {
 }
 
 /** How far the host says a slug has got. */
-interface SlugStatus {
+export interface SlugStatus {
   readonly claimed: boolean;
   /** The claim's numbers; present exactly when `claimed`. */
   readonly claim: EntryClaim | null;
@@ -199,10 +199,17 @@ function parseStatus(reply: EntryReply): SlugStatus {
     const at = line.indexOf('=');
     if (at > 0) lines.set(line.slice(0, at), line.slice(at + 1));
   }
-  if (!lines.has('claimed-here')) {
+  // The claim line must say yes or no: any other value, or no line, leaves the reply unreadable.
+  const claimedText = lines.get('claimed-here');
+  if (claimedText !== 'yes' && claimedText !== 'no') {
     throw new Error('the host entry point answered status with nothing the adapter can read');
   }
-  const claimed = yes(lines, 'claimed-here');
+  const claimed = claimedText === 'yes';
+  // A claimed slot's reply must say whether its secrets are in place: a reply that does not is unreadable.
+  const secrets = lines.get('secrets');
+  if (claimed && secrets !== 'yes' && secrets !== 'no') {
+    throw new Error('the host entry point answered status with no readable secrets line');
+  }
   return {
     claimed,
     claim: claimed ? claimOf(lines) : null,
@@ -224,11 +231,16 @@ export class StatusClaims {
 
   /** The slug's claim, or null for one the host never claimed. A reply that is not a status throws. */
   async claimOf(slug: string): Promise<EntryClaim | null> {
+    return (await this.statusOf(slug)).claim;
+  }
+
+  /** The slug's status as the host reports it. A failed or unreadable reply throws. */
+  async statusOf(slug: string): Promise<SlugStatus> {
     const reply = await this.transport.send('status', slug);
     if (reply.code !== ENTRY_EXIT.done) {
       throw new Error(`tenant entry status failed (exit ${String(reply.code)})`);
     }
-    return parseStatus(reply).claim;
+    return parseStatus(reply);
   }
 }
 

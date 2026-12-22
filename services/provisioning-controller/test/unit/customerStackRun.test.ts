@@ -5,8 +5,8 @@ import { EXIT, FileTenantEntryInputs, runCli, type Env, type RunResult } from '.
 import { FakePool } from '../support/fakePool.js';
 import { FAKE_HOST, Workdir } from '../support/workdir.js';
 
-// Two customers in the portal's register. The second is not the test tenant: its own slot, slug, one
-// host name, mail off and s3 media. The first is the same shape, so each run can be told apart.
+// Customers in the portal's register. Every row names the one shared media bucket and its own folder,
+// as the portal does, so the runs must tell customers apart by folder, sender and sign-in name alone.
 const HERALD = {
   tenant_id: '22222222-2222-4222-8222-222222222222',
   tenant_name: 'the-herald',
@@ -29,10 +29,9 @@ const TRIBUNE = {
   slot: 3,
   state_folder: 'Ab1Cd2Ef3Gh4',
   media_folder: 'tribune-media-opaque',
-  media_bucket: 'branchleft-media-tribune',
   hostnames: ['the-tribune.sites.publicpress.co.uk'],
 };
-// A row the controller must refuse at render-compose-file: mail on and gateway media.
+// A mail-on customer: its mail goes through the host's spool, signed in as its own domain.
 const MAILER = {
   ...HERALD,
   tenant_id: '44444444-4444-4444-8444-444444444444',
@@ -40,9 +39,7 @@ const MAILER = {
   slot: 9,
   state_folder: 'Zy9Xw8Vu7Ts6',
   media_folder: 'mailer-media-opaque',
-  media_bucket: 'branchleft-media-mailer',
   mail_enabled: true,
-  media_mode: 'gateway',
   hostnames: ['the-mailer.sites.publicpress.co.uk'],
 };
 
@@ -220,6 +217,10 @@ async function runApproval(config: string, approvalId: string, pool: FakePool) {
 const readJson = async (name: string): Promise<Record<string, unknown>> =>
   JSON.parse(await readFile(join(dir, name), 'utf8')) as Record<string, unknown>;
 
+/** The template of the secrets the host was sent: its names, as the host reads them. */
+const sentTemplate = async (name: string): Promise<string> =>
+  ((await readJson(name)) as { template: string }).template;
+
 describe('a database customer is built from its own register row', () => {
   it("sends the second customer's stack and owner, with its own database, site address and label", async () => {
     const ssh = await fakeSsh();
@@ -285,19 +286,62 @@ describe('a database customer is built from its own register row', () => {
     expect(await readJson('owner-app-t1-3.json')).toMatchObject({ name: 'the-tribune' });
   });
 
-  it('stops at render-compose-file for a row with mail on and gateway media, naming both fields, sending no stack', async () => {
+  it('gives two customers on the one shared bucket their own folder and sender, and sends each its own secrets template', async () => {
+    const ssh = await fakeSsh();
+    const config = await configFor(ssh);
+    const pool = portal();
+    expect((await runApproval(config, '55555555-5555-4555-8555-555555555551', pool)).code).toBe(
+      EXIT.complete
+    );
+    expect((await runApproval(config, '55555555-5555-4555-8555-555555555552', pool)).code).toBe(
+      EXIT.complete
+    );
+
+    const herald = (await readJson('stack-app-t1-7.json')) as {
+      environment: Record<string, unknown>;
+    };
+    const tribune = (await readJson('stack-app-t1-3.json')) as {
+      environment: Record<string, unknown>;
+    };
+    for (const env of [herald.environment, tribune.environment]) {
+      expect(env['storage__media__wrappedConfig__bucket']).toBe('branchleft-media-herald');
+    }
+    expect(herald.environment['storage__media__wrappedConfig__tenantPrefix']).toBe(
+      'herald-media-opaque'
+    );
+    expect(tribune.environment['storage__media__wrappedConfig__tenantPrefix']).toBe(
+      'tribune-media-opaque'
+    );
+    expect(herald.environment['mail__from']).not.toBe(tribune.environment['mail__from']);
+
+    // The template is what the host is sent: the shared-store pair for each of these s3 customers.
+    const heraldTemplate = await sentTemplate('secrets-app-t1-7.json');
+    const tribuneTemplate = await sentTemplate('secrets-app-t1-3.json');
+    expect(heraldTemplate).toMatch(/^GHOST_S3_ACCESS_KEY_ID=$/m);
+    expect(heraldTemplate).not.toMatch(/GHOST_STORAGE_GATEWAY_/);
+    expect(tribuneTemplate).toMatch(/^GHOST_S3_SECRET_ACCESS_KEY=$/m);
+  });
+
+  it('builds a mail-on customer end to end: its mail goes through the host spool, signed in as its own domain, with the bulk key named', async () => {
     const ssh = await fakeSsh();
     const config = await configFor(ssh);
     const outcome = await runApproval(config, '55555555-5555-4555-8555-555555555553', portal());
 
-    expect(outcome.code).toBe(EXIT.stopped);
-    expect(outcome.result?.stoppedAt?.key).toContain('render-compose-file');
-    const message = outcome.stderr.join('\n');
-    expect(message).toContain('mail');
-    expect(message).toContain('mediaMode');
+    expect(outcome.code).toBe(EXIT.complete);
+    const stack = (await readJson('stack-app-t1-9.json')) as {
+      mail: boolean;
+      environment: Record<string, unknown>;
+    };
+    expect(stack.mail).toBe(true);
+    expect(stack.environment['mail__options__host']).toBe('mail-spool');
+    expect(stack.environment['mail__options__auth__user']).toBe(
+      'the-mailer.sites.publicpress.co.uk'
+    );
+    expect(stack.environment['mail__from']).toBe('hello@the-mailer.sites.publicpress.co.uk');
+    expect(stack.environment['mail__options__auth__pass']).toEqual({
+      secret: 'GHOST_BULK_EMAIL_API_KEY',
+    });
 
-    const calls = await readFile(join(dir, 'ssh-calls.log'), 'utf8');
-    expect(calls).not.toMatch(/ stack /);
-    await expect(readFile(join(dir, 'stack-app-t1-9.json'), 'utf8')).rejects.toThrow();
+    expect(await sentTemplate('secrets-app-t1-9.json')).toMatch(/^GHOST_BULK_EMAIL_API_KEY=$/m);
   });
 });

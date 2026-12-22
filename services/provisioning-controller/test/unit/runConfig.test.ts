@@ -198,6 +198,39 @@ describe('parseRunConfig: the customer stack facts for a database customer', () 
     ]);
   });
 
+  it('takes the gateway facts when a deployment names them, and needs none of them to start', () => {
+    const GATEWAY = {
+      ...CUSTOMER,
+      gatewayAddress: 'https://gateway.example.test',
+      gatewayRegion: 'hel1',
+      mediaAddress: 'https://media.example.test',
+    };
+    expect(parseRunConfig({ ...DATABASE_RUN, customerStack: GATEWAY }).customerStack).toEqual(
+      GATEWAY
+    );
+    expect(
+      parseRunConfig({ ...DATABASE_RUN, customerStack: CUSTOMER }).customerStack
+    ).not.toHaveProperty('gatewayAddress');
+  });
+
+  it('names each gateway fact that is not usable: an address with a path, a plain-http media address, an empty region', () => {
+    expect(
+      problemsOf({
+        ...DATABASE_RUN,
+        customerStack: {
+          ...CUSTOMER,
+          gatewayAddress: 'https://gateway.example.test/path',
+          gatewayRegion: '  ',
+          mediaAddress: 'http://media.example.test',
+        },
+      })
+    ).toEqual([
+      'customerStack.gatewayAddress is not an https:// address with no path',
+      'customerStack.gatewayRegion is not text',
+      'customerStack.mediaAddress is not an https:// address with no path',
+    ]);
+  });
+
   it('is not needed with the database source and no sshEntry', () => {
     expect(parseRunConfig({ ...BASE, source: 'database', database: DATABASE })).not.toHaveProperty(
       'customerStack'

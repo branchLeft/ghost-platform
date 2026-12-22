@@ -1,7 +1,7 @@
 import { PermanentStepError } from './errors.js';
 import { databaseNameOf } from './dbEntryHost.js';
 import type { StepRequest } from './executePorts.js';
-import { stackFromRow, type StackFacts } from './stackFromRow.js';
+import { BULK_API_KEY_SECRET, keyNamesOf, stackFromRow, type StackFacts } from './stackFromRow.js';
 import { tenantOf } from './ownerAddresses.js';
 import type { RegisterEntry, TenantRegisterReader } from './ports.js';
 import type { CustomerStack } from './runConfig.js';
@@ -29,8 +29,11 @@ export class RegisterTenantEntryInputs implements TenantEntryInputs {
     private readonly customer: CustomerStack
   ) {}
 
-  secrets(request: StepRequest): ReturnType<TenantEntryInputs['secrets']> {
-    return this.files.secrets(request);
+  /** The base template, with the storage pair the row's media uses in it and the other pair out. */
+  async secrets(request: StepRequest): ReturnType<TenantEntryInputs['secrets']> {
+    const base = await this.files.secrets(request);
+    const row = await this.rowFor(request);
+    return { template: templateFor(base.template, row), values: base.values };
   }
 
   deployKey(request: StepRequest): Promise<string> {
@@ -55,6 +58,9 @@ export class RegisterTenantEntryInputs implements TenantEntryInputs {
       databaseUser: database,
       s3Region: this.customer.s3Region,
       s3Endpoint: this.customer.s3Endpoint,
+      gatewayAddress: this.customer.gatewayAddress,
+      gatewayRegion: this.customer.gatewayRegion,
+      mediaAddress: this.customer.mediaAddress,
       mailFrom: `hello@${mailHost}`,
     };
     const built = stackFromRow(row, facts);
@@ -91,6 +97,36 @@ export class RegisterTenantEntryInputs implements TenantEntryInputs {
     }
     return row;
   }
+}
+
+/** The two storage key pairs a template can name, and the bulk key a mail-on row needs. */
+const STORAGE_KEY_NAMES: readonly string[] = [
+  'GHOST_S3_ACCESS_KEY_ID',
+  'GHOST_S3_SECRET_ACCESS_KEY',
+  'GHOST_STORAGE_GATEWAY_KEY_ID',
+  'GHOST_STORAGE_GATEWAY_SECRET',
+];
+
+/**
+ * The base template, with the row's own storage pair in it and the other pair out. A mail-on row
+ * also names the bulk key. A row whose media mode this builder does not build keeps the template.
+ */
+export function templateFor(
+  template: string,
+  row: Pick<RegisterEntry, 'mediaMode' | 'mail'>
+): string {
+  const keys = row.mediaMode === undefined ? undefined : keyNamesOf(row.mediaMode);
+  if (keys === undefined) return template;
+  const wanted = [keys.keyId, keys.secret, ...(row.mail === true ? [BULK_API_KEY_SECRET] : [])];
+  const lines = template.split('\n').filter((line) => {
+    const name = line.split('=')[0] ?? '';
+    return !STORAGE_KEY_NAMES.includes(name) || wanted.includes(name);
+  });
+  const named = new Set(lines.map((line) => line.split('=')[0]));
+  for (const name of wanted) {
+    if (!named.has(name)) lines.push(`${name}=`);
+  }
+  return `${lines.filter((line) => line !== '').join('\n')}\n`;
 }
 
 /** The site's address: `https://` and the row's one host name. A row with none or several is refused by name. */

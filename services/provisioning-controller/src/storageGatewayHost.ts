@@ -5,6 +5,7 @@ import type { GatewayHandOver } from './gatewayHandOver.js';
 import { tenantOf } from './gatewayHandOver.js';
 import { httpsWire, StorageGatewayAdmin } from './storageGatewayAdmin.js';
 import type { StorageGatewayConfig } from './storageGatewayConfig.js';
+import type { StatusClaims } from './tenantEntryHost.js';
 
 /**
  * The adapter for the `storage-gateway` entry point. It serves `mint-media-credential` and nothing
@@ -12,9 +13,10 @@ import type { StorageGatewayConfig } from './storageGatewayConfig.js';
  * refused until their own change.
  *
  * A mint first looks for the tenant's copy. With one held, the step is done and nothing is sent. With
- * none, the folder's keys are disabled first and then one is minted, so a run that died after the
- * gateway answered (and lost the answer) leaves one live key, never two. The answer is held, then the
- * step completes.
+ * none, the app host is asked whether the site already has its secrets: if it does, the step is done
+ * and nothing is sent, because the working key is in those secrets. Otherwise the folder's keys are
+ * disabled, and one key is minted, so a run that died after the gateway answered (and lost the
+ * answer) leaves one live key, never two. The answer is held, then the step completes.
  */
 
 export const MINT_STEP = 'mint-media-credential';
@@ -27,10 +29,21 @@ export interface StorageGatewayHostOptions {
   readonly handOver: GatewayHandOver;
   /** The upload ceiling every mint carries, in MiB; from the configuration, never guessed. */
   readonly uploadCeilingMib: number;
+  /** Asked, by slot, whether the site already has its secrets before a key is disabled or made. */
+  readonly appHost: Pick<StatusClaims, 'statusOf'>;
 }
 
 export class StorageGatewayHost implements HostEntryPoint {
   constructor(private readonly options: StorageGatewayHostOptions) {}
+
+  /**
+   * The app host's answer for a slot: the site has its secrets when the slot is claimed and its
+   * secrets file is in place. Only `claimed` and `secrets` are read; any failure throws.
+   */
+  private async siteHasSecrets(slot: string): Promise<boolean> {
+    const status = await this.options.appHost.statusOf(slot);
+    return status.claimed && status.secrets;
+  }
 
   async run(request: StepRequest): Promise<void> {
     if (request.id !== MINT_STEP) {
@@ -48,8 +61,17 @@ export class StorageGatewayHost implements HostEntryPoint {
 
     if (await this.options.handOver.has(tenant)) return;
 
-    // Nothing usable is held. Anything left of an earlier attempt is removed, the folder's keys are
-    // disabled, and only then is a key minted: the answer is held before the step completes.
+    // Nothing usable is held. A lost copy is not a lost site: the app host is asked first. Its
+    // reply's failure throws, and the step is tried again with nothing sent.
+    const slot = request.inputs['slot'];
+    if (typeof slot !== 'string' || slot === '') {
+      throw new PermanentStepError(`step ${request.id} has no slot to ask the app host about`);
+    }
+    // The site already has its secrets, so the working key is in them: nothing is minted or sent.
+    if (await this.siteHasSecrets(slot)) return;
+
+    // Anything left of an earlier attempt is removed, the folder's keys are disabled, and only then
+    // is a key minted: the answer is held before the step completes.
     await this.options.handOver.discard(tenant);
     await this.options.admin.disableFolder(folder);
     const minted = await this.options.admin.mint({
@@ -64,7 +86,8 @@ export class StorageGatewayHost implements HostEntryPoint {
 /** The host for a configured `storageGateway` section, over HTTPS with the configured CA. */
 export function storageGatewayHostFor(
   config: StorageGatewayConfig,
-  handOver: GatewayHandOver
+  handOver: GatewayHandOver,
+  appHost: Pick<StatusClaims, 'statusOf'>
 ): StorageGatewayHost {
   const admin = new StorageGatewayAdmin({
     wire: httpsWire(new URL(config.adminUrl), config.caFile),
@@ -72,7 +95,12 @@ export function storageGatewayHostFor(
     now: () => Date.now(),
     nonce: () => randomNonce(),
   });
-  return new StorageGatewayHost({ admin, handOver, uploadCeilingMib: config.uploadCeilingMib });
+  return new StorageGatewayHost({
+    admin,
+    handOver,
+    uploadCeilingMib: config.uploadCeilingMib,
+    appHost,
+  });
 }
 
 const randomNonce = (): string => randomBytes(16).toString('base64url');

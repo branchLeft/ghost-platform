@@ -12,7 +12,15 @@ import { OwnerDb } from '../src/owner/index.js';
 import { OPAQUE_NAME_PATTERN } from '../src/provisioningFacts.js';
 import { approval, tenantRegister } from '../src/schema.js';
 import { TenantDb, bindTenant } from '../src/tenant/index.js';
-import { TENANT_B, createFixture, rejection, type Fixture, seedApproval } from './helpers.js';
+import {
+  TENANT_B,
+  createFixture,
+  linkTrial,
+  rejection,
+  seedApproval,
+  type Fixture,
+} from './helpers.js';
+import { TenantTrialError } from '../src/approvalChecks.js';
 
 // The approval allocates: one call records the owner's approval and, for a real
 // tenant with no place yet, gives it a host, a slot, its storage names, the
@@ -70,6 +78,7 @@ async function newTenant(): Promise<string> {
     tenantName: `site-${String(counter)}`,
   });
   await owner.markPaid(tenantId, `INV-${String(counter)}`);
+  await linkTrial(fx, tenantId);
   return tenantId;
 }
 
@@ -309,12 +318,13 @@ describe('what is not placed', () => {
     expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
   });
 
-  it('records a demo slot approval and places nothing', async () => {
+  it('refuses a demo slot, and records and places nothing', async () => {
     const host = freshHost();
-    const result = await owner.approveAndPlace(approvalFor(TENANT_B), estate([host]));
-    expect(result.placement).toBeNull();
+    await expect(
+      owner.approveAndPlace(approvalFor(TENANT_B), estate([host]))
+    ).rejects.toBeInstanceOf(TenantTrialError);
     expect((await owner.settingsOf(TENANT_B))?.placement.host).toBeNull();
-    expect(await owner.approvalsOf(TENANT_B)).toHaveLength(1);
+    expect(await owner.approvalsOf(TENANT_B)).toEqual([]);
   });
 
   it('refuses an unregistered tenant and records nothing', async () => {

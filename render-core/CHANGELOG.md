@@ -2,6 +2,10 @@
 
 All notable changes to `@branchleft/ghost-platform-render-core` are recorded here.
 
+## Unreleased
+
+- **Rendered output changed:** the default footer credit reads "Published on PublicPress. Powered by Ghost." (the owner's wording) instead of "Powered by PublicPress. Published with Ghost.". The same two links (PublicPress and Ghost) and the same segment shape; only the `text` values of segments 0, 2 and 4 change. `ghost-settings.json` goldens and the bundled-theme partial follow.
+
 ## 0.12.0
 
 - **Breaking, for a caller of `validate()` or `validateTenantStack()`:** a tenant is named by its record in

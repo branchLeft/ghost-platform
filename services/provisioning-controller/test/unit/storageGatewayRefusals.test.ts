@@ -226,7 +226,11 @@ describe('the gateway admin client', () => {
       now: () => 0,
       nonce: () => 'nonce-0123456789',
     });
-    const host = new StorageGatewayHost({ admin, handOver, uploadCeilingMib: 512 });
+    // Validation comes first: a folder or bucket the gateway would not accept never asks the app host.
+    const appHost = {
+      statusOf: (): Promise<never> => Promise.reject(new Error('the app host was asked')),
+    };
+    const host = new StorageGatewayHost({ admin, handOver, uploadCeilingMib: 512, appHost });
     const bad: StepRequest['inputs'][] = [
       { prefix: 'short', bucket: MINT.bucket },
       { prefix: MINT.folder, bucket: 'Not..A.Bucket' },

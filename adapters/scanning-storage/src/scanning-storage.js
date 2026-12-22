@@ -7,6 +7,7 @@ const fs = require('node:fs/promises');
 const {
   readRefusal,
   sealRefusal,
+  listSealedItems,
   recordCopy,
   familyKeyOf,
   familiesToFreeze,
@@ -510,6 +511,9 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       this.hold.resumeFromQuarantine((targetPath) => this.#buildHoldCallbacks(targetPath));
       if (this.metrics) {
         this.metrics.addHeldSource(() => this.hold.heldSummary());
+        // Read from the lasting records each time the metrics are written.
+        this.#count('setSealedItemsSource', () => listSealedItems(this.quarantinePath));
+        this.#logSealedRecordsSkipped();
       }
 
       if (this.refuseUploadsReason) {
@@ -886,11 +890,14 @@ function defineScanningStorageAdapter(StorageBase, deps) {
         typeof hintPath === 'string' ? familyKeyOf(hintPath, this.storagePath) : undefined;
       const found = familiesToFreeze(this.quarantinePath, this.owner, { digest, family });
       const summary = { families: found.length, copies: 0, withheld: 0, incomplete: 0 };
+      // The copies of this match take the matched file's item number, read from
+      // its record already in hand. Without one, each copy claims its own.
+      const item = Number.isInteger(record.item) && record.item >= 1 ? record.item : undefined;
       for (const { file, ledger } of found) {
         const frozen = markFamilyFrozen(file, ledger, record.tier, record.classification);
         for (const copy of frozen.copies) {
           summary.copies += 1;
-          if (await this.#withholdCopy(copy, record)) {
+          if (await this.#withholdCopy(copy, record, item)) {
             copy.withheld = true;
             summary.withheld += 1;
           } else {
@@ -903,7 +910,7 @@ function defineScanningStorageAdapter(StorageBase, deps) {
       return summary;
     }
 
-    async #withholdCopy(copy, record) {
+    async #withholdCopy(copy, record, item) {
       let bytes;
       try {
         bytes = await this.#bytesOfCopy(copy);
@@ -912,7 +919,8 @@ function defineScanningStorageAdapter(StorageBase, deps) {
           this.computeDigest(bytes),
           bytes,
           { classification: record.classification, matchType: record.matchType, source: 'family' },
-          this.computeDigest
+          this.computeDigest,
+          { item }
         );
       } catch (error) {
         this.logger.error(`${FREEZE_INCOMPLETE_LOG_PREFIX} path=${copy.path} step=keep`, error);
@@ -964,6 +972,24 @@ function defineScanningStorageAdapter(StorageBase, deps) {
     // A metric a test double may not implement, and one that is not wired.
     #count(method, ...args) {
       if (typeof this.metrics?.[method] === 'function') this.metrics[method](...args);
+    }
+
+    // Start-up only: one line when the first listing cannot read some sealed
+    // records. The count and the error code only: no file name, no digest.
+    // Never throws out of the constructor.
+    #logSealedRecordsSkipped() {
+      try {
+        const { skipped } = listSealedItems(this.quarantinePath);
+        if (skipped > 0) {
+          this.logger.error(
+            `ScanningStorageAdapter: ${skipped} sealed record(s) could not be read for metrics wraps=${this.wrapsName}`
+          );
+        }
+      } catch (error) {
+        this.logger.error(
+          `ScanningStorageAdapter: could not list sealed items wraps=${this.wrapsName} code=${error?.code ?? 'none'}`
+        );
+      }
     }
 
     #recordCopy(storedPath, buffer) {

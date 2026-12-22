@@ -174,6 +174,7 @@ export async function resetServer(): Promise<void> {
       'portal_prospect',
       'portal_controller',
       'portal_documents_reader',
+      'portal_provisioning_api',
     ]) {
       await pool.query(`DROP ROLE IF EXISTS "${role}"`);
     }

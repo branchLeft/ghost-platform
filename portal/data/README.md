@@ -444,9 +444,20 @@ own. Called again with the same approval it returns what is there and writes
 nothing; with no room it throws `NoPlacementCapacityError` and nothing is
 allocated or recorded (retry when a place opens). A return is not designed and
 is refused: a tenant that once held a host, or whose departure is recorded, gets
-no place (`TenantReturnRefusedError`, never retried). A departure, and a demo slot, are recorded and
+no place (`TenantReturnRefusedError`, never retried). A departure is recorded and
 placed nowhere. The port and uid are not set: the app host's claim is their
 authority. It uses only the owner role's existing grants.
+
+**The approval promotes the customer's trial.** An approval is always the promotion
+of the trial the tenant came from, `tenant_register.demo_id`, which the database
+links at sign-up. A tenant with none, and a demo slot the operator registered, are
+refused (`TenantTrialError`, `no-trial`) before the other rules, and so is a request
+that names another trial (`other-trial`). The console hands `approveAndPlace` the
+move the approval starts (the request, the trial, the consent and the window), and
+the approval, the place and the `move_approval` row are one transaction: if the
+table refuses the move, no approval is on record either. An approval recorded
+before this rule is replayed as it was. `TenantDb.ownTrial` gives the bound tenant
+its own trial, for the page where it asks. Nothing here sets `promotion_id`.
 
 **The approval checks payment and sign-in.** Before it places or records a new
 approval for a real tenant, `approveAndPlace` holds three rules (`approvalChecks.ts`,
@@ -464,8 +475,8 @@ sign-up by that key and a placeholder without it can never be given an organisat
 A refusal records nothing and places nothing, and a tenant that pays or is given an
 organisation later is approved by the same approval. A replay of an approval already
 recorded for a placed tenant is never refused, so a tenant that went overdue afterwards
-keeps its approval. A departure and a demo slot are checked for neither.
-`OwnerDb.approvalReadinessOf(tenant, estate)` reads the same rules, and whether a
+keeps its approval. A departure is checked for neither.
+`OwnerDb.approvalReadinessOf(tenant, estate, demoId)` reads the same rules, and whether a
 place is free, for the console to show and to check first; the write still decides.
 `OwnerDb.markPaid(tenant, reference)` writes the invoice reference and the paid state
 in one statement, so it is safe to repeat and never leaves one without the other.
@@ -481,11 +492,12 @@ grant is pinned by the provisioning manifest, and `test/controllerRole.test.ts`
 reads what the server says the role holds, apart from the manifest: it is red
 with any extra grant (the sabotage cases there) and green as shipped.
 
-**The provisioning API's login.** `portal_provisioning_api_login` is a second login of
-`portal_controller`, the provisioning API's own, so that the API can be told apart in the
-server's logs and cut off without touching the controller's login. It is a member of that
-role and of no other, holds no privilege of its own, and so reads exactly what the controller
-reads and writes nothing. `test/provisioningApiLogin.test.ts` reads membership and direct
+**The provisioning API's login.** `portal_provisioning_api_login` is the provisioning API's own
+login, so that the API can be told apart in the server's logs and cut off without touching the
+controller's login. It is a member of `portal_provisioning_api`, a read-only role that holds the
+same SELECTs and read policies as `portal_controller` and no write, and of no other role. It
+holds no privilege of its own. It reads exactly what the controller reads and writes nothing:
+`portal_controller` (the only role with INSERT on `controller_fact`) is not reachable from it. `test/provisioningApiLogin.test.ts` reads membership and direct
 privileges from the server and is red with one more role or one direct grant. Its password is
 optional in a full run (`PORTAL_PROVISIONING_API_PASSWORD_FILE`, name `PORTAL_PROVISIONING_API_LOGIN`),
 as the documents reader's is: with none, the login is created with a password no one holds, and

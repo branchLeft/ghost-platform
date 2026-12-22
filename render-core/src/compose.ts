@@ -47,11 +47,12 @@ export const VERDICT_HOST_SERVICE = 'verdict-host';
 /**
  * Where the image carries the verdict host end: the `adapters/scanning-storage`
  * tree, `src/` and `verdict-host/` side by side, because the host end requires
- * `../src/verdict-socket-frame`. The image does not carry it yet (the
- * `Dockerfile` copies `src/` only); until it does, the sidecar fails to start
- * and the descriptor switch stays off. See compose.md#the-verdict-host-sidecar.
+ * `../src/verdict-socket-frame`. The `Dockerfile` COPY lines put `verdict-host/`
+ * at this path; `verdict-host-image-path.test.ts` fails if the two disagree.
+ * See compose.md#the-verdict-host-sidecar.
  */
-export const VERDICT_HOST_ENTRYPOINT = '/opt/branchleft/scanning-storage/verdict-host/main.js';
+export const VERDICT_HOST_ENTRYPOINT =
+  '/opt/branchleft/adapters/scanning-storage/verdict-host/main.js';
 
 /**
  * The sidecar has no network at all: `network_mode: none` gives its container a

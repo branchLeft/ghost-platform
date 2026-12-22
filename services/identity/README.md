@@ -97,7 +97,7 @@ rows become tenants (`src/register.ts`). The export is the only place customer
 names exist, so the file never goes in the repository.
 
 The credential is read from a file, never argv or the environment. Output per
-action is `created`, `unchanged` or `drift`; a second run against an unchanged
+action is `created`, `updated`, `unchanged` or `drift`; a second run against an unchanged
 list writes nothing. **Drift is reported, never overwritten** (exit status 1): a
 redirect URI or a grant that differs from the list was changed by someone.
 Nothing is ever deleted; removing a tenant's organisation is a person's call.
@@ -319,7 +319,7 @@ flow; checks that Zitadel refuses organisation A's user a token for organisation
 B; and checks that a real console token is refused by the portal check and the
 reverse. Tokens are signature-verified against the instance's published keys.
 It then removes the containers and volumes. It needs Docker and creates nothing
-in any cloud.
+in any cloud. CI runs it in the `real-zitadel` job of `identity-ci.yml`.
 
 ## Known limits
 

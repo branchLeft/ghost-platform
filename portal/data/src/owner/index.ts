@@ -60,7 +60,7 @@ import {
   tenantRegister,
   approval,
 } from '../schema.js';
-import { parseApproval, type RecordedApproval } from '../approvals.js';
+import { InvalidApprovalError, parseApproval, type RecordedApproval } from '../approvals.js';
 import {
   InvalidProvisioningFactError,
   OPAQUE_NAME_PATTERN,
@@ -87,6 +87,7 @@ import {
   type EstateSettings,
 } from '../estatePlacement.js';
 import {
+  TenantTrialError,
   assertApprovable,
   failedChecks,
   signInOf,
@@ -97,12 +98,7 @@ import {
 } from '../approvalChecks.js';
 import { mintMediaFolder } from '../mediaFolder.js';
 import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
-import {
-  endMoveApprovalIn,
-  recordMoveApprovalIn,
-  recordMoveConsentIn,
-  type MoveApprovalInput,
-} from './moveApproval.js';
+import { endMoveApprovalIn, recordMoveApprovalIn, type MoveApprovalInput } from './moveApproval.js';
 import {
   EntryRefusedError,
   type RegisterAndPlaceOutcome,
@@ -195,6 +191,7 @@ export {
   TenantNameMissingError,
   TenantNotPaidError,
   TenantSignInNotReadyError,
+  TenantTrialError,
   type SignInState,
 } from '../approvalChecks.js';
 export {
@@ -294,6 +291,10 @@ export interface ApprovedAndPlaced {
 
 /** One reason the owner's approval cannot go through yet. */
 export type ApprovalBlocker =
+  /** The tenant came from no trial, or is a demo slot: there is nothing to promote. */
+  | 'no-trial'
+  /** The request names a trial that is not the one the tenant came from. */
+  | 'other-trial'
   | 'not-paid'
   | 'sign-in-not-ready'
   | 'name-missing'
@@ -354,11 +355,6 @@ export class OwnerDb {
    */
   recordMoveApproval(input: MoveApprovalInput): Promise<number> {
     return this.run((tx) => recordMoveApprovalIn(tx, input));
-  }
-
-  /** A customer asks again: the consent is recorded on the live approval. */
-  recordMoveConsent(approvalId: string, at: Date): Promise<void> {
-    return this.run((tx) => recordMoveConsentIn(tx, approvalId, at));
   }
 
   /** An approval ends. Refuses one that is not live. */
@@ -739,9 +735,16 @@ export class OwnerDb {
    * One advisory lock orders every placement. The host is the first listed with
    * room; the slot is one above the highest ever recorded for it in the history,
    * never the lowest free. The same approval again returns what is there; with no
-   * room it throws `NoPlacementCapacityError` and records nothing. A departure,
-   * or a demo slot, is recorded and placed nowhere. The rules and their reasons
-   * are in this package's README ("The approval places").
+   * room it throws `NoPlacementCapacityError` and records nothing. A departure is
+   * recorded and placed nowhere. The rules and their reasons are in this
+   * package's README ("The approval places").
+   *
+   * An approval is the promotion of the trial the customer came from. A tenant
+   * with no trial and a demo slot are refused (`TenantTrialError`), and so is a
+   * `move` naming any other trial. The `move` (the consented move the approval
+   * starts) is written in this same transaction, so an approval and its move are
+   * both on record or neither is. An approval recorded before this rule is
+   * replayed as it was, with no move where the tenant has no trial.
    */
   async approveAndPlace(
     input: {
@@ -750,11 +753,18 @@ export class OwnerDb {
       approvedAt: Date | string;
       scopes: readonly string[];
     },
-    estate?: EstateSettings
+    estate?: EstateSettings,
+    move?: MoveApprovalInput
   ): Promise<ApprovedAndPlaced> {
     const wanted = parseApproval(input);
     const settings = estate === undefined ? undefined : parseEstateSettings(estate);
     const departing = wanted.scopes.includes('departure');
+    if (
+      move !== undefined &&
+      (departing || move.approvalId !== wanted.approvalId || move.tenantId !== wanted.tenantId)
+    ) {
+      throw new InvalidApprovalError('the move given with the approval');
+    }
     try {
       return await this.run(async (tx) => {
         if (departing) {
@@ -771,7 +781,11 @@ export class OwnerDb {
           .where(eq(tenantRegister.tenantId, wanted.tenantId))
           .for('update');
         if (row === undefined) throw new SettingTenantNotRegisteredError();
-        if (row.kind !== 'REAL') return { approval: recorded, placement: null, facts: null };
+        if (row.kind !== 'REAL') {
+          // A demo slot is nobody's trial to promote; one approved before this rule stays as it was.
+          if (inserted) throw new TenantTrialError('no-trial');
+          return { approval: recorded, placement: null, facts: null };
+        }
         // A tenant that has left, or whose departure is recorded, gets no place whatever the
         // approval: a replay of one already recorded changes nothing, and a new one is refused
         // and not recorded. A return is not designed.
@@ -784,6 +798,10 @@ export class OwnerDb {
         // tenant that went overdue after its approval must not unrecord it.
         if (inserted || row.host === null) {
           assertApprovable(await checkedOf(tx, row), await paymentOf(tx, row.tenantId));
+        }
+        if (move !== undefined && row.demoId !== null) {
+          if (move.demoId !== row.demoId) throw new TenantTrialError('other-trial');
+          await recordMoveApprovalIn(tx, move);
         }
         if (row.host !== null || settings === undefined) return placedView(recorded, row);
 
@@ -853,12 +871,14 @@ export class OwnerDb {
    * check before it asks the provisioning API: payment, sign-in and a free place, each worded by
    * a fixed state, and the list of rules that would refuse the approval now. It is the same rules
    * `approveAndPlace` holds (`approvalChecks.ts`), read without a lock, so it can be a moment
-   * out of date; the write decides. Null when the tenant is not registered. A demo slot has
-   * nothing to check.
+   * out of date; the write decides. Null when the tenant is not registered. A demo slot is
+   * blocked: there is no trial of a customer's to promote. `demoId` is the trial the request
+   * names, when there is a request: one that is not the tenant's own is a blocker too.
    */
   async approvalReadinessOf(
     tenantId: string,
-    estate?: EstateSettings
+    estate?: EstateSettings,
+    demoId?: string
   ): Promise<ApprovalReadiness | null> {
     const id = parseTenantId(tenantId);
     const settings = estate === undefined ? undefined : parseEstateSettings(estate);
@@ -874,7 +894,7 @@ export class OwnerDb {
         billingReference: view?.billingReference ?? null,
         signIn: signInOf(checked),
       } as const;
-      if (row.kind !== 'REAL') return { ...base, place: 'placed', blockers: [] };
+      if (row.kind !== 'REAL') return { ...base, place: 'placed', blockers: ['no-trial'] };
       if (settings !== undefined && (await hasLeft(tx, row))) {
         return { ...base, place: 'placed', blockers: ['returned'] };
       }
@@ -883,6 +903,9 @@ export class OwnerDb {
       );
       // With no estate settings nothing is allocated, so there is no capacity to read.
       let place: ApprovalReadiness['place'] = settings === undefined ? 'not-allocated' : 'placed';
+      if (demoId !== undefined && row.demoId !== null && demoId !== row.demoId) {
+        blockers.unshift('other-trial');
+      }
       if (settings !== undefined && row.host === null) {
         place = (await choosePlace(tx, settings)) === undefined ? 'full' : 'free';
         if (place === 'full') blockers.push('no-free-place');
@@ -1465,6 +1488,7 @@ async function checkedOf(tx: Tx, row: typeof tenantRegister.$inferSelect): Promi
     zitadelOrgId: row.zitadelOrgId,
     slot: row.slot,
     signupKey: held?.signupKey ?? null,
+    demoId: row.demoId,
   };
 }
 

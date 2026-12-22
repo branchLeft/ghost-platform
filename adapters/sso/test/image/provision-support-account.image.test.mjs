@@ -15,6 +15,7 @@ import {
   pollHttp200,
   reservePort,
   runStep,
+  untilSignedIn,
 } from '../../../../test-support/image-harness.mjs';
 import { claimsFor, generateKeyPair, mint } from '../helpers/token.mjs';
 import {
@@ -119,7 +120,7 @@ class GhostContainer {
       .getSetCookie()
       .map((c) => c.split(';')[0])
       .join('; ');
-    return this.me(cookie || undefined);
+    return cookie ? untilSignedIn(() => this.me(cookie)) : this.me();
   }
 
   destroy() {

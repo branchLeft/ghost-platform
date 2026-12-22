@@ -104,7 +104,7 @@ describe('sabotage: the rules run before the API is asked', () => {
   it('RED: without the check an unpaid tenant is approved at the API; GREEN: nothing is sent', async () => {
     const copy = await broken(
       'requests-no-pre-check',
-      `      const stopped = await stoppedBy(waiting.tenant_id, reference);
+      `      const stopped = await stoppedBy(waiting, reference);
       if (stopped !== undefined) return stopped;
 `,
       ''
@@ -120,6 +120,27 @@ describe('sabotage: the rules run before the API is asked', () => {
       approved: 0,
       paid: 0,
     });
+  });
+});
+
+describe('sabotage: a customer with no trial is refused before anything is recorded', () => {
+  const NO_TRIAL: ApprovalReadiness = { ...UNPAID, blockers: ['no-trial', 'not-paid'] };
+  const click = { reference: 'INV-2026-0042' };
+
+  it('RED: without the check the click pays and the API holds the approval; GREEN: neither', async () => {
+    const copy = await broken(
+      'requests-no-trial-ignored',
+      "readiness.blockers.filter((blocker) => blocker !== 'not-paid')",
+      "readiness.blockers.filter((blocker) => blocker !== 'not-paid' && blocker !== 'no-trial')"
+    );
+    expect(
+      await drive(copy.createRequestsScreen, NO_TRIAL, '/requests/pay-and-approve', click)
+    ).toEqual({ outcome: '/requests', approved: 1, paid: 1 });
+    await rig?.close();
+    rig = undefined;
+    expect(await drive(createRequestsScreen, NO_TRIAL, '/requests/pay-and-approve', click)).toEqual(
+      { outcome: '/requests/blocked/no-trial', approved: 0, paid: 0 }
+    );
   });
 });
 
@@ -326,8 +347,8 @@ describe('sabotage: the rules hold with no estate settings', () => {
   it('RED: a recorder that only records when there is no file lets an unpaid tenant in; GREEN: the checked write refuses it', async () => {
     const copy = await broken(
       'requests-recorder-plain-without-file',
-      'return (approval) => db.approveAndPlace(approval, estate);',
-      'return (approval) =>\n    estate === undefined ? Promise.resolve(approval) : db.approveAndPlace(approval, estate);'
+      'return ({ move, ...approval }) => db.approveAndPlace(approval, estate, move);',
+      'return ({ move, ...approval }) =>\n    estate === undefined ? Promise.resolve(approval) : db.approveAndPlace(approval, estate, move);'
     );
     const write = async (make: typeof approvalRecorder): Promise<string> => {
       const record = make(

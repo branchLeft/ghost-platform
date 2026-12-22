@@ -17,6 +17,7 @@ import {
   reservePort,
   runStep,
   sleep,
+  untilSignedIn,
 } from '../../../../test-support/image-harness.mjs';
 import {
   defaultDeps,
@@ -36,7 +37,7 @@ if (!IMAGE) {
 // The Node image the minter runs in on ops1 (break-glass-mint.md, "Running it").
 const NODE_IMAGE =
   process.env.NODE_IMAGE ??
-  'node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392';
+  'node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f';
 const SCRIPTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../scripts');
 
 const TENANT = `bg-lanes-${crypto.randomBytes(3).toString('hex')}`;
@@ -320,12 +321,7 @@ class Tenant {
    * session from the old one.
    */
   async #untilSignedIn(cookie) {
-    const deadline = Date.now() + 5000;
-    let last = await this.me(cookie);
-    while (last.status !== 200 && Date.now() < deadline) {
-      await sleep(25);
-      last = await this.me(cookie);
-    }
+    const last = await untilSignedIn(() => this.me(cookie));
     if (last.status !== 200) {
       throw new Error(
         `open(): waited 5 s for the session row after the token sign-in; /users/me still answers ${last.status}`

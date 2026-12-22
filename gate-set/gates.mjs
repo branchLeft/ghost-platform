@@ -40,11 +40,6 @@ const GHOST_ROOT = '/var/lib/ghost/current/core/server';
 // whose own hash is the expected bytes.
 export const OVERLAYS = [
   {
-    name: 'stripe-connect-limit',
-    imagePath: `${GHOST_ROOT}/models/settings.js`,
-    pin: 'adapters/stripe-connect-limit/ghost-core-overlay/stripe-connect-limit.patched.sha256',
-  },
-  {
     name: 'theme-storage-upstream',
     imagePath: `${GHOST_ROOT}/services/themes/theme-storage.upstream.js`,
     pin: 'adapters/scanning-storage/ghost-core-overlay/theme-storage.upstream.sha256',
