@@ -201,6 +201,18 @@ class BootGateTests(unittest.TestCase):
         self.assertIn(password, [e.get("database__connection__password") for e in docker.envs])
         self.assertNotIn(password, " ".join(" ".join(c) for c in docker.calls))
 
+    def test_the_colour_is_isolated_from_the_tenants_mail_scheduling_and_stripe(self):
+        docker = BootDocker(self.server)
+        self.assertTrue(self.boot(docker).ok)
+        ghost = next(c for c in docker.colour_runs() if c[c.index("--name") + 1] == GHOST)
+        env = trd.env_args(ghost)
+        for name, value in trd.ISOLATION_SETTINGS.items():
+            self.assertEqual(env.get(name), value, name)
+        self.assertNotIn("--add-host", ghost)
+        self.assertEqual(ghost[ghost.index("WEBHOOK_SECRET") - 1], "-e")
+        self.assertFalse(any(a.startswith("WEBHOOK_SECRET=") for a in ghost))
+        self.assertTrue(docker.envs[docker.calls.index(ghost)]["WEBHOOK_SECRET"])
+
     def test_the_gate_reaches_no_host_but_the_scratch_server(self):
         docker = BootDocker(self.server)
         self.assertTrue(self.boot(docker).ok)

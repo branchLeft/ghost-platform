@@ -67,6 +67,9 @@ It is deterministic scheduled software. No agent takes part in it.
 7. **Verify on a drained colour.** The drain flag is set first. Then the run
    starts the tenant image's Ghost on the restored database, with the drain
    sidecar sharing its network namespace, both published on loopback only.
+   Ghost acts on the Stripe key in the restored database when it starts, so
+   it gets the export job's isolation settings, a random webhook secret, and
+   `api.stripe.com` resolved to loopback.
    The sidecar must answer `503` (drained), and Ghost must answer `200`.
    The rendered homepage must then carry the **manifest's** site title and
    newest post title, compared as unescaped text. Only after that is the
