@@ -45,7 +45,7 @@ server reports is compared again in the program. Its answer is:
 - one such database: the enrolment goes on as for the other sources;
 - none, or a name that differs only in case or by a wildcard: refused
   (exit 1), nothing changed. The same answer comes when the backup account
-  has lost its read access to the tenant's database: the server lists only
+  has lost every privilege on the tenant's database: the server lists only
   the databases an account holds some privilege on, so the database is not
   listed, and the run reads it as "not there" (exit 1), not as a server
   fault;

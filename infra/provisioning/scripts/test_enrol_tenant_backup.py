@@ -1355,7 +1355,7 @@ class DatabaseSourceTests(unittest.TestCase):
         self.assertEqual(len(client.launches), 1, self.stderr)
         argv, _ = client.launches[0]
         self.assertEqual(argv[0], "mysql")
-        self.assertEqual(client.questions[0].decode("utf-8"), et.database_lookup_sql(bw.tenant_database_name("bravo")))
+        self.assertEqual(client.questions[0].decode("utf-8"), et.dit.bounded_snapshot.database_lookup_sql(bw.tenant_database_name("bravo")))
         self.assertIn("holds no database named ghost_bravo", self.stderr)
         self.assertEqual(code, et.EXIT_REFUSED)
         self.assertEqual(self.keygen_calls, 0)

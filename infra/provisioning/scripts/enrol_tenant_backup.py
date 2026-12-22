@@ -395,15 +395,6 @@ class DatabaseAnswerError(Exception):
     names no host, password or client output."""
 
 
-def database_lookup_sql(name: str) -> str:
-    """Exact and byte for byte. The name is a hex literal, so it is never read as SQL and
-    never as a LIKE pattern, and the server's collation cannot make a case difference match."""
-    return (
-        "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA "
-        f"WHERE BINARY SCHEMA_NAME = X'{name.encode('utf-8').hex()}';\n"
-    )
-
-
 def ask_database_server(
     name: str, worker: Mapping[str, str], *, popen=None, timeout: float = DATABASE_QUERY_TIMEOUT_S
 ) -> list[str]:
@@ -443,7 +434,7 @@ def ask_database_server(
     except OSError:
         raise DatabaseAnswerError("the mysql client cannot be started") from None
     try:
-        output, _ = process.communicate(database_lookup_sql(name).encode("utf-8"), timeout=timeout)
+        output, _ = process.communicate(dit.bounded_snapshot.database_lookup_sql(name).encode("utf-8"), timeout=timeout)
     except subprocess.TimeoutExpired:
         dit.bounded_snapshot.kill_process(process)
         raise DatabaseAnswerError("the database server did not answer in time") from None
