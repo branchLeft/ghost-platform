@@ -1,94 +1,165 @@
 # probe-gateway-storage.py
 
-The narrative behind `probe-gateway-storage.py`, moved out of the code.
+The storage gateway re-signs what it forwards to the object storage backend. Some questions
+about how the backend treats those requests were never measured. This program asks them of
+two buckets it makes itself, in two locations: the target and the control. It deletes the
+buckets it made when it ends, whatever happens.
 
-## What it is for
+- Provider: Hetzner Object Storage.
+- Target location: `nbg1`, the location under test (the one the media buckets are set to use).
+- Control location: `fsn1`, the second location, the comparison.
 
-The storage gateway re-signs what it forwards to the object storage backend. Several
-questions about how the backend treats those requests were never measured. This program
-asks them of a throwaway bucket in two locations: the one under test (the target) and a
-second one (the control). It prints one line per probe per location, then one comparison
-line per probe.
+## Run it once
 
-It is run by hand. It makes no change to anything but the two throwaway buckets, and it
-removes what it wrote before it exits.
+You need: a checkout of this repository on `main`, `/usr/bin/python3`, and the values listed
+under "The values you type". The program makes both buckets, so you create none.
 
-## How to run it
+1. Update the checkout, then go into the scripts directory:
 
-One run executes all six probes (`head-missing`, `upload-no-crc32`, `allow-fence`, `ipv6`,
-`limit-counting`, `write-and-abandon`) at both locations. There is no option that runs only
-some of them.
+   ```sh
+   printf 'Checkout path (the ghost-platform folder): '; read -r GW_CHECKOUT
+   cd "$GW_CHECKOUT" && git checkout main && git pull
+   cd infra/provisioning/scripts
+   ```
 
-Before the run, make two throwaway buckets in the console, one at the target location and one
-at the control location, each with a name starting `branchleft-gw-probe-`. Then set the values
-in your shell. Each value is typed at a prompt, and the secrets are read without echo. The
-program is given the NAMES of the variables that hold the values, never the values themselves,
-so none appears on the command line or in a file.
+2. Type each value at its prompt. Key secrets are read without echo.
 
-```sh
-printf 'Target endpoint: '; read -r GW_TARGET_ENDPOINT; export GW_TARGET_ENDPOINT
-printf 'Target location: '; read -r GW_TARGET_LOCATION; export GW_TARGET_LOCATION
-printf 'Target bucket: '; read -r GW_TARGET_BUCKET; export GW_TARGET_BUCKET
-printf 'Control endpoint: '; read -r GW_CONTROL_ENDPOINT; export GW_CONTROL_ENDPOINT
-printf 'Control location: '; read -r GW_CONTROL_LOCATION; export GW_CONTROL_LOCATION
-printf 'Control bucket: '; read -r GW_CONTROL_BUCKET; export GW_CONTROL_BUCKET
-printf 'Owner key id: '; read -r GW_OWNER_KEY_ID; export GW_OWNER_KEY_ID
-printf 'Owner secret: '; read -rs GW_OWNER_SECRET; echo; export GW_OWNER_SECRET
-printf 'Fence key id: '; read -r GW_FENCE_KEY_ID; export GW_FENCE_KEY_ID
-printf 'Fence secret: '; read -rs GW_FENCE_SECRET; echo; export GW_FENCE_SECRET
-```
+   ```sh
+   printf 'Target endpoint: '; read -r GW_TARGET_ENDPOINT; export GW_TARGET_ENDPOINT
+   printf 'Target location: '; read -r GW_TARGET_LOCATION; export GW_TARGET_LOCATION
+   printf 'Control endpoint: '; read -r GW_CONTROL_ENDPOINT; export GW_CONTROL_ENDPOINT
+   printf 'Control location: '; read -r GW_CONTROL_LOCATION; export GW_CONTROL_LOCATION
+   printf 'Owner key id: '; read -r GW_OWNER_KEY_ID; export GW_OWNER_KEY_ID
+   printf 'Owner secret: '; read -rs GW_OWNER_SECRET; echo; export GW_OWNER_SECRET
+   printf 'Fence key id: '; read -r GW_FENCE_KEY_ID; export GW_FENCE_KEY_ID
+   printf 'Fence secret: '; read -rs GW_FENCE_SECRET; echo; export GW_FENCE_SECRET
+   ```
 
-Then, from the root of a ghost-platform checkout on main:
+3. Run the program from the scripts directory:
 
-```sh
-cd infra/provisioning/scripts
-/usr/bin/python3 -I probe-gateway-storage.py \
-  --target-endpoint-env GW_TARGET_ENDPOINT \
-  --target-location-env GW_TARGET_LOCATION \
-  --target-bucket-env GW_TARGET_BUCKET \
-  --control-endpoint-env GW_CONTROL_ENDPOINT \
-  --control-location-env GW_CONTROL_LOCATION \
-  --control-bucket-env GW_CONTROL_BUCKET \
-  --owner-key-id-env GW_OWNER_KEY_ID \
-  --owner-secret-env GW_OWNER_SECRET \
-  --fence-key-id-env GW_FENCE_KEY_ID \
-  --fence-secret-env GW_FENCE_SECRET
-```
+   ```sh
+   /usr/bin/python3 -I probe-gateway-storage.py \
+     --target-endpoint-env GW_TARGET_ENDPOINT \
+     --target-location-env GW_TARGET_LOCATION \
+     --control-endpoint-env GW_CONTROL_ENDPOINT \
+     --control-location-env GW_CONTROL_LOCATION \
+     --owner-key-id-env GW_OWNER_KEY_ID \
+     --owner-secret-env GW_OWNER_SECRET \
+     --fence-key-id-env GW_FENCE_KEY_ID \
+     --fence-secret-env GW_FENCE_SECRET
+   ```
 
-The run takes several minutes, because `allow-fence` waits for the policy to take effect (300
-seconds by default). A refusal exits with code 2 (a value is missing or malformed) or code 3 (a
-bucket is not clean or not throwaway); nothing is written in either case. Read the
-`upload-no-crc32` and `ipv6` lines at each location. The `cleanup` line says what was removed.
-The program does not delete the buckets: delete both in the console and check that they are gone.
+   One run executes all six probes at both locations; there is no option that runs only some.
+   It takes several minutes, because `allow-fence` waits for the policy to take effect (300
+   seconds by default).
+
+4. Read the last line, then paste back what it printed (see "What to paste back"). Then
+   revoke both keys (see "The two keys").
+
+Ctrl-C is safe to press: the run finishes or stops what it is doing, checks each bucket it
+may have made, and prints the buckets to check. If you interrupt it, read "After an
+interrupt" before you do anything else.
+
+## The values you type
+
+Every value is typed at a prompt. The program is given the NAMES of the variables that hold
+them, never the values, so no value appears on the command line or in a file.
+
+| Prompt | Where you find it | Which project |
+|---|---|---|
+| Target endpoint | The Hetzner Object Storage host (a host name, no `https://`) for location `nbg1`. | Not a secret. |
+| Target location | `nbg1`. | Not a secret. |
+| Control endpoint | The Hetzner Object Storage host for location `fsn1`. | Not a secret. |
+| Control location | `fsn1`. | Not a secret. |
+| Owner key id, Owner secret | An S3 access key created in the control panel for the owner project (below). The key shows its id and secret when it is created. | The owner project. |
+| Fence key id, Fence secret | An S3 access key created in the control panel for the fence project (below). | The fence project. |
+
+## The two keys
+
+- The owner key belongs to an empty project, made only for this run. It holds no bucket and
+  nothing else. It is never the production project, and never a project that holds live
+  storage. The owner key needs to create, list, read, write and delete buckets and objects,
+  and to read and write a bucket policy, and nothing more.
+- The fence key comes from another project, a separate key-only project that also holds
+  nothing. Why it is separate: the `allow-fence` probe applies a bucket policy that admits only
+  the fence key, then shows that the owner's own key is refused. If the fence key came from
+  the owner's project, that refusal would prove nothing. The program refuses a run in which
+  the two keys are the same key.
+- Revoke both keys after the run, whatever it printed. Revoke them in the control panel, and
+  delete the two projects if they hold nothing else.
+
+## What the program does
+
+It makes two buckets with the owner key, one per location. Each name begins
+`branchleft-gw-probe-`, then the run's id, then `-target` or `-control`. Before it creates a
+bucket it checks the name is free. It then runs the six probes, removes what they wrote, and
+finally settles each bucket it may have made:
+
+- A bucket whose create it saw succeed, after a check that the name was free, is emptied and
+  deleted. Only objects under the run's own prefix are removed. If anything else is in the
+  bucket, or a bucket policy that the run did not write, nothing is deleted and the bucket is
+  named.
+- A bucket whose create was not answered (a timeout, a dropped connection, a 5xx), or that an
+  interrupt caught during the create, is never emptied or deleted. The program looks at it. If
+  it is there, or the look could not say it is not, the bucket is named to check.
+
+## What to paste back
+
+Paste back the output from the line that starts `run ` down to the last line (the line that
+starts `all proven`, `something failed` or `run it again`). If there is no `run ` line, the
+run was refused before it started: paste the `refused:` line and the last line. Do not paste
+the prompts, the values, or the `started` lines.
+
+## Exit codes and the last line
+
+The last line is always one of three phrases, and the exit code matches it.
+
+| Exit | Last line starts | When | What to do |
+|---|---|---|---|
+| 0 | `all proven` | The five measured probes are PASS at both locations, and every bucket was deleted. | Paste back the output. |
+| 1 | `something failed` | A probe is FAIL at a location; the supplier refused to create a bucket (`refused create`); the supplier refused to delete a bucket; or a bucket holds anything this run did not put there (`not deleted`, the name is on the last line). | Paste back the output. Check the named bucket in the control panel and delete it there if it is still present. |
+| 2 | `run it again` | A value was refused, so nothing was started. | Fix the value named on the `refused:` line, then run again. |
+| 3 | `run it again` | A bucket name was already in use, or was not proven free, or a new bucket was not clean. The program did not use it. | Run again. The name is new each run. |
+| 4 | `run it again` | A probe got no usable answer (a timeout, a dropped connection, a 5xx); the run was interrupted; a create was not answered; or a bucket was not confirmed deleted (named on the last line). | Check each named bucket in the control panel, delete any that is there, then run again. |
+
+`limit-counting` is not measured by this program and is never PASS. It is left out of the
+`all proven` line on purpose, and the line says so.
+
+Every probe line reads `PASS`, `FAIL` or `INCONCLUSIVE`. `FAIL` means the backend answered
+and the answer is the wrong one. `INCONCLUSIVE` means there was no usable answer. A
+comparison line is `INCONCLUSIVE` whenever both locations answered alike, which is expected
+when both behave correctly; read each location's own line.
+
+## Where the IPv6 answer comes from
+
+The `ipv6` lines say `from this machine`. The probe tests the machine it runs on: its own
+route to the endpoint's IPv6 addresses. A run from your laptop does not answer whether the
+gateway host has IPv6 egress. That question needs a run from the gateway host.
+
+## After an interrupt
+
+Do this before anything else, whatever the run printed:
+
+1. Read the last line. If it names buckets, each one is still to check.
+2. In the control panel, list the buckets of the owner project. Find every bucket whose name
+   starts `branchleft-gw-probe-`. For each one the run named, delete it if it is there (it
+   holds only probe objects, and the run wrote nothing else). A bucket you cannot tell apart
+   from another, do not delete: paste back its name instead.
+3. Revoke both keys and delete the two projects if they hold nothing else.
+4. Run again only after step 2 shows no `branchleft-gw-probe-` bucket is left.
 
 ## Which buckets it will touch
 
-Only a bucket made for it. Three guards, in order, each before the first write:
-
-1. **Marker.** A bucket name must start with `branchleft-gw-probe-` (the same style as the
-   lifecycle probe's `branchleft-lifecycle-probe-`). Any other name is refused at start
-   with exit code 2 and a message naming the option, never the value. Create the two
-   buckets under that prefix in the console, and delete them there afterwards.
-2. **Clean bucket.** With the bucket's own key, the program reads the bucket policy and one
-   bounded page (100 keys) of the listing. It refuses with exit code 3, and has then made
-   no write at either location, if the bucket already has a policy, if the policy cannot
-   be read (not assumed absent), if any key lies outside this run's own `gw-probe-<id>/`
-   prefix, or if the page is cut short. The owner key therefore needs permission to read
-   the policy and list the bucket.
-3. **Own policy only.** The `allow-fence` probe reads the policy again immediately before
-   it writes one, and does not write if any policy has appeared. It records the document
-   it wrote. Cleanup deletes the bucket policy only if the policy read back is that
-   document (key order and one-versus-many wording ignored); otherwise it leaves it and
-   names `bucket policy` as not removed.
+Only the two it creates in this run, identified by the run's own names. It never uses, empties
+or deletes a bucket that existed before the run, or one it did not see created.
 
 The program runs under the system `/usr/bin/python3` (3.9 on the owner's Mac), so it uses
 nothing newer than 3.9; a test checks this.
 
 ## Inputs and what is never shown
 
-Every option takes the NAME of an environment variable. The values (endpoint, location,
-bucket, and the access key id and secret of two keys) are read from the environment. No
-value goes on a command line, into a file, or into output:
+Every option takes the NAME of an environment variable. No value goes on a command line,
+into a file, or into output:
 
 - an argument that is not a plausible variable name is refused without being echoed;
 - a refusal names the option, never the value;
@@ -97,90 +168,60 @@ value goes on a command line, into a file, or into output:
   redacted message;
 - the credential objects hide their fields from `repr`.
 
-The two keys belong to two different projects. The owner key is the bucket's own project
-key. The fence key is a key in a separate, key-only project.
-
-## Verdicts
-
-Each probe ends in one of three verdicts, for one location:
-
-- `PASS`: the backend answered the probed operation, and every control the probe ran
-  first behaved as it must.
-- `FAIL`: the backend answered, the controls held, and the answer is the unwanted one.
-- `INCONCLUSIVE`: a control failed, a call got no usable answer, or the answer could come
-  from something other than the property. It is never reported as a pass.
-
-Controls come before probes: a denial means nothing until something has shown the key
-works at all.
+The prompts echo the endpoints and key ids you type; paste back only the program's output,
+never the prompts.
 
 ## The probes
 
-`head-missing`. The owner key writes an object and lists the bucket (so it holds
-`ListBucket`), then a `HEAD` of a present object must be 200 before a `HEAD` of a missing
-object is read. 404 passes; 403 fails.
+`head-missing`. The owner key writes an object and lists the bucket, then a `HEAD` of a
+present object must be 200 before a `HEAD` of a missing object is read. 404 passes; 403 fails.
 
 `upload-no-crc32`. A single upload with Ghost's CRC32 checksum header is the control. A
-single upload without it, then a three-step multipart upload without it (create, two
-parts, complete), are the probe. The object is read back and compared by digest. If no
-upload is accepted either way the verdict is inconclusive; if the control is accepted and
-the plain upload is not, it fails.
+single upload without it, then a three-step multipart upload without it (create, two parts,
+complete), are the probe. The object is read back and compared by digest. A refusal of the
+probed upload is FAIL; a timeout, a dropped connection or a 5xx is INCONCLUSIVE.
 
-`allow-fence`. The fence key must be refused before any policy exists (otherwise an Allow
-cannot be shown to be what admits it). The owner key then applies a policy with one Allow
-naming the fence key's principal only, and the program polls the fence key's write until
-it is admitted or the dwell time ends (policy changes have been seen to take minutes).
-Once admitted, the fence key reads and lists; an unsigned request and the bucket-project
-key must both be refused the object the fence key wrote. Any admitted extra reader fails
-the probe. The policy is removed before exit.
+`allow-fence`. The fence key must be refused before any policy exists. The owner key then
+applies a policy with one Allow naming the fence key's principal only, and the program polls
+the fence key's write until it is admitted or the dwell time ends. Once admitted, the fence
+key reads and lists; an unsigned request and the owner's project key must both be refused
+the object the fence key wrote. The policy is removed before exit.
 
 `ipv6`. A normal-path `HEAD` of the bucket is the control. Then the endpoint's IPv6
-addresses are looked up and a signed `HEAD` is sent over IPv6 only. No IPv6 address at
-the endpoint fails. A host with no IPv6 route, or any connection failure, is
+addresses are looked up and a signed `HEAD` is sent over IPv6 only. No IPv6 address at the
+endpoint fails. A host with no IPv6 route, a failed lookup or any connection failure is
 inconclusive: the host and the backend are not told apart.
 
-`limit-counting`. Not measured. Telling a per-address request limit from a per-/64 one
-needs two source addresses in one /64 and a request rate at the limit against two
-buckets, which this program does not do. It always reports `INCONCLUSIVE` with that
-reason, so a missing measurement cannot read as a pass.
+`limit-counting`. Not measured. It always reports `INCONCLUSIVE` with that reason, so a
+missing measurement cannot read as a pass.
 
-`write-and-abandon`. Eight writes to one key, each with an answer deadline. Any write
-with no answer fails the probe, and the read-back says whether the unanswered write
-committed. Then a one-megabyte write is sent whole and the connection is closed without
-reading the answer; the object is polled for. Present and intact passes; present and
-damaged fails; not visible in the window is inconclusive, because a later commit cannot
-be ruled out.
+`write-and-abandon`. Eight writes to one key, each with an answer deadline. A write with no
+answer is inconclusive, and the read-back says whether it committed. Then a one-megabyte
+write is sent whole and the connection is closed without reading the answer; the object is
+polled for. Present and intact passes; present and damaged fails; not visible in the window
+is inconclusive.
 
 ## The comparison
 
-For each probe the two locations' outcomes are compared:
+For each probe the two locations' outcomes are compared. If either is `INCONCLUSIVE`, the
+comparison is `INCONCLUSIVE`. If both gave the same answer, the comparison is
+`INCONCLUSIVE`: the probe did not tell the locations apart, so each location's own line
+stands alone. If the answers differ, the comparison carries the target's verdict and says
+what the control answered.
 
-1. If either location is `INCONCLUSIVE`, the comparison is `INCONCLUSIVE`, and a reason
-   shared by both is named as such.
-2. If both gave the same answer, the comparison is `INCONCLUSIVE`: the probe did not tell
-   the locations apart, so it is not evidence about the target beyond the target's own
-   line. Each location's own line still stands.
-3. If the answers differ, the comparison carries the target's verdict and states what the
-   control answered.
-
-The target and control must name different endpoints, buckets and locations; otherwise
-the run is refused, because a control that is the target is not a control.
-
-Two limits to read the output with: `limit-counting` is a stub that always reports
-`INCONCLUSIVE` and measures nothing, and a run in which both locations behave correctly
-still shows `INCONCLUSIVE` comparison lines for most probes, so read each location's own
-line.
+The target and control must name different endpoints and locations; otherwise the run is
+refused, because a control that is the target is not a control.
 
 ## Cleanup
 
 Everything written is removed in reverse order, and the policy only if it is still the one
-this run wrote. The `cleanup` line says
-how many removals worked and names any key left behind. The bucket itself is not touched;
-deleting it is a console step.
+this run wrote. The `cleanup` line says how many removals worked. Then each bucket the run
+may have made is settled, as described under "What the program does", with one `bucket` line
+for each.
 
 ## Tests
 
-`test_probe_gateway_storage.py` runs each probe against an in-process fake S3 server
-whose behaviour is set per location. The fake behaves differently per location in the
-discriminating case, and identically in the case that must come out inconclusive. The
-fake sees only key ids; a test asserts the secrets never cross the wire or reach any
-output.
+`test_probe_gateway_storage.py` runs each probe, and the whole run, against an in-process
+fake S3 server whose behaviour is set per location. The fake knows the keys only by id, so
+these tests prove what the probe asks and how it reads the answers, never what the real
+backend does.

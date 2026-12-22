@@ -16,6 +16,7 @@ import dataclasses
 import datetime
 import errno
 import hashlib
+import html
 import http.client
 import importlib.util
 import json
@@ -23,10 +24,12 @@ import os
 import pathlib
 import re
 import secrets
+import signal
 import socket
 import ssl
 import struct
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -65,8 +68,18 @@ PROBE_NAMES = (
 
 REDACTED = "[redacted]"
 BUCKET_MARKER = "branchleft-gw-probe-"
+EXIT_OK = 0
+EXIT_FAILED = 1
 EXIT_CONFIG = 2
 EXIT_NOT_THROWAWAY = 3
+EXIT_RUN_AGAIN = 4
+MEASURED = tuple(name for name in PROBE_NAMES if name != "limit-counting")
+# Codes a supplier sends when the answer was a fault, not a refusal of the request.
+TRANSIENT_CODES = frozenset(
+    {"InternalError", "ServiceUnavailable", "SlowDown", "RequestTimeout"}
+)
+IPV6_SCOPE = "from this machine (the run host, not the gateway host): "
+LIST_PAGE_LIMIT = 1000
 PREFLIGHT_PAGE_KEYS = 100
 FENCE_ACTIONS = ("s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket")
 DEFAULT_DWELL_SECONDS = 300.0
@@ -85,6 +98,7 @@ _CODE = re.compile(r"<Code>([A-Za-z0-9]{1,64})</Code>")
 _KEY = re.compile(r"<Key>([^<]*)</Key>")
 _TRUNCATED = re.compile(r"<IsTruncated>\s*true\s*</IsTruncated>", re.IGNORECASE)
 _UPLOAD_ID = re.compile(r"<UploadId>([^<]{1,1024})</UploadId>")
+_NEXT_TOKEN = re.compile(r"<NextContinuationToken>([^<]{1,1024})</NextContinuationToken>")
 _LOCAL_NETWORK_ERRNO = frozenset(
     code
     for code in (
@@ -100,6 +114,10 @@ _LOCAL_NETWORK_ERRNO = frozenset(
 
 class ConfigError(Exception):
     """The run cannot start. The message names options and variables, never values."""
+
+
+class RunStopped(BaseException):
+    """Raised inside a probe when the run is interrupted; not an Exception, so no probe swallows it."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -163,6 +181,22 @@ class Reply:
 
 def inconclusive(reason: str, answer: str = "") -> Outcome:
     return Outcome(INCONCLUSIVE, reason, answer)
+
+
+def refusal(reply: Reply) -> bool:
+    """A definite answer that the request was refused. A timeout, a dropped connection,
+    a 5xx or a throttle is not a refusal: it says nothing about the property probed."""
+    return (
+        reply.status is not None
+        and 400 <= reply.status < 500
+        and reply.status not in (408, 429)
+    )
+
+
+def _step_failure(step: str, reply: Reply) -> Outcome:
+    if refusal(reply):
+        return Outcome(FAIL, f"{step} was refused: {reply.describe()}", reply.short())
+    return inconclusive(f"{step} was not answered: {reply.describe()}", reply.short())
 
 
 class Redactor:
@@ -266,11 +300,12 @@ def _reply(status: int, body: bytes) -> Reply:
 class Network:
     """Name lookups and IPv6 connections; replaced wholesale in tests."""
 
-    def aaaa(self, host: str) -> list[str]:
+    def aaaa(self, host: str) -> list[str] | None:
+        """The IPv6 addresses of host: [] when it publishes none, None when the lookup failed."""
         try:
             found = socket.getaddrinfo(host, 443, socket.AF_INET6, socket.SOCK_STREAM)
-        except socket.gaierror:
-            return []
+        except socket.gaierror as exc:
+            return [] if exc.errno == getattr(socket, "EAI_NODATA", None) else None
         return sorted({str(item[4][0]) for item in found})
 
     def head_v6(
@@ -397,6 +432,9 @@ class Context:
     cleanup: list[tuple[str, Callable[[], bool]]] = dataclasses.field(
         default_factory=list
     )
+    # Only a bucket this run's own create was answered for (or may have been) is removed.
+    bucket_created: bool = False
+    bucket_maybe: bool = False
 
     def key(self, *parts: str) -> str:
         return "/".join((self.prefix,) + parts)
@@ -454,12 +492,14 @@ def probe_head_missing(ctx: Context) -> Outcome:
     return inconclusive(f"HEAD on a missing object: {absent.describe()}", answer)
 
 
-def _multipart(ctx: Context, key: str) -> tuple[str | None, str]:
-    """Returns (failed step description or None, the step reached)."""
+def _multipart(ctx: Context, key: str) -> tuple[Outcome | None, str]:
+    """Returns (the outcome if a step did not succeed, the step reached)."""
     created = ctx.owner.request("POST", key, query={"uploads": ""})
+    if not created.ok:
+        return _step_failure("multipart create", created), "create"
     upload = _UPLOAD_ID.search(created.body.decode("utf-8", errors="replace"))
-    if not created.ok or upload is None:
-        return f"create refused: {created.describe()}", "create"
+    if upload is None:
+        return Outcome(FAIL, "multipart create answered with no upload id"), "create"
     upload_id = upload.group(1)
     state = {"open": True}
 
@@ -480,7 +520,7 @@ def _multipart(ctx: Context, key: str) -> tuple[str | None, str]:
             payload=data,
         )
         if not sent.ok:
-            return f"part {number} refused: {sent.describe()}", f"part {number}"
+            return _step_failure(f"multipart part {number}", sent), f"part {number}"
         etags.append(hashlib.md5(data).hexdigest())
     document = (
         "<CompleteMultipartUpload>"
@@ -493,13 +533,24 @@ def _multipart(ctx: Context, key: str) -> tuple[str | None, str]:
     done = ctx.owner.request(
         "POST", key, query={"uploadId": upload_id}, payload=document
     )
-    if not done.ok or b"<Error" in done.body:
-        return f"complete refused: {done.describe()}", "complete"
+    text = done.body.decode("utf-8", errors="replace")
+    if not done.ok:
+        return _step_failure("multipart complete", done), "complete"
+    if "<Error" in text:
+        named = _CODE.search(text)
+        if named is not None and named.group(1) in TRANSIENT_CODES:
+            return inconclusive(
+                f"multipart complete answered with a fault: {named.group(1)}"
+            ), "complete"
+        code = named.group(1) if named is not None else "Error"
+        return Outcome(FAIL, f"multipart complete answered with {code}"), "complete"
     state["open"] = False
     ctx.remove_later(ctx.owner, key)
     back = ctx.owner.request("GET", key)
-    if not back.ok or _sha(back.body) != _sha(parts[0] + parts[1]):
-        return f"object read back differs: {back.describe()}", "read back"
+    if not back.ok:
+        return _step_failure("multipart read back", back), "read back"
+    if _sha(back.body) != _sha(parts[0] + parts[1]):
+        return Outcome(FAIL, "the multipart object read back differs"), "read back"
     return None, "complete"
 
 
@@ -521,20 +572,28 @@ def probe_upload_no_crc32(ctx: Context) -> Outcome:
         )
     answer = f"PUT crc32={control.short()}; PUT plain={plain.short()}"
     if not plain.ok:
-        return Outcome(
-            FAIL,
-            f"a PUT without the CRC32 header was refused: {plain.describe()}",
-            answer,
+        if refusal(plain):
+            return Outcome(
+                FAIL,
+                f"a PUT without the CRC32 header was refused: {plain.describe()}",
+                answer,
+            )
+        return inconclusive(
+            f"the plain PUT was not answered: {plain.describe()}", answer
         )
     back = ctx.owner.request("GET", without)
-    if not back.ok or _sha(back.body) != _sha(data):
+    if not back.ok:
         return inconclusive(
-            f"the plain PUT could not be read back intact: {back.describe()}", answer
+            f"the plain PUT could not be read back: {back.describe()}", answer
+        )
+    if _sha(back.body) != _sha(data):
+        return Outcome(
+            FAIL, "the plain PUT was stored with different bytes", answer
         )
     problem, reached = _multipart(ctx, ctx.key("upload", "multipart"))
     answer += f"; multipart reached={reached}"
     if problem is not None:
-        return Outcome(FAIL, f"multipart without the CRC32 header: {problem}", answer)
+        return dataclasses.replace(problem, answer=answer)
     return Outcome(
         PASS, "a single PUT and a multipart upload both succeed without CRC32", answer
     )
@@ -661,11 +720,15 @@ def probe_allow_fence(ctx: Context) -> Outcome:
     violations: list[str] = []
     unknown: list[str] = []
     got = ctx.fence.request("GET", admitted_key)
-    if not got.ok or _sha(got.body) != _sha(payload):
+    if refusal(got) or (got.ok and _sha(got.body) != _sha(payload)):
         violations.append(f"named key GET {got.describe()}")
+    elif not got.ok:
+        unknown.append(f"named key GET {got.describe()}")
     listed = ctx.fence.request("GET", query={"list-type": "2", "prefix": ctx.prefix})
-    if not listed.ok:
+    if refusal(listed):
         violations.append(f"named key LIST {listed.describe()}")
+    elif not listed.ok:
+        unknown.append(f"named key LIST {listed.describe()}")
     checks = (
         ("unsigned GET", ctx.anonymous.request("GET", admitted_key)),
         ("unsigned LIST", ctx.anonymous.request("GET", query={"list-type": "2"})),
@@ -680,7 +743,7 @@ def probe_allow_fence(ctx: Context) -> Outcome:
         seen.append(f"{label}={reply.short()}")
         if reply.ok:
             violations.append(f"{label} was admitted")
-        elif reply.status != 403:
+        elif not refusal(reply):
             unknown.append(f"{label} {reply.describe()}")
     answer = "; ".join(seen)
     if violations:
@@ -696,13 +759,15 @@ def probe_allow_fence(ctx: Context) -> Outcome:
     )
 
 
-def probe_ipv6(ctx: Context) -> Outcome:
+def _ipv6_outcome(ctx: Context) -> Outcome:
     base = ctx.owner.request("HEAD", None)
     if base.status != 200:
         return inconclusive(
             f"control HEAD of the bucket over the normal path: {base.describe()}"
         )
     addresses = ctx.network.aaaa(ctx.site.endpoint)
+    if addresses is None:
+        return inconclusive("the endpoint's IPv6 addresses could not be looked up")
     if not addresses:
         return Outcome(FAIL, "the endpoint publishes no IPv6 address", "no AAAA record")
     url, headers = ctx.owner.prepare("HEAD", None, None, b"", None)
@@ -719,17 +784,26 @@ def probe_ipv6(ctx: Context) -> Outcome:
         return Outcome(
             PASS, "a signed request reached the bucket over IPv6", "IPv6 HEAD 200"
         )
-    if last.status is not None:
+    if refusal(last):
         return Outcome(
             FAIL,
-            f"over IPv6 the bucket answered {last.describe()}",
+            f"over IPv6 the bucket refused the request: {last.describe()}",
             f"IPv6 HEAD {last.status}",
+        )
+    if last.status is not None:
+        return inconclusive(
+            f"over IPv6 the bucket answered {last.describe()}", f"IPv6 HEAD {last.status}"
         )
     if last.failure == "no-route":
         return inconclusive("this host has no IPv6 route, so the backend was not asked")
     return inconclusive(
         f"IPv6 connection failed ({last.failure}); host and backend not told apart"
     )
+
+
+def probe_ipv6(ctx: Context) -> Outcome:
+    outcome = _ipv6_outcome(ctx)
+    return dataclasses.replace(outcome, reason=IPV6_SCOPE + outcome.reason)
 
 
 def probe_limit_counting(ctx: Context) -> Outcome:
@@ -764,9 +838,9 @@ def _write_and_abandon_acks(ctx: Context) -> tuple[Outcome | None, str]:
         committed = "committed" if back.ok and back.body in payloads else "not seen"
         answer += f"; unanswered={len(silent)}; read back: {committed}"
         return (
-            Outcome(
-                FAIL,
-                f"{len(silent)} of {ACK_ATTEMPTS} writes got no answer in {ctx.ack_seconds:.0f}s; "
+            inconclusive(
+                f"{len(silent)} of {ACK_ATTEMPTS} writes got no answer in "
+                f"{ctx.ack_seconds:.0f}s (a timeout or a dropped connection); "
                 f"read back shows the write {committed}",
                 answer,
             ),
@@ -870,8 +944,179 @@ def preflight(ctx: Context) -> str | None:
 def run_site(
     ctx: Context, redact: Redactor
 ) -> tuple[dict[str, Outcome], tuple[int, list[str]]]:
-    results = {name: run_probe(ctx, fn, redact) for name, fn in PROBES}
+    try:
+        results = {name: run_probe(ctx, fn, redact) for name, fn in PROBES}
+    except BaseException:
+        run_cleanup(ctx)
+        raise
     return results, run_cleanup(ctx)
+
+
+def _interruptible_sleep(stop: threading.Event) -> Callable[[float], None]:
+    def sleep(seconds: float) -> None:
+        if stop.wait(seconds):
+            raise RunStopped()
+
+    return sleep
+
+
+def bucket_name(run_id: str, role: str) -> str:
+    """The name the run gives its own bucket. It carries the marker, so no other bucket fits."""
+    return f"{BUCKET_MARKER}{run_id}-{role}"
+
+
+def claim(ctx: Context) -> tuple[str, str]:
+    """Makes the run's bucket if its name is free. Returns (state, why).
+
+    The bucket is recorded as possibly made before the create is sent, so an interrupt
+    or a lost answer during the create still leaves a name to check."""
+    before = ctx.owner.request("HEAD", None)
+    if before.status == 404:
+        pass
+    elif before.ok:
+        return "taken", "a bucket with that name already exists"
+    elif refusal(before):
+        return "taken", (
+            f"the name is not proven free (HEAD answered {before.describe()}: a bucket "
+            "of that name may exist, or the key may not be allowed to check it)"
+        )
+    else:
+        return "unanswered", f"the name could not be checked ({before.describe()})"
+    ctx.bucket_maybe = True
+    made = ctx.owner.request("PUT", None)
+    if made.ok:
+        ctx.bucket_created = True
+        ctx.bucket_maybe = False
+        return "made", ""
+    if made.status == 409:
+        ctx.bucket_maybe = False
+        return "taken", "a bucket with that name already exists (created by someone else)"
+    if refusal(made):
+        ctx.bucket_maybe = False
+        return "refused", f"the supplier refused to create the probe bucket ({made.describe()})"
+    return "unanswered", f"the bucket creation was not answered ({made.describe()})"
+
+
+def _failure(step: str, reply: Reply) -> tuple[str, str]:
+    kind = "refused" if refusal(reply) else "unproven"
+    return kind, f"{step} ({reply.describe()})"
+
+
+def _all_keys(ctx: Context) -> tuple[list[str] | None, tuple[str, str]]:
+    keys: list[str] = []
+    token: str | None = None
+    for _ in range(LIST_PAGE_LIMIT):
+        query = {"list-type": "2", "max-keys": "1000"}
+        if token is not None:
+            query["continuation-token"] = token
+        page = ctx.owner.request("GET", query=query)
+        if not page.ok:
+            return None, _failure("the bucket could not be listed", page)
+        text = page.body.decode("utf-8", errors="replace")
+        keys.extend(html.unescape(key) for key in _KEY.findall(text))
+        if not _TRUNCATED.search(text):
+            return keys, ("", "")
+        found = _NEXT_TOKEN.search(text)
+        if found is None:
+            return None, ("unproven", "the listing could not be continued")
+        token = html.unescape(found.group(1))
+    return None, ("unproven", "the bucket holds more objects than the listing limit")
+
+
+def _clear_made_bucket(ctx: Context) -> tuple[str, str]:
+    """Empties and deletes a bucket whose create this run saw succeed, after a look that
+    found the name free. Only objects under this run's prefix are removed: if anything
+    else is there, nothing is deleted and the bucket is named."""
+    policy = read_policy(ctx)
+    if policy.ok:
+        return "foreign", "a bucket policy this run did not write"
+    if policy.status != 404:
+        return _failure("the bucket policy could not be read", policy)
+    keys, failed = _all_keys(ctx)
+    if keys is None:
+        return failed
+    stranger = [key for key in keys if not key.startswith(ctx.prefix + "/")]
+    if stranger:
+        return "foreign", f"{len(stranger)} object(s) this run did not put there"
+    for key in keys:
+        reply = ctx.owner.request("DELETE", key)
+        if not (reply.ok or reply.status == 404):
+            return _failure("an object could not be deleted", reply)
+    gone = ctx.owner.request("DELETE", None)
+    if gone.ok or gone.status == 404:
+        return "deleted", ""
+    return _failure("the bucket was not deleted", gone)
+
+
+def _look_at_maybe(ctx: Context) -> tuple[str, str]:
+    """A bucket this run may have made but did not see made: looked at, never emptied."""
+    look = ctx.owner.request("HEAD", None)
+    if look.status == 404:
+        return "absent", ""
+    return "unproven", (
+        f"HEAD answered {look.describe()}; it was not emptied or deleted"
+    )
+
+
+def teardown(contexts: Sequence[Context], settled: dict[str, tuple[str, str]]) -> None:
+    """Settles each bucket this run may have made. Each result is written to settled as
+    soon as it is known, so an interrupt partway leaves the rest unrecorded for naming."""
+    for ctx in contexts:
+        if not (ctx.bucket_created or ctx.bucket_maybe):
+            settled[ctx.site.location] = ("untouched", "")
+        elif ctx.bucket_created:
+            settled[ctx.site.location] = _clear_made_bucket(ctx)
+        else:
+            settled[ctx.site.location] = _look_at_maybe(ctx)
+
+
+def _describe(location: str, name: str, kind: str, text: str) -> tuple[str, str]:
+    """One line for a bucket, and the leftover kind when that line names the bucket."""
+    if kind == "deleted":
+        return f"bucket {location}: created for this run and deleted", ""
+    if kind == "absent":
+        return f"bucket {location}: no bucket of that name is there now; none was left", ""
+    if kind == "untouched":
+        return f"bucket {location}: not made by this run; left untouched", ""
+    if kind == "foreign":
+        return (
+            f"bucket {location}: NOT deleted; {name} holds {_line(text)}; check it in the console",
+            "foreign",
+        )
+    if kind == "refused":
+        return (
+            f"bucket {location}: NOT deleted; delete {name} in the console ({_line(text)})",
+            "refused",
+        )
+    return (
+        f"bucket {location}: NOT confirmed absent; check {name} in the console and delete it "
+        f"if it is there ({_line(text)})",
+        "unproven",
+    )
+
+
+def settle_report(
+    contexts: Sequence[Context], settled: Mapping[str, tuple[str, str]]
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """The bucket lines, and (name, kind) for each bucket that is not proven gone.
+
+    A bucket with no recorded result, which may exist, is named as unproven: an
+    interrupt during the clean-up never reads as a clean one."""
+    lines: list[str] = []
+    leftovers: list[tuple[str, str]] = []
+    for ctx in contexts:
+        location, name = ctx.site.location, ctx.site.bucket
+        if location in settled:
+            kind, text = settled[location]
+        elif ctx.bucket_created or ctx.bucket_maybe:
+            kind, text = "unproven", "the clean-up was interrupted before it was checked"
+        else:
+            kind, text = "untouched", ""
+        line, leftover = _describe(location, name, kind, text)
+        lines.append(line)
+        if leftover:
+            leftovers.append((name, leftover))
+    return lines, leftovers
 
 
 def compare(probe: str, target: Outcome, control: Outcome) -> Comparison:
@@ -909,9 +1154,8 @@ def render(
     target_results: Mapping[str, Outcome],
     control_results: Mapping[str, Outcome],
     cleanups: Mapping[str, tuple[int, list[str]]],
-    run_id: str,
 ) -> list[str]:
-    lines = [f"run {run_id} target={target} control={control}"]
+    lines: list[str] = []
     for location, results in ((target, target_results), (control, control_results)):
         for name in PROBE_NAMES:
             outcome = results[name]
@@ -931,11 +1175,55 @@ def render(
     return lines
 
 
+def verdict(
+    results: Mapping[str, Mapping[str, Outcome]] | None,
+    leftovers: Sequence[tuple[str, str]],
+    interrupted: bool,
+    refused: tuple[int, str] | None,
+) -> tuple[int, str]:
+    """The last line of every run: exactly one of the three phrases, and its exit code."""
+    failed_buckets = [name for name, kind in leftovers if kind in ("foreign", "refused")]
+    if failed_buckets:
+        return EXIT_FAILED, (
+            "something failed: bucket left behind: " + ", ".join(failed_buckets)
+            + "; check it in the console and delete it"
+        )
+    to_check = [name for name, kind in leftovers if kind == "unproven"]
+    if to_check:
+        return EXIT_RUN_AGAIN, (
+            "run it again: check in the console, delete it if it is there, then run again: "
+            + ", ".join(to_check)
+        )
+    if refused is not None:
+        return refused
+    if results is None or interrupted:
+        return EXIT_RUN_AGAIN, "run it again: the run was interrupted; no bucket was left"
+    failed = [
+        f"{loc} {name} FAIL"
+        for loc, found in results.items()
+        for name in MEASURED
+        if found[name].verdict == FAIL
+    ]
+    if failed:
+        return EXIT_FAILED, "something failed: " + "; ".join(failed)
+    unknown = [
+        f"{loc} {name} INCONCLUSIVE"
+        for loc, found in results.items()
+        for name in MEASURED
+        if found[name].verdict == INCONCLUSIVE
+    ]
+    if unknown:
+        return EXIT_RUN_AGAIN, "run it again: " + "; ".join(unknown)
+    return EXIT_OK, (
+        "all proven: the five measured probes PASS at both locations; "
+        "limit-counting is not measured by this program"
+    )
+
+
 @dataclasses.dataclass(frozen=True)
 class SiteNames:
     endpoint: str
     location: str
-    bucket: str
 
 
 def _env(environ: Mapping[str, str], option: str, name: str) -> str:
@@ -967,24 +1255,17 @@ def read_site(
     names: SiteNames,
     owner: tuple[str, str],
     fence: tuple[str, str],
+    bucket: str,
 ) -> Site:
     location = _env(environ, f"--{prefix}-location-env", names.location)
     if not _LOCATION.match(location):
         raise ConfigError(
             f"the value of --{prefix}-location-env is not a location name"
         )
-    bucket = _env(environ, f"--{prefix}-bucket-env", names.bucket)
     try:
         _policy.validate_bucket_name(bucket)
     except _policy.PolicyInputError:
-        raise ConfigError(
-            f"the value of --{prefix}-bucket-env is not a bucket name"
-        ) from None
-    if not bucket.startswith(BUCKET_MARKER):
-        raise ConfigError(
-            f"the value of --{prefix}-bucket-env does not start with the throwaway marker "
-            f"{BUCKET_MARKER!r}; this program only runs against a bucket made for it"
-        )
+        raise ConfigError("the run could not name its bucket") from None
     credentials = []
     for label, (id_name, secret_name) in (("owner", owner), ("fence", fence)):
         key_id = _env(environ, f"--{label}-key-id-env", id_name)
@@ -1043,10 +1324,11 @@ def build_context(
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Run the gateway's storage probes at a location and a control. "
-        "Every option takes the NAME of an environment variable, never a value."
+        "Every option takes the NAME of an environment variable, never a value. "
+        "The run makes its own two buckets and deletes them."
     )
     for side in ("target", "control"):
-        for what in ("endpoint", "location", "bucket"):
+        for what in ("endpoint", "location"):
             parser.add_argument(f"--{side}-{what}-env", required=True, metavar="NAME")
     for who in ("owner", "fence"):
         parser.add_argument(f"--{who}-key-id-env", required=True, metavar="NAME")
@@ -1064,7 +1346,8 @@ def main(
     wire_for: Callable[[Site], Wire] | None = None,
     network: Network | None = None,
     clock: Callable[[], float] = time.monotonic,
-    sleep: Callable[[float], None] = time.sleep,
+    sleep: Callable[[float], None] | None = None,
+    run_id: str | None = None,
 ) -> int:
     out = out or sys.stdout
     err = err or sys.stderr
@@ -1072,6 +1355,9 @@ def main(
     env = os.environ if environ is None else environ
     owner = (args.owner_key_id_env, args.owner_secret_env)
     fence = (args.fence_key_id_env, args.fence_secret_env)
+    run_id = run_id or secrets.token_hex(4)
+    stop = threading.Event()
+    pause = sleep if sleep is not None else _interruptible_sleep(stop)
     try:
         sites = [
             read_site(
@@ -1080,24 +1366,22 @@ def main(
                 SiteNames(
                     getattr(args, f"{side}_endpoint_env"),
                     getattr(args, f"{side}_location_env"),
-                    getattr(args, f"{side}_bucket_env"),
                 ),
                 owner,
                 fence,
+                bucket_name(run_id, side),
             )
             for side in ("target", "control")
         ]
-        if sites[0].endpoint == sites[1].endpoint or sites[0].bucket == sites[1].bucket:
-            raise ConfigError(
-                "the target and the control name the same endpoint or bucket"
-            )
+        if sites[0].endpoint == sites[1].endpoint:
+            raise ConfigError("the target and the control name the same endpoint")
         if sites[0].location == sites[1].location:
             raise ConfigError("the target and the control name the same location")
     except ConfigError as exc:
         print(f"refused: {exc}", file=err)
+        print("run it again: nothing was started; fix the value named above", file=out)
         return EXIT_CONFIG
     redact = Redactor([v for site in sites for v in site.sensitive()])
-    run_id = secrets.token_hex(4)
     contexts = [
         build_context(
             site,
@@ -1107,38 +1391,95 @@ def main(
             args.dwell_seconds,
             args.ack_seconds,
             clock,
-            sleep,
+            pause,
         )
         for site in sites
     ]
-    problems = [
-        (ctx.site.location, reason)
-        for ctx in contexts
-        if (reason := preflight(ctx)) is not None
-    ]
-    if problems:
-        for location, reason in problems:
-            print(
-                f"refused: {location}: {redact(reason)}; nothing was written", file=err
-            )
-        return EXIT_NOT_THROWAWAY
-    for site in sites:
-        print(f"started {site.location}", file=err)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        finished = list(pool.map(lambda ctx: run_site(ctx, redact), contexts))
     target, control = sites[0].location, sites[1].location
-    lines = render(
-        target,
-        control,
-        finished[0][0],
-        finished[1][0],
-        {target: finished[0][1], control: finished[1][1]},
-        run_id,
-    )
+    print(f"run {run_id} target={target} control={control}", file=out)
+    results: dict[str, dict[str, Outcome]] | None = None
+    cleanups: dict[str, tuple[int, list[str]]] = {}
+    refused: tuple[int, str] | None = None
+    interrupted = False
+    settled: dict[str, tuple[str, str]] = {}
+    lines: list[str] = []
+    try:
+        for ctx in contexts:
+            state, why = claim(ctx)
+            if state == "made":
+                continue
+            print(f"refused: {ctx.site.location}: {why}; nothing else was made", file=err)
+            if state == "refused":
+                refused = (EXIT_FAILED, f"something failed: {why}")
+            elif state == "unanswered":
+                refused = (
+                    EXIT_RUN_AGAIN,
+                    f"run it again: {why}; check {ctx.site.bucket} in the console",
+                )
+            else:
+                refused = (EXIT_NOT_THROWAWAY, f"run it again: {why}")
+            break
+        if refused is None:
+            problems = [
+                (ctx.site.location, reason)
+                for ctx in contexts
+                if (reason := preflight(ctx)) is not None
+            ]
+            for ctx in contexts:
+                if any(loc == ctx.site.location for loc, _ in problems):
+                    # Not proven ours: looked at at the end, never emptied.
+                    ctx.bucket_created = False
+                    ctx.bucket_maybe = True
+            for location, reason in problems:
+                print(
+                    f"refused: {location}: {redact(reason)}; nothing was written",
+                    file=err,
+                )
+            if problems:
+                refused = (
+                    EXIT_NOT_THROWAWAY,
+                    "run it again: a new bucket was not clean; nothing was written",
+                )
+        if refused is None:
+            for site in sites:
+                print(f"started {site.location}", file=err)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                try:
+                    finished = list(
+                        pool.map(lambda ctx: run_site(ctx, redact), contexts)
+                    )
+                except (KeyboardInterrupt, RunStopped):
+                    stop.set()
+                    raise
+            results = {
+                target: finished[0][0],
+                control: finished[1][0],
+            }
+            cleanups = {target: finished[0][1], control: finished[1][1]}
+    except (KeyboardInterrupt, RunStopped):
+        stop.set()
+        interrupted = True
+    finally:
+        stop.set()
+        try:
+            teardown(contexts, settled)
+        except (KeyboardInterrupt, RunStopped):
+            pass
+    bucket_lines, leftovers = settle_report(contexts, settled)
+    if results is not None:
+        lines = render(target, control, results[target], results[control], cleanups)
     for line in lines:
         print(redact(line), file=out)
-    return 0
+    for line in bucket_lines:
+        print(line, file=out)
+    code, last = verdict(results, leftovers, interrupted, refused)
+    print(last, file=out)
+    return code
 
 
 if __name__ == "__main__":
+    def _on_term(signum: int, frame: object) -> None:
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _on_term)
     sys.exit(main())
