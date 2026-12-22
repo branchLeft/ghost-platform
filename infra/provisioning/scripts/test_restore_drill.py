@@ -580,7 +580,64 @@ class RunnerAdapterTests(unittest.TestCase):
         self.assertIsNone(docker.kwargs[1]["timeout"])
 
 
+ISOLATION_SETTINGS = {
+    "mail__transport": "stub",
+    "bulkEmail__mailgun__baseUrl": "http://127.0.0.1:9/v3",
+    "adapters__scheduling__active": "SchedulingDisabled",
+    "backgroundJobs__emailAnalytics": "false",
+    "backgroundJobs__clickTrackingLastSeenAtUpdater": "false",
+}
+
+
+def env_args(argv):
+    """The name=value pairs given with -e, as a dict."""
+    return {argv[i + 1].split("=", 1)[0]: argv[i + 1].split("=", 1)[1]
+            for i in range(len(argv) - 1) if argv[i] == "-e" and "=" in argv[i + 1]}
+
+
 class ContainersTests(unittest.TestCase):
+    def start_drill_colour(self):
+        docker = FakeDocker()
+        containers = rd.Containers(runner=docker, run_id="r")
+        containers.start_mysql(image="m" + DIGEST, password="rootpw", memory="1g")
+        containers.start_colour(ghost_image="g" + DIGEST, sidecar_image="s" + DIGEST, database="ghost_a",
+                                password="rootpw", memory="1g", flag_dir="/run/x")
+        return docker, containers
+
+    def ghost_run(self, docker, containers):
+        return next(c for c in docker.calls
+                    if c[:3] == ["docker", "run", "-d"] and c[c.index("--name") + 1] == containers.ghost)
+
+    def test_ghost_is_isolated_from_mail_scheduling_and_jobs(self):
+        docker, containers = self.start_drill_colour()
+        env = env_args(self.ghost_run(docker, containers))
+        for name, value in ISOLATION_SETTINGS.items():
+            self.assertEqual(env.get(name), value, name)
+        self.assertTrue(env.get("bulkEmail__mailgun__apiKey"))
+        self.assertTrue(env.get("bulkEmail__mailgun__domain", "").endswith(".invalid"))
+
+    def test_webhook_secret_is_named_in_argv_and_valued_in_the_environment_per_run(self):
+        docker, containers = self.start_drill_colour()
+        argv = self.ghost_run(docker, containers)
+        self.assertEqual(argv[argv.index("WEBHOOK_SECRET") - 1], "-e")
+        self.assertFalse(any(a.startswith("WEBHOOK_SECRET=") for a in argv))
+        first = docker.envs[docker.calls.index(argv)]["WEBHOOK_SECRET"]
+        other, other_containers = self.start_drill_colour()
+        second = other.envs[other.calls.index(self.ghost_run(other, other_containers))]["WEBHOOK_SECRET"]
+        self.assertTrue(first)
+        self.assertTrue(second)
+        self.assertNotEqual(first, second)
+
+    def test_only_the_ghost_resolves_stripe_to_loopback(self):
+        docker, containers = self.start_drill_colour()
+        ghost = self.ghost_run(docker, containers)
+        self.assertEqual(ghost.count("--add-host"), 1)
+        self.assertEqual(ghost[ghost.index("--add-host") + 1], "api.stripe.com:127.0.0.1")
+        sidecar = next(c for c in docker.calls if f"container:{containers.ghost}" in c)
+        mysql = next(c for c in docker.calls if c[:3] == ["docker", "run", "-d"] and containers.mysql in c)
+        self.assertNotIn("--add-host", sidecar)
+        self.assertNotIn("--add-host", mysql)
+
     def test_sweep_removes_labelled_leftovers(self):
         docker = FakeDocker(fail={
             "ps -aq": _completed([], out="c1\nc2\n"),

@@ -14,6 +14,7 @@ import dataclasses
 import fcntl
 import os
 import pathlib
+import secrets
 import shutil
 import signal
 import subprocess
@@ -112,18 +113,20 @@ class GreenColour:
     def start(self, database: str) -> None:
         label = ["--label", f"{sp.SCRATCH_LABEL}={self.scratch.run_id}"]
         env_args: list[str] = []
-        for name, value in rd.GHOST_STATIC_ENV:
+        for name, value in rd.GHOST_STATIC_ENV + rd.GHOST_ISOLATION_ENV:
             env_args += ["-e", f"{name}={value}"]
         env_args += [
             "-e", f"url=http://127.0.0.1:{rd.GHOST_PORT}",
             "-e", f"database__connection__host={self.scratch.container}",
             "-e", f"database__connection__database={database}",
             "-e", "database__connection__password",
+            "-e", "WEBHOOK_SECRET",
         ]
         self._docker(
             ["run", "-d", "--name", self.ghost, "--network", self.scratch.network, "--memory", self.memory,
              *label, *env_args, self.ghost_image],
-            env_extra={"database__connection__password": self.scratch.password},
+            env_extra={"database__connection__password": self.scratch.password,
+                       "WEBHOOK_SECRET": secrets.token_hex(32)},
         )
         self._docker(
             ["run", "-d", "--name", self.sidecar, "--network", f"container:{self.ghost}", *label,
