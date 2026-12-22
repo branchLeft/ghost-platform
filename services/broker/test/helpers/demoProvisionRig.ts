@@ -19,7 +19,7 @@ export const LEASE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const ESTATE: DemoEstate = {
   zones: TEST_ZONES,
-  image: `ghost:6.55.0-alpine@sha256:${'a'.repeat(64)}`,
+  image: `ghost:alpine@sha256:${'a'.repeat(64)}`,
   appHostIp: '10.20.1.50',
   uidBase: 30001,
   appPortBase: 9300,
