@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
-import { renderPage } from '../shell/html.js';
+import { renderPage, STYLESHEET } from '../shell/html.js';
 import { handleDemoRequest, type DemoRequestPorts } from './demoRequestRoute.js';
 import type { DemoRequestChoices } from './demoRequestPage.js';
 import { handleEnd, type EndPorts } from './endRoute.js';
@@ -43,8 +43,13 @@ const HEADERS: Readonly<Record<string, string>> = {
   'cache-control': 'no-store',
 };
 
-function send(response: ServerResponse, status: number, body: string): void {
-  response.writeHead(status, { ...HEADERS, 'content-type': 'text/html; charset=utf-8' });
+function send(
+  response: ServerResponse,
+  status: number,
+  body: string,
+  type = 'text/html; charset=utf-8'
+): void {
+  response.writeHead(status, { ...HEADERS, 'content-type': type });
   response.end(body);
 }
 
@@ -86,6 +91,12 @@ export function createFrontDoor(options: FrontDoorOptions) {
     if (path === '/healthz') {
       return method === 'GET' || method === 'HEAD'
         ? send(response, 200, 'OK')
+        : send(response, 405, 'METHOD_NOT_ALLOWED');
+    }
+    // The shell's stylesheet, the same string the tenant portal serves. Read before any session.
+    if (path === '/shell.css') {
+      return method === 'GET' || method === 'HEAD'
+        ? send(response, 200, STYLESHEET, 'text/css; charset=utf-8')
         : send(response, 405, 'METHOD_NOT_ALLOWED');
     }
     const isForm = path === '/' || path === '/request';
@@ -143,7 +154,12 @@ export function createFrontDoor(options: FrontDoorOptions) {
         result.status,
         result.body === ''
           ? ''
-          : renderPage({ title: 'FRONT_DOOR_TITLE', nav: [], signOutLabel: '', body: result.body })
+          : renderPage({
+              title: 'FRONT_DOOR_TITLE',
+              nav: [],
+              signOutLabel: 'SIGN_OUT',
+              body: result.body,
+            })
       );
     } catch (error) {
       report('route', error);
