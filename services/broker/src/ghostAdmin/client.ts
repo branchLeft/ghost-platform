@@ -171,7 +171,8 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
     target: Target,
     slot: SlotName,
     key: string,
-    descriptor: TenantDescriptor
+    descriptor: TenantDescriptor,
+    freshSite: boolean
   ): Promise<void> {
     const rendered = renderSettings(descriptor, options.zones);
     const wanted: Record<string, string> = {
@@ -179,6 +180,13 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
       codeinjection_foot: rendered.codeinjection_foot,
       members_support_address: rendered.members_support_address,
     };
+    // Ghost's default tagline and X and Facebook links name Ghost's own accounts.
+    // Blanked on a fresh site only: a later configure must not overwrite what the publisher wrote.
+    if (freshSite) {
+      wanted.description = '';
+      wanted.twitter = '';
+      wanted.facebook = '';
+    }
     const res = await call(target, 'PUT', '/settings/', {
       body: { settings: Object.entries(wanted).map(([k, value]) => ({ key: k, value })) },
       headers: { Authorization: `Ghost ${adminApiToken(key, Math.floor(nowMs() / 1000))}` },
@@ -253,7 +261,7 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
         await options.keyStore.remove(slot);
         const key = await firstBuild(target, descriptor.ownerEmail);
         await options.keyStore.write(slot, key);
-        await applySettings(target, slot, key, descriptor);
+        await applySettings(target, slot, key, descriptor, true);
         await ensureOwnerReader(target, slot, key);
         return;
       }
@@ -261,7 +269,7 @@ export function createGhostAdminClient(options: GhostAdminClientOptions): AdminA
       if (key === null) {
         throw new AdminAccessLostError(slot, 'no owner access token is stored for this site');
       }
-      await applySettings(target, slot, key, descriptor);
+      await applySettings(target, slot, key, descriptor, false);
       await ensureOwnerReader(target, slot, key);
     },
 
