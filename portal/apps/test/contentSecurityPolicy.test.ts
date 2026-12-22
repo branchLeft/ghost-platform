@@ -1,0 +1,22 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+const POLICY =
+  "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+const APPS = ['../src/shell/app.ts', '../src/frontdoor/app.ts'];
+
+describe("the portal's Content-Security-Policy has one home", () => {
+  // Each application imports the policy; neither may type it out again.
+  it.each(APPS)('%s does not spell out the policy', (path) => {
+    const source = readFileSync(new URL(path, import.meta.url), 'utf8');
+    expect(source, `${path} must import PORTAL_CONTENT_SECURITY_POLICY`).not.toContain(
+      'default-src'
+    );
+  });
+
+  it('is exactly the one policy every portal page is served with', async () => {
+    const { PORTAL_CONTENT_SECURITY_POLICY } = await import('../src/contentSecurityPolicy.js');
+    expect(PORTAL_CONTENT_SECURITY_POLICY).toBe(POLICY);
+  });
+});
