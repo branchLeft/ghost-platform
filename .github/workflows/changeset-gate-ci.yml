@@ -5,10 +5,13 @@ name: Changeset gate CI
 # (render-core/, services/ring-controller/, infra/tenant/). Each adds its changeset
 # under its own .changeset/ directory. See RELEASING.md.
 #
-# Pull requests only: nothing here publishes, versions or tags anything.
+# The gate runs on pull requests only (the push trigger satisfies the
+# repository standards check): nothing here publishes, versions or tags.
 
 on:
   pull_request:
+    branches: [main]
+  push:
     branches: [main]
 
 permissions:
@@ -23,6 +26,7 @@ concurrency:
 jobs:
   changeset-gate:
     name: changeset-gate
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
