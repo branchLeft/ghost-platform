@@ -48,15 +48,15 @@ export GW_PROBE_TARGET_LOCATION=nbg1 && export GW_PROBE_CONTROL_LOCATION=fsn1
 Step 3, the endpoints and bucket names. Each is a `read` of one line, so paste each block
 alone and type the value when it waits.
 
-3a. Type the storage endpoint host for nbg1 (from your password manager, not from this
-page), then press Return. Paste this block alone:
+3a. Type the storage endpoint host the supplier gives for nbg1 (this page does not hold
+it), then press Return. Paste this block alone:
 
 ```
 read -r GW_PROBE_TARGET_ENDPOINT && export GW_PROBE_TARGET_ENDPOINT
 ```
 
-3b. Type the storage endpoint host for fsn1 (from your password manager), then press
-Return. Paste this block alone:
+3b. Type the storage endpoint host the supplier gives for fsn1, then press Return. Paste
+this block alone:
 
 ```
 read -r GW_PROBE_CONTROL_ENDPOINT && export GW_PROBE_CONTROL_ENDPOINT
@@ -77,7 +77,7 @@ read -r GW_PROBE_CONTROL_BUCKET && export GW_PROBE_CONTROL_BUCKET
 ```
 
 Step 4, the two keys. The owner key is the bucket's own project key; the fence key is the
-key from the separate key-only project. Both are in your password manager. A key id is
+key from the separate key-only project. This page does not say where either is kept. A key id is
 typed as plain text. A secret is typed without showing on screen, then checked by its
 length only, so you can see it arrived without seeing it.
 
@@ -149,7 +149,7 @@ left behind.
 Failure: a line starting `refused:` names the option that was wrong and says nothing was
 written. Exit code 2 means a value is missing or malformed; exit code 3 means a bucket is
 not clean or not throwaway. Fix the value and run again from step 3. Any other exit code, or
-a traceback, is not expected: stop and send the output to the Desk card. Do not run it again.
+a traceback, is not expected: stop, keep the output, and do not run it again.
 
 Clean up the two buckets in the console afterwards; the program does not delete buckets.
 
