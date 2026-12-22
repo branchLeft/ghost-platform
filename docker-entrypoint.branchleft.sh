@@ -165,6 +165,46 @@ tree_sha256() {
     fi
 }
 
+# Puts the image's copy of one bundled theme in place of target. The copy is staged
+# beside target and renamed into place; the old entry (a copy or a link) moves to the
+# backup folder, never deleted. A failure warns and leaves the old entry live, and
+# returns 0 so the caller goes on to the next theme. $site_themes and $backup come
+# from refresh_bundled_themes.
+install_theme() {
+    src=$1
+    target=$2
+    name=$3
+    why=$4
+    owner=""
+    if [ "$(id -u)" = '0' ]; then
+        if ! owner=$(stat -c '%u:%g' "$target"); then
+            echo "WARNING: could not read the owner of bundled theme $name; it is left as it is" >&2
+            return 0
+        fi
+    fi
+    staged="$site_themes/.$name.refresh-$$"
+    rm -rf "$staged"
+    if ! { cp -RL "$src" "$staged" && { [ -z "$owner" ] || chown -R "$owner" "$staged"; }; }; then
+        rm -rf "$staged"
+        echo "WARNING: could not copy bundled theme $name; the previous copy stays live" >&2
+        return 0
+    fi
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    if ! mkdir -p "$backup" || ! mv "$target" "$backup/$name.$stamp"; then
+        rm -rf "$staged"
+        echo "WARNING: could not move the previous $name theme aside; it stays live" >&2
+        return 0
+    fi
+    if ! mv "$staged" "$target"; then
+        mv "$backup/$name.$stamp" "$target" 2>/dev/null || true
+        rm -rf "$staged"
+        echo "WARNING: could not put bundled theme $name in place; the previous copy stays live" >&2
+        return 0
+    fi
+    echo "refreshed bundled theme $name ($why; previous copy kept in $backup)" >&2
+    return 0
+}
+
 refresh_bundled_themes() {
     content="${GHOST_CONTENT:-/var/lib/ghost/content}"
     install_dir="${GHOST_INSTALL:-/var/lib/ghost}"
@@ -175,14 +215,24 @@ refresh_bundled_themes() {
     partial="partials/platform-footer-credit.hbs"
 
     [ -d "$seed_themes" ] || return 0
+    ghost_versions=$(readlink -f "$install_dir/versions") || ghost_versions="$install_dir/versions"
     for src in "$seed_themes"/*; do
         [ -d "$src" ] || continue
         name=$(basename "$src")
         target="$site_themes/$name"
-        # Only a real directory is refreshed: a symlink (the base image's own
-        # themes) is already the patched copy, and an absent theme is seeded
-        # by the upstream entrypoint itself.
-        [ -d "$target" ] && [ ! -L "$target" ] || continue
+        # A link into Ghost's own folder (the base image's own theme, which a
+        # volume seeded by an earlier image holds) is replaced by the image's real
+        # copy. A link the site owner made to anywhere else is theirs: left alone.
+        if [ -L "$target" ]; then
+            resolved=$(readlink -f "$target") || continue
+            [ -e "$src/$partial" ] || continue
+            case "$resolved" in
+                "$ghost_versions"/*) install_theme "$src" "$target" "$name" "replaced a link into Ghost's own $name" ;;
+            esac
+            continue
+        fi
+        # An absent theme is seeded by the upstream entrypoint itself.
+        [ -d "$target" ] || continue
         # Never replace a copy with one that lacks the credit.
         [ -e "$src/$partial" ] || continue
         # A copy whose partial is already the image's own is current. Any other
@@ -206,33 +256,7 @@ refresh_bundled_themes() {
             continue
         fi
 
-        owner=""
-        if [ "$(id -u)" = '0' ]; then
-            if ! owner=$(stat -c '%u:%g' "$target"); then
-                echo "WARNING: could not read the owner of bundled theme $name; it is left as it is" >&2
-                continue
-            fi
-        fi
-        staged="$site_themes/.$name.refresh-$$"
-        rm -rf "$staged"
-        if ! { cp -RL "$src" "$staged" && { [ -z "$owner" ] || chown -R "$owner" "$staged"; }; }; then
-            rm -rf "$staged"
-            echo "WARNING: could not copy bundled theme $name; the previous copy stays live" >&2
-            continue
-        fi
-        stamp=$(date -u +%Y%m%dT%H%M%SZ)
-        if ! mkdir -p "$backup" || ! mv "$target" "$backup/$name.$stamp"; then
-            rm -rf "$staged"
-            echo "WARNING: could not move the previous $name theme aside; it stays live" >&2
-            continue
-        fi
-        if ! mv "$staged" "$target"; then
-            mv "$backup/$name.$stamp" "$target" 2>/dev/null || true
-            rm -rf "$staged"
-            echo "WARNING: could not put bundled theme $name in place; the previous copy stays live" >&2
-            continue
-        fi
-        echo "refreshed bundled theme $name (previous copy kept in $backup)" >&2
+        install_theme "$src" "$target" "$name" "replaced a stale shipped copy"
     done
     return 0
 }

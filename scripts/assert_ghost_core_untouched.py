@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Fail when the built image changes any file Ghost ships under core/.
+"""Fail when the built image changes any file Ghost ships under core/ or content/themes/.
 
 Usage:
     python3 scripts/assert_ghost_core_untouched.py --base-from-dockerfile Dockerfile --image IMAGE
 
 The base is the image named by the Dockerfile's own `ARG GHOST_BASE` default,
-read-only. Every file under core/ in the base and in IMAGE is hashed inside a
-container. The check passes only when no file was changed or removed, and every
-added file sits under one of ALLOWED_ADDITION_PREFIXES.
+read-only. Every file under core/ and under content/themes/ (Ghost's own shipped
+themes, which the image must never write) in the base and in IMAGE is hashed
+inside a container. The check passes only when no file was changed or removed,
+and every added file under core/ sits under one of ALLOWED_ADDITION_PREFIXES.
+No file may be added under content/themes/.
 
 Exit 0 when clean, 1 when there is any problem (each is listed), 2 on unusable
 input. Rules and the reason for each prefix: assert_ghost_core_untouched.md.
@@ -23,6 +25,9 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 CORE_ROOT = "/var/lib/ghost/current/core"
+THEMES_ROOT = "/var/lib/ghost/current/content/themes"
+# The key a theme file gets in the combined tree, so it never clashes with a core path.
+THEMES_KEY = "content/themes/"
 ALLOWED_ADDITION_PREFIXES: tuple[str, ...] = (
     "server/adapters/sso/",
     "server/adapters/storage/",
@@ -74,8 +79,8 @@ def parse_sha256sum(output: str) -> dict[str, str]:
     return tree
 
 
-def hash_core(image: str, run: Runner = docker_run) -> dict[str, str]:
-    """The sha256 of every file under core/ in image. An empty tree is unusable."""
+def hash_tree(image: str, root: str, run: Runner = docker_run) -> dict[str, str]:
+    """The sha256 of every file under root in image. An empty tree is unusable."""
     output = run(
         [
             "docker",
@@ -85,13 +90,24 @@ def hash_core(image: str, run: Runner = docker_run) -> dict[str, str]:
             "sh",
             image,
             "-c",
-            f"cd {CORE_ROOT} && find . -type f -exec sha256sum {{}} +",
+            f"cd {root} && find . -type f -exec sha256sum {{}} +",
         ]
     )
     tree = parse_sha256sum(output)
     if not tree:
-        raise UsageError(f"no files under {CORE_ROOT} in {image}")
+        raise UsageError(f"no files under {root} in {image}")
     return tree
+
+
+def hash_core(image: str, run: Runner = docker_run) -> dict[str, str]:
+    """The sha256 of every file under core/ in image. An empty tree is unusable."""
+    return hash_tree(image, CORE_ROOT, run)
+
+
+def hash_shipped(image: str, run: Runner = docker_run) -> dict[str, str]:
+    """Core and Ghost's shipped themes in one map; theme paths carry THEMES_KEY."""
+    themes = hash_tree(image, THEMES_ROOT, run)
+    return {**hash_core(image, run), **{THEMES_KEY + path: h for path, h in themes.items()}}
 
 
 def judge(base: dict[str, str], built: dict[str, str]) -> list[str]:
@@ -99,9 +115,9 @@ def judge(base: dict[str, str], built: dict[str, str]) -> list[str]:
     problems: list[str] = []
     for path in sorted(base):
         if path not in built:
-            problems.append(f"removed from core: {path}")
+            problems.append(f"removed from Ghost: {path}")
         elif built[path] != base[path]:
-            problems.append(f"changed in core: {path}")
+            problems.append(f"changed in Ghost: {path}")
     for path in sorted(set(built) - set(base)):
         if not path.startswith(ALLOWED_ADDITION_PREFIXES):
             problems.append(f"added outside the allowed prefixes: {path}")
@@ -115,8 +131,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         base_image = read_base_image(args.base_from_dockerfile)
-        base = hash_core(base_image)
-        built = hash_core(args.image)
+        base = hash_shipped(base_image)
+        built = hash_shipped(args.image)
     except UsageError as error:
         print(f"unusable input: {error}", file=sys.stderr)
         return EXIT_USAGE
@@ -124,9 +140,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     for problem in problems:
         print(problem)
     if problems:
-        print(f"{len(problems)} problem(s): Ghost core differs from its base {base_image}")
+        print(f"{len(problems)} problem(s): Ghost core or its shipped themes differ from base {base_image}")
         return EXIT_PROBLEM
-    print(f"Ghost core is unchanged from its base {base_image}")
+    print(f"Ghost core and its shipped themes are unchanged from base {base_image}")
     return EXIT_OK
 
 

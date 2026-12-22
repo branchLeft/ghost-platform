@@ -27,11 +27,39 @@ class Judge(unittest.TestCase):
     def test_a_changed_file_is_named(self) -> None:
         built = dict(BASE, **{"server/models/settings.js": "4" * 64})
         problems = check.judge(BASE, built)
-        self.assertEqual(problems, ["changed in core: server/models/settings.js"])
+        self.assertEqual(problems, ["changed in Ghost: server/models/settings.js"])
 
     def test_a_removed_file_is_named(self) -> None:
         built = {k: v for k, v in BASE.items() if k != "built/admin/index.html"}
-        self.assertEqual(check.judge(BASE, built), ["removed from core: built/admin/index.html"])
+        self.assertEqual(check.judge(BASE, built), ["removed from Ghost: built/admin/index.html"])
+
+    def test_a_changed_shipped_theme_file_is_named(self) -> None:
+        base = dict(BASE, **{check.THEMES_KEY + "casper/default.hbs": H1})
+        built = dict(base, **{check.THEMES_KEY + "casper/default.hbs": "8" * 64})
+        self.assertEqual(
+            check.judge(base, built), ["changed in Ghost: content/themes/casper/default.hbs"]
+        )
+
+    def test_a_removed_shipped_theme_file_is_named(self) -> None:
+        base = dict(BASE, **{check.THEMES_KEY + "source/default.hbs": H1})
+        built = {k: v for k, v in base.items() if k != check.THEMES_KEY + "source/default.hbs"}
+        self.assertEqual(
+            check.judge(base, built), ["removed from Ghost: content/themes/source/default.hbs"]
+        )
+
+    def test_an_added_file_under_shipped_themes_is_never_allowed(self) -> None:
+        built = dict(BASE, **{check.THEMES_KEY + "casper/evil.hbs": "9" * 64})
+        self.assertEqual(
+            check.judge(BASE, built),
+            ["added outside the allowed prefixes: content/themes/casper/evil.hbs"],
+        )
+
+    def test_no_allowed_prefix_reaches_into_shipped_themes(self) -> None:
+        for prefix in check.ALLOWED_ADDITION_PREFIXES:
+            with self.subTest(prefix=prefix):
+                self.assertFalse(
+                    (check.THEMES_KEY + "x").startswith(prefix)
+                )
 
     def test_an_added_file_outside_the_prefixes_is_named(self) -> None:
         built = dict(BASE, **{"server/services/themes/extra-file.js": "5" * 64})
@@ -81,6 +109,30 @@ class HashCore(unittest.TestCase):
     def test_an_empty_tree_is_unusable_not_a_pass(self) -> None:
         with self.assertRaises(check.UsageError):
             check.hash_core("img:ci", lambda argv: "")
+
+
+class HashShipped(unittest.TestCase):
+    def test_core_and_themes_are_hashed_from_their_own_roots(self) -> None:
+        seen: list[str] = []
+
+        def fake(argv: Sequence[str]) -> str:
+            command = list(argv)[-1]
+            seen.append(command)
+            if check.THEMES_ROOT in command:
+                return f"{H3}  ./casper/default.hbs\n"
+            return SHA_OUT
+
+        tree = check.hash_shipped("img:ci", fake)
+        self.assertEqual(len(seen), 2, "core and themes are each hashed once")
+        self.assertEqual(tree[check.THEMES_KEY + "casper/default.hbs"], H3)
+        self.assertEqual(tree["server/models/settings.js"], H1)
+
+    def test_an_empty_themes_tree_is_unusable_not_a_pass(self) -> None:
+        def fake(argv: Sequence[str]) -> str:
+            return "" if check.THEMES_ROOT in list(argv)[-1] else SHA_OUT
+
+        with self.assertRaises(check.UsageError):
+            check.hash_shipped("img:ci", fake)
 
 
 class ReadBase(unittest.TestCase):

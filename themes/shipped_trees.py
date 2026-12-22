@@ -15,8 +15,8 @@ Usage, from the repository root:
 
 Each commit in the history that changed a theme input is replayed from a
 `git archive` of its themes/ tree, with network access for the fetch (about
-20 s a commit). Casper and Source are not fetched: they are symlinks into the
-base image, which the entrypoint never refreshes, so they carry no entry.
+20 s a commit). Every bundled theme, Casper and Source included, is fetched and
+replayed the same way.
 """
 
 from __future__ import annotations
@@ -110,8 +110,6 @@ def installed_trees(commit: str, work: Path) -> dict[str, str]:
     # verify.mjs: each bundled theme is the manifest's pinned tree before any step.
     manifest = json.loads((themes / "manifest.json").read_text())
     for theme in manifest["themes"]:
-        if theme["source"] == "base-image":
-            continue
         got = tree_sha256(post / theme["name"])
         if got != theme["treeSha256"]:
             raise SystemExit(f"{commit[:8]}: {theme['name']} bundle differs from its pin")

@@ -1,5 +1,5 @@
 // verify.mjs against a small synthetic bundle built in a temp directory: one
-// fetched theme, one base-image theme, one reserved-name font. The green case
+// fetched themes, one reserved-name font, and a Ghost base copy for the comparison. The green case
 // proves the fixture is valid; each red case breaks exactly one thing, so a
 // check that stopped checking fails its own test.
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fontsCss } from './fetch.mjs';
 import { sha256File, treeSha256 } from './lib/treehash.mjs';
-import { verifyBundle } from './verify.mjs';
+import { compareWithBase, verifyBundle } from './verify.mjs';
 
 const MIT =
   'Copyright (c) 2013-2026 Example Foundation\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.\n';
@@ -37,9 +37,9 @@ function build() {
   );
   write('bundle/themes/alpha/assets/built/a.css', '.a{color:red}');
   write('bundle/themes/alpha/package.json', '{"version":"1.2.3"}');
-  write('base/beta/LICENSE', MIT);
-  write('base/beta/default.hbs', '<p>hi</p>');
-  write('base/beta/package.json', '{"version":"4.5.6"}');
+  write('bundle/themes/beta/LICENSE', MIT);
+  write('bundle/themes/beta/default.hbs', '<p>hi</p>');
+  write('bundle/themes/beta/package.json', '{"version":"4.5.6"}');
   write('bundle/fonts/example/OFL.txt', OFL);
   write('bundle/fonts/example/Example-Regular.woff2', 'woff2-bytes');
   write('bundle/themes/alpha/assets/fonts/embedded-regular.woff2', 'embedded-bytes');
@@ -77,15 +77,17 @@ function build() {
       },
       {
         name: 'beta',
-        source: 'base-image',
+        source: 'github',
+        upstream: 'https://github.com/Example/Beta',
+        commit: SHA,
         version: '4.5.6',
         licence: {
           spdx: 'MIT',
           file: 'LICENSE',
           copyright: 'Copyright (c) 2013-2026 Example Foundation',
-          sha256: sha256File(path.join(root, 'base/beta/LICENSE')),
+          sha256: sha256File(path.join(root, 'bundle/themes/beta/LICENSE')),
         },
-        treeSha256: treeSha256(path.join(root, 'base/beta')),
+        treeSha256: treeSha256(path.join(root, 'bundle/themes/beta')),
       },
     ],
     fonts: [
@@ -146,7 +148,7 @@ function build() {
   write('bundle/fonts/fonts.css', fontsCss(manifest));
 }
 
-const run = () => verifyBundle(manifest, bundle, base);
+const run = () => verifyBundle(manifest, bundle);
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-'));
@@ -213,9 +215,35 @@ describe('verifyBundle', () => {
     assert.match(run().join('\n'), /names asset built\/a\.css, which is not in the theme/);
   });
 
-  it('RED: a base-image theme is checked in place, and a missing one fails', () => {
-    fs.rmSync(path.join(base, 'beta'), { recursive: true });
+  it('RED: a manifest theme the bundle lacks fails', () => {
+    fs.rmSync(path.join(bundle, 'themes/beta'), { recursive: true });
     assert.match(run().join('\n'), /theme beta: not present/);
+  });
+
+  it('GREEN: the base-image comparison names SAME when every shipped file matches, and never fails', () => {
+    fs.cpSync(path.join(bundle, 'themes/beta'), path.join(base, 'beta'), { recursive: true });
+    write('bundle/themes/beta/extra-dev-file.map', 'upstream-only');
+    manifest.themes[1].treeSha256 = treeSha256(path.join(bundle, 'themes/beta'));
+    const lines = compareWithBase(manifest, bundle, base);
+    assert.match(lines.join('\n'), /base-image compare beta 4\.5\.6: SAME/);
+    assert.match(lines.join('\n'), /1 file\(s\) only in our pin/);
+    assert.deepEqual(run(), []);
+  });
+
+  it('RED: a base-image comparison names DIFFERENT for a changed base file, and the build still passes', () => {
+    fs.cpSync(path.join(bundle, 'themes/beta'), path.join(base, 'beta'), { recursive: true });
+    write('base/beta/default.hbs', 'a newer Ghost ships different bytes');
+    const lines = compareWithBase(manifest, bundle, base);
+    assert.match(lines.join('\n'), /base-image compare beta 4\.5\.6: DIFFERENT/);
+    assert.match(lines.join('\n'), /differing: default\.hbs/);
+    assert.deepEqual(run(), [], 'a difference is printed, never enforced');
+  });
+
+  it('GREEN: a base image that does not carry a theme is reported, not a failure', () => {
+    fs.rmSync(path.join(base, 'beta'), { recursive: true, force: true });
+    const lines = compareWithBase(manifest, bundle, base);
+    assert.match(lines.join('\n'), /base-image compare beta: the base image does not carry this theme/);
+    assert.deepEqual(run(), []);
   });
 
   it('RED: an altered font file differs from its pin', () => {
@@ -256,20 +284,10 @@ describe('verifyBundle', () => {
     );
   });
 
-  it('GREEN: a base-image font file the manifest does not pin passes, the base digest owns it', () => {
-    // Source's bundled font bytes change with the base image (6.84.2). The base
-    // digest (GHOST_BASE) verifies them, so no hand-kept font pin is checked.
-    write('base/beta/assets/fonts/Stowaway.TTF', 'changed-by-base-bump');
-    manifest.themes[1].treeSha256 = treeSha256(path.join(base, 'beta'));
-    assert.deepEqual(
-      run().filter((p) => p.includes('theme beta')),
-      []
-    );
-  });
-
-  it('RED: an added theme whose font pin is wrong is refused, whatever base-image themes do', () => {
+  it('RED: a font file in a theme we fetch is checked even when a sibling theme is listed', () => {
     manifest.themes[1].embeddedFonts = [];
-    write('base/beta/assets/fonts/Stowaway.TTF', 'changed-by-base-bump');
+    write('bundle/themes/beta/assets/fonts/Stowaway.TTF', 'unlisted-bytes');
+    manifest.themes[1].treeSha256 = treeSha256(path.join(bundle, 'themes/beta'));
     write('bundle/themes/alpha/assets/fonts/embedded-regular.woff2', 'tampered-bytes');
     manifest.themes[0].treeSha256 = treeSha256(path.join(bundle, 'themes/alpha'));
     assert.match(

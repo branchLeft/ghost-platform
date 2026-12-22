@@ -14,7 +14,10 @@ The upstream entrypoint (`docker-entrypoint.sh`, shipped by the base
 `ghost:6.78.0-alpine` image, pinned by digest in the `Dockerfile`) still needs to run first: it steps down from
 root to the `node` user via `gosu`, and seeds the content directory from `content.orig`, theme by theme, only
 where that theme is absent — that seeding is what puts the default Casper
-theme and fixture settings in place on a fresh volume. This wrapper does not
+theme and fixture settings in place on a fresh volume. The bundled-theme refresh
+also replaces a `casper` or `source` that a volume holds as a link into Ghost's own
+folder with the image's real copy (the old backup rule keeps the link). A link to
+anywhere else is the site owner's and is left alone. This wrapper does not
 reimplement that; it only sets env vars and execs into it, after the
 bundled-theme refresh below.
 

@@ -1,7 +1,10 @@
 # assert_ghost_core_untouched.py
 
-The built image must not change any file Ghost ships under `core/`, except by
-adding files in four places.
+The built image must not change any file Ghost ships under `core/` or under
+`content/themes/` (Ghost's own shipped themes, `current/content/themes`), except by
+adding files in four places under `core/`. Nothing may be added under
+`content/themes/`: the image writes its own themes into the content seed, never
+into Ghost's.
 
 ## Rule
 

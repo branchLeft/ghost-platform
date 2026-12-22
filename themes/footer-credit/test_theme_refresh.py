@@ -190,6 +190,43 @@ class ThemeRefreshTest(unittest.TestCase):
         self.assertFalse((self.content / "theme-backup-pre-footer-credit").exists())
         self.assertIn("left bundled theme older untouched", result.stderr)
 
+    def make_ghost_own_theme(self, name: str) -> Path:
+        """Ghost's own copy of a theme under versions/, reached through `current`."""
+        version = self.install / "versions" / "6.78.0"
+        write(version / "content" / "themes" / name / "default.hbs", "ghost's own footer\n")
+        current = self.install / "current"
+        if not current.is_symlink():
+            os.symlink(version, current)
+        return version / "content" / "themes" / name
+
+    def test_link_into_ghost_own_copy_is_replaced_by_the_image_copy(self) -> None:
+        ghost_copy = self.make_ghost_own_theme("older")
+        self.site.mkdir(parents=True)
+        os.symlink(self.install / "current" / "content" / "themes" / "older", self.site / "older")
+        result = self.run_wrapper(GHOST_BOOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("UPSTREAM", result.stdout)
+        self.assertFalse((self.site / "older").is_symlink(), "the link is gone")
+        self.assertEqual((self.site / "older" / "default.hbs").read_text(), "image footer\n")
+        self.assertEqual((self.site / "older" / PARTIAL).read_text(), CREDIT)
+        kept = list((self.content / "theme-backup-pre-footer-credit").glob("older.*"))
+        self.assertEqual(len(kept), 1, "the link is moved aside, not deleted")
+        self.assertTrue(kept[0].is_symlink())
+        self.assertEqual((ghost_copy / "default.hbs").read_text(), "ghost's own footer\n",
+                         "Ghost's own copy is never written")
+        self.assert_no_staged_copies()
+
+    def test_link_the_site_owner_made_elsewhere_is_left_alone(self) -> None:
+        elsewhere = self.tmp / "tenant-own" / "older"
+        write(elsewhere / "default.hbs", "tenant's linked footer\n")
+        self.site.mkdir(parents=True)
+        os.symlink(elsewhere, self.site / "older")
+        result = self.run_wrapper(GHOST_BOOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.site / "older").is_symlink(), "the owner's link is kept")
+        self.assertEqual((elsewhere / "default.hbs").read_text(), "tenant's linked footer\n")
+        self.assertFalse((self.content / "theme-backup-pre-footer-credit").exists())
+
     def test_failed_copy_leaves_the_old_theme_live(self) -> None:
         self.site_older_pristine()
         # A dangling symlink in the image copy makes `cp -RL` fail.
