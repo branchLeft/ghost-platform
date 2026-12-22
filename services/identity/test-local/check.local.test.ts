@@ -102,14 +102,17 @@ beforeAll(() => {
 }, 120000);
 
 describe('a check-only run on a real Zitadel', () => {
-  it('says everything would be created on an instance nobody has set up, and creates nothing', async (context) => {
+  it('says the objects would be created but the two sign-up settings differ on an instance nobody has set up, and creates nothing', async (context) => {
     if (await client.findOrg('branchleft-owner')) context.skip();
     const before = { event: await newestEvent(), view: await view(['checkone']) };
     const run = check(configFile('blank.json', [{ slug: 'checkone', displayName: 'CHECKONE' }]));
     expect(run.status).toBe(3);
     const lines = objectLines(run.stdout);
     expect(lines.length).toBeGreaterThan(8);
-    expect(lines.every((l) => l.startsWith('would-create '))).toBe(true);
+    expect(lines.filter((l) => !l.startsWith('would-create '))).toEqual([
+      'differs policy default-login',
+      'differs restriction public-org-registration',
+    ]);
     expect(lines).toContain('would-create organisation tenant-checkone');
     expect(await newestEvent()).toBe(before.event);
     expect(await view(['checkone'])).toBe(before.view);
