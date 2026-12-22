@@ -44,10 +44,19 @@ server reports is compared again in the program. Its answer is:
 
 - one such database: the enrolment goes on as for the other sources;
 - none, or a name that differs only in case or by a wildcard: refused
-  (exit 1), nothing changed;
+  (exit 1), nothing changed. The same answer comes when the backup account
+  has lost its read access to the tenant's database: the server lists only
+  the databases an account holds some privilege on, so the database is not
+  listed, and the run reads it as "not there" (exit 1), not as a server
+  fault;
 - the server cannot be asked (no connection, a refused login, no answer
   within 10 seconds, or an answer that cannot be read): exit 7, nothing
   changed, the next run tries again.
+
+A missing or unreadable worker setting stays exit 1, because a person must
+look at it: the database host, user, CA or password not set, a port that is
+not a number, or a worker environment file that is missing, not root's, not
+mode 0600 or too large. The next run does not fix it by itself.
 
 Its messages never hold the password, the host address or the client's
 output.
@@ -88,7 +97,10 @@ unit.
 ## Order
 
 The whole run holds a non-blocking exclusive lock, so a second enrolment is
-refused rather than interleaved. Everything before step 5 changes nothing.
+refused rather than interleaved. A held lock is exit 7: nothing changed, and
+the next run tries again. The erasure program takes this lock too, and keeps
+its own exit 1 for a held lock (see `erase_tenant_backup_identity.md`).
+Everything before step 5 changes nothing.
 
 1. The caller is root; the slug is valid.
 2. The source agrees with the tenant: the slug in the stack file is the one
@@ -188,7 +200,7 @@ database is bounded.
 | 4 | The stored first dump does not open with the tenant's own key, or another identity opens it; the listing is retracted |
 | 5 | Enrolled, but the first dump failed, was deferred, timed out or produced no new object; `ALERT` on stderr |
 | 6 | Rollback incomplete; `ALERT` names what is left behind |
-| 7 | The drill's listing, the spare store or the database server could not be reached or asked, or its answer could not be read; nothing changed; the next run tries again |
+| 7 | The drill's listing, the spare store or the database server could not be reached or asked, or its answer could not be read; or another enrolment holds the lock; nothing changed; the next run tries again |
 
 ## Seams
 

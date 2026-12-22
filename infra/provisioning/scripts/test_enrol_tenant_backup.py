@@ -767,7 +767,11 @@ class RefusalGateTests(WorldCase):
         self.addCleanup(handle.close)
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         before = world.state()
-        self._assert_refused_and_unchanged(world.enrol("bravo"), "another enrolment is running")
+        self._assert_refused_and_unchanged(
+            world.enrol("bravo"),
+            "another enrolment is running; nothing changed; the next run tries again",
+            exit_code=et.EXIT_TRY_AGAIN,
+        )
         self.assertEqual(world.state(), before)
 
     def test_missing_list_files_are_refused(self) -> None:
@@ -1341,6 +1345,36 @@ class DatabaseSourceTests(unittest.TestCase):
             self.assert_refused_with_nothing_changed(never_asked, et.EXIT_USAGE, "give exactly one", tenant_config="/nonexistent")
         with self.subTest(case="database and controller record"):
             self.assert_refused_with_nothing_changed(never_asked, et.EXIT_USAGE, "give exactly one", controller_record="/nonexistent")
+
+    def test_without_a_query_the_real_question_goes_to_the_mysql_client(self) -> None:
+        # No `database_query` is given, so enrol() must use ask_database_server itself. The fake
+        # client is the process that would be started; the default must start it.
+        client = FakeMysqlClient(reply=b"")
+        with mock.patch.object(et.subprocess, "Popen", client):
+            code = self.enrol(None)
+        self.assertEqual(len(client.launches), 1, self.stderr)
+        argv, _ = client.launches[0]
+        self.assertEqual(argv[0], "mysql")
+        self.assertEqual(client.questions[0].decode("utf-8"), et.database_lookup_sql(bw.tenant_database_name("bravo")))
+        self.assertIn("holds no database named ghost_bravo", self.stderr)
+        self.assertEqual(code, et.EXIT_REFUSED)
+        self.assertEqual(self.keygen_calls, 0)
+        self.assertEqual(self.store.objects, {})
+
+    def test_a_held_lock_is_a_try_again_and_asks_nothing(self) -> None:
+        handle = open(self.paths.lock_path, "a+")
+        self.addCleanup(handle.close)
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        asked: list[str] = []
+
+        def names(name: str) -> list[str]:
+            asked.append(name)
+            return [name]
+
+        self.assert_refused_with_nothing_changed(
+            names, et.EXIT_TRY_AGAIN, "another enrolment is running; nothing changed; the next run tries again"
+        )
+        self.assertEqual(asked, [])
 
 
 class DatabaseQueryClientTests(unittest.TestCase):

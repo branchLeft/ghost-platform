@@ -405,11 +405,14 @@ def database_lookup_sql(name: str) -> str:
 
 
 def ask_database_server(
-    name: str, worker: Mapping[str, str], *, popen=subprocess.Popen, timeout: float = DATABASE_QUERY_TIMEOUT_S
+    name: str, worker: Mapping[str, str], *, popen=None, timeout: float = DATABASE_QUERY_TIMEOUT_S
 ) -> list[str]:
     """Asks the database server which database names it holds that match `name`, with the
     client, TLS options and password passing of the backup worker's own dial-in transport.
-    Returns the names the server reports, one per line."""
+    Returns the names the server reports, one per line. `popen` defaults to subprocess.Popen,
+    looked up when the question is asked."""
+    if popen is None:
+        popen = subprocess.Popen
     missing = [key for key in _WORKER_DATABASE_NAMES if not worker.get(key)]
     if missing:
         raise Refusal(f"the worker environment does not set {', '.join(missing)}; nothing changed")
@@ -939,7 +942,9 @@ class _EnrolLock:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             os.close(fd)
-            raise Refusal("another enrolment is running; nothing changed") from None
+            raise Refusal(
+                "another enrolment is running; nothing changed; the next run tries again", EXIT_TRY_AGAIN
+            ) from None
         self._fd = fd
         return self
 
