@@ -202,8 +202,7 @@ describe('a demo', () => {
     const sabotaged = await importSabotaged<{ validate: typeof ValidateFn }>(
       'validate.ts',
       (source) => {
-        const target =
-          "if (typeof value !== 'string' || !VERDICT_SOURCE_KINDS.includes(value)) {";
+        const target = "if (typeof value !== 'string' || !VERDICT_SOURCE_KINDS.includes(value)) {";
         if (!source.includes(target)) {
           throw new Error('sabotage target not found in validate.ts -- update the mutation');
         }
