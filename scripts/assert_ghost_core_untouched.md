@@ -16,14 +16,17 @@ adding regular files or directories in four places.
 - A base entry is a problem when it is removed, when its type changes (for
   example a file turned into a link, or the reverse), when its mode changes, when
   a file's bytes change, or when a link's target changes.
-- An added entry is a problem unless it sits under one of `ALLOWED_ADDITION_PREFIXES`:
+- An added entry is a problem unless it sits under one of `ALLOWED_ADDITION_PREFIXES`,
+  or it is a directory whose path with a trailing slash equals one of them (so the
+  Dockerfile's `COPY` of `built/admin/assets/kalotyp` is allowed, and nothing above it is):
   - `server/adapters/sso/` (break-glass SSO adapter)
   - `server/adapters/storage/` (scanning storage decorator)
   - `server/adapters/scheduling/` (export colour's no-op scheduler)
   - `built/admin/assets/kalotyp/` (Kalotyp vendored bundle)
 
   Inside those places an added link or any other non-file, non-directory entry is
-  still a problem.
+  still a problem. A file or a link at the exact path `built/admin/assets/kalotyp`
+  is a problem; a look-alike directory such as `built/admin/assets/kalotyp-x` is too.
 - A listing line the parser does not understand is unusable input, never skipped.
 
 The allowlist is one constant in the script. It is its only home.
@@ -49,7 +52,8 @@ The allowlist is one constant in the script. It is its only home.
 ## Where it runs
 
 `.github/workflows/build.yml`, image job, after `docker build --tag ghost-platform:ci`,
-step "Ghost core is unchanged from its base".
+step "Ghost core is unchanged from its base". The next step, "The core check refuses a
+tampered core", runs `prove_core_untouched.py` against the same image.
 
 ## Tests
 
@@ -57,6 +61,11 @@ step "Ghost core is unchanged from its base".
 type-checked with `mypy --strict`. It covers, for each case: a changed file, a
 removed entry, an added file outside and inside each allowed prefix, a link added,
 removed and re-pointed, a file turned into a link and back, an added entry of
-another type, a changed file or directory mode, and each unusable-input shape.
+another type, a changed file or directory mode, the allowed kalotyp directory
+(with and without a file inside), a file or link at its exact path, a look-alike
+directory, a parent of it, and each unusable-input shape.
 Sabotage: making the link-target comparison in `judge()` never fire turns the
 link re-pointed test red.
+
+The image-level proof that this check refuses a tampered core is
+`prove_core_untouched.md`, run by `build.yml` on every image build.

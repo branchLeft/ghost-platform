@@ -116,6 +116,17 @@ def list_core(image: str, run: Runner = docker_run) -> dict[str, Entry]:
     return parse_listing(output)
 
 
+def is_allowed_addition(path: str, entry: Entry) -> bool:
+    """True when an added entry sits under an allowed prefix, or is the allowed directory itself.
+
+    The directory check is equality of `path + "/"` with a prefix, not startswith: a parent
+    of an allowed directory (for example `built/admin/assets`) is not allowed by it.
+    """
+    if path.startswith(ALLOWED_ADDITION_PREFIXES):
+        return True
+    return entry.kind == "dir" and path + "/" in ALLOWED_ADDITION_PREFIXES
+
+
 def judge(base: dict[str, Entry], built: dict[str, Entry]) -> list[str]:
     """The problems: changed, re-typed, re-moded, re-pointed or removed base entries, and added entries that are not allowed."""
     problems: list[str] = []
@@ -134,9 +145,9 @@ def judge(base: dict[str, Entry], built: dict[str, Entry]) -> list[str]:
             problems.append(f"changed in core: {path}")
     for path in sorted(set(built) - set(base)):
         entry = built[path]
-        if not path.startswith(ALLOWED_ADDITION_PREFIXES):
+        if not is_allowed_addition(path, entry):
             problems.append(f"added outside the allowed prefixes: {path} ({entry.kind})")
-        elif entry.kind in ("link", "other"):
+        elif entry.kind in ("link", "other") and path.startswith(ALLOWED_ADDITION_PREFIXES):
             problems.append(f"added an entry of kind {entry.kind} in an allowed place: {path}")
     return problems
 

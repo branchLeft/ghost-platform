@@ -5,7 +5,8 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeStorageBase } from '../helpers/fake-storage-base.mjs';
 import {
   FakeWrappedAdapter,
@@ -13,6 +14,27 @@ import {
 } from '../helpers/fake-wrapped-adapter.mjs';
 
 const require = createRequire(import.meta.url);
+const SRC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src');
+
+// The entry file (required below) requires `ghost-storage-base`, which only Ghost's
+// own image carries, and resolves the wrapped adapter by name from its own directory.
+// Both are answered here by the doubles the rest of this suite uses, for the life of
+// this file, as entry-verdict-source.test.mjs does. Nothing else is stubbed.
+const NodeModule = require('node:module');
+const originalLoad = NodeModule._load;
+const WRAPPED_PATH = path.join(SRC_DIR, 'FakeAdapter');
+NodeModule._load = function patchedLoad(request, ...rest) {
+  if (request === 'ghost-storage-base') {
+    return { StorageBase: FakeStorageBase };
+  }
+  if (request === WRAPPED_PATH) {
+    return FakeWrappedAdapter;
+  }
+  return originalLoad.call(this, request, ...rest);
+};
+afterAll(() => {
+  NodeModule._load = originalLoad;
+});
 
 const { defineScanningStorageAdapter } = require('../../src/scanning-storage.js');
 const { FakeVerdictClient } = require('../../src/verdict-client.js');

@@ -59,6 +59,42 @@ class Judge(unittest.TestCase):
         built = with_entry("server/adapters/ssoevil/x.js", F("file", "644", "7" * 64))
         self.assertEqual(len(check.judge(BASE, built)), 1)
 
+    # The allowed directory itself: `path + "/"` must equal a prefix.
+    KALOTYP = "built/admin/assets/kalotyp"
+
+    def test_the_added_allowed_directory_with_a_file_inside_gives_no_problem(self) -> None:
+        built = with_entry(self.KALOTYP, F("dir", "755", ""))
+        built[self.KALOTYP + "/app.js"] = F("file", "644", "8" * 64)
+        self.assertEqual(check.judge(BASE, built), [])
+
+    def test_an_added_file_at_the_allowed_directory_path_is_refused(self) -> None:
+        built = with_entry(self.KALOTYP, F("file", "644", "8" * 64))
+        self.assertEqual(
+            check.judge(BASE, built),
+            [f"added outside the allowed prefixes: {self.KALOTYP} (file)"],
+        )
+
+    def test_an_added_link_at_the_allowed_directory_path_is_refused(self) -> None:
+        built = with_entry(self.KALOTYP, F("link", "777", "/var/lib/ghost/content"))
+        self.assertEqual(
+            check.judge(BASE, built),
+            [f"added outside the allowed prefixes: {self.KALOTYP} (link)"],
+        )
+
+    def test_a_look_alike_directory_is_refused(self) -> None:
+        built = with_entry(self.KALOTYP + "-x", F("dir", "755", ""))
+        self.assertEqual(
+            check.judge(BASE, built),
+            [f"added outside the allowed prefixes: {self.KALOTYP}-x (dir)"],
+        )
+
+    def test_a_parent_of_an_allowed_directory_is_refused(self) -> None:
+        built = with_entry("built/admin/assets", F("dir", "755", ""))
+        self.assertEqual(
+            check.judge(BASE, built),
+            ["added outside the allowed prefixes: built/admin/assets (dir)"],
+        )
+
     # Links: added, removed, re-pointed.
     def test_an_added_link_outside_the_prefixes_is_named(self) -> None:
         built = with_entry(
