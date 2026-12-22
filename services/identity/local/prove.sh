@@ -87,9 +87,11 @@ copy_database() {
 
 # Runs one probe case in its own vitest run, selected by name. A failure is recorded on its line and
 # never stops the script: this call is an `if` condition, so set -e does not apply inside it.
+# A yes needs the mark the case leaves when it passes: a name that selects no case also exits 0.
 probe_case() {
-  local what="$1" name="$2"
-  if PROOF_UPGRADE_PHASE=probe pnpm exec vitest run --config vitest.local.config.ts test-local/upgrade.local.test.ts -t "$name"; then
+  local what="$1" name="$2" mark="$3"
+  if PROOF_UPGRADE_PHASE=probe pnpm exec vitest run --config vitest.local.config.ts test-local/upgrade.local.test.ts -t "$name" \
+    && [ -e "$PROOF_STATE_DIR/probe-passed-$mark" ]; then
     echo "probe: ${what}: yes"
   else
     echo "probe: ${what}: no"
@@ -111,9 +113,10 @@ probe_previous_on_upgraded() {
     return 0
   fi
   echo "probe: the previous version on the upgraded database: ready after $((SECONDS - started))s"
-  probe_case "the reconciler's check finds nothing to change" "probe reconciler check"
-  probe_case "a password reset email is sent" "probe password reset"
-  probe_case "an invitation reaches a new person" "probe invitation"
+  probe_case "the person made before the upgrade signs in" "probe sign-in" sign-in
+  probe_case "the reconciler's check finds nothing to change" "probe reconciler check" check
+  probe_case "a password reset email is sent" "probe password reset" reset
+  probe_case "an invitation reaches a new person" "probe invitation" invitation
   echo "probe: the previous version runs correctly on the upgraded database: ${PROBE_OK}"
 }
 

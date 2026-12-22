@@ -124,77 +124,119 @@ async function inviteNewPerson(orgId: string, record: (userId: string) => void):
   expect(mailTo(address)).toHaveLength(1);
 }
 
-describe.skipIf(phase !== 'before')('the previous sign-in service version, before the upgrade', () => {
-  it('reconciles the rehearsal tenant, and a person made there signs in', async () => {
-    const result = await reconcile(client, desiredState(config));
-    expect(result.drift).toBe(false);
-    const orgId = result.outputs.tenantOrgIds['rehearsal'] ?? '';
-    expect(orgId).not.toBe('');
-    const user = await createUser({
-      orgId,
-      projectId: result.outputs.projectId,
-      roleKey: ROLE_TENANT_ADMIN,
-      projectGrantId: await projectGrantId(result.outputs.ownerOrgId, result.outputs.projectId, orgId),
+describe.skipIf(phase !== 'before')(
+  'the previous sign-in service version, before the upgrade',
+  () => {
+    it('reconciles the rehearsal tenant, and a person made there signs in', async () => {
+      const result = await reconcile(client, desiredState(config));
+      expect(result.drift).toBe(false);
+      const orgId = result.outputs.tenantOrgIds['rehearsal'] ?? '';
+      expect(orgId).not.toBe('');
+      const user = await createUser({
+        orgId,
+        projectId: result.outputs.projectId,
+        roleKey: ROLE_TENANT_ADMIN,
+        projectGrantId: await projectGrantId(
+          result.outputs.ownerOrgId,
+          result.outputs.projectId,
+          orgId
+        ),
+      });
+
+      const saved: Saved = {
+        orgId,
+        projectId: result.outputs.projectId,
+        portalClientId: result.outputs.clientIds.portal,
+        user,
+      };
+      await expectPersonSignsIn(saved);
+      writeFileSync(statePath, JSON.stringify(saved), { mode: 0o600 });
+    });
+  }
+);
+
+describe.skipIf(phase !== 'after')(
+  'the pinned sign-in service version, on the same database',
+  () => {
+    it('finds the configuration as wanted, and a second run changes nothing', async () => {
+      await expectCheckFindsNothing();
+
+      const again = await reconcile(client, desiredState(config));
+      expect(again.drift).toBe(false);
+      expect(again.actions.every((action) => action.status === 'unchanged')).toBe(true);
     });
 
-    const saved: Saved = {
-      orgId,
-      projectId: result.outputs.projectId,
-      portalClientId: result.outputs.clientIds.portal,
-      user,
-    };
-    await expectPersonSignsIn(saved);
-    writeFileSync(statePath, JSON.stringify(saved), { mode: 0o600 });
-  });
-});
+    it('still signs the person made before the upgrade in', () =>
+      expectPersonSignsIn(savedPerson()));
 
-describe.skipIf(phase !== 'after')('the pinned sign-in service version, on the same database', () => {
-  it('finds the configuration as wanted, and a second run changes nothing', async () => {
-    await expectCheckFindsNothing();
+    it('sends a password reset to that person', () => expectPasswordResetMail(savedPerson()));
 
-    const again = await reconcile(client, desiredState(config));
-    expect(again.drift).toBe(false);
-    expect(again.actions.every((action) => action.status === 'unchanged')).toBe(true);
-  });
-
-  it('still signs the person made before the upgrade in', () => expectPersonSignsIn(savedPerson()));
-
-  it('sends a password reset to that person', () => expectPasswordResetMail(savedPerson()));
-
-  it('creates an invitable person and sends the invitation', async () => {
-    const before = savedPerson();
-    await inviteNewPerson(before.orgId, (userId) =>
-      writeFileSync(statePath, JSON.stringify({ ...before, invitedUserId: userId }), { mode: 0o600 })
-    );
-  });
-});
+    it('creates an invitable person and sends the invitation', async () => {
+      const before = savedPerson();
+      await inviteNewPerson(before.orgId, (userId) =>
+        writeFileSync(statePath, JSON.stringify({ ...before, invitedUserId: userId }), {
+          mode: 0o600,
+        })
+      );
+    });
+  }
+);
 
 // Each case runs in its own vitest run, selected by its name, so prove.sh can record each answer.
-describe.skipIf(phase !== 'probe')('the previous sign-in service version, on the upgraded database', () => {
-  it('probe reconciler check finds nothing to change', () => expectCheckFindsNothing());
+describe.skipIf(phase !== 'probe')(
+  'the previous sign-in service version, on the upgraded database',
+  () => {
+    /** The mark prove.sh asks for before it prints a yes. Written last, so only a pass leaves it. */
+    const passed = (mark: string): void =>
+      writeFileSync(join(stateDir, `probe-passed-${mark}`), '');
 
-  it('probe password reset email is sent', () => expectPasswordResetMail(savedPerson()));
+    it('probe sign-in of the person made before the upgrade', async () => {
+      await expectPersonSignsIn(savedPerson());
+      passed('sign-in');
+    });
 
-  it('probe invitation reaches a new person', async () => {
-    const orgId = savedPerson().orgId;
-    await inviteNewPerson(orgId, (userId) =>
-      writeFileSync(probePath, JSON.stringify({ orgId, userId }), { mode: 0o600 })
+    it('probe reconciler check finds nothing to change', async () => {
+      await expectCheckFindsNothing();
+      passed('check');
+    });
+
+    it('probe password reset email is sent', async () => {
+      await expectPasswordResetMail(savedPerson());
+      passed('reset');
+    });
+
+    it('probe invitation reaches a new person', async () => {
+      const orgId = savedPerson().orgId;
+      await inviteNewPerson(orgId, (userId) =>
+        writeFileSync(probePath, JSON.stringify({ orgId, userId }), { mode: 0o600 })
+      );
+      passed('invitation');
+    });
+  }
+);
+
+describe.skipIf(phase !== 'back')(
+  'the previous sign-in service version, on the copy taken before the upgrade',
+  () => {
+    it('still signs the person made before the upgrade in', () =>
+      expectPersonSignsIn(savedPerson()));
+
+    it('does not hold the person invited after the upgrade', async () => {
+      const before = savedPerson();
+      if (!before.invitedUserId) throw new Error('the after phase saved no invited person');
+      expect(await client.getPerson(before.orgId, before.invitedUserId)).toBeNull();
+    });
+
+    // Skipped, not passed, when the probe saved no invitee: the probe's own line already says so.
+    it.skipIf(!existsSync(probePath))(
+      'does not hold the person invited during the probe',
+      async () => {
+        const probe = JSON.parse(readFileSync(probePath, 'utf8')) as {
+          orgId: string;
+          userId: string;
+        };
+        expect(await client.getPerson(probe.orgId, probe.userId)).toBeNull();
+      }
     );
-  });
-});
-
-describe.skipIf(phase !== 'back')('the previous sign-in service version, on the copy taken before the upgrade', () => {
-  it('still signs the person made before the upgrade in', () => expectPersonSignsIn(savedPerson()));
-
-  it('does not hold the person invited after the upgrade', async () => {
-    const before = savedPerson();
-    if (!before.invitedUserId) throw new Error('the after phase saved no invited person');
-    expect(await client.getPerson(before.orgId, before.invitedUserId)).toBeNull();
-  });
-
-  // Skipped, not passed, when the probe saved no invitee: the probe's own line already says so.
-  it.skipIf(!existsSync(probePath))('does not hold the person invited during the probe', async () => {
-    const probe = JSON.parse(readFileSync(probePath, 'utf8')) as { orgId: string; userId: string };
-    expect(await client.getPerson(probe.orgId, probe.userId)).toBeNull();
-  });
-});
+  }
+);
