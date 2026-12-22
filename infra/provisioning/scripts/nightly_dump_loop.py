@@ -243,6 +243,12 @@ def main(argv: list[str] | None = None) -> int:
         print("nightly_dump_loop: no tenants named (--tenant / --tenants-file) -- nothing to do", file=sys.stderr)
         return 1
 
+    metrics_dir = os.environ.get("BACKUP_WORKER_METRICS_DIR", bw.DEFAULT_BACKUP_AGE_METRICS_DIR)
+    # Only the full list writes this: a --tenant-only run (the first-dump unit)
+    # would replace the whole list with one name.
+    if args.tenants_file:
+        bw.record_configured_tenants(tenants=tenants, metrics_dir=metrics_dir)
+
     transport: DialInTransport
     if args.local_test_transport:
         transport = LocalProcessTransport()
@@ -261,7 +267,6 @@ def main(argv: list[str] | None = None) -> int:
     except br.RecipientError as exc:
         print(f"nightly_dump_loop: ALERT: recipients file refused, nothing dumped: {exc}", file=sys.stderr)
         return 1
-    metrics_dir = os.environ.get("BACKUP_WORKER_METRICS_DIR", bw.DEFAULT_BACKUP_AGE_METRICS_DIR)
 
     try:
         with _RunLock(args.run_lock_path):
