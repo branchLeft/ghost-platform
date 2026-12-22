@@ -31,6 +31,8 @@ on:
     paths:
       - 'infra/provisioning/**'
       - 'db/**'
+      - 'control/provision/**'
+      - 'services/storage-gateway/drizzle/usage/**'
       - 'render-core/src/naming.ts'
       - 'infra/tenant/naming.ts'
       - 'registers/**'
@@ -47,7 +49,7 @@ on:
   # A pull request starts this only when its diff touches something the suite
   # reads. That reaches outside infra/provisioning: db/ (the dump, recovery and
   # object-storage modules, the runbook's image pins and the MySQL config the
-  # tests read), the whole of .github/workflows (the provision-tenant gate
+  # tests read), control/provision and the usage ledger's schema, the whole of .github/workflows (the provision-tenant gate
   # tests scan that directory), the tenant name register and the two naming.ts
   # files and the app host's volume script (compared for agreement), the
   # bucket-fencing runbook, and the pinned Python version. It also reaches the
@@ -58,6 +60,8 @@ on:
     paths:
       - 'infra/provisioning/**'
       - 'db/**'
+      - 'control/provision/**'
+      - 'services/storage-gateway/drizzle/usage/**'
       - 'render-core/src/naming.ts'
       - 'infra/tenant/naming.ts'
       - 'registers/**'
