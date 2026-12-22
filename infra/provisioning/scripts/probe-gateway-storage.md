@@ -50,8 +50,10 @@ under "The values you type". The program makes both buckets, so you create none.
    ```
 
    One run executes all six probes at both locations; there is no option that runs only some.
-   It takes several minutes, because `allow-fence` waits for the policy to take effect (300
-   seconds by default).
+   It takes several minutes, because `allow-fence` waits for the policy to take effect. At the
+   default dwell of 300 seconds it can take about ten minutes: up to 300 seconds for the first
+   write, then up to 300 seconds more for the reads, lists and delete. Both locations run at
+   once, so the wait is not doubled again.
 
 4. Read the last line, then paste back what it printed (see "What to paste back"). Then
    revoke both keys (see "The two keys").
@@ -182,10 +184,37 @@ complete), are the probe. The object is read back and compared by digest. A refu
 probed upload is FAIL; a timeout, a dropped connection or a 5xx is INCONCLUSIVE.
 
 `allow-fence`. The fence key must be refused before any policy exists. The owner key then
-applies a policy with one Allow naming the fence key's principal only, and the program polls
-the fence key's write until it is admitted or the dwell time ends. Once admitted, the fence
-key reads and lists; an unsigned request and the owner's project key must both be refused
-the object the fence key wrote. The policy is removed before exit.
+applies a policy with two Allow statements, both naming the fence key's principal only: one
+for the bucket's list actions (`ListBucket` and `ListBucketVersions`), one for the object
+actions (`GetObject`, `PutObject`, `DeleteObject`). The program polls the fence key's write
+until it is admitted or the dwell time ends.
+
+Once the write is admitted, the fence key writes a second object, for the delete only. Then
+the program runs rounds. Each round asks every action not yet admitted, once and in turn: the
+read of the first object, the list, the list of versions, and the delete of the second object.
+An action already admitted is not asked again. A round is followed by a wait of 15 seconds.
+The rounds stop when every action is admitted or the shared wait ends. That wait is the dwell
+time, counted from the admitted first write. So every action gets the same number of rounds,
+and one action that is never admitted does not use up another's wait. If the second write is
+refused, the delete's turn writes it again in the next round; the delete's line then shows
+those refusals too.
+
+After the rounds, an unsigned request and the owner's project key must both be refused the
+first object. The fence key never deletes the first object, so these checks do not depend on
+the delete.
+
+The answer line shows, for each action, its answers in order and when it was admitted, for
+example `LIST=403 AccessDenied x4, 200 after 60s`, or `LIST=403 AccessDenied x21, never in
+300s`. No key, name or body is shown.
+
+- An action never admitted, and refused on every ask, is `FAIL`, and the line names it and the
+  wait.
+- An action admitted after its first ask passes, and the line says how late.
+- An action never admitted that was not refused on every ask (a timeout, a dropped
+  connection or a server error among its answers) is `INCONCLUSIVE`.
+
+The policy is removed before exit. Anything the fence key wrote is removed by the bucket's own
+key after that, so a refused delete leaves nothing behind.
 
 `ipv6`. A normal-path `HEAD` of the bucket is the control. Then the endpoint's IPv6
 addresses are looked up and a signed `HEAD` is sent over IPv6 only. No IPv6 address at the

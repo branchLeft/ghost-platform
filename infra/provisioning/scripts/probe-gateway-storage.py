@@ -19,6 +19,7 @@ import hashlib
 import html
 import http.client
 import importlib.util
+import itertools
 import json
 import os
 import pathlib
@@ -81,7 +82,8 @@ TRANSIENT_CODES = frozenset(
 IPV6_SCOPE = "from this machine (the run host, not the gateway host): "
 LIST_PAGE_LIMIT = 1000
 PREFLIGHT_PAGE_KEYS = 100
-FENCE_ACTIONS = ("s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket")
+FENCE_BUCKET_ACTIONS = ("s3:ListBucket", "s3:ListBucketVersions")
+FENCE_OBJECT_ACTIONS = ("s3:GetObject", "s3:PutObject", "s3:DeleteObject")
 DEFAULT_DWELL_SECONDS = 300.0
 POLL_SECONDS = 15.0
 DEFAULT_ACK_SECONDS = 15.0
@@ -600,16 +602,25 @@ def probe_upload_no_crc32(ctx: Context) -> Outcome:
 
 
 def fence_policy(bucket: str, principal: str) -> str:
+    # Shaped as the media buckets' policy is (shared-infra hetzner/mediaBuckets.ts):
+    # bucket actions on the bucket's own ARN, object actions on `<bucket>/*`, never both.
     document = {
         "Version": "2012-10-17",
         "Statement": [
             {
-                "Sid": "AdmitTheFenceKey",
+                "Sid": "FenceKeyBucketActions",
                 "Effect": "Allow",
                 "Principal": {"AWS": [principal]},
-                "Action": list(FENCE_ACTIONS),
-                "Resource": [f"arn:aws:s3:::{bucket}", f"arn:aws:s3:::{bucket}/*"],
-            }
+                "Action": list(FENCE_BUCKET_ACTIONS),
+                "Resource": f"arn:aws:s3:::{bucket}",
+            },
+            {
+                "Sid": "FenceKeyObjectActions",
+                "Effect": "Allow",
+                "Principal": {"AWS": [principal]},
+                "Action": list(FENCE_OBJECT_ACTIONS),
+                "Resource": f"arn:aws:s3:::{bucket}/*",
+            },
         ],
     }
     _policy.assert_enforceable(document)
@@ -660,6 +671,64 @@ def remove_own_policy(ctx: Context, written: str) -> bool:
     return reply.ok or reply.status == 404
 
 
+def _runs(codes: Sequence[str]) -> list[str]:
+    runs: list[str] = []
+    for code, group in itertools.groupby(codes):
+        count = sum(1 for _ in group)
+        runs.append(f"{code} x{count}" if count > 1 else code)
+    return runs
+
+
+@dataclasses.dataclass
+class _Ask:
+    """One request the fence key is sent again until the Allow admits it or the wait ends."""
+
+    name: str
+    send: Callable[[], Reply]
+    codes: list[str] = dataclasses.field(default_factory=list)
+    last: Reply = dataclasses.field(
+        default_factory=lambda: Reply(None, failure="not asked")
+    )
+    admitted_at: int | None = None  # seconds after the first PUT's admission
+    asked_at: int = 0
+    refused_each: bool = True
+
+    @property
+    def admitted(self) -> bool:
+        return self.admitted_at is not None
+
+    def ask(self, at: int) -> None:
+        reply = self.send()
+        self.asked_at = at
+        self.last = reply
+        self.codes.append(reply.describe())
+        self.refused_each = self.refused_each and refusal(reply)
+        if reply.ok and self.admitted_at is None:
+            self.admitted_at = at
+
+    def summary(self) -> str:
+        """The codes in order, equal runs counted, then the admission or the wait that ran out."""
+        if self.admitted:
+            when = "at once" if self.admitted_at == 0 else f"after {self.admitted_at}s"
+            return ", ".join(_runs(self.codes[:-1]) + [f"{self.codes[-1]} {when}"])
+        return ", ".join(_runs(self.codes) + [f"never in {self.asked_at}s"])
+
+
+def _ask_in_rounds(ctx: Context, asks: Sequence[_Ask], started: float) -> None:
+    """Runs rounds. Each round asks every action not yet admitted, once, in order; then one
+    POLL_SECONDS wait. Rounds stop when all are admitted or the one wait the actions share
+    (dwell_seconds from started) has ended. Every action gets the same number of rounds."""
+    pending = list(asks)
+    while True:
+        at = int(ctx.clock() - started)
+        for ask in pending:
+            ask.ask(at)
+        pending = [ask for ask in pending if not ask.admitted]
+        if not pending or ctx.clock() - started >= ctx.dwell_seconds:
+            return
+        ctx.sleep(POLL_SECONDS)
+
+
 def probe_allow_fence(ctx: Context) -> Outcome:
     control = ctx.key("fence", "control")
     seeded = ctx.owner.request("PUT", control, payload=_blob("fence", 256))
@@ -700,8 +769,14 @@ def probe_allow_fence(ctx: Context) -> Outcome:
     )
     if not applied.ok:
         return inconclusive(f"the policy was not accepted: {applied.describe()}")
-    ctx.forget_later("bucket policy", lambda: remove_own_policy(ctx, document))
     admitted_key = ctx.key("fence", "by-fence-key")
+    delete_key = ctx.key("fence", "delete-object")
+    # Registered before the policy's removal, so it runs after it (the list runs in reverse):
+    # the bucket's own key removes each object once the policy is gone. Where the probe's own
+    # DELETE already removed one, its removal finds nothing (404) and counts as done.
+    ctx.remove_later(ctx.owner, admitted_key)
+    ctx.remove_later(ctx.owner, delete_key)
+    ctx.forget_later("bucket policy", lambda: remove_own_policy(ctx, document))
     payload = _blob("fence-key", 128)
     started = ctx.clock()
     attempt = ctx.fence.request("PUT", admitted_key, payload=payload)
@@ -716,45 +791,82 @@ def probe_allow_fence(ctx: Context) -> Outcome:
                 FAIL, f"the Allow never admitted the named key ({waited}s)", answer
             )
         return inconclusive(f"the named key's PUT: {attempt.describe()}", answer)
-    ctx.remove_later(ctx.fence, admitted_key)
-    violations: list[str] = []
-    unknown: list[str] = []
-    got = ctx.fence.request("GET", admitted_key)
-    if refusal(got) or (got.ok and _sha(got.body) != _sha(payload)):
-        violations.append(f"named key GET {got.describe()}")
-    elif not got.ok:
-        unknown.append(f"named key GET {got.describe()}")
-    listed = ctx.fence.request("GET", query={"list-type": "2", "prefix": ctx.prefix})
-    if refusal(listed):
-        violations.append(f"named key LIST {listed.describe()}")
-    elif not listed.ok:
-        unknown.append(f"named key LIST {listed.describe()}")
+    admitted_clock = ctx.clock()
+    delete_payload = _blob("fence-delete", 64)
+    delete_written = False
+
+    def delete_turn() -> Reply:
+        # Writes the second object if it is not there yet, then deletes it. A refused write
+        # is this round's answer; the next round writes it again.
+        nonlocal delete_written
+        if not delete_written:
+            written = ctx.fence.request("PUT", delete_key, payload=delete_payload)
+            if not written.ok:
+                return written
+            delete_written = True
+        return ctx.fence.request("DELETE", delete_key)
+
+    get = _Ask("GET", lambda: ctx.fence.request("GET", admitted_key))
+    listed = _Ask(
+        "LIST",
+        lambda: ctx.fence.request("GET", query={"list-type": "2", "prefix": ctx.prefix}),
+    )
+    versions = _Ask(
+        "LIST versions",
+        lambda: ctx.fence.request("GET", query={"versions": "", "prefix": ctx.prefix}),
+    )
+    deleted = _Ask("DELETE", delete_turn)
+    asks = (get, listed, versions, deleted)
+    _ask_in_rounds(ctx, asks, admitted_clock)
+    # The first object is never deleted by the fence key, so these checks run on it at any time.
     checks = (
         ("unsigned GET", ctx.anonymous.request("GET", admitted_key)),
         ("unsigned LIST", ctx.anonymous.request("GET", query={"list-type": "2"})),
         ("bucket-project key GET", ctx.owner.request("GET", admitted_key)),
     )
-    seen = [
-        f"fence PUT={attempt.short()}",
-        f"GET={got.short()}",
-        f"LIST={listed.short()}",
-    ]
+    violations: list[str] = []
+    failures: list[str] = []
+    unknown: list[str] = []
+    late: list[str] = []
+    if get.admitted and _sha(get.last.body) != _sha(payload):
+        violations.append("named key GET returned other bytes than were written")
     for label, reply in checks:
-        seen.append(f"{label}={reply.short()}")
         if reply.ok:
             violations.append(f"{label} was admitted")
         elif not refusal(reply):
             unknown.append(f"{label} {reply.describe()}")
-    answer = "; ".join(seen)
+    for ask in asks:
+        if ask.admitted:
+            if ask.admitted_at:
+                late.append(f"{ask.name} admitted after {ask.admitted_at}s")
+        elif ask.refused_each:
+            failures.append(
+                f"the Allow never admitted {ask.name} in {ask.asked_at}s "
+                f"(refused on all {len(ask.codes)} asks)"
+            )
+        else:
+            unknown.append(
+                f"{ask.name} not admitted in {ask.asked_at}s; "
+                f"last answer {ask.last.describe()}"
+            )
+    answer = "; ".join(
+        [f"fence PUT={attempt.short()}"]
+        + [f"{ask.name}={ask.summary()}" for ask in asks]
+        + [f"{label}={reply.short()}" for label, reply in checks]
+    )
     if violations:
         return Outcome(
             FAIL, "the Allow fence is not exact: " + "; ".join(violations), answer
         )
+    if failures:
+        return Outcome(FAIL, "; ".join(failures), answer)
     if unknown:
         return inconclusive("; ".join(unknown), answer)
+    late_text = "".join(f"; {item}" for item in late)
     return Outcome(
         PASS,
-        f"the Allow admits the named key and refuses the rest tried (policy took ~{waited}s)",
+        "the Allow admits the named key and refuses the rest tried "
+        f"(policy took ~{waited}s{late_text})",
         answer,
     )
 
