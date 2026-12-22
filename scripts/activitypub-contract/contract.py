@@ -189,7 +189,7 @@ def _facts() -> list[Fact]:
             "the only variable the image sets itself (so a host that clears it gets a non-production service)",
             ["NODE_ENV"],
         ),
-        Fact("service.image.node_version", "the Node runtime in the image", "v26.13.1"),
+        Fact("service.image.node_version", "the Node runtime in the image", "v26.15.1"),
         Fact("service.image.has_healthcheck", "the image declares no HEALTHCHECK", False),
         Fact(
             "migrate.image.cmd",

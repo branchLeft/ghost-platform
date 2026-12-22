@@ -128,7 +128,7 @@ export function problems(workflow: string): string[] {
   }
   if (!/--platform linux\/amd64/.test(build))
     found.push('the images are not built for linux/amd64');
-  if (!/--entrypoint node activitypub:ci --version \| grep -qx 'v26\.13\.1'/.test(build)) {
+  if (!/--entrypoint node activitypub:ci --version \| grep -qx 'v26\.15\.1'/.test(build)) {
     found.push('the proof does not check the pinned Node runtime');
   }
   if (!/--entrypoint migrate activitypub-migrate:ci -version/.test(build))

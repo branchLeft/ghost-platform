@@ -169,7 +169,7 @@ Start to `/ping` 200 took about one second.
 | `service.image.exposed_ports` | the only port the image declares | `["8080/tcp"]` |
 | `service.image.user` | the image sets no USER: the process is root unless the host sets one | `"root"` |
 | `service.image.baked_env` | the only variable the image sets itself (so a host that clears it gets a non-production service) | `["NODE_ENV"]` |
-| `service.image.node_version` | the Node runtime in the image | `"v26.13.1"` |
+| `service.image.node_version` | the Node runtime in the image | `"v26.15.1"` |
 | `service.image.has_healthcheck` | the image declares no HEALTHCHECK | `false` |
 | `migrate.image.cmd` | the migrate image's command applies every pending migration | `["up"]` |
 | `migrate.image.entrypoint` | the migrate image has no entrypoint | `null` |

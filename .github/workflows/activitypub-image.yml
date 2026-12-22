@@ -121,7 +121,7 @@ jobs:
       # licence. No database is reachable here, so nothing is started.
       - name: Check the images run and carry their licence
         run: |
-          docker run --rm --entrypoint node activitypub:ci --version | grep -qx 'v26.13.1'
+          docker run --rm --entrypoint node activitypub:ci --version | grep -qx 'v26.15.1'
           docker run --rm --entrypoint sh activitypub:ci -c 'test -f /opt/activitypub/dist/app.js && test -f /licenses/LICENSE'
           docker run --rm --entrypoint sh activitypub-migrate:ci -c 'test -x /usr/bin/migrate && test -f /licenses/LICENSE'
           docker run --rm --entrypoint migrate activitypub-migrate:ci -version
