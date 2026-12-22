@@ -147,6 +147,8 @@ export function renderDemoRequestForm(choices: DemoRequestChoices, refused?: str
       'OUTLET_TYPE_LABEL',
       `<select name="outletType" required>${options(choices.outletTypes)}</select>`
     ) +
+    `<p>${escapeHtml(DEMO_EXPLAINER_WORDING)}</p>` +
+    `<p>${escapeHtml(DEMO_CONSENT_WORDING)}</p>` +
     '<p><button type="submit">SUBMIT_LABEL</button></p></form>'
   );
 }

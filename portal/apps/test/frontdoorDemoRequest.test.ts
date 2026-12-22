@@ -13,6 +13,7 @@ import {
 } from '../src/frontdoor/demoRequestPage.js';
 import { handleDemoRequest, type DemoRequestRequest } from '../src/frontdoor/demoRequestRoute.js';
 import type { LogoVerdictSource } from '../src/frontdoor/logoCheck.js';
+import { escapeHtml } from '../src/shell/html.js';
 
 const CHOICES: DemoRequestChoices = {
   themes: [{ slug: 'theme-one', label: 'THEME_ONE_LABEL' }],
@@ -141,6 +142,21 @@ describe('the demo request route', () => {
         explainerWording: DEMO_EXPLAINER_WORDING,
       },
     ]);
+  });
+
+  it('shows the visitor every wording it records, on the form and on a refused one', async () => {
+    const { deps, submitted, signedIn } = setup();
+    const form = await handleDemoRequest(signedIn({}, 'GET'), deps);
+    const refused = await handleDemoRequest(signedIn({ ...FORM, publicationName: '' }), deps);
+    expect(refused.status).toBe(422);
+    await handleDemoRequest(signedIn(FORM), deps);
+    expect(submitted).toHaveLength(1);
+    for (const { consentWording, explainerWording } of submitted) {
+      for (const wording of [consentWording, explainerWording]) {
+        expect(form.body).toContain(`<p>${escapeHtml(wording)}</p>`);
+        expect(refused.body).toContain(`<p>${escapeHtml(wording)}</p>`);
+      }
+    }
   });
 
   it('records the answer "no" to new to Ghost as false, with no import source', async () => {
