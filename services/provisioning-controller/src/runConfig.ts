@@ -13,10 +13,7 @@ import {
 } from './sshEntryConfig.js';
 import type { SshEntryConfig } from './sshEntryTransport.js';
 import { parsePromotionConfig, type PromotionConfig } from './promotionConfig.js';
-import {
-  parseStorageGatewayConfig,
-  type StorageGatewayConfig,
-} from './storageGatewayConfig.js';
+import { parseStorageGatewayConfig, type StorageGatewayConfig } from './storageGatewayConfig.js';
 
 /** What one deployment decides: where the files are and which program serves each entry point. */
 export interface RunConfig {

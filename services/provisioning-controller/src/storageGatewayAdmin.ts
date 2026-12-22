@@ -109,7 +109,10 @@ export function httpsWire(origin: URL, caFile: string): AdminWire {
             });
             res.on('end', () => {
               if (total > MAX_ANSWER_BYTES) return;
-              resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') });
+              resolve({
+                status: res.statusCode ?? 0,
+                body: Buffer.concat(chunks).toString('utf8'),
+              });
             });
             res.on('error', reject);
           }

@@ -19,14 +19,8 @@ function toStored(row: typeof credentials.$inferSelect): StoredCredential {
   return uploadCeilingMib === null ? { ...rest } : { ...rest, uploadCeilingMib };
 }
 
-export type {
-  DisableResult,
-  InsertResult,
-  NewCredential,
-  StoredCredential,
-} from './storeTypes.js';
+export type { DisableResult, InsertResult, NewCredential, StoredCredential } from './storeTypes.js';
 import type { DisableResult, InsertResult, NewCredential, StoredCredential } from './storeTypes.js';
-
 
 /**
  * Thrown at open when the database file is older than the last write this host

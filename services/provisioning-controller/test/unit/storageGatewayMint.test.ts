@@ -149,23 +149,23 @@ const loopbackWire: AdminWire = {
 function gatewayHandler() {
   return createAdminHandler(
     createAdminInterface({
-    auth: {
-      callerKeys: {
-        'provisioning-controller': publicKeyFromRaw(
-          Buffer.from(controller.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32))
-        ),
-        'erasure-job': publicKeyFromRaw(
-          Buffer.from(erasure.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32))
-        ),
+      auth: {
+        callerKeys: {
+          'provisioning-controller': publicKeyFromRaw(
+            Buffer.from(controller.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32))
+          ),
+          'erasure-job': publicKeyFromRaw(
+            Buffer.from(erasure.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32))
+          ),
+        },
+        replayWindowSeconds: 300,
+        nonces: createInMemoryNonceStore(),
+        processStartSeconds: Math.floor(Date.now() / 1000) - 3600,
+        nowMs: () => Date.now(),
       },
-      replayWindowSeconds: 300,
-      nonces: createInMemoryNonceStore(),
-      processStartSeconds: Math.floor(Date.now() / 1000) - 3600,
-      nowMs: () => Date.now(),
-    },
-    store: store as never,
-    master: MASTER,
-    logger: { admin: () => undefined },
+      store: store as never,
+      master: MASTER,
+      logger: { admin: () => undefined },
     })
   );
 }
@@ -241,7 +241,8 @@ const databaseHandOver: DatabaseHandOver = {
   discard: async () => undefined,
 };
 
-const TEMPLATE = 'GHOST_DB_PASSWORD=\nGHOST_STORAGE_GATEWAY_KEY_ID=\nGHOST_STORAGE_GATEWAY_SECRET=\n';
+const TEMPLATE =
+  'GHOST_DB_PASSWORD=\nGHOST_STORAGE_GATEWAY_KEY_ID=\nGHOST_STORAGE_GATEWAY_SECRET=\n';
 const S3_TEMPLATE = 'GHOST_DB_PASSWORD=\nGHOST_S3_ACCESS_KEY_ID=\nGHOST_S3_SECRET_ACCESS_KEY=\n';
 
 describe('mint-media-credential: a mint reaches the site secrets', () => {
@@ -284,7 +285,9 @@ describe('mint-media-credential: a lost answer', () => {
         await real.store(t, credential);
       },
     };
-    await expect(hostWith(dyingHandOver).run(mintRequest())).rejects.toThrow('the process died here');
+    await expect(hostWith(dyingHandOver).run(mintRequest())).rejects.toThrow(
+      'the process died here'
+    );
     expect(store.activeFor(FOLDER)).toHaveLength(1);
     expect(await real.has(TENANT)).toBe(false);
 
@@ -424,7 +427,10 @@ describe('mint-media-credential: nothing secret in any output', () => {
         },
       };
       const base = world.ports();
-      const ports = { ...base, hosts: { ...base.hosts, 'storage-gateway': hostWith(crashyHandOver) } };
+      const ports = {
+        ...base,
+        hosts: { ...base.hosts, 'storage-gateway': hostWith(crashyHandOver) },
+      };
 
       const failed = await executeOnboarding(APPROVAL.approvalId, ports);
       expect(failed.status).toBe('stopped');
@@ -477,9 +483,23 @@ describe('the configured chain: a parsed configuration reaches a mint at the gat
     const certPath = join(dir, 'gateway-cert.pem');
     const certKeyPath = join(dir, 'gateway-cert-key.pem');
     await execFile('openssl', [
-      'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
-      '-keyout', certKeyPath, '-out', certPath, '-days', '1', '-subj', '/CN=localhost',
-      '-addext', 'subjectAltName=DNS:localhost',
+      'req',
+      '-x509',
+      '-newkey',
+      'ec',
+      '-pkeyopt',
+      'ec_paramgen_curve:prime256v1',
+      '-nodes',
+      '-keyout',
+      certKeyPath,
+      '-out',
+      certPath,
+      '-days',
+      '1',
+      '-subj',
+      '/CN=localhost',
+      '-addext',
+      'subjectAltName=DNS:localhost',
     ]);
     const https = createHttpsServer(
       { key: readFileSync(certKeyPath), cert: readFileSync(certPath) },
@@ -509,7 +529,10 @@ describe('the configured chain: a parsed configuration reaches a mint at the gat
           sshConfigFile: '/etc/controller/ssh_config',
           jumpHops: [{ user: 'jumper', host: 'edge1.example.test' }],
           target: { user: 'tenant-entry', host: 'app1.example.test' },
-          inputs: { secretsFile: '/etc/controller/secrets.json', stackFile: '/etc/controller/stack.json' },
+          inputs: {
+            secretsFile: '/etc/controller/secrets.json',
+            stackFile: '/etc/controller/stack.json',
+          },
           sshProgram,
         },
         dbEntry: {
@@ -525,10 +548,14 @@ describe('the configured chain: a parsed configuration reaches a mint at the gat
       });
       const inputs = {} as TenantEntryInputs;
       const keys = {} as SlotKeys;
-      const hosts = await composeHostPorts(config, { PATH: '/usr/bin:/bin' }, {
-        tenantEntryInputs: inputs,
-        slotKeys: keys,
-      });
+      const hosts = await composeHostPorts(
+        config,
+        { PATH: '/usr/bin:/bin' },
+        {
+          tenantEntryInputs: inputs,
+          slotKeys: keys,
+        }
+      );
       expect(hosts['storage-gateway']).toBeInstanceOf(StorageGatewayHost);
 
       await hosts['storage-gateway'].run(mintRequest());
@@ -550,9 +577,23 @@ describe('the HTTPS wire to the gateway', () => {
     const certPath = join(dir, 'wire-cert.pem');
     const certKeyPath = join(dir, 'wire-cert-key.pem');
     await execFile('openssl', [
-      'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
-      '-keyout', certKeyPath, '-out', certPath, '-days', '1', '-subj', '/CN=localhost',
-      '-addext', 'subjectAltName=DNS:localhost',
+      'req',
+      '-x509',
+      '-newkey',
+      'ec',
+      '-pkeyopt',
+      'ec_paramgen_curve:prime256v1',
+      '-nodes',
+      '-keyout',
+      certKeyPath,
+      '-out',
+      certPath,
+      '-days',
+      '1',
+      '-subj',
+      '/CN=localhost',
+      '-addext',
+      'subjectAltName=DNS:localhost',
     ]);
     const https = createHttpsServer(
       { key: readFileSync(certKeyPath), cert: readFileSync(certPath) },
@@ -566,13 +607,20 @@ describe('the HTTPS wire to the gateway', () => {
     return { https, certPath, url };
   }
 
-  const request = { method: 'POST' as const, path: '/credentials', headers: {}, body: Buffer.alloc(0) };
+  const request = {
+    method: 'POST' as const,
+    path: '/credentials',
+    headers: {},
+    body: Buffer.alloc(0),
+  };
 
   it('refuses a CA file that others can write, by name, and sends nothing', async () => {
     const { https, certPath, url } = await servingCert(10);
     try {
       chmodSync(certPath, 0o666);
-      const failure = await httpsWire(url, certPath).send(request).catch((e: unknown) => e);
+      const failure = await httpsWire(url, certPath)
+        .send(request)
+        .catch((e: unknown) => e);
       expect(failure).toBeInstanceOf(Permanent);
       expect((failure as Error).message).toContain('other users can write it');
     } finally {

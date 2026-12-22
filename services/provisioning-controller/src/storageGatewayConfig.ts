@@ -70,8 +70,10 @@ export function parseStorageGatewayConfig(
   }
   const before = problems.length;
   const adminUrl = parseAdminUrl(value['adminUrl'], problems);
-  if (!isAbsolutePath(value['caFile'])) problems.push('storageGateway.caFile is not an absolute path');
-  if (!isAbsolutePath(value['keyFile'])) problems.push('storageGateway.keyFile is not an absolute path');
+  if (!isAbsolutePath(value['caFile']))
+    problems.push('storageGateway.caFile is not an absolute path');
+  if (!isAbsolutePath(value['keyFile']))
+    problems.push('storageGateway.keyFile is not an absolute path');
   const ceiling = value['uploadCeilingMib'];
   if (
     typeof ceiling !== 'number' ||

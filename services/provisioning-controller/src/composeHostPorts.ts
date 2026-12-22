@@ -72,7 +72,10 @@ export async function composeHostPorts(
   const withGateway = (ports: HostPorts): HostPorts =>
     config.storageGateway === undefined || gatewayHandOver === undefined
       ? ports
-      : { ...ports, 'storage-gateway': storageGatewayHostFor(config.storageGateway, gatewayHandOver) };
+      : {
+          ...ports,
+          'storage-gateway': storageGatewayHostFor(config.storageGateway, gatewayHandOver),
+        };
   const ssh = config.sshEntry;
   if (ssh === undefined) return withGateway(commands);
 
