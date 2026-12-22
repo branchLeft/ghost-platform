@@ -7,7 +7,7 @@ import {
   PortalDbReader,
   slotNameOf,
 } from '../../src/index.js';
-import { readRegisterRows } from '../../src/dbReaders.js';
+import { PROVISIONING_API_ROLE, readRegisterRows } from '../../src/dbReaders.js';
 import { invalidFields } from '../../src/validate.js';
 import { databaseError, FakePool } from '../support/fakePool.js';
 
@@ -302,15 +302,17 @@ describe('slotNameOf', () => {
 });
 
 describe('the register read the provisioning API admits tenants from', () => {
-  it('is one fixed read-only statement as the controller role, with no value in it', async () => {
-    const pool = new FakePool(() => [{ tenant_id: TENANT, kind: 'REAL', host: null, slot: null }]);
-    const rows = await readRegisterRows(new PortalDbReader(pool), 10_000);
+  it("is one fixed read-only statement as the API's own role, with no value in it", async () => {
+    const pool = new FakePool(() => [
+      { tenant_id: TENANT, kind: 'REAL', host: null, slot: null, demo_id: null },
+    ]);
+    const rows = await readRegisterRows(new PortalDbReader(pool, PROVISIONING_API_ROLE), 10_000);
     expect(rows).toHaveLength(1);
     expect(pool.log).toEqual([
       'BEGIN READ ONLY',
-      `SET LOCAL ROLE ${CONTROLLER_ROLE}`,
+      'SET LOCAL ROLE portal_provisioning_api',
       expect.stringMatching(
-        /^SELECT r\.tenant_id, r\.kind, r\.host, r\.slot FROM portal\.tenant_register r\s+ORDER BY r\.tenant_id LIMIT 10001$/
+        /^SELECT r\.tenant_id, r\.kind, r\.host, r\.slot, r\.demo_id FROM portal\.tenant_register r\s+ORDER BY r\.tenant_id LIMIT 10001$/
       ),
       'COMMIT',
     ]);

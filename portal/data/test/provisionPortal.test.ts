@@ -91,7 +91,7 @@ describe('the provisioning lifecycle', () => {
     expect(result.code).toBe(0);
     expect(result.out).toEqual([
       'pre-check passed: no difference from the manifest',
-      `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_documents_reader, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${PROVISIONING_API}, ${MIGRATOR}`,
+      `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_provisioning_api, portal_documents_reader, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${PROVISIONING_API}, ${MIGRATOR}`,
       `created database ${PROV_DB}`,
       'applied migration 0000_binding_functions',
       'applied migration 0001_tenant_register',
@@ -125,6 +125,7 @@ describe('the provisioning lifecycle', () => {
       'applied migration 0029_tenant_signup',
       'applied migration 0030_signup_expiry',
       'applied migration 0031_controller_fact',
+      'applied migration 0032_controller_fact',
       // The post-check ran as the migrator, which cannot read everything: it
       // names, per mechanism, what it did not observe.
       expect.stringMatching(new RegExp(`^not observed as ${MIGRATOR}, M01: `)),
@@ -591,7 +592,7 @@ describe('the provisioning lifecycle', () => {
     const before = await stateSnapshot();
     const result = await run();
     expect(result.code).toBe(1);
-    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 33 \(f00d\)/);
+    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 34 \(f00d\)/);
     expect(await stateSnapshot()).toEqual(before);
   });
 
@@ -611,7 +612,7 @@ describe('the provisioning lifecycle', () => {
     const major = await serverMajor();
     expect(result.err.at(-1)).toBe(
       'provision failed: refused: 16 difference(s) from the manifest; already done by this run: ' +
-        `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_documents_reader, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${PROVISIONING_API}, ${MIGRATOR}; ` +
+        `created portal_tenant, portal_owner, portal_provisioner, portal_prospect, portal_controller, portal_provisioning_api, portal_documents_reader, ${TENANT}, ${OWNER}, ${PROVISIONER}, ${PROSPECT}, ${CONTROLLER}, ${DOCUMENTS_READER}, ${PROVISIONING_API}, ${MIGRATOR}; ` +
         `created database ${PROV_DB} (empty)` +
         (major < 15 ? `; handed schema public of ${PROV_DB} to ${MIGRATOR}` : '')
     );
@@ -826,6 +827,7 @@ describe("the replay of drizzle's migrator", () => {
       'CREATE ROLE portal_provisioner NOLOGIN',
       'CREATE ROLE portal_prospect NOLOGIN',
       'CREATE ROLE portal_controller NOLOGIN',
+      'CREATE ROLE portal_provisioning_api NOLOGIN',
       'CREATE ROLE portal_documents_reader NOLOGIN'
     );
   }, 60000);

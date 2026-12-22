@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { moveApproval } from '../../../data/src/schema.js';
 import { startRig, type Rig } from './rig.js';
 import { seedDocumentSet } from './steps/documents.js';
 import {
@@ -11,6 +12,7 @@ import {
   FRONTDOOR_WALK,
   JOURNEY,
   MODERATION_SETTINGS_WALK,
+  NO_TRIAL_JOURNEY,
   OWNER_PUBLISHES_DOCUMENT_WALK,
   PROFESSIONAL_JOURNEY,
   REFUSED_JOURNEY,
@@ -117,10 +119,29 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
     }
     // The tenant's own id, from the portal's home; nothing from a request chose it.
     await context.pages.tenant.goto(`${rigOf().portalOrigin}/`);
-    expect(await context.pages.tenant.locator('body').innerText()).toContain(rigOf().demoTenantId);
+    const { customerTenantId, customerDemoId, ownerDb, adminDb } = rigOf();
+    expect(await context.pages.tenant.locator('body').innerText()).toContain(customerTenantId);
+    // One click left one approval and the move it starts, of the trial the customer came from.
+    const approvals = await ownerDb.approvalsOf(customerTenantId);
+    expect(approvals).toHaveLength(1);
+    expect(await adminDb.select().from(moveApproval)).toMatchObject([
+      {
+        approvalId: approvals[0]?.approvalId,
+        tenantId: customerTenantId,
+        demoId: customerDemoId,
+        state: 'live',
+      },
+    ]);
     // Both portals' shared header wraps: no page is wider than the window, at a phone width and at a desktop one.
     await expectFitsWindow(context.pages.tenant, `${rigOf().portalOrigin}/`);
     await expectFitsWindow(context.pages.owner, `${rigOf().consoleOrigin}/`);
+  });
+
+  it('a tenant with no trial is refused at Approve by name, and neither the API nor the database records it', async () => {
+    await rigOf().requestAsDemoSlot();
+    const context = await journeyContext();
+    const results = await walk(NO_TRIAL_JOURNEY, context, `${OUT}/no-trial-refused`);
+    expect(results.map((r) => r.id)).toEqual(NO_TRIAL_JOURNEY.map((s) => s.id));
   });
 
   it('control: with Approve skipped, the Essentials site screen shows the demo placeholder and the walk fails', async () => {

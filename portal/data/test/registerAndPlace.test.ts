@@ -4,7 +4,7 @@ import { NoPlacementCapacityError, type EstateSettings } from '../src/estatePlac
 import { EntryRefusedError, OwnerDb, PLACEMENT_LOCK_KEY } from '../src/owner/index.js';
 import type { TenantEntry } from '../src/registerPlacement.js';
 import { account, tenantRegister } from '../src/schema.js';
-import { TENANT_A, createFixture, type Fixture, seedApproval } from './helpers.js';
+import { TENANT_A, createFixture, linkTrial, type Fixture, seedApproval } from './helpers.js';
 import { holdTransaction, type HeldTransaction } from './heldTransaction.js';
 import { cleanupSabotageTmp, importSabotaged } from './sourceSabotage.js';
 
@@ -131,6 +131,7 @@ async function waitingForAPlace(): Promise<{
     tenantName: one.name,
   });
   await owner.markPaid(one.tenantId, `INV-${one.name}`);
+  await linkTrial(fx, one.tenantId);
   return {
     tenantId: one.tenantId,
     approval: {
@@ -312,6 +313,7 @@ describe('a row that sign-up made is never overwritten', () => {
       tenantName: one.name,
     });
     await owner.markPaid(one.tenantId, `INV-${one.name}`);
+    await linkTrial(fx, one.tenantId);
     return one;
   }
 
