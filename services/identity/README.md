@@ -319,7 +319,7 @@ flow; checks that Zitadel refuses organisation A's user a token for organisation
 B; and checks that a real console token is refused by the portal check and the
 reverse. Tokens are signature-verified against the instance's published keys.
 It then removes the containers and volumes. It needs Docker and creates nothing
-in any cloud.
+in any cloud. CI runs it in the `real-zitadel` job of `identity-ci.yml`.
 
 ## Known limits
 
