@@ -322,9 +322,9 @@ and an invitation are proven again (`test-local/upgrade.local.test.ts`). The log
 records how long each start took.
 
 A probe then starts the previous version on the upgraded database, with nothing
-restored. If it becomes ready, the proof runs the reconciler's check, a password
-reset and an invitation there, one line each, and a last line that says whether
-all three were yes. Each answer is recorded; none of them fails the script.
+restored. If it becomes ready, the proof runs a sign-in, the reconciler's check, a
+password reset and an invitation there, one line each, and a last line that says
+whether all four were yes. Each answer is recorded; none of them fails the script.
 
 The rehearsal then goes back: it restores the copy, starts the previous version
 on it, and proves that the person made before the upgrade signs in while the
