@@ -29,6 +29,8 @@ const KEY_ID = /^[A-Z0-9]{16,64}$/;
 /** The gateway's secret is 32 bytes, unpadded base64url: 43 characters. */
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const TIMEOUT_MS = 30_000;
+/** A PEM certificate block somewhere in the CA file. */
+const CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/;
 /** The most an answer may be: the gateway's answers are a few hundred bytes. */
 export const MAX_ANSWER_BYTES = 64 * 1024;
 
@@ -84,6 +86,10 @@ export function httpsWire(origin: URL, caFile: string): AdminWire {
         if (e instanceof TrustedFileError) throw new PermanentStepError(e.message);
         throw e;
       });
+      if (!CERTIFICATE.test(ca)) {
+        // Named before any connection: with no CA the client would fall back to the system's trust.
+        throw new PermanentStepError(`${caFile} holds no certificate`);
+      }
       return new Promise<AdminWireReply>((resolve, reject) => {
         const out = httpsRequest(
           {
