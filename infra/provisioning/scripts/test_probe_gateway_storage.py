@@ -37,7 +37,9 @@ _spec.loader.exec_module(probe)
 OWNER_ID, OWNER_SECRET = "OWNERKEYID00000000A", "ownerSecretValue0123456789abcdef"
 FENCE_ID, FENCE_SECRET = "FENCEKEYID00000000B", "fenceSecretValue0123456789abcdef"
 NBG1_HOST, FSN1_HOST = "nbg1.storage.example.invalid", "fsn1.storage.example.invalid"
-NBG1_BUCKET, FSN1_BUCKET = "branchleft-gw-probe-nbg1", "branchleft-gw-probe-fsn1"
+RUN_ID = "test0001"
+NBG1_BUCKET = f"branchleft-gw-probe-{RUN_ID}-target"
+FSN1_BUCKET = f"branchleft-gw-probe-{RUN_ID}-control"
 OWNER_PROJECT, FENCE_PROJECT = "1111", "4242"
 XML_ERROR = "<Error><Code>{}</Code></Error>"
 
@@ -56,6 +58,12 @@ class Behaviour:
     truncate_matching: str = ""
     unknown_keys: bool = False
     policy_unreadable: bool = False
+    create_refused: bool = False
+    create_conflict: bool = False
+    delete_refused: bool = False
+    delete_unavailable: bool = False
+    unavailable_at: str = ""
+    complete_internal: bool = False
 
 
 FOREIGN_POLICY = {
@@ -75,6 +83,7 @@ FOREIGN_POLICY = {
 class FakeState:
     def __init__(self, bucket: str, behaviour: Behaviour) -> None:
         self.bucket = bucket
+        self.exists = False
         self.behaviour = behaviour
         self.objects: dict[str, bytes] = {}
         self.writer: dict[str, str] = {}
@@ -156,7 +165,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 200,
                 f"<ListAllMyBucketsResult><Owner><ID>p{project}</ID></Owner></ListAllMyBucketsResult>".encode(),
             )
-        if bucket != state.bucket:
+        if bucket == state.bucket and key is None and not query and self.command in (
+            "PUT",
+            "HEAD",
+            "DELETE",
+        ):
+            return self.bucket_lifecycle(who)
+        if bucket != state.bucket or not state.exists:
             return self.error(404, "NoSuchBucket")
         if "policy" in query:
             if who != "owner":
@@ -186,6 +201,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.bucket_level(query)
         return self.object_level(who, key, query, body)
 
+    def bucket_lifecycle(self, who: str) -> None:
+        state, behaviour = self.server.state, self.server.state.behaviour
+        with state.lock:
+            if self.command == "HEAD":
+                return self.reply(200 if state.exists else 404)
+            if who != "owner":
+                return self.error(403, "AccessDenied")
+            if self.command == "PUT":
+                if behaviour.create_refused:
+                    return self.error(403, "AccessDenied")
+                if state.exists or behaviour.create_conflict:
+                    return self.error(409, "BucketAlreadyOwnedByYou")
+                state.exists = True
+                return self.reply(200)
+            if not state.exists:
+                return self.error(404, "NoSuchBucket")
+            if behaviour.delete_refused:
+                return self.error(403, "AccessDenied")
+            if behaviour.delete_unavailable:
+                return self.error(503, "ServiceUnavailable")
+            if state.objects or state.policy is not None:
+                return self.error(409, "BucketNotEmpty")
+            state.exists = False
+            return self.reply(204)
+
     def bucket_level(self, query: dict[str, list[str]]) -> None:
         state = self.server.state
         if self.command == "HEAD":
@@ -201,13 +241,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
         document += f"<IsTruncated>{truncated}</IsTruncated>"
         return self.reply(200, (document + "</ListBucketResult>").encode())
 
+    def step(self, query: dict[str, list[str]]) -> str:
+        if "uploads" in query and self.command == "POST":
+            return "create"
+        if "partNumber" in query:
+            return "part"
+        if "uploadId" in query and self.command == "POST":
+            return "complete"
+        if self.command == "PUT" and "x-amz-checksum-crc32" not in {
+            name.lower() for name in self.headers
+        }:
+            return "plain"
+        return ""
+
     def object_level(
         self, who: str, key: str, query: dict[str, list[str]], body: bytes
     ) -> None:
         state, behaviour = self.server.state, self.server.state.behaviour
+        step = self.step(query)
+        if behaviour.unavailable_at and step == behaviour.unavailable_at:
+            return self.error(503, "ServiceUnavailable")
         if "uploads" in query and self.command == "POST":
             if behaviour.reject_multipart_at == "create":
-                return self.error(501, "NotImplemented")
+                return self.error(400, "InvalidRequest")
             with state.lock:
                 upload = f"upload-{len(state.uploads) + 1}"
                 state.uploads[upload] = {}
@@ -223,6 +279,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200)
         if "uploadId" in query and self.command == "POST":
             if behaviour.reject_multipart_at == "complete":
+                return self.error(400, "InvalidPart")
+            if behaviour.complete_internal:
                 return self.reply(200, XML_ERROR.format("InternalError").encode())
             with state.lock:
                 pieces = state.uploads.pop(query["uploadId"][0])
@@ -361,6 +419,7 @@ class Fakes:
         dwell: float = 60.0,
         ack: float = 0.3,
     ) -> probe.Context:
+        self.states[location].exists = True
         ctx = probe.build_context(
             self.site(location),
             self.wire(location, wire_class),
@@ -379,10 +438,8 @@ def fake_env() -> dict[str, str]:
     return {
         "T_ENDPOINT": NBG1_HOST,
         "T_LOCATION": "nbg1",
-        "T_BUCKET": NBG1_BUCKET,
         "C_ENDPOINT": FSN1_HOST,
         "C_LOCATION": "fsn1",
-        "C_BUCKET": FSN1_BUCKET,
         "O_ID": OWNER_ID,
         "O_SECRET": OWNER_SECRET,
         "F_ID": FENCE_ID,
@@ -393,10 +450,8 @@ def fake_env() -> dict[str, str]:
 ARGV = [
     "--target-endpoint-env", "T_ENDPOINT",
     "--target-location-env", "T_LOCATION",
-    "--target-bucket-env", "T_BUCKET",
     "--control-endpoint-env", "C_ENDPOINT",
     "--control-location-env", "C_LOCATION",
-    "--control-bucket-env", "C_BUCKET",
     "--owner-key-id-env", "O_ID",
     "--owner-secret-env", "O_SECRET",
     "--fence-key-id-env", "F_ID",
@@ -420,6 +475,7 @@ def run_main(
         V6_OK,
         fakes.time.clock,
         fakes.time.sleep,
+        run_id=RUN_ID,
     )
     return code, out.getvalue(), err.getvalue()
 
@@ -583,11 +639,11 @@ class WriteAndAbandonTests(unittest.TestCase):
         outcome = probe.probe_write_and_abandon(Fakes(self, Behaviour()).context())
         self.assertEqual(outcome.verdict, probe.PASS, outcome.reason)
 
-    def test_unanswered_writes_fail_and_report_the_commit(self) -> None:
+    def test_unanswered_writes_are_inconclusive_and_report_the_commit(self) -> None:
         outcome = probe.probe_write_and_abandon(
             Fakes(self, Behaviour(ack_delay=1.5)).context()
         )
-        self.assertEqual(outcome.verdict, probe.FAIL)
+        self.assertEqual(outcome.verdict, probe.INCONCLUSIVE)
         self.assertIn("committed", outcome.answer)
 
     def test_a_damaged_abandoned_object_fails(self) -> None:
@@ -642,7 +698,7 @@ class EndToEndTests(unittest.TestCase):
         fakes = Fakes(self, Behaviour(), Behaviour(head_missing_status=403))
         code, out, err = run_main(self, fakes)
         lines = out.splitlines()
-        self.assertEqual(code, 0, err)
+        self.assertEqual(code, probe.EXIT_FAILED, err)
         self.assertEqual(verdict_of(lines, "nbg1 head-missing"), probe.PASS)
         self.assertEqual(verdict_of(lines, "fsn1 head-missing"), probe.FAIL)
         self.assertEqual(verdict_of(lines, "compare head-missing"), probe.PASS)
@@ -677,6 +733,7 @@ class EndToEndTests(unittest.TestCase):
         for state in fakes.states.values():
             self.assertEqual(state.objects, {})
             self.assertIsNone(state.policy)
+            self.assertFalse(state.exists)
 
     def test_no_value_reaches_the_output_or_the_wire(self) -> None:
         fakes = Fakes(self, Behaviour())
@@ -700,83 +757,8 @@ class EndToEndTests(unittest.TestCase):
                 self.assertNotIn(FENCE_SECRET.encode(), blob)
 
 
-class ThrowawayGuardTests(unittest.TestCase):
-    def untouched(self, fakes: Fakes) -> None:
-        for state in fakes.states.values():
-            self.assertEqual(state.writes, [])
-
-    def test_a_bucket_without_the_marker_is_refused_before_any_request(self) -> None:
-        for side in ("T_BUCKET", "C_BUCKET"):
-            with self.subTest(side=side):
-                fakes = Fakes(self, Behaviour())
-                env = fake_env()
-                env[side] = "production-media-bucket"
-                code, out, err = run_main(self, fakes, env)
-                self.assertEqual(code, probe.EXIT_CONFIG)
-                self.assertEqual(out, "")
-                self.assertIn("throwaway marker", err)
-                self.assertNotIn("production-media-bucket", err)
-                self.untouched(fakes)
-                for state in fakes.states.values():
-                    self.assertEqual(state.seen_bytes, [])
-
-    def test_a_bucket_that_already_has_a_policy_is_refused_and_not_written(
-        self,
-    ) -> None:
-        for held in ("nbg1", "fsn1"):
-            with self.subTest(held=held):
-                fakes = Fakes(self, Behaviour())
-                fakes.states[held].policy = json.loads(json.dumps(FOREIGN_POLICY))
-                code, out, err = run_main(self, fakes)
-                self.assertEqual(code, probe.EXIT_NOT_THROWAWAY)
-                self.assertEqual(out, "")
-                self.assertIn("already has a bucket policy", err)
-                self.assertIn("nothing was written", err)
-                self.untouched(fakes)
-                self.assertEqual(fakes.states[held].policy, FOREIGN_POLICY)
-
-    def test_a_bucket_holding_a_foreign_key_is_refused_and_not_written(self) -> None:
-        for held in ("nbg1", "fsn1"):
-            with self.subTest(held=held):
-                fakes = Fakes(self, Behaviour())
-                fakes.states[held].objects["customer/file.bin"] = b"keep"
-                code, out, err = run_main(self, fakes)
-                self.assertEqual(code, probe.EXIT_NOT_THROWAWAY)
-                self.assertEqual(out, "")
-                self.assertIn("outside the probe prefix", err)
-                self.untouched(fakes)
-                self.assertEqual(
-                    fakes.states[held].objects, {"customer/file.bin": b"keep"}
-                )
-
-    def test_a_policy_that_cannot_be_read_is_refused_not_assumed_absent(self) -> None:
-        fakes = Fakes(self, Behaviour(policy_unreadable=True))
-        code, _, err = run_main(self, fakes)
-        self.assertEqual(code, probe.EXIT_NOT_THROWAWAY)
-        self.assertIn("policy could not be read", err)
-        self.untouched(fakes)
-
-    def test_a_listing_that_may_be_cut_short_is_refused(self) -> None:
-        fakes = Fakes(self, Behaviour())
-        ctx = fakes.context()
-        for number in range(probe.PREFLIGHT_PAGE_KEYS + 1):
-            fakes.states["nbg1"].objects[ctx.key(f"k{number:04d}")] = b""
-        reason = probe.preflight(ctx)
-        self.assertIsNotNone(reason)
-        self.assertIn("more keys than one bounded page", reason or "")
-
-    def test_a_clean_bucket_with_only_the_probe_prefix_passes(self) -> None:
-        fakes = Fakes(self, Behaviour())
-        ctx = fakes.context()
-        fakes.states["nbg1"].objects[ctx.key("left", "over")] = b""
-        self.assertIsNone(probe.preflight(ctx))
-
-    def test_the_refusal_names_no_bucket_endpoint_or_key(self) -> None:
-        fakes = Fakes(self, Behaviour())
-        fakes.states["nbg1"].policy = json.loads(json.dumps(FOREIGN_POLICY))
-        _, out, err = run_main(self, fakes)
-        for value in (NBG1_BUCKET, FSN1_BUCKET, NBG1_HOST, OWNER_SECRET, OWNER_ID):
-            self.assertNotIn(value, out + err)
+class PolicyOwnershipTests(unittest.TestCase):
+    """The fence policy is removed only when it is the one this run wrote."""
 
     def test_a_policy_that_appears_before_the_write_is_not_replaced(self) -> None:
         fakes = Fakes(self, Behaviour())
@@ -816,6 +798,235 @@ class ThrowawayGuardTests(unittest.TestCase):
         self.assertEqual(left, [])
         self.assertIsNone(fakes.states["nbg1"].policy)
         self.assertGreater(removed, 0)
+
+
+class PreflightTests(unittest.TestCase):
+    """The clean-bucket reads, run on a bucket the run has just made."""
+
+    def test_a_bucket_that_already_has_a_policy_is_not_clean(self) -> None:
+        fakes = Fakes(self, Behaviour())
+        fakes.states["nbg1"].policy = json.loads(json.dumps(FOREIGN_POLICY))
+        reason = probe.preflight(fakes.context())
+        self.assertEqual(reason, "the bucket already has a bucket policy")
+
+    def test_a_bucket_holding_a_foreign_key_is_not_clean(self) -> None:
+        fakes = Fakes(self, Behaviour())
+        fakes.states["nbg1"].objects["customer/file.bin"] = b"keep"
+        self.assertIn("outside the probe prefix", probe.preflight(fakes.context()) or "")
+
+    def test_a_policy_that_cannot_be_read_is_not_assumed_absent(self) -> None:
+        fakes = Fakes(self, Behaviour(policy_unreadable=True))
+        self.assertIn("policy could not be read", probe.preflight(fakes.context()) or "")
+
+    def test_a_listing_that_may_be_cut_short_is_refused(self) -> None:
+        fakes = Fakes(self, Behaviour())
+        ctx = fakes.context()
+        for number in range(probe.PREFLIGHT_PAGE_KEYS + 1):
+            fakes.states["nbg1"].objects[ctx.key(f"k{number:04d}")] = b""
+        reason = probe.preflight(ctx)
+        self.assertIsNotNone(reason)
+        self.assertIn("more keys than one bounded page", reason or "")
+
+    def test_a_clean_bucket_with_only_the_probe_prefix_passes(self) -> None:
+        fakes = Fakes(self, Behaviour())
+        ctx = fakes.context()
+        fakes.states["nbg1"].objects[ctx.key("left", "over")] = b""
+        self.assertIsNone(probe.preflight(ctx))
+
+
+class BucketLifecycleTests(unittest.TestCase):
+    """The run makes its two buckets with the owner key and deletes them at the end."""
+
+    def interrupt(self, seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    def test_the_run_makes_both_buckets_and_deletes_them(self) -> None:
+        fakes = Fakes(self, Behaviour())
+        code, out, _ = run_main(self, fakes)
+        self.assertEqual(code, probe.EXIT_OK, out)
+        for location, bucket in (("nbg1", NBG1_BUCKET), ("fsn1", FSN1_BUCKET)):
+            state = fakes.states[location]
+            self.assertTrue(bucket.startswith(probe.BUCKET_MARKER))
+            self.assertIn(f"PUT /{bucket}", state.writes)
+            self.assertFalse(state.exists)
+            self.assertEqual(state.objects, {})
+            self.assertIsNone(state.policy)
+        self.assertIn("bucket nbg1: created for this run and deleted", out)
+        self.assertIn("bucket fsn1: created for this run and deleted", out)
+
+    def test_a_bucket_that_already_exists_is_refused_and_never_touched(self) -> None:
+        fakes = Fakes(self, Behaviour())
+        held = fakes.states["nbg1"]
+        held.exists = True
+        held.objects["customer/file.bin"] = b"keep"
+        held.policy = json.loads(json.dumps(FOREIGN_POLICY))
+        code, out, err = run_main(self, fakes)
+        self.assertEqual(code, probe.EXIT_NOT_THROWAWAY)
+        self.assertIn("already exists", err)
+        self.assertNotIn(NBG1_BUCKET, err)
+        self.assertTrue(held.exists)
+        self.assertEqual(held.objects, {"customer/file.bin": b"keep"})
+        self.assertEqual(held.policy, FOREIGN_POLICY)
+        self.assertEqual([w for w in held.writes if w.startswith("DELETE")], [])
+        self.assertFalse(fakes.states["fsn1"].exists)
+        self.assertTrue(out.splitlines()[-1].startswith("run it again"))
+
+    def test_a_create_that_conflicts_after_the_check_is_refused_not_deleted(
+        self,
+    ) -> None:
+        fakes = Fakes(self, Behaviour(create_conflict=True))
+        code, out, err = run_main(self, fakes)
+        self.assertEqual(code, probe.EXIT_NOT_THROWAWAY, err)
+        self.assertIn("already exists", err)
+        held = fakes.states["nbg1"]
+        self.assertEqual([w for w in held.writes if w.startswith("DELETE")], [])
+        self.assertTrue(out.splitlines()[-1].startswith("run it again"))
+
+    def test_a_supplier_that_refuses_to_create_is_a_failure_not_a_pass(self) -> None:
+        fakes = Fakes(self, Behaviour(create_refused=True))
+        code, out, err = run_main(self, fakes)
+        self.assertEqual(code, probe.EXIT_FAILED)
+        self.assertIn("refused to create", err)
+        self.assertTrue(out.splitlines()[-1].startswith("something failed"))
+        self.assertEqual([w for w in fakes.states["nbg1"].writes if "DELETE" in w], [])
+
+    def test_a_bucket_the_supplier_will_not_delete_is_named_and_not_a_pass(
+        self,
+    ) -> None:
+        fakes = Fakes(self, Behaviour(delete_refused=True))
+        code, out, err = run_main(self, fakes)
+        self.assertEqual(code, probe.EXIT_FAILED)
+        lines = out.splitlines()
+        leftover = [ln for ln in lines if ln.startswith("bucket nbg1: NOT deleted")]
+        self.assertEqual(len(leftover), 1, out)
+        self.assertIn(NBG1_BUCKET, leftover[0])
+        self.assertTrue(lines[-1].startswith("something failed"), lines[-1])
+        self.assertIn(NBG1_BUCKET, lines[-1])
+
+    def test_a_5xx_on_the_bucket_delete_is_run_again_and_names_the_bucket(self) -> None:
+        fakes = Fakes(self, Behaviour(delete_unavailable=True))
+        code, out, _ = run_main(self, fakes)
+        self.assertEqual(code, probe.EXIT_RUN_AGAIN)
+        lines = out.splitlines()
+        self.assertIn(NBG1_BUCKET, lines[-1])
+        self.assertTrue(lines[-1].startswith("run it again"), lines[-1])
+        self.assertIn("bucket nbg1: NOT deleted", out)
+
+    def test_an_interrupted_run_still_deletes_its_buckets(self) -> None:
+        fakes = Fakes(self, Behaviour(policy_lag=3))
+        by_host = {fakes.hosts[loc]: loc for loc in fakes.hosts}
+        out, err = io.StringIO(), io.StringIO()
+        code = probe.main(
+            ARGV,
+            fake_env(),
+            out,
+            err,
+            lambda site: fakes.wire(by_host[site.endpoint]),
+            V6_OK,
+            fakes.time.clock,
+            self.interrupt,
+            run_id=RUN_ID,
+        )
+        self.assertEqual(code, probe.EXIT_RUN_AGAIN)
+        for state in fakes.states.values():
+            self.assertFalse(state.exists)
+            self.assertEqual(state.objects, {})
+            self.assertIsNone(state.policy)
+        self.assertIn("interrupted", out.getvalue())
+        self.assertTrue(out.getvalue().splitlines()[-1].startswith("run it again"))
+
+    def test_a_probe_that_raises_still_deletes_its_buckets(self) -> None:
+        fakes = Fakes(self, Behaviour())
+        def boom(ctx: object) -> probe.Outcome:
+            raise RuntimeError("boom")
+
+        probes = tuple(
+            (name, boom if name == "head-missing" else fn) for name, fn in probe.PROBES
+        )
+        with mock.patch.object(probe, "PROBES", probes):
+            code, out, _ = run_main(self, fakes)
+        self.assertEqual(code, probe.EXIT_RUN_AGAIN)
+        for state in fakes.states.values():
+            self.assertFalse(state.exists)
+        self.assertIn("bucket nbg1: created for this run and deleted", out)
+
+
+class VerdictTests(unittest.TestCase):
+    def last_line(self, fakes: Fakes, **kwargs: object) -> tuple[int, str]:
+        code, out, _ = run_main(self, fakes, **kwargs)  # type: ignore[arg-type]
+        return code, out.splitlines()[-1]
+
+    def test_everything_passing_says_all_proven_and_names_limit_counting(self) -> None:
+        code, last = self.last_line(Fakes(self, Behaviour()))
+        self.assertEqual(code, probe.EXIT_OK)
+        self.assertTrue(last.startswith("all proven"), last)
+        self.assertIn("limit-counting is not measured", last)
+
+    def test_a_failure_says_something_failed(self) -> None:
+        code, last = self.last_line(
+            Fakes(self, Behaviour(), Behaviour(head_missing_status=403))
+        )
+        self.assertEqual(code, probe.EXIT_FAILED)
+        self.assertTrue(last.startswith("something failed"), last)
+
+    def test_an_inconclusive_measurement_says_run_it_again(self) -> None:
+        code, last = self.last_line(Fakes(self, Behaviour(unavailable_at="plain")))
+        self.assertEqual(code, probe.EXIT_RUN_AGAIN)
+        self.assertTrue(last.startswith("run it again"), last)
+
+    def test_every_location_line_for_ipv6_says_it_measures_this_machine(self) -> None:
+        _, out, _ = run_main(self, Fakes(self, Behaviour()))
+        ipv6 = [ln for ln in out.splitlines() if ln.split()[:2] in (["nbg1", "ipv6"], ["fsn1", "ipv6"])]
+        self.assertEqual(len(ipv6), 2)
+        for line in ipv6:
+            self.assertIn("from this machine", line)
+
+
+class TransientAnswerTests(unittest.TestCase):
+    """A timeout, a dropped connection or a 5xx is never a FAIL and never a pass."""
+
+    def test_a_503_on_each_upload_step_is_inconclusive(self) -> None:
+        for step in ("plain", "create", "part", "complete"):
+            with self.subTest(step=step):
+                outcome = probe.probe_upload_no_crc32(
+                    Fakes(self, Behaviour(unavailable_at=step)).context()
+                )
+                self.assertEqual(outcome.verdict, probe.INCONCLUSIVE, outcome.reason)
+
+    def test_an_internal_error_inside_a_200_completion_is_inconclusive(self) -> None:
+        outcome = probe.probe_upload_no_crc32(
+            Fakes(self, Behaviour(complete_internal=True)).context()
+        )
+        self.assertEqual(outcome.verdict, probe.INCONCLUSIVE, outcome.reason)
+
+    def test_a_refused_upload_step_is_still_a_fail(self) -> None:
+        outcome = probe.probe_upload_no_crc32(
+            Fakes(self, Behaviour(reject_multipart_at="part")).context()
+        )
+        self.assertEqual(outcome.verdict, probe.FAIL)
+
+    def test_a_5xx_over_ipv6_is_inconclusive(self) -> None:
+        network = StubNetwork(["2001:db8::1"], probe.Reply(503, "ServiceUnavailable"))
+        outcome = probe.probe_ipv6(Fakes(self, Behaviour()).context(network=network))
+        self.assertEqual(outcome.verdict, probe.INCONCLUSIVE)
+
+    def test_a_timeout_on_every_write_is_inconclusive_with_the_read_back(self) -> None:
+        outcome = probe.probe_write_and_abandon(
+            Fakes(self, Behaviour(ack_delay=1.5)).context()
+        )
+        self.assertEqual(outcome.verdict, probe.INCONCLUSIVE)
+        self.assertIn("committed", outcome.answer)
+
+
+class RunLevelTransientTests(unittest.TestCase):
+    def test_a_503_during_upload_gives_run_again_not_failed(self) -> None:
+        fakes = Fakes(self, Behaviour(unavailable_at="plain"))
+        code, out, _ = run_main(self, fakes)
+        self.assertEqual(code, probe.EXIT_RUN_AGAIN)
+        self.assertIn("nbg1 upload-no-crc32 INCONCLUSIVE", out)
+        self.assertNotIn("upload-no-crc32 FAIL", out)
+        for state in fakes.states.values():
+            self.assertFalse(state.exists)
 
 
 class CompatibilityTests(unittest.TestCase):
@@ -867,7 +1078,7 @@ class HygieneTests(unittest.TestCase):
         fakes = Fakes(self, Behaviour())
         code, out, err = run_main(self, fakes, env, argv)
         self.assertEqual(code, 2)
-        self.assertEqual(out, "")
+        self.assertTrue(out.splitlines()[-1].startswith("run it again"))
         return err
 
     def test_an_unset_variable_is_refused_without_naming_its_value(self) -> None:
@@ -919,7 +1130,7 @@ class HygieneTests(unittest.TestCase):
         lines = probe.render(
             "nbg1", "fsn1",
             {n: outcome for n in probe.PROBE_NAMES}, {n: outcome for n in probe.PROBE_NAMES},
-            {"nbg1": (1, []), "fsn1": (1, [])}, "r",
+            {"nbg1": (1, []), "fsn1": (1, [])},
         )  # fmt: skip
         self.assertTrue(all("\n" not in line for line in lines))
 
@@ -930,8 +1141,8 @@ class RealNetworkTests(unittest.TestCase):
         self.assertIsNone(reply.status)
         self.assertIn(reply.failure, ("unreachable", "no-route", "timeout"))
 
-    def test_an_unresolvable_name_has_no_ipv6_address(self) -> None:
-        self.assertEqual(probe.Network().aaaa("nothing.invalid"), [])
+    def test_an_unresolvable_name_is_a_failed_lookup_not_a_missing_record(self) -> None:
+        self.assertIsNone(probe.Network().aaaa("nothing.invalid"))
 
 
 class ShebangTests(unittest.TestCase):
@@ -1012,7 +1223,7 @@ class PageTests(unittest.TestCase):
         argv = run_command_argv(self.text)
         parsed = probe.parse_args(argv)
         for side in ("target", "control"):
-            for what in ("endpoint", "location", "bucket"):
+            for what in ("endpoint", "location"):
                 self.assertIsNotNone(getattr(parsed, f"{side}_{what}_env"))
         self.assertTrue(
             all(
@@ -1026,7 +1237,7 @@ class PageTests(unittest.TestCase):
         argv = run_command_argv(self.text)
         used = {t for t in argv if t.startswith("--")}
         self.assertEqual(used - program_options(), set())
-        self.assertEqual(len(used), 10)
+        self.assertEqual(len(used), 8)
 
     def test_the_page_says_one_run_executes_all_six_probes(self) -> None:
         self.assertIn("One run executes all six probes", self.text)
@@ -1043,6 +1254,43 @@ class PageTests(unittest.TestCase):
         for value in values:
             self.assertTrue(value.startswith("GW_"), value)
             self.assertIsNotNone(probe._NAME.match(value), value)
+
+
+class PageContentTests(unittest.TestCase):
+    """The page is complete on its own: a reader needs nothing else to run it."""
+
+    def setUp(self) -> None:
+        self.text = (_HERE / "probe-gateway-storage.md").read_text()
+
+    def test_it_starts_with_a_git_pull_of_main(self) -> None:
+        self.assertIn("git pull", self.text)
+        self.assertLess(self.text.index("git pull"), self.text.index("/usr/bin/python3 -I"))
+
+    def test_every_exit_code_is_explained(self) -> None:
+        for code in ("0", "1", "2", "3", "4"):
+            with self.subTest(code=code):
+                self.assertRegex(self.text, rf"\|\s*{code}\s*\|")
+
+    def test_the_last_line_phrases_are_all_explained(self) -> None:
+        for phrase in ("all proven", "something failed", "run it again"):
+            self.assertIn(phrase, self.text)
+
+    def test_the_ipv6_result_is_for_the_run_machine_not_the_gateway_host(self) -> None:
+        self.assertIn("this machine", self.text)
+        self.assertRegex(self.text, r"laptop run does not answer")
+
+    def test_the_program_makes_its_buckets_so_the_owner_makes_none(self) -> None:
+        self.assertIn("makes both buckets", self.text)
+        self.assertNotIn("--target-bucket-env", self.text)
+        self.assertNotIn("in the console", self.text.split("## Which buckets")[0])
+
+    def test_the_page_says_what_to_paste_back_and_from_which_line(self) -> None:
+        self.assertIn("paste back", self.text)
+        self.assertIn("from the line that starts `run `", self.text)
+
+    def test_the_page_says_which_project_each_key_belongs_to(self) -> None:
+        self.assertIn("bucket's own project", self.text)
+        self.assertIn("separate", self.text)
 
 
 if __name__ == "__main__":
