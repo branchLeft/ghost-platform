@@ -63,6 +63,13 @@ export interface RegisterEntry {
    * register holds none (a demo slot). Never derived from another field here.
    */
   readonly slug?: string;
+  /**
+   * The customer's own words for their site, from their sign-up: its name, which becomes the
+   * site's title, and its tagline. Absent when the register holds none. Never a plan input: a
+   * word changed later must not change a step's digest. Never logged.
+   */
+  readonly publicationName?: string;
+  readonly tagline?: string;
   /** Empty for a private slot with no public name; the steps that need one are then not applicable. */
   readonly hostnames: readonly string[];
   /** Whether the tenant sends mail. Absent means yes; `false` makes the mail DNS step not applicable. */

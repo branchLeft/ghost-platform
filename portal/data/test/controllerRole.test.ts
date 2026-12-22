@@ -89,6 +89,9 @@ const PLAN_COLUMNS = [
   'promotion_id',
   // The demo it came from, which the approval signs (migration 0032).
   'demo_id',
+  // The customer's words for their site, which title it (migration 0033).
+  'publication_name',
+  'tagline',
 ];
 
 /**

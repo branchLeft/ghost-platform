@@ -125,6 +125,15 @@ one-way key. Tenant erasure (`erase_tenant_history`, run by `recordKeyDestroyed`
 the key and overwrites a `pending:` placeholder, unless another tenant of the account has
 not yet been erased.
 
+The visitor also gives the words for their site: the publication's name and, if they
+like, a tagline (`src/siteWords.ts`, columns `publication_name` and `tagline`, migration
+`0033_signup_site_words`). `signUp` passes them to a four-argument `accept_signup`, which
+calls the two-argument one and adds the words to the row it made, in one transaction. Each
+is kept as typed but for outer space: one line, in any script, with no first hyphen, up to
+100 characters for the name and 200 for the tagline (`InvalidSiteWordsError`). The table's
+checks hold the same rule. A repeat writes nothing, so the first words stay. The controller
+titles the site with them. Tenant erasure empties both.
+
 The function refuses, leaving no row and naming no name, a name that is not the stored
 shape (`signup_name_shape`; plain ASCII only, so a letter from another script or the
 Kelvin sign is refused and not folded), one the platform keeps (`signup_name_reserved`:
@@ -483,8 +492,8 @@ in one statement, so it is safe to repeat and never leaves one without the other
 
 **The controller role.** `portal_controller` is a fifth role with one login. It
 holds `SELECT` and nothing else: every row of the register but only the columns
-the controller's plan takes, the tenant's slug (`tenant_name`) among them, and
-not the account or the identity-provider organisation; the approvals, and the connected domains' names
+the controller's plan and steps take, the tenant's slug (`tenant_name`) and the
+customer's words for their site among them, and not the account or the identity-provider organisation; the approvals, and the connected domains' names
 and tenant ids. A `controller_read` policy lets it past row security on those
 three tables, where every other role stays confined to its own tenant. No other
 login can assume the role, and the controller login can assume no other. The

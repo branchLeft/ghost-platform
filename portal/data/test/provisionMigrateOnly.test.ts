@@ -217,6 +217,7 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0030_signup_expiry',
       'applied migration 0031_controller_fact',
       'applied migration 0032_controller_fact',
+      'applied migration 0033_signup_site_words',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',
       'portal database migrated',

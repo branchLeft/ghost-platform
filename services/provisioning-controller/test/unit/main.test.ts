@@ -257,6 +257,8 @@ describe('runCli: the approvals and the register come from the portal database w
         {
           tenant_id: TENANT,
           tenant_name: 'demo-tenant',
+          publication_name: null,
+          tagline: null,
           host: 'app1',
           slot: 3,
           state_folder: 'Kq3vTt9sZpX1',

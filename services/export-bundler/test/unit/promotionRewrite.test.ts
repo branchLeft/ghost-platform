@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { ExportShapeError, rewriteExport, type UploadMap } from '../../src/promotionRewrite.js';
+import {
+  ExportShapeError,
+  TRIAL_TITLE_PLACEHOLDER,
+  rewriteExport,
+  type UploadMap,
+} from '../../src/promotionRewrite.js';
 
 const DEMO = 'https://demo.ghost.test/';
 
@@ -103,6 +108,44 @@ describe('rewriteExport', () => {
     expect(keys).toEqual(['title', 'navigation', 'logo', 'og_image']);
     const navigation = settings.find((s) => s.key === 'navigation')!.value as string;
     expect(navigation).toContain('__GHOST_URL__/about/');
+  });
+
+  describe('the title and tagline', () => {
+    const kept = (key: string, value: unknown): unknown => {
+      const settings = [
+        { id: 'word', key, value },
+        { id: 'nav', key: 'navigation', value: '[]' },
+      ];
+      const { export: out } = rewriteExport(
+        { db: [{ data: { settings } }] },
+        { uploads, demoAddress: DEMO, ownerId: OWNER }
+      );
+      const rows = data(out).settings!;
+      expect(rows.some((r) => r.key === 'navigation')).toBe(true);
+      return rows.find((r) => r.key === key)?.value;
+    };
+
+    it.each(['title', 'description'])('brings over the %s the editor wrote', (key) => {
+      expect(kept(key, 'EDITED Ñ')).toBe('EDITED Ñ');
+    });
+
+    it.each([
+      ['title', ''],
+      ['title', TRIAL_TITLE_PLACEHOLDER],
+      ['description', ''],
+      ['description', '  '],
+      ['description', null],
+    ])('drops a %s the editor never wrote (%j), so the sign-up’s stays', (key, value) => {
+      expect(kept(key, value)).toBeUndefined();
+    });
+
+    it('names the placeholder the broker gives a trial', () => {
+      const broker = readFileSync(
+        new URL('../../../broker/src/ghostAdmin/client.ts', import.meta.url),
+        'utf8'
+      );
+      expect(broker).toContain(`SITE_TITLE_PLACEHOLDER = '${TRIAL_TITLE_PLACEHOLDER}'`);
+    });
   });
 
   it('does not change its input', () => {

@@ -4,7 +4,8 @@
  * removed and the settings the tenant owns left to the tenant. Pure: it takes
  * the parsed export and returns a new one; nothing here reads a file, a
  * network or a key. The rules follow the probe's rewrite_export in
- * adapters/scanning-storage/probe/probe_model.py, so the two agree.
+ * adapters/scanning-storage/probe/probe_model.py, so the two agree on every
+ * link; the title and tagline rule is this module's own.
  */
 
 type Json = Record<string, unknown>;
@@ -25,6 +26,20 @@ export const TENANT_OWNED_SETTINGS = [
   'locale',
   'timezone',
 ] as const;
+
+/** The title a trial opens with until its editor writes one (the broker's own placeholder). */
+export const TRIAL_TITLE_PLACEHOLDER = 'ALL_CAPS_PLACEHOLDER_SITE_TITLE';
+
+/**
+ * The site's title and tagline come over from the trial, where the editor may have written them.
+ * One the editor never wrote (blank, or the trial's placeholder title) is dropped, so the words
+ * the customer gave at sign-up, already on the new site, stay.
+ */
+function isUnwrittenSiteWord(row: Json): boolean {
+  if (row.key !== 'title' && row.key !== 'description') return false;
+  const value = typeof row.value === 'string' ? row.value.trim() : '';
+  return value === '' || (row.key === 'title' && value === TRIAL_TITLE_PLACEHOLDER);
+}
 
 /*
  * Every text field of every table is rewritten, not a list of known link fields. Ghost keeps
@@ -129,7 +144,8 @@ function replaceExact(text: string, pairs: readonly Pair[]): string {
  * answered for it; the demo's origin, in any spelling, becomes the placeholder;
  * the demo's users and their role rows go; every post's creator and author is
  * the tenant's owner, one author per post; the settings the tenant owns are
- * dropped. The input is not changed.
+ * dropped, and so is a title or tagline the trial's editor never wrote. The
+ * input is not changed.
  */
 export function rewriteExport(exported: unknown, options: RewriteOptions): RewriteResult {
   if (options.ownerId.trim() === '') throw new TypeError('the tenant owner id is empty');
@@ -162,7 +178,7 @@ export function rewriteExport(exported: unknown, options: RewriteOptions): Rewri
 
   if (Array.isArray(data.settings)) {
     data.settings = rowsOf(data, 'settings').filter(
-      (r) => !includesKey(TENANT_OWNED_SETTINGS, r.key)
+      (r) => !includesKey(TENANT_OWNED_SETTINGS, r.key) && !isUnwrittenSiteWord(r)
     );
   }
 
