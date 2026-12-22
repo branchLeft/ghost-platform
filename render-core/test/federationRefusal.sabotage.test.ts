@@ -15,7 +15,8 @@ import { TEST_ZONES, demoDescriptor } from './fixtures.js';
 type ValidateModule = typeof import('../src/validate.js');
 
 const srcDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
-const REFUSAL = "if (descriptor.kind === 'demo') {\n    throw new FieldValidationError('activitypub'";
+const REFUSAL =
+  "if (descriptor.kind === 'demo') {\n    throw new FieldValidationError('activitypub'";
 const REMOVED = "if (false) {\n    throw new FieldValidationError('activitypub'";
 const written: string[] = [];
 
