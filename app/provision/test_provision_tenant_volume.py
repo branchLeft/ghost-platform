@@ -20,7 +20,7 @@ from unittest import mock
 import provision_tenant_volume as ptv
 
 # Literal, so these tests do not depend on the list under test.
-INFRASTRUCTURE_NAMES = ("website", "edge", "db", "monitoring", "nextcloud1", "mail-spool")
+INFRASTRUCTURE_NAMES = ("website", "edge", "db", "monitoring", "nextcloud1", "mail-spool", "activitypub")
 
 
 class FakeDocker:
