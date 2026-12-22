@@ -761,7 +761,7 @@ class Containers:
         for name, value in GHOST_STATIC_ENV + GHOST_ISOLATION_ENV:
             env_args += ["-e", f"{name}={value}"]
         env_args += [
-            "-e", f"url=http://127.0.0.1:{GHOST_PORT}",
+            "-e", f"url=https://127.0.0.1:{GHOST_PORT}",
             "-e", f"database__connection__host={self.mysql}",
             "-e", f"database__connection__database={database}",
             "-e", "database__connection__password",

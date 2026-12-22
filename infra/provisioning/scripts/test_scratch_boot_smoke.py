@@ -16,6 +16,7 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+import types
 import unittest
 import warnings
 from unittest import mock
@@ -469,6 +470,18 @@ class BootGateTests(unittest.TestCase):
         self.assertTrue(report.interrupted)
         self.assertFalse(report.ok)
         self.assert_nothing_left(docker)
+
+
+class GreenColourAddressTests(unittest.TestCase):
+    def test_the_candidate_ghost_is_addressed_by_https_because_ghost_refuses_plain_http_with_stripe(self):
+        docker = trd.FakeDocker()
+        scratch = types.SimpleNamespace(run_id="abcd", network="n", container="c", password="pw")
+        colour = sbs.GreenColour(runner=docker, scratch=scratch, ghost_image="g" + trd.DIGEST,
+                                 sidecar_image="s" + trd.DIGEST, memory="1g", flag_dir=pathlib.Path("/run/x"))
+        colour.start("ghost_a")
+        ghost = next(c for c in docker.calls
+                     if c[:3] == ["docker", "run", "-d"] and c[c.index("--name") + 1] == colour.ghost)
+        self.assertEqual(trd.env_args(ghost)["url"], f"https://127.0.0.1:{rd.GHOST_PORT}")
 
 
 class ExecGetTests(unittest.TestCase):
