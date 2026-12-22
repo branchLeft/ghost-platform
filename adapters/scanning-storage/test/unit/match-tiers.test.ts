@@ -1,3 +1,4 @@
+import { pngBytes } from '../helpers/real-images.mjs';
 // What a match does once it is made: tier one freezes, tier two seals, and
 // either reaches every copy of the upload (the processed image, its `_o`
 // original, a responsive derivative) while the rest of the site keeps serving.
@@ -69,10 +70,10 @@ interface Control {
 const DAY = '2026/11';
 // Three objects of one upload, each with different bytes and so a different
 // digest: the processed image, the untouched original, a generated size.
-const PROCESSED = { key: `${DAY}/photo.png`, bytes: Buffer.from('processed-bytes') };
-const ORIGINAL = { key: `${DAY}/photo_o.png`, bytes: Buffer.from('original-bytes') };
-const VARIANT = { key: `size/w600/${DAY}/photo.png`, bytes: Buffer.from('variant-bytes') };
-const OTHER = { key: `${DAY}/unrelated.png`, bytes: Buffer.from('some-other-image') };
+const PROCESSED = { key: `${DAY}/photo.png`, bytes: pngBytes('processed-bytes') };
+const ORIGINAL = { key: `${DAY}/photo_o.png`, bytes: pngBytes('original-bytes') };
+const VARIANT = { key: `size/w600/${DAY}/photo.png`, bytes: pngBytes('variant-bytes') };
+const OTHER = { key: `${DAY}/unrelated.png`, bytes: pngBytes('some-other-image') };
 
 const EXACT_CSAM: Verdict = { classification: 'csam', matchType: 'exact' };
 const NEAR_CSAM: Verdict = { classification: 'csam', matchType: 'near' };
@@ -382,7 +383,7 @@ describe('a tier-two match on a tenant', () => {
     await adapter.applyVerdict(digestBytes(PROCESSED.bytes), EXACT_CSAM);
 
     await expect(
-      adapter.saveRaw(Buffer.from('a-new-size'), `size/w1000/${DAY}/photo.png`)
+      adapter.saveRaw(pngBytes('a-new-size'), `size/w1000/${DAY}/photo.png`)
     ).rejects.toThrow(/Unsupported media error/);
     expect(adapter.wrapped.files.has(`size/w1000/${DAY}/photo.png`)).toBe(false);
     // Another upload is not caught by it.
@@ -483,7 +484,7 @@ describe('a tier-one match, on either estate', () => {
       expect(isRefused(quarantinePath, digestBytes(o.bytes))).toBe(false);
     }
     await expect(
-      adapter.saveRaw(Buffer.from('a-new-size'), `size/w1000/${DAY}/photo.png`)
+      adapter.saveRaw(pngBytes('a-new-size'), `size/w1000/${DAY}/photo.png`)
     ).resolves.toBeDefined();
   });
 
@@ -537,7 +538,7 @@ describe('the ways a freeze can be short of what it set out to do', () => {
       withheld: 2,
     });
     await expect(
-      adapter.saveRaw(Buffer.from('a-new-size'), `size/w1000/${DAY}/photo.png`)
+      adapter.saveRaw(pngBytes('a-new-size'), `size/w1000/${DAY}/photo.png`)
     ).rejects.toThrow();
   });
 
@@ -602,7 +603,7 @@ describe('the ways a freeze can be short of what it set out to do', () => {
       await expect(adapter.read({ path: o.key })).rejects.toThrow();
     }
     await expect(
-      adapter.saveRaw(Buffer.from('a-new-size'), `size/w1000/${DAY}/photo.png`)
+      adapter.saveRaw(pngBytes('a-new-size'), `size/w1000/${DAY}/photo.png`)
     ).rejects.toThrow();
     expect(logged.some((l) => /COPY_LEDGER_FAILED .*step=read/.test(l))).toBe(true);
   });
@@ -618,7 +619,7 @@ describe('the ways a freeze can be short of what it set out to do', () => {
   it('keeps one entry for a path written twice, with the digest of what is there now', async () => {
     const { adapter } = build();
     await storeAll(adapter, PROCESSED);
-    const replacement = Buffer.from('replacement-bytes');
+    const replacement = pngBytes('replacement-bytes');
     await adapter.saveRaw(replacement, PROCESSED.key);
 
     // The old bytes are no longer anything's copy; the new ones are, once.
@@ -639,7 +640,7 @@ describe('the ways a freeze can be short of what it set out to do', () => {
       expect(readRefusal(quarantinePath, digestBytes(o.bytes))).toMatchObject({ tier: 'two' });
     }
     await expect(
-      adapter.saveRaw(Buffer.from('a-new-size'), `size/w1000/${DAY}/photo.png`)
+      adapter.saveRaw(pngBytes('a-new-size'), `size/w1000/${DAY}/photo.png`)
     ).rejects.toThrow();
   });
 
@@ -698,8 +699,8 @@ describe('the ways a freeze can be short of what it set out to do', () => {
   it('reads and deletes under an absolute storage root the way the local adapter does', async () => {
     const root = '/var/lib/ghost/content/images';
     const { adapter } = build({ storagePath: root });
-    const absolute = { key: `${root}/${DAY}/photo.png`, bytes: Buffer.from('absolute-processed') };
-    const variant = { key: `size/w600/${DAY}/photo.png`, bytes: Buffer.from('absolute-variant') };
+    const absolute = { key: `${root}/${DAY}/photo.png`, bytes: pngBytes('absolute-processed') };
+    const variant = { key: `size/w600/${DAY}/photo.png`, bytes: pngBytes('absolute-variant') };
     await storeAll(adapter, absolute, variant);
     // The local adapter reads a path relative to its root; the fake keys by what was written.
     const files = adapter.wrapped.files;

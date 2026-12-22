@@ -68,4 +68,6 @@ frozen family is not unfrozen by anything else; a later upload to a frozen
 path is refused until it is lifted.
 
 Video and audio on a tier that accepts them are stored unchecked and are not
-in the ledger: no verdict will ever name them (`tier-policy.md`).
+in the ledger: no verdict will ever name them (`tier-policy.md`). The same is
+true of a file that is not an image on Professional, which is stored unchecked
+for the same reason (`tier-policy.md`, `image-kind.md`).

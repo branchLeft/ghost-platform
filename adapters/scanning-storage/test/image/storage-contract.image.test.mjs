@@ -81,7 +81,7 @@ const SCENARIOS = {
   'icon variant already stored by the upload (no resize on request)': ['HeadObject'],
   'hold release (saveRaw from the scanning decorator)': ['PutObject'],
   'admin media inliner (saveRaw)': ['HeadObject', 'PutObject'],
-  'oEmbed thumbnail and icon (saveRaw)': ['PutObject'],
+  'oEmbed thumbnail (saveRaw); the ICO icon is refused on a demo': ['PutObject'],
   'same-name media thumbnail (delete becomes an overwrite)': ['HeadObject', 'PutObject'],
 };
 
@@ -154,8 +154,15 @@ describe('the storage request contract, against the real Ghost image', () => {
           storage__images__resolvePath: '/var/lib/ghost/content/verdict-resolve',
           storage__images__holdRetryMs: '1000',
         }),
-        ...featureEnv('media', 'content/media', double),
-        ...featureEnv('files', 'content/files', double),
+        // The media and files stores take a file that is not an image (the
+        // filler mp4 and the PDF below), which only the professional tier
+        // stores. What those cases prove is the storage requests, not the gate.
+        ...featureEnv('media', 'content/media', double, {
+          storage__media__tier: 'professional',
+        }),
+        ...featureEnv('files', 'content/files', double, {
+          storage__files__tier: 'professional',
+        }),
       },
       {
         network,
@@ -322,8 +329,15 @@ describe('the storage request contract, against the real Ghost image', () => {
 
   it('admin media inliner: HEAD for a free name, then PutObject', async () => {
     const name = 'admin media inliner (saveRaw)';
+    // The source is a PNG this site stores, not the site's favicon: an ICO is
+    // refused on a demo, so it would store nothing and prove nothing here.
+    const source = await ghost.upload('images/upload/', [
+      { field: 'file', bytes: clean, type: 'image/png', filename: 'inline-source.png' },
+    ]);
+    assert.equal(source.status, 201, JSON.stringify(source.body));
+    const sourceUrl = source.body.images[0].url;
     const post = await ghost.json('POST', 'posts/', {
-      posts: [{ title: 'INLINE_POST', status: 'draft', feature_image: `${SITE}/favicon.ico` }],
+      posts: [{ title: 'INLINE_POST', status: 'draft', feature_image: sourceUrl }],
     });
     assert.equal(post.status, 201, JSON.stringify(post.body));
     let res;
@@ -342,17 +356,22 @@ describe('the storage request contract, against the real Ghost image', () => {
   });
 
   it('oEmbed bookmark: PutObject for the thumbnail and for the icon', async () => {
-    const name = 'oEmbed thumbnail and icon (saveRaw)';
+    const name = 'oEmbed thumbnail (saveRaw); the ICO icon is refused on a demo';
     // A published post on Ghost's own site: its page carries the thumbnail
-    // (og:image) and the icon (the site favicon), both fetched back from the
-    // same host.
+    // (og:image, from this PNG) and the icon (the site favicon, an ICO). A demo
+    // refuses the ICO, so the icon falls back to Ghost's default icon and the
+    // request still answers 200. Only the thumbnail is stored.
+    const source = await ghost.upload('images/upload/', [
+      { field: 'file', bytes: clean, type: 'image/png', filename: 'oembed-thumb.png' },
+    ]);
+    assert.equal(source.status, 201, JSON.stringify(source.body));
     const post = await ghost.json('POST', 'posts/', {
       posts: [
         {
           title: 'OEMBED_POST',
           slug: 'oembed-post',
           status: 'published',
-          feature_image: `${SITE}/favicon.ico`,
+          feature_image: source.body.images[0].url,
         },
       ],
     });
@@ -365,7 +384,7 @@ describe('the storage request contract, against the real Ghost image', () => {
           `oembed/?url=${encodeURIComponent(`${SITE}/oembed-post/`)}&type=bookmark`
         );
       },
-      { done: (l) => l.filter((r) => r.shape === 'PutObject').length >= 2 }
+      { done: (l) => l.filter((r) => r.shape === 'PutObject').length >= 1 }
     );
     assert.equal(
       res.status,
@@ -375,8 +394,8 @@ describe('the storage request contract, against the real Ghost image', () => {
     assert.deepEqual(shapesOf(list), SCENARIOS[name]);
     assert.equal(
       list.filter((r) => r.shape === 'PutObject').length,
-      2,
-      'one thumbnail and one icon'
+      1,
+      'one thumbnail; the ICO icon is refused on a demo, so no icon is stored'
     );
   });
 

@@ -60,13 +60,16 @@ The decorator wraps all three storage features (`storage:images`,
 is from its bytes, never from its file name or declared type, and applies
 the same rule on every feature and through both `save()` and `saveRaw()`.
 `src/media-kind.js` recognises video and audio by container signature
-(`src/media-kind.md` lists the families and what is not recognised). One
-fact about the tier decides the rest: `storage__<feature>__tier`.
+(`src/media-kind.md` lists the families and what is not recognised).
+`src/image-kind.js` recognises the pictures the existing check decodes (JPEG,
+PNG, GIF, WebP, TIFF and the AVIF and HEIF brands) by signature
+(`src/image-kind.md` lists them and what is refused). One fact about the tier
+decides the rest: `storage__<feature>__tier`.
 
 | Upload | Demo | Essentials (entry) | Professional | Tier unknown or malformed |
 |---|---|---|---|---|
-| Image | existing check | existing check | existing check | existing check |
-| Non-video media (a video's poster image), arbitrary files, bytes the detector does not recognise | existing check | existing check | existing check | existing check |
+| Image of an accepted kind, including a video's poster image | existing check | existing check | existing check | existing check |
+| File that is not an image: PDF, SVG, ICO, archive, text, unrecognised bytes | refused, 415 | refused, 415 | accepted, stored, not scanned | refused, 415 |
 | Video or audio, recognised by container signature | refused, 415 | refused, 415 | accepted, stored, not scanned | refused, 415 |
 
 - **The existing check** is the blocking check, refusal records, policy and
@@ -91,16 +94,29 @@ fact about the tier decides the rest: `storage__<feature>__tier`.
   mistake can only fail closed. `hobbyist` is the retired name for the entry
   tier, kept in this list so an old value still fails closed. It is read from
   boot config only.
+- **A refused file that is not an image** is declined before anything is
+  hashed, looked up, checked, quarantined, held or written, and is counted as
+  `scanning_storage_uploads_refused_total{reason="not-image"}`. The image check
+  gives a non-image no hash: with a real verdict source
+  (`verdictSource=production`) such a file is held and the upload answers
+  success; a site with no verdict source (the default, and every demo) answers
+  every upload with a 503.
+  SVG is the case to watch: Ghost lets a site owner upload an SVG logo or icon,
+  and on a demo or Essentials site that upload is refused with a 415. Ghost's
+  zip import stops on that 415; see `image-kind.md`. On Professional an SVG is
+  stored unchecked, and `content-type.js`
+  deliberately does not type SVG, so it is served as `application/octet-stream`.
 - **Not yet reachable.** render-core renders no `tier` key for any tenant or
-  demo, so every rendered configuration refuses video and audio on all three
-  features today. Accepting them on a Professional tenant needs a tier field
-  on the tenant descriptor and render-core rendering the key from it.
+  demo, so every rendered configuration refuses video, audio and files that are
+  not images on all three features today. Accepting them on a Professional
+  tenant needs a tier field on the tenant descriptor and render-core rendering
+  the key from it.
 - **What this does not cover.** A video in a container the detector does not
-  recognise is not refused: it is checked as bytes by the existing check
-  like any other file, which is not a video check. Arbitrary non-video files
-  have no tier policy of their own beyond the existing check. Theme files
-  are screened by `screenTree()` as before and are not treated as media
-  uploads.
+  recognise is not recognised as video, and it is not an image either, so it
+  is refused as a file that is not an image on demo and Essentials, and stored
+  unchecked on Professional. Video is not checked by content on any tier. Theme files are screened by `screenTree()` as
+  before and are not treated as media uploads, so the gate does not apply to
+  them. Scanning non-image files for content is not done on any tier.
 
 ## Theme uploads
 
