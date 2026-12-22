@@ -89,7 +89,7 @@ export function renderSite(
   switch (read.kind) {
     case 'demo':
       return (
-        '<h1>SITE_TITLE</h1>' +
+        '<h1>SITE_NOT_PROMOTED</h1>' +
         `<p><a href="${escapeHtml(ESSENTIALS_REQUEST_PATH)}">SITE_ASK_FOR_ESSENTIALS_LINK</a></p>`
       );
     case 'unavailable':
