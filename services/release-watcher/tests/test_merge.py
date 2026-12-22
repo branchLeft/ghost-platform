@@ -469,9 +469,11 @@ class MergeTests(unittest.TestCase):
 
 
 class SabotageTests(unittest.TestCase):
-    """A red check that no ruleset requires is stopped by the every-check rule
-    and by nothing else: with that one rule narrowed back to the required
-    checks, the same pull request merges."""
+    """A red check that no ruleset requires is stopped by the every-check rule:
+    with that one rule narrowed back to the required checks, the same pull
+    request merges. The fake's workflow run reads as passed, so nothing else is
+    in the way here; on a real head a failed job also fails its workflow run,
+    which the suite rule refuses on its own (see RealHeadTests)."""
 
     def attempt(self):
         github, clock = FakeGitHub(), Clock()

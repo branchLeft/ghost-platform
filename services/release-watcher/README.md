@@ -94,8 +94,13 @@ between is refused by GitHub. There is no admin or bypass flag, and the repo's
 auto-merge setting is neither read nor changed. A failed check, a check or
 workflow run still unfinished at the end of the wait, a refusal from GitHub or a
 diff that is more than the `FROM` line fails the job, leaves the PR open, and so
-leaves the poll-age gauge unwritten. The next scheduled run reads the same PR
-again, so a merge that only ran out of time waiting for slow checks happens then.
+leaves the poll-age gauge unwritten.
+
+The next scheduled run tries again. If `main` has not moved since, it reads the
+same PR, whose checks have finished by then, and merges it. If `main` has moved,
+the watcher first recreates the bump on the new `main`, so every check starts
+again and has the same 30 minutes: while the checks take longer than that and
+`main` keeps moving, the bump stays open and each run fails, until someone looks.
 
 What the gate reads is check runs and check suites. A workflow run counts as
 unfinished while its check suite is open, which covers a later job that does not
