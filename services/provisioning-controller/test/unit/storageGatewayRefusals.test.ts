@@ -180,8 +180,8 @@ describe('the gateway admin client', () => {
     'on HTTP %i, giving up for good is %s, and the answer is not quoted',
     async (status, final) => {
       const client = answering({ status, body: CREDENTIAL.secret });
-      for (const work of [client.mint(MINT), client.disableFolder(MINT.folder)]) {
-        const error = await refusal(work);
+      for (const call of [() => client.mint(MINT), () => client.disableFolder(MINT.folder)]) {
+        const error = await refusal(call());
         expect(error instanceof PermanentStepError).toBe(final);
         expect(error.message).toContain(String(status));
         expect(error.message).not.toContain(CREDENTIAL.secret);
