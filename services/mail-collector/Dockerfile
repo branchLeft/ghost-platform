@@ -14,11 +14,14 @@
 # Alpine: the collector has no native dependency, so musl is no obstacle, and
 # the Alpine image carries far fewer packages than the Debian one, which keeps
 # the scan free of unfixed libc, util-linux and gcc rows.
-FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216
+FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f
 
-# zlib 1.3.2 in the base has a Critical advisory fixed in 1.4; the base image
-# has not been rebuilt with it yet.
-RUN apk upgrade --no-cache zlib libcrypto3 libssl3
+# Alpine 3.24, pinned by digest. The base has not been rebuilt against the
+# current package fixes: zlib 1.3.2 carries a Critical advisory fixed in 1.4,
+# libcrypto3 and libssl3 carry high advisories fixed in 3.5.9-r1, and busybox,
+# busybox-binsh and ssl_client 1.37.0-r31 carry high CVE-2026-140044, fixed in
+# 1.37.0-r32. Remove this line once the pinned base carries the fixed packages.
+RUN apk upgrade --no-cache zlib libcrypto3 libssl3 busybox busybox-binsh ssl_client
 
 # pnpm is installed at the version the package.json files pin, then npm is
 # removed: the image only runs node, and npm's bundled packages carry fixable

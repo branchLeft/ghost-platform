@@ -149,7 +149,7 @@ function anySignal(signals: AbortSignal[]): AbortSignal {
     return AbortSignal.any(signals);
   }
   /* v8 ignore start -- unreachable on this service's pinned Node (.nvmrc:
-   * v26.5.0, where AbortSignal.any has existed since v20). Kept as a
+   * v26.15.1, where AbortSignal.any has existed since v20). Kept as a
    * defensive fallback rather than an assumed invariant, the same choice
    * services/mailgun-shim/src/routes/drain.ts makes for its own narrower
    * body-shape check, in case that pin is ever relaxed. */
