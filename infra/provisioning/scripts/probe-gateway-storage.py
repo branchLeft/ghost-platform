@@ -966,95 +966,156 @@ def bucket_name(run_id: str, role: str) -> str:
 
 
 def claim(ctx: Context) -> tuple[str, str]:
-    """Makes the run's bucket, and only if no bucket of that name is there. Returns (state, why)."""
+    """Makes the run's bucket if its name is free. Returns (state, why).
+
+    The bucket is recorded as possibly made before the create is sent, so an interrupt
+    or a lost answer during the create still leaves a name to check."""
     before = ctx.owner.request("HEAD", None)
     if before.status == 404:
         pass
     elif before.ok:
         return "taken", "a bucket with that name already exists"
     elif refusal(before):
-        # A 403 can mean a bucket of that name exists, or that the key may not check it.
         return "taken", (
             f"the name is not proven free (HEAD answered {before.describe()}: a bucket "
             "of that name may exist, or the key may not be allowed to check it)"
         )
     else:
         return "unanswered", f"the name could not be checked ({before.describe()})"
+    ctx.bucket_maybe = True
     made = ctx.owner.request("PUT", None)
     if made.ok:
         ctx.bucket_created = True
+        ctx.bucket_maybe = False
         return "made", ""
     if made.status == 409:
+        ctx.bucket_maybe = False
         return "taken", "a bucket with that name already exists (created by someone else)"
     if refusal(made):
+        ctx.bucket_maybe = False
         return "refused", f"the supplier refused to create the probe bucket ({made.describe()})"
-    ctx.bucket_maybe = True
     return "unanswered", f"the bucket creation was not answered ({made.describe()})"
 
 
-def remove_bucket(ctx: Context) -> tuple[str | None, bool]:
-    """Empties and deletes the bucket this run made.
+def _failure(step: str, reply: Reply) -> tuple[str, str]:
+    kind = "refused" if refusal(reply) else "unproven"
+    return kind, f"{step} ({reply.describe()})"
 
-    Returns (None, False) when it is gone. Otherwise (why not, refused): refused is True
-    only for a definite refusal by the supplier; a timeout, a dropped connection or a 5xx
-    leaves the bucket unconfirmed, which is not a pass and not a failure."""
+
+def _all_keys(ctx: Context) -> tuple[list[str] | None, tuple[str, str]]:
+    keys: list[str] = []
     token: str | None = None
     for _ in range(LIST_PAGE_LIMIT):
         query = {"list-type": "2", "max-keys": "1000"}
         if token is not None:
             query["continuation-token"] = token
         page = ctx.owner.request("GET", query=query)
-        if page.status == 404:
-            return None, False
         if not page.ok:
-            return f"the bucket could not be listed ({page.describe()})", refusal(page)
+            return None, _failure("the bucket could not be listed", page)
         text = page.body.decode("utf-8", errors="replace")
-        for key in _KEY.findall(text):
-            reply = ctx.owner.request("DELETE", html.unescape(key))
-            if not (reply.ok or reply.status == 404):
-                return (
-                    f"an object could not be deleted ({reply.describe()})",
-                    refusal(reply),
-                )
+        keys.extend(html.unescape(key) for key in _KEY.findall(text))
         if not _TRUNCATED.search(text):
-            break
+            return keys, ("", "")
         found = _NEXT_TOKEN.search(text)
         if found is None:
-            return "the listing could not be continued", False
+            return None, ("unproven", "the listing could not be continued")
         token = html.unescape(found.group(1))
-    else:
-        return "the bucket still holds objects after the page limit", False
+    return None, ("unproven", "the bucket holds more objects than the listing limit")
+
+
+def _clear_made_bucket(ctx: Context) -> tuple[str, str]:
+    """Empties and deletes a bucket whose create this run saw succeed, after a look that
+    found the name free. Only objects under this run's prefix are removed: if anything
+    else is there, nothing is deleted and the bucket is named."""
+    policy = read_policy(ctx)
+    if policy.ok:
+        return "foreign", "a bucket policy this run did not write"
+    if policy.status != 404:
+        return _failure("the bucket policy could not be read", policy)
+    keys, failed = _all_keys(ctx)
+    if keys is None:
+        return failed
+    stranger = [key for key in keys if not key.startswith(ctx.prefix + "/")]
+    if stranger:
+        return "foreign", f"{len(stranger)} object(s) this run did not put there"
+    for key in keys:
+        reply = ctx.owner.request("DELETE", key)
+        if not (reply.ok or reply.status == 404):
+            return _failure("an object could not be deleted", reply)
     gone = ctx.owner.request("DELETE", None)
     if gone.ok or gone.status == 404:
-        return None, False
-    return (
-        f"the bucket was not deleted ({gone.describe()})",
-        refusal(gone),
+        return "deleted", ""
+    return _failure("the bucket was not deleted", gone)
+
+
+def _look_at_maybe(ctx: Context) -> tuple[str, str]:
+    """A bucket this run may have made but did not see made: looked at, never emptied."""
+    look = ctx.owner.request("HEAD", None)
+    if look.status == 404:
+        return "absent", ""
+    return "unproven", (
+        f"HEAD answered {look.describe()}; it was not emptied or deleted"
     )
 
 
-def teardown(contexts: Sequence[Context]) -> tuple[list[str], list[tuple[str, bool]]]:
-    """Removes each bucket this run made, and only those.
-
-    Returns (lines, leftovers): each leftover is (bucket name, refused by the supplier)."""
-    lines: list[str] = []
-    leftovers: list[tuple[str, bool]] = []
+def teardown(contexts: Sequence[Context], settled: dict[str, tuple[str, str]]) -> None:
+    """Settles each bucket this run may have made. Each result is written to settled as
+    soon as it is known, so an interrupt partway leaves the rest unrecorded for naming."""
     for ctx in contexts:
-        location = ctx.site.location
         if not (ctx.bucket_created or ctx.bucket_maybe):
-            lines.append(f"bucket {location}: not made by this run; left untouched")
-            continue
-        reason, refused_now = remove_bucket(ctx)
-        if reason is None and ctx.bucket_created:
-            lines.append(f"bucket {location}: created for this run and deleted")
-        elif reason is None:
-            lines.append(f"bucket {location}: creation was not answered; none was left")
+            settled[ctx.site.location] = ("untouched", "")
+        elif ctx.bucket_created:
+            settled[ctx.site.location] = _clear_made_bucket(ctx)
         else:
-            leftovers.append((ctx.site.bucket, refused_now))
-            lines.append(
-                f"bucket {location}: NOT deleted; delete {ctx.site.bucket} in the console "
-                f"({_line(reason)})"
-            )
+            settled[ctx.site.location] = _look_at_maybe(ctx)
+
+
+def _describe(location: str, name: str, kind: str, text: str) -> tuple[str, str]:
+    """One line for a bucket, and the leftover kind when that line names the bucket."""
+    if kind == "deleted":
+        return f"bucket {location}: created for this run and deleted", ""
+    if kind == "absent":
+        return f"bucket {location}: no bucket of that name is there now; none was left", ""
+    if kind == "untouched":
+        return f"bucket {location}: not made by this run; left untouched", ""
+    if kind == "foreign":
+        return (
+            f"bucket {location}: NOT deleted; {name} holds {_line(text)}; check it in the console",
+            "foreign",
+        )
+    if kind == "refused":
+        return (
+            f"bucket {location}: NOT deleted; delete {name} in the console ({_line(text)})",
+            "refused",
+        )
+    return (
+        f"bucket {location}: NOT confirmed absent; check {name} in the console and delete it "
+        f"if it is there ({_line(text)})",
+        "unproven",
+    )
+
+
+def settle_report(
+    contexts: Sequence[Context], settled: Mapping[str, tuple[str, str]]
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """The bucket lines, and (name, kind) for each bucket that is not proven gone.
+
+    A bucket with no recorded result, which may exist, is named as unproven: an
+    interrupt during the clean-up never reads as a clean one."""
+    lines: list[str] = []
+    leftovers: list[tuple[str, str]] = []
+    for ctx in contexts:
+        location, name = ctx.site.location, ctx.site.bucket
+        if location in settled:
+            kind, text = settled[location]
+        elif ctx.bucket_created or ctx.bucket_maybe:
+            kind, text = "unproven", "the clean-up was interrupted before it was checked"
+        else:
+            kind, text = "untouched", ""
+        line, leftover = _describe(location, name, kind, text)
+        lines.append(line)
+        if leftover:
+            leftovers.append((name, leftover))
     return lines, leftovers
 
 
@@ -1116,23 +1177,22 @@ def render(
 
 def verdict(
     results: Mapping[str, Mapping[str, Outcome]] | None,
-    leftovers: Sequence[tuple[str, bool]],
+    leftovers: Sequence[tuple[str, str]],
     interrupted: bool,
     refused: tuple[int, str] | None,
 ) -> tuple[int, str]:
     """The last line of every run: exactly one of the three phrases, and its exit code."""
-    refused_names = [name for name, by_supplier in leftovers if by_supplier]
-    if refused_names:
+    failed_buckets = [name for name, kind in leftovers if kind in ("foreign", "refused")]
+    if failed_buckets:
         return EXIT_FAILED, (
-            "something failed: bucket left behind: "
-            + ", ".join(refused_names)
-            + "; delete it in the console"
+            "something failed: bucket left behind: " + ", ".join(failed_buckets)
+            + "; check it in the console and delete it"
         )
-    if leftovers:
-        names = ", ".join(name for name, _ in leftovers)
+    to_check = [name for name, kind in leftovers if kind == "unproven"]
+    if to_check:
         return EXIT_RUN_AGAIN, (
-            f"run it again: bucket not confirmed deleted: {names}; "
-            "delete it in the console if it is still there, then run again"
+            "run it again: check in the console, delete it if it is there, then run again: "
+            + ", ".join(to_check)
         )
     if refused is not None:
         return refused
@@ -1341,6 +1401,7 @@ def main(
     cleanups: dict[str, tuple[int, list[str]]] = {}
     refused: tuple[int, str] | None = None
     interrupted = False
+    settled: dict[str, tuple[str, str]] = {}
     lines: list[str] = []
     try:
         for ctx in contexts:
@@ -1350,6 +1411,11 @@ def main(
             print(f"refused: {ctx.site.location}: {why}; nothing else was made", file=err)
             if state == "refused":
                 refused = (EXIT_FAILED, f"something failed: {why}")
+            elif state == "unanswered":
+                refused = (
+                    EXIT_RUN_AGAIN,
+                    f"run it again: {why}; check {ctx.site.bucket} in the console",
+                )
             else:
                 refused = (EXIT_NOT_THROWAWAY, f"run it again: {why}")
             break
@@ -1359,6 +1425,11 @@ def main(
                 for ctx in contexts
                 if (reason := preflight(ctx)) is not None
             ]
+            for ctx in contexts:
+                if any(loc == ctx.site.location for loc, _ in problems):
+                    # Not proven ours: looked at at the end, never emptied.
+                    ctx.bucket_created = False
+                    ctx.bucket_maybe = True
             for location, reason in problems:
                 print(
                     f"refused: {location}: {redact(reason)}; nothing was written",
@@ -1390,7 +1461,11 @@ def main(
         interrupted = True
     finally:
         stop.set()
-        bucket_lines, leftovers = teardown(contexts)
+        try:
+            teardown(contexts, settled)
+        except (KeyboardInterrupt, RunStopped):
+            pass
+    bucket_lines, leftovers = settle_report(contexts, settled)
     if results is not None:
         lines = render(target, control, results[target], results[control], cleanups)
     for line in lines:

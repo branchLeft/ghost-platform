@@ -62,6 +62,8 @@ class Behaviour:
     create_conflict: bool = False
     delete_refused: bool = False
     delete_unavailable: bool = False
+    create_unanswered_after_creating: bool = False
+    foreign_after_create: bool = False
     unavailable_at: str = ""
     complete_internal: bool = False
 
@@ -214,6 +216,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if state.exists or behaviour.create_conflict:
                     return self.error(409, "BucketAlreadyOwnedByYou")
                 state.exists = True
+                if behaviour.foreign_after_create or behaviour.create_unanswered_after_creating:
+                    state.objects["precious/customer.jpg"] = b"keep"
+                if behaviour.create_unanswered_after_creating:
+                    return self.error(503, "ServiceUnavailable")
                 return self.reply(200)
             if not state.exists:
                 return self.error(404, "NoSuchBucket")
@@ -910,7 +916,7 @@ class BucketLifecycleTests(unittest.TestCase):
         lines = out.splitlines()
         self.assertIn(NBG1_BUCKET, lines[-1])
         self.assertTrue(lines[-1].startswith("run it again"), lines[-1])
-        self.assertIn("bucket nbg1: NOT deleted", out)
+        self.assertIn("bucket nbg1: NOT confirmed absent", out)
 
     def test_an_interrupted_run_still_deletes_its_buckets(self) -> None:
         fakes = Fakes(self, Behaviour(policy_lag=3))
@@ -1277,20 +1283,139 @@ class PageContentTests(unittest.TestCase):
 
     def test_the_ipv6_result_is_for_the_run_machine_not_the_gateway_host(self) -> None:
         self.assertIn("this machine", self.text)
-        self.assertRegex(self.text, r"laptop run does not answer")
+        self.assertRegex(self.text, r"run from your laptop does not answer")
 
     def test_the_program_makes_its_buckets_so_the_owner_makes_none(self) -> None:
         self.assertIn("makes both buckets", self.text)
         self.assertNotIn("--target-bucket-env", self.text)
-        self.assertNotIn("in the console", self.text.split("## Which buckets")[0])
+        self.assertNotIn("Make two buckets", self.text)
 
     def test_the_page_says_what_to_paste_back_and_from_which_line(self) -> None:
         self.assertIn("paste back", self.text)
         self.assertIn("from the line that starts `run `", self.text)
 
     def test_the_page_says_which_project_each_key_belongs_to(self) -> None:
-        self.assertIn("bucket's own project", self.text)
-        self.assertIn("separate", self.text)
+        self.assertIn("owner project", self.text)
+        self.assertIn("fence project", self.text)
+        self.assertIn("another project", self.text)
+
+
+class InterruptAfterCreateWire(probe.Wire):
+    """Sends the create for the control bucket, then the answer is lost to a Ctrl-C."""
+
+    def send(self, method, url, headers, payload, timeout=None):  # type: ignore[no-untyped-def]
+        reply = super().send(method, url, headers, payload, timeout)
+        if method == "PUT" and url.endswith("/" + FSN1_BUCKET):
+            raise KeyboardInterrupt
+        return reply
+
+
+class CreateAndCleanupFixTests(unittest.TestCase):
+    def run_with(self, fakes: Fakes, wire_class: type = probe.Wire):  # type: ignore[no-untyped-def]
+        by_host = {fakes.hosts[loc]: loc for loc in fakes.hosts}
+        out, err = io.StringIO(), io.StringIO()
+        code = probe.main(
+            ARGV,
+            fake_env(),
+            out,
+            err,
+            lambda site: fakes.wire(by_host[site.endpoint], wire_class),
+            V6_OK,
+            fakes.time.clock,
+            fakes.time.sleep,
+            run_id=RUN_ID,
+        )
+        return code, out.getvalue(), err.getvalue()
+
+    def test_an_interrupt_during_a_create_names_the_bucket_it_may_have_made(self) -> None:
+        fakes = Fakes(self, Behaviour())
+        code, out, _ = self.run_with(fakes, InterruptAfterCreateWire)
+        self.assertTrue(fakes.states["fsn1"].exists, "the fake did make the bucket")
+        self.assertIn("bucket fsn1: NOT confirmed absent", out)
+        self.assertIn(FSN1_BUCKET, out)
+        self.assertNotIn("bucket fsn1: not made", out)
+        self.assertNotIn("none was left", out)
+        self.assertEqual(code, probe.EXIT_RUN_AGAIN)
+        self.assertTrue(out.splitlines()[-1].startswith("run it again"))
+        self.assertIn(FSN1_BUCKET, out.splitlines()[-1])
+
+    def test_an_unanswered_create_is_never_emptied_and_is_named_to_check(self) -> None:
+        fakes = Fakes(self, Behaviour(create_unanswered_after_creating=True))
+        code, out, _ = run_main(self, fakes)
+        held = fakes.states["nbg1"]
+        self.assertTrue(held.exists)
+        self.assertEqual(held.objects, {"precious/customer.jpg": b"keep"})
+        self.assertEqual([w for w in held.writes if w.startswith("DELETE")], [])
+        self.assertEqual(code, probe.EXIT_RUN_AGAIN)
+        self.assertIn("bucket nbg1: NOT confirmed absent", out)
+        self.assertNotIn("none was left", out)
+        self.assertIn(NBG1_BUCKET, out.splitlines()[-1])
+
+    def test_a_bucket_with_anything_else_in_it_is_not_emptied_at_cleanup(self) -> None:
+        fakes = Fakes(self, Behaviour(foreign_after_create=True))
+        with mock.patch.object(probe, "preflight", return_value=None):
+            code, out, _ = run_main(self, fakes)
+        held = fakes.states["nbg1"]
+        self.assertTrue(held.exists)
+        self.assertEqual(held.objects, {"precious/customer.jpg": b"keep"})
+        self.assertEqual(code, probe.EXIT_FAILED)
+        self.assertIn("bucket nbg1: NOT deleted; " + NBG1_BUCKET, out)
+        self.assertTrue(out.splitlines()[-1].startswith("something failed"))
+
+    def test_a_bucket_preflight_rejects_is_never_emptied(self) -> None:
+        fakes = Fakes(self, Behaviour(foreign_after_create=True))
+        code, out, _ = run_main(self, fakes)
+        held = fakes.states["nbg1"]
+        self.assertEqual(held.objects, {"precious/customer.jpg": b"keep"})
+        self.assertTrue(held.exists)
+        self.assertEqual(code, probe.EXIT_RUN_AGAIN)
+        self.assertIn("bucket nbg1: NOT confirmed absent", out)
+
+    def test_a_second_interrupt_during_cleanup_names_every_bucket_not_proven_deleted(
+        self,
+    ) -> None:
+        fakes = Fakes(self, Behaviour())
+        boom = mock.Mock(side_effect=KeyboardInterrupt)
+        with (
+            mock.patch.object(probe, "_clear_made_bucket", boom),
+            mock.patch.object(probe, "_look_at_maybe", boom),
+        ):
+            code, out, _ = self.run_with(fakes)
+        self.assertEqual(code, probe.EXIT_RUN_AGAIN)
+        self.assertIn(NBG1_BUCKET, out)
+        self.assertIn(FSN1_BUCKET, out)
+        self.assertTrue(out.splitlines()[-1].startswith("run it again"))
+
+
+class PageFixTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = (_HERE / "probe-gateway-storage.md").read_text()
+
+    def test_the_page_names_the_target_control_provider_and_path(self) -> None:
+        self.assertIn("Target location: `nbg1`", self.text)
+        self.assertIn("Control location: `fsn1`", self.text)
+        self.assertIn("Hetzner", self.text)
+        self.assertIn("cd infra/provisioning/scripts", self.text)
+        self.assertNotIn("/path/to", self.text)
+
+    def test_the_page_gives_the_full_exit_table(self) -> None:
+        for code in ("0", "1", "2", "3", "4"):
+            self.assertRegex(self.text, rf"\|\s*{code}\s*\|")
+        self.assertIn("refused create", self.text)
+        self.assertIn("not confirmed deleted", self.text)
+
+    def test_the_page_says_owner_key_is_in_an_empty_project_and_both_keys_revoked(
+        self,
+    ) -> None:
+        self.assertIn("empty project", self.text)
+        self.assertIn("never the production", self.text)
+        self.assertIn("another project", self.text)
+        self.assertIn("revoke both keys", self.text)
+
+    def test_the_page_says_what_to_check_after_an_interrupt(self) -> None:
+        section = self.text.split("## After an interrupt")[1].split("## ")[0]
+        self.assertIn("branchleft-gw-probe-", section)
+        self.assertIn("control panel", section)
 
 
 if __name__ == "__main__":

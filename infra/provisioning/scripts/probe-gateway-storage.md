@@ -2,22 +2,27 @@
 
 The storage gateway re-signs what it forwards to the object storage backend. Some questions
 about how the backend treats those requests were never measured. This program asks them of
-two buckets it makes itself, one in the location under test (the target) and one in a second
-location (the control). It deletes both buckets when it ends, whatever happens.
+two buckets it makes itself, in two locations: the target and the control. It deletes the
+buckets it made when it ends, whatever happens.
+
+- Provider: Hetzner Object Storage.
+- Target location: `nbg1`, the location under test (the one the media buckets are set to use).
+- Control location: `fsn1`, the second location, the comparison.
 
 ## Run it once
 
 You need: a checkout of this repository on `main`, `/usr/bin/python3`, and the values listed
-under "The values you type". Nothing else: the program makes both buckets, so you make none.
+under "The values you type". The program makes both buckets, so you create none.
 
-1. Update the checkout:
+1. Update the checkout, then go into the scripts directory:
 
    ```sh
-   cd /path/to/ghost-platform
-   git checkout main && git pull
+   printf 'Checkout path (the ghost-platform folder): '; read -r GW_CHECKOUT
+   cd "$GW_CHECKOUT" && git checkout main && git pull
+   cd infra/provisioning/scripts
    ```
 
-2. Run the command below. It asks for each value in turn. Key secrets are read without echo.
+2. Type each value at its prompt. Key secrets are read without echo.
 
    ```sh
    printf 'Target endpoint: '; read -r GW_TARGET_ENDPOINT; export GW_TARGET_ENDPOINT
@@ -30,8 +35,9 @@ under "The values you type". Nothing else: the program makes both buckets, so yo
    printf 'Fence secret: '; read -rs GW_FENCE_SECRET; echo; export GW_FENCE_SECRET
    ```
 
+3. Run the program from the scripts directory:
+
    ```sh
-   cd infra/provisioning/scripts
    /usr/bin/python3 -I probe-gateway-storage.py \
      --target-endpoint-env GW_TARGET_ENDPOINT \
      --target-location-env GW_TARGET_LOCATION \
@@ -43,14 +49,16 @@ under "The values you type". Nothing else: the program makes both buckets, so yo
      --fence-secret-env GW_FENCE_SECRET
    ```
 
-   Run it from the `cd infra/provisioning/scripts` line. One run executes all six probes at
-   both locations; there is no option that runs only some. It takes several minutes, because
-   `allow-fence` waits for the policy to take effect (300 seconds by default).
+   One run executes all six probes at both locations; there is no option that runs only some.
+   It takes several minutes, because `allow-fence` waits for the policy to take effect (300
+   seconds by default).
 
-3. Check the last line, then paste back what it printed (see "What to paste back").
+4. Read the last line, then paste back what it printed (see "What to paste back"). Then
+   revoke both keys (see "The two keys").
 
-Stopping it with Ctrl-C is safe: it finishes what it is doing, deletes both buckets, and
-prints `run it again`. Wait for it to finish before you close the terminal.
+Ctrl-C is safe to press: the run finishes or stops what it is doing, checks each bucket it
+may have made, and prints the buckets to check. If you interrupt it, read "After an
+interrupt" before you do anything else.
 
 ## The values you type
 
@@ -59,45 +67,60 @@ them, never the values, so no value appears on the command line or in a file.
 
 | Prompt | Where you find it | Which project |
 |---|---|---|
-| Target endpoint | The object storage host (a host name, no `https://`) that the provider shows for the target location. | Any; it is not a secret. |
-| Target location | The short location code the provider uses for the target location, in lower case. | Any; not a secret. |
-| Control endpoint | As the target endpoint, for a different location. | Any. |
-| Control location | As the target location, for the control's location. It must differ from the target's. | Any. |
-| Owner key id, Owner secret | An S3 access key created in the provider's console, in the project that holds the storage (the bucket's own project). The key shows its id and secret when it is created. | The bucket's own project. It needs to create, list, read, write and delete buckets and objects, and to read and write a bucket policy. |
-| Fence key id, Fence secret | An S3 access key created in a second project that holds no buckets and nothing else. | A separate, key-only project. |
+| Target endpoint | The Hetzner Object Storage host (a host name, no `https://`) for location `nbg1`. | Not a secret. |
+| Target location | `nbg1`. | Not a secret. |
+| Control endpoint | The Hetzner Object Storage host for location `fsn1`. | Not a secret. |
+| Control location | `fsn1`. | Not a secret. |
+| Owner key id, Owner secret | An S3 access key created in the control panel for the owner project (below). The key shows its id and secret when it is created. | The owner project. |
+| Fence key id, Fence secret | An S3 access key created in the control panel for the fence project (below). | The fence project. |
 
-Why the fence key is in a separate project: the `allow-fence` probe applies a bucket policy
-that admits only the fence key, then shows that the owner's own project key is refused. If
-the fence key came from the owner's project, that refusal would prove nothing. The program
-refuses a run in which the two keys are the same key.
+## The two keys
+
+- The owner key belongs to an empty project, made only for this run. It holds no bucket and
+  nothing else. It is never the production project, and never a project that holds live
+  storage. The owner key needs to create, list, read, write and delete buckets and objects,
+  and to read and write a bucket policy, and nothing more.
+- The fence key comes from another project, a separate key-only project that also holds
+  nothing. Why it is separate: the `allow-fence` probe applies a bucket policy that admits only
+  the fence key, then shows that the owner's own key is refused. If the fence key came from
+  the owner's project, that refusal would prove nothing. The program refuses a run in which
+  the two keys are the same key.
+- Revoke both keys after the run, whatever it printed. Revoke them in the control panel, and
+  delete the two projects if they hold nothing else.
 
 ## What the program does
 
 It makes two buckets with the owner key, one per location. Each name begins
-`branchleft-gw-probe-`, then the run's id, then `-target` or `-control`. Before it makes a
-bucket it checks that no bucket of that name exists; if one does, it refuses and touches
-nothing. It then runs the six probes and removes what they wrote, and last of all deletes
-each bucket it made, emptying it first. It never uses or deletes a bucket that existed before
-the run.
+`branchleft-gw-probe-`, then the run's id, then `-target` or `-control`. Before it creates a
+bucket it checks the name is free. It then runs the six probes, removes what they wrote, and
+finally settles each bucket it may have made:
+
+- A bucket whose create it saw succeed, after a check that the name was free, is emptied and
+  deleted. Only objects under the run's own prefix are removed. If anything else is in the
+  bucket, or a bucket policy that the run did not write, nothing is deleted and the bucket is
+  named.
+- A bucket whose create was not answered (a timeout, a dropped connection, a 5xx), or that an
+  interrupt caught during the create, is never emptied or deleted. The program looks at it. If
+  it is there, or the look could not say it is not, the bucket is named to check.
 
 ## What to paste back
 
-Paste back the output from the line that starts `run ` down to the last line (the
-line that starts `all proven`, `something failed` or `run it again`). If there is no `run `
-line, the run was refused before it started: paste the `refused:` line and the last line.
-Do not paste the prompts, the values, or the `started` lines.
+Paste back the output from the line that starts `run ` down to the last line (the line that
+starts `all proven`, `something failed` or `run it again`). If there is no `run ` line, the
+run was refused before it started: paste the `refused:` line and the last line. Do not paste
+the prompts, the values, or the `started` lines.
 
 ## Exit codes and the last line
 
-The last line is always one of three phrases. The exit code matches it.
+The last line is always one of three phrases, and the exit code matches it.
 
-| Exit | Last line starts | Meaning | What to do |
+| Exit | Last line starts | When | What to do |
 |---|---|---|---|
-| 0 | `all proven` | The five measured probes are PASS at both locations. | Paste back the output. |
-| 1 | `something failed` | A probe is FAIL at a location, or a bucket was not deleted (its name is on the last line). | Paste back the output. For a bucket not deleted, delete that bucket in the provider's console, then paste back. |
-| 2 | `run it again` | A value was refused. Nothing was created. | Fix the value named on the `refused:` line and run again. |
-| 3 | `run it again` | A bucket name was already in use, or a new bucket was not clean, or the name could not be checked. Nothing was written there. | Run again; the name is new each run. |
-| 4 | `run it again` | A probe got no usable answer (a timeout, a dropped connection, a 5xx), or the run was interrupted. | Run again. Do not read it as a failure. |
+| 0 | `all proven` | The five measured probes are PASS at both locations, and every bucket was deleted. | Paste back the output. |
+| 1 | `something failed` | A probe is FAIL at a location; the supplier refused to create a bucket (`refused create`); the supplier refused to delete a bucket; or a bucket holds anything this run did not put there (`not deleted`, the name is on the last line). | Paste back the output. Check the named bucket in the control panel and delete it there if it is still present. |
+| 2 | `run it again` | A value was refused, so nothing was started. | Fix the value named on the `refused:` line, then run again. |
+| 3 | `run it again` | A bucket name was already in use, or was not proven free, or a new bucket was not clean. The program did not use it. | Run again. The name is new each run. |
+| 4 | `run it again` | A probe got no usable answer (a timeout, a dropped connection, a 5xx); the run was interrupted; a create was not answered; or a bucket was not confirmed deleted (named on the last line). | Check each named bucket in the control panel, delete any that is there, then run again. |
 
 `limit-counting` is not measured by this program and is never PASS. It is left out of the
 `all proven` line on purpose, and the line says so.
@@ -110,21 +133,25 @@ when both behave correctly; read each location's own line.
 ## Where the IPv6 answer comes from
 
 The `ipv6` lines say `from this machine`. The probe tests the machine it runs on: its own
-route to the endpoint's IPv6 addresses. A run from your laptop therefore does not answer
-whether the gateway host has IPv6 egress. The laptop run does not answer that question;
-it needs a run from the gateway host.
+route to the endpoint's IPv6 addresses. A run from your laptop does not answer whether the
+gateway host has IPv6 egress. That question needs a run from the gateway host.
 
-## If a bucket is left behind
+## After an interrupt
 
-The last line names it, and a `bucket ...: NOT deleted` line says why. Delete that bucket in
-the provider's console (its name starts `branchleft-gw-probe-`), then paste back the output.
-The program never deletes a bucket it did not make.
+Do this before anything else, whatever the run printed:
+
+1. Read the last line. If it names buckets, each one is still to check.
+2. In the control panel, list the buckets of the owner project. Find every bucket whose name
+   starts `branchleft-gw-probe-`. For each one the run named, delete it if it is there (it
+   holds only probe objects, and the run wrote nothing else). A bucket you cannot tell apart
+   from another, do not delete: paste back its name instead.
+3. Revoke both keys and delete the two projects if they hold nothing else.
+4. Run again only after step 2 shows no `branchleft-gw-probe-` bucket is left.
 
 ## Which buckets it will touch
 
-Only the two it made in this run, identified by the run's own name. Before it makes them it
-reads the bucket and checks there is nothing in it. If a bucket of that name already exists,
-the program refuses with exit 3 and leaves it alone.
+Only the two it creates in this run, identified by the run's own names. It never uses, empties
+or deletes a bucket that existed before the run, or one it did not see created.
 
 The program runs under the system `/usr/bin/python3` (3.9 on the owner's Mac), so it uses
 nothing newer than 3.9; a test checks this.
@@ -141,8 +168,8 @@ into a file, or into output:
   redacted message;
 - the credential objects hide their fields from `repr`.
 
-The prompts for the endpoints and key ids echo what you type; paste back only the program's
-output, never the prompts.
+The prompts echo the endpoints and key ids you type; paste back only the program's output,
+never the prompts.
 
 ## The probes
 
@@ -188,8 +215,9 @@ refused, because a control that is the target is not a control.
 ## Cleanup
 
 Everything written is removed in reverse order, and the policy only if it is still the one
-this run wrote. The `cleanup` line says how many removals worked. Then each bucket this run
-made is emptied and deleted, and a `bucket` line says so for each.
+this run wrote. The `cleanup` line says how many removals worked. Then each bucket the run
+may have made is settled, as described under "What the program does", with one `bucket` line
+for each.
 
 ## Tests
 
