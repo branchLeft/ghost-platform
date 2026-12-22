@@ -89,16 +89,18 @@ export interface SlotState {
    * /freeze`). `frozen` means the freeze has begun and the held set is not
    * yet confirmed sealed, hashed and moved to the held area; `detached`
    * means that confirmation landed. The held set is moved, never copied.
-   * Absent means no evidence was ever taken. `/reset` refuses while this
-   * is `frozen`, whatever the phase, and recovery paths carry it forward
+   * Absent means no evidence was ever taken. `/reset` refuses a slot whose
+   * marker is set, whatever the phase: `frozen` until the detach is
+   * confirmed, and `detached` for good. Recovery paths carry it forward
    * rather than dropping it. See stateStore.md#resetrefusal.
    */
   readonly evidence?: 'frozen' | 'detached';
   /**
    * Set only together with `evidence: 'detached'`, by `releaseHeldEvidence`'s
    * caller: the receipt the confirmed detach returned, so a replayed
-   * `/freeze` answers from it rather than detaching again. A reset drops it
-   * with the marker; the held area and ops1's custody row carry the memory.
+   * `/freeze` answers from it rather than detaching again. A held slot is
+   * never reset, so this stays with the marker; the held area and ops1's
+   * custody row carry the memory.
    */
   readonly heldReceipt?: DetachReceipt;
 }
@@ -113,12 +115,12 @@ function holdsUnconfirmedEvidence(evidence: unknown): boolean {
 }
 
 /**
- * Why a slot may not be reset, or `undefined` when it may. The evidence
- * leaves by `detaching` before the slot resets, so a slot still detaching,
+ * Why a slot may not be reset, or `undefined` when it may. A slot whose
+ * evidence marker is set in any state is never reset: a slot still detaching,
  * or whose freeze is not yet confirmed detached (including one a crashed
- * detach left in `error`), keeps its state until a confirmed detach
- * releases it. Every path that wipes a slot asks this first. See
- * stateStore.md#resetrefusal.
+ * detach left in `error`), is refused until a confirmed detach, and a
+ * confirmed detach holds the slot for good. Every path that wipes a slot
+ * asks this first. See stateStore.md#resetrefusal.
  */
 export function resetRefusal(state: SlotState, slot: SlotName): string | undefined {
   if (state.phase === 'detaching') {
@@ -126,6 +128,9 @@ export function resetRefusal(state: SlotState, slot: SlotName): string | undefin
   }
   if (holdsUnconfirmedEvidence(state.evidence)) {
     return `slot "${slot}" holds frozen evidence not yet confirmed detached (phase "${state.phase}") -- refusing to reset it`;
+  }
+  if (state.evidence === 'detached') {
+    return `slot "${slot}" holds confirmed held evidence (phase "${state.phase}") -- refusing to reset it: a held slot is never reset`;
   }
   return undefined;
 }

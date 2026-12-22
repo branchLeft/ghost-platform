@@ -61,10 +61,18 @@ describe('resetRefusal', () => {
   });
 
   it.each(['free', 'running', 'error'] as const)(
-    'allows a "%s" slot with no evidence marker or a confirmed detach',
+    'allows a "%s" slot with no evidence marker',
     (phase) => {
       expect(resetRefusal({ phase }, SLOT)).toBeUndefined();
-      expect(resetRefusal({ phase, evidence: 'detached' }, SLOT)).toBeUndefined();
+    }
+  );
+
+  it.each(['free', 'running', 'error'] as const)(
+    'refuses a "%s" slot whose freeze is confirmed detached, because a held slot is never reset',
+    (phase) => {
+      const refusal = resetRefusal({ phase, evidence: 'detached' }, SLOT);
+      expect(refusal).toContain('detached');
+      expect(refusal).toContain(`"${phase}"`);
     }
   );
 });
@@ -199,15 +207,15 @@ describe('/reset and held evidence', () => {
     expect(await snapshot(b)).toEqual(before);
   });
 
-  it('succeeds once the detach is confirmed', async () => {
+  it('refuses a slot whose detach is confirmed, and never resets it', async () => {
     const b = await seeded({ phase: 'error', evidence: 'detached' });
+    const before = await snapshot(b);
 
     const res = await b.signedFetch('POST', '/reset', { slot: '0' });
 
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ slot: '0', phase: 'free' });
-    expect((await readSlotState(b.stateDir, SLOT)).phase).toBe('free');
-    expect((await wrapperInvocations(b)).some((inv) => inv.includes('reset'))).toBe(true);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { reason?: string }).reason).toBe('held-evidence');
+    expect(await snapshot(b)).toEqual(before);
   });
 
   it('still resets an ordinary slot that never held evidence', async () => {

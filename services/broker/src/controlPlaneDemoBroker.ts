@@ -29,8 +29,12 @@ export type ReconcileReply =
   /** No answer inside the deadline: the request may or may not have run. Sending it again is safe. */
   | { readonly kind: 'unanswered' };
 
-/** What `/reset` said. `locked` (409, reason `locked`) is a reconcile still running: retry later. */
-export type ResetReply = 'free' | 'refused' | 'locked' | 'unanswered';
+/**
+ * What `/reset` said. `locked` (409, reason `locked`) is a reconcile still running: retry later.
+ * `held-evidence` (409, reason `held-evidence`) is a slot holding evidence, which is never reset:
+ * not a failure, and never retried.
+ */
+export type ResetReply = 'free' | 'refused' | 'held-evidence' | 'locked' | 'unanswered';
 
 /**
  * What `/freeze` said. Only `detached` means the slot's held evidence is out of
@@ -215,7 +219,9 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
       const response = await signedPost('/reset', { slot });
       if (response === undefined) return 'unanswered';
       if (response.status === 200) return 'free';
-      return isLockedConflict(response.status, await readJson(response)) ? 'locked' : 'refused';
+      const body = await readJson(response);
+      if (isLockedConflict(response.status, body)) return 'locked';
+      return isConflict(response.status, body, 'held-evidence') ? 'held-evidence' : 'refused';
     },
 
     async demoDrain(slot, hostname, promotionId) {

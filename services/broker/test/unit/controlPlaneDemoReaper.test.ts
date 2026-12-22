@@ -212,6 +212,51 @@ describe('the demo reaper sweep', () => {
     expect(state.get('d1')).toBe('EXPIRING');
   });
 
+  it('a reset refused for held evidence is a quiet outcome: not retried in the sweep, not a failure', async () => {
+    const { store, writes } = fakeStore([EXPIRED]);
+    const { slots, broker } = fakeBroker('held-evidence');
+    const logs: string[] = [];
+    const report = await sweepOnce({
+      store,
+      broker,
+      slotOf: async () => SLOT,
+      ping: async () => {},
+      log: (line) => logs.push(line),
+    });
+    expect(report.outcomes.get('d1')).toBe('held-evidence');
+    expect(slots).toEqual([SLOT]);
+    expect(writes).toEqual(['EXPIRING:d1']);
+    expect(logs.some((line) => line.includes('failed'))).toBe(false);
+  });
+
+  it('a slot holding held evidence does not stop the sweep: the next expired demo is still purged', async () => {
+    const { store, writes } = fakeStore(
+      [EXPIRED, { demoId: 'd9', state: 'LIVE' }],
+      {},
+      [],
+      new Map([
+        ['d1', 2],
+        ['d9', 3],
+      ])
+    );
+    const broker = {
+      async reset(slot: SlotName) {
+        return slot === SLOT ? 'held-evidence' : 'free';
+      },
+    };
+    const report = await sweepOnce({
+      store,
+      broker,
+      slotOf: async (demoId) => (demoId === 'd1' ? SLOT : ('3' as SlotName)),
+      ping: async () => {},
+      log: () => {},
+    });
+    expect(report.outcomes.get('d1')).toBe('held-evidence');
+    expect(report.outcomes.get('d9')).toBe('purged');
+    expect(writes).toContain('PURGED:d9');
+    expect(writes).not.toContain('PURGED:d1');
+  });
+
   it.each(['locked', 'unanswered'] as const)(
     'a reset that answers %s is held, not retired',
     async (reply) => {
