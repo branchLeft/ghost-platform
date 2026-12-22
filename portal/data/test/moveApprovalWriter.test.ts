@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { asc, eq } from 'drizzle-orm';
 import { connect } from '../src/db.js';
-import { moveApproval } from '../src/schema.js';
+import { account, demoRequest, moveApproval, tenantRegister } from '../src/schema.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { MoveApprovalNotLiveError, type MoveApprovalInput } from '../src/owner/moveApproval.js';
-import { TENANT_A, createFixture, type Fixture } from './helpers.js';
+import { createFixture, type Fixture } from './helpers.js';
 
 // The owner login's writes of portal.move_approval. Each runs against real Postgres and is read
 // back with the admin login, so the test sees the rows as written, not as the call returned them.
@@ -22,13 +22,43 @@ afterAll(async () => {
   await fx.close();
 });
 
+// A tenant registered from a demo, the way the product makes one: the move guard refuses an
+// approval unless the tenant's register names the demo the approval signs.
+async function linkedTenant(): Promise<{ tenantId: string; demoId: string }> {
+  const tenantId = randomUUID();
+  const demoId = randomUUID();
+  const db = connect(fx.admin);
+  await db.insert(demoRequest).values({
+    demoId,
+    verifiedSubject: demoId,
+    verifiedAddress: `${demoId}@example.invalid`,
+    publicationName: 'PUBLICATION_NAME',
+    newToGhost: false,
+    outletType: 'outlet-type',
+    consentWording: 'CONSENT_CONTACT_WORDING',
+    explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
+  });
+  const [acct] = await db
+    .insert(account)
+    .values({ identityOrgId: `org-${tenantId}` })
+    .returning({ accountId: account.accountId });
+  if (acct === undefined) throw new Error('the account insert returned no row');
+  await db.insert(tenantRegister).values({
+    tenantId,
+    zitadelOrgId: `org-${tenantId}`,
+    kind: 'REAL',
+    accountId: acct.accountId,
+    demoId,
+  });
+  return { tenantId, demoId };
+}
+
 // An approval in the shape migration 0032 holds: the demo, the consent it rests on, the window.
 function moveOf(
-  over: Partial<MoveApprovalInput> & Pick<MoveApprovalInput, 'approvalId' | 'requestId'>
+  over: Partial<MoveApprovalInput> &
+    Pick<MoveApprovalInput, 'approvalId' | 'requestId' | 'tenantId' | 'demoId'>
 ): MoveApprovalInput {
   return {
-    tenantId: TENANT_A,
-    demoId: randomUUID(),
     consentId: randomUUID(),
     consentRecordedAt: new Date('2026-12-20T09:00:00.500Z'),
     consentWordingVersion: 'v1',
@@ -73,13 +103,13 @@ async function rowsFor(requestId: string): Promise<
 describe('the owner approves a move', () => {
   it('writes the live row with its demo, its consent, the window in whole seconds and the signature', async () => {
     const requestId = randomUUID();
+    const { tenantId, demoId } = await linkedTenant();
     const approvalId = randomUUID();
-    const demoId = randomUUID();
     const consentId = randomUUID();
     await owner.recordMoveApproval({
       approvalId,
       requestId,
-      tenantId: TENANT_A,
+      tenantId,
       demoId,
       consentId,
       consentRecordedAt: new Date('2026-12-20T09:00:00.789Z'),
@@ -101,18 +131,24 @@ describe('the owner approves a move', () => {
 
   it('writes a null signature where signing is off', async () => {
     const requestId = randomUUID();
-    await owner.recordMoveApproval(moveOf({ approvalId: randomUUID(), requestId }));
+    const { tenantId, demoId } = await linkedTenant();
+    await owner.recordMoveApproval(
+      moveOf({ tenantId, demoId, approvalId: randomUUID(), requestId })
+    );
     const [row] = await rowsFor(requestId);
     expect(row?.signature).toBeNull();
   });
 
   it('a fresh approval of the same request ends the live one in the same write', async () => {
     const requestId = randomUUID();
+    const { tenantId, demoId } = await linkedTenant();
     const first = randomUUID();
     const second = randomUUID();
-    await owner.recordMoveApproval(moveOf({ approvalId: first, requestId }));
+    await owner.recordMoveApproval(moveOf({ tenantId, demoId, approvalId: first, requestId }));
     const ended = await owner.recordMoveApproval(
       moveOf({
+        tenantId,
+        demoId,
         approvalId: second,
         requestId,
         approvedAt: new Date('2026-12-20T11:00:00Z'),
@@ -129,8 +165,11 @@ describe('the owner approves a move', () => {
 
   it('a repeated click on the same approval ends nothing and writes nothing again', async () => {
     const requestId = randomUUID();
+    const { tenantId, demoId } = await linkedTenant();
     const approvalId = randomUUID();
     const move = moveOf({
+      tenantId,
+      demoId,
       approvalId,
       requestId,
       approvedAt: new Date('2026-12-20T10:00:00.789Z'),
@@ -142,6 +181,8 @@ describe('the owner approves a move', () => {
     ]);
     // A later approval ends the first; a late repeat of the first then ends nothing.
     const later = moveOf({
+      tenantId,
+      demoId,
       approvalId: randomUUID(),
       requestId,
       approvedAt: new Date('2026-12-20T11:00:00Z'),
@@ -157,15 +198,19 @@ describe('the owner approves a move', () => {
 
   it('a refused write changes nothing: the old live approval stays live', async () => {
     const requestId = randomUUID();
+    const { tenantId, demoId } = await linkedTenant();
     const first = randomUUID();
-    await owner.recordMoveApproval(moveOf({ approvalId: first, requestId }));
+    await owner.recordMoveApproval(moveOf({ tenantId, demoId, approvalId: first, requestId }));
     // A tenant the register does not hold: the insert is refused after the old row was ended in the same transaction.
     await expect(
       owner.recordMoveApproval(
         moveOf({
+          tenantId,
+          demoId,
           approvalId: randomUUID(),
           requestId,
           tenantId: randomUUID(),
+          demoId: randomUUID(),
           approvedAt: new Date('2026-12-20T11:00:00Z'),
           expiresAt: new Date('2026-12-21T11:00:00Z'),
         })
@@ -180,8 +225,9 @@ describe('the owner approves a move', () => {
 describe('an approval ends', () => {
   it('ends a live approval, and refuses to end one already ended', async () => {
     const requestId = randomUUID();
+    const { tenantId, demoId } = await linkedTenant();
     const approvalId = randomUUID();
-    await owner.recordMoveApproval(moveOf({ approvalId, requestId }));
+    await owner.recordMoveApproval(moveOf({ tenantId, demoId, approvalId, requestId }));
     await owner.endMoveApproval(approvalId);
     const [row] = await rowsFor(requestId);
     expect(row?.state).toBe('ended');
