@@ -116,9 +116,10 @@ export function failedChecks(tenant: CheckedTenant, payment: PaymentState | null
   return failed;
 }
 
-/** Throws the error for the first rule failed, the trial first and then payment. */
+/** Throws the error for the first rule failed, payment first. */
 export function assertApprovable(tenant: CheckedTenant, payment: PaymentState | null): void {
   const [first] = failedChecks(tenant, payment);
+  // The trial comes before payment, as in `failedChecks`.
   if (first === 'no-trial') throw new TenantTrialError('no-trial');
   if (first === 'not-paid') throw new TenantNotPaidError();
   if (first === 'name-missing') throw new TenantNameMissingError();

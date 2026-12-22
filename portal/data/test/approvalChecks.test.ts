@@ -110,6 +110,18 @@ describe('the rules, as pure functions', () => {
     demoId,
   });
 
+  it('refuses a tenant that came from no trial, before anything else', () => {
+    expect(failedChecks(tenant('org-1', 'site', null, null, null), 'paid')).toEqual(['no-trial']);
+    expect(failedChecks(tenant('org-1', 'site', null, null, null), null)).toEqual([
+      'no-trial',
+      'not-paid',
+    ]);
+    // The estate's own demo-tenant came from none and is held to no rule.
+    expect(failedChecks(tenant('none:demo-tenant', 'demo-tenant', 0, null, null), null)).toEqual(
+      []
+    );
+  });
+
   it('reads an organisation as real, pending, exempt or refused', () => {
     expect(signInOf(tenant('org-12'))).toBe('ready');
     expect(signInOf(tenant('291834756102'))).toBe('ready');
@@ -161,18 +173,6 @@ describe('the rules, as pure functions', () => {
     expect(failedChecks(tenant('org-1'), 'unpaid')).toEqual(['not-paid']);
     expect(failedChecks(tenant('org-1'), 'overdue')).toEqual(['not-paid']);
     expect(failedChecks(tenant('org-1'), 'paid')).toEqual([]);
-  });
-
-  it('refuses a tenant that came from no trial, before anything else', () => {
-    expect(failedChecks(tenant('org-1', 'site', null, null, null), 'paid')).toEqual(['no-trial']);
-    expect(failedChecks(tenant('org-1', 'site', null, null, null), null)).toEqual([
-      'no-trial',
-      'not-paid',
-    ]);
-    // The estate's own demo-tenant came from none and is held to no rule.
-    expect(failedChecks(tenant('none:demo-tenant', 'demo-tenant', 0, null, null), null)).toEqual(
-      []
-    );
   });
 
   it('knows a placeholder only in its exact form', () => {

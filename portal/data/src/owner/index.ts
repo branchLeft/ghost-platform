@@ -881,11 +881,11 @@ export class OwnerDb {
         return { ...base, place: 'placed', blockers: ['returned'] };
       }
       const blockers: ApprovalBlocker[] = failedChecks(checked, payment);
+      // With no estate settings nothing is allocated, so there is no capacity to read.
+      let place: ApprovalReadiness['place'] = settings === undefined ? 'not-allocated' : 'placed';
       if (demoId !== undefined && row.demoId !== null && demoId !== row.demoId) {
         blockers.unshift('other-trial');
       }
-      // With no estate settings nothing is allocated, so there is no capacity to read.
-      let place: ApprovalReadiness['place'] = settings === undefined ? 'not-allocated' : 'placed';
       if (settings !== undefined && row.host === null) {
         place = (await choosePlace(tx, settings)) === undefined ? 'full' : 'free';
         if (place === 'full') blockers.push('no-free-place');
