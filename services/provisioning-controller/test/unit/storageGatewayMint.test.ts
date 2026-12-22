@@ -28,6 +28,8 @@ import {
   type AdminWireRequest,
 } from '../../src/storageGatewayAdmin.js';
 import { StorageGatewayHost } from '../../src/storageGatewayHost.js';
+import { httpsWire, MAX_ANSWER_BYTES } from '../../src/storageGatewayAdmin.js';
+import { PermanentStepError as Permanent } from '../../src/errors.js';
 import type { TenantEntryInputs } from '../../src/tenantEntryHost.js';
 import { APPROVAL, ENTRY, World } from '../support/doubles.js';
 // The real gateway admin code, imported from its own source: its listener, its signature check
@@ -308,9 +310,9 @@ describe('mint-media-credential: a completed step is not run again', () => {
     const world = new World();
     world.entry = gatewayEntry();
     const handOver = new FileGatewayHandOver(dir);
-    const ports = world.ports();
+    const base = world.ports();
     const host = hostWith(handOver);
-    ports.hosts = { ...ports.hosts, 'storage-gateway': host };
+    const ports = { ...base, hosts: { ...base.hosts, 'storage-gateway': host } };
 
     const first = await executeOnboarding(APPROVAL.approvalId, ports);
     expect(first.status).toBe('complete');
@@ -329,8 +331,8 @@ describe('mint-media-credential: an s3 customer', () => {
     const world = new World();
     world.entry = { ...ENTRY, mediaMode: 's3' } as RegisterEntry;
     const handOver = new FileGatewayHandOver(dir);
-    const ports = world.ports();
-    ports.hosts = { ...ports.hosts, 'storage-gateway': hostWith(handOver) };
+    const base = world.ports();
+    const ports = { ...base, hosts: { ...base.hosts, 'storage-gateway': hostWith(handOver) } };
     const run = await executeOnboarding(APPROVAL.approvalId, ports);
     expect(run.notApplicable).toContain(`${ENTRY.tenantId}/mint-media-credential`);
     expect(wireLog).toEqual([]);
@@ -421,8 +423,8 @@ describe('mint-media-credential: nothing secret in any output', () => {
           await real.store(t, credential);
         },
       };
-      const ports = world.ports();
-      ports.hosts = { ...ports.hosts, 'storage-gateway': hostWith(crashyHandOver) };
+      const base = world.ports();
+      const ports = { ...base, hosts: { ...base.hosts, 'storage-gateway': hostWith(crashyHandOver) } };
 
       const failed = await executeOnboarding(APPROVAL.approvalId, ports);
       expect(failed.status).toBe('stopped');
@@ -536,6 +538,53 @@ describe('the configured chain: a parsed configuration reaches a mint at the gat
       const held = await new FileGatewayHandOver(handOverDir).read(TENANT);
       expect(held?.keyId).toBe(active[0]?.keyId);
       expect(held?.secret).toBe(deriveTenantSecret(MASTER, held!.keyId));
+    } finally {
+      await new Promise<void>((resolve) => https.close(() => resolve()));
+    }
+  });
+});
+
+// The HTTPS wire: its CA file is read through the trusted-file check, and an answer is capped.
+describe('the HTTPS wire to the gateway', () => {
+  async function servingCert(answerBytes: number) {
+    const certPath = join(dir, 'wire-cert.pem');
+    const certKeyPath = join(dir, 'wire-cert-key.pem');
+    await execFile('openssl', [
+      'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+      '-keyout', certKeyPath, '-out', certPath, '-days', '1', '-subj', '/CN=localhost',
+      '-addext', 'subjectAltName=DNS:localhost',
+    ]);
+    const https = createHttpsServer(
+      { key: readFileSync(certKeyPath), cert: readFileSync(certPath) },
+      (_req, res) => {
+        res.writeHead(200);
+        res.end('x'.repeat(answerBytes));
+      }
+    );
+    await new Promise<void>((resolve) => https.listen(0, 'localhost', resolve));
+    const url = new URL(`https://localhost:${(https.address() as AddressInfo).port}`);
+    return { https, certPath, url };
+  }
+
+  const request = { method: 'POST' as const, path: '/credentials', headers: {}, body: Buffer.alloc(0) };
+
+  it('refuses a CA file that others can write, by name, and sends nothing', async () => {
+    const { https, certPath, url } = await servingCert(10);
+    try {
+      chmodSync(certPath, 0o666);
+      const failure = await httpsWire(url, certPath).send(request).catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(Permanent);
+      expect((failure as Error).message).toContain('other users can write it');
+    } finally {
+      await new Promise<void>((resolve) => https.close(() => resolve()));
+    }
+  });
+
+  it('refuses an answer larger than the cap', async () => {
+    const { https, certPath, url } = await servingCert(MAX_ANSWER_BYTES + 1024);
+    try {
+      chmodSync(certPath, 0o644);
+      await expect(httpsWire(url, certPath).send(request)).rejects.toThrow(/too large/);
     } finally {
       await new Promise<void>((resolve) => https.close(() => resolve()));
     }

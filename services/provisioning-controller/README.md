@@ -258,7 +258,9 @@ A mint runs in this order. If the hand-over already holds the tenant's copy, the
 
 `generatedSecrets.ts` fills `GHOST_STORAGE_GATEWAY_KEY_ID` and `GHOST_STORAGE_GATEWAY_SECRET` from that copy only. A template that names either refuses when no copy is held, and a literal for either is refused; neither is ever a random value. `delivered` discards the copy after the host confirms the secrets file.
 
-Known gap: the secrets template is one file for every tenant, and the stack's secret references come from `src/stackFromRow.ts`, which refuses media mode `gateway`. A gateway customer's template must name the gateway pair; choosing it by row needs a change to `stackFromRow.ts`, not made here.
+The names of the secrets a gateway customer's template holds follow in a separate change, once this and pull request 1646 are both merged; the section is not read until configured, so nothing here runs before then.
+
+If the state file is lost, the run ends with one live key for the folder and the site's secrets rewritten: the mint disables the folder's keys and mints again, and the secrets are rendered again.
 
 ### The tenant edge's entry point (`src/edgeEntryHost.ts`, `src/edgeHostnames.ts`)
 

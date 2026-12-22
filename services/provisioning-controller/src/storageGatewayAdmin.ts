@@ -1,5 +1,4 @@
 import { createPrivateKey, sign, type KeyObject } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { request as httpsRequest } from 'node:https';
 import { PermanentStepError } from './errors.js';
 import { readTrustedText, TrustedFileError } from './trustedFile.js';
@@ -30,6 +29,8 @@ const KEY_ID = /^[A-Z0-9]{16,64}$/;
 /** The gateway's secret is 32 bytes, unpadded base64url: 43 characters. */
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const TIMEOUT_MS = 30_000;
+/** The most an answer may be: the gateway's answers are a few hundred bytes. */
+export const MAX_ANSWER_BYTES = 64 * 1024;
 
 export interface AdminWireRequest {
   readonly method: 'GET' | 'POST';
@@ -72,12 +73,17 @@ export interface MintedCredential {
 
 /**
  * Makes an admin wire over HTTPS to the gateway's origin, trusting only the CA in `caFile`. The CA
- * file is read at each request, as the key is.
+ * file is read at each request through the controller's trusted-file check (a regular file, owned by
+ * the controller's user, not writable by group or others). An answer over `MAX_ANSWER_BYTES` is
+ * refused and the connection dropped.
  */
 export function httpsWire(origin: URL, caFile: string): AdminWire {
   return {
     send: async (req) => {
-      const ca = await readFile(caFile);
+      const ca = await readTrustedText(caFile, { secret: false }).catch((e: unknown) => {
+        if (e instanceof TrustedFileError) throw new PermanentStepError(e.message);
+        throw e;
+      });
       return new Promise<AdminWireReply>((resolve, reject) => {
         const out = httpsRequest(
           {
@@ -92,10 +98,19 @@ export function httpsWire(origin: URL, caFile: string): AdminWire {
           },
           (res) => {
             const chunks: Buffer[] = [];
-            res.on('data', (c: Buffer) => chunks.push(c));
-            res.on('end', () =>
-              resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') })
-            );
+            let total = 0;
+            res.on('data', (c: Buffer) => {
+              total += c.length;
+              if (total > MAX_ANSWER_BYTES) {
+                out.destroy(new Error('the storage gateway answer is too large'));
+                return;
+              }
+              chunks.push(c);
+            });
+            res.on('end', () => {
+              if (total > MAX_ANSWER_BYTES) return;
+              resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') });
+            });
             res.on('error', reject);
           }
         );
