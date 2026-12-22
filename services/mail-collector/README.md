@@ -990,6 +990,12 @@ refused before any data); anything that may have been taken stays counted.
 `ip2State(lane)` answers stage, sent today, cap and held for the later alert
 signals.
 
+Each place also records its sending domain key: the domain of the header From,
+lower-cased (`fromDomainOf`), in the counter file's `senderDomains`, keyed by
+message id. A header From with no usable mailbox takes its place with no key.
+No cap reads the key yet. A counter file written before the key existed loads
+with none.
+
 Demo mail rides the newsletter lane, so its sign-in links could eat the blog's
 first sends: in stages 1 and 2 demo mail may use at most 20 percent of the
 day's total (`DEMO_SHARE_PERCENT`), and all of it from stage 3. It also counts

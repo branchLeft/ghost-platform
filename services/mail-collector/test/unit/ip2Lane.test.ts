@@ -160,12 +160,12 @@ describe('the lane', () => {
   let seq = 0;
   function send(l: Ip2Lane, to: string, demo = false): boolean {
     seq += 1;
-    return l.reserve({ id: `m-${seq}`, to, demo }).ok;
+    return l.reserve({ id: `m-${seq}`, to, demo, senderDomain: 'example.com' }).ok;
   }
 
   function reasonOf(l: Ip2Lane, to: string, demo = false): string | undefined {
     seq += 1;
-    const decision = l.reserve({ id: `m-${seq}`, to, demo });
+    const decision = l.reserve({ id: `m-${seq}`, to, demo, senderDomain: 'example.com' });
     return decision.ok ? undefined : decision.reason;
   }
 
@@ -174,7 +174,12 @@ describe('the lane', () => {
     for (let i = 0; i < 50; i += 1) {
       expect(send(l, `r${i}@example.com`)).toBe(true);
     }
-    const waiting = { id: 'waiting', to: 'late@example.com', demo: false };
+    const waiting = {
+      id: 'waiting',
+      to: 'late@example.com',
+      demo: false,
+      senderDomain: 'example.com',
+    };
     const refused = l.reserve(waiting);
     expect(refused).toEqual({ ok: false, reason: 'total_cap' });
     clock += DAY_MS;
@@ -469,7 +474,7 @@ describe('the lane', () => {
   describe('a place, once taken', () => {
     it('is taken once however often the message is offered', () => {
       const l = lane();
-      const message = { id: 'same', to: 'a@gmail.com', demo: false };
+      const message = { id: 'same', to: 'a@gmail.com', demo: false, senderDomain: 'example.com' };
       expect(l.reserve(message).ok).toBe(true);
       expect(l.reserve(message).ok).toBe(true);
       expect(ip2State(l).sentToday).toBe(1);
@@ -477,7 +482,7 @@ describe('the lane', () => {
 
     it('is still refused by the hold when the message already has one', () => {
       const l = lane();
-      const message = { id: 'same', to: 'a@example.com', demo: false };
+      const message = { id: 'same', to: 'a@example.com', demo: false, senderDomain: 'example.com' };
       l.reserve(message);
       writeState({ stage: 1, held: true, effectiveCap: 3200, destinationHolds: [] });
       expect(l.reserve(message)).toEqual({ ok: false, reason: 'held' });
@@ -485,7 +490,12 @@ describe('the lane', () => {
 
     it('is given back when the submission definitely took nothing', () => {
       const l = lane();
-      const decision = l.reserve({ id: 'a', to: 'a@gmail.com', demo: true });
+      const decision = l.reserve({
+        id: 'a',
+        to: 'a@gmail.com',
+        demo: true,
+        senderDomain: 'example.com',
+      });
       if (!decision.ok) {
         throw new Error('expected a place');
       }
@@ -502,13 +512,96 @@ describe('the lane', () => {
 
     it('stays used when the submission may have been taken', () => {
       const l = lane();
-      const decision = l.reserve({ id: 'a', to: 'a@example.com', demo: false });
+      const decision = l.reserve({
+        id: 'a',
+        to: 'a@example.com',
+        demo: false,
+        senderDomain: 'example.com',
+      });
       if (!decision.ok) {
         throw new Error('expected a place');
       }
       decision.slot.settle('accepted');
       decision.slot.settle('not-sent');
       expect(ip2State(l).sentToday).toBe(1);
+    });
+  });
+
+  describe('the sending domain key on a place', () => {
+    function counterOnDisk(): { senderDomains?: Record<string, string> } {
+      return JSON.parse(readFileSync(counterPath, 'utf8')) as {
+        senderDomains?: Record<string, string>;
+      };
+    }
+
+    it('a reservation carries the key of its sending domain', () => {
+      const l = lane();
+      const decision = l.reserve({
+        id: 'k1',
+        to: 'r@example.com',
+        demo: false,
+        senderDomain: 'news.example',
+      });
+      expect(decision.ok).toBe(true);
+      expect(counterOnDisk().senderDomains).toEqual({ k1: 'news.example' });
+    });
+
+    it('folds the key to lower case', () => {
+      const l = lane();
+      l.reserve({ id: 'k2', to: 'r@example.com', demo: false, senderDomain: 'News.EXAMPLE' });
+      expect(counterOnDisk().senderDomains).toEqual({ k2: 'news.example' });
+    });
+
+    it('takes the place with no key when the From header gave no usable domain', () => {
+      const l = lane();
+      const decision = l.reserve({
+        id: 'k3',
+        to: 'r@example.com',
+        demo: false,
+        senderDomain: undefined,
+      });
+      expect(decision.ok).toBe(true);
+      expect(ip2State(l).sentToday).toBe(1);
+      expect(counterOnDisk().senderDomains).toEqual({});
+    });
+
+    it('gives the key back with the place when the submission definitely took nothing', () => {
+      const l = lane();
+      const decision = l.reserve({
+        id: 'k4',
+        to: 'r@example.com',
+        demo: false,
+        senderDomain: 'news.example',
+      });
+      if (!decision.ok) {
+        throw new Error('expected a place');
+      }
+      decision.slot.settle('not-sent');
+      expect(counterOnDisk().senderDomains).toEqual({});
+    });
+
+    it('loads a counter written before the key existed, and keys only new places', () => {
+      writeFileSync(
+        counterPath,
+        JSON.stringify({
+          version: 1,
+          day: '2026-11-19',
+          total: 2,
+          demo: 0,
+          destinations: { gmail: 0, microsoft: 0, yahoo: 0 },
+          ids: ['old-1', 'old-2'],
+        })
+      );
+      const l = lane();
+      const decision = l.reserve({
+        id: 'k5',
+        to: 'r@example.com',
+        demo: false,
+        senderDomain: 'news.example',
+      });
+      expect(decision.ok).toBe(true);
+      expect(ip2State(l).sentToday).toBe(3);
+      expect(counterOnDisk().senderDomains).toEqual({ k5: 'news.example' });
     });
   });
 });

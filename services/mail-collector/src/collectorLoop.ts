@@ -9,7 +9,7 @@ import type { HealthState } from './health.js';
 import { isDefiniteNonAcceptance, type Ip2Lane, type Ip2Slot } from './ip2Lane.js';
 import { isBulkDeferral, laneOf, type BulkCap, type Lane } from './lanes.js';
 import { mx1Lane } from './mx1Lane.js';
-import { checkHeaderFrom } from './headerFromScope.js';
+import { checkHeaderFrom, fromDomainOf } from './headerFromScope.js';
 import type { Logger } from './log.js';
 import type { OutcomeRunner } from './outcomeRunner.js';
 import { isReservedTestRecipient } from './reservedRecipient.js';
@@ -424,13 +424,15 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     }
     // A newsletter-lane message takes its place on the second IP, written down,
     // before anything is spent on it. With no place it is left unacked: it is
-    // never sent on the sign-in address, to Sweego, or any other way.
+    // never sent on the sign-in address, to Sweego, or any other way. The place
+    // is keyed by the header From's domain, the one readers see.
     let ip2Slot: Ip2Slot | undefined;
     if (deps.ip2Lane !== undefined && mx1Lane(mailClass, target.demo === true) === 'nl') {
       const place = deps.ip2Lane.reserve({
         id: message.id,
         to: message.to,
         demo: target.demo === true,
+        senderDomain: fromDomainOf(message.from),
       });
       if (!place.ok) {
         // The line names a reason and a message id only: no address.

@@ -117,22 +117,25 @@ function singleAddress(from: string): string | null {
   return address;
 }
 
-/** Whether `from` names exactly one mailbox, in the (already normalised) `scopeDomain`. */
-function fromVerdict(from: unknown, scopeDomain: string): HeaderFromVerdict {
+/**
+ * The lower-cased domain of the one mailbox a header From names, or undefined
+ * when it names no single readable mailbox. The reading `checkHeaderFrom` makes.
+ */
+export function fromDomainOf(from: unknown): string | undefined {
   if (typeof from !== 'string' || from.trim() === '' || from.length > MAX_FROM_LENGTH) {
-    return { ok: false, reason: 'from-unreadable' };
+    return undefined;
   }
   // A line break would let a later line be read as the header: the parser
   // reads the second line of such a value, so it is refused before parsing.
   for (const char of from) {
     const code = char.codePointAt(0) ?? 0;
     if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
-      return { ok: false, reason: 'from-unreadable' };
+      return undefined;
     }
   }
   const address = singleAddress(from);
   if (address === null || holdsEncodedWordDelimiter(address)) {
-    return { ok: false, reason: 'from-unreadable' };
+    return undefined;
   }
   const at = address.lastIndexOf('@');
   const local = address.slice(0, at);
@@ -140,13 +143,18 @@ function fromVerdict(from: unknown, scopeDomain: string): HeaderFromVerdict {
   // An '@' left in the local part, or a local part holding a space or control
   // character, is read differently by different parsers: refused.
   if (at <= 0 || local.includes('@') || holdsControlOrSpace(local)) {
+    return undefined;
+  }
+  return normalizeDomain(domain) ?? undefined;
+}
+
+/** Whether `from` names exactly one mailbox, in the (already normalised) `scopeDomain`. */
+function fromVerdict(from: unknown, scopeDomain: string): HeaderFromVerdict {
+  const domain = fromDomainOf(from);
+  if (domain === undefined) {
     return { ok: false, reason: 'from-unreadable' };
   }
-  const normalised = normalizeDomain(domain);
-  if (normalised === null) {
-    return { ok: false, reason: 'from-unreadable' };
-  }
-  return normalised === scopeDomain ? { ok: true } : { ok: false, reason: 'from-out-of-scope' };
+  return domain === scopeDomain ? { ok: true } : { ok: false, reason: 'from-out-of-scope' };
 }
 
 /**

@@ -155,6 +155,12 @@ export interface Ip2Message {
   readonly to: string;
   /** Mail from a demo host. */
   readonly demo: boolean;
+  /**
+   * The sending domain key: the lower-cased domain of the header From
+   * (`fromDomainOf`). Undefined when the header From names no usable mailbox;
+   * the place is still taken, and nothing is keyed. No cap reads it yet.
+   */
+  readonly senderDomain: string | undefined;
 }
 
 export type Ip2Refusal =
@@ -217,6 +223,8 @@ interface Counter {
   demo: number;
   destinations: Record<DestinationGroup, number>;
   ids: Set<string>;
+  /** Message id to its sending domain key, for the places that have one. */
+  senderDomains: Map<string, string>;
 }
 
 const COUNTER_VERSION = 1;
@@ -228,7 +236,23 @@ function emptyCounter(day: string): Counter {
     demo: 0,
     destinations: { gmail: 0, microsoft: 0, yahoo: 0 },
     ids: new Set(),
+    senderDomains: new Map(),
   };
+}
+
+/** A counter written before sender keys existed has no `senderDomains`: that reads as none. */
+function parseSenderDomains(raw: unknown): Map<string, string> {
+  if (raw === undefined) {
+    return new Map();
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error('counter file has an unrecognised shape');
+  }
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (!entries.every(([, domain]) => typeof domain === 'string')) {
+    throw new Error('counter file has an unrecognised shape');
+  }
+  return new Map(entries as [string, string][]);
 }
 
 function nonNegativeInteger(value: unknown): value is number {
@@ -263,6 +287,7 @@ function parseCounter(raw: unknown): Counter {
     demo: r.demo,
     destinations: { gmail: dest.gmail, microsoft: dest.microsoft, yahoo: dest.yahoo },
     ids: new Set(r.ids as string[]),
+    senderDomains: parseSenderDomains(r.senderDomains),
   };
 }
 
@@ -332,6 +357,7 @@ export function createIp2Lane(opts: Ip2LaneOptions): Ip2Lane {
         demo: c.demo,
         destinations: c.destinations,
         ids: [...c.ids],
+        senderDomains: Object.fromEntries(c.senderDomains),
       })
     );
   }
@@ -379,6 +405,7 @@ export function createIp2Lane(opts: Ip2LaneOptions): Ip2Lane {
           return;
         }
         c.ids.delete(message.id);
+        c.senderDomains.delete(message.id);
         c.total -= 1;
         if (message.demo) {
           c.demo -= 1;
@@ -435,6 +462,11 @@ export function createIp2Lane(opts: Ip2LaneOptions): Ip2Lane {
         return refuse('demo_cap');
       }
       c.ids.add(message.id);
+      // Folded to lower case where it is written down, whatever the caller passed.
+      const senderKey = message.senderDomain?.toLowerCase();
+      if (senderKey !== undefined) {
+        c.senderDomains.set(message.id, senderKey);
+      }
       c.total += 1;
       if (message.demo) {
         c.demo += 1;
@@ -446,6 +478,7 @@ export function createIp2Lane(opts: Ip2LaneOptions): Ip2Lane {
         persist(c);
       } catch (error) {
         c.ids.delete(message.id);
+        c.senderDomains.delete(message.id);
         c.total -= 1;
         if (message.demo) {
           c.demo -= 1;

@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer';
 import { describe, expect, it } from 'vitest';
-import { checkHeaderFrom } from '../../src/headerFromScope.js';
+import { checkHeaderFrom, fromDomainOf } from '../../src/headerFromScope.js';
 
 const SCOPE = 'scope.example';
 const message = (from: unknown, headers: Record<string, string> = {}) => ({
@@ -27,6 +27,20 @@ const SPELLINGS: ReadonlyArray<readonly [string, (name: string) => string]> = [
   ['a leading C0 control', (name) => `\u0001${name}`],
   ['a trailing DEL', (name) => `${name}\u007f`],
 ];
+
+describe('fromDomainOf: the domain of the one mailbox a header From names', () => {
+  it('reads that domain, lower-cased', () => {
+    expect(fromDomainOf('Ann <Ann@News.EXAMPLE>')).toBe('news.example');
+    expect(fromDomainOf('ann@news.example')).toBe('news.example');
+  });
+
+  it.each([undefined, '', 'hello@', 'hello@bad_domain!', 'one@a.example, two@a.example'])(
+    'has no domain for %j',
+    (from) => {
+      expect(fromDomainOf(from)).toBeUndefined();
+    }
+  );
+});
 
 describe('checkHeaderFrom: the header From must name exactly one mailbox in the sending domain', () => {
   describe('accepted', () => {
