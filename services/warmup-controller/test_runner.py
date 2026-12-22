@@ -15,6 +15,7 @@ from warmup_controller.decide import NaiveClockError
 from warmup_controller.model import Action, OwnerCards, ResumeCard, SeedPlacement
 from warmup_controller.runner import Paths, run_once
 from warmup_controller.store import (
+    HEARTBEAT_METRIC,
     Ledger,
     LedgerError,
     StateCorruptError,
@@ -28,7 +29,50 @@ class RunnerTests(unittest.TestCase):
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
         root = Path(holder.name)
-        self.paths = Paths(root / "controller.json", root / "ip2.json", root / "ledger.jsonl")
+        self.heartbeat = root / "heartbeat.prom"
+        self.paths = Paths(
+            root / "controller.json",
+            root / "ip2.json",
+            root / "ledger.jsonl",
+            heartbeat=self.heartbeat,
+        )
+
+    def test_a_finished_tick_writes_the_time_it_finished_as_one_gauge(self) -> None:
+        started = NOW
+        finished = NOW + timedelta(minutes=5)
+        moments = iter([started, finished])
+        run_once(clean_evidence(real=3), lambda: next(moments), self.paths)
+        text = self.heartbeat.read_text(encoding="utf-8")
+        self.assertIn(f"\n{HEARTBEAT_METRIC} {int(finished.timestamp())}\n", text)
+        self.assertEqual(text.count(f"\n{HEARTBEAT_METRIC} "), 1)
+
+    def test_a_refused_run_writes_no_heartbeat(self) -> None:
+        self.paths.controller_state.write_text("{")
+        with self.assertRaises(StateCorruptError):
+            run_once(clean_evidence(real=3), clock, self.paths)
+        self.assertFalse(self.heartbeat.exists())
+
+    def test_a_tick_that_raises_leaves_the_recorded_time_unchanged(self) -> None:
+        run_once(clean_evidence(real=3), clock, self.paths)
+        recorded = self.heartbeat.read_bytes()
+        later = NOW + timedelta(days=1)
+        with (
+            mock.patch("warmup_controller.runner.save_state", side_effect=OSError("crash")),
+            self.assertRaises(OSError),
+        ):
+            run_once(clean_evidence(real=3, at=later), lambda: later, self.paths)
+        self.assertEqual(self.heartbeat.read_bytes(), recorded)
+
+    def test_a_ledger_refusal_leaves_the_recorded_time_unchanged(self) -> None:
+        run_once(clean_evidence(real=3), clock, self.paths)
+        recorded = self.heartbeat.read_bytes()
+        later = NOW + timedelta(days=1)
+        with (
+            mock.patch.object(Ledger, "append", side_effect=LedgerError("full")),
+            self.assertRaises(LedgerError),
+        ):
+            run_once(clean_evidence(real=3, at=later), lambda: later, self.paths)
+        self.assertEqual(self.heartbeat.read_bytes(), recorded)
 
     def run_at(self, moment: datetime, real: int = 3) -> Action:
         evidence = clean_evidence(real=real, at=moment)
