@@ -14,7 +14,11 @@ import type { Builder } from './siteImportRows.js';
  * out, by name: tables Ghost writes itself with nobody there (see the idle image test, which shows
  * what Ghost wrote in a start, a restart and a long idle spell, and fails on anything not named here).
  */
-export const TABLES_GHOST_WRITES_ITSELF: readonly string[] = [];
+export const TABLES_GHOST_WRITES_ITSELF: readonly string[] = [
+  // Ghost's milestone job writes a row here on a timer it sets at boot (a random 0 to 3 days, see
+  // ghost/core/server/services/milestones/service.js in Ghost 6.78.0), with nobody at the site.
+  'milestones',
+];
 
 /** The columns that say when a row was made or last touched, by a person or by a visitor's sign-in. */
 export const CHANGE_COLUMNS: readonly string[] = [
