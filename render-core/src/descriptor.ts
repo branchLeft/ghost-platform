@@ -15,6 +15,7 @@ import type {
   Slug,
   TenantUid,
 } from './brand.js';
+import type { MAIL_ROUTE_VALUES } from './mail.js';
 
 export type TenantKind = 'demo' | 'tenant';
 
@@ -146,8 +147,8 @@ export interface BulkMailSpec {
   readonly credentialRef: string;
 }
 
-/** The two sending targets the collector may be told to use. */
-export type MailRoute = 'mx1' | 'sweego';
+/** The sending targets the collector may be told to use: each value in mail.ts's list, the one place they are written. */
+export type MailRoute = (typeof MAIL_ROUTE_VALUES)[number];
 
 /**
  * A strict object, not a bare string, so a field can sit beside `primary`

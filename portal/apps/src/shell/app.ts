@@ -5,6 +5,7 @@ import { createClientLimit, type ClientLimitOptions } from './clientLimit.js';
 import { assertCookiePrefix, cookieName, parseCookies, setCookie } from './cookies.js';
 import { portalErrorLine, type PortalErrorStep } from './errorLine.js';
 import { escapeHtml, renderPage, STYLESHEET, type NavItem } from './html.js';
+import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
 import { authorizeUrl, expiryOf, exchangeCode, newPkce, type OidcClient } from './oidc.js';
 import { PendingLoginSealer } from './pendingLogin.js';
 import { ExpiringStore, SpentLogins, type SessionRecord } from './sessions.js';
@@ -16,8 +17,7 @@ const TOKEN_EXCHANGE_TIMEOUT_MS = 5000;
 const MAX_FORM_BYTES = 4096;
 
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
-  'content-security-policy':
-    "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'content-security-policy': PORTAL_CONTENT_SECURITY_POLICY,
   'x-content-type-options': 'nosniff',
   // Not `no-referrer`: with that policy a browser sends `Origin: null` on a
   // same-origin form POST, and `act` below refuses every action whose Origin
