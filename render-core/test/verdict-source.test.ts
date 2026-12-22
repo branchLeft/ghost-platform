@@ -53,8 +53,13 @@ function envOf(
   return fn(descriptor, uploadLimits(), secretsEnvPath(descriptor.slug), TEST_ZONES);
 }
 
+// The machine's hop group, given to every render: a production descriptor needs it.
+const HOP_OPTIONS = { verdictHopGid: 30900 } as const;
+
 function composeOf(descriptor: TenantDescriptor, fn: typeof RenderFn = render): string {
-  const artefact = fn(descriptor, TEST_ZONES).find((a) => a.path === 'compose.yml');
+  const artefact = fn(descriptor, TEST_ZONES, undefined, HOP_OPTIONS).find(
+    (a) => a.path === 'compose.yml'
+  );
   if (!artefact) throw new Error('render() produced no compose.yml');
   return artefact.content;
 }
@@ -247,7 +252,7 @@ function keyPathKeys(env: Readonly<Record<string, string | number | boolean>>): 
 /** Every rendered artefact's lines, keyed by artefact path. */
 function renderedLines(descriptor: TenantDescriptor): Map<string, string[]> {
   const lines = new Map<string, string[]>();
-  for (const artefact of render(descriptor, TEST_ZONES)) {
+  for (const artefact of render(descriptor, TEST_ZONES, undefined, HOP_OPTIONS)) {
     lines.set(artefact.path, artefact.content.split('\n'));
   }
   return lines;
@@ -468,6 +473,7 @@ describe('the verdict volume is read-only in Ghost', () => {
       dataMount: null,
       mailNetwork: null,
       verdictVolume: volume,
+      verdictHopGid: 30900,
     };
     const readWrite = (yaml: string) =>
       yaml.split('\n').filter((line) => line === `      - '${volume}:${MOUNT_PATH}'`).length;

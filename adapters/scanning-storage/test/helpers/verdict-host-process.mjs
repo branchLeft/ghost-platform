@@ -7,7 +7,14 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { hashOf, makeKeys, newTempDir, signHeaders, verdictFor } from './verdict-host-rig.mjs';
+import {
+  hashOf,
+  hopFetch,
+  makeKeys,
+  newTempDir,
+  signHeaders,
+  verdictFor,
+} from './verdict-host-rig.mjs';
 
 const require = createRequire(import.meta.url);
 const { ProductionVerdictClient } = require('../../src/production-verdict-client');
@@ -31,32 +38,23 @@ export async function startCanary() {
   };
 }
 
-export function freePort() {
-  return new Promise((resolve) => {
-    const server = net.createServer();
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-}
-
 // Returns { violations, answer } where violations is empty only if the process
 // stayed up, the canary saw nothing, and the process printed no refusal.
 export async function runOneRound({ entry, args = [], canary }) {
   const directory = newTempDir();
   const keys = makeKeys(directory);
-  const inboundPort = await freePort();
   const socketPath = path.join(directory, 'v.sock');
+  const inboundSocket = path.join(directory, 'inbound.sock');
   const env = {
     PATH: process.env.PATH,
     VERDICT_HOST_SOCKET: socketPath,
     VERDICT_HOST_SOCKET_UID: String(process.geteuid()),
     VERDICT_HOST_SOCKET_GID: String(process.getegid()),
+    VERDICT_HOST_INBOUND_SOCKET: inboundSocket,
+    VERDICT_HOST_HOP_GID: String(process.getegid()),
     VERDICT_HOST_JOURNAL: path.join(directory, 'state', 'queue.journal'),
     VERDICT_HOST_VERIFY_KEY_FILE: keys.keyFile,
     VERDICT_HOST_METRICS_FILE: path.join(directory, 'metrics', 'vh.prom'),
-    VERDICT_HOST_INBOUND_PORT: String(inboundPort),
     VERDICT_HOST_HOLD_MS: '200',
     VERDICT_HOST_ASK_WAIT_MS: '3000',
     CANARY_PORT: String(canary.port),
@@ -88,8 +86,7 @@ export async function runOneRound({ entry, args = [], canary }) {
     // The service's side, dialling in. The request time is a few seconds
     // ahead, inside the allowed skew, to clear the process-start floor.
     const call = (method, url, body = '') =>
-      fetch(`http://127.0.0.1:${inboundPort}${url}`, {
-        method,
+      hopFetch(inboundSocket, method, url, {
         headers: signHeaders(keys.privateKey, method, url, body, { now: Date.now() + 3000 }),
         body: method === 'GET' ? undefined : body,
       });
