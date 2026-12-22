@@ -127,7 +127,8 @@ The last line is always one of three phrases, and the exit code matches it.
 `limit-counting` is not measured by this program and is never PASS. It is left out of the
 `all proven` line on purpose, and the line says so.
 
-Every probe line reads `PASS`, `FAIL` or `INCONCLUSIVE`. `FAIL` means the backend answered
+Every probe line reads `PASS`, `FAIL` or `INCONCLUSIVE`, then the reason, then the answers it
+rests on in square brackets. `FAIL` means the backend answered
 and the answer is the wrong one. `INCONCLUSIVE` means there was no usable answer. A
 comparison line is `INCONCLUSIVE` whenever both locations answered alike, which is expected
 when both behave correctly; read each location's own line.
@@ -189,23 +190,22 @@ for the bucket's list actions (`ListBucket` and `ListBucketVersions`), one for t
 actions (`GetObject`, `PutObject`, `DeleteObject`). The program polls the fence key's write
 until it is admitted or the dwell time ends.
 
-Once the write is admitted, the fence key writes a second object, for the delete only. Then
-the program runs rounds. Each round asks every action not yet admitted, once and in turn: the
-read of the first object, the list, the list of versions, and the delete of the second object.
+Once the write is admitted, the program runs rounds. Each round asks every action not yet
+admitted, once and in turn: the read of the first object, the list, the list of versions, the
+write of a second object, and the delete of that second object.
 An action already admitted is not asked again. A round is followed by a wait of 15 seconds.
 The rounds stop when every action is admitted or the shared wait ends. That wait is the dwell
-time, counted from the admitted first write. So every action gets the same number of rounds,
-and one action that is never admitted does not use up another's wait. If the second write is
-refused, the delete's turn writes it again in the next round; the delete's line then shows
-those refusals too.
+time, counted from the admitted first write. So one action that is never admitted does not use
+up another's wait. The delete is asked only once the second object is written; if it never is,
+the line says `DELETE=not asked`, which says nothing about the delete.
 
 After the rounds, an unsigned request and the owner's project key must both be refused the
 first object. The fence key never deletes the first object, so these checks do not depend on
 the delete.
 
-The answer line shows, for each action, its answers in order and when it was admitted, for
-example `LIST=403 AccessDenied x4, 200 after 60s`, or `LIST=403 AccessDenied x21, never in
-300s`. No key, name or body is shown.
+Each location's line ends, in square brackets, with every action's answers in order and when
+it was admitted, for example `LIST=403 AccessDenied x4, 200 after 60s`, or `LIST=403
+AccessDenied x21, never in 300s`. No key, name or body is shown.
 
 - An action never admitted, and refused on every ask, is `FAIL`, and the line names it and the
   wait.
@@ -236,7 +236,8 @@ For each probe the two locations' outcomes are compared. If either is `INCONCLUS
 comparison is `INCONCLUSIVE`. If both gave the same answer, the comparison is
 `INCONCLUSIVE`: the probe did not tell the locations apart, so each location's own line
 stands alone. If the answers differ, the comparison carries the target's verdict and says
-what the control answered.
+what the control answered. For `allow-fence` the comparison looks at the last answers only, so
+two locations that differ only in how long an action took count as the same answer.
 
 The target and control must name different endpoints and locations; otherwise the run is
 refused, because a control that is the target is not a control.

@@ -152,6 +152,12 @@ class Outcome:
     verdict: str
     reason: str
     answer: str = ""
+    # What the two locations are compared on, where the answer also holds times.
+    settled: str = ""
+
+    @property
+    def alike(self) -> str:
+        return self.settled or self.answer
 
 
 @dataclasses.dataclass(frozen=True)
@@ -685,6 +691,7 @@ class _Ask:
 
     name: str
     send: Callable[[], Reply]
+    after: _Ask | None = None  # not asked until this one is admitted
     codes: list[str] = dataclasses.field(default_factory=list)
     last: Reply = dataclasses.field(
         default_factory=lambda: Reply(None, failure="not asked")
@@ -708,21 +715,30 @@ class _Ask:
 
     def summary(self) -> str:
         """The codes in order, equal runs counted, then the admission or the wait that ran out."""
+        if not self.codes:
+            return "not asked"
         if self.admitted:
             when = "at once" if self.admitted_at == 0 else f"after {self.admitted_at}s"
             return ", ".join(_runs(self.codes[:-1]) + [f"{self.codes[-1]} {when}"])
         return ", ".join(_runs(self.codes) + [f"never in {self.asked_at}s"])
 
+    def settled(self) -> str:
+        """The last answer without a count or a time, which differ between two sound locations."""
+        if not self.codes:
+            return "not asked"
+        return self.codes[-1] if self.admitted else f"{self.codes[-1]} never admitted"
+
 
 def _ask_in_rounds(ctx: Context, asks: Sequence[_Ask], started: float) -> None:
     """Runs rounds. Each round asks every action not yet admitted, once, in order; then one
     POLL_SECONDS wait. Rounds stop when all are admitted or the one wait the actions share
-    (dwell_seconds from started) has ended. Every action gets the same number of rounds."""
+    (dwell_seconds from started) has ended. An action that needs another waits for it."""
     pending = list(asks)
     while True:
         at = int(ctx.clock() - started)
         for ask in pending:
-            ask.ask(at)
+            if ask.after is None or ask.after.admitted:
+                ask.ask(at)
         pending = [ask for ask in pending if not ask.admitted]
         if not pending or ctx.clock() - started >= ctx.dwell_seconds:
             return
@@ -792,20 +808,6 @@ def probe_allow_fence(ctx: Context) -> Outcome:
             )
         return inconclusive(f"the named key's PUT: {attempt.describe()}", answer)
     admitted_clock = ctx.clock()
-    delete_payload = _blob("fence-delete", 64)
-    delete_written = False
-
-    def delete_turn() -> Reply:
-        # Writes the second object if it is not there yet, then deletes it. A refused write
-        # is this round's answer; the next round writes it again.
-        nonlocal delete_written
-        if not delete_written:
-            written = ctx.fence.request("PUT", delete_key, payload=delete_payload)
-            if not written.ok:
-                return written
-            delete_written = True
-        return ctx.fence.request("DELETE", delete_key)
-
     get = _Ask("GET", lambda: ctx.fence.request("GET", admitted_key))
     listed = _Ask(
         "LIST",
@@ -815,8 +817,14 @@ def probe_allow_fence(ctx: Context) -> Outcome:
         "LIST versions",
         lambda: ctx.fence.request("GET", query={"versions": "", "prefix": ctx.prefix}),
     )
-    deleted = _Ask("DELETE", delete_turn)
-    asks = (get, listed, versions, deleted)
+    second = _Ask(
+        "second PUT",
+        lambda: ctx.fence.request("PUT", delete_key, payload=_blob("fence-delete", 64)),
+    )
+    deleted = _Ask(
+        "DELETE", lambda: ctx.fence.request("DELETE", delete_key), after=second
+    )
+    asks = (get, listed, versions, second, deleted)
     _ask_in_rounds(ctx, asks, admitted_clock)
     # The first object is never deleted by the fence key, so these checks run on it at any time.
     checks = (
@@ -839,6 +847,8 @@ def probe_allow_fence(ctx: Context) -> Outcome:
         if ask.admitted:
             if ask.admitted_at:
                 late.append(f"{ask.name} admitted after {ask.admitted_at}s")
+        elif not ask.codes:
+            unknown.append(f"{ask.name} was not asked: its object was never written")
         elif ask.refused_each:
             failures.append(
                 f"the Allow never admitted {ask.name} in {ask.asked_at}s "
@@ -854,20 +864,29 @@ def probe_allow_fence(ctx: Context) -> Outcome:
         + [f"{ask.name}={ask.summary()}" for ask in asks]
         + [f"{label}={reply.short()}" for label, reply in checks]
     )
+    settled = "; ".join(
+        [f"fence PUT={attempt.short()}"]
+        + [f"{ask.name}={ask.settled()}" for ask in asks]
+        + [f"{label}={reply.short()}" for label, reply in checks]
+    )
     if violations:
         return Outcome(
-            FAIL, "the Allow fence is not exact: " + "; ".join(violations), answer
+            FAIL,
+            "the Allow fence is not exact: " + "; ".join(violations + failures),
+            answer,
+            settled,
         )
     if failures:
-        return Outcome(FAIL, "; ".join(failures), answer)
+        return Outcome(FAIL, "; ".join(failures + unknown), answer, settled)
     if unknown:
-        return inconclusive("; ".join(unknown), answer)
+        return Outcome(INCONCLUSIVE, "; ".join(unknown), answer, settled)
     late_text = "".join(f"; {item}" for item in late)
     return Outcome(
         PASS,
         "the Allow admits the named key and refuses the rest tried "
         f"(policy took ~{waited}s{late_text})",
         answer,
+        settled,
     )
 
 
@@ -1242,17 +1261,17 @@ def compare(probe: str, target: Outcome, control: Outcome) -> Comparison:
             INCONCLUSIVE,
             f"target {target.verdict} ({target.reason}); control {control.verdict} ({control.reason})",
         )
-    if target.answer == control.answer:
+    if target.alike == control.alike:
         return Comparison(
             probe,
             INCONCLUSIVE,
-            f"both locations answered the same way ({target.answer}); the probe did not tell "
+            f"both locations answered the same way ({target.alike}); the probe did not tell "
             "them apart, so each location's own line stands alone",
         )
     return Comparison(
         probe,
         target.verdict,
-        f"{target.reason}; the control answered differently: {control.verdict} ({control.answer})",
+        f"{target.reason}; the control answered differently: {control.verdict} ({control.alike})",
     )
 
 
@@ -1271,8 +1290,9 @@ def render(
     for location, results in ((target, target_results), (control, control_results)):
         for name in PROBE_NAMES:
             outcome = results[name]
+            tail = f" [{outcome.answer}]" if outcome.answer else ""
             lines.append(
-                _line(f"{location} {name} {outcome.verdict}: {outcome.reason}")
+                _line(f"{location} {name} {outcome.verdict}: {outcome.reason}{tail}")
             )
     for name in PROBE_NAMES:
         verdict = compare(name, target_results[name], control_results[name])
