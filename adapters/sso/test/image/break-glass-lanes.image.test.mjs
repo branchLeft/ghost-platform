@@ -3,7 +3,7 @@
 //   IMAGE=ghost-platform:ci pnpm --dir adapters/sso run test:image
 // See break-glass-lanes.image.test.md for what each case proves and why the
 // minter runs in a container here.
-import { after, before, describe, it } from 'node:test';
+import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -297,12 +297,29 @@ class Tenant {
     const res = await fetch(`${this.base}/ghost/api/admin/users/me/`, {
       headers: { origin: this.base, ...(cookie ? { cookie } : {}) },
     });
-    const body = await res.json().catch(() => null);
-    return { status: res.status, email: body?.users?.[0]?.email ?? null };
+    const text = await res.text();
+    const body = (() => {
+      try {
+        return JSON.parse(text);
+      } catch {
+        return null;
+      }
+    })();
+    return {
+      status: res.status,
+      email: body?.users?.[0]?.email ?? null,
+      body: text.slice(0, 500),
+      headerNames: [...res.headers.keys()],
+    };
   }
 
-  /** Opens /ghost/ with the token, as the operator's browser would. */
-  async open(token) {
+  /**
+   * Opens /ghost/ with the token, as the operator's browser would. With
+   * `expected`, any other status throws with what explains it: header names,
+   * the body and the container's last 40 log lines. Tokens and cookie values
+   * are redacted; only the names of headers are printed.
+   */
+  async open(token, expected) {
     const before = this.adapterReasons().length;
     const res = await fetch(`${this.base}/ghost/?bl_break_glass=${encodeURIComponent(token)}`, {
       redirect: 'manual',
@@ -313,7 +330,42 @@ class Tenant {
       .join('; ');
     const me = await this.me(cookie || undefined);
     await sleep(300);
-    return { ...me, cookie, adapter: this.adapterReasons().slice(before) };
+    const result = { ...me, cookie, adapter: this.adapterReasons().slice(before) };
+    if (expected !== undefined && result.status !== expected) {
+      throw new Error(
+        this.#failure({
+          token,
+          cookie,
+          expected,
+          result,
+          redirect: res.status,
+          redirectHeaders: [...res.headers.keys()],
+        })
+      );
+    }
+    return result;
+  }
+
+  #failure({ token, cookie, expected, result, redirect, redirectHeaders }) {
+    const secrets = [token, ...cookie.split('; ').map((c) => c.split('=').slice(1).join('='))]
+      .filter((s) => s.length >= 8);
+    const redact = (text) =>
+      secrets
+        .reduce((t, s) => t.replaceAll(s, '<redacted>'), text)
+        .replace(/(ghost-admin-api-session|bl_break_glass)=[^;\s"&]*/g, '$1=<redacted>');
+    const logTail = this.logs()
+      .slice(-40)
+      .map((l) => redact(l.replace(/\u001b\[[0-9;]*m/g, '')));
+    return [
+      `open(): expected status ${expected}, got ${result.status}`,
+      `redirect status ${redirect}; its header names: ${redirectHeaders.join(', ') || 'none'}`,
+      `Set-Cookie present on redirect: ${cookie !== ''}`,
+      `me header names: ${result.headerNames.join(', ') || 'none'}`,
+      `me body (first 500 characters): ${redact(result.body)}`,
+      `adapter: ${JSON.stringify(result.adapter)}`,
+      'container log, last 40 lines:',
+      ...logTail,
+    ].join('\n');
   }
 }
 
@@ -349,10 +401,36 @@ describe(
       assert.equal(created.status, 'inactive');
     });
 
+    // A subtest that throws before its own clean-up leaves its grant open, and every
+    // later subtest then refuses with "a grant ... is already open". After every
+    // subtest, any grant still open is closed the way a passing subtest closes its
+    // own: the clock is moved to its deadline and expire() runs. Nothing open means
+    // nothing happens. Errors here are collected, not thrown, so the subtest's own
+    // failure is what gets reported; after() fails if a clean-up did not work.
+    const cleanupErrors = [];
+    afterEach(async () => {
+      try {
+        const left = status(deps);
+        if (left.length === 0) return;
+        for (const g of left) {
+          const due = Date.parse(g.deadline);
+          if (Number.isFinite(due)) clock = Math.max(clock, due);
+        }
+        await expire(deps);
+        const remaining = status(deps);
+        if (remaining.length > 0) {
+          throw new Error(`${remaining.length} grant(s) still open after clean-up`);
+        }
+      } catch (error) {
+        cleanupErrors.push(error.message);
+      }
+    });
+
     after(() => {
       tenant.remove();
       spawnSync('docker', ['volume', 'rm', '-f', volume], { stdio: 'ignore' });
       fs.rmSync(work, { recursive: true, force: true });
+      assert.deepEqual(cleanupErrors, [], 'a subtest left a grant open and its clean-up failed');
     });
 
     it('the minter refuses a lifetime over 600 seconds, and its tokens carry at most 600', () => {
@@ -441,7 +519,7 @@ describe(
       assert.equal(tenant.support().status, 'active');
       assert.equal(Date.parse(opened.deadline) - clock, GRANT_WINDOW_SECONDS * 1000);
 
-      const session = await tenant.open(mintToken());
+      const session = await tenant.open(mintToken(), 200);
       assert.equal(session.status, 200, JSON.stringify(session.adapter));
       assert.equal(session.email, SUPPORT);
 
@@ -484,7 +562,7 @@ describe(
         },
         deps
       );
-      const session = await tenant.open(mintToken());
+      const session = await tenant.open(mintToken(), 200);
       assert.equal(session.status, 200, JSON.stringify(session.adapter));
       tenant.setStatus('inactive'); // the tenant closes the door early
       assert.ok(tenant.sessions() >= 1, 'a dormant session row survives the re-suspend');
@@ -511,7 +589,7 @@ describe(
         },
         deps
       );
-      const session = await tenant.open(mintToken());
+      const session = await tenant.open(mintToken(), 200);
       assert.equal(session.status, 200);
       const [row] = tenant.sql('select * from sessions where user_id = ?', tenant.support().id);
       const late = async () => {
@@ -593,7 +671,7 @@ describe(
     it('expire closes a grant whose state file is corrupt: suspended and purged', async () => {
       tenant.setStatus('active');
       await grant({ lane: 'consented', tenant: TENANT, reason: 'r', reference: 'ref' }, deps);
-      const session = await tenant.open(mintToken());
+      const session = await tenant.open(mintToken(), 200);
       assert.equal(session.status, 200, JSON.stringify(session.adapter));
       fs.writeFileSync(path.join(deps.stateDir, `${TENANT}.json`), '{"tenant":"trunc');
       const { closed, failed } = await expire(deps);
@@ -608,7 +686,7 @@ describe(
     it('revoke closes the support account with no state file at all', async () => {
       tenant.setStatus('active');
       await grant({ lane: 'consented', tenant: TENANT, reason: 'r', reference: 'ref' }, deps);
-      const session = await tenant.open(mintToken());
+      const session = await tenant.open(mintToken(), 200);
       assert.equal(session.status, 200, JSON.stringify(session.adapter));
       fs.rmSync(path.join(deps.stateDir, `${TENANT}.json`));
       const closing = await revoke({ tenant: TENANT, reason: 'state lost' }, deps);
@@ -628,7 +706,7 @@ describe(
       assert.deepEqual(stale.adapter, [
         'break-glass: token refused (issued before this process started)',
       ]);
-      const fresh = await tenant.open(mintToken('a'));
+      const fresh = await tenant.open(mintToken('a'), 200);
       assert.equal(fresh.status, 200, JSON.stringify(fresh.adapter));
       tenant.setStatus('inactive');
     });
@@ -641,7 +719,7 @@ describe(
       const oldKey = await tenant.open(mintToken('a'));
       assert.equal(oldKey.status, 403);
       assert.deepEqual(oldKey.adapter, ['break-glass: token refused (signature)']);
-      const newKey = await tenant.open(mintToken('b'));
+      const newKey = await tenant.open(mintToken('b'), 200);
       assert.equal(newKey.status, 200, JSON.stringify(newKey.adapter));
       tenant.setStatus('inactive');
     });
