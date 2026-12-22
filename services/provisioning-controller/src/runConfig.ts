@@ -299,6 +299,10 @@ export function parseRunConfig(value: unknown): RunConfig {
     problems.push('storageGateway needs dbEntry: its hand-over directory holds the gateway copies');
   }
 
+  if (gateway !== undefined && ssh === undefined)
+    problems.push(
+      'storageGateway needs sshEntry: the app host is asked whether a site already has its secrets before a media key is minted'
+    );
   if (promotion !== undefined && ssh === undefined)
     problems.push('promotion needs sshEntry: the tenant host is reached through it');
 
