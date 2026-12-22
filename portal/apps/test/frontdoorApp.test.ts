@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DemoRequestInput } from 'ghost-platform-portal-data/prospect';
 import * as app from '../src/frontdoor/app.js';
 import { createFrontDoor, type FrontDoorOptions } from '../src/frontdoor/app.js';
+import { PORTAL_CONTENT_SECURITY_POLICY } from '../src/contentSecurityPolicy.js';
+import { STYLESHEET } from '../src/shell/html.js';
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
 
 type AppModule = typeof app;
@@ -78,6 +80,25 @@ function send(
     });
     req.on('error', reject);
     req.end(body);
+  });
+}
+
+/** One GET or POST on the real server, returning the response headers. */
+function sendHeaders(method: string, path: string): Promise<Record<string, string | undefined>> {
+  return new Promise((resolve, reject) => {
+    const port = Number(new URL(origin).port);
+    const req = httpRequest({ host: '127.0.0.1', port, method, path }, (res) => {
+      res.resume();
+      res.on('end', () => {
+        const out: Record<string, string | undefined> = {};
+        for (const [name, value] of Object.entries(res.headers)) {
+          out[name] = Array.isArray(value) ? value.join(', ') : value;
+        }
+        resolve(out);
+      });
+    });
+    req.on('error', reject);
+    req.end();
   });
 }
 
@@ -272,6 +293,67 @@ describe('the health path', () => {
     session = () => Promise.resolve(undefined);
     try {
       expect((await send('GET', '/')).status).toBe(401);
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+});
+
+describe('the stylesheet path', () => {
+  it('answers a signed-out caller 200 with the shared stylesheet as text/css, and never reads the session', async () => {
+    let reads = 0;
+    session = () => {
+      reads += 1;
+      return Promise.resolve(undefined);
+    };
+    try {
+      const reply = await send('GET', '/shell.css');
+      expect(reply.status).toBe(200);
+      expect(reply.body).toBe(STYLESHEET);
+      expect(reads).toBe(0);
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+
+  it('answers a head with the same status and type, and no body', async () => {
+    const reply = await send('HEAD', '/shell.css');
+    expect(reply.status).toBe(200);
+    expect(reply.body).toBe('');
+  });
+
+  it('serves the same security headers as the other front door pages', async () => {
+    const headers = await sendHeaders('GET', '/shell.css');
+    expect(headers['content-type']).toBe('text/css; charset=utf-8');
+    expect(headers['content-security-policy']).toBe(PORTAL_CONTENT_SECURITY_POLICY);
+    expect(headers['x-content-type-options']).toBe('nosniff');
+    expect(headers['referrer-policy']).toBe('same-origin');
+    expect(headers['cache-control']).toBe('no-store');
+  });
+
+  it('answers 405 to a post, with or without an origin, and never reads the session', async () => {
+    let reads = 0;
+    session = () => {
+      reads += 1;
+      return Promise.resolve(SIGNED_IN);
+    };
+    try {
+      expect((await send('POST', '/shell.css', { origin })).status).toBe(405);
+      expect((await send('POST', '/shell.css')).status).toBe(405);
+      expect(reads).toBe(0);
+    } finally {
+      session = () => Promise.resolve(SIGNED_IN);
+    }
+  });
+});
+
+describe('the sign-out button on a front door page', () => {
+  it('carries a label, the same placeholder word the sign-in shell uses', async () => {
+    session = () => Promise.resolve(undefined);
+    try {
+      const reply = await send('GET', '/signup');
+      expect(reply.body).toContain('<form method="post" action="/logout">');
+      expect(reply.body).toContain('<button type="submit">SIGN_OUT</button>');
     } finally {
       session = () => Promise.resolve(SIGNED_IN);
     }
