@@ -13,10 +13,14 @@ import type { StatusClaims } from './tenantEntryHost.js';
  * refused until their own change.
  *
  * A mint first looks for the tenant's copy. With one held, the step is done and nothing is sent. With
- * none, the app host is asked whether the site already has its secrets: if it does, the mint is
- * refused, since a new key would never reach the site. Otherwise the folder's keys are disabled, and
- * one key is minted, so a run that died after the gateway answered (and lost the answer) leaves one
- * live key, never two. The answer is held, then the step completes.
+ * none, the app host is asked whether the site already has its secrets: if it does, the step is done
+ * and nothing is sent, because the working key is in those secrets. Otherwise the folder's keys are
+ * disabled, and one key is minted, so a run that died after the gateway answered (and lost the
+ * answer) leaves one live key, never two. The answer is held, then the step completes.
+ *
+ * `holds` answers the executor for a recorded mint: true while a copy is held or the site has its
+ * secrets, false otherwise, so that a copy lost before the secrets were written mints again. A
+ * throw counts as false there.
  */
 
 export const MINT_STEP = 'mint-media-credential';
@@ -35,6 +39,29 @@ export interface StorageGatewayHostOptions {
 
 export class StorageGatewayHost implements HostEntryPoint {
   constructor(private readonly options: StorageGatewayHostOptions) {}
+
+  /**
+   * The app host's answer for a slot: the site has its secrets when the slot is claimed and its
+   * secrets file is in place. Only `claimed` and `secrets` are read; any failure throws.
+   */
+  private async siteHasSecrets(slot: string): Promise<boolean> {
+    const status = await this.options.appHost.statusOf(slot);
+    return status.claimed && status.secrets;
+  }
+
+  /**
+   * Asked by the executor for a recorded step. Any other step has no opinion, so it holds. A mint
+   * holds while a usable copy is held or the site has its secrets. Without a slot to ask about it
+   * does not hold, and it runs again to be refused by name.
+   */
+  async holds(request: StepRequest): Promise<boolean> {
+    if (request.id !== MINT_STEP) return true;
+    const tenant = tenantOf(request);
+    if (await this.options.handOver.has(tenant)) return true;
+    const slot = request.inputs['slot'];
+    if (typeof slot !== 'string' || slot === '') return false;
+    return this.siteHasSecrets(slot);
+  }
 
   async run(request: StepRequest): Promise<void> {
     if (request.id !== MINT_STEP) {
@@ -58,12 +85,8 @@ export class StorageGatewayHost implements HostEntryPoint {
     if (typeof slot !== 'string' || slot === '') {
       throw new PermanentStepError(`step ${request.id} has no slot to ask the app host about`);
     }
-    const status = await this.options.appHost.statusOf(slot);
-    if (status.claimed && status.secrets) {
-      throw new PermanentStepError(
-        `the site ${tenant} already has its secrets on its host, so no media key was disabled or made and nothing was sent to the storage gateway`
-      );
-    }
+    // The site already has its secrets, so the working key is in them: nothing is minted or sent.
+    if (await this.siteHasSecrets(slot)) return;
 
     // Anything left of an earlier attempt is removed, the folder's keys are disabled, and only then
     // is a key minted: the answer is held before the step completes.

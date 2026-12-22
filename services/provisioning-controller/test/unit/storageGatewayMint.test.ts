@@ -12,6 +12,7 @@ import {
   composeHostPorts,
   executeOnboarding,
   parseRunConfig,
+  planOnboarding,
   type RegisterEntry,
   type SlotKeys,
 } from '../../src/index.js';
@@ -27,7 +28,7 @@ import {
   type AdminWire,
   type AdminWireRequest,
 } from '../../src/storageGatewayAdmin.js';
-import { StorageGatewayHost } from '../../src/storageGatewayHost.js';
+import { MINT_STEP, StorageGatewayHost } from '../../src/storageGatewayHost.js';
 import { httpsWire, MAX_ANSWER_BYTES } from '../../src/storageGatewayAdmin.js';
 import { PermanentStepError as Permanent } from '../../src/errors.js';
 import { buildSteps } from '../../src/plan.js';
@@ -36,7 +37,7 @@ import {
   type SlugStatus,
   type TenantEntryInputs,
 } from '../../src/tenantEntryHost.js';
-import { APPROVAL, ENTRY, World } from '../support/doubles.js';
+import { APPROVAL, ENTRY, MemoryStore, World } from '../support/doubles.js';
 // The real gateway admin code, imported from its own source: its listener, its signature check
 // and its routing. Only its credential store is a double (see the test's `MemoryCredentialStore`),
 // because the SQLite store needs packages this package does not install.
@@ -675,6 +676,93 @@ describe('the configured chain: a parsed configuration reaches a mint at the gat
       await new Promise<void>((resolve) => https.close(() => resolve()));
     }
   });
+
+  it('asks the app host over the ssh transport it was given, and a site with its secrets is done with nothing sent', async () => {
+    const certPath = join(dir, 'gateway-cert.pem');
+    const certKeyPath = join(dir, 'gateway-cert-key.pem');
+    await execFile('openssl', [
+      'req',
+      '-x509',
+      '-newkey',
+      'ec',
+      '-pkeyopt',
+      'ec_paramgen_curve:prime256v1',
+      '-nodes',
+      '-keyout',
+      certKeyPath,
+      '-out',
+      certPath,
+      '-days',
+      '1',
+      '-subj',
+      '/CN=localhost',
+      '-addext',
+      'subjectAltName=DNS:localhost',
+    ]);
+    const https = createHttpsServer(
+      { key: readFileSync(certKeyPath), cert: readFileSync(certPath) },
+      gatewayHandler()
+    );
+    await new Promise<void>((resolve) => https.listen(0, 'localhost', resolve));
+    const gatewayPort = (https.address() as AddressInfo).port;
+    try {
+      const handOverDir = join(dir, 'hand-over');
+      mkdirSync(handOverDir, { mode: 0o700 });
+      chmodSync(handOverDir, 0o700);
+      // The fake ssh logs every argument list it is run with, and answers `status` as a site with its secrets.
+      const argvLog = join(dir, 'ssh-argv.log');
+      const sshProgram = join(dir, 'ssh');
+      writeFileSync(
+        sshProgram,
+        `#!/bin/sh\necho "$*" >> ${argvLog}\nif [ "$1" = "-G" ]; then printf '%s\\n' ${PINNED.map((l) => `'${l}'`).join(' ')}; fi\ncase " $* " in *" status "*) printf 'claimed-here=yes\\nuid=20001\\nport_a=20001\\nport_b=20002\\nport_health=20003\\nvolumes=yes\\nsecrets=yes\\nstack=yes\\nenabled=yes\\nslot=yes\\n' ;; esac\nexit 0\n`
+      );
+      chmodSync(sshProgram, 0o755);
+
+      const config = parseRunConfig({
+        stateFile: join(dir, 'state.jsonl'),
+        approvalsFile: join(dir, 'approvals.json'),
+        registerFile: join(dir, 'register.json'),
+        hosts: {},
+        sshEntry: {
+          keyFile: KEY_PATH,
+          knownHostsFile: KNOWN,
+          sshConfigFile: '/etc/controller/ssh_config',
+          jumpHops: [{ user: 'jumper', host: 'edge1.example.test' }],
+          target: { user: 'tenant-entry', host: 'app1.example.test' },
+          inputs: {
+            secretsFile: '/etc/controller/secrets.json',
+            stackFile: '/etc/controller/stack.json',
+          },
+          sshProgram,
+        },
+        dbEntry: {
+          target: { user: 'tenantdb', host: 'db1.example.test' },
+          handOverDir,
+        },
+        storageGateway: {
+          adminUrl: `https://localhost:${gatewayPort}`,
+          caFile: certPath,
+          keyFile,
+          uploadCeilingMib: 5,
+        },
+      });
+      seedActiveKey();
+      const hosts = await composeHostPorts(
+        config,
+        { PATH: '/usr/bin:/bin' },
+        { tenantEntryInputs: {} as TenantEntryInputs, slotKeys: {} as SlotKeys }
+      );
+      await expect(hosts['storage-gateway'].run(mintRequest())).resolves.toBeUndefined();
+
+      // The question went over the ssh transport, for this slot.
+      expect(readFileSync(argvLog, 'utf8')).toContain(`status ${SLOT}`);
+      // Nothing was disabled or minted at the gateway.
+      expect(store.get(EXISTING)?.state).toBe('active');
+      expect(store.activeFor(FOLDER).map((r) => r.keyId)).toEqual([EXISTING]);
+    } finally {
+      await new Promise<void>((resolve) => https.close(() => resolve()));
+    }
+  });
 });
 
 // The HTTPS wire: its CA file is read through the trusted-file check, and an answer is capped.
@@ -783,42 +871,24 @@ describe('mint-media-credential: the app host is asked before any key is disable
     expect(store.activeFor(FOLDER).map((r) => r.keyId)).toEqual([EXISTING]);
   });
 
-  it('no copy held and the host has the secrets: refused by name, and no key is disabled or made', async () => {
+  it('no copy held and the host has the secrets: the step is done, and nothing is minted, disabled or sent', async () => {
     seedActiveKey();
     const appHost = appHostSaying(HAS_SECRETS);
-    const refusal = await thrownBy(
+    await expect(
       hostWith(new FileGatewayHandOver(dir), loopbackWire, appHost).run(mintRequest())
-    );
-    expect(refusal).toBeInstanceOf(PermanentStepError);
-    expect((refusal as Error).message).toContain(TENANT);
-    expect((refusal as Error).message).toContain('already has its secrets');
+    ).resolves.toBeUndefined();
     expect(appHost.asked).toEqual([SLOT]);
     expect(wireLog).toEqual([]);
     expect(store.activeFor(FOLDER).map((r) => r.keyId)).toEqual([EXISTING]);
   });
 
-  it('the same refusal when the host reply is read by the real reader', async () => {
+  it('the same when the host reply is read by the real reader', async () => {
     seedActiveKey();
-    const reply = [
-      'claimed-here=yes',
-      'uid=20001',
-      'port_a=20001',
-      'port_b=20002',
-      'port_health=20003',
-      'volumes=yes',
-      'secrets=yes',
-      'stack=yes',
-      'enabled=yes',
-      'slot=yes',
-    ].join('\n');
-    const reader = new StatusClaims({
-      send: async () => ({ code: 0, stdout: `${reply}\n`, stderr: '' }),
-    });
-    const refusal = await thrownBy(
-      hostWith(new FileGatewayHandOver(dir), loopbackWire, reader).run(mintRequest())
-    );
-    expect(refusal).toBeInstanceOf(PermanentStepError);
-    expect((refusal as Error).message).toContain('already has its secrets');
+    await expect(
+      hostWith(new FileGatewayHandOver(dir), loopbackWire, readerReplying(HAS_SECRETS_LINES)).run(
+        mintRequest()
+      )
+    ).resolves.toBeUndefined();
     expect(wireLog).toEqual([]);
     expect(store.activeFor(FOLDER).map((r) => r.keyId)).toEqual([EXISTING]);
   });
@@ -880,6 +950,14 @@ describe('mint-media-credential: the app host is asked before any key is disable
   it.each([
     ['an answer with no status in it', { code: 0, stdout: 'not a status\n', stderr: '' }],
     ['a failed answer', { code: 4, stdout: '', stderr: 'failed' }],
+    [
+      'a claimed slot with no secrets line',
+      { code: 0, stdout: `${CLAIM_LINES.join('\n')}\n`, stderr: '' },
+    ],
+    [
+      'a claimed slot with a secrets line that is neither yes nor no',
+      { code: 0, stdout: `${[...CLAIM_LINES, 'secrets=maybe'].join('\n')}\n`, stderr: '' },
+    ],
   ])('the answer cannot be read (%s): the step fails, and nothing is sent', async (_, reply) => {
     seedActiveKey();
     const reader = new StatusClaims({ send: async () => reply });
@@ -889,6 +967,176 @@ describe('mint-media-credential: the app host is asked before any key is disable
     expect(failure).not.toBeInstanceOf(PermanentStepError);
     expect(wireLog).toEqual([]);
     expect(store.get(EXISTING)?.state).toBe('active');
+  });
+});
+
+/** The reply lines a claimed slot's status carries, before the flags. */
+const CLAIM_LINES = [
+  'claimed-here=yes',
+  'uid=20001',
+  'port_a=20001',
+  'port_b=20002',
+  'port_health=20003',
+];
+const HAS_SECRETS_LINES = [
+  ...CLAIM_LINES,
+  'volumes=yes',
+  'secrets=yes',
+  'stack=yes',
+  'enabled=yes',
+  'slot=yes',
+];
+
+/** The real status reader, answering with the given reply lines. */
+function readerReplying(lines: readonly string[]): StatusClaims {
+  return new StatusClaims({
+    send: async () => ({ code: 0, stdout: `${lines.join('\n')}\n`, stderr: '' }),
+  });
+}
+
+describe('mint-media-credential: the secrets line is the one read', () => {
+  it('a site whose secrets are in place is done, whatever its stack line says', async () => {
+    seedActiveKey();
+    const lines = [
+      ...CLAIM_LINES,
+      'volumes=yes',
+      'secrets=yes',
+      'stack=no',
+      'enabled=no',
+      'slot=no',
+    ];
+    await expect(
+      hostWith(new FileGatewayHandOver(dir), loopbackWire, readerReplying(lines)).run(mintRequest())
+    ).resolves.toBeUndefined();
+    expect(wireLog).toEqual([]);
+    expect(store.get(EXISTING)?.state).toBe('active');
+  });
+
+  it('secrets not in place, though the stack is: the mint goes on', async () => {
+    seedActiveKey();
+    const lines = [
+      ...CLAIM_LINES,
+      'volumes=yes',
+      'secrets=no',
+      'stack=yes',
+      'enabled=yes',
+      'slot=yes',
+    ];
+    await hostWith(new FileGatewayHandOver(dir), loopbackWire, readerReplying(lines)).run(
+      mintRequest()
+    );
+    expect(wireLog.length).toBeGreaterThan(0);
+    expect(store.get(EXISTING)?.state).toBe('disabled');
+  });
+});
+
+describe('mint-media-credential: holds, the executor\u2019s question for a recorded step', () => {
+  it('holds while a copy is held, without asking the host', async () => {
+    const appHost = appHostSaying(UNCLAIMED);
+    expect(await hostWith(heldHandOver(), loopbackWire, appHost).holds(mintRequest())).toBe(true);
+    expect(appHost.asked).toEqual([]);
+  });
+
+  it('holds when no copy is held and the site has its secrets, and sends nothing', async () => {
+    const appHost = appHostSaying(HAS_SECRETS);
+    expect(
+      await hostWith(new FileGatewayHandOver(dir), loopbackWire, appHost).holds(mintRequest())
+    ).toBe(true);
+    expect(appHost.asked).toEqual([SLOT]);
+    expect(wireLog).toEqual([]);
+  });
+
+  it.each([
+    ['never claimed', UNCLAIMED],
+    ['claimed, with no secrets yet', CLAIMED_NO_SECRETS],
+  ])(
+    'does not hold with no copy and no secrets on the host (%s), so the mint runs again',
+    async (_, answer) => {
+      seedActiveKey();
+      const appHost = appHostSaying(answer);
+      expect(
+        await hostWith(new FileGatewayHandOver(dir), loopbackWire, appHost).holds(mintRequest())
+      ).toBe(false);
+      expect(wireLog).toEqual([]);
+      expect(store.get(EXISTING)?.state).toBe('active');
+    }
+  );
+
+  it('does not hold a mint with no slot to ask about, and does not ask', async () => {
+    const appHost = appHostSaying(HAS_SECRETS);
+    const request = { ...mintRequest(), inputs: { bucket: BUCKET, prefix: FOLDER } };
+    expect(await hostWith(new FileGatewayHandOver(dir), loopbackWire, appHost).holds(request)).toBe(
+      false
+    );
+    expect(appHost.asked).toEqual([]);
+  });
+
+  it('holds true for every other step on this entry point, without asking', async () => {
+    const appHost = appHostSaying(UNCLAIMED);
+    expect(
+      await hostWith(new FileGatewayHandOver(dir), loopbackWire, appHost).holds(renderRequest())
+    ).toBe(true);
+    expect(appHost.asked).toEqual([]);
+  });
+
+  it('a host that cannot be asked makes holds reject: the executor counts that as false', async () => {
+    const appHost = appHostSaying(new Error('the app host did not answer'));
+    await expect(
+      hostWith(new FileGatewayHandOver(dir), loopbackWire, appHost).holds(mintRequest())
+    ).rejects.toThrow('did not answer');
+  });
+});
+
+describe('mint-media-credential: a recorded mint whose holds throws runs, asks again, and sends nothing', () => {
+  it('the executor runs the step, the host is asked again and fails, and the gateway is not sent to', async () => {
+    const world = new World();
+    world.entry = gatewayEntry();
+    const plan = await planOnboarding(APPROVAL.approvalId, world.ports(new MemoryStore()));
+    const mint = plan.steps.find((s) => s.id === MINT_STEP);
+    if (mint === undefined) throw new Error('the plan has no mint step');
+
+    // The mint was recorded complete under its own digest, so the executor asks holds.
+    const state = new MemoryStore();
+    await state.append({
+      at: '2026-12-01T00:00:00.000Z',
+      approvalId: APPROVAL.approvalId,
+      event: 'complete',
+      key: mint.key,
+      inputDigest: mint.inputDigest,
+      attempt: 1,
+    });
+
+    const appHost = appHostSaying(new Error('the app host did not answer'));
+    const sent: string[] = [];
+    const admin = new StorageGatewayAdmin({
+      wire: {
+        send: async (req: AdminWireRequest) => {
+          sent.push(req.path);
+          return { status: 500, body: '' };
+        },
+      },
+      keyFile,
+      now: () => Date.now(),
+      nonce: () => randomBytes(16).toString('base64url'),
+    });
+    const gateway = new StorageGatewayHost({
+      admin,
+      handOver: new FileGatewayHandOver(dir),
+      uploadCeilingMib: 5,
+      appHost,
+    });
+    const ports = world.ports(state);
+    const result = await executeOnboarding(APPROVAL.approvalId, {
+      ...ports,
+      hosts: { ...ports.hosts, 'storage-gateway': gateway },
+    });
+
+    expect(result.status).toBe('stopped');
+    expect(result.stoppedAt?.key).toBe(mint.key);
+    expect(result.skipped).not.toContain(mint.key);
+    // One ask from holds and at least one from the step's own run.
+    expect(appHost.asked.length).toBeGreaterThan(1);
+    expect(sent).toEqual([]);
   });
 });
 

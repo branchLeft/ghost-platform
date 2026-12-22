@@ -203,6 +203,11 @@ function parseStatus(reply: EntryReply): SlugStatus {
     throw new Error('the host entry point answered status with nothing the adapter can read');
   }
   const claimed = yes(lines, 'claimed-here');
+  // A claimed slot's reply must say whether its secrets are in place: a reply that does not is unreadable.
+  const secrets = lines.get('secrets');
+  if (claimed && secrets !== 'yes' && secrets !== 'no') {
+    throw new Error('the host entry point answered status with no readable secrets line');
+  }
   return {
     claimed,
     claim: claimed ? claimOf(lines) : null,
