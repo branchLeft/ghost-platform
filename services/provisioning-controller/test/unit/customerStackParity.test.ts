@@ -44,6 +44,7 @@ const SHARED_BUCKET = 'branchleft-media-herald';
 const SHARD = 'hel1-shard-01';
 // The folder is opaque: render-core refuses one that holds the slug, and Ghost writes it into media URLs.
 const FOLDER = 'k7Xq2pLm9Rt4Wz8Nb3Vc';
+const APP_HOST_SLOT = 'app-t1-7';
 const S3_ENDPOINT = 'https://hel1.your-objectstorage.com';
 const GATEWAY_ADDRESS = 'https://gateway.example.test';
 const MEDIA_ADDRESS = 'https://media.example.test';
@@ -62,7 +63,7 @@ const row = (mediaMode: 's3' | 'gateway', mail: boolean): RegisterEntry => ({
   mediaFolder: FOLDER,
   stateFolder: 'Qm7rWk2sHn4d',
   mediaBucket: mediaMode === 'gateway' ? SHARD : SHARED_BUCKET,
-  appHostSlot: 'app-t1-7',
+  appHostSlot: APP_HOST_SLOT,
   slug: SLUG,
   hostnames: [SITE],
   mail,
@@ -116,8 +117,8 @@ function descriptorFor(mediaMode: 's3' | 'gateway', mail: boolean): unknown {
       kind: 'mysql',
       host: '10.20.1.200',
       port: 3306,
-      name: 'ghost_herald',
-      user: 'ghost_herald',
+      name: `ghost_${SLUG}`,
+      user: `ghost_${SLUG}`,
     },
     media,
     transport: { kind: 'queue', path: '/var/spool/mail' },
@@ -147,68 +148,116 @@ function normalise(value: unknown): string {
   return `value:${String(value)}`;
 }
 
-/** The keys whose two values differ, by which side holds them. */
-function differencesOf(render: Environment, builder: Environment): Record<string, string> {
-  const keys = new Set([...Object.keys(render), ...Object.keys(builder)]);
-  const out: Record<string, string> = {};
-  for (const key of keys) {
-    const inRender = key in render;
-    const inBuilder = key in builder;
-    if (inRender && !inBuilder) out[key] = 'render-core only';
-    else if (inBuilder && !inRender) out[key] = 'builder only';
-    else if (normalise(render[key]) !== normalise(builder[key])) out[key] = 'different value';
-  }
-  return out;
+/** The value a key holds on one side when that side does not hold it at all. */
+const ABSENT = '(absent)';
+
+/** A key that differs between render-core and this builder: each side's value, and why it may. */
+interface Excused {
+  readonly render: string;
+  readonly builder: string;
+  readonly reason: string;
 }
 
 /** Keys render-core renders that this builder does not, for every customer. Each is a deliberate gap. */
-const NOT_BUILT: Record<string, string> = {
-  sendWelcomeEmail:
-    'the host program refuses this name: its ENVIRONMENT_NAMES list does not hold it yet (another issue owns that list)',
+const NOT_BUILT: Record<string, Excused> = {
+  sendWelcomeEmail: {
+    render: 'value:false',
+    builder: ABSENT,
+    reason:
+      'the host program refuses this name: its ENVIRONMENT_NAMES list does not hold it yet (another issue owns that list)',
+  },
 };
 
 /** The keys this builder and render-core set to different values for the same customer, and why. */
-const DIFFERENT: Record<string, string> = {
-  database__connection__database:
-    'named for the app host slot, the name the db host creates (databaseNameOf); render-core names it from the slug',
-  database__connection__user:
-    'named for the app host slot, the name the db host creates (databaseNameOf); render-core names it from the slug',
+const DIFFERENT: Record<string, Excused> = {
+  database__connection__database: {
+    render: 'value:ghost_herald',
+    builder: 'value:ghost_app_t1_7',
+    reason:
+      'named for the app host slot, the name the db host creates (databaseNameOf); render-core names it from the slug',
+  },
+  database__connection__user: {
+    render: 'value:ghost_herald',
+    builder: 'value:ghost_app_t1_7',
+    reason:
+      'named for the app host slot, the name the db host creates (databaseNameOf); render-core names it from the slug',
+  },
   ...Object.fromEntries(
     KINDS.map((k) => [
       `storage__${k}__metricsTenant`,
-      'the tenant label is the app host slot (decided in stackFromRow.ts); render-core labels by the slug',
+      {
+        render: `value:${SLUG}`,
+        builder: `value:${APP_HOST_SLOT}`,
+        reason:
+          'the tenant label is the app host slot (decided in stackFromRow.ts); render-core labels by the slug',
+      },
     ])
   ),
 };
 
-/** The keys only this builder sets: the folder prefix, which the shared bucket needs. */
-const BUILDER_ONLY_FOLDER_PREFIX: Record<string, string> = Object.fromEntries(
+/** The keys only this builder sets for s3 media: the folder prefix, which the shared bucket needs. */
+const BUILDER_ONLY_FOLDER_PREFIX: Record<string, Excused> = Object.fromEntries(
   KINDS.map((k) => [
     `storage__${k}__wrappedConfig__tenantPrefix`,
-    'every row names the one shared bucket, so the folder keeps customers apart; render-core relies on a bucket per tenant',
+    {
+      render: ABSENT,
+      builder: `value:${FOLDER}`,
+      reason:
+        'every row names the one shared bucket, so the folder keeps customers apart; render-core relies on a bucket per tenant',
+    },
   ])
 );
 
-describe('customer stack parity: the same customer, built by render-core and by this builder', () => {
-  it('s3 media, mail off: every key differs only as listed, and the secrets are the same names', () => {
-    const built = stackFromRow(row('s3', false), FACTS);
-    if (!built.ok) throw new Error(JSON.stringify(built.refusals));
-    const rendered = tenantEnvironment(descriptorFor('s3', false), LIMITS, '/SECRETS', ZONES);
+/** Every key that differs for one mix, with both sides' values: a map with no entry for a key that agrees. */
+function valuesOf(
+  render: Environment,
+  builder: Environment
+): Record<string, { render: string; builder: string }> {
+  const keys = new Set([...Object.keys(render), ...Object.keys(builder)]);
+  const out: Record<string, { render: string; builder: string }> = {};
+  for (const key of keys) {
+    const r = key in render ? normalise(render[key]) : ABSENT;
+    const b = key in builder ? normalise(builder[key]) : ABSENT;
+    if (r !== b) out[key] = { render: r, builder: b };
+  }
+  return out;
+}
 
-    const diffs = differencesOf(rendered, built.entry.environment);
-    const expected = { ...NOT_BUILT, ...DIFFERENT, ...BUILDER_ONLY_FOLDER_PREFIX };
-    expect(Object.keys(diffs).sort()).toEqual(Object.keys(expected).sort());
-    expect(built.entry.mail).toBe(false);
+/**
+ * Builds one mix both ways and checks that the differences are exactly the excused keys, each with
+ * both sides' values as listed. A new difference, a listed key that stops differing, or a listed
+ * key whose value on either side changed, all fail.
+ */
+function checkMix(
+  mediaMode: 's3' | 'gateway',
+  mail: boolean,
+  excused: Record<string, Excused>
+): void {
+  const built = stackFromRow(row(mediaMode, mail), FACTS);
+  if (!built.ok) throw new Error(JSON.stringify(built.refusals));
+  expect(built.entry.mail).toBe(mail);
+  const rendered = tenantEnvironment(descriptorFor(mediaMode, mail), LIMITS, '/SECRETS', ZONES);
+
+  const expected = Object.fromEntries(
+    Object.entries(excused).map(([key, v]) => [key, { render: v.render, builder: v.builder }])
+  );
+  expect(valuesOf(rendered, built.entry.environment)).toEqual(expected);
+}
+
+describe('customer stack parity: the same customer, built by render-core and by this builder', () => {
+  it('s3 media, mail off: every key differs only as listed, with both values', () => {
+    checkMix('s3', false, { ...NOT_BUILT, ...DIFFERENT, ...BUILDER_ONLY_FOLDER_PREFIX });
   });
 
-  it('gateway media, mail on: every key differs only as listed, and the secrets are the same names', () => {
-    const built = stackFromRow(row('gateway', true), FACTS);
-    if (!built.ok) throw new Error(JSON.stringify(built.refusals));
-    const rendered = tenantEnvironment(descriptorFor('gateway', true), LIMITS, '/SECRETS', ZONES);
+  it('s3 media, mail on: every key differs only as listed, with both values', () => {
+    checkMix('s3', true, { ...NOT_BUILT, ...DIFFERENT, ...BUILDER_ONLY_FOLDER_PREFIX });
+  });
 
-    const diffs = differencesOf(rendered, built.entry.environment);
-    const expected = { ...NOT_BUILT, ...DIFFERENT };
-    expect(Object.keys(diffs).sort()).toEqual(Object.keys(expected).sort());
-    expect(built.entry.mail).toBe(true);
+  it('gateway media, mail off: every key differs only as listed, with both values', () => {
+    checkMix('gateway', false, { ...NOT_BUILT, ...DIFFERENT });
+  });
+
+  it('gateway media, mail on: every key differs only as listed, with both values', () => {
+    checkMix('gateway', true, { ...NOT_BUILT, ...DIFFERENT });
   });
 });

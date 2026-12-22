@@ -55,6 +55,12 @@ const SIZES: readonly StackSize[] = ['small', 'standard', 'large'];
 /** render-core's prefix for a bucket named for one tenant: a gateway shard never carries it. */
 const PER_TENANT_BUCKET_PREFIX = 'branchleft-media-';
 
+/**
+ * The register's own shape for a media folder (portal's `tenant_register_media_folder_shape`, the same
+ * pattern in both its migration and schema): one plain folder name, with no separator and no dot segment.
+ */
+const MEDIA_FOLDER_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
 /** Storage prefixes the template configures, one per media kind. */
 const STORAGE_KINDS = ['images', 'media', 'files'] as const;
 
@@ -172,6 +178,12 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
 
   if (!isText(row.appHostSlot)) refuse('appHostSlot', 'the register row holds no app host slot');
   if (!isText(row.mediaFolder)) refuse('mediaFolder', 'the register row holds no media folder');
+  else if (!MEDIA_FOLDER_SHAPE.test(row.mediaFolder)) {
+    refuse(
+      'mediaFolder',
+      'the media folder is not one plain folder name: letters, digits, dot, underscore and hyphen, starting with a letter or digit, at most 128 characters'
+    );
+  }
   if (!isText(row.mediaBucket)) refuse('mediaBucket', 'the register row holds no media bucket');
 
   const size = facts.size;

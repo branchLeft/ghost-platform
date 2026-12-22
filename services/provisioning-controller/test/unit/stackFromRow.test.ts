@@ -372,4 +372,19 @@ describe('stackFromRow', () => {
     expect(noFolder.ok).toBe(false);
     if (!noFolder.ok) expect(noFolder.refusals.map((r) => r.field)).toEqual(['mediaFolder']);
   });
+
+  it('refuses a media folder that is not one plain folder name, naming it, and builds a real one', () => {
+    // The register's own shape (portal's tenant_register_media_folder_shape), refused the same way.
+    for (const folder of ['/', '..', 'a/b', '/leading', 'trailing/', '', 'a\nb', 'x'.repeat(129)]) {
+      const result = stackFromRow({ ...demoRow, mediaFolder: folder }, demoFacts);
+      expect(result.ok, JSON.stringify(folder)).toBe(false);
+      if (!result.ok) expect(result.refusals.map((r) => r.field)).toEqual(['mediaFolder']);
+    }
+    const real = stackFromRow({ ...demoRow, mediaFolder: 'k7Xq2pLm9Rt4Wz8Nb3Vc' }, demoFacts);
+    expect(real.ok).toBe(true);
+    if (real.ok)
+      expect(real.entry.environment.storage__media__wrappedConfig__tenantPrefix).toBe(
+        'k7Xq2pLm9Rt4Wz8Nb3Vc'
+      );
+  });
 });
