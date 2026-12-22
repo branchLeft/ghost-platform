@@ -636,12 +636,9 @@ describe('--add-principals on a real server', () => {
 
   describe('the provisioning API login as main provisioned it', () => {
     // Main's server: the API login is a member of portal_controller, no read-only role
-    // exists, and migration 0032 is pending. This is the state every server provisioned
-    // since #1569 is in. The list stops before 0032, so a later migration never joins it.
-    const mainMigrations = () => {
-      const all = readMigrations();
-      return all.slice(0, all.findIndex((m) => m.tag === '0032_controller_fact'));
-    };
+    // exists, and migration 0032 and every later one is pending. This is the state every server
+    // provisioned since #1569 is in.
+    const mainMigrations = () => readMigrations().filter((m) => m.tag < '0032_controller_fact');
 
     async function rolesOf(login: string): Promise<string[]> {
       const [result] = await admin(
@@ -679,6 +676,7 @@ describe('--add-principals on a real server', () => {
         expect.arrayContaining([
           'pre-check passed: no difference from the manifest but the absent principals',
           'applied migration 0032_controller_fact',
+          'applied migration 0033_signup_reserved_name',
           'post-check passed: the server matches the manifest',
           'portal principals complete',
         ])
