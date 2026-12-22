@@ -28,7 +28,7 @@ import {
   type AdminWire,
   type AdminWireRequest,
 } from '../../src/storageGatewayAdmin.js';
-import { MINT_STEP, StorageGatewayHost } from '../../src/storageGatewayHost.js';
+import { StorageGatewayHost } from '../../src/storageGatewayHost.js';
 import { httpsWire, MAX_ANSWER_BYTES } from '../../src/storageGatewayAdmin.js';
 import { PermanentStepError as Permanent } from '../../src/errors.js';
 import { buildSteps } from '../../src/plan.js';
@@ -958,6 +958,10 @@ describe('mint-media-credential: the app host is asked before any key is disable
       'a claimed slot with a secrets line that is neither yes nor no',
       { code: 0, stdout: `${[...CLAIM_LINES, 'secrets=maybe'].join('\n')}\n`, stderr: '' },
     ],
+    [
+      'a claim line that is neither yes nor no',
+      { code: 0, stdout: 'claimed-here=maybe\nsecrets=no\n', stderr: '' },
+    ],
   ])('the answer cannot be read (%s): the step fails, and nothing is sent', async (_, reply) => {
     seedActiveKey();
     const reader = new StatusClaims({ send: async () => reply });
@@ -1030,114 +1034,64 @@ describe('mint-media-credential: the secrets line is the one read', () => {
   });
 });
 
-describe('mint-media-credential: holds, the executor\u2019s question for a recorded step', () => {
-  it('holds while a copy is held, without asking the host', async () => {
-    const appHost = appHostSaying(UNCLAIMED);
-    expect(await hostWith(heldHandOver(), loopbackWire, appHost).holds(mintRequest())).toBe(true);
-    expect(appHost.asked).toEqual([]);
-  });
-
-  it('holds when no copy is held and the site has its secrets, and sends nothing', async () => {
-    const appHost = appHostSaying(HAS_SECRETS);
-    expect(
-      await hostWith(new FileGatewayHandOver(dir), loopbackWire, appHost).holds(mintRequest())
-    ).toBe(true);
-    expect(appHost.asked).toEqual([SLOT]);
-    expect(wireLog).toEqual([]);
-  });
-
+// A finished onboarding is not run again. Every step is recorded complete under its digest, the
+// mint and the secrets step among them, and the host's status answer cannot send the mint back to
+// the gateway: a recorded step is skipped without being asked about.
+describe('mint-media-credential: a finished onboarding is not run again, whatever the host says', () => {
   it.each([
-    ['never claimed', UNCLAIMED],
-    ['claimed, with no secrets yet', CLAIMED_NO_SECRETS],
+    [
+      'secrets=no',
+      [...CLAIM_LINES, 'volumes=yes', 'secrets=no', 'stack=yes', 'enabled=yes', 'slot=yes'],
+    ],
+    ['claimed-here=no', ['claimed-here=no', 'secrets=no']],
   ])(
-    'does not hold with no copy and no secrets on the host (%s), so the mint runs again',
-    async (_, answer) => {
-      seedActiveKey();
-      const appHost = appHostSaying(answer);
-      expect(
-        await hostWith(new FileGatewayHandOver(dir), loopbackWire, appHost).holds(mintRequest())
-      ).toBe(false);
-      expect(wireLog).toEqual([]);
-      expect(store.get(EXISTING)?.state).toBe('active');
+    'the host answers %s: every recorded step is skipped, and the gateway receives nothing',
+    async (_, lines) => {
+      const world = new World();
+      world.entry = gatewayEntry();
+      const plan = await planOnboarding(APPROVAL.approvalId, world.ports(new MemoryStore()));
+      const state = new MemoryStore();
+      for (const step of plan.steps) {
+        await state.append({
+          at: '2026-12-01T00:00:00.000Z',
+          approvalId: APPROVAL.approvalId,
+          event: 'complete',
+          key: step.key,
+          inputDigest: step.inputDigest,
+          attempt: 1,
+        });
+      }
+
+      const sent: string[] = [];
+      const admin = new StorageGatewayAdmin({
+        wire: {
+          send: async (req: AdminWireRequest) => {
+            sent.push(req.path);
+            return { status: 500, body: '' };
+          },
+        },
+        keyFile,
+        now: () => Date.now(),
+        nonce: () => randomBytes(16).toString('base64url'),
+      });
+      const gateway = new StorageGatewayHost({
+        admin,
+        handOver: new FileGatewayHandOver(dir),
+        uploadCeilingMib: 5,
+        appHost: readerReplying(lines),
+      });
+      const ports = world.ports(state);
+      const result = await executeOnboarding(APPROVAL.approvalId, {
+        ...ports,
+        hosts: { ...ports.hosts, 'storage-gateway': gateway },
+      });
+
+      expect(result.status).toBe('complete');
+      expect(result.ran).toEqual([]);
+      expect(result.skipped).toEqual(plan.steps.map((s) => s.key));
+      expect(sent).toEqual([]);
     }
   );
-
-  it('does not hold a mint with no slot to ask about, and does not ask', async () => {
-    const appHost = appHostSaying(HAS_SECRETS);
-    const request = { ...mintRequest(), inputs: { bucket: BUCKET, prefix: FOLDER } };
-    expect(await hostWith(new FileGatewayHandOver(dir), loopbackWire, appHost).holds(request)).toBe(
-      false
-    );
-    expect(appHost.asked).toEqual([]);
-  });
-
-  it('holds true for every other step on this entry point, without asking', async () => {
-    const appHost = appHostSaying(UNCLAIMED);
-    expect(
-      await hostWith(new FileGatewayHandOver(dir), loopbackWire, appHost).holds(renderRequest())
-    ).toBe(true);
-    expect(appHost.asked).toEqual([]);
-  });
-
-  it('a host that cannot be asked makes holds reject: the executor counts that as false', async () => {
-    const appHost = appHostSaying(new Error('the app host did not answer'));
-    await expect(
-      hostWith(new FileGatewayHandOver(dir), loopbackWire, appHost).holds(mintRequest())
-    ).rejects.toThrow('did not answer');
-  });
-});
-
-describe('mint-media-credential: a recorded mint whose holds throws runs, asks again, and sends nothing', () => {
-  it('the executor runs the step, the host is asked again and fails, and the gateway is not sent to', async () => {
-    const world = new World();
-    world.entry = gatewayEntry();
-    const plan = await planOnboarding(APPROVAL.approvalId, world.ports(new MemoryStore()));
-    const mint = plan.steps.find((s) => s.id === MINT_STEP);
-    if (mint === undefined) throw new Error('the plan has no mint step');
-
-    // The mint was recorded complete under its own digest, so the executor asks holds.
-    const state = new MemoryStore();
-    await state.append({
-      at: '2026-12-01T00:00:00.000Z',
-      approvalId: APPROVAL.approvalId,
-      event: 'complete',
-      key: mint.key,
-      inputDigest: mint.inputDigest,
-      attempt: 1,
-    });
-
-    const appHost = appHostSaying(new Error('the app host did not answer'));
-    const sent: string[] = [];
-    const admin = new StorageGatewayAdmin({
-      wire: {
-        send: async (req: AdminWireRequest) => {
-          sent.push(req.path);
-          return { status: 500, body: '' };
-        },
-      },
-      keyFile,
-      now: () => Date.now(),
-      nonce: () => randomBytes(16).toString('base64url'),
-    });
-    const gateway = new StorageGatewayHost({
-      admin,
-      handOver: new FileGatewayHandOver(dir),
-      uploadCeilingMib: 5,
-      appHost,
-    });
-    const ports = world.ports(state);
-    const result = await executeOnboarding(APPROVAL.approvalId, {
-      ...ports,
-      hosts: { ...ports.hosts, 'storage-gateway': gateway },
-    });
-
-    expect(result.status).toBe('stopped');
-    expect(result.stoppedAt?.key).toBe(mint.key);
-    expect(result.skipped).not.toContain(mint.key);
-    // One ask from holds and at least one from the step's own run.
-    expect(appHost.asked.length).toBeGreaterThan(1);
-    expect(sent).toEqual([]);
-  });
 });
 
 // The step's digest is the one main gives, so a recorded run of either kind of site is still skipped.

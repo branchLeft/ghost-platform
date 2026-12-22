@@ -17,10 +17,6 @@ import type { StatusClaims } from './tenantEntryHost.js';
  * and nothing is sent, because the working key is in those secrets. Otherwise the folder's keys are
  * disabled, and one key is minted, so a run that died after the gateway answered (and lost the
  * answer) leaves one live key, never two. The answer is held, then the step completes.
- *
- * `holds` answers the executor for a recorded mint: true while a copy is held or the site has its
- * secrets, false otherwise, so that a copy lost before the secrets were written mints again. A
- * throw counts as false there.
  */
 
 export const MINT_STEP = 'mint-media-credential';
@@ -47,20 +43,6 @@ export class StorageGatewayHost implements HostEntryPoint {
   private async siteHasSecrets(slot: string): Promise<boolean> {
     const status = await this.options.appHost.statusOf(slot);
     return status.claimed && status.secrets;
-  }
-
-  /**
-   * Asked by the executor for a recorded step. Any other step has no opinion, so it holds. A mint
-   * holds while a usable copy is held or the site has its secrets. Without a slot to ask about it
-   * does not hold, and it runs again to be refused by name.
-   */
-  async holds(request: StepRequest): Promise<boolean> {
-    if (request.id !== MINT_STEP) return true;
-    const tenant = tenantOf(request);
-    if (await this.options.handOver.has(tenant)) return true;
-    const slot = request.inputs['slot'];
-    if (typeof slot !== 'string' || slot === '') return false;
-    return this.siteHasSecrets(slot);
   }
 
   async run(request: StepRequest): Promise<void> {

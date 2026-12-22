@@ -199,10 +199,12 @@ function parseStatus(reply: EntryReply): SlugStatus {
     const at = line.indexOf('=');
     if (at > 0) lines.set(line.slice(0, at), line.slice(at + 1));
   }
-  if (!lines.has('claimed-here')) {
+  // The claim line must say yes or no: any other value, or no line, leaves the reply unreadable.
+  const claimedText = lines.get('claimed-here');
+  if (claimedText !== 'yes' && claimedText !== 'no') {
     throw new Error('the host entry point answered status with nothing the adapter can read');
   }
-  const claimed = yes(lines, 'claimed-here');
+  const claimed = claimedText === 'yes';
   // A claimed slot's reply must say whether its secrets are in place: a reply that does not is unreadable.
   const secrets = lines.get('secrets');
   if (claimed && secrets !== 'yes' && secrets !== 'no') {
