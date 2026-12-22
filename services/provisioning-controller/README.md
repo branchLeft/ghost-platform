@@ -242,7 +242,7 @@ Known limits: the SSH transport and its file-based inputs are wired (see "Runnin
 something must still write those files on the controller host, and, for a paying tenant, the
 owners file's delivery to the controller's inputs directory (the provisioning API writes `owners.json`
 on approval; the relay that copies it is built in shared-infra, and the `ownersFile` key that makes the
-controller read it is switched on there, by the role's gate, once the pinned bundle reads the key); the edge steps need the `edgeEntry` section (below), or no program serves them; `confirm-register-assignment` goes through the fallback, having no program of its own. The host needs the owner script and node installed before the `owner` verb
+controller read it is switched on there, by the role's gate, once the pinned bundle reads the key); the edge steps need the `edgeEntry` section (below), or no program serves them; with the file source, `confirm-register-assignment` goes to the configured `controller` program; with the database source the controller serves it itself (see the database register below). The host needs the owner script and node installed before the `owner` verb
 works; until a role does, the step is recorded failed as `program-missing`.
 
 ### The storage gateway's mint (`src/storageGatewayHost.ts`, `src/storageGatewayAdmin.ts`, `src/gatewayHandOver.ts`)
@@ -254,6 +254,7 @@ The `storage-gateway` entry point serves `mint-media-credential` and refuses eve
 - `keyFile`: an absolute path to the controller's Ed25519 private key (PEM, PKCS#8), read by path at each use. Make one with `openssl genpkey -algorithm ed25519`; give its public half to the gateway as the `provisioning-controller` caller key.
 
 Ownership, for both `caFile` and `keyFile`: each must be owned by the user the controller runs as, not by root or anyone else, even where the controller could read a root-owned file. The key must have no group or other access at all. The CA must not be writable by group or others. Anything else is refused by name.
+
 - `uploadCeilingMib`: the ceiling every mint carries, a whole number from 1 to 5120.
 
 A mint runs in this order. If the hand-over already holds the tenant's copy, the step is done and nothing is sent. Otherwise the app host is asked, with its `status` verb, whether the site already has its secrets. If it does, the step is done and nothing is sent to the gateway: the site's secrets are written only after the mint, so the working key is already in them. If the host has no secrets for the slot, or never claimed it, any leftover copy is removed, the folder's keys are disabled, one key is minted, and its answer is held. If the host cannot be asked, or its answer cannot be read, the step fails and is tried again; nothing is sent to the gateway. The claim line of the reply must read `claimed-here=yes` or `claimed-here=no`, and a claimed slot's reply must say whether its secrets are in place with a `secrets=yes` or `secrets=no` line; a reply without either is unreadable. The gateway gives a secret in one answer only, so a run that died after the mint and before the hand-over leaves one live key after the next run: that run disables the folder first. The copy is keyed by tenant, taken from the step's key. The request carries the slot, which the question to the host needs. The slot is not part of the step's digest, so a run recorded before it was sent is still skipped.
@@ -330,7 +331,7 @@ when none is configured.
   so creating a site never fetches an image.
 - **The offline attestation check (off by default; workspace#3133).** Set
   `"offlineAttestation": {"endpoint": "https://...", "bucket": "...", "region": "...",
-  "credentialsFile": "/abs/path"}` in the `sshEntry` section to turn it on. `credentialsFile` is an
+"credentialsFile": "/abs/path"}` in the `sshEntry` section to turn it on. `credentialsFile` is an
   AWS-format file whose `[default]` profile holds the reader key; the controller reads nothing else
   and never logs it. Then `first-deploy` first reads the image's proof from the release-records bucket
   (`readOfflineProof`, through the read-only `AwsCliProofStore`): the index for the release, the manifest
@@ -642,7 +643,11 @@ or to the step that stopped it. The approval id is the only per-run input.
   `customerStack` is required: `{ size, databaseHost, databasePort, s3Region, s3Endpoint }`, the
   facts of the customer's stack the register does not hold (`size` small, standard or large;
   `databasePort` 1 to 65535; `s3Endpoint` an `https://` address with no trailing slash; the rest
-  non-empty text). A run that names it with the file source, or leaves it out where it is
+  non-empty text). Three more facts are optional and needed only by a row on `gateway` media:
+  `gatewayAddress` and `mediaAddress` (`https://` origins with no path: the storage gateway, and
+  the platform's own media address that Ghost writes into published posts) and `gatewayRegion`
+  (the shared shard's region). A deployment that names none of them still starts. A run that names
+  it with the file source, or leaves it out where it is
   required, refuses to start, so no customer is left half made.
 - **Where the approvals and the register come from** (`source`): `file` (the default, and what a
   configuration that says nothing means) reads `approvalsFile` and `registerFile`, both absolute,
@@ -652,7 +657,7 @@ or to the step that stopped it. The approval id is the only per-run input.
   never a question of which the controller trusted. A `database` section then names `host`, `name`,
   `user`, `passwordFile` (absolute; refused if another user could read or write it; the secret is
   never in the configuration or the repository), `tls` (`{}` for the system's authorities, `{
-  "caFile": path }`, or `"off"` for a loopback host or a socket directory alone: an absolute path as `host`, which the driver reads as the directory of the server's Unix socket, and a socket has no TLS) and optionally `port` (5432). The login is
+"caFile": path }`, or `"off"` for a loopback host or a socket directory alone: an absolute path as `host`, which the driver reads as the directory of the server's Unix socket, and a socket has no TLS) and optionally `port` (5432). The login is
   a member of the portal database's `portal_controller` role and inherits nothing: each read is one
   read-only transaction that first drops to that role, which holds SELECT on the approvals, the
   register columns a plan takes and two columns of the connected domains, and nothing else. The
@@ -678,9 +683,9 @@ or to the step that stopped it. The approval id is the only per-run input.
   `app-host` serves the steps it does not.
 - **Tenant entry inputs** (`src/fileTenantEntryInputs.ts`): `sshEntry.inputs` names two
   absolute paths, with no default: `secretsFile` (`{ "template", "literals": { SLOT: { NAME:
-  VALUE } } }`: key names and non-secret values only; no secret is ever written there) and
+VALUE } } }`: key names and non-secret values only; no secret is ever written there) and
   `stackFile` (`{ SLOT: { size, mail, environment, owner? } }`, where `owner` is `{ name, siteTitle,
-  colour? }`, read only by the owner step, and the site address it sends is the stack's own
+colour? }`, read only by the owner step, and the site address it sends is the stack's own
   `environment.url`). The deploy key is not a file: the
   controller makes it (`slotKeys`). Each file is opened without following a link and refused unless it is a
   regular file under 1 MiB, owned by root or the controller's user, with no group or other
@@ -689,8 +694,13 @@ or to the step that stopped it. The approval id is the only per-run input.
   the secrets, the deploy key and the delivery notice still come from these files, but the stack
   and the owner come from the tenant's own register row: `stack` builds it with `stackFromRow`
   from the row and the `customerStack` facts, and refuses by name when the row is missing, its
-  slot is not the step's, it holds no host name or more than one, or it asks for mail or gateway
-  media (neither is built yet). The stack's database name and user are `ghost_` and the slot with
+  slot is not the step's, it holds no host name or more than one, or its media is neither `s3` nor
+  `gateway`. A `gateway` row also needs the three gateway facts, and its bucket must be a shared
+  shard, not one named for the tenant. Mail on sends through the host's spool, signed in as the
+  site's own host name, with the bulk key named as a secret; the secrets template names the row's
+  own key pair (the gateway's, or the shared store's) and the bulk key when mail is on. Every
+  `s3` and `gateway` row sets its folder as `tenantPrefix`, since the one bucket is shared. The
+  stack's database name and user are `ghost_` and the slot with
   hyphens as underscores, the name the db host creates. The site address is `https://` and the
   row's one host name, and the owner is colour `a`, named by the row's slug (the publication's own
   name is not yet in the register). The stack file's `stack` and `owner` are not read then. An
