@@ -203,6 +203,7 @@ class DeclaredRowTests(unittest.TestCase):
             "fixture",
             declared=True,
             how="built from a variable",
+            step="fixture step",
             pull_site=table.PullSite(table.REPO_GHOST, path),
         )
 
@@ -389,6 +390,57 @@ class CompletenessTests(unittest.TestCase):
         problems = "\n".join(table.table_problems((), (bad,), complete=False))
         self.assertIn("route must be a pull route", problems)
         self.assertIn("credential must name the credential its pull sends", problems)
+
+
+def declared_row(step: str) -> table.Row:
+    return table.Row(
+        table.REPO_GHOST,
+        "deploy/x.yml",
+        "portal-apps",
+        table.ROUTE_CI_READ,
+        table.CRED_ANON,
+        "fixture",
+        declared=True,
+        how="fixture",
+        step=step,
+        pull_site=table.PullSite(table.REPO_GHOST, "deploy/x.yml"),
+    )
+
+
+class ReadRuleTests(unittest.TestCase):
+    def test_declared_rows_need_their_own_step(self) -> None:
+        # Red without the duplicate-step rule: two rows with one key and step passed.
+        twin = declared_row("same")
+        other = declared_row("different")
+        red = table.table_problems((twin, twin), (), complete=False)
+        self.assertIn("share the step 'same'", "\n".join(red))
+        green = table.table_problems((twin, other), (), complete=False)
+        self.assertEqual(green, ())
+
+    def test_unchecked_entry_must_name_a_derived_image(self) -> None:
+        # Red without the image-name rule: a non-derived name passed unchecked.
+        pull = table.UncheckedPull(
+            "ghost-tenant",
+            "a fixture reader",
+            table.ROUTE_PERSON_PULL,
+            table.CRED_PERSON,
+            "fixture",
+        )
+        problems = "\n".join(table.table_problems((), (pull,), complete=False))
+        self.assertIn("not one of the five derived images", problems)
+
+    def test_complete_check_names_each_image_with_no_pull(self) -> None:
+        # Red without the completeness rule: check(complete=True) reported no gap.
+        with tempfile.TemporaryDirectory() as tmp:
+            report = table.check(
+                {table.REPO_GHOST: Path(tmp)}, rows=(), unchecked=(), complete=True
+            )
+            for name in table.DERIVED_NAMES:
+                self.assertIn(
+                    f"TABLE {name}: no row or unchecked entry records a pull of it",
+                    report.lines(),
+                )
+            self.assertFalse(report.ok)
 
 
 class OtherTreeEnvironmentTests(unittest.TestCase):
