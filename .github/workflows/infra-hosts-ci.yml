@@ -160,6 +160,8 @@ jobs:
 
       - name: Install Pulumi CLI
         uses: pulumi/actions@0ce33695f880624d4f27bd6db25e680c7df4d551 # v7.2.0
+        with:
+          pulumi-version: '3.281.0'
 
       - name: Verify the deploy secrets are present
         env:
@@ -386,6 +388,8 @@ jobs:
 
       - name: Install Pulumi CLI
         uses: pulumi/actions@0ce33695f880624d4f27bd6db25e680c7df4d551 # v7.2.0
+        with:
+          pulumi-version: '3.281.0'
 
       - name: Verify the deploy secrets are present
         env:

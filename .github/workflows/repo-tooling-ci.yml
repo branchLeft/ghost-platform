@@ -224,6 +224,14 @@ jobs:
           python3 infra/scripts/assert-no-committed-pulumi-secrets.py --self-test
           python3 infra/scripts/assert-no-committed-pulumi-secrets.py --scan-tree .
 
+      # Every pulumi/actions step names the CLI version it installs, and all of
+      # them name the same one: an unpinned step plans with whatever CLI is
+      # newest that day.
+      - name: Pulumi CLI version pin check
+        run: |
+          python3 infra/scripts/assert-pulumi-cli-pinned.py --self-test
+          python3 infra/scripts/assert-pulumi-cli-pinned.py --scan-dir .github/workflows
+
       # The delete guard's own gate runs in the hosts plan/apply jobs, where
       # the plan exists; this proves on every push that the guard itself
       # still refuses what it exists to refuse and that its coverage map

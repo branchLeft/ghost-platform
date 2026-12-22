@@ -48,12 +48,11 @@ COVERAGE_BY_DIR = {
     "demo-host": {"hcloud.Server", "hcloud.Firewall", "hcloud.PrimaryIp"},
 }
 
-# Any Pulumi step op containing either word destroys, or schedules the
-# destruction of, the resource it names. Covers `delete`, `delete-replaced`,
-# `replace`, `create-replacement`, `read-replacement`, `import-replacement`,
-# `discard-replaced` and `remove-pending-replace` without enumerating them, so
-# a future op name has to actively avoid both words to slip through.
-DESTRUCTIVE_SUBSTRINGS = ("delete", "replace")
+# The Pulumi step ops that leave a protected resource as it is. Default deny:
+# any op not listed here, including one this guard has never seen, is reported
+# on a protected type. A new Pulumi op name therefore fails closed until someone
+# reviews it and adds it here.
+HARMLESS_OPS = frozenset({"same", "create", "update", "read", "refresh", "import"})
 
 
 def _split_urn(urn: str) -> tuple[str, str]:
@@ -90,10 +89,8 @@ def destructive_steps(plan: dict) -> list[tuple[str, str]]:
         urn = step.get("urn")
         if not isinstance(op, str) or not isinstance(urn, str):
             raise ValueError(f"step missing op/urn: {step!r}")
-        if not any(word in op for word in DESTRUCTIVE_SUBSTRINGS):
-            continue
         type_token, name = _split_urn(urn)
-        if type_token in PROTECTED_TYPES:
+        if type_token in PROTECTED_TYPES and op not in HARMLESS_OPS:
             found.append((name, op))
     return sorted(found)
 
@@ -299,6 +296,42 @@ def self_test() -> int:
                 ("delete", _URN_APP1_FW),
             ),
             [("app1-firewall", "delete")],
+        ),
+        (
+            "a step kind this guard does not know is reported on a protected type",
+            _plan(("zz-unknown-kind", _URN_APP1)),
+            [("app1", "zz-unknown-kind")],
+        ),
+        (
+            "a step kind this guard does not know is not reported on an unprotected type",
+            _plan(("zz-unknown-kind", _URN_ATTACH)),
+            [],
+        ),
+        *(
+            (
+                f"{op} on a protected type is reported",
+                _plan((op, _URN_APP1)),
+                [("app1", op)],
+            )
+            for op in (
+                "delete",
+                "replace",
+                "create-replacement",
+                "delete-replaced",
+                "read-replacement",
+                "import-replacement",
+                "discard",
+                "discard-replaced",
+                "remove-pending-replace",
+            )
+        ),
+        *(
+            (
+                f"{op} on a protected type is not reported",
+                _plan((op, _URN_APP1)),
+                [],
+            )
+            for op in ("same", "create", "update", "read", "refresh", "import")
         ),
         ("empty plan", _plan(), []),
     ]
