@@ -401,9 +401,10 @@ The walk stops at that time as it stops at a delivery: only events strictly
 after `removed_at` count, so a failure at exactly the removal time does not.
 `removeSuppression` takes `now` (default `Date.now() / 1000`).
 
-**Bounded.** The walk reads lazily, newest first, and stops at the fifth counted
-message, a delivery or the removal, whichever comes first. It never reads further
-back than that.
+**Bounded.** The walk reads newest first and stops counting at the fifth message,
+a delivery or the removal, whichever comes first. The query loads the address's
+events back to the removal or the retention cutoff, so the rows read are bounded
+by event retention (30 days); the loop then breaks early.
 
 **Erasure and sweep.** The store has no per-address erasure. The one sweep that
 removes event history, `pruneEvents`, also deletes every removal row older than
@@ -449,8 +450,8 @@ mail provider's events retention, so nothing Ghost polls for changes is lost.
 
 Suppressions are not pruned, on purpose. A suppressed address that aged out
 would be mailed again and could damage sender reputation, which the estate
-cannot replace. Suppressions are instead removed when the tenant is offboarded
-or the member is erased, as the record of processing describes.
+cannot replace. No code in the shim removes suppressions when a tenant is offboarded
+or a member is erased; `removeTenant` leaves them in place.
 
 ## Database-specific code
 

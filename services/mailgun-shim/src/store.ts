@@ -465,8 +465,8 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
         )
       )
       .get();
-    // Newest first, read lazily: the walk stops at the fifth message, a delivery
-    // or the removal, so it never reads further back than it needs.
+    // Newest first. The loop stops at the fifth message, a delivery or the
+    // removal; the rows read are bounded by event retention.
     const rows = q
       .select({
         type: events.type,
@@ -484,7 +484,7 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
         )
       )
       .orderBy(desc(events.timestamp), desc(events.seq))
-      .iterate();
+      .all();
     const messages = new Set<string>();
     for (const row of rows) {
       if (row.type === 'delivered') {
