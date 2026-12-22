@@ -295,6 +295,48 @@ const request = (
   inputs: { slot: DEMO.appHostSlot, ...inputs },
 });
 
+const ownerSent = (entry: FakeEntryPoint): Sent[] =>
+  entry.sent.filter((s) => s.verb === 'owner');
+
+/** The three steps an owner needs before it is made, run on a rig. */
+async function readyForOwner(ports: ExecutePorts): Promise<void> {
+  const host = ports.hosts['app-host'];
+  await host.run(request('render-host-secrets'));
+  await host.run(request('render-compose-file'));
+  await host.run(request('create-app-host-slot'));
+}
+
+describe('the site title of a database-mode owner is the publication name the plan carries', () => {
+  it('sends the publication name as site_title, in place of the stack file title', async () => {
+    const { entry, ports } = rig();
+    await readyForOwner(ports);
+    await ports.hosts['app-host'].run(
+      request('create-owner-account', { publication_name: 'Demo Publication' })
+    );
+    const sent = ownerSent(entry);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.payload).toMatchObject({ site_title: 'Demo Publication' });
+  });
+
+  it('keeps the stack file title when the plan carries no publication name', async () => {
+    const { entry, ports } = rig();
+    await readyForOwner(ports);
+    await ports.hosts['app-host'].run(request('create-owner-account'));
+    expect(ownerSent(entry)[0]?.payload).toMatchObject({ site_title: OWNER.siteTitle });
+  });
+
+  it('refuses a publication name the host will not take, before sending the owner', async () => {
+    for (const bad of ['a\nb', 't'.repeat(121), '']) {
+      const { entry, ports } = rig();
+      await readyForOwner(ports);
+      await expect(
+        ports.hosts['app-host'].run(request('create-owner-account', { publication_name: bad }))
+      ).rejects.toBeInstanceOf(PermanentStepError);
+      expect(ownerSent(entry)).toHaveLength(0);
+    }
+  });
+});
+
 describe('the plan places the compose file between the secrets and the slot', () => {
   it('has a step for it after the secrets file and before the slot, on the app host', async () => {
     const plan = await planOnboarding(DEMO_APPROVAL.approvalId, rig().ports);

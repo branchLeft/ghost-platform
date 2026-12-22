@@ -164,6 +164,17 @@ const RETRIED_REFUSALS: ReadonlySet<string> = new Set(['container-not-running'])
 const DETAIL_LIMIT = 150;
 const WORD = /^[a-z][a-z-]{0,40}$/;
 
+/**
+ * In database mode the plan carries the customer's publication name, and it is the site's title;
+ * a plan that carries none keeps the stack file's title. A value that is not text is refused as an
+ * empty title, which the owner check below turns into a refusal before anything is sent.
+ */
+function titledBy(request: StepRequest, owner: OwnerParameters): OwnerParameters {
+  const name = request.inputs['publication_name'];
+  if (name === undefined) return owner;
+  return { ...owner, siteTitle: typeof name === 'string' ? name : '' };
+}
+
 /** Names what is wrong with the owner parameters, or undefined: the host's own limits, kept here so a bad value stops before it is sent. */
 function ownerProblem(owner: OwnerParameters): string | undefined {
   if (owner.colour !== 'a' && owner.colour !== 'b') return 'colour';
@@ -325,7 +336,7 @@ export class TenantEntryHost implements HostEntryPoint {
         'the unit is not enabled on the host with its secrets and stack; no owner is created'
       );
     }
-    const owner = await this.options.inputs.owner(request);
+    const owner = titledBy(request, await this.options.inputs.owner(request));
     const problem = ownerProblem(owner);
     if (problem !== undefined) throw new PermanentStepError(`the owner's ${problem} is not usable`);
     // Exactly the four fields, picked here. The owner's address is the host script's to read from
