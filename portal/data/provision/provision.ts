@@ -77,6 +77,23 @@ export async function grantMemberships(
   names: Names,
   created: ReadonlySet<Principal>
 ): Promise<void> {
+  // A server main provisioned before the read-only API role existed may have its
+  // API login in portal_controller. The run that creates the role takes that
+  // membership away here, in the same transaction; an absent membership is left
+  // alone, and a login created on this run has none to take.
+  if (created.has('provisioningApiRole')) {
+    const legacy = await client.query(
+      `SELECT 1 FROM pg_auth_members a
+         JOIN pg_roles m ON m.oid = a.member JOIN pg_roles r ON r.oid = a.roleid
+        WHERE m.rolname = $1 AND r.rolname = $2`,
+      [names.provisioningApiLogin, names.controllerRole]
+    );
+    if ((legacy.rowCount ?? 0) > 0) {
+      await client.query(
+        `REVOKE ${ident(names.controllerRole)} FROM ${ident(names.provisioningApiLogin)}`
+      );
+    }
+  }
   for (const [login, role] of MEMBERSHIPS) {
     if (created.has(login) || created.has(role)) {
       await client.query(`GRANT ${ident(names[role])} TO ${ident(names[login])}`);
@@ -177,13 +194,24 @@ export function catchUpGrantStatements(
 }
 
 /**
+ * `object` as its creating migration leaves it: with the ACL a later migration
+ * replaces, where the manifest records one.
+ */
+export function asCreated(object: ManifestObject): ManifestObject {
+  return object.earlier === undefined ? object : { ...object, grants: object.earlier.grants };
+}
+
+/**
  * The statements for what migration `tag` added to an object an earlier
- * migration made: only the grants the manifest records as added by `tag`.
+ * migration made: the grants the manifest records as added by `tag`, and the
+ * whole ACL of an object `tag` remade.
  */
 export function addedGrantStatements(object: ManifestObject, tag: string, names: Names): string[] {
-  return (object.added ?? [])
+  const remade = object.earlier?.until === tag ? object.grants : [];
+  const added = (object.added ?? [])
     .filter((later) => later.since === tag)
-    .flatMap((later) => later.grants)
+    .flatMap((later) => later.grants);
+  return [...remade, ...added]
     .filter((grant) => grant.grantee !== 'PUBLIC')
     .map((grant) => grantStatement(object, grant, names));
 }

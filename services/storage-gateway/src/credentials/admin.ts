@@ -4,7 +4,7 @@ import { credentialProfile, type CredentialProfile, type CredentialRecord } from
 import { authenticateAdmin, type AdminAuthDeps, type AdminCaller } from './adminAuth.js';
 import { deriveTenantSecret } from './derive.js';
 import type { MasterSecret } from './masterSecret.js';
-import type { SqliteCredentialStore, StoredCredential } from './store.js';
+import type { AdminCredentialStore, StoredCredential } from './storeTypes.js';
 
 /** One admin request, transport-neutral: the HTTP listener adapts to this. */
 export interface AdminRequest {
@@ -66,10 +66,7 @@ export interface AdminLogger {
 
 export interface AdminDeps {
   readonly auth: AdminAuthDeps;
-  readonly store: Pick<
-    SqliteCredentialStore,
-    'insert' | 'disable' | 'get' | 'disableFolder' | 'listByFolder'
-  >;
+  readonly store: AdminCredentialStore;
   readonly master: MasterSecret;
   /**
    * Which credentials this instance mints. `media` (the default) mints the

@@ -71,6 +71,10 @@ can never drift into writing a metric two different ways. See
 including the lock-wait gauge's proxy nature under
 `RemoteMysqldumpTransport`, the real transport both callers now share.
 
+The nightly run also writes the configured-tenant gauge, once per run from its
+tenants file, before any check that can refuse the run. See
+`backup_worker.md#configured-tenant-metric-file`.
+
 ## Enrolling a tenant
 
 A tenant is added to this loop by `enrol_tenant_backup.py`, run once as root

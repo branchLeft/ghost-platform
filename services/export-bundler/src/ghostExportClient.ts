@@ -74,6 +74,63 @@ function filenameFromDisposition(header: string | null, fallback: string): strin
 // ghostProbe.ts's identical reasoning for the health check.
 const FORWARDED_PROTO_HEADERS = { 'X-Forwarded-Proto': 'https' };
 
+const SESSION_READY_PATH = '/ghost/api/admin/users/me/';
+const SESSION_READY_POLL_MS = 25;
+const SESSION_READY_WAIT_MS = 5000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Ghost sends the session cookie before it has stored the session, so an
+ * export asked for at once can be refused with 403. Poll the admin's own
+ * `users/me` with the cookie until it answers 200, for at most `waitMs`.
+ * Each request is bounded by both `timeoutMs` and the time left.
+ */
+async function waitForSessionReady(
+  baseUrl: string,
+  cookie: string,
+  timeoutMs: number,
+  waitMs: number
+): Promise<void> {
+  const deadline = Date.now() + waitMs;
+  let lastStatus = 0;
+  let lastBody = '(no answer)';
+  for (;;) {
+    const remaining = Math.max(deadline - Date.now(), 1);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, remaining));
+    try {
+      const response = await fetch(new URL(SESSION_READY_PATH, baseUrl), {
+        headers: { Cookie: cookie, ...FORWARDED_PROTO_HEADERS },
+        signal: controller.signal,
+        redirect: 'manual',
+      });
+      const body = await response.text();
+      if (response.status === 200) return;
+      lastStatus = response.status;
+      lastBody = body;
+    } catch (err) {
+      // An attempt this client cut off says nothing about Ghost, so it never
+      // replaces an answer Ghost did give.
+      if (!controller.signal.aborted || lastStatus === 0) {
+        lastStatus = 0;
+        lastBody = `(request failed: ${String(err)})`;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    const left = deadline - Date.now();
+    if (left <= 0) break;
+    await sleep(Math.min(SESSION_READY_POLL_MS, left));
+  }
+  throw new BreakGlassSessionError(
+    lastStatus,
+    `the session never became usable; ${SESSION_READY_PATH} last answered ${lastStatus}: ${lastBody}`
+  );
+}
+
 /**
  * Authenticates as `adapters/sso/README.md`'s break-glass adapter does.
  * See ../README.md#why-a-break-glass-session-not-an-admin-api-key.
@@ -81,7 +138,8 @@ const FORWARDED_PROTO_HEADERS = { 'X-Forwarded-Proto': 'https' };
 async function openBreakGlassSession(
   baseUrl: string,
   tokens: BreakGlassTokenSource,
-  timeoutMs: number
+  timeoutMs: number,
+  sessionWaitMs: number
 ): Promise<string> {
   // Obtained before the request timer starts: the operator's time to mint
   // and hand over the token is not part of the HTTP timeout.
@@ -111,7 +169,11 @@ async function openBreakGlassSession(
     // Only the name=value pair travels on to the next request -- the
     // attributes (Path, Secure, SameSite, Expires) are for a browser's
     // cookie jar, not for the manual Cookie header this client sends.
-    return setCookie.split(';', 1)[0]!;
+    const cookie = setCookie.split(';', 1)[0]!;
+    // The cookie arrives before Ghost has stored the session, so wait for
+    // the session to answer before any export request uses it.
+    await waitForSessionReady(baseUrl, cookie, timeoutMs, sessionWaitMs);
+    return cookie;
   } finally {
     clearTimeout(timer);
   }
@@ -205,11 +267,12 @@ async function getCollection(
  */
 export function createHttpGhostExportClient(
   tokens: BreakGlassTokenSource,
-  timeoutMs: number
+  timeoutMs: number,
+  sessionWaitMs: number = SESSION_READY_WAIT_MS
 ): GhostExportClient {
   let sessionPromise: Promise<string> | undefined;
   function session(baseUrl: string): Promise<string> {
-    sessionPromise ??= openBreakGlassSession(baseUrl, tokens, timeoutMs);
+    sessionPromise ??= openBreakGlassSession(baseUrl, tokens, timeoutMs, sessionWaitMs);
     return sessionPromise;
   }
 

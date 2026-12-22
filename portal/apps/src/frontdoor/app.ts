@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
 import { renderPage } from '../shell/html.js';
 import { handleDemoRequest, type DemoRequestPorts } from './demoRequestRoute.js';
 import type { DemoRequestChoices } from './demoRequestPage.js';
@@ -36,8 +37,7 @@ export interface FrontDoorOptions {
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
 const HEADERS: Readonly<Record<string, string>> = {
-  'content-security-policy':
-    "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'content-security-policy': PORTAL_CONTENT_SECURITY_POLICY,
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'same-origin',
   'cache-control': 'no-store',

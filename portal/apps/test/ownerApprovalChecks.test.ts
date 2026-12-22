@@ -176,6 +176,8 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
 
 describe('the rules run before the provisioning API is asked', () => {
   it.each([
+    ['no-trial', { ...READY, blockers: ['no-trial'] }],
+    ['other-trial', { ...READY, blockers: ['other-trial'] }],
     ['not-paid', { ...UNPAID }],
     ['name-missing', { ...READY, blockers: ['name-missing'] }],
     ['sign-in-not-ready', { ...READY, signIn: 'refused', blockers: ['sign-in-not-ready'] }],

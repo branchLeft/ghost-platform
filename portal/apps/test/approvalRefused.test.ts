@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   NoPlacementCapacityError,
   TenantReturnRefusedError,
+  TenantTrialError,
   type EstateSettings,
 } from 'ghost-platform-portal-data/owner';
 import { createApprovalReconciler } from '../src/console/approvalReconcile.js';
@@ -67,6 +68,21 @@ describe('the reconcile and an approval that is refused', () => {
     });
     expect(afterClick).toBe(1);
   });
+
+  it.each(['no-trial', 'other-trial'] as const)(
+    'refuses for good, by name, an approval the API holds that the database finds %s for',
+    async (reason) => {
+      const { rig: started } = await refusing(
+        new TenantTrialError(reason),
+        `/requests/blocked/${reason}`
+      );
+      const reconciler = createApprovalReconciler(
+        { baseUrl: started.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
+        () => Promise.reject(new TenantTrialError(reason))
+      );
+      expect(await reconciler.run()).toMatchObject({ failed: 0, refused: 1 });
+    }
+  );
 
   it('asks the writer once only, over repeated passes', async () => {
     const { rig: started } = await refusing(

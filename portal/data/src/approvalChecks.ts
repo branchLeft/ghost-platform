@@ -4,10 +4,26 @@ import { isPendingOrganisation } from './signup.js';
 
 /**
  * What must be true of a real tenant before the owner's approval is recorded: it
- * has paid, and its identity organisation is one a customer can be let in by (or
- * will be, once the sign-in job has run). One place decides it, so the database
+ * came from a trial, it has paid, and its identity organisation is one a customer
+ * can be let in by (or will be, once the sign-in job has run). One place decides it, so the database
  * write and the console's check before it can never disagree.
  */
+
+/**
+ * The approval was refused because there is no trial of the tenant's own to promote: its register
+ * row names none (`no-trial`), or the approval names a trial that is not the one on the row
+ * (`other-trial`). An approval is always the promotion of the trial the customer came from.
+ */
+export class TenantTrialError extends Error {
+  constructor(readonly reason: 'no-trial' | 'other-trial') {
+    super(
+      reason === 'no-trial'
+        ? 'the tenant came from no trial'
+        : 'the approval names a trial this tenant did not come from'
+    );
+    this.name = 'TenantTrialError';
+  }
+}
 
 /** The approval was refused because the tenant has not paid; no billing record means unpaid. */
 export class TenantNotPaidError extends Error {
@@ -57,6 +73,8 @@ export interface CheckedTenant {
   readonly slot: number | null;
   /** The key the tenant's account holds for its sign-up; null when it holds none. */
   readonly signupKey: string | null;
+  /** The trial the tenant came from, linked by the database at sign-up; null when there is none. */
+  readonly demoId: string | null;
 }
 
 const DEMO_TENANT = { name: 'demo-tenant', organisation: 'none:demo-tenant', slot: 0 } as const;
@@ -82,7 +100,7 @@ export function signInOf(tenant: CheckedTenant): SignInState {
 }
 
 /** The rules the approval is held to, in the order they are reported. */
-export type CheckFailure = 'not-paid' | 'name-missing' | 'sign-in-not-ready';
+export type CheckFailure = 'no-trial' | 'not-paid' | 'name-missing' | 'sign-in-not-ready';
 
 /**
  * Every rule a real tenant fails. `payment` is null when the tenant has no
@@ -91,6 +109,8 @@ export type CheckFailure = 'not-paid' | 'name-missing' | 'sign-in-not-ready';
 export function failedChecks(tenant: CheckedTenant, payment: PaymentState | null): CheckFailure[] {
   if (isDemoTenantSlotZero(tenant)) return [];
   const failed: CheckFailure[] = [];
+  // First: with no trial nothing else can make the approval possible, so payment is not asked for.
+  if (tenant.demoId === null) failed.push('no-trial');
   if (payment !== 'paid') failed.push('not-paid');
   if (tenant.tenantName === null) failed.push('name-missing');
   if (signInOf(tenant) === 'refused') failed.push('sign-in-not-ready');
@@ -117,6 +137,8 @@ export function signInRefusalOf(organisationId: string): SignInRefusal {
 /** Throws the error for the first rule failed, payment first. */
 export function assertApprovable(tenant: CheckedTenant, payment: PaymentState | null): void {
   const [first] = failedChecks(tenant, payment);
+  // The trial comes before payment, as in `failedChecks`.
+  if (first === 'no-trial') throw new TenantTrialError('no-trial');
   if (first === 'not-paid') throw new TenantNotPaidError();
   if (first === 'name-missing') throw new TenantNameMissingError();
   if (first === 'sign-in-not-ready') throw new TenantSignInNotReadyError();

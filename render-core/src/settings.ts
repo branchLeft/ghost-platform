@@ -37,15 +37,15 @@ export interface FooterCreditSegment {
 
 /**
  * The default footer credit every tenant and demo carries: the owner's wording
- * "Powered by PublicPress. Published with Ghost." with PublicPress and Ghost
+ * "Published on PublicPress. Powered by Ghost." with PublicPress and Ghost
  * as links (owner, 4 Dec 2026; see settings.md, "Default footer credit"). The
  * sentence pair holds Ghost's own credit, as a link to ghost.org, so a theme
  * prints it in place of Ghost's own credit rather than beside it.
  */
 export const FOOTER_CREDIT_SEGMENTS: readonly FooterCreditSegment[] = [
-  { text: 'Powered by ' },
+  { text: 'Published on ' },
   { text: 'PublicPress', url: 'https://publicpress.co.uk/' },
-  { text: '. Published with ' },
+  { text: '. Powered by ' },
   { text: 'Ghost', url: 'https://ghost.org' },
   { text: '.' },
 ];
@@ -54,7 +54,7 @@ export interface FooterCreditSettings {
   /** The credit, in the order it is read: text runs and linked runs. */
   readonly segments: readonly FooterCreditSegment[];
   /**
-   * Always `false`: the credit above carries "Published with Ghost" as a link
+   * Always `false`: the credit above carries "Powered by Ghost" as a link
    * to ghost.org, so a theme drops its own Ghost credit and the one remains.
    */
   readonly keepGhostCredit: false;

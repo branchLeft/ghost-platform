@@ -202,13 +202,11 @@ lock does not undo what an existing tenant already has. A demo may never say
 Ghost's standard Stripe behaviour. Paid tiers stay visible on a demo; only
 connecting a real Stripe account is refused.
 
-On its own the key guards one write path (Ghost's Connect-token edit). The
-Ghost image's settings-model overlay
-(`adapters/stripe-connect-limit/ghost-core-overlay`) reads the same key and
-refuses every write path, direct key `PUT`s and the content importer included.
-The overlay is inert without the key, and the key is only partial protection
-without the overlay, so the image carrying the overlay must be live before a
-render carrying the key (see the changelog's rollout note).
+The key is Ghost's own switch, and Ghost's Connect-token guard honours it. It
+guards that one write path only. Direct key `PUT`s and the content importer are
+not refused by the key alone; the demo network fence is what keeps a pasted
+Stripe key from leaving the demo, and a pasted key can still be stored in a
+demo database until the slot is reset.
 
 ## Gravatar
 
@@ -220,6 +218,16 @@ hash would go to a third party. `tenantEnvironment()` renders
 sources, with nothing to switch it back on: a reader without a picture shows
 Ghost's initial avatar instead. A consumer gets the key when it raises its pin
 on this package.
+
+## Welcome email
+
+Ghost's set-up route (`authentication/setup/`) sends its own welcome email
+unless its config key `sendWelcomeEmail` is false (`core/server/auth/setup.js`
+reads it with `config.get`). The platform sets the owner's password, so that
+email would name a password the owner never chose. `tenantEnvironment()`
+renders `sendWelcomeEmail=false` for every kind of tenant, trial (demo)
+included, under both widget sources. A consumer gets the key when it raises its
+pin on this package.
 
 ## Widget origin
 

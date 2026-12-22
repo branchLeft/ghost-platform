@@ -20,12 +20,13 @@ from warmup_controller.shell import (
     EXIT_LEDGER,
     EXIT_OK,
     EXIT_REFUSED,
+    HEARTBEAT_ENV,
     EvidenceFileError,
     main,
     parse_cards,
     parse_evidence,
 )
-from warmup_controller.store import Ledger, LedgerError
+from warmup_controller.store import HEARTBEAT_METRIC, Ledger, LedgerError
 
 Doc = dict[str, object]
 
@@ -133,11 +134,72 @@ class MainTests(unittest.TestCase):
         ]
         self.at = NOW
 
-    def run_main(self) -> tuple[int, str]:
+    def run_main(self, environ: dict[str, str] | None = None) -> tuple[int, str]:
         out = io.StringIO()
+        env = {} if environ is None else environ
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = main(self.args, clock=lambda: self.at)
+            code = main(self.args, clock=lambda: self.at, environ=env)
         return code, out.getvalue()
+
+    def test_the_gauge_is_written_when_the_variable_names_a_prom_file(self) -> None:
+        self.write(document())
+        gauge = self.root / "warmup.prom"
+        code, _ = self.run_main({HEARTBEAT_ENV: str(gauge)})
+        self.assertEqual(code, EXIT_OK)
+        self.assertTrue(gauge.exists(), "a finished tick must record its finish time in the gauge")
+        self.assertIn(f"{HEARTBEAT_METRIC} {int(self.at.timestamp())}\n", gauge.read_text())
+
+    def test_an_unset_variable_writes_no_gauge(self) -> None:
+        self.write(document())
+        code, _ = self.run_main({})
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(list(self.root.glob("*.prom")), [])
+
+    def test_a_relative_or_non_prom_path_is_refused_before_any_write(self) -> None:
+        self.write(document())
+        for bad in ("relative.prom", str(self.root / "gauge.txt")):
+            with self.subTest(value=bad):
+                code, _ = self.run_main({HEARTBEAT_ENV: bad})
+                self.assertEqual(code, EXIT_REFUSED)
+                self.assertFalse((self.root / "controller.json").exists())
+
+    def run_main_with_errors(self, environ: dict[str, str]) -> tuple[int, str, str]:
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(self.args, clock=lambda: self.at, environ=environ)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_each_alert_the_run_raised_is_printed_on_stderr_in_order(self) -> None:
+        raw = document()
+        raw["seedPlacement"] = "spam"
+        self.write(raw)
+        # A half-written ledger row makes the stop's ledger row fail: ledger_unwritable.
+        self.paths_ledger().write_text('{"kind": "ev')
+        # A gauge in a directory that does not exist: heartbeat_unwritable.
+        gauge = self.root / "missing-dir" / "warmup.prom"
+        code, out, err = self.run_main_with_errors({HEARTBEAT_ENV: str(gauge)})
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(
+            err.splitlines(),
+            ["alert ledger_unwritable", "alert heartbeat_unwritable"],
+            "each alert the decision holds is one stderr line, in the order it is held",
+        )
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertTrue(out.startswith("warmup_controller: day="), out)
+        self.assertIn("action=stop", out)
+
+    def test_a_run_with_no_alert_prints_no_alert_line_on_stderr(self) -> None:
+        self.write(document())
+        code, _, err = self.run_main_with_errors({})
+        self.assertEqual(code, EXIT_OK)
+        self.assertFalse(
+            [line for line in err.splitlines() if line.startswith("alert")],
+            "a run with no alert must not print an alert line",
+        )
+
+    def paths_ledger(self) -> Path:
+        return self.root / "ledger.jsonl"
 
     def write(self, raw: object) -> None:
         self.evidence.write_text(json.dumps(raw))

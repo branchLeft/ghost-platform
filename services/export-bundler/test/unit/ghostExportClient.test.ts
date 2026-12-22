@@ -10,7 +10,8 @@ import type { BreakGlassTokenSource } from '../../src/operatorToken.js';
 
 interface Listening {
   baseUrl: string;
-  requests: { method: string; url: string; cookie: string | undefined }[];
+  /** `sessionReady` is whether users/me had already answered 200 when this request arrived. */
+  requests: { method: string; url: string; cookie: string | undefined; sessionReady: boolean }[];
   close: () => Promise<void>;
 }
 
@@ -20,19 +21,27 @@ interface Listening {
  * "refused", answers with no cookie at all -- matching a break-glass
  * refusal, which falls through to the ordinary login page rather than
  * erroring); every other route requires that cookie.
+ *
+ * `lateSessionRefusals` refuses the first N cookie-carrying requests with
+ * 403, as Ghost does before it has stored a new session. `sessionNeverStored`
+ * refuses every cookie-carrying request.
  */
 function listen(opts: {
   refuseBreakGlass?: boolean;
   denyExport?: boolean;
   refuseWithEmptyBody?: boolean;
   omitContentType?: boolean;
+  lateSessionRefusals?: number;
+  sessionNeverStored?: boolean;
 }): Promise<Listening> {
   const requests: Listening['requests'] = [];
   const validCookie = 'ghost-admin-api-session=s%3Afaketoken';
+  let refusalsLeft = opts.lateSessionRefusals ?? 0;
+  let sessionReady = false;
   return new Promise((resolve, reject) => {
     const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
       const cookie = req.headers.cookie;
-      requests.push({ method: req.method ?? '', url: req.url ?? '', cookie });
+      requests.push({ method: req.method ?? '', url: req.url ?? '', cookie, sessionReady });
 
       if (req.url?.startsWith('/ghost/?bl_break_glass=')) {
         if (opts.refuseBreakGlass) {
@@ -48,9 +57,23 @@ function listen(opts: {
         return;
       }
 
-      if (cookie !== validCookie) {
+      if (cookie !== validCookie || opts.sessionNeverStored) {
         res.writeHead(403, { 'content-type': 'application/json' });
         res.end('{"errors":[{"message":"Authorization failed"}]}');
+        return;
+      }
+
+      if (refusalsLeft > 0) {
+        refusalsLeft -= 1;
+        res.writeHead(403, { 'content-type': 'application/json' });
+        res.end('{"errors":[{"message":"Authorization failed"}]}');
+        return;
+      }
+
+      if (req.url === '/ghost/api/admin/users/me/') {
+        sessionReady = true;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"users":[{"id":"1"}]}');
         return;
       }
 
@@ -127,8 +150,9 @@ describe('createHttpGhostExportClient', () => {
     const file = await client.fetchContentAndSettings(listening.baseUrl);
 
     expect(listening.requests[0]?.url).toContain('/ghost/?bl_break_glass=fake-token-1');
-    expect(listening.requests[1]).toMatchObject({ method: 'GET', url: '/ghost/api/admin/db/' });
-    expect(listening.requests[1]?.cookie).toBe('ghost-admin-api-session=s%3Afaketoken');
+    const exportRequest = listening.requests.find((r) => r.url === '/ghost/api/admin/db/');
+    expect(exportRequest).toMatchObject({ method: 'GET' });
+    expect(exportRequest?.cookie).toBe('ghost-admin-api-session=s%3Afaketoken');
     expect(file.filename).toBe('tenant.ghost.2026-01-01.json');
     expect(file.body.toString('utf8')).toBe('{"db":[]}');
   });
@@ -175,6 +199,42 @@ describe('createHttpGhostExportClient', () => {
     expect(listening.requests[0]?.url).toContain('bl_break_glass=slow-token');
   });
 
+  it('stored late: refused with 403 for the first cookie requests, the export still succeeds, and no export route is asked before users/me answers 200', async () => {
+    const listening = await listen({ lateSessionRefusals: 3 });
+    close = listening.close;
+
+    const file = await createHttpGhostExportClient(fakeTokens(), 5000).fetchContentAndSettings(
+      listening.baseUrl
+    );
+    expect(file.body.toString('utf8')).toBe('{"db":[]}');
+
+    const exportRequests = listening.requests.filter((r) => r.url.startsWith('/ghost/api/admin/'));
+    const readyPolls = exportRequests.filter((r) => r.url === '/ghost/api/admin/users/me/');
+    expect(readyPolls.length).toBeGreaterThanOrEqual(4);
+    const dbRequests = exportRequests.filter((r) => r.url === '/ghost/api/admin/db/');
+    expect(dbRequests).toHaveLength(1);
+    expect(dbRequests[0]?.sessionReady).toBe(true);
+  });
+
+  it('never stored: raises BreakGlassSessionError, requests no export route, and signs in exactly once', async () => {
+    const listening = await listen({ sessionNeverStored: true });
+    close = listening.close;
+    const tokens = fakeTokens();
+
+    const failure: unknown = await createHttpGhostExportClient(tokens, 5000, 300)
+      .fetchContentAndSettings(listening.baseUrl)
+      .catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(BreakGlassSessionError);
+    // Ghost's own refusal, not the abort of an attempt cut off by the deadline.
+    expect(String(failure)).toContain('answered 403');
+    expect(String(failure)).toContain('Authorization failed');
+
+    expect(listening.requests.some((r) => r.url.startsWith('/ghost/api/admin/db/'))).toBe(false);
+    const signIns = listening.requests.filter((r) => r.url.startsWith('/ghost/?bl_break_glass='));
+    expect(signIns).toHaveLength(1);
+    expect(tokens.obtainCalls).toBe(1);
+  });
+
   it('falls back to application/octet-stream when the export response carries no content-type header', async () => {
     const listening = await listen({ omitContentType: true });
     close = listening.close;
@@ -207,7 +267,7 @@ describe('createHttpGhostExportClient', () => {
     }
   });
 
-  it('raises GhostExportError on a non-200 from the export route itself, distinct from a session failure', async () => {
+  it('a role without export permission still raises GhostExportError once the session is ready', async () => {
     const listening = await listen({ denyExport: true });
     close = listening.close;
     await expect(

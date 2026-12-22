@@ -128,6 +128,11 @@ portal/data/test/approvalLedger.test.ts
 # must refuse. Every statement is the thing being proven.
 portal/data/test/controllerRole.test.ts
 
+# Test of the move approval guards: as an administrator it drops each guard's constraint, index
+# and trigger, and switches the append-only trigger off, inside rolled-back transactions, to prove
+# each rule then refuses; the statements are the thing being proven, never the ORM.
+portal/data/test/promotionGuards.test.ts
+
 # Test of the move approvals and the controller's marks: as each portal role it runs
 # the statements the grants allow and the ones they must refuse, inside rolled-back
 # transactions, and as an administrator it reads back what was written. Every

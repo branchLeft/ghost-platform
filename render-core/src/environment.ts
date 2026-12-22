@@ -398,11 +398,17 @@ function transportEnvironment(
   transport: TransportSpec,
   mail: MailSpec,
   zones: Pick<ZoneConfig, 'demoMailDomain'>,
-  uid: TenantUid
+  uid: TenantUid,
+  mailHeld: boolean
 ): Record<string, string | number | boolean> {
   if (transport.kind === 'queue') {
     if (!mail.enabled) {
       return {};
+    }
+    if (mailHeld) {
+      // A site made for a move sends no mail until it is published: Ghost's stub transport
+      // accepts and discards every message, so the import's own notice reaches no one.
+      return { mail__transport: 'stub' };
     }
     return {
       mail__transport: 'SMTP',
@@ -563,9 +569,8 @@ function widgetEnvironment(
 /**
  * A demo may not connect a real Stripe account; a paying tenant keeps Ghost's
  * standard Stripe behaviour. The key is Ghost's own `limitStripeConnect`
- * switch, and the image's settings-model overlay
- * (`adapters/stripe-connect-limit/ghost-core-overlay`) is what makes it refuse
- * every write path. See environment.md#stripe-connect-limit.
+ * switch; Ghost's Connect-token guard honours it, and no other write path is
+ * refused by it. See environment.md#stripe-connect-limit.
  */
 function hostStripeEnvironment(kind: TenantKind): Record<string, boolean> {
   return kind === 'demo' ? { hostSettings__limits__limitStripeConnect__disabled: true } : {};
@@ -656,14 +661,15 @@ export function tenantEnvironment(
   secretsFilePath: string,
   zones: Pick<ZoneConfig, 'demoMailDomain' | 'mediaOrigin'>,
   widgets: WidgetSource = 'cdn',
-  blockThirdPartyIntegrations = true
+  blockThirdPartyIntegrations = true,
+  mailHeld = false
 ): Record<string, string | number | boolean> {
   const env: Record<string, string | number | boolean> = {
     url: descriptor.siteUrl,
     ...widgetEnvironment(descriptor.siteUrl, widgets, blockThirdPartyIntegrations),
     ...databaseEnvironment(descriptor.slug, descriptor.database),
     ...mediaEnvironment(descriptor.slug, descriptor.media, descriptor.safety, zones.mediaOrigin),
-    ...transportEnvironment(descriptor.transport, descriptor.mail, zones, descriptor.uid),
+    ...transportEnvironment(descriptor.transport, descriptor.mail, zones, descriptor.uid, mailHeld),
     ...bulkMailEnvironment(descriptor.mail, zones, descriptor.uid),
     ...hostLimitsEnvironment(descriptor.limits),
     ...analyticsEnvironment(descriptor),
@@ -688,6 +694,10 @@ export function tenantEnvironment(
     // would send every signed-in reader's hash to a third party. Off for every
     // kind of tenant, under both widget sources. See environment.md#gravatar.
     privacy__useGravatar: false,
+    // Ghost's set-up route sends its own welcome email unless this is off; the
+    // platform sets the owner's password, so no welcome email is wanted for any
+    // kind of tenant. Ghost reads it from config only (core/server/auth/setup.js).
+    sendWelcomeEmail: false,
     logging__transports: '["stdout"]',
   };
 

@@ -1,6 +1,13 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
+// Every file, the storage gateway's included, is transformed under this package's own
+// tsconfig: the gateway's extends a package that this package's install does not put there.
+const tsconfig = fileURLToPath(new URL('./tsconfig.json', import.meta.url));
+
 export default defineConfig({
+  // `tsconfig` is read by Vite's transform but missing from its published option type.
+  oxc: { tsconfig } as never,
   test: {
     include: ['test/**/*.test.ts', 'contract/**/*.test.ts'],
     testTimeout: 15000,

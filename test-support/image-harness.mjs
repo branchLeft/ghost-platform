@@ -11,6 +11,23 @@ import path from 'node:path';
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Calls `me` (a request that answers 200 only to a signed-in session) until it
+ * answers 200, at most `deadlineMs`, and returns its last answer. For use after
+ * a sign-in that returned a cookie: Ghost sends the response, cookie included,
+ * before the session is stored, so a request sent at once can be refused with
+ * 403. A sign-in that never becomes a session still returns its 403.
+ */
+export async function untilSignedIn(me, { deadlineMs = 5_000, everyMs = 25 } = {}) {
+  const deadline = Date.now() + deadlineMs;
+  let last = await me();
+  while (last.status !== 200 && Date.now() < deadline) {
+    await sleep(everyMs);
+    last = await me();
+  }
+  return last;
+}
+
 // ---------------------------------------------------------------- ports
 
 const PORT_MIN = 20_000;

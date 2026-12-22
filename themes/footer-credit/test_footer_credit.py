@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 CALL = "{{> platform-footer-credit}}"
 GHOST_LINK = "https://ghost.org"
-OWNER_SENTENCE = "Powered by PublicPress. Published with Ghost."
+OWNER_SENTENCE = "Published on PublicPress. Powered by Ghost."
 
 
 def manifest_themes() -> set[str]:

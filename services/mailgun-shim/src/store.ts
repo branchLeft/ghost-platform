@@ -5,11 +5,13 @@ import {
   asc,
   count,
   eq,
+  gt,
   inArray,
   isNotNull,
   isNull,
   lt,
   lte,
+  max,
   min,
   notInArray,
   or,
@@ -17,10 +19,18 @@ import {
 } from 'drizzle-orm';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { hashApiKey, keyMatchesSync, verifyApiKey } from './crypto.js';
+import { createLogger } from './log.js';
 import { MAIL_CLASS_RANK } from './mailClass.js';
 import { migrateStore } from './migrate.js';
 import { isSafeRecipientAddress } from './recipientSafety.js';
-import { events, queueBatches, queueRecipients, suppressions, tenants } from './schema.js';
+import {
+  events,
+  queueBatches,
+  queueRecipients,
+  suppressionRemovals,
+  suppressions,
+  tenants,
+} from './schema.js';
 
 // The store's design, its schema history and its concurrency guarantees: store.md.
 
@@ -126,6 +136,58 @@ export interface PurgeLeaseResult {
 
 /** A lease id is a 26-character Crockford base32 ULID, the shape `render-core` issues. */
 const LEASE_ID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+
+/**
+ * Temporary failures in a row, for one address at one sending domain, that
+ * suppress it. The design's proposal; see store.md#temporary-failures-in-a-row.
+ */
+export const REPEATED_TEMPORARY_FAILURE_LIMIT = 5;
+
+const log = createLogger();
+
+/**
+ * The latest delivery to one address at one domain: the count reads it first.
+ * Exported so the index test can explain the statement the store runs.
+ */
+export function latestDeliveryQuery(q: Db | Tx, domain: string, recipient: string) {
+  return q
+    .select({ at: max(events.timestamp) })
+    .from(events)
+    .where(
+      and(eq(events.domain, domain), eq(events.recipient, recipient), eq(events.type, 'delivered'))
+    );
+}
+
+/**
+ * Distinct message keys of one address's temporary failures recorded after
+ * `resetAt`, at most REPEATED_TEMPORARY_FAILURE_LIMIT, so the query stops there.
+ * An event with neither a queue row nor an email id has no message identity
+ * (written before queue_id existed, sign-in mail), so it is not counted.
+ * Exported so the index test can explain the statement the store runs.
+ */
+export function temporaryFailureKeysQuery(
+  q: Db | Tx,
+  domain: string,
+  recipient: string,
+  resetAt: number
+) {
+  return q
+    .selectDistinct({
+      key: sql<string>`coalesce('q:' || ${events.queueId}, 'e:' || ${events.emailId})`,
+    })
+    .from(events)
+    .where(
+      and(
+        eq(events.domain, domain),
+        eq(events.recipient, recipient),
+        eq(events.type, 'failed'),
+        eq(events.severity, 'temporary'),
+        or(isNotNull(events.queueId), isNotNull(events.emailId)),
+        gt(events.timestamp, resetAt)
+      )
+    )
+    .limit(REPEATED_TEMPORARY_FAILURE_LIMIT);
+}
 
 export function isLeaseId(value: string): boolean {
   return LEASE_ID_PATTERN.test(value);
@@ -263,7 +325,12 @@ export interface ShimStore {
   listEvents(domain: string, options: ListEventsOptions): ListEventsResult;
 
   addSuppression(domain: string, type: SuppressionType, email: string): void;
-  removeSuppression(domain: string, type: SuppressionType, email: string): void;
+  /**
+   * Deletes the suppression. For 'bounces' it also records `now` (seconds, the
+   * events' clock) as the address's removal time, which the temporary-failure
+   * count stops at. See store.md#temporary-failures-in-a-row.
+   */
+  removeSuppression(domain: string, type: SuppressionType, email: string, now?: number): void;
   isSuppressed(domain: string, type: SuppressionType, email: string): boolean;
 
   /** Inserts the batch row and every recipient row (each given its own stable drain id) in one transaction. */
@@ -417,10 +484,49 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
     );
   }
 
-  function insertEvent(q: Db | Tx, event: Omit<StoredEvent, 'id'>): void {
+  function insertEvent(q: Db | Tx, event: Omit<StoredEvent, 'id'> & { queueId?: string }): void {
     q.insert(events)
-      .values({ id: randomUUID(), ...event })
+      .values({ id: randomUUID(), queueId: null, ...event })
       .run();
+  }
+
+  /**
+   * Temporary failures in a row for one address at one sending domain. The run
+   * ends at the later of the last delivery and the last removal, as the store
+   * recorded them: only events recorded strictly after that time count. A report
+   * carries no time of its own, so `timestamp` is the store's `now` for it. A
+   * message is its queue row (`queue_id`), else its email id, else the event.
+   * A permanent failure neither counts nor ends the run.
+   * See store.md#temporary-failures-in-a-row.
+   */
+  function temporaryFailuresInARow(q: Db | Tx, domain: string, recipient: string): number {
+    const removal = q
+      .select({ removedAt: suppressionRemovals.removedAt })
+      .from(suppressionRemovals)
+      .where(
+        and(eq(suppressionRemovals.domain, domain), eq(suppressionRemovals.recipient, recipient))
+      )
+      .get();
+    const delivery = latestDeliveryQuery(q, domain, recipient).get();
+    const resetAt = Math.max(
+      removal?.removedAt ?? Number.NEGATIVE_INFINITY,
+      delivery?.at ?? Number.NEGATIVE_INFINITY
+    );
+    return temporaryFailureKeysQuery(q, domain, recipient, resetAt).all().length;
+  }
+
+  /**
+   * Writes the same 'bounces' suppression a permanent failure writes. Returns
+   * false, and changes nothing, when one is already there. The caller logs once
+   * the transaction has committed.
+   */
+  function suppressAfterTemporaryFailures(tx: Tx, domain: string, recipient: string): boolean {
+    const written = tx
+      .insert(suppressions)
+      .values({ domain, type: 'bounces', email: recipient })
+      .onConflictDoNothing()
+      .run();
+    return written.changes === 1;
   }
 
   function maybeCompleteBatch(tx: Tx, batchId: string, now: number): void {
@@ -670,7 +776,7 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
       const filtered = eventTypes ? rows.filter((row) => eventTypes.includes(row.type)) : rows;
 
       return {
-        events: filtered.map(({ seq: _seq, ...event }) => event),
+        events: filtered.map(({ seq: _seq, queueId: _queueId, ...event }) => event),
         nextOffset: offset + rows.length,
       };
     },
@@ -680,17 +786,29 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
       db.insert(suppressions).values({ domain, type, email }).onConflictDoNothing().run();
     },
 
-    removeSuppression(domain, type, email) {
+    removeSuppression(domain, type, email, now = Date.now() / 1000) {
       assertSuppressionType(type);
-      db.delete(suppressions)
-        .where(
-          and(
-            eq(suppressions.domain, domain),
-            eq(suppressions.type, type),
-            eq(suppressions.email, email)
+      db.transaction((tx) => {
+        const removed = tx
+          .delete(suppressions)
+          .where(
+            and(
+              eq(suppressions.domain, domain),
+              eq(suppressions.type, type),
+              eq(suppressions.email, email)
+            )
           )
-        )
-        .run();
+          .run().changes;
+        if (type === 'bounces' && removed > 0) {
+          tx.insert(suppressionRemovals)
+            .values({ domain, recipient: email, removedAt: now })
+            .onConflictDoUpdate({
+              target: [suppressionRemovals.domain, suppressionRemovals.recipient],
+              set: { removedAt: now },
+            })
+            .run();
+        }
+      });
     },
 
     isSuppressed(domain, type, email) {
@@ -882,7 +1000,8 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
     },
 
     recordOutcomes(outcomes, now) {
-      return db.transaction((tx) => {
+      const newlySuppressed: string[] = [];
+      const result = db.transaction((tx) => {
         const recorded: string[] = [];
         const alreadyHandled: string[] = [];
         const unknown: string[] = [];
@@ -920,6 +1039,7 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
             emailId: row.emailId,
             providerMessageId: null,
             timestamp: now,
+            queueId: report.id,
           };
           if (report.outcome === 'delivered') {
             tx.update(queueRecipients)
@@ -959,12 +1079,28 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
               errorCode: report.code ?? null,
               errorMessage: report.message ?? null,
             });
+            const inARow = temporaryFailuresInARow(tx, row.domain, row.recipient);
+            if (
+              inARow >= REPEATED_TEMPORARY_FAILURE_LIMIT &&
+              suppressAfterTemporaryFailures(tx, row.domain, row.recipient)
+            ) {
+              newlySuppressed.push(row.domain);
+            }
           }
           recorded.push(report.id);
         }
 
         return { recorded, alreadyHandled, unknown };
       });
+      // Logged only now that the transaction has committed. Domain and reason, never an address.
+      for (const domain of newlySuppressed) {
+        log.info('address_suppressed', {
+          reason: 'repeated_temporary_failures',
+          domain,
+          limit: REPEATED_TEMPORARY_FAILURE_LIMIT,
+        });
+      }
+      return result;
     },
 
     oldestUndrainedAgeSeconds(now) {
@@ -1003,7 +1139,12 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
     },
 
     pruneEvents(olderThan) {
-      return db.delete(events).where(lt(events.timestamp, olderThan)).run().changes;
+      return db.transaction((tx) => {
+        const pruned = tx.delete(events).where(lt(events.timestamp, olderThan)).run().changes;
+        // A removal older than the cutoff has no surviving event it could stop.
+        tx.delete(suppressionRemovals).where(lt(suppressionRemovals.removedAt, olderThan)).run();
+        return pruned;
+      });
     },
 
     ping() {

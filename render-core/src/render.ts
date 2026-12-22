@@ -239,6 +239,10 @@ export interface RenderOptions {
    * features. Absent is `true`; `false` leaves them to the tenant. No effect
    * without `own-origin`. */
   readonly blockThirdPartyIntegrations?: boolean;
+  /** Whether a queue-transport site's mail is held: Ghost's stub transport
+   * replaces the spool, so nothing is sent. Absent or `false` renders as
+   * before. A site made for a move is held until its controller publishes it. */
+  readonly mailHeld?: boolean;
 }
 
 /**
@@ -263,7 +267,8 @@ export function render(
     secretsEnvPath(descriptor.slug),
     zones,
     options.widgets,
-    options.blockThirdPartyIntegrations
+    options.blockThirdPartyIntegrations,
+    options.mailHeld ?? false
   );
   const compose = renderComposeStack({
     kind: descriptor.kind,

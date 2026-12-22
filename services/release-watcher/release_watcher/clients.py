@@ -233,17 +233,26 @@ class GitHubApi:
                 contexts.append(entry["context"])
         return contexts
 
-    def check_runs(self, sha):
-        """The latest check run per name on a commit, all pages."""
-        runs = []
+    def _listed(self, path, key):
+        """Every item of a counted list (`total_count` beside the list), all pages."""
+        items = []
         page = 1
         while True:
-            body = self._call("GET", f"commits/{sha}/check-runs?filter=latest&per_page=100&page={page}")
-            batch = body.get("check_runs", [])
-            runs.extend(batch)
-            if not batch or len(runs) >= body.get("total_count", 0):
-                return runs
+            body = self._call("GET", f"{path}per_page=100&page={page}")
+            batch = body.get(key, [])
+            items.extend(batch)
+            if not batch or len(items) >= body.get("total_count", 0):
+                return items
             page += 1
+
+    def check_runs(self, sha):
+        """The latest check run per name on a commit, all pages."""
+        return self._listed(f"commits/{sha}/check-runs?filter=latest&", "check_runs")
+
+    def check_suites(self, sha):
+        """Every check suite on a commit, all pages: one per workflow run, and
+        one per other App that reports on the commit."""
+        return self._listed(f"commits/{sha}/check-suites?", "check_suites")
 
     def merge_pull(self, number, sha):
         """Squash-merge at exactly this head sha: GitHub refuses if the head has moved.

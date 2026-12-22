@@ -17,6 +17,7 @@ import {
   reservePort,
   runStep,
   sleep,
+  untilSignedIn,
 } from '../../../../test-support/image-harness.mjs';
 import { provisionSupportAccount } from '../../scripts/provision-support-account.mjs';
 
@@ -299,7 +300,8 @@ class Tenant {
       .getSetCookie()
       .map((c) => c.split(';')[0])
       .join('; ');
-    return { cookie, ...(await this.me(cookie || undefined)) };
+    const me = cookie ? await untilSignedIn(() => this.me(cookie)) : await this.me();
+    return { cookie, ...me };
   }
 }
 
