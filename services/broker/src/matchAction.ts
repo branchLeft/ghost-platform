@@ -8,7 +8,12 @@
  * `matchAction.test.ts` holds the two to one table. See matchAction.md.
  */
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
-import type { DemoBroker, FreezeReply, ResetReply } from './controlPlaneDemoBroker.js';
+import type {
+  DemoBroker,
+  FreezeAnswer,
+  FreezeReply,
+  ResetReply,
+} from './controlPlaneDemoBroker.js';
 
 export type MatchTier = 'one' | 'two';
 
@@ -52,7 +57,7 @@ export interface MatchPlan {
   readonly startReportingClock: boolean;
   /** Freeze: the reversible hold, reviewed from digests and verdicts alone. Tier one only. */
   readonly freeze: boolean;
-  /** Detach the slot's evidence, then reset it. Tier two on a demo, and nothing else. */
+  /** Detach the slot's evidence, record custody, then reset it. Tier two on a demo, and nothing else. */
   readonly killSlot: boolean;
 }
 
@@ -73,15 +78,57 @@ export function planMatch(
   };
 }
 
-/** How the kill ended. Only `killed` and `already-free` leave the slot gone. */
+/** What a freeze answered when it did not detach. `detached` is never one of these. */
+export type NotDetached = Exclude<FreezeReply, 'detached'>;
+
+/**
+ * How the kill ended. Only `killed` and `already-free` leave the slot gone, and
+ * only `killed` and `reset-failed` follow a custody record that was written.
+ */
 export type KillResult =
   | { readonly kind: 'killed' }
-  /** The broker said the slot was free and held nothing to freeze: there was nothing to kill. */
+  /** The broker said the slot was free, and the custody record for this decision is already written. */
   | { readonly kind: 'already-free' }
-  /** The evidence was not confirmed detached, so no reset was sent. The slot is left as it is; page. */
-  | { readonly kind: 'evidence-not-detached'; readonly last: FreezeReply }
-  /** The evidence is safe and the slot is still up; the reset did not complete. Retry it. */
+  /** The broker said the slot was free and no custody record for this decision exists: the evidence is unaccounted for. Page; never mark done. */
+  | { readonly kind: 'unaccounted-free' }
+  /** The evidence was not confirmed detached, so no custody record was written and no reset was sent. The slot is left as it is; page. */
+  | { readonly kind: 'evidence-not-detached'; readonly last: NotDetached }
+  /** The evidence is detached but its custody record could not be written, so no reset was sent. Retry the whole kill; page if it persists. */
+  | { readonly kind: 'custody-failed' }
+  /** A custody record for this decision already names a different frozen entry, so no reset was sent and the stored record was left as it was. Page; the slot stays unreset for a person to look at. */
+  | { readonly kind: 'custody-conflict' }
+  /** The evidence is safe and recorded, and the slot is still up; the reset did not complete. Retry it. */
   | { readonly kind: 'reset-failed'; readonly last: ResetReply };
+
+/** What the custody store must hold for one decision: its number, and the held entry's name and digest. */
+export interface CustodyRecord {
+  readonly decisionNumber: string;
+  readonly entry: string;
+  readonly sha256: string;
+}
+
+/**
+ * The custody store, passed in by the caller. `read` returns the record already
+ * written for the decision, or undefined when there is none. `write` appends
+ * one and resolves only once it is durable; a rejection is a failure, and a
+ * failure stops the kill before any reset.
+ */
+export interface CustodyStore {
+  read(decisionNumber: string): Promise<CustodyRecord | undefined>;
+  write(record: CustodyRecord): Promise<void>;
+}
+
+/**
+ * Proof that the custody record for one decision, on one slot, is written. Not
+ * exported: only `custodyFor` makes one, and only `resetAfterCustody` reads it,
+ * and both are reached only through `killDemoSlot`.
+ */
+class CustodyProof {
+  constructor(
+    readonly slot: SlotName,
+    readonly decisionNumber: string
+  ) {}
+}
 
 export interface KillOptions {
   /** How many times each call is sent while the broker says retry. Default 5. */
@@ -94,29 +141,65 @@ export interface KillOptions {
 const DEFAULT_ATTEMPTS = 5;
 const DEFAULT_DELAY_MS = 2000;
 
+/** The custody step's outcome: a proof to reset with, or the failure that stops the kill. */
+type CustodyOutcome =
+  | { readonly proof: CustodyProof }
+  | { readonly failure: 'custody-failed' | 'custody-conflict' };
+
+/** The record already written for the decision, or undefined. A failed read counts as none. */
+async function storedRecord(
+  custody: CustodyStore,
+  decisionNumber: string
+): Promise<CustodyRecord | undefined> {
+  try {
+    return await custody.read(decisionNumber);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Kills a demo slot quietly: the evidence leaves by detaching first, and the
- * reset is sent only on the broker's confirmed `detached`, never on silence,
- * a retry-later or a guess. The tenancy goes, the evidence does not. Nothing
- * here says why to anyone: the result is a closed set, never a message.
+ * Writes the custody record for a detached entry, or, when one is already
+ * written for this decision, checks that it names the same frozen entry. Same
+ * entry: a proof. A different entry, or a write or read that fails: no proof,
+ * so no reset, and the stored record is never overwritten.
  */
-export async function killDemoSlot(
+async function custodyFor(
+  custody: CustodyStore,
+  slot: SlotName,
+  record: CustodyRecord
+): Promise<CustodyOutcome> {
+  let stored: CustodyRecord | undefined;
+  try {
+    stored = await custody.read(record.decisionNumber);
+    if (stored === undefined) await custody.write(record);
+  } catch {
+    return { failure: 'custody-failed' };
+  }
+  if (stored !== undefined && (stored.entry !== record.entry || stored.sha256 !== record.sha256)) {
+    return { failure: 'custody-conflict' };
+  }
+  return { proof: new CustodyProof(slot, record.decisionNumber) };
+}
+
+/**
+ * The reset step. It takes the custody proof as an argument, so it cannot be
+ * reached before the custody step has succeeded, and it refuses a proof for
+ * another slot. Sent only on a confirmed detach, never on silence, a
+ * retry-later or a guess. Not exported: `killDemoSlot` is the only caller.
+ */
+async function resetAfterCustody(
   broker: DemoBroker,
   slot: SlotName,
+  proof: CustodyProof,
   options: KillOptions = {}
 ): Promise<KillResult> {
+  if (proof.slot !== slot) {
+    throw new Error('the custody proof is for another slot; no reset was sent');
+  }
   const attempts = options.attempts ?? DEFAULT_ATTEMPTS;
   const delayMs = options.delayMs ?? DEFAULT_DELAY_MS;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-
-  let frozen: FreezeReply = 'unanswered';
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (attempt > 0) await sleep(delayMs);
-    frozen = await broker.freeze(slot);
-    if (frozen === 'detached' || frozen === 'nothing-to-freeze' || frozen === 'refused') break;
-  }
-  if (frozen === 'nothing-to-freeze') return { kind: 'already-free' };
-  if (frozen !== 'detached') return { kind: 'evidence-not-detached', last: frozen };
 
   let reset: ResetReply = 'unanswered';
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -125,6 +208,51 @@ export async function killDemoSlot(
     if (reset === 'free' || reset === 'refused') break;
   }
   return reset === 'free' ? { kind: 'killed' } : { kind: 'reset-failed', last: reset };
+}
+
+/**
+ * Kills a demo slot quietly. The order is fixed: freeze; continue only on the
+ * broker's confirmed `detached`; write the custody record; reset. The tenancy
+ * goes, the evidence does not, and nothing is deleted. Any failure stops
+ * before the reset. Nothing here says why to anyone: the result is a closed set.
+ */
+export async function killDemoSlot(
+  broker: DemoBroker,
+  slot: SlotName,
+  decisionNumber: string,
+  custody: CustodyStore,
+  options: KillOptions = {}
+): Promise<KillResult> {
+  const attempts = options.attempts ?? DEFAULT_ATTEMPTS;
+  const delayMs = options.delayMs ?? DEFAULT_DELAY_MS;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+
+  let answer: FreezeAnswer = { reply: 'unanswered' };
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) await sleep(delayMs);
+    answer = await broker.freeze(slot);
+    if (
+      answer.reply === 'detached' ||
+      answer.reply === 'nothing-to-freeze' ||
+      answer.reply === 'refused'
+    ) {
+      break;
+    }
+  }
+
+  if (answer.reply === 'nothing-to-freeze') {
+    // Free already: a repeat continues only when the custody record exists, so a reset
+    // sent before the done-mark was lost is accounted for. Otherwise page.
+    return (await storedRecord(custody, decisionNumber)) !== undefined
+      ? { kind: 'already-free' }
+      : { kind: 'unaccounted-free' };
+  }
+  if (answer.reply !== 'detached') return { kind: 'evidence-not-detached', last: answer.reply };
+
+  const { entry, sha256 } = answer.receipt;
+  const outcome = await custodyFor(custody, slot, { decisionNumber, entry, sha256 });
+  if ('failure' in outcome) return { kind: outcome.failure };
+  return resetAfterCustody(broker, slot, outcome.proof, options);
 }
 
 export interface MatchOutcome {
@@ -143,12 +271,17 @@ export async function actOnMatch(
   verdict: MatchVerdict | undefined,
   estate: Estate,
   broker: DemoBroker,
+  decisionNumber: string,
+  custody: CustodyStore,
   options: KillOptions = {}
 ): Promise<MatchOutcome | undefined> {
   const plan = planMatch(verdict, estate);
   if (plan === undefined) return undefined;
   if (plan.killSlot && estate.kind === 'demo') {
-    return { plan, kill: await killDemoSlot(broker, estate.slot, options) };
+    return {
+      plan,
+      kill: await killDemoSlot(broker, estate.slot, decisionNumber, custody, options),
+    };
   }
   return { plan };
 }
