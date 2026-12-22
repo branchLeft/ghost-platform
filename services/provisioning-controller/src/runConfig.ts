@@ -73,6 +73,7 @@ const TOP_KEYS = [
   'retry',
   'reportTimeoutMs',
   'promotion',
+  'storageGateway',
 ];
 const MAX_TIMEOUT_MS = 3_600_000;
 
@@ -220,6 +221,13 @@ export function parseRunConfig(value: unknown): RunConfig {
       ? undefined
       : parsePromotionConfig(value['promotion'], problems);
 
+  const rawGateway = value['storageGateway'];
+  const gateway =
+    rawGateway === undefined ? undefined : parseStorageGatewayConfig(rawGateway, problems);
+  if (gateway !== undefined && db === undefined) {
+    problems.push('storageGateway needs dbEntry: its hand-over directory holds the gateway copies');
+  }
+
   if (promotion !== undefined && ssh === undefined)
     problems.push('promotion needs sshEntry: the tenant host is reached through it');
 
@@ -239,5 +247,6 @@ export function parseRunConfig(value: unknown): RunConfig {
     ...(retry !== undefined && { retry }),
     ...(reportTimeoutMs !== undefined && { reportTimeoutMs: reportTimeoutMs as number }),
     ...(promotion !== undefined && { promotion }),
+    ...(gateway !== undefined && { storageGateway: gateway }),
   };
 }
