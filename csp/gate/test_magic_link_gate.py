@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import re
 import sys
 import tempfile
@@ -30,6 +31,19 @@ POLICY = (
 WIDGETS = (
     "portal__url=http://localhost:4331/bl-assets/portal.min.js\n"
     "sodoSearch__url=http://localhost:4331/bl-assets/sodo-search.min.js\n"
+)
+SOURCE_HASH = "sha256-F3sUOTY6+WxCzXNxzKKN57OhnJik9HZ7idOktHtg25E="
+OTHER_HASH = "sha256-GBq79jGaVHxIY8EduK9zRTU1a5fk7G2F9owy6eM5F8U="
+CUSTOMER_VALUE = (
+    f"script-src 'self' '{SOURCE_HASH}' '{OTHER_HASH}' https://js.stripe.com; "
+    "object-src 'none'; base-uri 'self'"
+)
+CUSTOMER_JSON = json.dumps(
+    {
+        "schema": 1,
+        "policy": CUSTOMER_VALUE,
+        "scripts": [{"sha256": SOURCE_HASH, "from": "source/default.hbs", "note": "test"}],
+    }
 )
 
 
@@ -56,6 +70,7 @@ class Harness:
         answers: Sequence[Callable[[object], object]] = (),
         built: bool = True,
         policy: str = POLICY,
+        customer_text: str | None = CUSTOMER_JSON,
     ) -> None:
         self.gate = gate
         self.tmp = tempfile.TemporaryDirectory()
@@ -64,6 +79,10 @@ class Harness:
             dist = self.root / "render-core" / "dist"
             dist.mkdir(parents=True)
             (dist / "index.js").write_text("")
+        if customer_text is not None:  # None: the customer policy file is missing
+            policy_file = self.root / "csp" / "customer-policy" / "customer-policy.json"
+            policy_file.parent.mkdir(parents=True)
+            policy_file.write_text(customer_text, encoding="utf-8")
         self.answers = list(answers)
         self.policy = policy
         self.calls: list[object] = []
@@ -111,6 +130,8 @@ class Harness:
                 return result(0, f"enforcing\t{self.policy}\n")
             if script == "render-widgets.ts":
                 return result(0, WIDGETS)
+            if script == "capture-customer-site.ts":
+                return result(0, '{"label":"customer-site"}\n')
             if script == "capture-magic-link.ts":
                 self.clock += 9
                 return result(0, '{"label":"' + command.env["PROOF_LABEL"] + '"}\n\n')
@@ -369,6 +390,119 @@ class GateTests:
                 self.assertIn("found nothing to remove", harness.err.getvalue())
                 self.assertEqual([c for c in harness.calls if c.argv[0] == "node" and c.argv[1].endswith("capture-magic-link.ts")], [])
 
+    # --- customer mode --------------------------------------------------------------
+
+    def customer_capture(self, harness: Harness, script: str) -> object:
+        (found,) = [c for c in harness.calls if c.argv[0] == "node" and c.argv[1].endswith(script)]
+        return found
+
+    def test_customer_mode_serves_the_policy_value_of_the_file_and_derives_nothing(self) -> None:
+        harness = self.harness()
+        self.assertEqual(harness.go("--policy=customer", "ghost:1"), 0)
+        self.assertEqual(self.enforcing_policy_served(harness), CUSTOMER_VALUE)
+        for script in ("derive-script-hashes.mjs", "render-header.mjs"):
+            with self.subTest(script=script):
+                self.assertEqual(
+                    [c for c in harness.calls if c.argv[0] == "node" and c.argv[1].endswith(script)], []
+                )
+        self.assertIn(f"POLICY customer: {CUSTOMER_VALUE}", harness.out.getvalue())
+
+    def test_customer_mode_refuses_a_missing_malformed_or_empty_policy_before_anything_starts(self) -> None:
+        cases = {
+            "missing": None,
+            "not JSON": "{",
+            "not an object": "[]",
+            "no policy": '{"schema": 1}',
+            "empty policy": '{"policy": "  "}',
+            "a number": '{"policy": 3}',
+        }
+        for name, text in cases.items():
+            with self.subTest(case=name):
+                harness = self.harness(customer_text=text)
+                self.assertEqual(harness.go("--policy=customer", "ghost:1"), 2)
+                self.assertIn("customer-policy.json", harness.err.getvalue())
+                self.assertEqual(harness.calls, [])
+
+    def test_customer_mode_is_the_only_mode_that_reads_the_customer_file(self) -> None:
+        harness = self.harness(customer_text=None)
+        self.assertEqual(harness.go("ghost:1"), 0)
+        self.assertEqual(self.enforcing_policy_served(harness), POLICY)
+
+    def test_the_owners_session_reaches_the_site_capture_by_environment_only(self) -> None:
+        harness = self.harness()
+        harness.go("--policy=customer", "ghost:1")
+        site = self.customer_capture(harness, "capture-customer-site.ts")
+        self.assertEqual(site.env["PROOF_SESSION_COOKIE"], "c=1")
+        self.assertEqual(site.env["PROOF_POST_SLUG"], "post")
+        for command in harness.calls:
+            self.assertNotIn("c=1", " ".join(command.argv), command.argv)
+        self.assertNotIn("c=1", harness.out.getvalue() + harness.err.getvalue())
+
+    def test_the_member_state_file_is_passed_to_both_captures_and_removed_after(self) -> None:
+        endings = {
+            "green": [],
+            "red verdict": [self.verdict_exits(1)],
+            "magic-link capture failed": [self.failing_node("capture-magic-link.ts", 3)],
+            "site capture failed": [self.failing_node("capture-customer-site.ts", 4)],
+        }
+        for name, answers in endings.items():
+            with self.subTest(ending=name):
+                harness = self.harness(answers=answers)
+                harness.go("--policy=customer", "ghost:1")
+                magic = self.customer_capture(harness, "capture-magic-link.ts")
+                state = Path(magic.env["PROOF_STORAGE_STATE"])
+                self.assertEqual(state.name, "member-state.json")
+                site_calls = [
+                    c
+                    for c in harness.calls
+                    if c.argv[0] == "node" and c.argv[1].endswith("capture-customer-site.ts")
+                ]
+                if name != "magic-link capture failed":  # a failed step ends the run first
+                    self.assertEqual(len(site_calls), 1, name)
+                    self.assertEqual(site_calls[0].env["PROOF_STORAGE_STATE"], str(state))
+                self.assertFalse(state.parent.exists(), "the temporary directory must be removed")
+
+    def test_the_rendered_mode_passes_no_member_state_file(self) -> None:
+        harness = self.harness()
+        harness.go("ghost:1")
+        self.assertNotIn("PROOF_STORAGE_STATE", self.customer_capture(harness, "capture-magic-link.ts").env)
+        self.assertEqual([c for c in harness.calls if c.argv[0] == "node" and c.argv[1].endswith("capture-customer-site.ts")], [])
+
+    def test_the_site_capture_is_judged_and_its_red_is_the_gates_red(self) -> None:
+        def site_red(command: object) -> object:
+            if command.argv[1:2] and command.argv[1].endswith("customer_site_verdict.py"):
+                return self.gate.Result(1)
+            return None
+
+        harness = self.harness(answers=[site_red])
+        self.assertEqual(harness.go("--policy=customer", "ghost:1"), 1)
+        self.assertIn("exit=1", harness.out.getvalue())
+
+    def test_no_theme_hash_takes_sources_hash_out_and_leaves_the_rest(self) -> None:
+        harness = self.harness()
+        self.assertEqual(harness.go("--policy=customer", "--sabotage=no-theme-hash", "ghost:1"), 0)
+        served = self.enforcing_policy_served(harness)
+        self.assertNotIn(SOURCE_HASH, served)
+        self.assertIn(OTHER_HASH, served)
+        self.assertIn("script-src 'self'", served)
+
+    def test_no_theme_hash_is_refused_without_customer_mode(self) -> None:
+        harness = self.harness()
+        self.assertEqual(harness.go("--sabotage=no-theme-hash", "ghost:1"), 2)
+        self.assertIn("needs --policy=customer", harness.err.getvalue())
+        self.assertEqual(harness.calls, [])
+
+    def test_the_customer_policy_has_no_inline_style_to_remove_so_that_sabotage_is_refused(self) -> None:
+        harness = self.harness()
+        self.assertEqual(harness.go("--policy=customer", "--sabotage=no-inline-style", "ghost:1"), 2)
+        self.assertIn("found nothing to remove", harness.err.getvalue())
+
+    def test_an_unknown_policy_exits_two_and_runs_nothing(self) -> None:
+        harness = self.harness()
+        self.assertEqual(harness.go("--policy=other", "ghost:1"), 2)
+        self.assertIn("unknown policy", harness.err.getvalue())
+        self.assertEqual(harness.calls, [])
+
     # --- failure and cleanup ------------------------------------------------------
 
     def test_a_failed_setup_step_ends_the_run_with_its_exit_code(self) -> None:
@@ -484,7 +618,7 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
     ),
     (
         "a sabotage that changed nothing passes",
-        "if broken == policy and mode in (SABOTAGE_NO_INLINE_STYLE, SABOTAGE_NO_SELF_SCRIPT):",
+        "if unchanged and mode in (SABOTAGE_NO_INLINE_STYLE, SABOTAGE_NO_SELF_SCRIPT, SABOTAGE_NO_THEME_HASH):",
         "if False:",
         "test_a_sabotage_with_nothing_to_remove_is_refused_not_passed",
     ),
@@ -505,6 +639,36 @@ MUTATIONS: list[tuple[str, str, str, str]] = [
         "            raise GateError(result.returncode)\n        return result",
         "            raise GateError(1)\n        return result",
         "test_a_failed_setup_step_ends_the_run_with_its_exit_code",
+    ),
+    (
+        "customer mode derives its policy instead of reading the file",
+        "        customer = self.customer\n        if customer is None:",
+        "        customer = None\n        if customer is None:",
+        "test_customer_mode_serves_the_policy_value_of_the_file_and_derives_nothing",
+    ),
+    (
+        "customer mode serves a value other than the file's",
+        "customer.value, self.options.sabotage, customer.source_hash",
+        "POLICY, self.options.sabotage, customer.source_hash",
+        "test_customer_mode_serves_the_policy_value_of_the_file_and_derives_nothing",
+    ),
+    (
+        "an empty customer policy accepted",
+        "if not isinstance(value, str) or not value.strip():",
+        "if not isinstance(value, str):",
+        "test_customer_mode_refuses_a_missing_malformed_or_empty_policy_before_anything_starts",
+    ),
+    (
+        "the member's state directory left behind",
+        "shutil.rmtree(state_dir, ignore_errors=True)",
+        "pass",
+        "test_the_member_state_file_is_passed_to_both_captures_and_removed_after",
+    ),
+    (
+        "no-theme-hash removes nothing",
+        r'''broken = policy.replace(f" '{source_hash}'", "")''',
+        "broken = policy",
+        "test_no_theme_hash_takes_sources_hash_out_and_leaves_the_rest",
     ),
 ]
 
