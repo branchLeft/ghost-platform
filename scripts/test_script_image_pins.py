@@ -35,8 +35,32 @@ REF = re.compile(
 CONTAINER_LINE = re.compile(r"docker|^\s*[A-Za-z_]*(IMAGE|TAG)[A-Za-z_]*=")
 
 
+TAG_CMD = re.compile(r"docker\s+tag\s+\S+\s+(\S+)")
+BUILD_T = re.compile(r"docker\s+build\b.*?\s-t\s+(\S+)")
+ASSIGN = re.compile(r"""^\s*([A-Za-z_][A-Za-z0-9_]*)=["']?([^"'\s]+)["']?\s*$""", re.MULTILINE)
+
+
+def local_names(text: str) -> set[str]:
+    """Return the image names this same text makes itself with docker tag or docker build -t.
+
+    A target given as a variable is resolved to the value assigned to it in the
+    same text. Such a name is a local tag, never pulled from a registry.
+    """
+    values = dict(ASSIGN.findall(text))
+    names: set[str] = set()
+    for pattern in (TAG_CMD, BUILD_T):
+        for target in pattern.findall(text):
+            target = target.strip("\"'")
+            if target.startswith("$"):
+                target = values.get(target.lstrip("$").strip("{}"), "")
+            if target:
+                names.add(target)
+    return names
+
+
 def floating_refs(text: str) -> list[str]:
     """Return each image:tag operand in text that carries no digest."""
+    made = local_names(text)
     found: list[str] = []
     for line in text.splitlines():
         if line.lstrip().startswith("#") or not CONTAINER_LINE.search(line):
@@ -44,6 +68,8 @@ def floating_refs(text: str) -> list[str]:
         for match in REF.finditer(line):
             tag = match.group(2)
             if tag == "local" or tag.isdigit():
+                continue
+            if match.group(0) in made and "docker pull" not in line:
                 continue
             found.append(match.group(0))
     return found
@@ -74,6 +100,20 @@ class ScriptImagePinTests(unittest.TestCase):
         self.assertEqual(floating_refs(pinned), [])
         self.assertEqual(floating_refs("docker run -p 127.0.0.1:18080:8080 x\n"), [])
         self.assertEqual(floating_refs("docker run --rm demo:local true\n"), [])
+
+    def test_a_name_the_script_tags_itself_is_not_pulled(self) -> None:
+        # The script assigns the name to a variable and tags a local image with it.
+        script = 'GHOST_TAG="bl-demo-ghost-proof:base"\ndocker tag "$GHOST_IMAGE" "$GHOST_TAG"\n'
+        self.assertEqual(floating_refs(script), [])
+        self.assertEqual(floating_refs("docker build -t bl-demo-x:base .\n"), [])
+
+    def test_an_unpinned_pulled_image_is_still_reported(self) -> None:
+        script = 'GHOST_TAG="bl-demo-ghost-proof:base"\ndocker tag "$GHOST_IMAGE" "$GHOST_TAG"\ndocker pull -q mysql:8.0 >/dev/null\n'
+        self.assertEqual(floating_refs(script), ["mysql:8.0"])
+
+    def test_a_tagged_name_that_is_also_pulled_is_still_reported(self) -> None:
+        script = 'GHOST_TAG="bl-demo-ghost-proof:base"\ndocker tag "$GHOST_IMAGE" "$GHOST_TAG"\ndocker pull -q bl-demo-ghost-proof:base\n'
+        self.assertEqual(floating_refs(script), ["bl-demo-ghost-proof:base"])
 
 
 if __name__ == "__main__":
