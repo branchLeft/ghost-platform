@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runProvision } from '../provision/provisionPortal.js';
+import { testPool } from './helpers.js';
 import {
   CONTROLLER,
   DOCUMENTS_READER,
@@ -19,20 +20,30 @@ import {
 } from './provisionSetup.js';
 
 // The look login: the read-only login the host's database look connects as. The
-// check allows it to be absent, or to hold any subset of its three grants. Any
-// other attribute, membership or privilege it holds is refused, and nothing is written.
+// check allows it to be absent, or to hold any subset of its five grants: the
+// three of the migration record (`lookGrants`) and the two that let it read how
+// many sign-ups wait (`monitorGrants`). Any other attribute, membership or
+// privilege it holds is refused, and nothing is written.
 
 const ADMIN_URL = process.env['PORTAL_TEST_DATABASE_URL'];
 const LOOK = 'look';
 const LOOK_PW = 'look-fixture-4e1d90';
 const OTHER = 'look_other';
 
-// The three grants the look login may hold, as the module gives them.
+// The three grants the look login may hold on the migration record, as the module gives them.
 function lookGrants(role: string): readonly string[] {
   return [
     `GRANT CONNECT ON DATABASE ${PROV_DB} TO ${role}`,
     `GRANT USAGE ON SCHEMA drizzle TO ${role}`,
     `GRANT SELECT ON drizzle.__drizzle_migrations TO ${role}`,
+  ];
+}
+
+// The two grants the monitoring reads the number of waiting sign-ups with.
+function monitorGrants(role: string): readonly string[] {
+  return [
+    `GRANT USAGE ON SCHEMA portal TO ${role}`,
+    `GRANT EXECUTE ON FUNCTION portal.signups_waiting() TO ${role}`,
   ];
 }
 
@@ -97,6 +108,11 @@ describe('the look login', () => {
     await admin(PROV_DB, `REVOKE ALL ON SCHEMA drizzle FROM ${role}`);
     await admin(PROV_DB, `REVOKE ALL ON ALL TABLES IN SCHEMA drizzle FROM ${role}`);
     await admin(PROV_DB, `REVOKE ALL ON ALL TABLES IN SCHEMA portal FROM ${role}`);
+    await admin(PROV_DB, `REVOKE ALL ON SCHEMA portal FROM ${role}`);
+    await admin(PROV_DB, `REVOKE ALL ON FUNCTION portal.signups_waiting() FROM ${role}`);
+    await admin(PROV_DB, `REVOKE ALL ON FUNCTION portal.expire_signups(uuid[]) FROM ${role}`);
+    // A test may have granted the number function to everyone; the desired state holds no such grant.
+    await admin(PROV_DB, 'REVOKE ALL ON FUNCTION portal.signups_waiting() FROM PUBLIC');
     await admin(
       PROV_DB,
       `ALTER DEFAULT PRIVILEGES FOR ROLE ${MIGRATOR} IN SCHEMA drizzle REVOKE ALL ON TABLES FROM ${role}`
@@ -156,7 +172,7 @@ describe('the look login', () => {
     }
   });
 
-  it('(e) passes when it exists with none of the three grants, on both runs', async () => {
+  it('(e) passes when it exists with none of the grants, on both runs', async () => {
     await makeRole(LOOK);
     try {
       const full = await run();
@@ -231,4 +247,130 @@ describe('the look login', () => {
       await dropRole(LOOK);
     }
   });
+
+  it('(j) passes with each monitoring grant alone and with both, and the next run changes nothing', async () => {
+    const cases: [string, readonly string[]][] = [
+      ['the schema alone', [`GRANT USAGE ON SCHEMA portal TO ${LOOK}`]],
+      ['the function alone', [`GRANT EXECUTE ON FUNCTION portal.signups_waiting() TO ${LOOK}`]],
+      ['both', monitorGrants(LOOK)],
+    ];
+    for (const [label, grants] of cases) {
+      await makeRole(LOOK, grants);
+      try {
+        const first = await run();
+        expect(first.err, label).toEqual([]);
+        expect(first.code, label).toBe(0);
+        const before = await stateSnapshot();
+        const second = await run();
+        expect(second.code, label).toBe(0);
+        // Every run sets each principal's password again, with a new salt, so the verifiers are masked:
+        // what must not change is every role, grant and object the snapshot holds.
+        expect(withoutVerifiers(await stateSnapshot()), label).toEqual(withoutVerifiers(before));
+      } finally {
+        await dropRole(LOOK);
+      }
+    }
+  });
+
+  it('(k) with both monitoring grants, reads the number and nothing else', async () => {
+    await makeRole(LOOK, [...lookGrants(LOOK), ...monitorGrants(LOOK)]);
+    try {
+      expect(await asLook('SELECT portal.signups_waiting() AS n')).toEqual({ rows: [{ n: '0' }] });
+      for (const sql of [
+        'SELECT count(*) FROM portal.tenant_register',
+        'SELECT count(*) FROM portal.account',
+        'SELECT count(*) FROM portal.approval',
+      ]) {
+        expect((await asLook(sql)).error, sql).toMatch(/permission denied for table/);
+      }
+      for (const sql of [
+        "SELECT portal.accept_signup('look-subject', 'look-name')",
+        "SELECT * FROM portal.expire_signups('{}'::uuid[])",
+      ]) {
+        expect((await asLook(sql)).error, sql).toMatch(/permission denied for function/);
+      }
+    } finally {
+      await dropRole(LOOK);
+    }
+  });
+
+  // Each refusal names the line the check prints and leaves the server as it was.
+  async function refusedWith(grants: readonly string[], pattern: RegExp): Promise<void> {
+    await makeRole(LOOK, grants);
+    try {
+      const before = await stateSnapshot();
+      const result = await run();
+      const after = await stateSnapshot();
+      expect(result.code).toBe(1);
+      expect(result.err.join('\n')).toMatch(pattern);
+      expect(after).toEqual(before);
+    } finally {
+      await dropRole(LOOK);
+    }
+  }
+
+  it('(l) refuses EXECUTE on the expiry function given to look, and writes nothing', async () => {
+    await refusedWith(
+      [
+        ...lookGrants(LOOK),
+        ...monitorGrants(LOOK),
+        `GRANT EXECUTE ON FUNCTION portal.expire_signups(uuid[]) TO ${LOOK}`,
+      ],
+      /extra M09: EXECUTE on function portal\.expire_signups\(pg_catalog\.uuid\[\]\) to look/
+    );
+  });
+
+  it('(m) refuses SELECT on the register given to look, and writes nothing', async () => {
+    await refusedWith(
+      [
+        ...lookGrants(LOOK),
+        ...monitorGrants(LOOK),
+        `GRANT SELECT ON portal.tenant_register TO ${LOOK}`,
+      ],
+      /extra M06: SELECT on table portal\.tenant_register to look/
+    );
+  });
+
+  it('(n) refuses the number function granted to PUBLIC, and writes nothing', async () => {
+    await refusedWith(
+      [
+        ...lookGrants(LOOK),
+        ...monitorGrants(LOOK),
+        'GRANT EXECUTE ON FUNCTION portal.signups_waiting() TO PUBLIC',
+      ],
+      /extra M09: EXECUTE on function portal\.signups_waiting\(\)/
+    );
+  });
+
+  it('(o) refuses the number function granted to look WITH GRANT OPTION, and writes nothing', async () => {
+    await refusedWith(
+      [
+        ...lookGrants(LOOK),
+        `GRANT EXECUTE ON FUNCTION portal.signups_waiting() TO ${LOOK} WITH GRANT OPTION`,
+      ],
+      /extra M09: EXECUTE WITH GRANT OPTION on function portal\.signups_waiting\(\) to look/
+    );
+  });
 });
+
+// The snapshot's password verifiers, with their random salts, masked.
+function withoutVerifiers(lines: readonly string[]): string[] {
+  return lines.map((line) => line.replace(/SCRAM-SHA-256\$\S+/, 'SCRAM-SHA-256 (masked)'));
+}
+
+// Runs one statement as the look login, through a superuser's connection that takes its role.
+async function asLook(sql: string): Promise<{ rows?: unknown[]; error?: string }> {
+  const pool = testPool(PROV_DB, undefined, undefined, 1);
+  const client = await pool.connect();
+  try {
+    await client.query(`SET ROLE ${LOOK}`);
+    try {
+      return { rows: (await client.query(sql)).rows };
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
+  } finally {
+    client.release();
+    await pool.end();
+  }
+}

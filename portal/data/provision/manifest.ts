@@ -260,6 +260,8 @@ const ACCOUNT_REQUEST = '0037_account_request';
 const FORM_ANSWERS = '0038_demo_request_form_answers';
 /** An erasure asked by a sign-up never approved: the sign-up may go, and what is owed is kept. */
 const ERASE_UNAPPROVED = '0039_erase_unapproved';
+/** The number of sign-ups waiting for approval, read by the cap and by the monitoring's read-only login. */
+const SIGNUPS_WAITING = '0041_signups_waiting';
 /**
  * The first move-approval tables, and the replacement that drops and remakes
  * them. A server at the first is what the replacement is applied to, so both
@@ -508,6 +510,15 @@ export function manifest(major: number, database: string): readonly ManifestObje
       identity: 'portal.held_demo_slots(pg_catalog.uuid[])',
       since: DEMO_HOLD,
       grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
+    },
+    // The number of sign-ups waiting, read by the sign-up's cap and by the read-only login the
+    // monitoring connects as. No principal of the portal is granted it; the login is given it
+    // separately, and may not exist.
+    {
+      kind: 'function',
+      identity: 'portal.signups_waiting()',
+      since: SIGNUPS_WAITING,
+      grants: [],
     },
     // The erasure's two trigger functions: nobody may call them, PUBLIC's default is revoked.
     {
@@ -1448,7 +1459,20 @@ export const FUNCTIONS: Record<
           'src=89dafffde88fd4bafc6f2ce47d43914097b5641dd25805953cc4aa9dcb4a1b6f lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
+      {
+        since: SIGNUPS_WAITING,
+        fingerprint:
+          'src=12db0b8e87723e2eff0b68b946209a41e6eb1edb165ea8a75fce3ba0ccd7b00a lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
     ],
+  },
+  'portal.signups_waiting()': {
+    since: SIGNUPS_WAITING,
+    definer: true,
+    fingerprint:
+      'src=630d37e3b6bcdd835897e7ec7516c833fb60b0be9375ded1a05c274d8d134de3 lang=sql ' +
+      'volatile=s secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   [ACCEPT_SIGNUP_WITH_WORDS]: {
     since: SITE_WORDS,
