@@ -196,11 +196,17 @@ describe('scopeOf: the scope of a message on a host that holds many sites', () =
   const from = (domain: unknown) => ({ domain });
 
   it("is the message's own site name, one label directly under the parent", () => {
-    expect(scopeOf(SITES, from('site-a.hosts.example'))).toBe('site-a.hosts.example');
+    expect(scopeOf(SITES, from('site-a.hosts.example'))).toEqual({
+      ok: true,
+      scope: 'site-a.hosts.example',
+    });
   });
 
   it('normalises the site name: letter case and a trailing dot', () => {
-    expect(scopeOf(SITES, from('Site-A.Hosts.Example.'))).toBe('site-a.hosts.example');
+    expect(scopeOf(SITES, from('Site-A.Hosts.Example.'))).toEqual({
+      ok: true,
+      scope: 'site-a.hosts.example',
+    });
   });
 
   it.each([
@@ -212,15 +218,25 @@ describe('scopeOf: the scope of a message on a host that holds many sites', () =
     ['an empty name', ''],
     ['a name that is not a hostname', 'not a host'],
     ['a missing name', undefined],
-  ])('is undefined for %s', (_label, domain) => {
-    expect(scopeOf(SITES, from(domain))).toBeUndefined();
+  ])('is refused as credential-out-of-scope for %s', (_label, domain) => {
+    expect(scopeOf(SITES, from(domain))).toEqual({
+      ok: false,
+      reason: 'credential-out-of-scope',
+    });
   });
 
   it("is the target's sending domain when the host holds one domain, whatever the message says", () => {
-    expect(scopeOf({ sendingDomain: 'tenant-a.example' }, from('site-a.hosts.example'))).toBe(
-      'tenant-a.example'
-    );
-    expect(scopeOf({}, from('tenant-a.example'))).toBeUndefined();
+    expect(scopeOf({ sendingDomain: 'tenant-a.example' }, from('site-a.hosts.example'))).toEqual({
+      ok: true,
+      scope: 'tenant-a.example',
+    });
+  });
+
+  it('has no scope at all, and is held, when the target has neither a sending domain nor a parent', () => {
+    expect(scopeOf({}, from('tenant-a.example'))).toEqual({
+      ok: false,
+      reason: 'from-scope-unknown',
+    });
   });
 });
 
