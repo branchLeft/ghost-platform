@@ -7,7 +7,7 @@ is the queue Ghost hands mail to on both of its paths, and it never dials out.
 ops1's collector drains it and submits what it drains to mx1. This module
 renders that spool as its own Compose stack, run by the same
 `branchleft-compose@` template as every other stack on the host. The stack is
-`mail-spool` on the demo host and `tenant-mail-spool` on the customers' host
+`mail-spool` on the demo host and `mail-spool-for-all-tenant-sites` on the customers' host
 (see the two host forms below). The service is `mail-spool` in both, because
 each site calls it by that name.
 
@@ -48,7 +48,7 @@ bytes. The demo host's file is `render-core/test/golden/mail-spool-compose.demo1
 - **`demo`** (the demo host). Each slot's network is `internal: true` and takes
   its addresses from Docker's own pools. The drain token is `SHIM_DRAIN_TOKEN`.
 - **`customer`** (the customers' host, `render-core/test/golden/mail-spool-compose.appt1.yml`).
-  Its stack is `tenant-mail-spool`: the Compose project name, the directory, the
+  Its stack is `mail-spool-for-all-tenant-sites`: the Compose project name, the directory, the
   `branchleft-compose@` unit and the env file all take that name, because the
   demo role already owns the `mail-spool` paths and a path has one writer. The
   file lists every slot number from `MAIL_SPOOL_CUSTOMER_FIRST_UID` (30000)

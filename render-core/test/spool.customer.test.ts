@@ -3,7 +3,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { cleanupSabotageTmp, importSabotaged } from './helpers/sourceSabotage.js';
-import type { DigestPinnedRef, Port, TenantUid } from '../src/brand.js';
+import type { DigestPinnedRef, Port, Slug, TenantUid } from '../src/brand.js';
+import {
+  MAX_TENANT_SLUG_LENGTH,
+  RESERVED_STACK_NAMES,
+  validateSlugAvailability,
+} from '../src/naming.js';
 import {
   MAIL_SPOOL_DRAIN_NETWORK,
   TENANT_MAIL_SPOOL_STACK,
@@ -64,20 +69,28 @@ describe("the customers' host spool file", () => {
     expect(renderMailSpoolStack(customerArgs())).toBe(readFileSync(CUSTOMER_GOLDEN, 'utf-8'));
   });
 
-  it('is named tenant-mail-spool in its project, directory and env file, and keeps the service name', () => {
+  it('is named mail-spool-for-all-tenant-sites in its project, directory and env file, and keeps the service name', () => {
     const text = renderMailSpoolStack(customerArgs());
-    expect(TENANT_MAIL_SPOOL_STACK).toBe('tenant-mail-spool');
-    expect(text).toContain("\nname: 'tenant-mail-spool'\n");
-    expect(text).toContain('# /opt/branchleft/tenant-mail-spool.\n');
-    expect(text).toContain('/etc/branchleft/tenant-mail-spool.env');
+    expect(TENANT_MAIL_SPOOL_STACK).toBe('mail-spool-for-all-tenant-sites');
+    expect(text).toContain("\nname: 'mail-spool-for-all-tenant-sites'\n");
+    expect(text).toContain('# /opt/branchleft/mail-spool-for-all-tenant-sites.\n');
+    expect(text).toContain('/etc/branchleft/mail-spool-for-all-tenant-sites.env');
     expect(text).not.toContain('/etc/branchleft/mail-spool.env');
     expect(text).not.toContain('/opt/branchleft/mail-spool.');
     expect(text).not.toContain("\nname: 'mail-spool'\n");
     const document = customerDocument();
-    expect(document.name).toBe('tenant-mail-spool');
+    expect(document.name).toBe('mail-spool-for-all-tenant-sites');
     expect(Object.keys(document.services as Rec)).toEqual(['mail-spool']);
     const service = (document.services as Rec)['mail-spool'] as Rec;
     expect(service.volumes).toEqual(['branchleft-mail-spool-data:/data']);
+  });
+
+  it('needs no reservation: it is longer than a tenant slug may be, and no register lists it', () => {
+    expect(TENANT_MAIL_SPOOL_STACK.length).toBeGreaterThan(MAX_TENANT_SLUG_LENGTH);
+    expect(() => validateSlugAvailability(TENANT_MAIL_SPOOL_STACK as Slug)).toThrow(
+      new RegExp(`must be at most ${MAX_TENANT_SLUG_LENGTH}`)
+    );
+    expect(RESERVED_STACK_NAMES).not.toContain(TENANT_MAIL_SPOOL_STACK);
   });
 
   it('still names the demo file mail-spool, in its project, directory and env file', () => {
@@ -85,7 +98,7 @@ describe("the customers' host spool file", () => {
     expect(demo).toContain("\nname: 'mail-spool'\n");
     expect(demo).toContain('# /opt/branchleft/mail-spool.\n');
     expect(demo).toContain('/etc/branchleft/mail-spool.env');
-    expect(demo).not.toContain('tenant-mail-spool');
+    expect(demo).not.toContain('mail-spool-for-all-tenant-sites');
   });
 
   it('gives each slot number its own fixed /29, counting up from 10.231.204.0', () => {
