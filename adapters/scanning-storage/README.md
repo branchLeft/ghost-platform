@@ -633,10 +633,10 @@ derivatives; `S3Storage.ts`/`LocalStorageBase.ts` implement `save`,
 ```sh
 pnpm install --frozen-lockfile && pnpm run coverage                       # unit, 90% threshold on every metric
 docker build -t ghost-platform:ci ../..
-IMAGE=ghost-platform:ci pnpm run test:image       # real Ghost 6.78.0 in Docker
+IMAGE=ghost-platform:ci pnpm run test:image       # real Ghost in Docker
 ```
 
-The image test (`test/image/`) drives a real Ghost 6.78.0 container through
+The image test (`test/image/`) drives a real Ghost container through
 the real adapter manager: a refused upload (415, typed error, quarantined by
 digest, nothing in the served tree), a clean upload, post creation, the
 public site, the admin API and an on-demand resize -- all still working
@@ -764,7 +764,7 @@ No `DeleteObject` reaches the store: this decorator never forwards `delete()`,
 and turns the same-name thumbnail's delete-then-save into an overwrite. A
 gateway that allows only these seven shapes therefore fits.
 
-When Ghost is bumped, the version check (`PINNED_GHOST_VERSION`) fails on
-purpose. Read the shape tests' result first: if they pass the new version
-still fits the gateway, and the constant and the docs that name the version
-move together.
+A Ghost version that is not in the test's `READ_GHOST_VERSIONS` fails on
+purpose. Read the shape tests' result first: if they pass on the new version,
+it still fits the gateway, and the version is added to that list before the
+base image moves.

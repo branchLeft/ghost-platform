@@ -47,6 +47,7 @@ const silentLog = { warn() {} };
 
 function switchFor(code) {
   return createDeadMansSwitch({
+    minIntervalMs: 0,
     url: `${BASE}/ping/${code}`,
     log: silentLog,
     getExpectedTargetIds: () => [TARGET],

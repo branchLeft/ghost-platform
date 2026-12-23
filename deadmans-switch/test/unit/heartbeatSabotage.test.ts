@@ -60,6 +60,7 @@ async function pingsOnEmptyList(mod: typeof real): Promise<boolean> {
     log: silentLogger(),
     fetchImpl,
     getExpectedTargetIds: () => [],
+    minIntervalMs: 0,
   });
   switch_.onCycleComplete('tenant-a');
   await new Promise((r) => setTimeout(r, 50));
@@ -73,6 +74,7 @@ async function pingsWhileTargetWedged(mod: typeof real): Promise<boolean> {
     log: silentLogger(),
     fetchImpl,
     getExpectedTargetIds: () => ['tenant-a', 'tenant-b'],
+    minIntervalMs: 0,
   });
   switch_.onCycleComplete('tenant-a');
   switch_.onCycleComplete('tenant-b');

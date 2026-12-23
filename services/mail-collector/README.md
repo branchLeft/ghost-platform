@@ -21,7 +21,8 @@ authenticated SMTP submission, and acks it back. See
 | `COLLECTOR_DEMO_CEILING_WINDOW_MS` | no (default `86400000`, one day) | The rolling window every demo ceiling counts in. |
 | `COLLECTOR_DEMO_CEILING_STATE_PATH` | no (beside `COLLECTOR_DEDUPE_STATE_PATH`, as `demo-ceilings.json`) | File the counted places are kept in, so a restart does not hand every demo slot a fresh ceiling. With neither this nor the dedupe path set, a restart forgets them and the collector logs `demo_ceilings_not_persistent` at start-up. |
 | `COLLECTOR_SHIM_PORT` | no (default `8080`) | The HTTP port every host's mailgun-shim listens on for its drain surface — a deployment convention, combined with the descriptor's own `appHostIp`. |
-| `COLLECTOR_DRAIN_TOKEN` | yes | The drain endpoint's shared bearer credential. One value across every host. |
+| `COLLECTOR_DRAIN_TOKEN` | yes, unless `COLLECTOR_DRAIN_TOKEN_DIR` is set | The drain endpoint's shared bearer credential. Sent to a demo host with no token file, and to every host when no token directory is set. Never sent to a host that holds many sites. |
+| `COLLECTOR_DRAIN_TOKEN_DIR` | no (off) | Directory holding one drain-token file per host, named exactly as the host's slug in its descriptor. Read on each drain call, so a new file needs no restart. The file holds the host's token and at most one trailing newline. A file that is there but empty, too long, malformed, not a regular file or unreadable holds that host (it is not drained, and its slug and a fixed reason are logged); the shared token is never used in its place. A host with no file is held, except a demo host, which uses `COLLECTOR_DRAIN_TOKEN`. A slug that is not plain (lower-case letters, digits and hyphens, as descriptors are held to) is refused before any path is built. |
 | `COLLECTOR_DRAIN_TIMEOUT_MS` | no (default `40000`) | Client-side timeout for one `GET /drain` call. Must exceed the target shim's own `SHIM_DRAIN_HOLD_MS`. |
 | `COLLECTOR_DRAIN_RETRY_BACKOFF_MS` | no (default `2000`) | Backoff after a failed drain/ack call to one host before retrying it. |
 | `COLLECTOR_EMPTY_POLL_BACKOFF_MS` | no (default `250`) | Backoff after a `GET /drain` that answered with zero messages, before polling that host again. |
@@ -283,6 +284,23 @@ latest offer left held at the account cap, so a pin is never swept while its
 message is waiting on the cap (see the pin TTL in the Sweego submission section).
 The state-file format is unchanged.
 
+On a normal stop (SIGTERM), the collector finishes the message it is
+submitting, starts no other message, and acks the messages it has already
+submitted in the current batch. A long poll and a wait for a throttle token
+end at once; a message still waiting for its token is not sent, not marked
+and not acked, so the shim offers it again. A kill (SIGKILL), or an SMTP server
+that does not answer within the stop time, can still send one message per host
+twice, and never loses one: a message is marked only after its SMTP server has
+accepted it.
+
+An ack the spool does not answer within 10 seconds (`ACK_TIMEOUT_MS`) is given
+up and logged as `ack_failed`, so a silent spool holds neither its own loop nor a
+stop for longer. The messages it named were sent and stay marked as submitted.
+If the spool had not taken the ack, it offers them again when their lease lapses;
+the collector logs `resubmission_skipped`, sends nothing, and acks them again.
+
+The one exception: after a restart with the state file missing or never written, the collector does not remember the message and sends it again.
+
 ### descriptorTargets DescriptorTargetStore
 
 The drain list this collector's whole design turns on (LLD-6 §09,
@@ -328,6 +346,23 @@ does not import it.
 A demo target also carries `demo: true`, which the resolver reads (below). With
 no Sweego delivery client the drain output is byte-identical whatever `route`
 is (`test/unit/routeCarried.test.ts`).
+
+### drainTokens createDrainTokenSource
+
+The one place that decides which bearer token a host's drain calls send
+(`GET /drain`, `POST /drain/ack`, `POST /drain/outcomes`). Each call asks it
+afresh, so a token file added or changed takes effect with no restart.
+
+The rules, in order: a slug that is not plain is refused before any path is
+built; a file for the host is read with `lstat` and `O_NOFOLLOW`, so a link is
+refused, and at most 258 bytes are read; a file that is there but unusable
+holds the host and is never replaced by the shared token; a sites host (one
+whose descriptor names `sitesParent`) never gets the shared token; a demo host
+with no file gets the shared token. The thrown error names the host and one
+fixed reason, and never a token.
+
+`test/unit/drainTokens.test.ts` and `test/unit/drainClientPerHost.test.ts`
+hold these rules.
 
 ### header From scope
 
@@ -917,6 +952,9 @@ present, at which point the switch pings (subject to `shouldPing()`) and
 the set is cleared for the next period. A target that drops out of the
 expected set (removed from the descriptor) is simply no longer required;
 one that is added starts the next period absent, same as any other.
+Pings are at least a minute apart: while mail flows a cycle takes well under a
+second, and Healthchecks takes five pings a minute for one check. A period that
+is complete too soon keeps its set, and the next cycle after the minute pings.
 
 The ping itself is fire-and-forget: `onCycleComplete()` never returns a
 promise the caller could accidentally await, because awaiting a slow or
@@ -1033,7 +1071,8 @@ there and cannot be read holds the lane until it is repaired, never a reset on
 a guess; a missing file is a first run. A message already holding a place (a
 retry) takes no second one. A place is given back only when the submission
 definitely took nothing (the connection, login, sender or a recipient was
-refused before any data); anything that may have been taken stays counted.
+refused before any data, or a stop came before the send), and only by the offer
+that took it; anything that may have been taken stays counted.
 `ip2State(lane)` answers stage, sent today, cap and held for the later alert
 signals.
 
@@ -1101,6 +1140,14 @@ should never be offered at all (never enqueued here), and a message whose
 ack the collector never gets a chance to send (lease lapses via
 `simulateLostAck()`, which re-offers it under a new drainCount exactly as
 the real shim's `claimForDrain`/lease-lapse path does).
+
+`leaseMs` gives the double the real spool's timed lease: a claimed row is
+offered again once it lapses. A stop aborts the collector's poll, and the spool
+can read that poll's request after the abort. It then claims a row for a
+connection nobody reads, as the real spool can too
+(`services/mailgun-shim/src/routes/drain.md`, "A held request whose client has
+gone"). Without a lease the row stays held for ever and the next runtime never
+sees it. A test that queues mail around a stop sets `leaseMs`.
 
 ### collectorLoop test proactive throttle reload
 

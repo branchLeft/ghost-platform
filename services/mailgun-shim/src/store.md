@@ -510,3 +510,25 @@ would delete it; a purge by lease cannot. `storeLeasePurge.test.ts` holds that
 case, and goes red when the purge is keyed on the credential.
 
 A malformed lease id is a `TypeError` and removes nothing.
+
+## Keyed registration
+
+`registerTenantKeyed` backs `register --key-stdin`. Every slow hash runs before the
+write lock, as `registerTenant`'s scan does: the new key's hash, the repeat's one
+check, and each other row that is new or has changed since the last pass. Then one
+IMMEDIATE transaction reads the rows again and only compares what was found, by salt
+and hash. If a row changed meanwhile, or the new name was taken, the pass runs again and
+judges that row on its new content, at most a few times. Without `rotate`, a row that already holds the key,
+sender domain, sender local part and (when given) lease reports `unchanged`; any other
+existing row reports `different` and is not written. Sabotage coverage:
+test/unit/cliKeyStdin.test.ts and test/unit/storeKeyedLock.test.ts.
+
+## Writes wait for the lock
+
+`enqueueBatch`, `claimForDrain`, `ackDrain`, `recordOutcomes`, `purgeLease` and
+`cleanupCompletedBatches` read first and then write, so they are `IMMEDIATE`. A deferred
+transaction that has read can fail at once: if another connection commits while its read
+snapshot is open, the upgrade to a write returns SQLITE_BUSY without waiting, so the busy
+timeout does not apply. `IMMEDIATE` takes the lock before the read and waits up to the
+busy timeout. Sabotage coverage: test/unit/storeWriteWait.test.ts,
+for `enqueueBatch` and `claimForDrain`.

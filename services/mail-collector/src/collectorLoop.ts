@@ -136,6 +136,12 @@ export interface CollectorRuntime {
   stop(): Promise<void>;
 }
 
+/** What `submit` returns when a stop ended a token wait: nothing sent, marked or acked. */
+const STOPPED_BEFORE_SEND = 'stopped-before-send' as const;
+
+type SubmitResult =
+  'submitted' | 'dropped' | 'refused' | 'held' | 'stop' | DemoRefusal | typeof STOPPED_BEFORE_SEND;
+
 const DEFAULT_DEDUPE_SWEEP_MS = 5 * 60 * 1000;
 // The shim re-offers an unacked row every SHIM_DRAIN_LEASE_SECONDS (30 s by default)
 // with no attempt cap and no maximum age, so the pin TTL alone bounds a held
@@ -151,6 +157,9 @@ const DEFAULT_DEDUPE_SWEEP_MS = 5 * 60 * 1000;
 export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntime {
   const running = new Map<string, { stopped: boolean; done: Promise<void> }>();
   let globalStop = false;
+  // Aborts the long poll, the empty-poll wait and the token waits. Submission
+  // itself is never aborted: a message already at SMTP is finished and marked.
+  const stopping = new AbortController();
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let sweepTimer: ReturnType<typeof setTimeout> | undefined;
   let outcomeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -168,6 +177,33 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
   const heldAtCapIds = new Set<string>();
   const isHeldAtCap = (id: string): boolean => heldAtCapIds.has(id);
 
+  // False when a stop ended the wait; any other failure is thrown.
+  async function waitForTokenOrStop(throttle: Throttle): Promise<boolean> {
+    try {
+      await throttle.waitForToken(stopping.signal);
+      return true;
+    } catch (error) {
+      if (stopping.signal.aborted) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  // A stop ended a token wait: give back the demo and IP2 places taken before it.
+  function stoppedBeforeSend(
+    inbound: WireMessage,
+    target: DrainTarget,
+    ip2Slot: Ip2Slot | undefined,
+    demoPlaceTaken: boolean
+  ): typeof STOPPED_BEFORE_SEND {
+    if (demoPlaceTaken) {
+      deps.demoContainment?.releasePlace?.(target, inbound);
+    }
+    ip2Slot?.settle('not-sent');
+    return STOPPED_BEFORE_SEND;
+  }
+
   /**
    * Submits one message through the target the resolver names. `submitted`:
    * a target accepted it. `dropped`: Sweego refused the recipient for good, so
@@ -183,10 +219,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
    * never mx1's, and never touches the mx1 health counter; mx1 mail does
    * exactly what it did before a second target existed.
    */
-  async function submit(
-    inbound: WireMessage,
-    target: DrainTarget
-  ): Promise<'submitted' | 'dropped' | 'refused' | 'held' | 'stop' | DemoRefusal> {
+  async function submit(inbound: WireMessage, target: DrainTarget): Promise<SubmitResult> {
     // What every target below is given. For a demo the sender is rewritten to
     // the slot's own; everything else is as drained.
     let message = inbound;
@@ -224,6 +257,8 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         return 'refused';
       }
     }
+    // Whether this offer took a demo ceiling place: a stop before the send gives it back.
+    let demoPlaceTaken = false;
     if (target.demo === true) {
       const gate = deps.demoContainment;
       if (gate === undefined) {
@@ -250,6 +285,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         return { demoRefused: verdict.detail };
       }
       message = { ...message, from: verdict.from };
+      demoPlaceTaken = verdict.tookPlace;
     }
     const lane = laneOf(message);
     const sweego = deps.sweegoDeliveryClient;
@@ -329,7 +365,10 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         deps.log.warn('sweego_client_missing', { target: target.id, message: message.id });
         return 'held';
       }
-      await sweegoThrottle.waitForToken();
+      const sweegoGranted = await waitForTokenOrStop(sweegoThrottle);
+      if (!sweegoGranted) {
+        return stoppedBeforeSend(inbound, target, undefined, demoPlaceTaken);
+      }
       // The wait can be long, and other tenants can have used the plan in the
       // meantime: ask again, and begin the attempt in the same tick.
       decision = resolveNow();
@@ -443,7 +482,10 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
       }
       ip2Slot = place.slot;
     }
-    await throttleFor(lane).waitForToken();
+    const granted = await waitForTokenOrStop(throttleFor(lane));
+    if (!granted) {
+      return stoppedBeforeSend(inbound, target, ip2Slot, demoPlaceTaken);
+    }
     mx1Pins.markSubmitted(message.id);
     try {
       await deps.deliveryClient.deliver(message, target.id, { demo: target.demo === true });
@@ -556,8 +598,12 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
 
       let messages;
       try {
-        messages = await deps.drainClient.drain(target);
+        messages = await deps.drainClient.drain(target, stopping.signal);
       } catch (error) {
+        if (stopping.signal.aborted) {
+          // A stop aborted this poll: nothing to log, nothing to retry.
+          break;
+        }
         deps.log.warn('drain_failed', {
           target: initialTarget.id,
           error: (error as Error).message,
@@ -569,13 +615,13 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         // cannot complete a cycle must withhold ITS report and silence
         // the whole switch, exactly as a wedged loop would. No
         // `onCycleComplete()` call here, deliberately.
-        await sleep(deps.drainRetryBackoffMs);
+        await sleep(deps.drainRetryBackoffMs, stopping.signal);
         continue;
       }
       if (messages.length === 0) {
         await deps.droppedOutcomes?.flush(target);
         deps.heartbeat?.onCycleComplete(initialTarget.id);
-        await sleep(deps.emptyPollBackoffMs);
+        await sleep(deps.emptyPollBackoffMs, stopping.signal);
         continue;
       }
 
@@ -583,8 +629,16 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
       // Login mail first, so a batch that mixes it with a bulk backlog never
       // makes sign-in mail wait for bulk tokens. Each lane spends its own bucket.
       for (const message of inLaneOrder(messages)) {
+        // A stop starts no further message of the batch. The ones already
+        // submitted are acked below; the rest stay unacked and are re-offered.
+        if (stopping.signal.aborted || state.stopped) {
+          break;
+        }
         if (!deps.dedupe.has(message.id)) {
           const result = await submit(message, target);
+          if (result === STOPPED_BEFORE_SEND) {
+            break;
+          }
           if (result === 'stop') {
             // Leave this message and the rest of the batch unacked -- the
             // shim's lease lapses and re-offers them; nothing here has
@@ -705,6 +759,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     },
     async stop(): Promise<void> {
       globalStop = true;
+      stopping.abort();
       if (refreshTimer) {
         clearInterval(refreshTimer);
       }
@@ -726,6 +781,19 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
   };
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Resolves after `ms`, or at once when `signal` aborts. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done, { once: true });
+  });
 }

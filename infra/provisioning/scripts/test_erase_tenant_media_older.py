@@ -1,6 +1,6 @@
 """Tests for the older-copies mode of erase_tenant_media.py: one object's
 versions other than the newest are deleted, and only when the newest is the
-blank picture and the sealed copy is confirmed. Runs against an in-memory
+blank picture and every other version was sealed. Runs against an in-memory
 versioned store, and against the real parser of S3MediaStore with the HTTP
 layer (the repository's SigV4 call) faked. No credential, bucket, gateway or
 network is used. See test_erase_tenant_media_older.md.
@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
+import os
 import pathlib
 import struct
+import tempfile
 import unittest
 import zlib
 from collections.abc import Callable
@@ -52,6 +55,24 @@ def blank_picture() -> bytes:
 
 
 BLANK = blank_picture()
+
+
+def sealed_of(objects: dict[str, list[dict[str, Any]]], key: str = OBJECT) -> frozenset[em.SealedVersion]:
+    """The versions of `key` as a sealing made now would list them."""
+    return frozenset((entry["vid"], entry["kind"]) for entry in objects.get(key, []))
+
+
+RECORD = b"a sealed record"
+
+
+def sealed_list(
+    versions: frozenset[em.SealedVersion], directory: str, *, digest: str | None = None, write: bool = True
+) -> em.SealedList:
+    """A list of `versions` with its sealed record in `directory`."""
+    path = os.path.join(directory, "record.age")
+    if write:
+        pathlib.Path(path).write_bytes(RECORD)
+    return em.SealedList(versions, path, digest or hashlib.sha256(RECORD).hexdigest())
 
 
 class FakeVersioned:
@@ -120,6 +141,9 @@ class FakeVersioned:
 class OlderCopiesTests(unittest.TestCase):
     def setUp(self) -> None:
         self.shard = FakeVersioned()
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = scratch.name
 
     def object_with_copies(self, older: int = 2, marker: bool = False) -> None:
         for n in range(older):
@@ -129,8 +153,19 @@ class OlderCopiesTests(unittest.TestCase):
         self.shard.put(OBJECT, BLANK)
 
     def run_older(
-        self, *, execute: bool = True, sealed: bool = True, folder: str = FOLDER_A, key: str = OBJECT
+        self,
+        *,
+        execute: bool = True,
+        sealed: bool = True,
+        versions: frozenset[em.SealedVersion] | None = None,
+        listed: em.SealedList | None = None,
+        folder: str = FOLDER_A,
+        key: str = OBJECT,
     ) -> em.OlderCopiesReport:
+        if versions is None and sealed:
+            versions = sealed_of(self.shard.objects, key)
+        if listed is None and versions is not None:
+            listed = sealed_list(versions, self.directory)
         return em.erase_older_copies(
             folder=folder,
             bucket=BUCKET,
@@ -138,7 +173,7 @@ class OlderCopiesTests(unittest.TestCase):
             register=REGISTER,
             store=self.shard,
             execute=execute,
-            sealed_copy_checked=sealed,
+            sealed=listed,
             clock=lambda: 0.0,
             sleep=lambda seconds: None,
         )
@@ -146,21 +181,149 @@ class OlderCopiesTests(unittest.TestCase):
     def assert_nothing_deleted(self) -> None:
         self.assertEqual(self.shard.deleted, [])
 
-    # --- the sealed copy ---------------------------------------------------
+    # --- the sealed versions -----------------------------------------------
 
-    def test_an_executing_run_without_the_sealed_copy_flag_refuses_and_deletes_nothing(self) -> None:
+    def test_an_executing_run_without_the_list_of_sealed_versions_refuses_and_deletes_nothing(self) -> None:
         self.object_with_copies(older=2)
         with self.assertRaises(em.Refusal) as caught:
             self.run_older(sealed=False)
-        self.assertIn("sealed copy has not been confirmed", str(caught.exception))
+        self.assertIn("list of sealed versions is not given", str(caught.exception))
         self.assertEqual(self.shard.listings, 0)
         self.assert_nothing_deleted()
 
-    def test_a_dry_run_needs_no_sealed_copy_flag(self) -> None:
+    def test_a_dry_run_needs_no_list_of_sealed_versions(self) -> None:
         self.object_with_copies(older=2)
         report = self.run_older(execute=False, sealed=False)
         self.assertEqual(report.versions, 2)
         self.assert_nothing_deleted()
+
+    def test_a_version_written_after_the_sealing_and_before_the_blank_stops_the_run(self) -> None:
+        for kind in ("version", "delete_marker"):
+            for execute in (True, False):
+                with self.subTest(kind=kind, execute=execute):
+                    self.shard = FakeVersioned()
+                    self.shard.put(OBJECT, b"the matched picture")
+                    sealed = sealed_of(self.shard.objects)
+                    late = self.shard.put(OBJECT, b"written after the sealing", kind=kind)
+                    self.shard.put(OBJECT, BLANK)
+                    with self.assertRaises(em.Refusal) as caught:
+                        self.run_older(versions=sealed, execute=execute)
+                    self.assertIn("1 older version(s) of the object are not on the list", str(caught.exception))
+                    self.assertNotIn(late, str(caught.exception))
+                    self.assert_nothing_deleted()
+
+    def test_an_unsealed_version_that_appears_mid_run_stops_before_the_next_delete(self) -> None:
+        self.object_with_copies(older=3)
+        sealed = sealed_of(self.shard.objects)
+
+        def appear(shard: FakeVersioned, listing: int) -> None:
+            if listing == 3:
+                shard.objects[OBJECT].insert(0, {"vid": "late", "kind": "version", "data": b"late", "latest": False})
+
+        self.shard.on_listing = appear
+        with self.assertRaises(em.RedCheck) as caught:
+            self.run_older(versions=sealed)
+        self.assertIn("1 of 3 older copies deleted", str(caught.exception))
+        self.assertIn("late", self.shard.vids(OBJECT))
+        self.assertEqual(len(self.shard.deleted), 1)
+
+    def test_a_sealed_version_that_is_already_gone_does_not_stop_a_second_run(self) -> None:
+        self.object_with_copies(older=2)
+        sealed = sealed_of(self.shard.objects) | {("gone", "version")}
+        self.assertEqual(self.run_older(versions=sealed).deleted, 2)
+
+    def refused_for_its_record(self, listed: em.SealedList, words: str) -> None:
+        for execute in (True, False):
+            with self.subTest(execute=execute), self.assertRaises(em.Refusal) as caught:
+                self.run_older(listed=listed, execute=execute)
+            self.assertIn(words, str(caught.exception))
+            self.assertNotIn(self.directory, str(caught.exception))
+        self.assert_nothing_deleted()
+
+    def test_a_missing_sealed_record_refuses_and_deletes_nothing(self) -> None:
+        self.object_with_copies(older=2)
+        listed = sealed_list(sealed_of(self.shard.objects), self.directory, write=False)
+        self.refused_for_its_record(listed, "missing or cannot be read")
+
+    def test_an_unreadable_sealed_record_refuses_and_deletes_nothing(self) -> None:
+        self.object_with_copies(older=2)
+        listed = sealed_list(sealed_of(self.shard.objects), self.directory)
+        real = f"{listed.record_path}.real"
+        os.rename(listed.record_path, real)
+        os.symlink(real, listed.record_path)
+        self.refused_for_its_record(listed, "missing or cannot be read")
+        os.unlink(listed.record_path)
+        os.mkdir(listed.record_path)
+        self.refused_for_its_record(listed, "sealed record")
+
+    def test_a_sealed_record_with_another_digest_refuses_and_deletes_nothing(self) -> None:
+        self.object_with_copies(older=2)
+        listed = sealed_list(sealed_of(self.shard.objects), self.directory)
+        pathlib.Path(listed.record_path).write_bytes(RECORD[:-1])
+        self.refused_for_its_record(listed, "not the one the list names")
+
+    def test_a_sealed_record_lost_after_the_first_check_refuses_before_the_first_delete(self) -> None:
+        self.object_with_copies(older=2)
+        listed = sealed_list(sealed_of(self.shard.objects), self.directory)
+
+        def lose(shard: FakeVersioned, listing: int) -> None:
+            if listing == 2:
+                os.unlink(listed.record_path)
+
+        self.shard.on_listing = lose
+        with self.assertRaises(em.Refusal) as caught:
+            self.run_older(listed=listed)
+        self.assertIn("nothing deleted", str(caught.exception))
+        self.assert_nothing_deleted()
+
+    def test_a_sealed_record_lost_mid_run_stops_before_the_next_delete(self) -> None:
+        self.object_with_copies(older=3)
+        listed = sealed_list(sealed_of(self.shard.objects), self.directory)
+
+        def lose(shard: FakeVersioned, listing: int) -> None:
+            if listing == 3:
+                os.unlink(listed.record_path)
+
+        self.shard.on_listing = lose
+        with self.assertRaises(em.RedCheck) as caught:
+            self.run_older(listed=listed)
+        self.assertIn("1 of 3 older copies deleted", str(caught.exception))
+        self.assertEqual(len(self.shard.deleted), 1)
+
+    def test_the_list_is_read_whole_and_only_for_its_own_object(self) -> None:
+        digest = hashlib.sha256(RECORD).hexdigest()
+        good: dict[str, object] = {
+            "object": OBJECT,
+            "versions": [{"version_id": "v1", "kind": "version"}],
+            "record": "/kept/record.age",
+            "record_sha256": digest,
+        }
+        bad: list[object] = [
+            [],
+            {**good, "object": f"{OBJECT}.bak"},
+            {**good, "versions": []},
+            {**good, "versions": ["v1"]},
+            {**good, "versions": [{"version_id": "", "kind": "version"}]},
+            {**good, "versions": [{"version_id": "v1", "kind": "other"}]},
+            {**good, "record": None},
+            {**good, "record": "record.age"},
+            {**good, "record_sha256": None},
+            {**good, "record_sha256": digest[:-1]},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "list.json")
+            with self.assertRaises(em.Refusal):
+                em.read_sealed_versions(path, OBJECT)
+            for document in bad:
+                with self.subTest(document=document):
+                    pathlib.Path(path).write_text(json.dumps(document))
+                    with self.assertRaises(em.Refusal):
+                        em.read_sealed_versions(path, OBJECT)
+            pathlib.Path(path).write_text(json.dumps(good))
+            self.assertEqual(
+                em.read_sealed_versions(path, OBJECT),
+                em.SealedList(frozenset({("v1", "version")}), "/kept/record.age", digest),
+            )
 
     # --- dry run and the happy path ---------------------------------------
 
@@ -469,6 +632,11 @@ class FakeHttpShard:
 
 
 class ParserTests(unittest.TestCase):
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.directory = scratch.name
+
     def store(self, shard: FakeHttpShard) -> em.S3MediaStore:
         return em.S3MediaStore(ACCESS, shard)
 
@@ -515,7 +683,7 @@ class ParserTests(unittest.TestCase):
                 register=REGISTER,
                 store=self.store(shard),
                 execute=True,
-                sealed_copy_checked=True,
+                sealed=sealed_list(sealed_of(shard.objects), self.directory),
                 clock=lambda: 0.0,
                 sleep=lambda seconds: None,
             )
@@ -536,7 +704,7 @@ class ParserTests(unittest.TestCase):
             register=REGISTER,
             store=self.store(shard),
             execute=True,
-            sealed_copy_checked=True,
+            sealed=sealed_list(sealed_of(shard.objects), self.directory),
             clock=lambda: 0.0,
             sleep=lambda seconds: None,
         )

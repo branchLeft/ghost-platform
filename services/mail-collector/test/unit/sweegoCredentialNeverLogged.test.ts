@@ -51,7 +51,9 @@ describe('the Sweego credential, recipient and subject are never emitted', () =>
   let relay: FakeRelay;
 
   beforeEach(async () => {
-    shim = new FakeShimServer(DRAIN_TOKEN);
+    // Every scenario stops one runtime and starts the next on this spool, so a
+    // poll the stop aborted can claim the next message: its lease gives it back.
+    shim = new FakeShimServer(DRAIN_TOKEN, { leaseMs: 1000 });
     baseUrl = await shim.listen();
     dir = mkdtempSync(join(tmpdir(), 'collector-sweego-secret-'));
     writeFileSync(join(dir, 'relay-credential'), `${RELAY_PASS}\n`, { mode: 0o600 });

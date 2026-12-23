@@ -4,6 +4,8 @@ All notable changes to `@branchleft/ghost-platform-render-core` are recorded her
 
 ## Unreleased
 
+- **New, for a caller of `renderMailSpoolStack()`:** the optional `form` field (`'demo'` or `'customer'`). Absent is `demo`, so every existing render is byte-identical. `customer` renders the customers' host: the 64 slot numbers 30000 to 30063, each network with its fixed `/29` from `10.231.204.0/23` (`mailSpoolCustomerSubnet`), and the drain token as `SHIM_DRAIN_TOKEN_SHA256`. `assertSpoolPosture` takes the form as an optional fourth argument. See `src/spool.md#the-two-host-forms`.
+
 - **Rendered output changed:** the default footer credit reads "Published on PublicPress. Powered by Ghost." (the owner's wording) instead of "Powered by PublicPress. Published with Ghost.". The same two links (PublicPress and Ghost) and the same segment shape; only the `text` values of segments 0, 2 and 4 change. `ghost-settings.json` goldens and the bundled-theme partial follow.
 
 ## 0.12.0

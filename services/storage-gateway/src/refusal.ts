@@ -41,9 +41,9 @@ const REFUSALS: Readonly<Record<RefusalCode, Refusal>> = {
     message: 'Access to this bucket is not allowed.',
     status: 403,
   },
-  'upload-not-bound': {
-    code: 'upload-not-bound',
-    message: 'This upload is not open for this object name.',
+  'multipart-not-allowed': {
+    code: 'multipart-not-allowed',
+    message: 'Multipart uploads are not allowed on this endpoint. Send the object in one request.',
     status: 403,
   },
   'key-outside-folder': {

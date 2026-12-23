@@ -22,8 +22,24 @@ const COMPOSE = path.join(ROOT, 'db', 'stack', 'compose.yml');
 
 // The oldest golang.org/x/net release that carries the fix for the advisories
 // that made the upstream image unusable as published.
-const XNET_FLOOR = [0, 62, 0];
+const XNET_FLOOR = [0, 64, 0];
 const COMPRESS_FLOOR = [1, 20, 2];
+
+// The one package line the final stage may carry: busybox and busybox-binsh,
+// each at a version floor of 1.37.0-r35 or newer. Nothing else may be added.
+const BUSYBOX_LINE = "RUN apk add --no-cache 'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35'";
+const BUSYBOX_ADD =
+  /^RUN apk add --no-cache 'busybox>=(\d+\.\d+\.\d+-r\d+)' 'busybox-binsh>=(\d+\.\d+\.\d+-r\d+)'$/;
+const BUSYBOX_FLOOR = [1, 37, 0, 35];
+const apkAtLeast = (version, floor) => {
+  const m = /^(\d+)\.(\d+)\.(\d+)-r(\d+)$/.exec(version);
+  if (!m) return false;
+  const got = m.slice(1).map(Number);
+  for (let i = 0; i < 4; i++) {
+    if (got[i] !== floor[i]) return got[i] > floor[i];
+  }
+  return true;
+};
 
 // What the upstream image's Dockerfile sets at the pinned release, and what the
 // compose command relies on: the entrypoint, the port and the user.
@@ -127,7 +143,7 @@ export function dockerfileProblems(source) {
   // The patched modules: at or above the floor, applied, tidied, verified, and
   // checked in the module graph and in the binary itself.
   const xnet = envValue(lines, 'XNET_VERSION');
-  if (!atLeast(xnet, XNET_FLOOR)) found.push('XNET_VERSION is below golang.org/x/net v0.62.0');
+  if (!atLeast(xnet, XNET_FLOOR)) found.push('XNET_VERSION is below golang.org/x/net v0.64.0');
   const compress = envValue(lines, 'COMPRESS_VERSION');
   if (!atLeast(compress, COMPRESS_FLOOR)) {
     found.push('COMPRESS_VERSION is below github.com/klauspost/compress v1.20.2');
@@ -189,8 +205,23 @@ export function dockerfileProblems(source) {
   if (!new RegExp(`^USER ${UPSTREAM.user}$`, 'm').test(final)) {
     found.push('the user is not the unprivileged user the upstream image runs as');
   }
-  if (/\bapk\s+(add|upgrade|update)\b/.test(final)) {
+  // Any line that names apk is refused, bar two: the busybox line above, at a
+  // floor of r35 or newer, and the one that removes apk itself.
+  const installs = final
+    .split('\n')
+    .filter(
+      (l) => /\bapk\b/.test(l) && !/^\s*#/.test(l) && l !== 'RUN apk del --no-cache apk-tools'
+    );
+  const allowed = installs.filter((l) => BUSYBOX_ADD.test(l));
+  if (installs.length !== allowed.length) {
     found.push('the final stage installs or upgrades a package');
+  }
+  if (allowed.length > 1) found.push('the final stage has a second apk add line');
+  if (allowed.length === 1) {
+    const [, busybox, binsh] = BUSYBOX_ADD.exec(allowed[0]);
+    if (!apkAtLeast(busybox, BUSYBOX_FLOOR) || !apkAtLeast(binsh, BUSYBOX_FLOOR)) {
+      found.push('the busybox floor is below 1.37.0-r35');
+    }
   }
   if (!/^RUN apk del --no-cache apk-tools$/m.test(final)) {
     found.push('the final stage keeps the package manager and its libraries');
@@ -268,8 +299,9 @@ test('the Dockerfile checker reports each way the build can loosen', () => {
       'fetches something other',
     ],
     // A patched module slips below its floor, or stops being applied.
-    [swap(real, 'XNET_VERSION=v0.62.0', 'XNET_VERSION=v0.61.0'), 'below golang.org/x/net v0.62.0'],
-    [swap(real, 'XNET_VERSION=v0.62.0', 'XNET_VERSION=v0.9.0'), 'below golang.org/x/net v0.62.0'],
+    [swap(real, 'XNET_VERSION=v0.64.0', 'XNET_VERSION=v0.63.0'), 'below golang.org/x/net v0.64.0'],
+    [swap(real, 'XNET_VERSION=v0.64.0', 'XNET_VERSION=v0.61.0'), 'below golang.org/x/net v0.64.0'],
+    [swap(real, 'XNET_VERSION=v0.64.0', 'XNET_VERSION=v0.9.0'), 'below golang.org/x/net v0.64.0'],
     [
       swap(real, 'COMPRESS_VERSION=v1.20.2', 'COMPRESS_VERSION=v1.20.1'),
       'below github.com/klauspost/compress',
@@ -330,6 +362,29 @@ test('the Dockerfile checker reports each way the build can loosen', () => {
       'installs or upgrades',
     ],
     [swap(real, 'RUN apk del --no-cache apk-tools\n', ''), 'keeps the package manager'],
+    // The package line may carry only busybox and busybox-binsh, at a floor.
+    [swap(real, BUSYBOX_LINE, `${BUSYBOX_LINE} 'wget'`), 'installs or upgrades a package'],
+    [
+      swap(real, BUSYBOX_LINE, 'RUN apk upgrade --no-cache busybox'),
+      'installs or upgrades a package',
+    ],
+    [
+      swap(real, BUSYBOX_LINE, `${BUSYBOX_LINE}\nRUN apk --no-cache add wget`),
+      'installs or upgrades a package',
+    ],
+    [
+      swap(real, BUSYBOX_LINE, `${BUSYBOX_LINE}\nRUN apk --no-cache upgrade`),
+      'installs or upgrades a package',
+    ],
+    [
+      swap(real, BUSYBOX_LINE, "RUN apk add --no-cache 'busybox' 'busybox-binsh>=1.37.0-r35'"),
+      'installs or upgrades a package',
+    ],
+    [
+      swap(real, BUSYBOX_LINE, BUSYBOX_LINE.replace(/-r35/g, '-r31')),
+      'busybox floor is below 1.37.0-r35',
+    ],
+    [swap(real, BUSYBOX_LINE, `${BUSYBOX_LINE}\n${BUSYBOX_LINE}`), 'second apk add line'],
     [
       swap(
         real,

@@ -1,5 +1,6 @@
 import { GATEWAY_KEY_ID_KEY, GATEWAY_SECRET_KEY } from './generatedSecrets.js';
 import type { RegisterEntry } from './ports.js';
+import { DEFAULT_UPLOAD_CEILING_MIB } from './storageGatewayConfig.js';
 import type { EnvironmentValue, StackParameters, StackSize } from './tenantEntryHost.js';
 
 /**
@@ -99,6 +100,9 @@ const FIXED_ENVIRONMENT: Readonly<Record<string, EnvironmentValue>> = {
 };
 
 const MULTIPART_THRESHOLD_BYTES = 10485760;
+// A gateway tenant's threshold is the upload ceiling plus one byte: the gateway refuses every multipart
+// call, and S3Storage splits at size >= threshold. The parity test pins it against render-core.
+const GATEWAY_MULTIPART_THRESHOLD_BYTES = DEFAULT_UPLOAD_CEILING_MIB * 1024 * 1024 + 1;
 const MULTIPART_CHUNK_BYTES = 5242880;
 const QUARANTINE_PATH = '/var/lib/ghost/content/quarantine';
 const SCANNER_METRICS_PATH = '/var/lib/ghost/metrics/scanner.prom';
@@ -258,7 +262,9 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
     environment[`${p}__wrappedConfig__tenantPrefix`] = folder;
     environment[`${p}__wrappedConfig__staticFileURLPrefix`] = `content/${kind}`;
     environment[`${p}__wrappedConfig__cdnUrl`] = cdnUrl;
-    environment[`${p}__wrappedConfig__multipartUploadThresholdBytes`] = MULTIPART_THRESHOLD_BYTES;
+    environment[`${p}__wrappedConfig__multipartUploadThresholdBytes`] = gateway
+      ? GATEWAY_MULTIPART_THRESHOLD_BYTES
+      : MULTIPART_THRESHOLD_BYTES;
     environment[`${p}__wrappedConfig__multipartChunkSizeBytes`] = MULTIPART_CHUNK_BYTES;
   }
   return { ok: true, entry: { size: size as StackSize, mail, environment } };

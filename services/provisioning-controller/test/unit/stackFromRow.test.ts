@@ -255,6 +255,8 @@ describe('stackFromRow', () => {
       expect(env[`${p}bucket`]).toBe('hel1-shard-01');
       expect(env[`${p}region`]).toBe('gateway-region');
       expect(env[`${p}tenantPrefix`]).toBe('demo-tenant');
+      // 128 MiB ceiling plus one byte: S3Storage splits at size >= threshold, so a body of exactly the ceiling is not split.
+      expect(env[`${p}multipartUploadThresholdBytes`]).toBe(134217729);
       expect(env[`${p}accessKeyId`]).toEqual({ secret: 'GHOST_STORAGE_GATEWAY_KEY_ID' });
       expect(env[`${p}secretAccessKey`]).toEqual({ secret: 'GHOST_STORAGE_GATEWAY_SECRET' });
     }

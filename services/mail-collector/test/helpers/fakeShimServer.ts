@@ -18,6 +18,18 @@ export interface QueuedMessage {
 interface HeldRow extends QueuedMessage {
   drainCount: number;
   state: 'queued' | 'held';
+  /** When a held row may be offered again, in ms since the epoch. */
+  heldUntil: number;
+}
+
+export interface FakeShimOptions {
+  /**
+   * How long a claimed row stays held before it is offered again, like the real
+   * spool's lease. Unset, only `simulateLostAck()` offers it again. Set it in a
+   * test that queues mail around a stop: a poll the stop has aborted can still
+   * claim a row. See ../../README.md#fakeshimserver-fakeshimserver.
+   */
+  leaseMs?: number;
 }
 
 /**
@@ -31,6 +43,8 @@ export class FakeShimServer {
   private server: Server | undefined;
   readonly drainRequests: number[] = [];
   readonly ackRequests: Array<{ id: string; drainCount: number }[]> = [];
+  /** Every claim the spool hands out, in order: the message id and its drain count. */
+  readonly offers: Array<{ id: string; drainCount: number }> = [];
   /** Every POST /drain/outcomes body's list, in order. */
   readonly outcomeRequests: Array<Array<Record<string, unknown>>> = [];
   /** Off by default, like the real shim: POST /drain/outcomes then answers 404. */
@@ -38,10 +52,13 @@ export class FakeShimServer {
   /** Outcome ids answered as `unknown`, as the real spool does for a report that beat the ack. */
   readonly unknownOutcomeIds = new Set<string>();
 
-  constructor(private readonly drainToken: string) {}
+  constructor(
+    private readonly drainToken: string,
+    private readonly options: FakeShimOptions = {}
+  ) {}
 
   enqueue(message: QueuedMessage): void {
-    this.rows.set(message.id, { ...message, drainCount: 0, state: 'queued' });
+    this.rows.set(message.id, { ...message, drainCount: 0, state: 'queued', heldUntil: 0 });
   }
 
   /** Forces every currently-held row back to queued, so its next claim carries a higher drainCount, as if its lease had lapsed with no ack received. */
@@ -74,13 +91,17 @@ export class FakeShimServer {
     app.get('/drain', requireAuth, (_req, res) => {
       this.drainRequests.push(Date.now());
       const messages = [];
+      const now = Date.now();
       for (const row of this.rows.values()) {
-        if (row.state === 'queued') {
+        if (row.state === 'queued' || row.heldUntil <= now) {
           row.state = 'held';
+          row.heldUntil = now + (this.options.leaseMs ?? Infinity);
           // Per row, like the real spool: the first claim is 1, a re-offer is higher.
           row.drainCount += 1;
-          const { state, ...wire } = row;
+          const { state, heldUntil, ...wire } = row;
           void state;
+          void heldUntil;
+          this.offers.push({ id: row.id, drainCount: row.drainCount });
           messages.push(wire);
         }
       }

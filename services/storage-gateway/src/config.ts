@@ -49,6 +49,7 @@ export const ENV = {
   adminListenPort: 'STORAGE_GATEWAY_ADMIN_LISTEN_PORT',
   adminAllowNonLoopback: 'STORAGE_GATEWAY_ADMIN_ALLOW_NON_LOOPBACK',
   adminReplayWindowSeconds: 'STORAGE_GATEWAY_ADMIN_REPLAY_WINDOW_SECONDS',
+  adminErasureCallerAbsent: 'STORAGE_GATEWAY_ADMIN_ERASURE_CALLER_ABSENT',
 } as const;
 
 /**
@@ -92,6 +93,11 @@ export interface AdminConfig extends ListenConfig {
   /** A root-owned keys file whose digest is pinned beside it. */
   readonly keysFile: string;
   readonly replayWindowSeconds: number;
+  /**
+   * True when no erasure job exists: the keys file holds the controller's key
+   * alone, and every request naming the erasure job is refused and counted.
+   */
+  readonly erasureCallerAbsent: boolean;
 }
 
 export interface GatewayConfig {
@@ -246,6 +252,16 @@ export function loadConfig(env: Env): GatewayConfig {
   const thresholdRaw = text(env, ENV.spoolThresholdBytes);
 
   const keysFile = text(env, ENV.adminKeysFile);
+  const erasureAbsentRaw = text(env, ENV.adminErasureCallerAbsent);
+  if (erasureAbsentRaw !== undefined && erasureAbsentRaw !== TRUE && erasureAbsentRaw !== 'false') {
+    throw new ConfigError(`${ENV.adminErasureCallerAbsent} must be ${TRUE} or false`);
+  }
+  const erasureCallerAbsent = erasureAbsentRaw === TRUE;
+  if (erasureCallerAbsent && keysFile === undefined) {
+    throw new ConfigError(
+      `${ENV.adminErasureCallerAbsent}=${TRUE} needs ${ENV.adminKeysFile}: the admin keys file is where the controller's key is held`
+    );
+  }
   let admin: AdminConfig | undefined;
   if (keysFile !== undefined) {
     admin = {
@@ -257,6 +273,7 @@ export function loadConfig(env: Env): GatewayConfig {
         min: 1,
         max: 600,
       }),
+      erasureCallerAbsent,
     };
     checkTransport(ENV.adminListenHost, admin.host, tls, behindProxy);
     // The admin interface mints and revokes credentials: it leaves loopback only on an explicit say-so.
