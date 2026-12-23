@@ -1,11 +1,16 @@
 import type { SlotName } from '@branchleft/ghost-platform-render-core';
 import type {
   DemoBroker,
+  FreezeAnswer,
+  FreezeReceipt,
   FreezeReply,
   ReconcileReply,
   ResetReply,
   SlotReading,
 } from '../../src/controlPlaneDemoBroker.js';
+
+/** A receipt of the right shape with placeholder values: structure only, no real digest. */
+export const SCRIPTED_RECEIPT: FreezeReceipt = { entry: '0-1', sha256: '0'.repeat(64) };
 
 /** A host that answers as scripted: each list is consumed in order, then its last entry repeats. */
 export function scripted(
@@ -45,10 +50,11 @@ export function scripted(
       broker.order.push('reset');
       return reset.length > 1 ? reset.shift()! : reset[0]!;
     },
-    async freeze() {
+    async freeze(): Promise<FreezeAnswer> {
       broker.freezes += 1;
       broker.order.push('freeze');
-      return freeze.length > 1 ? freeze.shift()! : freeze[0]!;
+      const reply = freeze.length > 1 ? freeze.shift()! : freeze[0]!;
+      return reply === 'detached' ? { reply, receipt: SCRIPTED_RECEIPT } : { reply };
     },
     async demoDrain() {
       return 'drained' as const;
