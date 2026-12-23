@@ -11,8 +11,13 @@ bucket, gateway or network is used.
   blank picture, newest a delete marker, two or no newest claims, no versions,
   an unregistered folder, an object outside the folder, a pattern, a dot
   segment, a read failure, an older copy with no version id, a null version id
-  on the object); an executing run without `sealed_copy_checked` refuses before
-  any listing; the newest's bytes changed after the first delete stop the run
+  on the object); an executing run without the list of sealed versions refuses
+  before any listing; a version or delete marker written after the sealing and
+  before the blank picture refuses a run and a dry run, by count only, and one that
+  appears mid-run stops it; a listed version already gone stops nothing; a list
+  that is missing, malformed, empty or of another object refuses; a sealed record
+  that is missing, unreadable or of another digest refuses a run and a dry run, and
+  one lost after the first check stops the run before the next delete; the newest's bytes changed after the first delete stop the run
   with the count; a newer version
   written after the check stops the run (before the first delete, a refusal;
   mid-run, a stop with the count); a failed delete says how many remain and a
@@ -33,5 +38,9 @@ Sabotage, run by hand, each restored and green after:
   the two newest-claim tests go red;
 - older-copies filter widened from the exact key to the key's prefix: the
   longer-names test goes red;
-- sealed-copy check removed: the executing-without-flag test goes red;
+- the check that a list was given removed: the executing-without-list test goes red;
+- sealed-versions check removed before the first delete, or before each delete: the
+  written-after-the-sealing test, or the mid-run test, goes red;
+- sealed-record check removed before anything, or before each delete, or its digest not
+  compared: the missing-record, lost-record or another-digest test goes red;
 - null version id check removed: the three null-id tests go red.

@@ -415,6 +415,25 @@ class RecordFileTests(unittest.TestCase):
         store.objects.pop(version(OBJECT, "v1"))
         self.refused(store, proof, version(OBJECT, "v1"))
 
+    def test_the_list_of_sealed_versions_is_what_the_older_copies_mode_reads(self) -> None:
+        proof = self.seal(standard_store(), StandInTools())
+        path = os.path.join(self.directory, "versions.json")
+        sm.write_sealed_versions(proof, OBJECT, path)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        self.assertEqual(
+            em.read_sealed_versions(path, OBJECT),
+            em.SealedList(
+                frozenset({("v2", "version"), ("v1", "version"), ("m1", "delete_marker")}),
+                os.path.abspath(proof.path),
+                proof.sha256,
+            ),
+        )
+        with self.assertRaises(em.Refusal):
+            sm.write_sealed_versions(proof, OBJECT, path)
+        with self.assertRaises(em.Refusal):
+            sm.write_sealed_versions(proof, f"{IMAGES}2026/11/photo.png", f"{path}.other")
+        self.assertFalse(os.path.exists(f"{path}.other"))
+
     def test_a_version_that_is_no_longer_the_newest_is_deleted(self) -> None:
         store = standard_store()
         proof = self.seal(store, StandInTools())

@@ -117,18 +117,29 @@ not touched, and the whole-tenant flags are not needed.
 ```text
 ERASE_MEDIA_ACCESS_KEY_ID=... ERASE_MEDIA_SECRET_ACCESS_KEY=... \
   erase_tenant_media.py --folder FOLDER --bucket SHARD --endpoint HOST --region REGION \
-    --register REGISTER.json --object FOLDER/NAME [--execute --sealed-copy-checked] [--max-rps N]
+    --register REGISTER.json --object FOLDER/NAME [--execute --sealed-versions LIST.json] [--max-rps N]
 ```
 
 A dry run is the default: it lists and reads, deletes nothing, and prints
-counts only. `--execute` deletes, and must come with `--sealed-copy-checked`:
+counts only. `--execute` deletes, and must come with `--sealed-versions`:
 without it the run refuses and deletes nothing. Both flags are refused without
 `--object`.
 
-`--sealed-copy-checked` is the operator's confirmation that whatever starts this
-job first has confirmed the sealed copy of the matched picture is in the site's
-quarantine folder. This job cannot see that copy. The blank picture alone does
-not prove it, because the site's own key can write the same bytes.
+`--sealed-versions` is the list that `write_sealed_versions` in
+[seal_matched_picture.py](seal_matched_picture.md) writes from the proof of the
+sealing: the version ids and kinds of this object that were sealed, and the path
+and SHA-256 of the sealed record. The run
+deletes only those. A version written after the sealing and before the blank
+picture is on no list and was kept nowhere, so the run refuses and says how many
+there are, never which. Seal the picture again, then run with the new list. The
+blank picture alone proves no sealing, because the site's own key can write the
+same bytes. A dry run given a list makes the same checks.
+
+The list proves a past sealing, not that the record still exists. So the run
+reads the record itself, before anything and again right before each delete, and
+refuses when it is missing, cannot be read, or has another SHA-256. It must run
+on the machine that holds the record, as a user who can read it. Nobody is asked
+to confirm it. If the record was moved, put it back where the list says.
 
 The object must be one literal name inside the folder: no `*`, `?`, `[` or
 `]`, no control character, no dot path segment, and not the folder itself.
@@ -146,13 +157,17 @@ nothing changed:
   at the start of each run; the script holds no second copy);
 - no version of the object has the version id `null` (versioning paused or
   never on);
-- every older version and delete marker of the object has a version id.
+- every older version and delete marker of the object has a version id;
+- every one of them is on the list of sealed versions;
+- the sealed record is where the list says, with the SHA-256 the list names.
 
 Only versions of the exact key are deleted. A key that merely starts with the
 object's name is never listed as a victim. The newest version is never deleted.
 
 Before each delete the listing is read again, the newest version must still be
-the same one, and its bytes are read again and must still be the blank picture. A change before the first delete refuses; a change or a call
+the same one, its bytes are read again and must still be the blank picture, and
+every older version must still be on the list, and the sealed record must still be
+the proven file. A change before the first delete refuses; a change or a call
 failure after a delete began stops the run and says how many older copies
 remain. A failed delete counts the remaining copies from a fresh listing. A
 final listing must show only the newest version. Run it again after any stop:

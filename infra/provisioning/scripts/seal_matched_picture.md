@@ -28,6 +28,12 @@ encrypted record, and proves the record by reading it back from disk.
   the disk.
 - `SealedProof` can be made only by `seal`. It holds the SHA-256 of each sealed
   version, so a later step can ask about exactly the bytes that were sealed.
+- `write_sealed_versions` writes the version ids and kinds of one object that the
+  proof covers, with the record's path and SHA-256, for the older-copies mode of
+  [erase_tenant_media.py](erase_tenant_media.md), which deletes nothing else and
+  only while the record is still that file. The
+  list holds what was there at the sealing. Made later or by hand, it could name
+  a version that was never sealed.
 - `delete_proven` is the only function that deletes. It deletes only a version
   the proof covers, while the record file still has the proven SHA-256. It asks
   the store again first and refuses the newest version of an object, whatever

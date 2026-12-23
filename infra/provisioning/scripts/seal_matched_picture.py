@@ -501,6 +501,34 @@ def seal(
     )
 
 
+def write_sealed_versions(proof: SealedProof, object_key: str, path: str) -> None:
+    """Writes the list of the versions of `object_key` that the proof covers, as
+    the sealing listed them, with the record's path and SHA-256, for the
+    older-copies mode of erase_tenant_media.py.
+    A new file, readable by its owner only; an existing one is never replaced."""
+    rows = [
+        {"version_id": version_id, "kind": kind}
+        for key, version_id, kind in sorted(proof.covered)
+        if key == object_key
+    ]
+    if not rows:
+        raise Refusal("the proof covers no version of the object; no list written")
+    document = {
+        "object": object_key,
+        "versions": rows,
+        "record": os.path.abspath(proof.path),
+        "record_sha256": proof.sha256,
+    }
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(handle, "wb") as out:
+            out.write(json.dumps(document).encode())
+            out.flush()
+            os.fsync(out.fileno())
+    except OSError:
+        raise Refusal("the list of sealed versions could not be written") from None
+
+
 def _still_older(store: MediaStore, version: ObjectVersion) -> ObjectVersion:
     """The version as the store lists it now, which must not be the newest of its
     object: with the newest gone, the store serves the one before it."""
