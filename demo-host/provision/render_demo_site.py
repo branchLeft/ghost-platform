@@ -21,7 +21,7 @@ import argparse
 import json
 import re
 import sys
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, NamedTuple, Sequence
 
 import render_demo_edge as rde
 from render_slot_sudoers import SLOT_NAMES
@@ -82,6 +82,87 @@ THEME_INSTALL_PATH_GLOBS = (
     "/ghost/api/*/admin/themes/install",
     "/ghost/api/*/admin/themes/install/",
 )
+
+# Ghost Admin API addresses the demo edge refuses, one row each:
+# (name, methods, path). The path is the route below /ghost/api/admin, as the
+# Ghost route file writes it; `*` stands for any text in one id segment. Each
+# row refuses those methods on that path, whatever its letter case, its version
+# prefix (/ghost/api/<v>/admin) and a trailing slash. Why a demo must never reach
+# these, and why some listed pairs are not Ghost routes, is in render_demo_site.md.
+class AdminRefusal(NamedTuple):
+    name: str
+    methods: tuple[str, ...]
+    path: str
+
+
+ADMIN_API_ROOT = "/ghost/api/admin"
+ADMIN_API_VERSIONED_ROOT = "/ghost/api/*/admin"
+
+DEMO_ADMIN_REFUSALS: tuple[AdminRefusal, ...] = (
+    # Import, export and whole-site content: the demo's content is the demo's own.
+    AdminRefusal("db-content", ("GET", "POST"), "/db"),
+    AdminRefusal("posts-csv-import", ("POST",), "/posts/upload"),
+    AdminRefusal("routes-file-upload", ("POST",), "/settings/routes/yaml"),
+    AdminRefusal("redirects-file-upload", ("POST",), "/redirects/upload"),
+    # Custom integrations, with the API keys they mint.
+    AdminRefusal("integrations", ("POST", "PUT", "DELETE"), "/integrations"),
+    AdminRefusal("integration", ("POST", "PUT", "DELETE"), "/integrations/*"),
+    AdminRefusal("integration-api-key-refresh", ("POST",), "/integrations/*/api_key/*/refresh"),
+    # Webhooks: each one sends the demo's content to an address a visitor chose.
+    AdminRefusal("webhooks", ("POST", "PUT", "DELETE"), "/webhooks"),
+    AdminRefusal("webhook", ("POST", "PUT", "DELETE"), "/webhooks/*"),
+    # Ghost fetches an outside address into the site.
+    AdminRefusal("db-media-inline", ("POST",), "/db/media/inline"),
+    # Destructive or outward: a visitor could wipe the demo, back it up, or send a message.
+    AdminRefusal("db-delete-all", ("DELETE",), "/db"),
+    AdminRefusal("db-backup", ("POST",), "/db/backup"),
+    AdminRefusal("exports", ("POST", "GET"), "/exports"),
+    AdminRefusal("exports-download", ("POST", "GET"), "/exports/download"),
+    AdminRefusal("slack-test", ("POST",), "/slack/test"),
+    AdminRefusal("members-stripe-connect", ("GET",), "/members/stripe_connect"),
+)
+
+def admin_refusal_globs(path: str) -> tuple[str, ...]:
+    """The Caddy `path` globs for one row: with and without a trailing slash,
+    under the plain admin root and under any version prefix. Caddy's `path`
+    matches the whole path, so `/integrations-foo` is not `/integrations`."""
+    return tuple(
+        f"{root}{base}"
+        for root in (ADMIN_API_ROOT, ADMIN_API_VERSIONED_ROOT)
+        for base in (path, f"{path}/")
+    )
+
+
+def admin_refusal_regexp(path: str) -> str:
+    """The `path_regexp` for one row, over the path as received, anchored at
+    both ends. Its version prefix is v<digits> or canary, as Ghost's own
+    legacy-path matcher accepts; the glob above covers any other."""
+    body = ".*".join(re.escape(part) for part in path.split("*"))
+    return r"(?i)^/ghost/api/(?:(?:v[0-9]+|canary)/)?admin" + body + "/?$"
+
+
+def render_admin_refusals() -> list[str]:
+    """One matcher pair per row of DEMO_ADMIN_REFUSALS, each followed by a 403,
+    indented for the slot's `route` block. A refused request is answered here,
+    after forward_auth and before the slot's upstream, so Ghost never sees it."""
+    lines = ["\t\t\t# Ghost Admin API addresses the demo never serves (DEMO_ADMIN_REFUSALS)."]
+    for index, refusal in enumerate(DEMO_ADMIN_REFUSALS, start=1):
+        methods = " ".join(refusal.methods)
+        lines += [
+            f"\t\t\t# {refusal.name}",
+            f"\t\t\t@adminRefusal{index}ByPath {{",
+            f"\t\t\t\tmethod {methods}",
+            f"\t\t\t\tpath {' '.join(admin_refusal_globs(refusal.path))}",
+            "\t\t\t}",
+            f"\t\t\t@adminRefusal{index}ByPattern {{",
+            f"\t\t\t\tmethod {methods}",
+            f"\t\t\t\tpath_regexp {admin_refusal_regexp(refusal.path)}",
+            "\t\t\t}",
+            f"\t\t\trespond @adminRefusal{index}ByPath 403",
+            f"\t\t\trespond @adminRefusal{index}ByPattern 403",
+        ]
+    return lines
+
 
 # Why uploads of active content are refused, not served as a download:
 # render_demo_site.md. Ghost serves what a tenant uploads from the tenant's
@@ -304,6 +385,7 @@ def routing_lines(slot: str) -> list[str]:
         f"\t\t\t\tpath {' '.join(THEME_INSTALL_PATH_GLOBS)}",
         "\t\t\t}",
         "\t\t\trespond @themeInstall 403",
+        *render_admin_refusals(),
         *render_upload_guard(),
         f"\t\t\timport {rde.snippet_name(slot)}",
         "\t\t}",
