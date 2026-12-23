@@ -21,7 +21,8 @@ authenticated SMTP submission, and acks it back. See
 | `COLLECTOR_DEMO_CEILING_WINDOW_MS` | no (default `86400000`, one day) | The rolling window every demo ceiling counts in. |
 | `COLLECTOR_DEMO_CEILING_STATE_PATH` | no (beside `COLLECTOR_DEDUPE_STATE_PATH`, as `demo-ceilings.json`) | File the counted places are kept in, so a restart does not hand every demo slot a fresh ceiling. With neither this nor the dedupe path set, a restart forgets them and the collector logs `demo_ceilings_not_persistent` at start-up. |
 | `COLLECTOR_SHIM_PORT` | no (default `8080`) | The HTTP port every host's mailgun-shim listens on for its drain surface — a deployment convention, combined with the descriptor's own `appHostIp`. |
-| `COLLECTOR_DRAIN_TOKEN` | yes | The drain endpoint's shared bearer credential. One value across every host. |
+| `COLLECTOR_DRAIN_TOKEN` | yes, unless `COLLECTOR_DRAIN_TOKEN_DIR` is set | The drain endpoint's shared bearer credential. Sent to a demo host with no token file, and to every host when no token directory is set. Never sent to a host that holds many sites. |
+| `COLLECTOR_DRAIN_TOKEN_DIR` | no (off) | Directory holding one drain-token file per host, named exactly as the host's slug in its descriptor. Read on each drain call, so a new file needs no restart. The file holds the host's token and at most one trailing newline. A file that is there but empty, too long, malformed, not a regular file or unreadable holds that host (it is not drained, and its slug and a fixed reason are logged); the shared token is never used in its place. A host with no file is held, except a demo host, which uses `COLLECTOR_DRAIN_TOKEN`. A slug that is not plain (lower-case letters, digits and hyphens, as descriptors are held to) is refused before any path is built. |
 | `COLLECTOR_DRAIN_TIMEOUT_MS` | no (default `40000`) | Client-side timeout for one `GET /drain` call. Must exceed the target shim's own `SHIM_DRAIN_HOLD_MS`. |
 | `COLLECTOR_DRAIN_RETRY_BACKOFF_MS` | no (default `2000`) | Backoff after a failed drain/ack call to one host before retrying it. |
 | `COLLECTOR_EMPTY_POLL_BACKOFF_MS` | no (default `250`) | Backoff after a `GET /drain` that answered with zero messages, before polling that host again. |
@@ -328,6 +329,23 @@ does not import it.
 A demo target also carries `demo: true`, which the resolver reads (below). With
 no Sweego delivery client the drain output is byte-identical whatever `route`
 is (`test/unit/routeCarried.test.ts`).
+
+### drainTokens createDrainTokenSource
+
+The one place that decides which bearer token a host's drain calls send
+(`GET /drain`, `POST /drain/ack`, `POST /drain/outcomes`). Each call asks it
+afresh, so a token file added or changed takes effect with no restart.
+
+The rules, in order: a slug that is not plain is refused before any path is
+built; a file for the host is read with `lstat` and `O_NOFOLLOW`, so a link is
+refused, and at most 258 bytes are read; a file that is there but unusable
+holds the host and is never replaced by the shared token; a sites host (one
+whose descriptor names `sitesParent`) never gets the shared token; a demo host
+with no file gets the shared token. The thrown error names the host and one
+fixed reason, and never a token.
+
+`test/unit/drainTokens.test.ts` and `test/unit/drainClientPerHost.test.ts`
+hold these rules.
 
 ### header From scope
 
