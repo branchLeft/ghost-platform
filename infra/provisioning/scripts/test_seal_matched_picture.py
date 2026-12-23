@@ -9,7 +9,6 @@ from __future__ import annotations
 import datetime
 import io
 import os
-import pathlib
 import re
 import shutil
 import stat
@@ -103,17 +102,19 @@ def family_of(store: FakeStore) -> list[em.ObjectVersion]:
 
 def retar(tar_bytes: bytes, change: Callable[[str, bytes], bytes]) -> bytes:
     out = io.BytesIO()
-    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as source:
-        with tarfile.open(fileobj=out, mode="w") as target:
-            for info in source.getmembers():
-                handle = source.extractfile(info)
-                if handle is None:
-                    raise AssertionError("a member has no data")
-                data = change(info.name, handle.read())
-                new = tarfile.TarInfo(info.name)
-                new.size = len(data)
-                new.mode = info.mode
-                target.addfile(new, io.BytesIO(data))
+    with (
+        tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as source,
+        tarfile.open(fileobj=out, mode="w") as target,
+    ):
+        for info in source.getmembers():
+            handle = source.extractfile(info)
+            if handle is None:
+                raise AssertionError("a member has no data")
+            data = change(info.name, handle.read())
+            new = tarfile.TarInfo(info.name)
+            new.size = len(data)
+            new.mode = info.mode
+            target.addfile(new, io.BytesIO(data))
     return out.getvalue()
 
 
@@ -227,9 +228,8 @@ class SealRefusalTests(unittest.TestCase):
 
     def test_held_bytes_over_the_cap_refuse_with_no_record(self) -> None:
         store = standard_store()
-        with mock.patch.object(sm, "MAX_HELD_BYTES", 100):
-            with self.assertRaises(em.Refusal):
-                self.seal(store)
+        with mock.patch.object(sm, "MAX_HELD_BYTES", 100), self.assertRaises(em.Refusal):
+            self.seal(store)
         self.assertEqual(os.listdir(self.directory), [])
 
     def test_evidence_recipient_must_be_one_age_key(self) -> None:
@@ -261,6 +261,83 @@ class SealRefusalTests(unittest.TestCase):
     def test_clock_without_zone_is_refused(self) -> None:
         with self.assertRaises(em.Refusal):
             self.seal(standard_store(), when=lambda: datetime.datetime(2026, 1, 1))
+
+
+class StandInTools:
+    """Answers for age and age-keygen without encrypting: for the rules around
+    the record file, not for the encryption."""
+
+    def __init__(self, on_open: BaseException | None = None) -> None:
+        self.on_open = on_open
+        self.sealed = b""
+
+    def __call__(self, argv: Sequence[str], stdin: bytes) -> bytes:
+        if argv[1:2] == ["-r"]:
+            self.sealed = stdin
+            return b"sealed:" + stdin
+        if argv[1:2] == ["-d"]:
+            if self.on_open is not None:
+                raise self.on_open
+            return self.sealed
+        return b"# public key: " + FAKE_RECIPIENT.encode("ascii") + b"\n" + sm.SECRET_KEY_MARKER + b"TEST\n"
+
+
+class RecordFileTests(unittest.TestCase):
+    """What is left on disk, and what may be deleted. These need no age."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.directory, True)
+
+    def seal(self, store: FakeStore, tools: StandInTools) -> sm.SealedProof:
+        return sm.seal(
+            store=store,
+            register=REGISTER,
+            folder=FOLDER,
+            bucket=BUCKET,
+            object_key=OBJECT,
+            context=CONTEXT,
+            evidence_recipient=FAKE_RECIPIENT,
+            directory=self.directory,
+            clock=clock,
+            run=tools,
+        )
+
+    def only_an_unproven_file_is_left(self) -> None:
+        names = os.listdir(self.directory)
+        self.assertEqual(len(names), 1)
+        self.assertTrue(names[0].endswith(sm.UNPROVEN_SUFFIX))
+
+    def test_an_unexpected_error_in_the_read_back_leaves_no_proven_name(self) -> None:
+        with self.assertRaises(MemoryError):
+            self.seal(standard_store(), StandInTools(on_open=MemoryError()))
+        self.only_an_unproven_file_is_left()
+
+    def test_a_directory_that_cannot_be_flushed_leaves_no_proven_name(self) -> None:
+        no_flush = mock.patch.object(sm, "_fsync_directory", side_effect=em.Refusal("no flush"))
+        with no_flush, self.assertRaises(em.Refusal):
+            self.seal(standard_store(), StandInTools())
+        self.only_an_unproven_file_is_left()
+
+    def test_a_proof_cannot_be_made_by_hand(self) -> None:
+        with self.assertRaises(TypeError):
+            sm.SealedProof(path="record.age", sha256="", covered=frozenset(), _token=object())
+
+    def test_the_newest_version_is_never_deleted(self) -> None:
+        store = standard_store()
+        proof = self.seal(store, StandInTools())
+        newest = version(OBJECT, "v2", True)
+        self.assertTrue(proof.covers(newest))
+        with self.assertRaises(em.Refusal):
+            sm.delete_proven(store, proof, newest)
+        self.assertEqual(store.deleted, [])
+
+    def test_a_version_that_is_no_longer_the_newest_is_deleted(self) -> None:
+        store = standard_store()
+        proof = self.seal(store, StandInTools())
+        older = version(OBJECT, "v2", False)
+        sm.delete_proven(store, proof, older)
+        self.assertEqual(store.deleted, [older])
 
 
 def _require_age() -> None:

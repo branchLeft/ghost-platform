@@ -26,8 +26,8 @@ from erase_tenant_media import (
     NULL_VERSION_ID,
     MediaStore,
     ObjectVersion,
-    RegisteredTenant,
     Refusal,
+    RegisteredTenant,
     VersionedStore,
     check_object_name,
     folder_prefix,
@@ -122,8 +122,7 @@ def family_key(relative: str) -> str:
     path = _strip_directory(_strip_directory(relative, "size"), "format")
     ext = _extension(path)
     stem = path[: len(path) - len(ext)]
-    if stem.endswith("_o"):
-        stem = stem[:-2]
+    stem = stem.removesuffix("_o")
     return stem + ext
 
 
@@ -322,7 +321,9 @@ def _check_record(members: Mapping[str, bytes], picture: _Picture) -> None:
     items = manifest.get("items")
     if not isinstance(items, list) or len(items) != len(picture.family):
         raise RecordNotProven(MISMATCH)
-    by_key = {(v.key, v.version_id, v.kind): v for v in picture.family}
+    by_key: dict[tuple[object, object, object], ObjectVersion] = {
+        (v.key, v.version_id, v.kind): v for v in picture.family
+    }
     matched: set[ObjectVersion] = set()
     wanted = {MANIFEST_NAME}
     for item in items:
@@ -397,7 +398,11 @@ def _write_record(directory: str, name: str, data: bytes) -> str:
         raise Refusal("the record could not be written; nothing changed") from None
     finally:
         _remove_quietly(temp)
-    _fsync_directory(directory)
+    try:
+        _fsync_directory(directory)
+    except BaseException:
+        _mark_unproven(final)
+        raise
     return final
 
 
@@ -483,7 +488,7 @@ def seal(
     path = _write_record(directory, _record_name(when), ciphertext)
     try:
         digest = _read_back(age=age_binary, path=path, identity=identity, picture=picture, run=run)
-    except RecordNotProven:
+    except BaseException:
         _mark_unproven(path)
         raise
     covered = frozenset((v.key, v.version_id, v.kind) for v in family)
@@ -492,8 +497,11 @@ def seal(
 
 def delete_proven(store: MediaStore, proof: SealedProof, version: ObjectVersion) -> None:
     """The only call of delete_version in this module: deletes one version the
-    proof covers, while the record is still the proven file. It does not decide
-    which versions may go."""
+    proof covers, while the record is still the proven file. It refuses the
+    newest version, as a fresh listing gives it: with the newest gone, the store
+    serves the one before it. It does not decide which versions may go."""
+    if version.is_latest:
+        raise Refusal("this is the newest version, and the one before it would be served; nothing deleted")
     if not proof.covers(version):
         raise Refusal("the proof does not cover this version; nothing deleted")
     try:

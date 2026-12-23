@@ -25,7 +25,11 @@ encrypted record, and proves the record by reading it back from disk.
   `.unproven` suffix.
 - `SealedProof` can be made only by `seal`. `delete_proven` is the only
   function that deletes, and it deletes only a version the proof covers, while
-  the record file still has the proven SHA-256.
+  the record file still has the proven SHA-256. It refuses the newest version of
+  an object, because the store would then serve the one before it: give it
+  versions from a fresh listing, taken after the picture is covered.
+- Any failure after the record has its final name renames it with `.unproven`,
+  so a file that ends in `.age` was proven, unless the program was killed.
 
 ## What it does not do
 
