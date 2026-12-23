@@ -108,6 +108,14 @@ render_demo_site.py --base BASE --site 0=EDGE0.json --site 1=EDGE1.json \
   strict policy's `script-src 'self'` lets an uploaded `.js` run from a post's
   HTML card. See "Why uploaded active content is refused" below. It does not
   depend on the policy mode: it holds while the policy is report-only.
+- **An upload is capped at 10 MiB, on every slot.** Each slot's `request_body`
+  takes the smaller of its descriptor's `requestBodyMaxSize` and `DEMO_BODY_LIMIT`
+  (`10MiB`, the owner's "10 MB" in binary units). A descriptor's smaller limit is
+  kept as written (`5MiB` stays `5MiB`); a larger one, such as the tenant's `64MiB`,
+  is rendered as `10MiB`. Either unit family is compared in bytes, so `10MB` is kept
+  as `10MB`. A value that is not a Caddy size is refused, and so is zero,
+  which Caddy reads as no limit. `AdminRefusalCaddyTests` checks the byte count
+  Caddy itself makes of the unit.
 - **`nosniff` on every response** (`X-Content-Type-Options`, deferred `>`
   form), so an extension the refusal does not list, served as `text/plain`,
   is not sniffed into script. The slot's `header` block does not reach an
@@ -246,3 +254,34 @@ policy blocked the inline attack and ran the uploaded script
   `verdictSource=in-process-fake`; render-core is unchanged.
 - **`--print-upload-guard`** prints just this block so the Chromium proof
   imports the rule instead of copying it.
+
+## Why the Ghost Admin API addresses are a table
+
+`DEMO_ADMIN_REFUSALS` refuses, on every demo, the Admin API addresses that
+either destroy the demo or reach outside it: whole-site export and import
+(`/db`), CSV post, routes and redirects uploads, custom integrations and their
+API keys, webhooks, Ghost fetching an outside address into the site
+(`/db/media/inline`), deleting all content, backups, exports, a test message to
+Slack, and Stripe Connect. Each row is one address with the methods it names;
+a row that names `GET` also refuses `HEAD`, which Ghost answers with the same handler.
+Some listed pairs are not routes Ghost has (for example `PUT /integrations`);
+they are refused as listed, and the test names them so that a Ghost route
+change shows up.
+
+Each row is a matcher pair followed by a 403, after `forward_auth` and before
+the slot's upstream, so a refused request never reaches Ghost. Matching is the
+same as the members and theme refusals: Caddy's case-insensitive whole-path
+`path` glob, with and without a trailing slash, under the plain admin root and
+any version prefix, plus a `path_regexp` over the path as received.
+
+The route fixture `ghost-admin-routes-v6.78.0.txt` holds the Ghost routes at the
+tag the Dockerfile ships. Refresh it from Ghost's admin routes file at the new
+tag when `ARG GHOST_BASE` changes; a new tag is a new file.
+
+Proven on a running Caddy (`AdminRefusalCaddyTests`, in the Docker proofs of
+`repo-tooling-ci.yml`): every row, method, version prefix and trailing slash is
+refused with 403 and never reaches the Ghost stub; the spellings that
+`AdminRefusalCaddyTests.SPELLINGS` names (upper case, doubled slashes, a
+percent-encoded letter, a dot segment) are refused too; and the kept-open and
+ordinary admin addresses reach the stub. The gate and the upstream are stubs
+in the same Caddy config, so the test checks the routing, not Ghost's answer.

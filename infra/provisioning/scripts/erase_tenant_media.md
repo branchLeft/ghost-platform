@@ -93,8 +93,10 @@ reports the request count, the number of retries and the duration.
 
 ## What it never does
 
-- It never reads or writes an object: the store type has list versions and
-  delete a version, nothing else.
+- The whole-tenant erasure never reads or writes an object: its store type has
+  list versions and delete a version, nothing else. The older-copies mode
+  (`--object`) also reads the one newest version's bytes, to compare them with
+  the blank picture; it writes nothing.
 - It never prints the erasure key. An unexpected exception is reported by
   class name only.
 - It never lists or deletes outside `<folder>/`.
@@ -104,3 +106,57 @@ reports the request count, the number of retries and the duration.
 The command line refuses a run up front, before any change, because the edge
 media cache has no purge to call. The `EdgePurge` port is the seam; a run
 cannot complete until an adapter replaces `UnavailableEdgePurge`.
+
+## Older copies of one object (`--object`)
+
+A second mode deletes every version of one object except its newest, so a
+kept version link opens nothing once a matched picture has been covered. It
+touches the store only; the gateway, the edge cache and the backup identity are
+not touched, and the whole-tenant flags are not needed.
+
+```text
+ERASE_MEDIA_ACCESS_KEY_ID=... ERASE_MEDIA_SECRET_ACCESS_KEY=... \
+  erase_tenant_media.py --folder FOLDER --bucket SHARD --endpoint HOST --region REGION \
+    --register REGISTER.json --object FOLDER/NAME [--execute --sealed-copy-checked] [--max-rps N]
+```
+
+A dry run is the default: it lists and reads, deletes nothing, and prints
+counts only. `--execute` deletes, and must come with `--sealed-copy-checked`:
+without it the run refuses and deletes nothing. Both flags are refused without
+`--object`.
+
+`--sealed-copy-checked` is the operator's confirmation that whatever starts this
+job first has confirmed the sealed copy of the matched picture is in the site's
+quarantine folder. This job cannot see that copy. The blank picture alone does
+not prove it, because the site's own key can write the same bytes.
+
+The object must be one literal name inside the folder: no `*`, `?`, `[` or
+`]`, no control character, no dot path segment, and not the folder itself.
+The folder must be registered, as in the whole-tenant mode.
+
+Before any delete, every check below must pass; any failure refuses with
+nothing changed:
+
+- the listing is read to its end (every page);
+- the object has exactly one version flagged newest (the listing's `IsLatest`),
+  and it is a version, not a delete marker;
+- that version's bytes have the SHA-256 `BLANK_PICTURE_SHA256`, the blank
+  picture: a fixed 1 by 1 white PNG, 69 bytes, kept as base64 in
+  `blank-picture.b64` beside the script. The SHA-256 is worked out from that file
+  at the start of each run; the script holds no second copy);
+- no version of the object has the version id `null` (versioning paused or
+  never on);
+- every older version and delete marker of the object has a version id.
+
+Only versions of the exact key are deleted. A key that merely starts with the
+object's name is never listed as a victim. The newest version is never deleted.
+
+Before each delete the listing is read again, the newest version must still be
+the same one, and its bytes are read again and must still be the blank picture. A change before the first delete refuses; a change or a call
+failure after a delete began stops the run and says how many older copies
+remain. A failed delete counts the remaining copies from a fresh listing. A
+final listing must show only the newest version. Run it again after any stop:
+it lists what is left and finishes.
+
+Exit codes follow the table above: 0 for a dry run or a finished run, 1 for a
+refusal before any change, 3 for a stop once a delete began.

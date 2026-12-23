@@ -3,11 +3,12 @@
 ## One key, closed by default
 
 `resolveTierPolicy(config)` turns `storage__<feature>__tier` into
-`{ allowVideoAudio: boolean }`, which the entry file hands to the decorator.
-Only the exact string `professional` gives `true`. Unset, null, empty, a
-different case, a stray space, a boolean, `entry`, `demo`, `essentials` and any
-typo give `false`. The decorator reads only the boolean `true` as well, so
-one constructed without the option refuses video and audio.
+`{ allowVideoAudio: boolean, allowNonImage: boolean }`, which the entry file
+hands to the decorator. Both flags are the same fact: only the exact string
+`professional` gives `true` for each. Unset, null, empty, a different case, a
+stray space, a boolean, `entry`, `demo`, `essentials` and any typo give
+`false`. The decorator reads only the boolean `true` as well, so one
+constructed without an option refuses that kind.
 
 The key comes from boot config. It is not read from anything an uploader or a
 tenant can write, and it is not inferred from limits, caps or hostnames.
@@ -26,8 +27,16 @@ tenant can write, and it is not inferred from limits, caps or hostnames.
   due diligence and manual check-ins, by his ruling of 24 September 2026; it
   is not in this adapter.
 
-Anything that is not video or audio (`media-kind.md`) goes to the existing
-check whatever the tier.
+- **`false`, for a file that is not an image (`image-kind.md`):** the file is
+  refused with a typed 415 before anything is hashed, looked up, checked,
+  quarantined, held or written. No verdict is asked. Counted as
+  `reason="not-image"` (`metrics.md`) and logged as
+  `UPLOAD_REFUSED_NOT_IMAGE`, with no byte content.
+- **`true`, for a file that is not an image:** stored as it arrived, unchecked,
+  with the same metric and log silence as video and audio on Professional.
+
+An image (`image-kind.md`) that is not video or audio goes to the existing
+check on every tier, as before.
 
 ## Holds
 

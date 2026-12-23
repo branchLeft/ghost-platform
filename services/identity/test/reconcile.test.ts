@@ -24,7 +24,9 @@ describe('reconcile', () => {
     expect(result.outputs.clientIds.prospect).toBeDefined();
     expect(result.outputs.prospectOrgId).toBe(fake.orgs.get('branchleft-prospects'));
     expect(result.drift).toBe(false);
-    expect(result.actions.every((a) => a.status === 'created')).toBe(true);
+    // The sign-up settings were open, so they are the two changes on a fresh run.
+    const rest = result.actions.filter((a) => a.kind !== 'policy' && a.kind !== 'restriction');
+    expect(rest.every((a) => a.status === 'created')).toBe(true);
   });
 
   it('grants the prospect organisation the prospect role and nothing more', async () => {

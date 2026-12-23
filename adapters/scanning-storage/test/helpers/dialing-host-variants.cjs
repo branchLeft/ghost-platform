@@ -19,7 +19,7 @@ async function main() {
     canary.on('error', () => {});
     canary.end('a queued hash leaves the host');
   });
-  console.log(`VERDICT_HOST_READY inbound=${host.inbound.address.port}`);
+  console.log(`VERDICT_HOST_READY inbound=${host.inbound.address}`);
 }
 
 main();

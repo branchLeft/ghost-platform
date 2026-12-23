@@ -121,6 +121,7 @@ function descriptorFor(mediaMode: 's3' | 'gateway', mail: boolean): unknown {
       user: `ghost_${SLUG}`,
     },
     media,
+    codeInjection: { kind: 'blocked' },
     transport: { kind: 'queue', path: '/var/spool/mail' },
     mail: {
       enabled: mail,
@@ -165,6 +166,18 @@ const NOT_BUILT: Record<string, Excused> = {
     builder: ABSENT,
     reason:
       'the host program refuses this name: its ENVIRONMENT_NAMES list does not hold it yet (another issue owns that list)',
+  },
+  hostSettings__settingsOverrides__codeinjection_foot: {
+    render: 'value:',
+    builder: ABSENT,
+    reason:
+      'the host program refuses these names until its ENVIRONMENT_NAMES list holds them; the controller sets them after that',
+  },
+  hostSettings__settingsOverrides__codeinjection_head: {
+    render: 'value:',
+    builder: ABSENT,
+    reason:
+      'the host program refuses these names until its ENVIRONMENT_NAMES list holds them; the controller sets them after that',
   },
 };
 

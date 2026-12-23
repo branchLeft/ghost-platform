@@ -230,5 +230,50 @@ class RealUidTests(unittest.TestCase):
         self.assertTrue(os.path.isdir(router_root))
 
 
+UNIT = (
+    Path(__file__).resolve().parents[2] / "services" / "broker" / "systemd" / "branchleft-broker.service"
+)
+
+
+def unit_read_write_paths(text: str) -> list[str]:
+    """The paths the unit lists under ReadWritePaths=, with the one line it must have."""
+    lines = [line for line in text.splitlines() if line.startswith("ReadWritePaths=")]
+    if len(lines) != 1:
+        raise AssertionError("the unit must set ReadWritePaths= exactly once")
+    return lines[0].split("=", 1)[1].split()
+
+
+def covered_by(path: str, listed: list[str]) -> bool:
+    return any(path == entry or path.startswith(entry.rstrip("/") + "/") for entry in listed)
+
+
+class WrapperDirectoriesAreListed(unittest.TestCase):
+    """Every directory the slot wrapper writes must sit under a ReadWritePaths entry of the unit.
+
+    Every directory the wrapper writes is under a path the unit lists in ReadWritePaths=.
+    """
+
+    WRITTEN = ("OCCUPANCY_DIR", "LOCK_DIR", "DOCKER_VOLUME_ROOT")
+
+    def test_the_occupancy_directory_is_the_golden_one_root_0700(self) -> None:
+        g = golden()
+        self.assertEqual(g["occupancyDir"], str(bs.OCCUPANCY_DIR))
+        self.assertEqual(g["occupancyDirOwner"], "root")
+        self.assertEqual(bs.OCCUPANCY_OWNER_UID, 0)
+        self.assertEqual(int(g["occupancyDirMode"], 8), bs.OCCUPANCY_DIR_MODE)
+
+    def test_every_directory_the_wrapper_writes_is_under_a_listed_path(self) -> None:
+        listed = unit_read_write_paths(UNIT.read_text(encoding="utf-8"))
+        for name in self.WRITTEN:
+            with self.subTest(constant=name):
+                self.assertTrue(
+                    covered_by(str(getattr(bs, name)), listed), f"{name} is not listed"
+                )
+
+    def test_the_parent_of_the_occupancy_directory_is_not_listed(self) -> None:
+        listed = unit_read_write_paths(UNIT.read_text(encoding="utf-8"))
+        self.assertNotIn("/var/lib/branchleft", listed)
+
+
 if __name__ == "__main__":
     unittest.main()
