@@ -25,13 +25,14 @@ RUN wget -qO migrate.tar.gz "${MIGRATE_SOURCE_URL}" \
     && rm migrate.tar.gz
 
 # Only the six modules the scan flags, each pinned to an exact version: the ones
-# CI run 46148853836 resolved, except golang.org/x/net, which is at v0.64.0. No -u:
+# CI run 46148853836 resolved, except golang.org/x/net at v0.64.0 and the
+# golang.org/x/crypto v0.60.0 that release requires. No -u:
 # every other module keeps the version golang-migrate pins, so the only changes to
 # go.mod are these six and the requirements they need.
 RUN go get \
         golang.org/x/net@v0.64.0 \
         golang.org/x/text@v0.44.0 \
-        golang.org/x/crypto@v0.59.0 \
+        golang.org/x/crypto@v0.60.0 \
         google.golang.org/grpc@v1.85.0 \
         github.com/klauspost/compress@v1.20.5 \
         github.com/go-jose/go-jose/v4@v4.1.9 \

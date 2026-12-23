@@ -16,9 +16,9 @@ type Json = str | int | float | bool | list[Json] | dict[str, Json] | None
 
 UPSTREAM_REPOSITORY = "https://github.com/TryGhost/ActivityPub.git"
 UPSTREAM_COMMIT = "05d766eb643169438324871b7e1a3f5d5e37a883"
-# Upstream's Dockerfile names its Node base in full, and the build replaces that one
-# base with upstream's own later image. The published image is built the same way:
-# test_contract.py holds this pair equal to .github/workflows/activitypub-image.yml.
+# At this commit upstream's Dockerfile already names NODE_BASE, so the replacement below
+# matches nothing and changes nothing. It stays while the published image's build carries
+# it: test_contract.py holds this pair equal to .github/workflows/activitypub-image.yml.
 UPSTREAM_NODE_BASE = (
     "node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5"
 )

@@ -126,7 +126,12 @@ class Lab:
 
     def __enter__(self) -> Self:
         create_network(self.network, PUBLIC_SUBNETS)
-        create_network(self.private_network, PRIVATE_SUBNETS)
+        try:
+            create_network(self.private_network, PRIVATE_SUBNETS)
+        except DockerError:
+            # __exit__ does not run when __enter__ raises, so the first network goes here.
+            self.cleanup()
+            raise
         return self
 
     def __exit__(self, *_exc: object) -> None:

@@ -260,7 +260,7 @@ test('the migrate source build pins the six flagged modules and never runs go ge
   for (const pin of [
     'golang.org/x/net@v0.64.0',
     'golang.org/x/text@v0.44.0',
-    'golang.org/x/crypto@v0.59.0',
+    'golang.org/x/crypto@v0.60.0',
     'google.golang.org/grpc@v1.85.0',
     'github.com/klauspost/compress@v1.20.5',
     'github.com/go-jose/go-jose/v4@v4.1.9',
