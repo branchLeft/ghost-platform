@@ -12,9 +12,25 @@
       "vulnerability": "CVE-2026-76641",
       "package": "expat",
       "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build for expat 2.5.0-9.el9_9.8 (Grype not-fixed, checked 2026-12-12). Exploiting it needs the process to parse attacker-supplied XML. mysqld, mysql and the server plugins do not link libexpat (ldd, 2026-12-12) and nothing else in the container parses XML. Revisit when UBI ships an expat fix.",
-      "granted": "2026-12-12",
-      "expires": "2026-12-29"
+      "reason": "No fix: Red Hat's record for RHEL 9 still lists expat as Affected with no fixed build (checked 2026-12-23), and the scan of 2026-12-19 reports none. Exploiting it needs the process to parse attacker-supplied XML. mysqld, mysql and the server plugins do not link libexpat (ldd, 2026-12-12) and nothing else in the container parses XML. Revisit when UBI ships an expat fix.",
+      "granted": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "vulnerability": "CVE-2026-137717",
+      "package": "krb5-libs",
+      "image": "ghcr.io/branchleft/percona-server",
+      "reason": "No fix: Red Hat's record for RHEL 9 lists krb5 as Affected with no fixed build for krb5-libs 1.21.1-10.el9_9.2 (checked 2026-12-23). The flaw crashes a Kerberos KDC, and Red Hat says hosts that do not run the KDC daemon are not exposed. The image holds Kerberos libraries, no server program: its parts list of 2026-12-19 has no krb5kdc, kadmind or libkadm5srv, and mysqld is the only service. Revisit when UBI ships a krb5 fix.",
+      "granted": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "vulnerability": "CVE-2026-144715",
+      "package": "krb5-libs",
+      "image": "ghcr.io/branchleft/percona-server",
+      "reason": "No fix: Red Hat's record for RHEL 9 lists krb5 as Affected with no fixed build for krb5-libs 1.21.1-10.el9_9.2 (checked 2026-12-23). The flaw is in kadmind, the Kerberos administration server, and needs a caller with its set-key right. The image holds Kerberos libraries, no server program: its parts list of 2026-12-19 has no krb5kdc, kadmind or libkadm5srv, and mysqld is the only service. Revisit when UBI ships a krb5 fix.",
+      "granted": "2026-12-23",
+      "expires": "2027-01-22"
     },
     {
       "vulnerability": "CVE-2025-69720",
@@ -551,30 +567,6 @@
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libstdc++6 14.2.0-19 (CVE-2026-95619) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
       "granted": "2026-12-12",
       "expires": "2027-01-08"
-    },
-    {
-      "vulnerability": "CVE-2026-137992",
-      "package": "expat",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build for expat 2.5.0-9.el9_9.8 (Grype not-fixed, checked 2026-12-12). Exploiting it needs the process to parse attacker-supplied XML. mysqld, mysql and the server plugins do not link libexpat (ldd, 2026-12-12) and nothing else in the container parses XML. Revisit when UBI ships an expat fix.",
-      "granted": "2026-12-12",
-      "expires": "2026-12-29"
-    },
-    {
-      "vulnerability": "CVE-2026-143951",
-      "package": "dbus",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build for dbus 1:1.12.20-10.el9 (Grype not-fixed, checked 2026-12-12). A local attacker must forge a reply to a service that uses libdbus as a client. No dbus daemon runs (PID 1 is mysqld) and mysqld, mysql and the server plugins do not link libdbus (ldd, 2026-12-12). Revisit when UBI ships a dbus fix.",
-      "granted": "2026-12-12",
-      "expires": "2026-12-29"
-    },
-    {
-      "vulnerability": "CVE-2026-143951",
-      "package": "dbus-common",
-      "image": "ghcr.io/branchleft/percona-server",
-      "reason": "No fix: the Red Hat record for RHEL 9 lists no fixed build for dbus-common 1:1.12.20-10.el9 (Grype not-fixed, checked 2026-12-12). A local attacker must forge a reply to a service that uses libdbus as a client. No dbus daemon runs (PID 1 is mysqld) and mysqld, mysql and the server plugins do not link libdbus (ldd, 2026-12-12). Revisit when UBI ships a dbus fix.",
-      "granted": "2026-12-12",
-      "expires": "2026-12-29"
     },
     {
       "vulnerability": "CVE-2026-148636",
