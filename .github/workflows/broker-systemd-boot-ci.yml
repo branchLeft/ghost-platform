@@ -5,9 +5,16 @@ name: Broker systemd boot CI
 # wrapper through `sudo -n` for a reset, and a signed `/reconcile` starting a
 # never-used slot (its occupancy record and unit). A sabotage in the same run
 # shows that the start fails when the occupancy directory is not writable to
-# the unit, and passes again once the override is removed. Stand-ins are only
-# the container runtime and each site's Ghost Admin API. services/broker/systemd/
-# README.md has the full story of what this workflow found by actually booting it.
+# the unit, and passes again once the override is removed.
+#
+# Stand-ins, all in the fixture: the container runtime (`docker`, no daemon and
+# no images), each site's Ghost Admin API on its slot port, and the per-colour
+# unit `branchleft-compose@.service`, which is `/bin/true` with RemainAfterExit.
+# So "the slot unit is active" shows only that systemd ran the unit; it does not
+# show that a slot's Ghost stack, its volumes, its mail spool or its site can
+# start. The proof does not show that any site image runs, serves or sends mail.
+# services/broker/systemd/README.md has the full story of what this workflow
+# found by actually booting it.
 
 on:
   push:
@@ -200,7 +207,7 @@ jobs:
           grep -q '^HTTP 200$' /tmp/start-1.txt
           grep -q '"phase":"running"' /tmp/start-1.txt
 
-      - name: The started slot's occupancy record is root's, mode 0600, and its unit is active
+      - name: The started slot's occupancy record is root's, mode 0600, and its stand-in unit ran (not a real stack)
         run: |
           docker exec broker-boot-proof stat -c '%U:%G %a' /var/lib/branchleft/demo-occupancy/1 | tee /tmp/occupancy-1.txt
           grep -qx 'root:root 600' /tmp/occupancy-1.txt
@@ -271,7 +278,7 @@ jobs:
           done
           test "$code" = "200"
 
-      - name: With the override removed, a signed POST /reconcile starts another never-used slot and its record is root's
+      - name: With the override removed, a signed POST /reconcile starts another never-used slot, its record is root's, and its stand-in unit ran
         run: |
           body="$(docker exec broker-boot-proof python3 /opt/branchleft/broker/proof/reconcile-body.py 3)"
           docker exec broker-boot-proof /opt/branchleft/broker/node/bin/node \
