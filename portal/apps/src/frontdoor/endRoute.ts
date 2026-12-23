@@ -1,4 +1,4 @@
-import { NoDemoToEndError } from 'ghost-platform-portal-data/prospect';
+import { DemoEndHeldError, NoDemoToEndError } from 'ghost-platform-portal-data/prospect';
 
 /**
  * The front door's end route: `GET /end` asks the signed-in prospect to
@@ -42,6 +42,7 @@ const CONFIRM =
   '<form method="post" action="/end"><button type="submit">END_DEMO_CONFIRM</button></form>';
 const DONE = '<h1>END_DEMO_DONE_HEADING</h1><p>END_DEMO_DONE</p>';
 const NO_DEMO = '<h1>END_DEMO_NONE_HEADING</h1><p>END_DEMO_NONE_BODY</p>';
+const HELD = '<h1>END_DEMO_HELD_HEADING</h1><p>END_DEMO_HELD_BODY</p>';
 
 export async function handleEnd(request: EndRequest, deps: EndDeps): Promise<EndResponse> {
   if (request.verifiedAddress === undefined) return { status: 401, body: SIGN_IN_REQUIRED };
@@ -51,6 +52,8 @@ export async function handleEnd(request: EndRequest, deps: EndDeps): Promise<End
     await deps.ports.requestEnd(request.verifiedAddress);
   } catch (error) {
     if (error instanceof NoDemoToEndError) return { status: 404, body: NO_DEMO };
+    // Not ended and not said to be ended: the held trial keeps its term until the upgrade is decided.
+    if (error instanceof DemoEndHeldError) return { status: 409, body: HELD };
     throw error;
   }
   return { status: 200, body: DONE };

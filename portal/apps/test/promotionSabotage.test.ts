@@ -5,6 +5,7 @@ import {
   createEssentialsRoutes,
   type RouteSet,
   type TrialReader,
+  type UpgradeHolds,
 } from '../src/tenant/essentialsRoutes.js';
 import type { ProvisioningSettings } from '../src/tenant/provisioningSettings.js';
 import { settingsFor, startMock, type RunningMock } from './promotionRig.js';
@@ -13,7 +14,7 @@ import { clearMutants, importSabotaged } from './sourceSabotage.js';
 interface EssentialsModule {
   readonly createEssentialsRoutes: (
     settings: ProvisioningSettings | undefined,
-    reader: TrialReader
+    reader: TrialReader & UpgradeHolds
   ) => RouteSet;
 }
 type CreateRoutes = EssentialsModule['createEssentialsRoutes'];
@@ -35,10 +36,16 @@ afterEach(async () => {
   await api.close();
 });
 
-const fromTrial: TrialReader = {
-  ownTrial: async () => '77777777-7777-4777-8777-777777777777',
+// The hold port the routes now take with the reader: an open hold for the trial, and a release.
+const holds: UpgradeHolds = {
+  holdForUpgrade: async () => ({ holdId: '88888888-8888-4888-8888-888888888888', created: true }),
+  releaseHold: async () => undefined,
 };
-const noTrial: TrialReader = { ownTrial: async () => null };
+const fromTrial: TrialReader & UpgradeHolds = {
+  ownTrial: async () => '77777777-7777-4777-8777-777777777777',
+  ...holds,
+};
+const noTrial: TrialReader & UpgradeHolds = { ownTrial: async () => null, ...holds };
 
 /**
  * Tenant B signs in and its form carries tenant A's id in every field a

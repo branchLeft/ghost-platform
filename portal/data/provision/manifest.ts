@@ -242,6 +242,8 @@ export const DOCUMENTS_READER_MIGRATION = '0026_documents_reader_policy';
 const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
 /** The prospect's request to end their own demo now. */
 const DEMO_END = '0027_demo_end_request';
+/** The customer's hold on a trial with an open upgrade request (0040). */
+const DEMO_HOLD = '0040_demo_upgrade_hold';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
@@ -387,6 +389,30 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'function',
       identity: 'portal.tenant_register_demo_link()',
       since: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.demo_upgrade_hold_guard()',
+      since: DEMO_HOLD,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.demo_upgrade_hold_frozen()',
+      since: DEMO_HOLD,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.demo_upgrade_hold_release_on_promotion()',
+      since: DEMO_HOLD,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.demo_end_request_held_guard()',
+      since: DEMO_HOLD,
       grants: [],
     },
     {
@@ -721,6 +747,36 @@ export function manifest(major: number, database: string): readonly ManifestObje
           grantee: 'provisionerRole',
           privileges: ['SELECT'],
           columns: ['fact_id', 'kind', 'request_id', 'hostname', 'recorded_at'],
+        },
+      ],
+    },
+    // The customer's hold on a trial with an upgrade request open. Append-only: the customer's login
+    // writes a hold and its release, and reads its own holds to find an open one; the sweep's login
+    // reads which demos are held. Nothing updates or deletes, and the owner login holds nothing.
+    {
+      kind: 'table',
+      identity: 'portal.demo_upgrade_hold',
+      since: DEMO_HOLD,
+      grants: [
+        {
+          grantee: 'tenantRole',
+          privileges: ['INSERT'],
+          columns: ['hold_event_id', 'hold_id', 'demo_id', 'tenant_id', 'kind', 'reason'],
+        },
+        {
+          grantee: 'tenantRole',
+          privileges: ['SELECT'],
+          columns: ['hold_event_id', 'hold_id', 'demo_id', 'tenant_id', 'kind'],
+        },
+        {
+          grantee: 'provisionerRole',
+          privileges: ['SELECT'],
+          columns: ['hold_id', 'demo_id', 'kind'],
+        },
+        {
+          grantee: 'ownerRole',
+          privileges: ['SELECT'],
+          columns: ['hold_id', 'demo_id', 'tenant_id', 'kind', 'recorded_at'],
         },
       ],
     },
@@ -1211,6 +1267,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   // One role may insert and none may read: there is no row to keep from anyone.
   'portal.account_request': { enabled: false, forced: false },
   'portal.erasure_owed': { enabled: false, forced: false },
+  'portal.demo_upgrade_hold': { enabled: true, forced: false },
   'drizzle.__drizzle_migrations': { enabled: false, forced: false },
 };
 
@@ -1277,6 +1334,33 @@ export const FUNCTIONS: Record<
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
     ],
+  },
+  'portal.demo_upgrade_hold_guard()': {
+    since: DEMO_HOLD,
+    definer: true,
+    fingerprint:
+      'src=a34e2fd9463461bee5a4fb5c4dfc3267859f081e6f2dddb125317ce7c0f683d4 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.demo_upgrade_hold_frozen()': {
+    since: DEMO_HOLD,
+    fingerprint:
+      'src=bda75c58f4d25a5801db5bf19fac3e8dea23f6f85de5a628aa11db03158e579e lang=plpgsql ' +
+      'volatile=v secdef=false leakproof=false config=null',
+  },
+  'portal.demo_upgrade_hold_release_on_promotion()': {
+    since: DEMO_HOLD,
+    definer: true,
+    fingerprint:
+      'src=ddb863263381d785c93da1d033a3bace97d25c2e9b8047cae8edcf0cdfd91b03 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.demo_end_request_held_guard()': {
+    since: DEMO_HOLD,
+    definer: true,
+    fingerprint:
+      'src=f8e6368a041c99b461cd5204fa8061fdf3c9f05d5b3d319205220ce451bf27cf lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'public.bound_tenant()': {
     since: FIRST,
@@ -1442,6 +1526,10 @@ export const NAMED_INDEXES: readonly NamedIndex[] = [
   },
   { identity: 'portal.controller_fact_one_final_per_approval', since: CONTROLLER_FACT },
   { identity: 'portal.controller_fact_one_promoted', since: CONTROLLER_FACT },
+  // One open hold per demo and per request; the holds are never more than one open.
+  { identity: 'portal.demo_upgrade_hold_one_held', since: DEMO_HOLD },
+  { identity: 'portal.demo_upgrade_hold_one_release', since: DEMO_HOLD },
+  { identity: 'portal.demo_upgrade_hold_by_demo', since: DEMO_HOLD },
 ];
 
 /**
@@ -1471,6 +1559,13 @@ export const NAMED_TRIGGERS: readonly NamedIndex[] = [
   { identity: 'portal.tenant_register:tenant_register_promotion_guard', since: CONTROLLER_FACT },
   // The sign-up's register row names the demo its subject asked for, once.
   { identity: 'portal.tenant_register:tenant_register_demo_link', since: CONTROLLER_FACT },
+  // A hold is written only for the tenant's own trial, and ends only by a named reason.
+  { identity: 'portal.demo_upgrade_hold:demo_upgrade_hold_guard', since: DEMO_HOLD },
+  { identity: 'portal.demo_upgrade_hold:demo_upgrade_hold_frozen', since: DEMO_HOLD },
+  { identity: 'portal.demo_upgrade_hold:demo_upgrade_hold_no_truncate', since: DEMO_HOLD },
+  { identity: 'portal.controller_fact:controller_fact_release_hold', since: DEMO_HOLD },
+  // An end request is refused while a hold is open on its demo.
+  { identity: 'portal.demo_end_request:demo_end_request_held_guard', since: DEMO_HOLD },
 ];
 
 /**
@@ -1496,6 +1591,7 @@ export interface PolicyEntry {
   /** The principal the policy is written `TO`; the tenant role unless stated. */
   role:
     | 'tenantRole'
+    | 'ownerRole'
     | 'prospectRole'
     | 'provisionerRole'
     | 'controllerRole'
@@ -1508,6 +1604,7 @@ const BOUND = 'tenant_id = public.bound_tenant()';
 
 const POLICY_ROLE_NAMES: Record<PolicyEntry['role'], string> = {
   tenantRole: TENANT_ROLE,
+  ownerRole: OWNER_ROLE,
   prospectRole: PROSPECT_ROLE,
   provisionerRole: PROVISIONER_ROLE,
   controllerRole: CONTROLLER_ROLE,
@@ -1665,6 +1762,25 @@ export const POLICIES: readonly PolicyEntry[] = [
     'true',
     'null',
     'provisionerRole'
+  ),
+  policy('portal.demo_upgrade_hold', 'tenant_isolation', DEMO_HOLD, '*', `(${BOUND})`, `(${BOUND})`),
+  policy(
+    'portal.demo_upgrade_hold',
+    'provisioner_read',
+    DEMO_HOLD,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  policy(
+    'portal.demo_upgrade_hold',
+    'owner_read',
+    DEMO_HOLD,
+    'r',
+    'true',
+    'null',
+    'ownerRole'
   ),
   policy(
     'portal.support_access_reading',
@@ -2301,6 +2417,35 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'trigger controller_fact_no_truncate CREATE TRIGGER controller_fact_no_truncate BEFORE TRUNCATE ON portal.controller_fact FOR EACH STATEMENT EXECUTE FUNCTION portal.controller_fact_frozen()',
         ],
       },
+      {
+        since: DEMO_HOLD,
+        replaces: '',
+        lines: [
+          `column fact_id uuid notnull=true ${PLAIN}`,
+          `column kind text notnull=true ${PLAIN}`,
+          `column request_id uuid notnull=false ${PLAIN}`,
+          `column approval_id uuid notnull=false ${PLAIN}`,
+          `column step text notnull=false ${PLAIN}`,
+          `column reason text notnull=false ${PLAIN}`,
+          `column hostname text notnull=false ${PLAIN}`,
+          `column recorded_at timestamp with time zone notnull=true ${PLAIN}`,
+          'default fact_id gen_random_uuid()',
+          'default recorded_at clock_timestamp()',
+          "constraint controller_fact_failed_shape CHECK ((((kind = 'failed'::text) AND (step ~ '^[a-z0-9][a-z0-9-]{0,63}$'::text) AND (reason ~ '^[a-z0-9][a-z0-9-]{0,63}$'::text)) OR ((kind <> 'failed'::text) AND (step IS NULL) AND (reason IS NULL))))",
+          "constraint controller_fact_hostname_shape CHECK ((((kind = ANY (ARRAY['name_published'::text, 'name_withdrawn'::text])) = (hostname IS NOT NULL)) AND ((hostname IS NULL) OR (hostname ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))))",
+          "constraint controller_fact_kind_known CHECK ((kind = ANY (ARRAY['promoted'::text, 'failed'::text, 'name_published'::text, 'name_withdrawn'::text])))",
+          "constraint controller_fact_terminal_shape CHECK (((kind = ANY (ARRAY['promoted'::text, 'failed'::text])) = ((request_id IS NOT NULL) AND (approval_id IS NOT NULL))))",
+          'constraint controller_fact_pkey PRIMARY KEY (fact_id)',
+          'index portal.controller_fact_pkey CREATE UNIQUE INDEX controller_fact_pkey ON portal.controller_fact USING btree (fact_id)',
+          'index portal.controller_fact_hostname_recorded CREATE INDEX controller_fact_hostname_recorded ON portal.controller_fact USING btree (hostname, recorded_at)',
+          "index portal.controller_fact_one_final_per_approval CREATE UNIQUE INDEX controller_fact_one_final_per_approval ON portal.controller_fact USING btree (approval_id) WHERE (kind = ANY (ARRAY['promoted'::text, 'failed'::text]))",
+          "index portal.controller_fact_one_promoted CREATE UNIQUE INDEX controller_fact_one_promoted ON portal.controller_fact USING btree (request_id) WHERE (kind = 'promoted'::text)",
+          'trigger controller_fact_insert_guard CREATE TRIGGER controller_fact_insert_guard BEFORE INSERT ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.controller_fact_insert_guard()',
+          'trigger controller_fact_frozen CREATE TRIGGER controller_fact_frozen BEFORE DELETE OR UPDATE ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.controller_fact_frozen()',
+          'trigger controller_fact_no_truncate CREATE TRIGGER controller_fact_no_truncate BEFORE TRUNCATE ON portal.controller_fact FOR EACH STATEMENT EXECUTE FUNCTION portal.controller_fact_frozen()',
+          'trigger controller_fact_release_hold CREATE TRIGGER controller_fact_release_hold AFTER INSERT ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.demo_upgrade_hold_release_on_promotion()',
+        ],
+      },
     ],
   },
   'portal.support_access_reading': {
@@ -2759,6 +2904,33 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_end_request_pkey PRIMARY KEY (demo_id)',
       'index portal.demo_end_request_pkey CREATE UNIQUE INDEX demo_end_request_pkey ON ' +
         'portal.demo_end_request USING btree (demo_id)',
+      'trigger demo_end_request_held_guard CREATE TRIGGER demo_end_request_held_guard BEFORE INSERT ON portal.demo_end_request FOR EACH ROW EXECUTE FUNCTION portal.demo_end_request_held_guard()',
+    ],
+  },
+  'portal.demo_upgrade_hold': {
+    since: DEMO_HOLD,
+    lines: [
+      `column hold_event_id uuid notnull=true ${PLAIN}`,
+      `column hold_id uuid notnull=true ${PLAIN}`,
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column tenant_id uuid notnull=true ${PLAIN}`,
+      `column kind text notnull=true ${PLAIN}`,
+      `column reason text notnull=false ${PLAIN}`,
+      `column recorded_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default hold_event_id gen_random_uuid()',
+      'default recorded_at now()',
+      'constraint demo_upgrade_hold_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) REFERENCES portal.demo_request(demo_id)',
+      'constraint demo_upgrade_hold_tenant_id_tenant_register_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES portal.tenant_register(tenant_id)',
+      "constraint demo_upgrade_hold_kind_known CHECK ((kind = ANY (ARRAY['held'::text, 'released'::text])))",
+      "constraint demo_upgrade_hold_shape CHECK ((((kind = 'held'::text) AND (reason IS NULL) AND (hold_event_id = hold_id)) OR ((kind = 'released'::text) AND (reason = ANY (ARRAY['controller-not-recorded'::text, 'promotion-recorded'::text, 'erasure-requested'::text])) AND (hold_event_id <> hold_id))))",
+      'constraint demo_upgrade_hold_pkey PRIMARY KEY (hold_event_id)',
+      'index portal.demo_upgrade_hold_pkey CREATE UNIQUE INDEX demo_upgrade_hold_pkey ON portal.demo_upgrade_hold USING btree (hold_event_id)',
+      "index portal.demo_upgrade_hold_one_held CREATE UNIQUE INDEX demo_upgrade_hold_one_held ON portal.demo_upgrade_hold USING btree (hold_id) WHERE (kind = 'held'::text)",
+      "index portal.demo_upgrade_hold_one_release CREATE UNIQUE INDEX demo_upgrade_hold_one_release ON portal.demo_upgrade_hold USING btree (hold_id) WHERE (kind = 'released'::text)",
+      'index portal.demo_upgrade_hold_by_demo CREATE INDEX demo_upgrade_hold_by_demo ON portal.demo_upgrade_hold USING btree (demo_id)',
+      'trigger demo_upgrade_hold_guard CREATE TRIGGER demo_upgrade_hold_guard BEFORE INSERT ON portal.demo_upgrade_hold FOR EACH ROW EXECUTE FUNCTION portal.demo_upgrade_hold_guard()',
+      'trigger demo_upgrade_hold_frozen CREATE TRIGGER demo_upgrade_hold_frozen BEFORE DELETE OR UPDATE ON portal.demo_upgrade_hold FOR EACH ROW EXECUTE FUNCTION portal.demo_upgrade_hold_frozen()',
+      'trigger demo_upgrade_hold_no_truncate CREATE TRIGGER demo_upgrade_hold_no_truncate BEFORE TRUNCATE ON portal.demo_upgrade_hold FOR EACH STATEMENT EXECUTE FUNCTION portal.demo_upgrade_hold_frozen()',
     ],
   },
   'portal.erasure_owed': {

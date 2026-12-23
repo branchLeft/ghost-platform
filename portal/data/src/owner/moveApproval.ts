@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import type { Tx } from '../db.js';
-import { moveApproval } from '../schema.js';
+import { moveApproval, tenantRegister } from '../schema.js';
+import { UpgradeHoldRefusedError, lockDemoHold, openHoldId } from '../upgradeHold.js';
 
 /**
  * The portal's writes of portal.move_approval, the only table the owner login writes for a
@@ -59,6 +60,19 @@ export async function recordMoveApprovalIn(tx: Tx, input: MoveApprovalInput): Pr
     .from(moveApproval)
     .where(eq(moveApproval.approvalId, input.approvalId));
   if (same !== undefined) return 0;
+  // An upgrade of a trial is approved only while its hold is open (rule of 23 Dec, issue 6006). The
+  // check runs under the demo's lock, in this transaction, so an erasure or the sweep cannot end the
+  // hold between the check and the approval. A sign-up with no trial behind it needs no hold.
+  const [register] = await tx
+    .select({ demoId: tenantRegister.demoId })
+    .from(tenantRegister)
+    .where(eq(tenantRegister.tenantId, input.tenantId));
+  if (register?.demoId !== null && register?.demoId === input.demoId) {
+    await lockDemoHold(tx, input.demoId);
+    if ((await openHoldId(tx, input.demoId)) === undefined) {
+      throw new UpgradeHoldRefusedError('no-open-hold');
+    }
+  }
   const ended = await tx
     .update(moveApproval)
     .set({ state: 'ended' })

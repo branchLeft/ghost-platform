@@ -2,6 +2,7 @@ export { bindTenant, TenantScope } from './scope.js';
 export { NO_SIGN_IN_ORG_PREFIX, isNoSignInOrganisation } from './noSignIn.js';
 export { TenantDb, TenantNotRegisteredError, type TenantRegistration } from './session.js';
 export { TenantBindingChangedError } from './binding.js';
+export { UpgradeHoldRefusedError, type UpgradeHoldRefusal } from '../upgradeHold.js';
 export {
   FEDERATION_FIELD,
   FederationNotAvailableError,

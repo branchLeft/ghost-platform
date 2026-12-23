@@ -8,7 +8,14 @@ import {
   hostnameRetirementInsert,
 } from '../src/provisioner/insertShapes.js';
 import { approvalInsert } from '../src/owner/insertShapes.js';
-import { approval, demoStateEvent, hostnameRegister, hostnameRetirement } from '../src/schema.js';
+import { demoUpgradeHoldInsert } from '../src/upgradeHold.js';
+import {
+  approval,
+  demoStateEvent,
+  demoUpgradeHold,
+  hostnameRegister,
+  hostnameRetirement,
+} from '../src/schema.js';
 
 // The provisioner inserts through narrowed table shapes because the role holds
 // INSERT by column. A shape that drifted from the schema or from the manifest's
@@ -92,5 +99,36 @@ describe('the insert shape of portal.approval', () => {
       .values({ approvalId: 'a', tenantId: 'b', approvedAt: new Date(0), scopes: ['setup'] })
       .toSQL().sql;
     expect(text).not.toMatch(/recorded_at|recorded_by_login/);
+  });
+});
+
+// The tenant role writes the upgrade hold: six columns of INSERT, and the stamp
+// `recorded_at` is the database's. The shape carries exactly those six.
+describe('the insert shape of portal.demo_upgrade_hold', () => {
+  it('is the schema table without its database-set stamp, and the stamp has a default', () => {
+    expect(names(demoUpgradeHoldInsert)).toEqual(
+      names(demoUpgradeHold).filter((name) => name !== 'recorded_at')
+    );
+    const stamped = Object.values(getTableColumns(demoUpgradeHold)).find(
+      (column) => column.name === 'recorded_at'
+    )!;
+    expect(stamped.hasDefault).toBe(true);
+  });
+
+  it('is exactly the columns the manifest grants the tenant role INSERT on', () => {
+    const grants = manifest(17, 'portal')
+      .find((object) => object.identity === 'portal.demo_upgrade_hold')!
+      .grants.filter((grant) => grant.grantee === 'tenantRole' && grant.privileges.includes('INSERT'));
+    expect(grants).toHaveLength(1);
+    expect([...grants[0]!.columns!].sort()).toEqual(names(demoUpgradeHoldInsert));
+  });
+
+  it('never names recorded_at, not even to write its DEFAULT', () => {
+    const text = drizzle
+      .mock()
+      .insert(demoUpgradeHoldInsert)
+      .values({ holdId: 'a', demoId: 'b', tenantId: 'c', kind: 'held' })
+      .toSQL().sql;
+    expect(text).not.toMatch(/recorded_at/);
   });
 });

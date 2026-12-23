@@ -695,6 +695,7 @@ describe('the statements the command writes', () => {
     expect(provisioner).toEqual([
       'GRANT USAGE ON SCHEMA portal TO "portal_provisioner"',
       'GRANT SELECT ("fact_id", "kind", "request_id", "hostname", "recorded_at") ON TABLE portal.controller_fact TO "portal_provisioner"',
+      'GRANT SELECT ("hold_id", "demo_id", "kind") ON TABLE portal.demo_upgrade_hold TO "portal_provisioner"',
       'GRANT SELECT ("request_id", "demo_id") ON TABLE portal.move_approval TO "portal_provisioner"',
       'GRANT SELECT ON TABLE portal.demo_state_event TO "portal_provisioner"',
       'GRANT INSERT ("demo_id", "sequence", "previous_sequence", "from_state", "to_state", "lease_issued_at", "lease_ends_at", "extension_days") ON TABLE portal.demo_state_event TO "portal_provisioner"',
