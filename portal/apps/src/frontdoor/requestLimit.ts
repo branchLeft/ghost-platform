@@ -14,10 +14,15 @@ import {
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const ACCOUNTS_PER_ADDRESS = 3;
 export const ACCOUNTS_PER_SOURCE = 20;
+/** An IPv6 /48 may ask this many times, whichever /64 in it asks. */
+export const ACCOUNTS_PER_BROAD_SOURCE = 200;
+/**
+ * A sign-up nobody approves holds its place for 30 days, so any one of these three, met every
+ * day, must stay under the number of places.
+ */
 export const SIGNUPS_PER_SOURCE = 10;
+export const SIGNUPS_PER_BROAD_SOURCE = 15;
 export const SIGNUPS_PER_DOMAIN = 10;
-/** An IPv6 /48 may do this many times what one /64 in it may, as for sign-in. */
-export const BROAD_FACTOR = 10;
 /** What each count remembers; past this the oldest is forgotten and no visitor is refused. */
 export const LIMIT_TABLE_SIZE = 100_000;
 
@@ -76,7 +81,9 @@ export interface RequestLimits {
   signup(request: IncomingMessage, address: string, nowMs: number): CountedSignup | TooMany;
 }
 
-export function createRequestLimits(options: { readonly trustedProxies: BlockList }): RequestLimits {
+export function createRequestLimits(options: {
+  readonly trustedProxies: BlockList;
+}): RequestLimits {
   const resolver = createSourceResolver(options.trustedProxies);
   // Addresses are remembered only under a key this process makes and never writes down.
   const secret = randomBytes(32);
@@ -91,9 +98,9 @@ export function createRequestLimits(options: { readonly trustedProxies: BlockLis
     });
   type Count = readonly [ceiling: ReturnType<typeof perDay>, key: string];
 
-  const sources = (limit: number) => {
+  const sources = (limit: number, broadLimit: number) => {
     const narrow = perDay(limit);
-    const broad = perDay(limit * BROAD_FACTOR);
+    const broad = perDay(broadLimit);
     return (request: IncomingMessage): Count[] => {
       const peer = request.socket.remoteAddress;
       const forwarded = request.headers['x-forwarded-for'];
@@ -126,9 +133,9 @@ export function createRequestLimits(options: { readonly trustedProxies: BlockLis
     };
   };
 
-  const accountSources = sources(ACCOUNTS_PER_SOURCE);
+  const accountSources = sources(ACCOUNTS_PER_SOURCE, ACCOUNTS_PER_BROAD_SOURCE);
   const accountAddresses = perDay(ACCOUNTS_PER_ADDRESS);
-  const signupSources = sources(SIGNUPS_PER_SOURCE);
+  const signupSources = sources(SIGNUPS_PER_SOURCE, SIGNUPS_PER_BROAD_SOURCE);
   const signupDomains = perDay(SIGNUPS_PER_DOMAIN);
 
   return {
@@ -140,9 +147,9 @@ export function createRequestLimits(options: { readonly trustedProxies: BlockLis
         : 'skip';
     },
     signup(request, address, nowMs) {
-      const domain = countedDomain(address);
       const counts = signupSources(request);
-      if (domain !== undefined) counts.push([signupDomains, hidden(domain)]);
+      // One inbox at a shared mail service can have any number of `+` addresses.
+      counts.push([signupDomains, hidden(countedDomain(address) ?? countedInbox(address))]);
       return count(counts, nowMs);
     },
   };

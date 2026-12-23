@@ -655,20 +655,21 @@ In one day (24 hours from the first one counted), by `src/frontdoor/requestLimit
 | ---------------------------------- | ----------------------- | --------------- |
 | the inbox asked for                | 3, then stored no more  | not counted     |
 | the visitor's place (/64 or IPv4)  | 20, then `429`          | 10, then `429`  |
-| their IPv6 /48                     | 200, then `429`         | 100, then `429` |
+| their IPv6 /48                     | 200, then `429`         | 15, then `429`  |
 | the email domain they signed in by | not counted             | 10, then `429`  |
 
 - **An inbox past its limit gets the same page as any other**, so the page still tells
   nobody anything. A `+` part, and the dots in a Gmail name, do not make a new inbox.
 - **A request for an account is not counted by email domain**, because anybody can type any
   address: a few made-up ones would shut a whole newsroom out.
-- **A sign-up counts by domain because its address is confirmed.** Ten a day for 30 days,
-  the time a sign-up waits, is 300: one domain, or one place, cannot take the 500 places.
-  Sub-domains count with the domain they belong to. Shared mail services (a list in the file)
-  are not counted as one domain; the place still is.
-- **What this does not stop:** somebody with a whole IPv6 /48, or many places, and a
-  different shared-mail account for each sign-up. Only a warning before the places run out
-  shows that.
+- **A sign-up counts by domain because its address is confirmed.** Sub-domains count with
+  the domain they belong to. At a shared mail service (a list in the file) each inbox
+  counts on its own, `+` parts included in it.
+- **No one place, /48 or domain can take the 500 places.** A sign-up nobody approves waits
+  30 days, so the largest sign-up limit, 15 a day, holds 465 at most. A test reads both
+  numbers from the migrations and fails if a limit outgrows them.
+- **What this does not stop:** somebody with many places and a different inbox or domain
+  for each few sign-ups. Only a warning before the places run out shows that.
 - **A sign-up that took no place is given back**, so somebody can try names.
 
 `FRONTDOOR_TRUSTED_PROXIES` is required: the address the edge connects from, with the
