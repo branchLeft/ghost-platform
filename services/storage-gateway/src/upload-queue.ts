@@ -1,8 +1,9 @@
 /**
  * The places that body-bearing uploads hold while they are received and
- * forwarded. A tenant at its own cap waits, in the order it arrived, for one
- * of its places to free; the wait is bounded in time and in how many may wait
- * for one tenant. The gateway-wide limit refuses at once and never queues.
+ * forwarded. An upload waits when its tenant is at its own cap or the
+ * gateway-wide limit is full; the wait is bounded in time and in how many may
+ * wait for one tenant. A freed place goes to the waiting tenant holding the
+ * fewest, and to the oldest among equals.
  */
 
 /**

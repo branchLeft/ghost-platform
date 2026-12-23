@@ -32,7 +32,7 @@ export interface GatewayServerDeps {
    * signature verifies; then the smaller of this and the tenant's own ceiling applies.
    */
   readonly maxBodyBytes: number;
-  /** Most authenticated body-bearing requests at once; the next is answered 503 unread. */
+  /** Most authenticated body-bearing requests at once; the next waits, then is answered 503 unread. */
   readonly maxConcurrentUploads: number;
   /**
    * Most of those one tenant may hold at once, so that one valid key cannot
@@ -287,8 +287,8 @@ export function createGatewayHandler(
         if (declaredLength !== undefined && declaredLength > capBytes) {
           return refusedWith('body-too-large');
         }
-        // A tenant at its cap waits for a place, bounded in time and number; the
-        // gateway as a whole refuses at once. Nothing is read until a place is held.
+        // With its tenant at its cap, or the gateway full, an upload waits for a
+        // place, bounded in time and number. Nothing is read until a place is held.
         const got = await uploads.acquire(tenant.folder, signal);
         if (!got.granted) {
           return refusedWith(
