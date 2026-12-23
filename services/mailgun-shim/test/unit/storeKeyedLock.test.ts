@@ -212,4 +212,42 @@ describe('registerTenantKeyed judges a row changed between the read and the tran
     other.close();
     store.close();
   });
+
+  it('does not say unchanged for a repeat whose key another writer rotated meanwhile', async () => {
+    const store = createSqliteStore(file);
+    const sites = seedSites(store, 2);
+    const oldKey = sites[0]!.key;
+    const rotatedKey = generateApiKey();
+    const other = createSqliteStore(file);
+    let calls = 0;
+
+    const outcome = store.registerTenantKeyed(
+      {
+        domain: sites[0]!.domain,
+        apiKey: oldKey,
+        senderDomain: 'sender-0.example.com',
+        senderLocalPart: null,
+        rotate: false,
+      },
+      () => {
+        calls += 1;
+        if (calls === 1) {
+          other.registerTenantKeyed({
+            domain: sites[0]!.domain,
+            apiKey: rotatedKey,
+            senderDomain: 'sender-0.example.com',
+            senderLocalPart: null,
+            rotate: true,
+          });
+        }
+      }
+    );
+
+    expect(outcome).toBe('different');
+    expect(calls).toBe(2);
+    expect(await store.verifyTenant(sites[0]!.domain, rotatedKey)).not.toBeNull();
+    expect(await store.verifyTenant(sites[0]!.domain, oldKey)).toBeNull();
+    other.close();
+    store.close();
+  });
 });
