@@ -254,10 +254,14 @@ export function mailSpoolDocument(args: MailSpoolStackArgs): Record<string, Yaml
   };
   for (const uid of uids) {
     const name = mailSpoolNetworkName(uid as TenantUid);
-    networks[name] =
-      form === 'customer'
-        ? { name, internal: true, ipam: { config: [{ subnet: mailSpoolCustomerSubnet(uid) }] } }
-        : { name, internal: true };
+    networks[name] = { name, internal: true };
+    if (form === 'customer') {
+      networks[name] = {
+        name,
+        internal: true,
+        ipam: { config: [{ subnet: mailSpoolCustomerSubnet(uid) }] },
+      };
+    }
     serviceNetworks[name] = { aliases: [MAIL_SPOOL_SERVICE] };
   }
 
@@ -660,10 +664,7 @@ function customerUidOf(name: string): number | undefined {
  * number's, and two ranges that share an address are each refused. Internal
  * is checked per service by checkNetworks, for every network the spool joins.
  */
-function checkCustomerNetworks(
-  topLevel: Record<string, YamlValue>,
-  problems: string[]
-): void {
+function checkCustomerNetworks(topLevel: Record<string, YamlValue>, problems: string[]): void {
   const block = cidrBounds(MAIL_SPOOL_CUSTOMER_RANGE);
   const declared = new Set<number>();
   const placed: { name: string; subnet: string; start: number; end: number }[] = [];

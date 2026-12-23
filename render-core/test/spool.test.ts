@@ -818,8 +818,8 @@ describe('the posture check guards the renderer itself -- source-mutation sabota
     const broken = await sabotagedRender((s) =>
       replaceOrFail(
         s,
-        '[MAIL_SPOOL_DRAIN_TOKEN_KEY]:\n            `\\${${MAIL_SPOOL_DRAIN_TOKEN_KEY}:?set ${MAIL_SPOOL_DRAIN_TOKEN_KEY} in ` +\n            `${MAIL_SPOOL_SECRETS_PATH}}`,',
-        "[MAIL_SPOOL_DRAIN_TOKEN_KEY]: 'hunter2',"
+        '[tokenKey]: `\\${${tokenKey}:?set ${tokenKey} in ${MAIL_SPOOL_SECRETS_PATH}}`,',
+        "[tokenKey]: 'hunter2',"
       )
     );
     expect(() => broken(demoHostArgs())).toThrow(/reference, never a value/);

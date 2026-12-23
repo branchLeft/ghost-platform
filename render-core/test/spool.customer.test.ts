@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
+import { cleanupSabotageTmp, importSabotaged } from './helpers/sourceSabotage.js';
 import type { DigestPinnedRef, Port, TenantUid } from '../src/brand.js';
 import {
   MAIL_SPOOL_DRAIN_NETWORK,
@@ -11,11 +12,16 @@ import {
   renderMailSpoolStack,
   type MailSpoolStackArgs,
 } from '../src/spool.js';
+import * as Spool from '../src/spool.js';
 import type { YamlValue } from '../src/yaml.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEMO_GOLDEN = join(here, 'golden', 'mail-spool-compose.demo1.yml');
 const CUSTOMER_GOLDEN = join(here, 'golden', 'mail-spool-compose.appt1.yml');
+
+afterAll(() => {
+  cleanupSabotageTmp();
+});
 
 const DRAIN_PORT = 8095 as Port;
 const ALL_UIDS = Array.from({ length: 64 }, (_, i) => (30000 + i) as TenantUid);
@@ -52,7 +58,7 @@ function spoolEnvironment(document: Doc): Rec {
   return ((document.services as Rec)['mail-spool'] as Rec).environment as Rec;
 }
 
-describe('the customers\' host spool file', () => {
+describe("the customers' host spool file", () => {
   it('is rendered byte for byte as the committed appt1 golden', () => {
     expect(renderMailSpoolStack(customerArgs())).toBe(readFileSync(CUSTOMER_GOLDEN, 'utf-8'));
   });
@@ -98,13 +104,13 @@ describe('the customers\' host spool file', () => {
   });
 
   it('refuses an unknown form', () => {
-    expect(() =>
-      renderMailSpoolStack(customerArgs({ form: 'appt' as unknown as 'demo' }))
-    ).toThrow(/"demo" or "customer"/);
+    expect(() => renderMailSpoolStack(customerArgs({ form: 'appt' as unknown as 'demo' }))).toThrow(
+      /"demo" or "customer"/
+    );
   });
 });
 
-describe('the posture check on the customers\' form', () => {
+describe("the posture check on the customers' form", () => {
   function refuse(document: Doc, pattern: RegExp): void {
     expect(() => assertSpoolPosture(document, DRAIN_PORT, undefined, 'customer')).toThrow(pattern);
   }
@@ -124,7 +130,10 @@ describe('the posture check on the customers\' form', () => {
   it('refuses a range that is not the one its slot number gives', () => {
     const document = customerDocument();
     networkOf(document, 30005).ipam = { config: [{ subnet: '10.231.204.16/29' }] };
-    refuse(document, /has range 10\.231\.204\.16\/29, but its slot number gives 10\.231\.204\.40\/29/);
+    refuse(
+      document,
+      /has range 10\.231\.204\.16\/29, but its slot number gives 10\.231\.204\.40\/29/
+    );
   });
 
   it('refuses two ranges that share an address', () => {
@@ -178,5 +187,76 @@ describe('the posture check on the customers\' form', () => {
   it('keeps the drain network as it was', () => {
     const document = customerDocument();
     expect((document.networks as Rec)[MAIL_SPOOL_DRAIN_NETWORK]).toBeDefined();
+  });
+});
+
+type SpoolModule = typeof Spool;
+
+/** The same source, with one exact text swapped; a miss fails the test, so a
+ * sabotage that matches nothing can never pass as green. */
+function replaceOrFail(source: string, target: string, replacement: string): string {
+  if (!source.includes(target)) {
+    throw new Error(`sabotage target not found in spool.ts: ${target}`);
+  }
+  return source.replace(target, replacement);
+}
+
+function sabotaged(mutate: (source: string) => string): Promise<SpoolModule> {
+  return importSabotaged<SpoolModule>('spool.ts', mutate);
+}
+
+/** The three slot numbers the range is held to, checked against the given module. */
+function heldNumbers(spool: SpoolModule): void {
+  expect(spool.mailSpoolCustomerSubnet(30000)).toBe('10.231.204.0/29');
+  expect(spool.mailSpoolCustomerSubnet(30001)).toBe('10.231.204.8/29');
+  expect(spool.mailSpoolCustomerSubnet(30063)).toBe('10.231.205.248/29');
+}
+
+describe("source-mutation sabotage of the customers' form", () => {
+  it('RED: a range that moves one step fails the held slot numbers; GREEN: the real one holds them', async () => {
+    const broken = await sabotaged((s) =>
+      replaceOrFail(s, '+ 8 * offset)}/29', '+ 8 * (offset + 1))}/29')
+    );
+    expect(() => heldNumbers(broken)).toThrow(/10\.231\.204\.0\/29/);
+    expect(() => heldNumbers(Spool)).not.toThrow();
+  });
+
+  it('RED: a customer network that is not internal is refused at render time; GREEN: the real one is not', async () => {
+    const broken = await sabotaged((s) =>
+      replaceOrFail(
+        s,
+        '        internal: true,\n        ipam: { config: [{ subnet: mailSpoolCustomerSubnet(uid) }] },',
+        '        ipam: { config: [{ subnet: mailSpoolCustomerSubnet(uid) }] },'
+      )
+    );
+    expect(() => broken.renderMailSpoolStack(customerArgs())).toThrow(/not `internal: true`/);
+    expect(() => Spool.renderMailSpoolStack(customerArgs())).not.toThrow();
+  });
+
+  it('RED: a renderer that writes both drain-token forms is refused at render time; GREEN: the real one is not', async () => {
+    const broken = await sabotaged((s) =>
+      replaceOrFail(
+        s,
+        '[tokenKey]: `\\${${tokenKey}:?set ${tokenKey} in ${MAIL_SPOOL_SECRETS_PATH}}`,',
+        "[tokenKey]: `\\${${tokenKey}:?set ${tokenKey} in ${MAIL_SPOOL_SECRETS_PATH}}`,\n          SHIM_DRAIN_TOKEN: 'sabotaged',"
+      )
+    );
+    expect(() => broken.renderMailSpoolStack(customerArgs())).toThrow(
+      /must not carry SHIM_DRAIN_TOKEN:/
+    );
+    expect(() => Spool.renderMailSpoolStack(customerArgs())).not.toThrow();
+  });
+
+  it('RED: a number outside 30000 to 30063 is refused at render time; GREEN: the real one is not', async () => {
+    const broken = await sabotaged((s) =>
+      replaceOrFail(
+        s,
+        'uid > MAIL_SPOOL_CUSTOMER_LAST_UID',
+        'uid > MAIL_SPOOL_CUSTOMER_LAST_UID + 1'
+      )
+    );
+    const withOutside = customerArgs({ uids: [...ALL_UIDS.slice(0, 63), 30064 as TenantUid] });
+    expect(() => broken.renderMailSpoolStack(withOutside)).toThrow(/is not a slot network/);
+    expect(() => Spool.renderMailSpoolStack(withOutside)).toThrow(/from 30000 to 30063/);
   });
 });
