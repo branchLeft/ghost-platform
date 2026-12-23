@@ -18,7 +18,7 @@ import { createFixture, ORG_A, type Fixture } from './helpers.js';
 // nothing throws, so a sabotage cannot turn into a no-op when the function moves.
 
 const MIGRATION = readFileSync(
-  new URL('../drizzle/0039_erase_unapproved.sql', import.meta.url),
+  new URL('../drizzle/0041_signups_waiting.sql', import.meta.url),
   'utf8'
 );
 const FUNCTION_TEXT = /CREATE (?:OR REPLACE )?FUNCTION portal\.accept_signup[\s\S]*?\n\$\$;/.exec(

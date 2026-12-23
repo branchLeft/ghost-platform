@@ -20,8 +20,13 @@ const MIGRATION = readFileSync(
 );
 const EXPIRY = /CREATE FUNCTION portal\.expire_signups[\s\S]*?\n\$\$;/.exec(MIGRATION)?.[0];
 const SETTLED = /CREATE FUNCTION portal\.erasure_owed_settled[\s\S]*?\n\$\$;/.exec(MIGRATION)?.[0];
+// The sign-up function is read from the migration that last replaced it (0041).
+const SIGNUP_MIGRATION = readFileSync(
+  new URL('../drizzle/0041_signups_waiting.sql', import.meta.url),
+  'utf8'
+);
 const ACCEPT = /CREATE OR REPLACE FUNCTION portal\.accept_signup\(p_subject[\s\S]*?\n\$\$;/.exec(
-  MIGRATION
+  SIGNUP_MIGRATION
 )?.[0];
 const DEMO = /CREATE FUNCTION portal\.demo_request_erasure_owed[\s\S]*?\n\$\$;/.exec(
   MIGRATION

@@ -9,7 +9,7 @@ import { createFixture, type Fixture } from './helpers.js';
 
 const CAP = 500;
 const MIGRATION = readFileSync(
-  new URL('../drizzle/0033_signup_reserved_name.sql', import.meta.url),
+  new URL('../drizzle/0041_signups_waiting.sql', import.meta.url),
   'utf8'
 );
 const FUNCTION_TEXT = /CREATE (?:OR REPLACE )?FUNCTION portal\.accept_signup[\s\S]*?\n\$\$;/.exec(

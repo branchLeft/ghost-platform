@@ -1117,27 +1117,27 @@ node dist/provision/provisionMain.js   # or: pnpm run provision
 Every input is a file named by an environment variable; a secret in argv or in
 the variable itself is refused.
 
-| Variable                                | Holds                                                                                          |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `PORTAL_ADMIN_URL_FILE`                 | administrator connection URL (host and user required)                                          |
-| `PORTAL_TENANT_PASSWORD_FILE`           | password for the tenant login (printable ASCII)                                                |
-| `PORTAL_OWNER_PASSWORD_FILE`            | password for the owner login (printable ASCII)                                                 |
-| `PORTAL_PROVISIONER_PASSWORD_FILE`      | password for the provisioner login (printable ASCII)                                           |
-| `PORTAL_PROSPECT_PASSWORD_FILE`         | optional: password for the prospect login (printable ASCII); see below                         |
-| `PORTAL_CONTROLLER_PASSWORD_FILE`       | password for the controller login (printable ASCII)                                            |
-| `PORTAL_DOCUMENTS_READER_PASSWORD_FILE` | optional: password for the documents reader login (printable ASCII); see below                 |
+| Variable                                | Holds                                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------ |
+| `PORTAL_ADMIN_URL_FILE`                 | administrator connection URL (host and user required)                          |
+| `PORTAL_TENANT_PASSWORD_FILE`           | password for the tenant login (printable ASCII)                                |
+| `PORTAL_OWNER_PASSWORD_FILE`            | password for the owner login (printable ASCII)                                 |
+| `PORTAL_PROVISIONER_PASSWORD_FILE`      | password for the provisioner login (printable ASCII)                           |
+| `PORTAL_PROSPECT_PASSWORD_FILE`         | optional: password for the prospect login (printable ASCII); see below         |
+| `PORTAL_CONTROLLER_PASSWORD_FILE`       | password for the controller login (printable ASCII)                            |
+| `PORTAL_DOCUMENTS_READER_PASSWORD_FILE` | optional: password for the documents reader login (printable ASCII); see below |
 | `PORTAL_PROVISIONING_API_PASSWORD_FILE` | optional: password for the provisioning API login (printable ASCII), as the documents reader's |
-| `PORTAL_MIGRATOR_PASSWORD_FILE`         | password for the migrator login (printable ASCII)                                              |
-| `PORTAL_MIGRATOR_URL_FILE`              | `--migrate-only` only: the migrator login's connection URL, password included                  |
-| `PORTAL_DATABASE_NAME`                  | optional, default `portal`                                                                     |
-| `PORTAL_TENANT_LOGIN`                   | optional, default `portal_tenant_login`                                                        |
-| `PORTAL_OWNER_LOGIN`                    | optional, default `portal_owner_login`                                                         |
-| `PORTAL_PROVISIONER_LOGIN`              | optional, default `portal_provisioner_login`                                                   |
-| `PORTAL_PROSPECT_LOGIN`                 | optional, default `portal_prospect_login`                                                      |
-| `PORTAL_CONTROLLER_LOGIN`               | optional, default `portal_controller_login`                                                    |
-| `PORTAL_DOCUMENTS_READER_LOGIN`         | optional, default `portal_documents_reader_login`                                              |
-| `PORTAL_PROVISIONING_API_LOGIN`         | optional, default `portal_provisioning_api_login`                                              |
-| `PORTAL_MIGRATOR_LOGIN`                 | optional, default `portal_migrator_login`                                                      |
+| `PORTAL_MIGRATOR_PASSWORD_FILE`         | password for the migrator login (printable ASCII)                              |
+| `PORTAL_MIGRATOR_URL_FILE`              | `--migrate-only` only: the migrator login's connection URL, password included  |
+| `PORTAL_DATABASE_NAME`                  | optional, default `portal`                                                     |
+| `PORTAL_TENANT_LOGIN`                   | optional, default `portal_tenant_login`                                        |
+| `PORTAL_OWNER_LOGIN`                    | optional, default `portal_owner_login`                                         |
+| `PORTAL_PROVISIONER_LOGIN`              | optional, default `portal_provisioner_login`                                   |
+| `PORTAL_PROSPECT_LOGIN`                 | optional, default `portal_prospect_login`                                      |
+| `PORTAL_CONTROLLER_LOGIN`               | optional, default `portal_controller_login`                                    |
+| `PORTAL_DOCUMENTS_READER_LOGIN`         | optional, default `portal_documents_reader_login`                              |
+| `PORTAL_PROVISIONING_API_LOGIN`         | optional, default `portal_provisioning_api_login`                              |
+| `PORTAL_MIGRATOR_LOGIN`                 | optional, default `portal_migrator_login`                                      |
 
 The seven logins must differ. A full run needs the tenant, owner, provisioner,
 controller and migrator password files: a run without one is refused rather than
