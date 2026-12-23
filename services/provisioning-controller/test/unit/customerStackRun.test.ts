@@ -10,6 +10,8 @@ import { FAKE_HOST, Workdir } from '../support/workdir.js';
 const HERALD = {
   tenant_id: '22222222-2222-4222-8222-222222222222',
   tenant_name: 'the-herald',
+  publication_name: 'PLACEHOLDER Hérald & Co',
+  tagline: 'PLACEHOLDER “tagline”',
   kind: 'REAL',
   host: 'app-t1',
   slot: 7,
@@ -26,6 +28,8 @@ const TRIBUNE = {
   ...HERALD,
   tenant_id: '33333333-3333-4333-8333-333333333333',
   tenant_name: 'the-tribune',
+  publication_name: null,
+  tagline: null,
   slot: 3,
   state_folder: 'Ab1Cd2Ef3Gh4',
   media_folder: 'tribune-media-opaque',
@@ -257,8 +261,11 @@ describe('a database customer is built from its own register row', () => {
       colour: 'a',
       name: 'the-herald',
       site_url: 'https://the-herald.sites.publicpress.co.uk',
-      site_title: 'the-herald',
+      site_title: 'PLACEHOLDER Hérald & Co',
+      tagline: 'PLACEHOLDER “tagline”',
     });
+    // The customer's words go to the host and are in no result or event line.
+    expect(JSON.stringify(outcome)).not.toContain('PLACEHOLDER');
   });
 
   it('gives two customers in the register their own database names, and never the other’s row', async () => {
@@ -283,7 +290,13 @@ describe('a database customer is built from its own register row', () => {
     expect(herald.environment['url']).toBe('https://the-herald.sites.publicpress.co.uk');
     expect(tribune.environment['url']).toBe('https://the-tribune.sites.publicpress.co.uk');
     expect(tribune.environment['storage__media__metricsTenant']).toBe('app-t1-3');
-    expect(await readJson('owner-app-t1-3.json')).toMatchObject({ name: 'the-tribune' });
+    // A row with no words of its own: titled with the slug, and no tagline key is sent.
+    expect(await readJson('owner-app-t1-3.json')).toEqual({
+      colour: 'a',
+      name: 'the-tribune',
+      site_url: 'https://the-tribune.sites.publicpress.co.uk',
+      site_title: 'the-tribune',
+    });
   });
 
   it('gives two customers on the one shared bucket their own folder and sender, and sends each its own secrets template', async () => {

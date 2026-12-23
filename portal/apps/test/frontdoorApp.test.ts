@@ -1,7 +1,7 @@
 import { request as httpRequest, createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { DemoRequestInput } from 'ghost-platform-portal-data/prospect';
+import type { DemoRequestInput, SiteWordsInput } from 'ghost-platform-portal-data/prospect';
 import * as app from '../src/frontdoor/app.js';
 import { createFrontDoor, type FrontDoorOptions } from '../src/frontdoor/app.js';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../src/contentSecurityPolicy.js';
@@ -24,7 +24,7 @@ let server: Server;
 let origin: string;
 let submitted: DemoRequestInput[];
 let ended: string[];
-let signedUp: { subject: string; name: string }[];
+let signedUp: { subject: string; name: string; site: SiteWordsInput }[];
 let session: () => Promise<typeof SIGNED_IN | undefined>;
 let handler: (
   req: import('node:http').IncomingMessage,
@@ -48,8 +48,8 @@ function options(
         ended.push(address);
         return Promise.resolve({ demoId: 'demo-id' });
       },
-      signUp: (subject, name) => {
-        signedUp.push({ subject, name });
+      signUp: (subject, name, site) => {
+        signedUp.push({ subject, name, site });
         return Promise.resolve('created');
       },
     },
@@ -209,14 +209,21 @@ describe('the sign-up route through the server', () => {
     expect(signedUp).toEqual([]);
   });
 
-  it('passes the session subject and the name, and nothing else a visitor sends', async () => {
+  it('passes the session subject, the name and the words, and nothing else a visitor sends', async () => {
     signedUp = [];
     const hostile =
-      'name=nice-name&subject=another-subject&host=app-t1&slot=3&tier=ESSENTIAL&ring=entry' +
+      'name=nice-name&publicationName=Caf%C3%A9+PLACEHOLDER&tagline=100%25+%26+more' +
+      '&subject=another-subject&host=app-t1&slot=3&tier=ESSENTIAL&ring=entry' +
       '&organisation=org-a&zitadelOrgId=org-a&tenantId=81000000-0000-4000-8000-000000000001&kind=DEMO';
     const reply = await postSignup({ origin }, hostile);
     expect(reply.status).toBe(200);
-    expect(signedUp).toEqual([{ subject: SIGNED_IN.subject, name: 'nice-name' }]);
+    expect(signedUp).toEqual([
+      {
+        subject: SIGNED_IN.subject,
+        name: 'nice-name',
+        site: { publicationName: 'Café PLACEHOLDER', tagline: '100% & more' },
+      },
+    ]);
   });
 
   it('answers 401 and records nothing when nobody is signed in', async () => {

@@ -81,7 +81,14 @@ export class RegisterTenantEntryInputs implements TenantEntryInputs {
         `${request.id}: the register row holds no slug to name the site`
       );
     }
-    return { colour: 'a', name: row.slug, siteUrl, siteTitle: row.slug };
+    return {
+      colour: 'a',
+      name: row.slug,
+      siteUrl,
+      // A tenant whose sign-up held no publication name is titled with its slug.
+      siteTitle: row.publicationName ?? row.slug,
+      ...(row.tagline !== undefined && { tagline: row.tagline }),
+    };
   }
 
   /** The tenant's row, for a step whose slot the row must place: refused by name when it does not. */

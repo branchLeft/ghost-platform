@@ -750,9 +750,16 @@ describe('the statements the command writes', () => {
     expect(grantStatements(table, names, 14, (p) => p !== 'tenantRole')).toEqual([
       'GRANT INSERT, SELECT ON TABLE portal.tenant_register TO "portal_owner"',
     ]);
-    expect(() => grantStatements({ ...table, identity: 'portal.x; DROP' }, names, 14)).toThrow(
-      'not a plain manifest identity'
-    );
+    const texts = (count: number): string =>
+      `portal.x(${Array<string>(count).fill('pg_catalog.text').join(',')})`;
+    for (const identity of ['portal.x; DROP', texts(3), texts(5), 'portal.x(pg_catalog.int4)']) {
+      expect(() => grantStatements({ ...table, identity }, names, 14)).toThrow(
+        'not a plain manifest identity'
+      );
+    }
+    for (const identity of ['portal.x()', texts(1), texts(2), texts(4)]) {
+      expect(() => grantStatements({ ...table, identity }, names, 14)).not.toThrow();
+    }
     expect(() => ident('Upper')).toThrow('not a plain identifier');
   });
 

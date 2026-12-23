@@ -21,6 +21,7 @@ import { SUPPORT_ACCESS_STATES, SUPPORT_LANES, SUPPORT_REQUEST_STATUSES } from '
 import { ERASURE_STATUSES } from './tenantErasure.js';
 import { TENANT_KINDS } from './tenantKind.js';
 import { BILLING_REFERENCE_PATTERN, CARD_NUMBER_LIKE_PATTERN, PAYMENT_STATES } from './billing.js';
+import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from './siteWords.js';
 import { TENANT_NAME_PATTERN } from './tenantName.js';
 import {
   APP_HOST_PORT_MAX,
@@ -135,6 +136,10 @@ export const tenantRegister = portal
       mailEnabled: boolean('mail_enabled').notNull().default(true),
       backupsEnabled: boolean('backups_enabled').notNull().default(true),
       mediaMode: text('media_mode').notNull().default('gateway'),
+      // The customer's own words for their site, from the sign-up (`siteWords.ts`): its
+      // title, and a tagline they may leave out. Null for a tenant made without them.
+      publicationName: text('publication_name'),
+      tagline: text('tagline'),
     },
     (table) => [
       check(
@@ -219,6 +224,14 @@ export const tenantRegister = portal
       check(
         'tenant_register_tenant_name_shape',
         sql`${table.tenantName} ~ ${sql.raw(`'${TENANT_NAME_PATTERN}'`)}`
+      ),
+      check(
+        'tenant_register_publication_name_shape',
+        sql`char_length(${table.publicationName}) <= ${sql.raw(String(PUBLICATION_NAME_MAX))} AND ${table.publicationName} ~ ${sql.raw(`'${SITE_WORDS_PATTERN}'`)}`
+      ),
+      check(
+        'tenant_register_tagline_shape',
+        sql`char_length(${table.tagline}) <= ${sql.raw(String(TAGLINE_MAX))} AND ${table.tagline} ~ ${sql.raw(`'${SITE_WORDS_PATTERN}'`)}`
       ),
       pgPolicy('tenant_isolation', {
         as: 'permissive',
