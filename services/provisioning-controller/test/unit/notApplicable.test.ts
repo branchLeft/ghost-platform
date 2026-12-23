@@ -98,6 +98,38 @@ describe('the plan: a step the register makes not apply', () => {
     ).toEqual([['publish-mail-dns', 'mail-off']]);
   });
 
+  it('turns the mail DNS step off for a customer whose every name is one label under the sites zone', async () => {
+    const steps = await planFor({ ...ENTRY, hostnames: ['the-herald.sites.publicpress.co.uk'] });
+    const mail = steps.find((s) => s.id === 'publish-mail-dns');
+    expect(mail?.notApplicable).toBe('shared-mail-key');
+    expect(mail?.inputs['notApplicable']).toBe('shared-mail-key');
+    expect(steps.find((s) => s.id === 'publish-hostnames')?.notApplicable).toBeUndefined();
+  });
+
+  it.each([
+    ['a custom domain', ['the-herald.example.invalid']],
+    [
+      'a mix of ours and a custom domain',
+      ['the-herald.sites.publicpress.co.uk', 'the-herald.example.invalid'],
+    ],
+    ['two labels under the zone', ['a.b.sites.publicpress.co.uk']],
+    ['the zone itself', ['sites.publicpress.co.uk']],
+    ['a name that goes on past the zone', ['x.sites.publicpress.co.uk.example']],
+    ['a name that only ends with the zone', ['xsites.publicpress.co.uk']],
+  ])('keeps the mail DNS step applicable for %s', async (_name, hostnames) => {
+    const steps = await planFor({ ...ENTRY, hostnames });
+    expect(steps.find((s) => s.id === 'publish-mail-dns')?.notApplicable).toBeUndefined();
+  });
+
+  it('gives mail off precedence over the shared key', async () => {
+    const steps = await planFor({
+      ...ENTRY,
+      mail: false,
+      hostnames: ['the-herald.sites.publicpress.co.uk'],
+    });
+    expect(steps.find((s) => s.id === 'publish-mail-dns')?.notApplicable).toBe('mail-off');
+  });
+
   it('names the placeholder secrets in the media step and carries no value', async () => {
     const steps = await planFor(PRIVATE);
     const media = steps.find((s) => s.id === 'mint-media-credential');

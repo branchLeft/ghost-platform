@@ -93,6 +93,19 @@ function buildVideoAudioRefusedError(GhostErrors) {
   });
 }
 
+// A file that is not a picture the image check can decode, on a tier that
+// accepts only images. Declined by what it is, before anything is hashed. The
+// wording is a placeholder the owner replaces.
+const NOT_IMAGE_REFUSED_MESSAGE = 'NOT_IMAGE_REFUSED_MESSAGE_PLACEHOLDER';
+const NOT_IMAGE_REFUSED_CONTEXT = 'NOT_IMAGE_REFUSED_CONTEXT_PLACEHOLDER';
+
+function buildNotImageRefusedError(GhostErrors) {
+  return new GhostErrors.UnsupportedMediaTypeError({
+    message: NOT_IMAGE_REFUSED_MESSAGE,
+    context: NOT_IMAGE_REFUSED_CONTEXT,
+  });
+}
+
 // The upload-name tables (promised names and lapses) are full, or a file's
 // promised name lapsed before it was saved. Nothing about the bytes was
 // judged, and the import can be run again, so it is a 503 and not a 415.
@@ -128,6 +141,9 @@ module.exports = {
   buildVerdictPendingError,
   buildUncheckableError,
   buildVideoAudioRefusedError,
+  buildNotImageRefusedError,
+  NOT_IMAGE_REFUSED_MESSAGE,
+  NOT_IMAGE_REFUSED_CONTEXT,
   GENERIC_CONTEXT,
   UNCONFIGURED_MESSAGE,
   UNCONFIGURED_CONTEXT,

@@ -4,23 +4,16 @@ const { VerdictQueue } = require('./queue');
 const { createAuthenticator, loadVerifyKey } = require('./auth');
 const { startLocalSocket } = require('./local-socket');
 const { startInbound } = require('./inbound');
-const { ensureTlsIdentity } = require('./tls-identity');
 const { HostMetrics } = require('./metrics');
 const { startTextfileExport } = require('../src/metrics');
 
 // Wires the host end together. It builds no client of any kind: the only
-// sockets it ever has are the two it listens on. Behaviour: verdict-host.md.
+// sockets it ever has are the two unix sockets it listens on. Behaviour:
+// verdict-host.md.
 
 const SWEEP_INTERVAL_MS = 5000;
 
 async function startVerdictHost(config, { logger = console, now = Date.now, egressRefused } = {}) {
-  // First, so a refused identity leaves nothing open. The key stays in this
-  // function: only the pin leaves it.
-  const identity =
-    config.tlsCertFile === undefined
-      ? null
-      : ensureTlsIdentity({ certFile: config.tlsCertFile, keyFile: config.tlsKeyFile, now });
-
   const queue = new VerdictQueue({
     journalFile: config.journalFile,
     now,
@@ -50,10 +43,10 @@ async function startVerdictHost(config, { logger = console, now = Date.now, egre
   const inbound = await startInbound({
     queue,
     authenticate,
-    host: config.inboundHost,
-    port: config.inboundPort,
+    socketPath: config.inboundSocketPath,
+    socketUid: config.socketUid,
+    hopGid: config.hopGid,
     holdMs: config.holdMs,
-    tls: identity === null ? null : { cert: identity.certificatePem, key: identity.privateKeyPem },
     now,
     logger,
     count: (family, value) => metrics.count(family, value),
@@ -68,7 +61,6 @@ async function startVerdictHost(config, { logger = console, now = Date.now, egre
     metrics,
     local,
     inbound,
-    tlsPin: identity === null ? undefined : identity.pin,
     async stop() {
       clearInterval(sweeper);
       stopExport();

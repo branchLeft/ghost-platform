@@ -74,9 +74,10 @@ summary 1 as-wanted, 1 would-create, 1 differs
 ```
 
 Exit status: 0 every object is as wanted; 3 something would be created or differs
-(on an instance nobody has set up, every object would be created, so the first
-check exits 3); 4 the instance could not be read (stderr says the status or that
-there was no answer, never a path); 2 the command line or configuration is
+(on an instance nobody has set up, every object would be created except the two
+sign-up settings, which differ, so the first check exits 3); 4 the instance could
+not be read (stderr says the status or that there was no answer, never a path); 2
+the command line or configuration is
 unusable. It runs the reconciler itself against a client that reads the instance
 and stops every write, so what it says is what a run would decide; any client
 method not named as a read is stopped by default.
@@ -254,13 +255,27 @@ invitation email, follow it to set a password, and sign in to the portal as that
 login. Their sign-up login is not a way into the portal. They now hold two
 passwords for the same address.
 
-**Registration policy.** Zitadel's default login policy has self-registration on
-for every organisation (read on v4.19.4). Pinning it (off at the instance default,
-on only in `branchleft-prospects`) is not done here: it is a read-modify-write of
-the whole instance policy through the admin API plus a custom policy for the
-prospect organisation, both accepted by v4.19.4, and whether the sign-in page then
-shows or hides registration cannot be checked without the sign-in service's own
-pages.
+**Sign-up forms are off.** The reconciler sets two things before it makes any
+organisation or user: the default login policy's `allowRegister` is false, and the
+instance restriction `disallowPublicOrgRegistration` is true. Accounts are made for
+approved customers, by the step that attaches a customer to their site; the sign-in
+service's own sign-up forms are not used. Both settings sit together as
+`SIGN_UP_FORMS_OFF` in `src/desired.ts`, so a later change to either is one deliberate
+edit there.
+
+- **The login policy write replaces the whole policy.** The reconciler reads it and
+  sends back every request field exactly as read (the list is typed over every
+  field of the policy), changing only `allowRegister`. Fields the read carries that
+  the request does not take (details, isDefault, the second and multi factors, the
+  identity providers) are not sent.
+- **The restriction write sends only its flag.** An absent allowed-languages list
+  leaves the languages as they are (v4.19.4 `language_converter.go`).
+- **No organisation has a login policy of its own.** Neither the reconciler nor
+  `attach` creates one, so every organisation follows the default.
+- **The prospect organisation follows the default too.** `branchleft-prospects` has
+  no policy of its own, so with the default closed, self-registration into it is
+  closed as well. Whether the front door needs that is not decided here.
+- The check reports each setting as `differs` until it is set, and writes nothing.
 
 ## Outbound mail
 

@@ -265,7 +265,7 @@ describe('renderSettings() — codeInjection continuously reconciled', () => {
     }
   );
 
-  // The owner's wording, recorded verbatim on workspace issue 5356: "Published on PublicPress.
+  // The owner's wording, recorded verbatim in the owner's ruling: "Published on PublicPress.
   // Powered by Ghost." with hyperlinks on PublicPress and Ghost. Written out here, not read
   // back from the constant, so a change to the constant is a change to this test.
   const OWNER_CREDIT_SEGMENTS = [
