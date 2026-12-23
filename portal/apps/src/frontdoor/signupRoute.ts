@@ -108,7 +108,9 @@ const TAGLINE_INVALID = form(
 const NAME_UNAVAILABLE = form(SIGNUP_NAME_FIELD, 'That name is not available. Try another.');
 const ALREADY_OPEN =
   '<h1>You have already signed up.</h1><p>Your sign-up is with us and your name is held. There is nothing more to do here.</p>';
-const ERASURE_OWED = '<h1>SIGNUP_ERASURE_OWED_HEADING</h1><p>SIGNUP_ERASURE_OWED_BODY</p>';
+const ERASURE_OWED =
+  '<h1>You asked us to erase your data.</h1>' +
+  '<p>We have not finished yet. Until we have, you cannot sign up again with this log-in.</p>';
 const BUSY =
   "<h1>We can't take new sign-ups right now.</h1>" +
   "<p>While we're delighted that so many people are interested, we can't keep up with demand right now. " +

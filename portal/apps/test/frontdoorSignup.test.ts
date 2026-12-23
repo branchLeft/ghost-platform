@@ -211,7 +211,7 @@ describe('the sign-up route', () => {
       deps(new SignupErasureOwedError())
     );
     expect(response.status).toBe(409);
-    expect(response.body).toContain('SIGNUP_ERASURE_OWED_BODY');
+    expect(response.body).toContain(words['paid-owed.2']);
     expect(response.body).not.toContain('nice-name');
   });
 

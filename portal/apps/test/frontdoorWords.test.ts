@@ -5,6 +5,7 @@ import {
   NoDemoToEndError,
   SignupAlreadyOpenError,
   SignupCapacityError,
+  SignupErasureOwedError,
   TenantNameTakenError,
 } from 'ghost-platform-portal-data/prospect';
 import { ACCOUNT_RECEIVED, renderAccountForm } from '../src/frontdoor/accountPage.js';
@@ -157,6 +158,11 @@ describe('the front door pages say what the owner approved', () => {
     expect(seen(ACCOUNT_RECEIVED)).toBe(
       said('account.sent.heading', 'account.sent.body', 'account.sent.again')
     );
+  });
+
+  it('the page for somebody whose erasure is not finished', async () => {
+    const page = await signUp('POST', new SignupErasureOwedError());
+    expect(seen(page)).toBe(said('paid-owed.1', 'paid-owed.2'));
   });
 
   it('the page for a full register, with each place to follow behind its logo', async () => {
