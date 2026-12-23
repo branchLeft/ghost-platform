@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import type { Tx } from '../db.js';
 import { moveApproval } from '../schema.js';
+import { lockDemoHold } from '../upgradeHold.js';
 
 /**
  * The portal's writes of portal.move_approval, the only table the owner login writes for a
@@ -53,6 +54,9 @@ export function wholeSeconds(at: Date): Date {
  * transaction. Returns the number of live rows ended (0 or 1).
  */
 export async function recordMoveApprovalIn(tx: Tx, input: MoveApprovalInput): Promise<number> {
+  // The demo's lock first, as holds and erasures take it: a caller that has locked a tenant's register
+  // row already must not wait for it the other way round. Reentrant within the caller's transaction.
+  await lockDemoHold(tx, input.demoId);
   // A repeated click on an approval already written: nothing ends and nothing is written again.
   const [same] = await tx
     .select({ approvalId: moveApproval.approvalId })

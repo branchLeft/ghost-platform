@@ -99,7 +99,7 @@ import {
 import { mintMediaFolder } from '../mediaFolder.js';
 import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
 import { endMoveApprovalIn, recordMoveApprovalIn, type MoveApprovalInput } from './moveApproval.js';
-import { openHoldId } from '../upgradeHold.js';
+import { lockDemoHold, openHoldId } from '../upgradeHold.js';
 import {
   EntryRefusedError,
   type RegisterAndPlaceOutcome,
@@ -776,6 +776,9 @@ export class OwnerDb {
           const { approval: recorded } = await recordApprovalIn(tx, wanted);
           return { approval: recorded, placement: null, facts: null };
         }
+        // A move's demo lock comes before the register row is locked below: a hold and an erasure
+        // take the demo's lock first, then write rows that name the register, so the order is the same.
+        if (move !== undefined) await lockDemoHold(tx, move.demoId);
         // Held to the end of the transaction. Taken before anything is read, so
         // what is counted and numbered below is what the next caller will see.
         await tx.execute(sql`SELECT pg_advisory_xact_lock(${PLACEMENT_LOCK_KEY}::bigint)`);
