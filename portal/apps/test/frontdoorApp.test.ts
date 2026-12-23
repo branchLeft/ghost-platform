@@ -17,7 +17,7 @@ type AppModule = typeof app;
 const SOURCE = 'frontdoor/app.ts';
 const ORIGIN_CHECK = "if (method === 'POST' && request.headers.origin !== options.publicOrigin) {";
 const SIGNED_IN = { subject: 'subject-prospect', address: 'prospect@example.test' };
-const FORM = 'publicationName=PUBLICATION_NAME&outletType=outlet-type&newToGhost=yes';
+const FORM = `go=send&publicationName=PUBLICATION_NAME&description=${'D'.repeat(100)}&outletType=local-news&newToGhost=yes`;
 
 interface Reply {
   readonly status: number;
@@ -67,7 +67,9 @@ function options(
     choices: {
       themes: [],
       fonts: [],
-      outletTypes: [{ slug: 'outlet-type', label: 'OUTLET_TYPE_LABEL' }],
+      outletTypes: [{ slug: 'local-news', label: 'OUTLET_TYPE_LABEL' }],
+      platforms: [],
+      logos: true,
     },
     logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
     ...overrides,

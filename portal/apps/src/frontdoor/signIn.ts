@@ -51,7 +51,7 @@ export function createFrontDoorSignIn(
     fetch: options.fetch,
     cookiePrefix: 'frontdoor',
     secureCookies: config.secureCookies,
-    title: 'FRONT_DOOR_TITLE',
+    title: 'PublicPress',
     nav: [],
     signOutLabel: 'SIGN_OUT',
     bind: () => Promise.resolve(true),

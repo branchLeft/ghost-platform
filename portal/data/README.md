@@ -757,8 +757,12 @@ allocations; and the provisioner's `UPDATE` and `DELETE` refused with `42501`.
 
 A prospect who has signed in through the identity service submits one request
 at the front door: the answers to the onboarding form, the address the identity
-service verified, the exact wording of the consent and of the sign-in
-limitation explainer as it was shown, and the database's own time. The
+service verified, the exact wording of the sign-in limitation explainer as it
+was shown, and the database's own time. The exact wording of the consent to be
+contacted is recorded only when the prospect ticked it: a null there means they
+did not agree, and nobody may contact them on the strength of the request.
+Requests from before the form had a box to tick were set to null by the
+migration that allows it. The
 lifecycle design (`ghost-platform-docs/19-try-it-now-design/12-demo-lifecycle.html`,
 sections 05 to 07) owns the design; this is the owner side's record of it.
 `portal.demo_request` holds it, one row per request, keyed on the opaque demo id
@@ -826,6 +830,10 @@ characters. `src/demoRequest.ts` holds each pattern once and parses a
 submission to a typed `InvalidDemoRequestError` that names the field and never
 the value. The lists the slugs belong to (the curated themes, the font subset,
 the outlet types) are the application's; the table fixes only their shape.
+`outlet_type_other` is the kind of publication in the prospect's own words, up to
+100 characters, kept only with the outlet type `other`. `import_source` holds the
+slug of a platform on the form's list, or, for one that is not on it, the
+prospect's own words. Both are part of the one row, so they live and go with it.
 The logo itself is not stored here: the hash is of an image the safety service
 has passed.
 

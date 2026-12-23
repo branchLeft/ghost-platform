@@ -3,6 +3,7 @@ import {
   CURATED_FONTS,
   CURATED_OUTLET_TYPES,
   CURATED_THEMES,
+  OTHER,
   isListed,
   type CuratedChoice,
 } from './curatedLists.js';
@@ -19,6 +20,7 @@ export const SUBJECT_MAX = 255;
 export const NAME_MAX = 100;
 export const DESCRIPTION_MAX = 500;
 export const IMPORT_SOURCE_MAX = 100;
+export const OUTLET_TYPE_OTHER_MAX = 100;
 export const WORDING_MAX = 2000;
 /** A choice from a curated list is held as its slug; the list itself is the application's. */
 export const SLUG_PATTERN = '^[a-z0-9-]{1,40}$';
@@ -57,13 +59,15 @@ export interface DemoRequestInput {
   theme?: string | undefined;
   font?: string | undefined;
   newToGhost: boolean;
-  /** Where the prospect is importing from; absent when nothing is. */
+  /** Where the prospect is importing from: a listed platform's slug or their own words; absent when nothing is. */
   importSource?: string | undefined;
   outletType: string;
+  /** The kind of publication in their own words; kept only with the outlet type `other`. */
+  outletTypeOther?: string | undefined;
   /** The hash of a logo the safety service has passed; absent when there is none. */
   logoHash?: string | undefined;
-  /** The consent wording exactly as it was shown. */
-  consentWording: string;
+  /** The consent wording exactly as it was shown, when the prospect ticked it; absent when they did not. */
+  consentWording?: string | undefined;
   /** The sign-in limitation explainer exactly as it was shown. */
   explainerWording: string;
 }
@@ -81,8 +85,10 @@ export interface DemoRequestView {
   newToGhost: boolean;
   importSource: string | null;
   outletType: string;
+  outletTypeOther: string | null;
   logoHash: string | null;
-  consentWording: string;
+  /** What the prospect agreed to be contacted under; null when they did not agree. */
+  consentWording: string | null;
   explainerWording: string;
   submittedAt: Date;
 }
@@ -121,6 +127,7 @@ export function deriveRequestView(row: typeof demoRequest.$inferSelect): DemoReq
     newToGhost: row.newToGhost,
     importSource: row.importSource,
     outletType: row.outletType,
+    outletTypeOther: row.outletTypeOther,
     logoHash: row.logoHash,
     consentWording: row.consentWording,
     explainerWording: row.explainerWording,
@@ -227,8 +234,9 @@ export function parseVerifiedAddress(value: unknown): string {
 export function parseDemoRequest(input: DemoRequestInput): NewDemoRequest {
   const address = parseVerifiedAddress(input.verifiedAddress);
   if (typeof input.newToGhost !== 'boolean') throw new InvalidDemoRequestError('newToGhost');
-  const consent = text('consentWording', input.consentWording, WORDING_MAX, true, true)!;
+  const consent = text('consentWording', input.consentWording, WORDING_MAX, false, true);
   const explainer = text('explainerWording', input.explainerWording, WORDING_MAX, true, true)!;
+  const outletType = listed('outletType', input.outletType, CURATED_OUTLET_TYPES, true)!;
   return {
     verifiedSubject: text('verifiedSubject', input.verifiedSubject, SUBJECT_MAX, true)!,
     verifiedAddress: address,
@@ -239,7 +247,11 @@ export function parseDemoRequest(input: DemoRequestInput): NewDemoRequest {
     font: listed('font', input.font, CURATED_FONTS, false),
     newToGhost: input.newToGhost,
     importSource: text('importSource', input.importSource, IMPORT_SOURCE_MAX, false),
-    outletType: listed('outletType', input.outletType, CURATED_OUTLET_TYPES, true)!,
+    outletType,
+    outletTypeOther:
+      outletType === OTHER
+        ? text('outletTypeOther', input.outletTypeOther, OUTLET_TYPE_OTHER_MAX, false)
+        : null,
     logoHash: shaped('logoHash', input.logoHash, LOGO_HASH, false),
     consentWording: consent,
     explainerWording: explainer,

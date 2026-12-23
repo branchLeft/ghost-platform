@@ -254,6 +254,8 @@ const SIGNUP_EXPIRY_OWN_RECORDS = '0034_signup_expiry_own_records';
 const SIGNUP_RUNNING_TRIAL = '0035_signup_running_trial';
 /** A stranger's request for an account, which waits here until it is handled. */
 const ACCOUNT_REQUEST = '0037_account_request';
+/** A trial request holds the consent wording only when the prospect ticked it, and the kind in their words. */
+const FORM_ANSWERS = '0038_demo_request_form_answers';
 /**
  * The first move-approval tables, and the replacement that drops and remakes
  * them. A server at the first is what the replacement is applied to, so both
@@ -2607,6 +2609,11 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         replaces: 'index portal.demo_request_verified_address_unique',
         lines: [],
       },
+      {
+        since: FORM_ANSWERS,
+        replaces: 'column consent_wording text',
+        lines: [`column consent_wording text notnull=false ${PLAIN}`],
+      },
     ],
     added: [
       {
@@ -2617,6 +2624,14 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'index portal.demo_request_one_open_claim_per_address CREATE UNIQUE INDEX ' +
             'demo_request_one_open_claim_per_address ON portal.demo_request USING btree ' +
             '(verified_address) WHERE claim_open',
+        ],
+      },
+      {
+        since: FORM_ANSWERS,
+        lines: [
+          `column outlet_type_other text notnull=false ${PLAIN}`,
+          'constraint demo_request_outlet_type_other_length CHECK (((outlet_type_other IS NULL) OR ' +
+            '((char_length(outlet_type_other) >= 1) AND (char_length(outlet_type_other) <= 100))))',
         ],
       },
     ],

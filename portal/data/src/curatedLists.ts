@@ -1,34 +1,69 @@
 /**
  * The curated lists the front door offers: a theme from the curated set, a
- * font from the subset, an outlet type. A choice is held as its slug. The
- * table fixes only the slug's shape, so membership is enforced by
- * parseDemoRequest in demoRequest.ts.
+ * font from the subset, an outlet type, the platform somebody is moving from.
+ * A choice is held as its slug. The table fixes only the slug's shape, so
+ * membership is enforced by parseDemoRequest in demoRequest.ts.
  *
- * The members below are PLACEHOLDERS until the owner rules on the curated set, the
- * font subset and the outlet types. Every label and the landing text are
- * ALL_CAPS placeholders: no reader-facing wording without the owner's authorisation.
+ * The themes, the fonts and the outlet types are the owner's, names and order. A
+ * label the owner has not written yet is an ALL_CAPS placeholder, and so is the
+ * landing text.
  */
 
 export interface CuratedChoice {
   /** The slug the record holds; it matches the table's slug shape. */
   readonly slug: string;
-  /** An ALL_CAPS placeholder until the wording is authorised. */
+  /** The owner's words, or an ALL_CAPS placeholder until they are written. */
   readonly label: string;
 }
 
+/** The choice, last on its list, that asks for the visitor's own words. */
+export const OTHER = 'other';
+
 export const CURATED_THEMES: readonly CuratedChoice[] = [
-  { slug: 'theme-one', label: 'THEME_ONE_LABEL' },
-  { slug: 'theme-two', label: 'THEME_TWO_LABEL' },
+  { slug: 'casper', label: 'Casper' },
+  { slug: 'source', label: 'Source' },
+  { slug: 'london', label: 'London' },
+  { slug: 'ruby', label: 'Ruby' },
+  { slug: 'edition', label: 'Edition' },
+  { slug: 'digest', label: 'Digest' },
+  { slug: 'bulletin', label: 'Bulletin' },
+  { slug: 'journal', label: 'Journal' },
+  { slug: 'headline', label: 'Headline' },
+  { slug: 'solo', label: 'Solo' },
+  { slug: 'episode', label: 'Episode' },
+  { slug: 'starter', label: 'Starter' },
 ];
 
 export const CURATED_FONTS: readonly CuratedChoice[] = [
-  { slug: 'font-one', label: 'FONT_ONE_LABEL' },
-  { slug: 'font-two', label: 'FONT_TWO_LABEL' },
+  { slug: 'inter', label: 'Inter' },
+  { slug: 'lora', label: 'Lora' },
+  { slug: 'eb-garamond', label: 'EB Garamond' },
+  { slug: 'mulish', label: 'Mulish' },
+  { slug: 'jetbrains-mono', label: 'JetBrains Mono' },
+  { slug: 'source-serif-4', label: 'Source Serif 4' },
+  { slug: 'ibm-plex-sans', label: 'IBM Plex Sans' },
+  { slug: 'ibm-plex-serif', label: 'IBM Plex Serif' },
+  { slug: 'ibm-plex-mono', label: 'IBM Plex Mono' },
+  { slug: 'space-grotesk', label: 'Space Grotesk' },
 ];
 
 export const CURATED_OUTLET_TYPES: readonly CuratedChoice[] = [
-  { slug: 'outlet-type', label: 'OUTLET_TYPE_ONE_LABEL' },
-  { slug: 'outlet-type-two', label: 'OUTLET_TYPE_TWO_LABEL' },
+  { slug: 'local-news', label: 'Local news' },
+  { slug: OTHER, label: 'Another kind of publication' },
+];
+
+/** The software somebody may be moving from. */
+export const CURATED_PLATFORMS: readonly CuratedChoice[] = [
+  { slug: 'wordpress', label: 'PLATFORM_WORDPRESS' },
+  { slug: 'substack', label: 'PLATFORM_SUBSTACK' },
+  { slug: 'squarespace', label: 'PLATFORM_SQUARESPACE' },
+  { slug: 'wix', label: 'PLATFORM_WIX' },
+  { slug: 'medium', label: 'PLATFORM_MEDIUM' },
+  { slug: 'mailchimp', label: 'PLATFORM_MAILCHIMP' },
+  { slug: 'beehiiv', label: 'PLATFORM_BEEHIIV' },
+  { slug: 'blogger', label: 'PLATFORM_BLOGGER' },
+  { slug: 'drupal', label: 'PLATFORM_DRUPAL' },
+  { slug: OTHER, label: 'PLATFORM_OTHER' },
 ];
 
 /** How large the prospect's audience is: a band, held as its slug. PLACEHOLDERS until the owner rules on the bands. */

@@ -177,7 +177,7 @@ describe('migration 0032', () => {
       verifiedAddress: `${demo}@example.invalid`,
       publicationName: 'PUBLICATION_NAME',
       newToGhost: false,
-      outletType: 'outlet-type',
+      outletType: 'local-news',
       consentWording: 'CONSENT_CONTACT_WORDING',
       explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
     });

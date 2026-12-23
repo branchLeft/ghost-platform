@@ -177,7 +177,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
         result.body === ''
           ? ''
           : renderPage({
-              title: 'FRONT_DOOR_TITLE',
+              title: 'PublicPress',
               nav: [],
               signOutLabel: 'SIGN_OUT',
               body: result.body,

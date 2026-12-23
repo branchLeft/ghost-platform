@@ -4,6 +4,7 @@ import {
   ProspectDb,
   CURATED_FONTS,
   CURATED_OUTLET_TYPES,
+  CURATED_PLATFORMS,
   CURATED_THEMES,
 } from 'ghost-platform-portal-data/prospect';
 import { createPortalPool } from '../shell/pool.js';
@@ -31,8 +32,8 @@ const session = (request: IncomingMessage): Promise<FrontDoorSession | undefined
 };
 
 /**
- * No safety-service client is configured here, so every logo is answered
- * UNAVAILABLE and refused. Fail-closed: a logo is never accepted unchecked.
+ * No safety-service client is configured here, so the form asks for no logo, and
+ * one would be answered UNAVAILABLE and refused: none is ever accepted unchecked.
  */
 const noVerdicts: LogoVerdictSource = { getVerdict: () => Promise.resolve(undefined) };
 
@@ -41,7 +42,13 @@ const frontDoor = createFrontDoor({
   session,
   demo: prospect,
   acceptsAccount: config.acceptsAccount,
-  choices: { themes: CURATED_THEMES, fonts: CURATED_FONTS, outletTypes: CURATED_OUTLET_TYPES },
+  choices: {
+    themes: CURATED_THEMES,
+    fonts: CURATED_FONTS,
+    outletTypes: CURATED_OUTLET_TYPES,
+    platforms: CURATED_PLATFORMS,
+    logos: false,
+  },
   logo: { verdicts: noVerdicts },
   onError: writeLine,
 });

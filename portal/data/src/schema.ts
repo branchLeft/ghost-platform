@@ -57,6 +57,7 @@ import {
   COLOUR_PATTERN,
   DESCRIPTION_MAX,
   IMPORT_SOURCE_MAX,
+  OUTLET_TYPE_OTHER_MAX,
   LOGO_HASH_PATTERN,
   NAME_MAX,
   SLUG_PATTERN,
@@ -1138,7 +1139,8 @@ export const portalProspect = pgRole('portal_prospect').existing();
 
 /**
  * What a signed-in prospect submitted at the front door: the answers, the
- * address the identity service verified and the exact wording shown, with the
+ * address the identity service verified and the exact wording shown (the
+ * consent wording only when the prospect ticked it), with the
  * database's own time. One row per verified address for all time, so a second
  * submission for an address is refused by the table whichever process sends
  * it. Append-only by grant: the front door's role may insert and, through a row
@@ -1163,8 +1165,11 @@ export const demoRequest = portal
       newToGhost: boolean('new_to_ghost').notNull(),
       importSource: text('import_source'),
       outletType: text('outlet_type').notNull(),
+      // The kind in the prospect's own words, when the outlet type is `other` and they gave one.
+      outletTypeOther: text('outlet_type_other'),
       logoHash: text('logo_hash'),
-      consentWording: text('consent_wording').notNull(),
+      // The wording the prospect ticked; null when they did not agree to be contacted.
+      consentWording: text('consent_wording'),
       explainerWording: text('explainer_wording').notNull(),
       submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(),
       // True while the request's demo has not FAILED: the lifecycle worker clears it
@@ -1202,6 +1207,10 @@ export const demoRequest = portal
       check(
         'demo_request_import_source_length',
         sql`${table.importSource} IS NULL OR char_length(${table.importSource}) BETWEEN 1 AND ${sql.raw(String(IMPORT_SOURCE_MAX))}`
+      ),
+      check(
+        'demo_request_outlet_type_other_length',
+        sql`${table.outletTypeOther} IS NULL OR char_length(${table.outletTypeOther}) BETWEEN 1 AND ${sql.raw(String(OUTLET_TYPE_OTHER_MAX))}`
       ),
       check(
         'demo_request_logo_hash_shape',

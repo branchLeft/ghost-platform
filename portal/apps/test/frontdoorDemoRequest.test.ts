@@ -8,32 +8,48 @@ import {
 import {
   DEMO_CONSENT_WORDING,
   DEMO_EXPLAINER_WORDING,
+  DESCRIPTION_MIN,
   renderDemoRequestForm,
   type DemoRequestChoices,
 } from '../src/frontdoor/demoRequestPage.js';
 import { handleDemoRequest, type DemoRequestRequest } from '../src/frontdoor/demoRequestRoute.js';
 import type { LogoVerdictSource } from '../src/frontdoor/logoCheck.js';
-import { escapeHtml } from '../src/shell/html.js';
+import { escapeHtml, STYLESHEET } from '../src/shell/html.js';
+import approved from './fixtures/approvedFormWords.json' with { type: 'json' };
 
 const CHOICES: DemoRequestChoices = {
-  themes: [{ slug: 'theme-one', label: 'THEME_ONE_LABEL' }],
-  fonts: [{ slug: 'font-one', label: 'FONT_ONE_LABEL' }],
-  outletTypes: [{ slug: 'outlet-type', label: 'OUTLET_TYPE_ONE_LABEL' }],
+  themes: [{ slug: 'casper', label: 'THEME_ONE_LABEL' }],
+  fonts: [{ slug: 'inter', label: 'FONT_ONE_LABEL' }],
+  outletTypes: [
+    { slug: 'local-news', label: 'OUTLET_ONE' },
+    { slug: 'other', label: 'OUTLET_OTHER' },
+  ],
+  platforms: [
+    { slug: 'substack', label: 'PLATFORM_ONE' },
+    { slug: 'other', label: 'PLATFORM_OTHER' },
+  ],
+  logos: true,
 };
 const ADDRESS = 'prospect@example.test';
 const SUBJECT = 'subject-prospect';
 const LOGO = Buffer.from('LOGO_BYTES');
 const LOGO_HASH = createHash('sha256').update(LOGO).digest('hex');
 
+/** Exactly as short as the form takes. */
+const DESCRIPTION = 'D'.repeat(DESCRIPTION_MIN);
+
+/** The last step, sent, with every answer. */
 const FORM = {
+  go: 'send',
   publicationName: 'PUBLICATION_NAME',
-  description: 'DESCRIPTION',
+  description: DESCRIPTION,
   accentColour: '#112233',
-  theme: 'theme-one',
-  font: 'font-one',
+  theme: 'casper',
+  font: 'inter',
   newToGhost: 'yes',
-  importSource: 'IMPORT_SOURCE',
-  outletType: 'outlet-type',
+  importSource: 'substack',
+  outletType: 'local-news',
+  consent: 'yes',
 };
 
 /** A verdict source that answers every hash the same way. */
@@ -89,18 +105,21 @@ function setup(
 
 describe('the demo request form', () => {
   it('shows the two onboarding questions, the new-to-Ghost answer and the import source', () => {
-    const html = renderDemoRequestForm(CHOICES);
-    expect(html).toContain('ONBOARDING_NEW_TO_GHOST_QUESTION');
+    const html = renderDemoRequestForm(CHOICES, { step: 2, text: {}, refused: [] });
+    expect(html).toContain(approved['form-ghost.1']);
     expect(html).toContain('name="newToGhost" value="yes"');
     expect(html).toContain('name="newToGhost" value="no"');
-    expect(html).toContain('ONBOARDING_IMPORT_SOURCE_QUESTION');
+    expect(html).toContain(approved['form-ghost.4']);
     expect(html).toContain('name="importSource"');
   });
 
   it('offers only the curated choices, each by its slug', () => {
-    const html = renderDemoRequestForm(CHOICES);
-    expect(html).toContain('<option value="theme-one">THEME_ONE_LABEL</option>');
-    expect(html).toContain('<option value="outlet-type">OUTLET_TYPE_ONE_LABEL</option>');
+    expect(renderDemoRequestForm(CHOICES, { step: 3, text: {}, refused: [] })).toContain(
+      '<option value="casper">THEME_ONE_LABEL</option>'
+    );
+    expect(renderDemoRequestForm(CHOICES)).toContain(
+      '<input type="radio" name="outletType" value="local-news" required> OUTLET_ONE'
+    );
   });
 });
 
@@ -119,10 +138,10 @@ describe('the demo request route', () => {
     const { deps, signedIn } = setup();
     const response = await handleDemoRequest(signedIn({}, 'GET'), deps);
     expect(response.status).toBe(200);
-    expect(response.body).toContain('ONBOARDING_NEW_TO_GHOST_QUESTION');
+    expect(response.body).toContain(approved['form-about.1']);
   });
 
-  it('records a signed-in submission with the answers, the verified identity and the consent wording', async () => {
+  it('records a signed-in submission with the answers, the verified identity and the ticked consent', async () => {
     const { deps, submitted, signedIn } = setup();
     const response = await handleDemoRequest(signedIn(FORM), deps);
     expect(response.status).toBe(200);
@@ -131,32 +150,51 @@ describe('the demo request route', () => {
         verifiedSubject: SUBJECT,
         verifiedAddress: ADDRESS,
         publicationName: 'PUBLICATION_NAME',
-        description: 'DESCRIPTION',
+        description: DESCRIPTION,
         accentColour: '#112233',
-        theme: 'theme-one',
-        font: 'font-one',
+        theme: 'casper',
+        font: 'inter',
         newToGhost: true,
-        importSource: 'IMPORT_SOURCE',
-        outletType: 'outlet-type',
+        importSource: 'substack',
+        outletType: 'local-news',
         consentWording: DEMO_CONSENT_WORDING,
         explainerWording: DEMO_EXPLAINER_WORDING,
       },
     ]);
   });
 
-  it('shows the visitor every wording it records, on the form and on a refused one', async () => {
-    const { deps, submitted, signedIn } = setup();
-    const form = await handleDemoRequest(signedIn({}, 'GET'), deps);
-    const refused = await handleDemoRequest(signedIn({ ...FORM, publicationName: '' }), deps);
-    expect(refused.status).toBe(422);
-    await handleDemoRequest(signedIn(FORM), deps);
-    expect(submitted).toHaveLength(1);
-    for (const { consentWording, explainerWording } of submitted) {
-      for (const wording of [consentWording, explainerWording]) {
-        expect(form.body).toContain(`<p>${escapeHtml(wording)}</p>`);
-        expect(refused.body).toContain(`<p>${escapeHtml(wording)}</p>`);
-      }
+  it('asks for consent with an empty box beside its wording, whatever was posted before', async () => {
+    const { deps, signedIn } = setup();
+    const { status, body } = await handleDemoRequest(signedIn({ ...FORM, go: '4' }), deps);
+    expect(status).toBe(200);
+    expect(body).toContain(
+      `<label><input type="checkbox" name="consent" value="yes"> ${escapeHtml(DEMO_CONSENT_WORDING)}</label>`
+    );
+    expect(body.split(DEMO_CONSENT_WORDING)).toHaveLength(2);
+    expect(body).toContain(`<p>${escapeHtml(DEMO_EXPLAINER_WORDING)}</p>`);
+  });
+
+  it('never carries a tick from one step to the next', async () => {
+    const { deps, signedIn } = setup();
+    for (const go of ['1', '2', '3']) {
+      const { body } = await handleDemoRequest(signedIn({ ...FORM, go }), deps);
+      expect(body).not.toContain('name="consent"');
     }
+  });
+
+  it.each([
+    ['no box posted', undefined],
+    ['an empty value', ''],
+    ['"no"', 'no'],
+    ['"on"', 'on'],
+    ['"YES"', 'YES'],
+  ])('records the request without consent for %s', async (_name, consent) => {
+    const { deps, submitted, signedIn } = setup();
+    const response = await handleDemoRequest(signedIn({ ...FORM, consent }), deps);
+    expect(response.status).toBe(200);
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).not.toHaveProperty('consentWording');
+    expect(submitted[0]?.explainerWording).toBe(DEMO_EXPLAINER_WORDING);
   });
 
   it('records the answer "no" to new to Ghost as false, with no import source', async () => {
@@ -169,6 +207,7 @@ describe('the demo request route', () => {
   it('refuses a submission without the two shape-checked answers with 422 and writes nothing', async () => {
     const { deps, submitted, signedIn } = setup();
     const response = await handleDemoRequest(signedIn({ ...FORM, newToGhost: 'maybe' }), deps);
+    expect(response.body).toContain(approved['errors.3']);
     expect(response.status).toBe(422);
     expect(response.body).toContain('data-field="newToGhost"');
     expect(submitted).toHaveLength(0);
@@ -219,7 +258,9 @@ describe('the demo request route', () => {
     const invalid = setup({
       submit: () => Promise.reject(new InvalidDemoRequestError('publicationName')),
     });
-    expect((await handleDemoRequest(invalid.signedIn(FORM), invalid.deps)).status).toBe(422);
+    const refused = await handleDemoRequest(invalid.signedIn(FORM), invalid.deps);
+    expect(refused.status).toBe(422);
+    expect(refused.body).toContain('data-field="publicationName"');
     const exists = setup({ submit: () => Promise.reject(new DemoRequestExistsError()) });
     expect((await handleDemoRequest(exists.signedIn(FORM), exists.deps)).status).toBe(409);
   });
@@ -228,4 +269,336 @@ describe('the demo request route', () => {
     const { deps, signedIn } = setup();
     expect((await handleDemoRequest(signedIn({}, 'DELETE'), deps)).status).toBe(405);
   });
+});
+
+/** The answers a page would post again: what its inputs hold, hidden ones included. */
+function held(body: string): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (const [tag] of body.matchAll(/<input [^>]*>/g)) {
+    const name = /name="([^"]*)"/.exec(tag)?.[1];
+    const value = /value="([^"]*)"/.exec(tag)?.[1];
+    if (name === undefined || value === undefined || value === '') continue;
+    if (/type="(?:radio|checkbox)"/.test(tag) && !tag.includes(' checked')) continue;
+    found[name] = value;
+  }
+  const description = /<textarea[^>]*>([^<]*)<\/textarea>/.exec(body)?.[1];
+  if (description !== undefined && description !== '') found['description'] = description;
+  for (const [, name, options] of body.matchAll(/<select name="([^"]*)"[^>]*>(.*?)<\/select>/g)) {
+    const chosen = /value="([^"]*)"(?: data-own-words)? selected/.exec(options!)?.[1];
+    if (chosen !== undefined) found[name!] = chosen;
+  }
+  return found;
+}
+
+/** Every answer the form carries from step to step: all but the button pressed and the consent. */
+const ANSWERS = Object.fromEntries(
+  Object.entries(FORM).filter(([name]) => name !== 'go' && name !== 'consent')
+);
+
+/** The approved message, with its example number changed for this one. */
+const toGo = (missing: number) => approved['errors.2'].replace('40', String(missing));
+
+describe('the words the owner approved', () => {
+  const page = (step: number) =>
+    renderDemoRequestForm(CHOICES, { step, text: {}, refused: ['newToGhost'] });
+  /** What one element holds, and nothing around it. */
+  const inside = (body: string, pattern: RegExp) => [...body.matchAll(pattern)].map((m) => m[1]);
+
+  it('names the four steps on every page', () => {
+    const names = [1, 2, 3, 4].map((n) => approved[`steps.${n}` as keyof typeof approved]);
+    for (const step of [1, 2, 3, 4]) {
+      expect(inside(page(step), /<li[^>]*>([^<]*)<\/li>/g)).toEqual(names);
+    }
+  });
+
+  it('heads each step', () => {
+    for (const [step, heading, line] of [
+      [1, approved['form-head.1'], approved['form-head.2']],
+      [2, approved['ghost.1'], approved['ghost.2']],
+      [3, approved['look.1'], approved['look.2']],
+      [4, approved['form-check.1'], approved['form-check.2']],
+    ] as const) {
+      expect(inside(page(step), /<h1>([^<]*)<\/h1><p>[^<]*<\/p>/g)).toEqual([heading]);
+      expect(inside(page(step), /<h1>[^<]*<\/h1><p>([^<]*)<\/p>/g)).toEqual([line]);
+    }
+  });
+
+  it('asks each question, offers each button and warns in those words', () => {
+    const shown: [number, readonly (keyof typeof approved)[]][] = [
+      [1, ['form-head.3', 'form-about.1', 'form-about.2', 'form-kind.1', 'form-send.1']],
+      [2, ['form-ghost.1', 'form-ghost.2', 'form-ghost.3', 'form-ghost.4', 'form-send.2']],
+      [3, ['form-look.1', 'form-look.2', 'form-look.3', 'form-look.4', 'form-send.1']],
+      [4, ['form-send.2', 'form-send.3', 'form-refused.1']],
+    ];
+    for (const [step, keys] of shown) {
+      for (const key of keys) expect(page(step)).toContain(approved[key]);
+    }
+    expect(DEMO_CONSENT_WORDING).toBe(approved['consent.1']);
+    expect(DEMO_EXPLAINER_WORDING).toBe(approved['login-only.1']);
+  });
+
+  it('answers in those words when nobody is signed in, when it is sent, and for a second trial', async () => {
+    const { deps, signedIn } = setup();
+    const out = await handleDemoRequest({ ...signedIn(FORM), verifiedSubject: undefined }, deps);
+    expect(out.body).toContain(
+      `<h1>${approved['login-first.1']}</h1><p>${approved['login-first.2']}</p>`
+    );
+    const sent = await handleDemoRequest(signedIn(FORM), deps);
+    expect(sent.body).toContain(`<h1>${approved['sent-thanks.1']}</h1>`);
+    const again = setup({ submit: () => Promise.reject(new DemoRequestExistsError()) });
+    expect((await handleDemoRequest(again.signedIn(FORM), again.deps)).body).toBe(
+      `<h1>${approved['sent-exists.1']}</h1><p>${approved['sent-exists.2']}</p>`
+    );
+  });
+
+  it("shows its own messages, never the browser's", () => {
+    for (const step of [1, 2, 3, 4]) expect(page(step)).toContain(' novalidate>');
+  });
+});
+
+describe('the four steps', () => {
+  it('walks to the last step and back with every answer kept, and records nothing on the way', async () => {
+    const { deps, submitted, signedIn } = setup();
+    const headings = [
+      approved['form-head.1'],
+      approved['ghost.1'],
+      approved['look.1'],
+      approved['form-check.1'],
+    ];
+    let answers: Record<string, string> = ANSWERS;
+    for (const go of ['2', '3', '4', '3', '2', '1']) {
+      const response = await handleDemoRequest(signedIn({ ...answers, go }), deps);
+      expect(response.status).toBe(200);
+      expect(response.body).toContain(`<h1>${headings[Number(go) - 1]!}</h1>`);
+      answers = held(response.body);
+      expect(answers).toEqual(ANSWERS);
+    }
+    expect(submitted).toHaveLength(0);
+  });
+
+  it.each([
+    ['publicationName', '', '2', approved['form-head.1'], approved['errors.1']],
+    ['publicationName', 'N'.repeat(101), '2', approved['form-head.1'], 'PUBLICATION_NAME_TOO_LONG'],
+    ['description', '', '2', approved['form-head.1'], toGo(DESCRIPTION_MIN)],
+    ['description', 'D'.repeat(60), '2', approved['form-head.1'], approved['errors.2']],
+    ['description', 'D'.repeat(501), '2', approved['form-head.1'], 'DESCRIPTION_TOO_LONG'],
+    [
+      'description',
+      'D'.repeat(DESCRIPTION_MIN - 1),
+      '2',
+      approved['form-head.1'],
+      'DESCRIPTION_ONE_TO_GO',
+    ],
+    ['outletType', '', '2', approved['form-head.1'], approved['errors.3']],
+    ['newToGhost', '', '3', approved['ghost.1'], approved['errors.3']],
+    ['importSource', 'not-listed', '3', approved['ghost.1'], approved['errors.3']],
+    ['accentColour', 'red', '4', approved['look.1'], approved['form-cant-use.1']],
+  ])(
+    'names %s as "%s" on its own step, going on or sending, and keeps the rest',
+    async (name, value, next, heading, refusal) => {
+      const { deps, submitted, signedIn } = setup();
+      const { [name]: _left, ...others } = ANSWERS;
+      const kept = value === '' ? others : { ...others, [name]: value };
+      for (const go of [next, 'send']) {
+        const { status, body } = await handleDemoRequest(
+          signedIn({ ...ANSWERS, [name]: value, go }),
+          deps
+        );
+        expect(status).toBe(422);
+        expect(body).toContain(`<h1>${heading}</h1>`);
+        expect(body.match(/data-field="[^"]*"/g)).toEqual([`data-field="${name}"`]);
+        expect(body).toContain(refusal);
+        expect(held(body)).toEqual(kept);
+      }
+      expect(submitted).toHaveLength(0);
+    }
+  );
+
+  it.each(['theme', 'font'])('asks for one of the list when the %s is not on it', async (name) => {
+    const { deps, signedIn } = setup();
+    const { status, body } = await handleDemoRequest(
+      signedIn({ ...ANSWERS, [name]: 'not-on-the-list', go: '4' }),
+      deps
+    );
+    expect(status).toBe(422);
+    expect(body).toContain(`data-field="${name}">${approved['errors.3']}</p>`);
+  });
+
+  it('names every answer left out of a step at once', async () => {
+    const { deps, signedIn } = setup();
+    const { body } = await handleDemoRequest(signedIn({ go: '2' }), deps);
+    expect(body.match(/data-field="[^"]*"/g)).toEqual([
+      'data-field="publicationName"',
+      'data-field="description"',
+      'data-field="outletType"',
+    ]);
+  });
+
+  it('records nothing for a button the form does not have, and shows the first step', async () => {
+    const { deps, submitted, signedIn } = setup();
+    for (const go of [undefined, '', '5', '0', 'SEND']) {
+      const response = await handleDemoRequest(signedIn({ ...FORM, go }), deps);
+      expect(response.status).toBe(200);
+      expect(response.body).toContain(`<h1>${approved['form-head.1']}</h1>`);
+    }
+    expect(submitted).toHaveLength(0);
+  });
+
+  it('marks the four required answers and says what the mark means', () => {
+    const star = ' <span class="required" aria-hidden="true">*</span>';
+    const first = renderDemoRequestForm(CHOICES);
+    const second = renderDemoRequestForm(CHOICES, { step: 2, text: {}, refused: [] });
+    for (const label of [
+      approved['form-about.1'],
+      approved['form-about.2'],
+      approved['form-kind.1'],
+    ]) {
+      expect(first).toContain(label + star);
+    }
+    expect(second).toContain(approved['form-ghost.1'] + star);
+    expect(second).not.toContain(approved['form-ghost.4'] + star);
+    for (const html of [first, second]) {
+      expect(html).toContain(`<span class="required">*</span> ${approved['form-head.3']}`);
+    }
+  });
+
+  it('takes a description typed over several lines as one line', async () => {
+    const { deps, submitted, signedIn } = setup();
+    const description = ` ${'D'.repeat(60)}\r\n\r\n${'E'.repeat(60)}\n`;
+    expect((await handleDemoRequest(signedIn({ ...FORM, description }), deps)).status).toBe(200);
+    expect(submitted[0]?.description).toBe(`${'D'.repeat(60)} ${'E'.repeat(60)}`);
+  });
+
+  it('does not count spaces towards the shortest description', async () => {
+    const { deps, submitted, signedIn } = setup();
+    const description = `D${' '.repeat(DESCRIPTION_MIN)}D`;
+    expect((await handleDemoRequest(signedIn({ ...FORM, description }), deps)).status).toBe(422);
+    expect(submitted).toHaveLength(0);
+  });
+
+  it('shows an answer as text, never as markup, in every place it is held', async () => {
+    const { deps, signedIn } = setup();
+    const publicationName = '"><script>NAME</script>';
+    for (const go of ['1', '2', '4']) {
+      const { body } = await handleDemoRequest(signedIn({ ...FORM, publicationName, go }), deps);
+      expect(body).not.toContain('<script>');
+      expect(body).toContain('&quot;&gt;&lt;script&gt;NAME&lt;/script&gt;');
+    }
+  });
+
+  it('asks for no logo, and reads none that is posted, where a logo cannot be checked', async () => {
+    const { deps, submitted, source, signedIn } = setup();
+    const closed = { ...deps, choices: { ...CHOICES, logos: false } };
+    const logo = LOGO.toString('base64');
+    for (const [choices, shown] of [
+      [CHOICES, true],
+      [closed.choices, false],
+    ] as const) {
+      const look = renderDemoRequestForm(choices, { step: 3, text: {}, refused: [] });
+      expect(look.includes(approved['form-logo.1'])).toBe(shown);
+    }
+    const last = await handleDemoRequest(signedIn({ ...FORM, logo, go: '4' }), closed);
+    expect(last.body).not.toContain(logo);
+    expect(last.body).not.toContain('LOGO_CHOSEN');
+    expect((await handleDemoRequest(signedIn({ ...FORM, logo }), closed)).status).toBe(200);
+    expect(source.asked).toEqual([]);
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).not.toHaveProperty('logoHash');
+  });
+
+  it('does not hold a refused logo on the page that comes back', async () => {
+    const { deps, signedIn } = setup({ answer: () => ({ classification: 'test' }) });
+    const logo = LOGO.toString('base64');
+    const { body } = await handleDemoRequest(signedIn({ ...FORM, logo }), deps);
+    expect(body).toContain('LOGO_REFUSED');
+    expect(body).not.toContain(logo);
+    expect(held(body)).toEqual(ANSWERS);
+  });
+});
+
+describe("an answer in the prospect's own words", () => {
+  const CASES = [
+    ['outletType', 'outletTypeOther', 1, 'local-news', 'OUTLET_TYPE_OTHER_TOO_LONG'],
+    ['importSource', 'importSourceOther', 2, 'substack', approved['form-cant-use.2']],
+  ] as const;
+
+  it.each(CASES)(
+    'is asked for with %s, labelled, and marked for the stylesheet',
+    (choice, own, step) => {
+      const html = renderDemoRequestForm(CHOICES, {
+        step,
+        text: { [choice]: 'other' },
+        refused: [],
+      });
+      expect(html).toMatch(
+        new RegExp(
+          `<div class="own-words"><p><label>[^<]+ <input name="${own}" value="" maxlength="100">`
+        )
+      );
+      expect(html.match(/ value="other" data-own-words/g)).toHaveLength(1);
+      expect(html.match(/ data-own-words/g)).toHaveLength(1);
+      expect(STYLESHEET).toContain(
+        'form:not(:has([data-own-words]:checked)) .own-words{display:none}'
+      );
+    }
+  );
+
+  it.each(CASES)('beside %s, is carried, read back and recorded', async (choice, own) => {
+    const { deps, submitted, signedIn } = setup();
+    const answers = { ...ANSWERS, [choice]: 'other', [own]: 'OWN_WORDS' };
+    for (const go of ['1', '2', '3', '4']) {
+      const { body } = await handleDemoRequest(signedIn({ ...answers, go }), deps);
+      expect(held(body)).toEqual(answers);
+      if (go === '4') expect(body).toContain('<dd>OWN_WORDS</dd>');
+    }
+    await handleDemoRequest(signedIn({ ...answers, go: 'send' }), deps);
+    expect(submitted[0]?.[choice === 'outletType' ? 'outletTypeOther' : 'importSource']).toBe(
+      'OWN_WORDS'
+    );
+  });
+
+  it.each(CASES)('beside %s, may be left empty', async (choice, own) => {
+    const { deps, submitted, signedIn } = setup();
+    await handleDemoRequest(signedIn({ ...FORM, [choice]: 'other', [own]: ' ' }), deps);
+    expect(submitted[0]?.[choice]).toBe('other');
+    expect(submitted[0]?.outletTypeOther).toBeUndefined();
+  });
+
+  it.each(CASES)(
+    'beside %s, counts for nothing with another choice, however long',
+    async (choice, own, _step, listed) => {
+      const { deps, submitted, signedIn } = setup();
+      for (const value of ['OWN_WORDS', 'W'.repeat(101)]) {
+        const answers = { ...ANSWERS, [choice]: listed, [own]: value };
+        const { status, body } = await handleDemoRequest(signedIn({ ...answers, go: '4' }), deps);
+        expect(status).toBe(200);
+        expect(body).not.toContain(value);
+        await handleDemoRequest(signedIn({ ...answers, go: 'send' }), deps);
+      }
+      expect(submitted).toHaveLength(2);
+      for (const row of submitted) {
+        expect(row[choice]).toBe(listed);
+        expect(row.outletTypeOther).toBeUndefined();
+      }
+    }
+  );
+
+  it.each(CASES)(
+    'beside %s, takes 100 characters and no more',
+    async (choice, own, step, _listed, refusal) => {
+      const { deps, submitted, signedIn } = setup();
+      const send = (length: number) =>
+        handleDemoRequest(
+          signedIn({ ...FORM, [choice]: 'other', [own]: 'W'.repeat(length) }),
+          deps
+        );
+      const refused = await send(101);
+      expect(refused.status).toBe(422);
+      expect(refused.body).toContain(`data-field="${own}">${refusal}</p>`);
+      expect(refused.body.match(/data-field=/g)).toHaveLength(1);
+      expect(refused.body).toContain(`<li aria-current="step">${approved[`steps.${step}`]}</li>`);
+      expect(submitted).toHaveLength(0);
+      expect((await send(100)).status).toBe(200);
+    }
+  );
 });

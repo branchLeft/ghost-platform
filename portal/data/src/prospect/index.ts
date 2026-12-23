@@ -39,7 +39,9 @@ export {
 export {
   CURATED_FONTS,
   CURATED_OUTLET_TYPES,
+  CURATED_PLATFORMS,
   CURATED_THEMES,
+  OTHER,
   isListed,
   type CuratedChoice,
 } from '../curatedLists.js';
