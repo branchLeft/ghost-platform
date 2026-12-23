@@ -166,14 +166,14 @@ export type ParsedDemoRequest =
   | ({ readonly send: false } & DemoRequestStep);
 
 /**
- * The posted answers as text. A run of spaces or line breaks becomes one space and none is kept at
- * either end: the record holds one line for each, and a visitor may well press Enter in the
- * description.
+ * The posted answers as text. A run of spaces, line breaks or control characters becomes one space
+ * and none is kept at either end: the record holds one line for each, a visitor may well press
+ * Enter in the description, and text copied from a PDF can hold a character nobody sees.
  */
 function readText(fields: PostedFields, choices: DemoRequestChoices): DemoRequestText {
   const text: Partial<Record<CarriedField, string>> = {};
   for (const name of askedFor(choices)) {
-    const value = (fields[name] ?? '').replace(/\s+/g, ' ').trim();
+    const value = (fields[name] ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
     if (value !== '') text[name] = name === 'accentColour' ? value.toLowerCase() : value;
   }
   for (const name of CARRIED) {

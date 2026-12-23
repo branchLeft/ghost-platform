@@ -496,6 +496,22 @@ describe('the four steps', () => {
     expect(submitted[0]?.description).toBe(`${'D'.repeat(60)} ${'E'.repeat(60)}`);
   });
 
+  it('takes text with a character nobody can see, which the record would refuse', async () => {
+    const { deps, submitted, signedIn } = setup();
+    const answers = {
+      publicationName: 'The\u0000 Bugle\u007f',
+      description: `${'D'.repeat(60)}\u0002${'E'.repeat(60)}`,
+      importSource: 'other',
+      importSourceOther: 'Our\u001b own',
+    };
+    expect((await handleDemoRequest(signedIn({ ...FORM, ...answers }), deps)).status).toBe(200);
+    expect(submitted[0]).toMatchObject({
+      publicationName: 'The Bugle',
+      description: `${'D'.repeat(60)} ${'E'.repeat(60)}`,
+      importSource: 'Our own',
+    });
+  });
+
   it('does not count spaces towards the shortest description', async () => {
     const { deps, submitted, signedIn } = setup();
     const description = `D${' '.repeat(DESCRIPTION_MIN)}D`;
