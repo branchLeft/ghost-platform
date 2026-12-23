@@ -425,7 +425,8 @@ describe('the four steps', () => {
     async (name, value, next, heading, refusal) => {
       const { deps, submitted, signedIn } = setup();
       const { [name]: _left, ...others } = ANSWERS;
-      const kept = value === '' ? others : { ...others, [name]: value };
+      // A drop-down cannot show what is not on its list; every other box keeps what was typed.
+      const kept = value === '' || name === 'importSource' ? others : { ...others, [name]: value };
       for (const go of [next, 'send']) {
         const { status, body } = await handleDemoRequest(
           signedIn({ ...ANSWERS, [name]: value, go }),
