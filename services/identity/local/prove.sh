@@ -105,8 +105,9 @@ probe_case() {
 probe_previous_on_upgraded() {
   local started="$SECONDS"
   PROBE_OK=yes
-  PROOF_ZITADEL_IMAGE="$PREVIOUS_ZITADEL_IMAGE" "${compose[@]}" up --detach
-  if ! ready_within 120; then
+  # A failed start is an answer too: it is read like a service that never became ready. Inside an
+  # `if` condition set -e does not end the script, so both failures reach the branch below.
+  if ! PROOF_ZITADEL_IMAGE="$PREVIOUS_ZITADEL_IMAGE" "${compose[@]}" up --detach || ! ready_within 120; then
     echo "probe: the previous version on the upgraded database: did not become ready"
     "${compose[@]}" logs --tail 20 zitadel || true
     echo "probe: the previous version runs correctly on the upgraded database: no"
