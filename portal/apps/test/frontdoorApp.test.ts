@@ -9,6 +9,14 @@ import type {
 import * as app from '../src/frontdoor/app.js';
 import { createFrontDoor, type FrontDoorOptions } from '../src/frontdoor/app.js';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../src/contentSecurityPolicy.js';
+import { parseTrustedProxies } from 'ghost-platform-request-guard/dist/index.js';
+import {
+  ACCOUNTS_PER_ADDRESS,
+  ACCOUNTS_PER_SOURCE,
+  createRequestLimits,
+  SIGNUPS_PER_DOMAIN,
+  type RequestLimits,
+} from '../src/frontdoor/requestLimit.js';
 import { STYLESHEET } from '../src/shell/html.js';
 import words from './fixtures/approvedPageWords.json' with { type: 'json' };
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
@@ -31,6 +39,10 @@ let submitted: DemoRequestInput[];
 let ended: string[];
 let signedUp: { subject: string; name: string; site: SiteWordsInput }[];
 let accounts: (NewAccountRequest | undefined)[];
+const EDGE = '127.0.0.1';
+const newLimits = (): RequestLimits =>
+  createRequestLimits({ trustedProxies: parseTrustedProxies(EDGE) });
+let limits: RequestLimits = newLimits();
 let session: () => Promise<typeof SIGNED_IN | undefined>;
 let handler: (
   req: import('node:http').IncomingMessage,
@@ -64,6 +76,10 @@ function options(
       },
     },
     acceptsAccount: (address) => address === 'listed@example.test',
+    limits: {
+      account: (...asked) => limits.account(...asked),
+      signup: (...asked) => limits.signup(...asked),
+    },
     wait: () => Promise.resolve(),
     choices: {
       themes: [],
@@ -385,6 +401,50 @@ describe('the sign-out button on a front door page', () => {
     } finally {
       session = () => Promise.resolve(SIGNED_IN);
     }
+  });
+});
+
+describe('the limits through the server', () => {
+  const form = 'application/x-www-form-urlencoded';
+  const post = (path: string, client: string, fields: Record<string, string>) =>
+    send(
+      'POST',
+      path,
+      { 'content-type': form, origin, 'x-forwarded-for': client },
+      new URLSearchParams(fields).toString()
+    );
+  const account = (client: string, address = 'listed@example.test') =>
+    post('/account', client, { address, given_name: 'GIVEN', family_name: 'FAMILY' });
+
+  it('stores no more for one address, with the same page, and serves nobody less', async () => {
+    limits = newLimits();
+    accounts = [];
+    const pages = [];
+    for (let n = 0; n <= ACCOUNTS_PER_ADDRESS; n += 1) pages.push(await account(`198.51.100.${n}`));
+    expect(new Set(pages.map((page) => JSON.stringify(page))).size).toBe(1);
+    expect(accounts.filter((row) => row !== undefined)).toHaveLength(ACCOUNTS_PER_ADDRESS);
+    expect(accounts.at(-1)).toBeUndefined();
+  });
+
+  it('answers one place past its limit with 429, and another place as before', async () => {
+    limits = newLimits();
+    for (let n = 0; n < ACCOUNTS_PER_SOURCE; n += 1) {
+      expect((await account('198.51.100.1', `r${String(n)}@example.test`)).status).toBe(200);
+    }
+    const refused = await account('198.51.100.1', 'last@example.test');
+    expect(refused).toEqual({ status: 429, body: 'RATE_LIMITED' });
+    expect((await account('198.51.100.2', 'last@example.test')).status).toBe(200);
+  });
+
+  it('refuses a sign-up past the limit of its email domain, and records nothing', async () => {
+    limits = newLimits();
+    signedUp = [];
+    const ask = (n: number) =>
+      post('/signup', `198.51.100.${String(n)}`, { name: 'nice-name', publicationName: 'NAME' });
+    for (let n = 0; n < SIGNUPS_PER_DOMAIN; n += 1) expect((await ask(n)).status).toBe(200);
+    expect(await ask(200)).toEqual({ status: 429, body: 'RATE_LIMITED' });
+    expect(signedUp).toHaveLength(SIGNUPS_PER_DOMAIN);
+    limits = newLimits();
   });
 });
 

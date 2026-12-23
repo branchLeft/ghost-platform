@@ -1,0 +1,279 @@
+import type { IncomingMessage } from 'node:http';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SignupCapacityError, TenantNameTakenError } from 'ghost-platform-portal-data/prospect';
+import { parseTrustedProxies } from 'ghost-platform-request-guard/dist/index.js';
+import { handleAccount } from '../src/frontdoor/accountRoute.js';
+import * as account from '../src/frontdoor/accountRoute.js';
+import * as limit from '../src/frontdoor/requestLimit.js';
+import {
+  ACCOUNTS_PER_ADDRESS,
+  ACCOUNTS_PER_SOURCE,
+  BROAD_FACTOR,
+  countedDomain,
+  countedInbox,
+  createRequestLimits,
+  DAY_MS,
+  SIGNUPS_PER_DOMAIN,
+  SIGNUPS_PER_SOURCE,
+  type RequestLimits,
+} from '../src/frontdoor/requestLimit.js';
+import { handleSignup } from '../src/frontdoor/signupRoute.js';
+import * as signup from '../src/frontdoor/signupRoute.js';
+import { clearMutants, importSabotaged } from './sourceSabotage.js';
+
+// How often one place, one address and one email domain may ask in a day.
+
+const EDGE = '192.0.2.250';
+const SOURCE = 'frontdoor/requestLimit.ts';
+
+/** A request the edge passed on for this client. */
+const from = (client: string): IncomingMessage =>
+  ({
+    socket: { remoteAddress: EDGE },
+    headers: { 'x-forwarded-for': client },
+  }) as unknown as IncomingMessage;
+const place = (n: number): string => `198.51.${String(Math.floor(n / 250))}.${String(n % 250)}`;
+const build = (create = createRequestLimits): RequestLimits =>
+  create({ trustedProxies: parseTrustedProxies(EDGE) });
+
+/** Asks `times` times, each from a new place, and returns the answers. */
+const askFor = (limits: RequestLimits, address: string, times: number, start = 0, now = 0) =>
+  Array.from({ length: times }, (_, n) => limits.account(from(place(start + n)), address, now));
+
+beforeAll(clearMutants);
+afterAll(clearMutants);
+
+describe('asking for an account', () => {
+  it('skips an address that was sent enough today, wherever it is asked from', () => {
+    const limits = build();
+    const enough = Array.from({ length: ACCOUNTS_PER_ADDRESS }, () => 'store');
+    expect(askFor(limits, 'reader@example.test', ACCOUNTS_PER_ADDRESS)).toEqual(enough);
+    expect(askFor(limits, 'reader@example.test', 1, 100)).toEqual(['skip']);
+    expect(askFor(limits, 'other@example.test', 1, 100)).toEqual(['store']);
+    expect(askFor(limits, 'reader@example.test', 1, 200, DAY_MS - 1)).toEqual(['skip']);
+    expect(askFor(limits, 'reader@example.test', 1, 200, DAY_MS)).toEqual(['store']);
+  });
+
+  it('counts one inbox once, however it is written', () => {
+    const limits = build();
+    askFor(limits, 'reader@example.test', ACCOUNTS_PER_ADDRESS);
+    expect(askFor(limits, 'Reader+news@Example.test', 1, 100)).toEqual(['skip']);
+    expect(countedInbox('r.e.a.d.e.r+x@googlemail.com')).toBe('reader@gmail.com');
+    expect(countedInbox('first.last@example.test')).toBe('first.last@example.test');
+  });
+
+  it('turns one place away past its limit, and still serves another', () => {
+    const limits = build();
+    for (let n = 0; n < ACCOUNTS_PER_SOURCE; n += 1) {
+      expect(limits.account(from('198.51.100.1'), `r${String(n)}@example.test`, 0)).toBe('store');
+    }
+    expect(limits.account(from('198.51.100.1'), 'last@example.test', 1000)).toEqual({
+      retryAfterSeconds: DAY_MS / 1000 - 1,
+    });
+    // Being turned away did not use up one of the address's own.
+    expect(askFor(limits, 'last@example.test', ACCOUNTS_PER_ADDRESS)).not.toContain('skip');
+  });
+
+  it('answers an address past its limit exactly as any other, and stores nothing', async () => {
+    const run = async (verdict: 'store' | 'skip') => {
+      const asked: unknown[] = [];
+      const waited: number[] = [];
+      const answer = await handleAccount(
+        {
+          method: 'POST',
+          fields: { address: 'reader@example.test', given_name: 'GIVEN', family_name: 'FAMILY' },
+        },
+        {
+          ports: { requestAccount: (row) => Promise.resolve(void asked.push(row)) },
+          accepts: () => true,
+          limit: () => verdict,
+          wait: (ms) => Promise.resolve(waited.push(ms)),
+        }
+      );
+      return { asked, seen: { answer, waited } };
+    };
+    const [stored, skipped] = [await run('store'), await run('skip')];
+    expect(skipped.seen).toEqual(stored.seen);
+    expect(stored.asked).toHaveLength(1);
+    expect(stored.asked[0]).toBeDefined();
+    expect(skipped.asked).toEqual([undefined]);
+  });
+});
+
+describe('signing up', () => {
+  const signUpFrom = (limits: RequestLimits, address: string, places: number[]) =>
+    places.map((n) => 'giveBack' in limits.signup(from(place(n)), address, 0));
+  const range = (count: number, start = 0) => Array.from({ length: count }, (_, n) => start + n);
+
+  it('turns one place away past its limit, and still serves another', () => {
+    const limits = build();
+    for (let n = 0; n < SIGNUPS_PER_SOURCE; n += 1) {
+      const address = `editor@paper${String(n)}.example`;
+      expect('giveBack' in limits.signup(from('198.51.100.1'), address, 0)).toBe(true);
+    }
+    const refused = limits.signup(from('198.51.100.1'), 'editor@last.example', 0);
+    expect(refused).toEqual({ retryAfterSeconds: DAY_MS / 1000 });
+    expect(signUpFrom(limits, 'editor@last.example', [7])).toEqual([true]);
+  });
+
+  it('turns one email domain away past its limit, its sub-domains included', () => {
+    const limits = build();
+    for (const n of range(SIGNUPS_PER_DOMAIN)) {
+      expect(signUpFrom(limits, `a@s${String(n)}.paper.example`, [n])).toEqual([true]);
+    }
+    expect(signUpFrom(limits, 'editor@paper.example', [100])).toEqual([false]);
+    expect(signUpFrom(limits, 'editor@another.example', [100])).toEqual([true]);
+  });
+
+  it('does not count a shared mail service as one domain', () => {
+    const limits = build();
+    const answers = signUpFrom(limits, 'somebody@gmail.com', range(SIGNUPS_PER_DOMAIN + 5));
+    expect(answers).not.toContain(false);
+  });
+
+  it('counts under the domain somebody can own', () => {
+    expect(countedDomain('a@x.y.paper.co.uk')).toBe('paper.co.uk');
+    expect(countedDomain('a@news.paper.org.uk')).toBe('paper.org.uk');
+    expect(countedDomain('a@x.paper.com')).toBe('paper.com');
+    expect(countedDomain('a@Paper.London')).toBe('paper.london');
+    expect(countedDomain('a@x.paper.uk')).toBe('paper.uk');
+    expect(countedDomain('a@GMAIL.com')).toBeUndefined();
+  });
+
+  it('counts a whole IPv6 /48 too, so a new /64 each time does not get by', () => {
+    const limits = build();
+    const ask = (n: number) =>
+      'giveBack' in
+      limits.signup(from(`2001:db8:1:${n.toString(16)}::1`), `e@p${String(n)}.example`, 0);
+    const allowed = range(SIGNUPS_PER_SOURCE * BROAD_FACTOR + 1).map(ask);
+    expect(allowed.filter((answer) => answer)).toHaveLength(SIGNUPS_PER_SOURCE * BROAD_FACTOR);
+  });
+
+  it('gives a sign-up that took no place back, and keeps one that did', async () => {
+    const run = async (outcome: 'created' | 'repeat' | Error) => {
+      let given = 0;
+      const work = handleSignup(
+        {
+          method: 'POST',
+          verifiedSubject: 'subject',
+          verifiedAddress: 'editor@paper.example',
+          fields: { name: 'nice-name', publicationName: 'NAME' },
+        },
+        {
+          ports: {
+            signUp: () =>
+              typeof outcome === 'string' ? Promise.resolve(outcome) : Promise.reject(outcome),
+          },
+          limit: () => ({ giveBack: () => void (given += 1) }),
+        }
+      );
+      await work.catch(() => undefined);
+      return given;
+    };
+    expect(await run('created')).toBe(0);
+    for (const none of [
+      'repeat' as const,
+      new TenantNameTakenError(),
+      new SignupCapacityError(),
+      new Error('database down'),
+    ]) {
+      expect(await run(none)).toBe(1);
+    }
+  });
+
+  it('lets somebody try names until one is free', () => {
+    const limits = build();
+    for (const _ of range(SIGNUPS_PER_SOURCE * 3)) {
+      const counted = limits.signup(from('198.51.100.1'), 'editor@paper.example', 0);
+      expect('giveBack' in counted).toBe(true);
+      if ('giveBack' in counted) counted.giveBack();
+    }
+  });
+
+  it('records nothing when it is one too many', async () => {
+    const answer = await handleSignup(
+      {
+        method: 'POST',
+        verifiedSubject: 'subject',
+        verifiedAddress: 'editor@paper.example',
+        fields: { name: 'nice-name', publicationName: 'NAME' },
+      },
+      {
+        ports: { signUp: () => Promise.reject(new Error('asked')) },
+        limit: () => ({ retryAfterSeconds: 60 }),
+      }
+    );
+    expect(answer).toEqual({ status: 429, body: '', retryAfterSeconds: 60 });
+  });
+});
+
+describe('sabotage: each limit taken out', () => {
+  const mutate = (name: string, cut: string, put: string) =>
+    importSabotaged<typeof limit>(name, cut, put, SOURCE);
+
+  it('without the count for each address, one address is sent links all day', async () => {
+    const mutant = await mutate(
+      'limit-no-address',
+      'accountAddresses.attempt(hidden(countedInbox(address)), nowMs).allowed',
+      'true'
+    );
+    const answers = askFor(build(mutant.createRequestLimits), 'r@example.test', 10);
+    expect(answers).not.toContain('skip');
+  });
+
+  it('without the count for each domain, one domain fills the places', async () => {
+    const mutant = await mutate('limit-no-domain', 'if (domain !== undefined) counts.push', 'void');
+    const limits = build(mutant.createRequestLimits);
+    const answers = Array.from(
+      { length: SIGNUPS_PER_DOMAIN + 1 },
+      (_, n) => 'giveBack' in limits.signup(from(place(n)), 'e@paper.example', 0)
+    );
+    expect(answers).not.toContain(false);
+  });
+
+  it('without the check, the account route stores a request past the limit', async () => {
+    const mutant = await importSabotaged<typeof account>(
+      'limit-route-ignores',
+      "verdict === 'store' && ",
+      '',
+      'frontdoor/accountRoute.ts'
+    );
+    const asked: unknown[] = [];
+    await mutant.handleAccount(
+      {
+        method: 'POST',
+        fields: { address: 'r@example.test', given_name: 'GIVEN', family_name: 'FAMILY' },
+      },
+      {
+        ports: { requestAccount: (row) => Promise.resolve(void asked.push(row)) },
+        accepts: () => true,
+        limit: () => 'skip',
+        wait: () => Promise.resolve(),
+      }
+    );
+    expect(asked[0]).toBeDefined();
+  });
+
+  it('without the give-back, a taken name uses up the allowance', async () => {
+    const mutant = await importSabotaged<typeof signup>(
+      'limit-no-give-back',
+      'if (!created) counted.giveBack();',
+      '',
+      'frontdoor/signupRoute.ts'
+    );
+    let given = 0;
+    await mutant.handleSignup(
+      {
+        method: 'POST',
+        verifiedSubject: 'subject',
+        verifiedAddress: 'editor@paper.example',
+        fields: { name: 'nice-name', publicationName: 'NAME' },
+      },
+      {
+        ports: { signUp: () => Promise.reject(new TenantNameTakenError()) },
+        limit: () => ({ giveBack: () => void (given += 1) }),
+      }
+    );
+    expect(given).toBe(0);
+  });
+});

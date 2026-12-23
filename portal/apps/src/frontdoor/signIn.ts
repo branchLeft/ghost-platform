@@ -56,6 +56,7 @@ export function createFrontDoorSignIn(
     nav: [],
     signOutLabel: 'Log out',
     refusalPage,
+    clientLimit: { trustedProxies: config.trustedProxies },
     bind: () => Promise.resolve(true),
     // The front door serves its own pages; the shell's landing is never routed.
     landing: () => Promise.resolve(''),

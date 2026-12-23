@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { parseTrustedProxies } from 'ghost-platform-request-guard/dist/index.js';
 import * as real from '../src/frontdoor/signIn.js';
 import { Browser, serve, type Running } from './browser.js';
 import {
@@ -34,6 +35,7 @@ async function frontDoor({ createFrontDoorSignIn }: SignInModule = real): Promis
         prospectOrgId: PROSPECT_ORG,
         databaseUrl: '',
         acceptsAccount: () => false,
+        trustedProxies: parseTrustedProxies('192.0.2.250'),
         port: 0,
       },
       { fetch: issuer.fetch, fetchKeys: async () => jwks, clock: () => NOW }

@@ -15,6 +15,7 @@ import {
 } from 'ghost-platform-portal-data/prospect';
 import { SIGN_IN_REQUIRED } from './accountPage.js';
 import { SOCIAL_LINKS } from './socialLinks.js';
+import type { CountedSignup, TooMany } from './requestLimit.js';
 
 /**
  * The front door's sign-up route: `GET /signup` shows the form and `POST /signup`
@@ -48,10 +49,14 @@ export interface SignupResponse {
   readonly status: number;
   /** Already-escaped markup. */
   readonly body: string;
+  /** With a 429: when to come back. */
+  readonly retryAfterSeconds?: number;
 }
 
 export interface SignupDeps {
   readonly ports: SignupPorts;
+  /** Counts this sign-up, or says it is one too many for its email domain or its sender. */
+  readonly limit: (address: string) => CountedSignup | TooMany;
 }
 
 /** The form's fields: the site name, the publication's name, and the optional tagline. */
@@ -131,8 +136,12 @@ export async function handleSignup(
     publicationName: request.fields[SIGNUP_PUBLICATION_NAME_FIELD] ?? '',
     tagline: request.fields[SIGNUP_TAGLINE_FIELD],
   };
+  const counted = deps.limit(verifiedAddress);
+  if ('retryAfterSeconds' in counted) return { status: 429, body: '', ...counted };
+  let created = false;
   try {
-    await deps.ports.signUp(verifiedSubject, name, site);
+    const outcome = await deps.ports.signUp(verifiedSubject, name, site);
+    created = outcome === 'created';
   } catch (error) {
     if (error instanceof InvalidTenantNameError) return { status: 422, body: NAME_INVALID };
     if (error instanceof InvalidSiteWordsError) {
@@ -154,6 +163,8 @@ export async function handleSignup(
     // An identity the data layer cannot use is a fault in the session, not the visitor's form.
     if (error instanceof InvalidSignupError) return { status: 401, body: SIGN_IN_REQUIRED };
     throw error;
+  } finally {
+    if (!created) counted.giveBack();
   }
   // A repeat reads exactly as the first: the visitor learns nothing from a second try.
   return { status: 200, body: RECEIVED };

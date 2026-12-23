@@ -42,6 +42,7 @@ function deps(outcome: 'created' | 'repeat' | Error = 'created'): SignupDeps & {
   const asked: Asked[] = [];
   return {
     asked,
+    limit: () => ({ giveBack: () => undefined }),
     ports: {
       signUp: (subject, name, site) => {
         asked.push({ subject, name, site });

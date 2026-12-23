@@ -18,6 +18,8 @@ const REFUSALS: Readonly<Record<string, readonly [heading: string, next?: string
     'Check it for a typing mistake, then try again.',
   ],
   RATE_LIMITED: ['Too many tries.', 'Wait a few minutes, then try again.'],
+  // The limit that lasts a day; a few minutes would not be true of it.
+  TOO_MANY_TODAY: ['Too many tries.'],
   NOT_FOUND: ['That page is not here.', 'The address may be mistyped, or the page may have moved.'],
   METHOD_NOT_ALLOWED: [
     'That page cannot be used that way.',
