@@ -206,9 +206,11 @@ export function dockerfileProblems(source) {
   if (!new RegExp(`^USER ${UPSTREAM.user}$`, 'm').test(final)) {
     found.push('the user is not the unprivileged user the upstream image runs as');
   }
-  // The only package line allowed is the busybox one above, at a floor of
-  // r35 or newer. Any other apk add, upgrade or update is refused.
-  const installs = final.split('\n').filter((l) => /\bapk\s+(add|upgrade|update)\b/.test(l));
+  // Any line that names apk is refused, bar two: the busybox line above, at a
+  // floor of r35 or newer, and the one that removes apk itself.
+  const installs = final
+    .split('\n')
+    .filter((l) => /\bapk\b/.test(l) && !/^\s*#/.test(l) && l !== 'RUN apk del --no-cache apk-tools');
   const allowed = installs.filter((l) => BUSYBOX_ADD.test(l));
   if (installs.length !== allowed.length) {
     found.push('the final stage installs or upgrades a package');
@@ -365,6 +367,14 @@ test('the Dockerfile checker reports each way the build can loosen', () => {
       'installs or upgrades a package',
     ],
     [swap(real, BUSYBOX_LINE, 'RUN apk upgrade --no-cache busybox'), 'installs or upgrades a package'],
+    [
+      swap(real, BUSYBOX_LINE, `${BUSYBOX_LINE}\nRUN apk --no-cache add wget`),
+      'installs or upgrades a package',
+    ],
+    [
+      swap(real, BUSYBOX_LINE, `${BUSYBOX_LINE}\nRUN apk --no-cache upgrade`),
+      'installs or upgrades a package',
+    ],
     [
       swap(real, BUSYBOX_LINE, "RUN apk add --no-cache 'busybox' 'busybox-binsh>=1.37.0-r35'"),
       'installs or upgrades a package',
