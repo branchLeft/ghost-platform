@@ -1,0 +1,11 @@
+{
+  // Compiles the proof and the collector sources it imports, for the proof
+  // container. Output lands under dist/, which the repository already ignores.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "../..",
+    "outDir": "../../dist/delivery-notice"
+  },
+  "include": ["./*.ts"]
+}
