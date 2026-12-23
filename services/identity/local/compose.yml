@@ -32,7 +32,7 @@ services:
   zitadel:
     # prove.sh pins both versions by digest and says which one starts, and how: start-from-setup
     # on an existing database, as production runs it, or start-from-init for a first start.
-    image: ${PROOF_ZITADEL_IMAGE:?set by prove.sh}
+    image: ${PROOF_ZITADEL_IMAGE}
     command: ${PROOF_ZITADEL_START:?set by prove.sh} --masterkeyFromEnv --tlsMode disabled
     read_only: true
     tmpfs:
