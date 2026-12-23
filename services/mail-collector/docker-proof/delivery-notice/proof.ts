@@ -12,7 +12,11 @@ import { randomBytes } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import nodemailer from 'nodemailer';
-import { createDeliveryClient, type DeliveryClient, type DeliveryClientOptions } from '../../src/deliveryClient.js';
+import {
+  createDeliveryClient,
+  type DeliveryClient,
+  type DeliveryClientOptions,
+} from '../../src/deliveryClient.js';
 import { parseDsn, toOutcome } from '../../src/dsn.js';
 import type { WireMessage } from '../../src/drainClient.js';
 import { decodeOutcomeMessageId } from '../../src/outcomeId.js';
@@ -30,7 +34,7 @@ import {
 } from './constants.js';
 import { hasDefaultRoute } from './network.js';
 import { ImapSession, type ImapTarget } from './imap.js';
-import { pinnedIdentityCheck, probeCertificate } from './pin.js';
+import { pinnedIdentityCheck } from './pin.js';
 import { startStandIn, type StandIn } from './standin.js';
 import {
   collectorMustMatchExpression,
@@ -40,6 +44,7 @@ import {
   outboundRouteExpression,
   relayRoute,
   STDOUT_TRACER,
+  SUBMISSION_LISTENER,
   waitForApi,
   type Login,
 } from './stalwart.js';
@@ -52,7 +57,6 @@ const SUBMISSION_PORT = 587;
 interface State {
   outcomesPassword: string;
   collectorPassword: string;
-  pinnedPem: string;
 }
 
 const hex = (bytes: number): string => randomBytes(bytes).toString('hex');
@@ -77,7 +81,9 @@ async function bootstrap(): Promise<void> {
   await waitForApi(API, admin, 'x:Bootstrap/get', { ids: ['singleton'] });
   const login = await completeBootstrap(API, bootstrapPassword);
   await writeJson('admin.json', login);
-  log('bootstrap: the setup wizard is finished; the administrator is recorded in the state directory');
+  log(
+    'bootstrap: the setup wizard is finished; the administrator is recorded in the state directory'
+  );
 }
 
 // --- provision -----------------------------------------------------------
@@ -86,11 +92,14 @@ async function provision(): Promise<void> {
   const admin = await readJson<Login>('admin.json');
   await waitForApi(API, admin, 'x:Domain/get', {});
 
-  const pinnedPem = await probeCertificate(HOSTNAME, IMAP_PORT, HOSTNAME);
   const outcomesPassword = hex(24);
 
   const [domainResult] = await jmap(API, admin, [
-    ['x:Domain/set', { create: { d: { name: SENDER_DOMAIN, dkimManagement: { '@type': 'Manual' } } } }, '0'],
+    [
+      'x:Domain/set',
+      { create: { d: { name: SENDER_DOMAIN, dkimManagement: { '@type': 'Manual' } } } },
+      '0',
+    ],
   ]);
   const domainId = String(domainResult?.created?.d?.id);
 
@@ -141,14 +150,27 @@ async function provision(): Promise<void> {
   await jmap(API, admin, [
     [
       'x:MtaStageMail/set',
-      { update: { singleton: { isSenderAllowed: collectorSenderExpression(COLLECTOR_ADDRESS, SENDER_DOMAIN) } } },
+      {
+        update: {
+          singleton: {
+            isSenderAllowed: collectorSenderExpression(COLLECTOR_ADDRESS, SENDER_DOMAIN),
+          },
+        },
+      },
       '0',
     ],
     [
       'x:MtaStageAuth/set',
-      { update: { singleton: { mustMatchSender: collectorMustMatchExpression(COLLECTOR_ADDRESS) } } },
+      {
+        update: { singleton: { mustMatchSender: collectorMustMatchExpression(COLLECTOR_ADDRESS) } },
+      },
       '1',
     ],
+  ]);
+
+  // A fresh Stalwart opens no STARTTLS submission port; the collector submits there.
+  await jmap(API, admin, [
+    ['x:NetworkListener/set', { create: { submission: SUBMISSION_LISTENER } }, '0'],
   ]);
 
   const [tracers] = await jmap(API, admin, [['x:Tracer/get', {}, '0']]);
@@ -189,7 +211,7 @@ async function provision(): Promise<void> {
     ],
   ]);
 
-  await writeJson('state.json', { outcomesPassword, collectorPassword, pinnedPem } satisfies State);
+  await writeJson('state.json', { outcomesPassword, collectorPassword } satisfies State);
   log('provision: the domain, accounts, routes and policy are in place');
 }
 
@@ -244,7 +266,12 @@ function headerValue(raw: string, name: string): string {
 }
 
 /** The message as the notice, or the outcome that a DSN with the same action gives. */
-function describeNotice(caseId: string, sent: string, raw: string, elapsedMs: number | null): string {
+function describeNotice(
+  caseId: string,
+  sent: string,
+  raw: string,
+  elapsedMs: number | null
+): string {
   const parsed = parseDsn(raw);
   if (parsed === null) {
     return `notice: case=${caseId} sent=${sent} other_message from=${headerValue(raw, 'From')} subject=${headerValue(raw, 'Subject')}`;
@@ -260,6 +287,13 @@ function describeNotice(caseId: string, sent: string, raw: string, elapsedMs: nu
     `elapsed_ms=${elapsedMs ?? '-'}`,
     `toOutcome=${outcome}`,
   ].join(' ');
+}
+
+/** The report's own structure, so a parser can be compared with the real thing. Every value in it is made up. */
+function rawLines(caseId: string, raw: string): void {
+  for (const line of raw.split(/\r?\n/).slice(0, 90)) {
+    log(`raw: case=${caseId} | ${line.slice(0, 200)}`);
+  }
 }
 
 function ourNotice(raw: string, messageId: string): boolean {
@@ -279,7 +313,11 @@ function standinLines(caseId: string, standIn: StandIn): void {
   }
 }
 
-async function sendOne(client: DeliveryClient, message: WireMessage, targetId?: string): Promise<string> {
+async function sendOne(
+  client: DeliveryClient,
+  message: WireMessage,
+  targetId?: string
+): Promise<string> {
   try {
     await client.deliver(message, targetId, { demo: false });
     return 'ok';
@@ -306,7 +344,8 @@ function messageFor(id: string, to: string): WireMessage {
 
 async function run(): Promise<number> {
   const state = await readJson<State>('state.json');
-  const pinnedPem = state.pinnedPem;
+  // Written by the host runner after Stalwart's last restart: it makes a new certificate at each start.
+  const pinnedPem = await readFile(`${STATE_DIR}/pinned.pem`, 'utf8');
   const imap: ImapTarget = {
     host: HOSTNAME,
     port: IMAP_PORT,
@@ -352,7 +391,12 @@ async function run(): Promise<number> {
     `isolation: stalwart_submission_reachable=${stalwartUp} standin_reachable=${standinUp} default_route=${defaultRoute ? 'yes' : 'no'}`
   );
 
-  const cases: Array<{ id: string; standIn: StandIn; receiver: string; standInKey: 'plain' | 'dsn' | 'refuse' }> = [
+  const cases: Array<{
+    id: string;
+    standIn: StandIn;
+    receiver: string;
+    standInKey: 'plain' | 'dsn' | 'refuse';
+  }> = [
     { id: 'a', standIn: plain, receiver: RECEIVERS.plain, standInKey: 'plain' },
     { id: 'b', standIn: dsn, receiver: RECEIVERS.dsn, standInKey: 'dsn' },
     { id: 'c', standIn: refuse, receiver: RECEIVERS.refuse, standInKey: 'refuse' },
@@ -380,8 +424,12 @@ async function run(): Promise<number> {
     } else {
       log(describeNotice(testCase.id, sent, matched, Date.now() - started));
     }
+    if (matched !== null) {
+      rawLines(testCase.id, matched);
+    }
     for (const raw of unmatched) {
       log(describeNotice(`${testCase.id}-extra`, sent, raw, null));
+      rawLines(`${testCase.id}-extra`, raw);
     }
     standinLines(testCase.id, testCase.standIn);
   }
@@ -389,7 +437,10 @@ async function run(): Promise<number> {
   // Control: the same submission as case a, with no notice asked for. Any message in the window is a failure.
   const controlId = `control-${hex(6)}`;
   const sessionsBefore = plain.sessions.length;
-  const controlSent = await sendOne(withoutNotices, messageFor(controlId, `probe@${RECEIVERS.plain}`));
+  const controlSent = await sendOne(
+    withoutNotices,
+    messageFor(controlId, `probe@${RECEIVERS.plain}`)
+  );
   await new Promise((resolve) => setTimeout(resolve, WINDOW_MS));
   const controlArrivals = await mailbox.fresh();
   for (const raw of controlArrivals) {
@@ -413,9 +464,12 @@ async function run(): Promise<number> {
   if (!stalwartUp) verdict.failures.push('control: the Stalwart submission port did not answer');
   if (!standinUp) verdict.failures.push('control: the stand-in did not answer');
   if (defaultRoute) verdict.failures.push('isolation: the runner has a default route');
-  if (controlSent !== 'ok') verdict.failures.push(`control: the control send was not accepted (${controlSent})`);
+  if (controlSent !== 'ok')
+    verdict.failures.push(`control: the control send was not accepted (${controlSent})`);
   if (controlArrivals.length !== 0) {
-    verdict.failures.push(`control: ${controlArrivals.length} message(s) arrived with no notice requested`);
+    verdict.failures.push(
+      `control: ${controlArrivals.length} message(s) arrived with no notice requested`
+    );
   }
 
   if (verdict.failures.length === 0) {
@@ -450,7 +504,10 @@ main().then(
     process.exitCode = code;
   },
   (error: unknown) => {
-    log(`proof: error ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
+    // The stand-in servers may still be listening and would keep the process alive.
+    process.stdout.write(
+      `proof: error ${error instanceof Error ? error.message : String(error)}\n`,
+      () => process.exit(1)
+    );
   }
 );

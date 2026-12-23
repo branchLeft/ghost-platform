@@ -52,7 +52,8 @@ function dockerStreaming(args: string[]): Promise<number> {
   });
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 
 /** The bootstrap password is read from the container's log and written to a 0600 file. It is never printed. */
 async function bootstrapPassword(): Promise<string> {
@@ -70,6 +71,34 @@ async function bootstrapPassword(): Promise<string> {
       throw new Error('Stalwart printed no bootstrap password in 60 s');
     }
     await sleep(2000);
+  }
+}
+
+/** What `openssl s_client` prints for one connection. It shows a certificate; it does not trust it. */
+function presentedCertificate(port: number): Promise<string | null> {
+  return new Promise((resolvePromise) => {
+    const args = ['s_client', '-connect', `${STALWART_IP}:${port}`, '-servername', HOSTNAME];
+    const child = execFile('openssl', args, { timeout: 5000 }, (_error, stdout) => {
+      const pem = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/.exec(stdout);
+      resolvePromise(pem === null ? null : `${pem[0]}\n`);
+    });
+    child.stdin?.end();
+  });
+}
+
+/** Stalwart makes a new self-signed certificate at each start, so this runs after the last restart. */
+async function pinCertificate(stateDir: string): Promise<void> {
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const pem = await presentedCertificate(993);
+    if (pem !== null) {
+      await writeFile(join(stateDir, 'pinned.pem'), pem, { mode: 0o600 });
+      return;
+    }
+    if (Date.now() > deadline) {
+      throw new Error('Stalwart presented no certificate in 60 s');
+    }
+    await sleep(1000);
   }
 }
 
@@ -113,7 +142,9 @@ function runnerArgs(phase: string, stateDir: string): string[] {
 async function dumpStalwartLogs(): Promise<void> {
   const logs = await docker(['logs', '--tail', '300', STALWART_NAME]).catch(() => '');
   const kept = logs.split('\n').filter((line) => !/password|secret|credential/i.test(line));
-  process.stdout.write(`--- stalwart logs (last 300 lines, credential lines removed) ---\n${kept.join('\n')}\n`);
+  process.stdout.write(
+    `--- stalwart logs (last 300 lines, credential lines removed) ---\n${kept.join('\n')}\n`
+  );
 }
 
 /**
@@ -158,7 +189,12 @@ async function assertInternalNetwork(): Promise<void> {
 
 /** Stalwart must be attached to the proof network and nothing else. */
 async function assertOnlyProofNetwork(): Promise<void> {
-  const raw = await docker(['inspect', '--format', '{{json .NetworkSettings.Networks}}', STALWART_NAME]);
+  const raw = await docker([
+    'inspect',
+    '--format',
+    '{{json .NetworkSettings.Networks}}',
+    STALWART_NAME,
+  ]);
   const names = Object.keys(JSON.parse(raw.trim()) as Record<string, unknown>);
   if (names.length !== 1 || names[0] !== NETWORK_NAME) {
     throw new Error(`Stalwart is attached to ${JSON.stringify(names)}, not only ${NETWORK_NAME}`);
@@ -173,9 +209,13 @@ async function main(): Promise<number> {
     await docker(['pull', STALWART_IMAGE]);
     await docker(['pull', NODE_IMAGE]);
     if (!(await controlHasDefaultRoute())) {
-      throw new Error('the positive control found no default route on the default bridge; the isolation answer cannot be trusted');
+      throw new Error(
+        'the positive control found no default route on the default bridge; the isolation answer cannot be trusted'
+      );
     }
-    process.stdout.write('isolation: positive control on the default bridge reports default_route=yes\n');
+    process.stdout.write(
+      'isolation: positive control on the default bridge reports default_route=yes\n'
+    );
     await docker(['network', 'create', '--internal', '--subnet', SUBNET, NETWORK_NAME]);
     await assertInternalNetwork();
     await docker([
@@ -196,6 +236,9 @@ async function main(): Promise<number> {
 
     const results: number[] = [];
     for (const phase of PHASES) {
+      if (phase === 'run') {
+        await pinCertificate(stateDir);
+      }
       results.push(await dockerStreaming(runnerArgs(phase, stateDir)));
       if (phase === 'bootstrap' || phase === 'provision') {
         // Each phase stores settings that Stalwart reads only after a restart.
