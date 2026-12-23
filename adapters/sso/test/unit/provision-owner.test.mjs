@@ -7,6 +7,8 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ABOUT_PAGE_BODY,
+  ABOUT_PAGE_TITLE,
   OwnerProvisionRefusedError,
   parseArgs,
   parseOwnerEmail,
@@ -206,6 +208,18 @@ describe('provisionOwner', () => {
     );
     expect(freshBranch).toMatch(/knex\('settings'\)\.where\('key', key\)/);
     expect(freshBranch).toMatch(/where\('slug', ABOUT_SLUG\)\.update/);
+  });
+
+  it('the About page words are the owner-approved ones, and the broker holds the same two strings', () => {
+    expect(ABOUT_PAGE_TITLE).toBe('About');
+    expect(ABOUT_PAGE_BODY).toBe('This site is new. This page has not been written yet.');
+    const broker = readFileSync(
+      fileURLToPath(new URL('../../../../services/broker/src/ghostAdmin/client.ts', import.meta.url)),
+      'utf8'
+    );
+    const constant = (name) => broker.match(new RegExp(`export const ${name} = '([^']*)';`))?.[1];
+    expect(constant('ABOUT_PAGE_TITLE')).toBe(ABOUT_PAGE_TITLE);
+    expect(constant('ABOUT_PAGE_BODY')).toBe(ABOUT_PAGE_BODY);
   });
 
   it('a tagline the owner gave wins over the empty start on a fresh site', () => {

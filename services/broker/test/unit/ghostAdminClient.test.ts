@@ -363,6 +363,20 @@ describe('the Ghost admin client', () => {
       expect(ghost.settings.get('facebook')).toBe('publisherpage');
     });
 
+    it("a publisher's own About page survives a later configure: no page edit is sent", async () => {
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      expect(ghost.pages[0]?.title).toBe(ABOUT_PAGE_TITLE);
+      const page = ghost.pages[0];
+      if (page === undefined) throw new Error('the fake Ghost has no About page');
+      page.title = 'Our own About';
+      page.lexical = JSON.stringify({ root: { children: [] } });
+      const before = ghost.requests.length;
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      const later = ghost.requests.slice(before);
+      expect(later.some((r) => r.method === 'PUT' && r.path.startsWith('/pages/'))).toBe(false);
+      expect(ghost.pages[0]?.title).toBe('Our own About');
+    });
+
     it('applies managed code injection verbatim', async () => {
       await client().configure(baseUrl(), managed(), SLOT);
       expect(ghost.settings.get('codeinjection_head')).toBe('<!-- H -->');
