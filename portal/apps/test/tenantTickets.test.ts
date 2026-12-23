@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { TenantDb } from 'ghost-platform-portal-data/tenant';
 import {
   createFixture,
-  linkTrial,
+  liveTrialOf,
   ORG_A,
   ORG_B,
   TENANT_A,
@@ -41,7 +41,7 @@ beforeAll(async () => {
   fixture = await createFixture();
   // Tenant A came from a trial, so it may ask for Essentials; tenant B is a demo slot, which may
   // send a Professional enquiry.
-  await linkTrial(fixture, TENANT_A);
+  await liveTrialOf(fixture, TENANT_A, 1);
   db = new TenantDb(fixture.tenant);
 });
 
