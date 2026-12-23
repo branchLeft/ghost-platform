@@ -87,10 +87,12 @@ know and for the registered one. The findings that matter:
 - Public once a site is registered: webfinger, nodeinfo, the actor, followers and outbox
   collections and `stable/client-config` answer 200 anonymously; the inbox answers 400 to an
   unsigned post; the four Ghost webhooks answer 401 unless signed with the site's secret.
-- **Two routes answer for any `Host`, registered or not**, and are not behind the site check:
-  `POST /.ghost/activitypub/pubsub/ghost/push` (400) and `.../pubsub/fedify/push` (429), plus
-  `/ping` (200). The edge must not route them. They sit under the prefix the edge routes, so
-  the edge rule has to deny them explicitly.
+- **The two queue push routes exist only where the queue is configured**: `PUBSUB_PUSH_AUDIENCE` and
+  `PUBSUB_PUSH_SERVICE_ACCOUNT` set, or a local environment (upstream commit f0860529e). In the
+  lab's production service they are absent, so an unregistered Host gets the site check's 403 and a
+  registered Host gets 404 for `POST /.ghost/activitypub/pubsub/ghost/push` and `.../pubsub/fedify/push`.
+  `/ping` (200) answers for any `Host`. The edge must not route the pubsub paths, which sit under the
+  prefix the edge routes, so the edge rule has to deny them explicitly.
 - A request with no `Host` is refused by the HTTP server (400). Everything else for an unknown
   `Host` is 403 `SITE_MISSING`.
 - `/.ghost/activitypub/local-storage/*` answers 404 for a registered host, and 403 for an
@@ -116,11 +118,16 @@ Registration fetches two URLs from the site, from the service's own host, over h
 (production forces the scheme): `https://<Host>/ghost/.well-known/jwks.json` (to verify the
 token) and `https://<Host>/ghost/api/admin/site/` (the site's UUID). The site name therefore has
 to resolve, from the service host, to something that serves a certificate the service trusts, and
-Ghost must answer both paths. **Registration does not refuse private addresses**: in the lab the
-name resolved to a private bridge address and registration worked. The refusal is on federation
-lookups: a lookup of an actor on a host that resolves to a private address makes no request in
-production (`private_lookup.production.*`), and does make one with `NODE_ENV=testing` and
-`ALLOW_PRIVATE_ADDRESS=true` (the control). Those two variables only act outside production.
+Ghost must answer both paths. **Registration refuses private addresses too.** Upstream's site
+fetches (commits 9f0dda5a and 4519a041) connect only to an address its check counts as public, and
+the check looks each name up through DNS, not `/etc/hosts`. So in the lab the site name resolves
+to an address on the lab's public subnet (`PUBLIC_SUBNETS` in `dockerx.py`, chosen inside a range
+upstream's check accepts and kept on the lab's own bridge). A federation lookup of an actor on a
+host that resolves to a private address makes no request in production (`private_lookup.production.*`).
+Its name exists only on a private network that the service and the edge also join. The same
+lookup with `NODE_ENV=testing` and `ALLOW_PRIVATE_ADDRESS=true` does make one (the control). A lookup
+of the site's public name does reach the site in production (`public_lookup.production.*`). Those
+two variables only act outside production.
 
 ### 6. `LOCAL_STORAGE_HOSTING_URL`
 
@@ -239,8 +246,8 @@ Start to `/ping` 200 took about one second.
 | `route POST /.ghost/activitypub/v1/webhooks/post/unpublished` | Ghost webhook, unsigned: anonymous answer for an unregistered and for a registered Host | `{"registered": 401, "unregistered": 403}` |
 | `route POST /.ghost/activitypub/v1/webhooks/post/updated` | Ghost webhook, unsigned: anonymous answer for an unregistered and for a registered Host | `{"registered": 401, "unregistered": 403}` |
 | `route POST /.ghost/activitypub/v1/webhooks/post/deleted` | Ghost webhook, unsigned: anonymous answer for an unregistered and for a registered Host | `{"registered": 401, "unregistered": 403}` |
-| `route POST /.ghost/activitypub/pubsub/ghost/push` | queue push endpoint: anonymous answer for an unregistered and for a registered Host | `{"registered": 400, "unregistered": 400}` |
-| `route POST /.ghost/activitypub/pubsub/fedify/push` | queue push endpoint: anonymous answer for an unregistered and for a registered Host | `{"registered": 429, "unregistered": 429}` |
+| `route POST /.ghost/activitypub/pubsub/ghost/push` | queue push route, absent without a configured queue: anonymous answer for an unregistered and for a registered Host | `{"registered": 404, "unregistered": 403}` |
+| `route POST /.ghost/activitypub/pubsub/fedify/push` | queue push route, absent without a configured queue: anonymous answer for an unregistered and for a registered Host | `{"registered": 404, "unregistered": 403}` |
 | `route GET /.ghost/activitypub/local-storage/images/none.png` | stored files: anonymous answer for an unregistered and for a registered Host | `{"registered": 404, "unregistered": 403}` |
 | `registration.sites_row` | Ghost's own boot registers the site: one row, with a Ghost UUID and a webhook secret | `[["ghost.test", "uuid", "secret"]]` |
 | `registration.service_fetches_from_site` | what the service fetches from the site to register it | `["GET /ghost/.well-known/jwks.json", "GET /ghost/api/admin/site/"]` |
@@ -266,6 +273,7 @@ Start to `/ping` 200 took about one second.
 | `storage.hosting_url_is_global_not_per_host` | LOCAL_STORAGE_HOSTING_URL is one value for every site, not derived from the Host | `true` |
 | `storage.upload_without.LOCAL_STORAGE_PATH` | with LOCAL_STORAGE_PATH left out | `"exits"` |
 | `storage.upload_without.LOCAL_STORAGE_HOSTING_URL` | with LOCAL_STORAGE_HOSTING_URL left out | `"exits"` |
+| `public_lookup.production.reached_the_site` | in production the service fetches a site only at a public address, looked up through DNS: a lookup of an actor on the site's own name, which resolves to a public address, reaches the site | at least `1` |
 | `private_lookup.production.reached_the_site` | in production a lookup of an actor on a host that resolves to a private address is refused before any request is made | `0` |
 | `private_lookup.allowed.reached_the_site` | control: the same lookup with NODE_ENV=testing and ALLOW_PRIVATE_ADDRESS=true does reach the site | at least `1` |
 | `restart.stop_seconds` | seconds a stop takes: the service waits nine seconds on SIGTERM | at least `9` |

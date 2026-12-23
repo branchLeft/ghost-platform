@@ -104,8 +104,8 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", "/.ghost/activitypub/v1/webhooks/post/unpublished", "Ghost webhook, unsigned"),
     Route("POST", "/.ghost/activitypub/v1/webhooks/post/updated", "Ghost webhook, unsigned"),
     Route("POST", "/.ghost/activitypub/v1/webhooks/post/deleted", "Ghost webhook, unsigned"),
-    Route("POST", "/.ghost/activitypub/pubsub/ghost/push", "queue push endpoint"),
-    Route("POST", "/.ghost/activitypub/pubsub/fedify/push", "queue push endpoint"),
+    Route("POST", "/.ghost/activitypub/pubsub/ghost/push", "queue push route, absent without a configured queue"),
+    Route("POST", "/.ghost/activitypub/pubsub/fedify/push", "queue push route, absent without a configured queue"),
     Route("GET", "/.ghost/activitypub/local-storage/images/none.png", "stored files"),
 )
 
@@ -166,8 +166,10 @@ ROUTE_ANSWERS: Mapping[str, tuple[int, int]] = {
     "route POST /.ghost/activitypub/v1/webhooks/post/unpublished": (403, 401),
     "route POST /.ghost/activitypub/v1/webhooks/post/updated": (403, 401),
     "route POST /.ghost/activitypub/v1/webhooks/post/deleted": (403, 401),
-    "route POST /.ghost/activitypub/pubsub/ghost/push": (400, 400),
-    "route POST /.ghost/activitypub/pubsub/fedify/push": (429, 429),
+    # The queue push routes exist only when the queue is configured, or outside production
+    # (upstream f0860529e); the lab's production service is neither, so there is no route
+    "route POST /.ghost/activitypub/pubsub/ghost/push": (403, 404),
+    "route POST /.ghost/activitypub/pubsub/fedify/push": (403, 404),
     "route GET /.ghost/activitypub/local-storage/images/none.png": (403, 404),
 }
 
@@ -471,6 +473,12 @@ def _facts() -> list[Fact]:
             "storage.upload_without.LOCAL_STORAGE_HOSTING_URL",
             "with LOCAL_STORAGE_HOSTING_URL left out",
             "exits",
+        ),
+        Fact(
+            "public_lookup.production.reached_the_site",
+            "in production the service fetches a site only at a public address, looked up through DNS: a lookup of an actor on the site's own name, which resolves to a public address, reaches the site",
+            1,
+            "ge",
         ),
         Fact(
             "private_lookup.production.reached_the_site",

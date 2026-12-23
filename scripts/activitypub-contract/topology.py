@@ -18,6 +18,9 @@ from database import Database
 from dockerx import Lab, host_port, http_request, logs, wait_until
 
 SITE_NAME = "ghost.test"
+# A name that resolves only on the private network (see dockerx.Lab): a lookup of
+# it is the one that production must refuse, because its address is private.
+PRIVATE_SITE_NAME = "private.test"
 OWNER_EMAIL = "owner@ghost.test"
 # Made fresh for every run, and long enough for Ghost's own password rules.
 OWNER_PASSWORD = f"Ap-{secrets.token_hex(16)}"
@@ -31,7 +34,7 @@ STORAGE_URL = f"https://{SITE_NAME}/.ghost/activitypub/local-storage"
 EDGE_FEDERATION_PATTERN = r"^/(\.ghost/activitypub/|\.well-known/(webfinger|nodeinfo)$)"
 
 NGINX_CONF = """\
-log_format apc '$request_method $uri $status $host scheme=$scheme to=$upstream_addr';
+log_format apc '$remote_addr - - [$time_local] "$request_method $request_uri $server_protocol" $status $host scheme=$scheme to=$upstream_addr';
 access_log /dev/stdout apc;
 server {
     listen 443 ssl;
@@ -58,7 +61,7 @@ server {
 
 
 def make_certificate(directory: Path) -> Path:
-    """A self-signed certificate for SITE_NAME; the certificate is its own CA file."""
+    """A self-signed certificate for SITE_NAME and PRIVATE_SITE_NAME; it is its own CA file."""
     key = directory / "site.key"
     cert = directory / "site.pem"
     subprocess.run(
@@ -78,7 +81,7 @@ def make_certificate(directory: Path) -> Path:
             "-subj",
             f"/CN={SITE_NAME}",
             "-addext",
-            f"subjectAltName=DNS:{SITE_NAME}",
+            f"subjectAltName=DNS:{SITE_NAME},DNS:{PRIVATE_SITE_NAME}",
         ],
         check=True,
         capture_output=True,
