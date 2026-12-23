@@ -1,14 +1,30 @@
-/**
- * The one stylesheet the passphrase and arrival pages use. It holds only the
- * rules those pages need, taken from the public site's shell and doors
- * styles, and it is served from the gate's own address under `/__gate/` so
- * that a visitor with no passphrase yet can load it. No font is shipped here:
- * the font files need their licence text beside them first, so the stack falls
- * back to the system face.
- */
-export const STYLE_PATH = '/__gate/style.css';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
-export const GATE_STYLESHEET = `:root {
+/**
+ * The one stylesheet the passphrase and arrival pages use. It is written into
+ * each page as its single `<style>` element, so a visitor with no passphrase
+ * yet gets it from the page itself. The page's Content-Security-Policy allows
+ * exactly this text by its hash (see GATE_STYLE_SOURCE), and the edge may
+ * replace that policy with the trial site's, which allows inline styles.
+ *
+ * It holds only the rules those pages need, taken from the public site's shell
+ * and doors styles. Its one font is the Jost face, served from the gate's own
+ * address below, which needs no passphrase.
+ */
+export const FONT_PATH = '/__gate/jost.woff2';
+
+/** The font file, read once at start-up from the `assets` folder beside `src` and `dist`. */
+export const GATE_FONT: Buffer = readFileSync(new URL('../assets/jost.woff2', import.meta.url));
+
+export const GATE_STYLESHEET = `@font-face {
+  font-family: 'Jost';
+  src: url('${FONT_PATH}') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
   --blue: #3255a4;
   --strong-blue: #1f3c8f;
   --pink: #ff48b0;
@@ -170,3 +186,9 @@ body > main:first-child > h1 + [role='alert']:last-child {
   }
 }
 `;
+
+/**
+ * The policy's `style-src` source for the stylesheet: the SHA-256 of the exact
+ * text between the page's style tags, so no other inline style runs.
+ */
+export const GATE_STYLE_SOURCE = `'sha256-${createHash('sha256').update(GATE_STYLESHEET, 'utf8').digest('base64')}'`;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { arrivalNoticePage, type ArrivalNotice } from '../../src/page.js';
+import { GATE_STYLESHEET } from '../../src/style.js';
 import { parseTrialPageUrl, TRIAL_PAGE_SETTING } from '../../src/trialPage.js';
 
 const TRIAL = 'https://portal.example/trial';
@@ -30,7 +31,7 @@ function legacyNoticePage(notice: ArrivalNotice): string {
     '<!doctype html>',
     '<html lang="en">',
     '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
-    '<meta name="robots" content="noindex, nofollow"><title>DEMO_ARRIVAL_TITLE</title><link rel="stylesheet" href="/__gate/style.css"></head>',
+    `<meta name="robots" content="noindex, nofollow"><title>DEMO_ARRIVAL_TITLE</title><style>${GATE_STYLESHEET}</style></head>`,
     '<body>',
     '<main>',
     '<h1>DEMO_ARRIVAL_HEADING</h1>',

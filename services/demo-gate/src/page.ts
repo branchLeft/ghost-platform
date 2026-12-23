@@ -1,10 +1,10 @@
-import { STYLE_PATH } from './style.js';
+import { GATE_STYLESHEET } from './style.js';
 
 export const LOGIN_PATH = '/__gate/login';
 export const ENTER_PATH = '/__gate/enter';
 
-/** The stylesheet link every page carries; it is served without a passphrase. */
-const STYLE_LINK = `<link rel="stylesheet" href="${STYLE_PATH}">`;
+/** The one style element every page carries; its text is the policy's hashed source. */
+const STYLE_ELEMENT = `<style>${GATE_STYLESHEET}</style>`;
 
 const MAX_RETURN_PATH = 2048;
 
@@ -51,15 +51,15 @@ export const GATE_NOTICE_TEXT = {
 export type GateNotice = keyof typeof GATE_NOTICE_TEXT;
 
 /**
- * The passphrase form. The page carries no script and no inline style, so it
- * needs only the stylesheet the policy allows from this same address.
+ * The passphrase form. The page carries no script, and its one inline style
+ * element is the stylesheet the policy allows by hash.
  */
 export function passphrasePage(returnPath: string, message: GateNotice | null): string {
   const notice = message ? `<p role="alert">${escapeHtml(GATE_NOTICE_TEXT[message])}</p>` : '';
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow"><title>${GATE_WORDS.title}</title>${STYLE_LINK}</head>
+<meta name="robots" content="noindex, nofollow"><title>${GATE_WORDS.title}</title>${STYLE_ELEMENT}</head>
 <body>
 <main>
 <h1>${GATE_WORDS.heading}</h1>
@@ -95,7 +95,7 @@ function arrivalShell(body: string): string {
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow"><title>DEMO_ARRIVAL_TITLE</title>${STYLE_LINK}</head>
+<meta name="robots" content="noindex, nofollow"><title>DEMO_ARRIVAL_TITLE</title>${STYLE_ELEMENT}</head>
 <body>
 <main>
 <h1>DEMO_ARRIVAL_HEADING</h1>

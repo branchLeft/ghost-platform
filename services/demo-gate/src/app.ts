@@ -20,7 +20,7 @@ import {
 import type { CurrentLease, GatedHost } from './slots.js';
 import type { SourceResolver } from 'ghost-platform-request-guard/dist/index.js';
 import type { TrafficCounterStore } from './trafficCounter.js';
-import { GATE_STYLESHEET, STYLE_PATH } from './style.js';
+import { FONT_PATH, GATE_FONT, GATE_STYLE_SOURCE } from './style.js';
 
 export const VERIFY_PATH = '/__gate/verify';
 
@@ -108,21 +108,22 @@ const COMMON_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 };
 
-const STYLE_HEADERS: Record<string, string> = {
-  'Content-Type': 'text/css; charset=utf-8',
+/** The font is public and cacheable; it carries no visitor's data. Its headers override COMMON_HEADERS' no-store. */
+const FONT_HEADERS: Record<string, string> = {
+  'Content-Type': 'font/woff2',
+  'Cache-Control': 'public, max-age=86400',
 };
 
-const PAGE_HEADERS: Record<string, string> = {
+export const PAGE_HEADERS: Record<string, string> = {
   'Content-Type': 'text/html; charset=utf-8',
-  'Content-Security-Policy':
-    "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy': `default-src 'none'; style-src ${GATE_STYLE_SOURCE}; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
   'Referrer-Policy': 'no-referrer',
 };
 
 function send(
   res: ServerResponse,
   status: number,
-  body = '',
+  body: string | Buffer = '',
   headers: Record<string, string> = {}
 ): void {
   res.writeHead(status, { ...COMMON_HEADERS, ...headers });
@@ -469,8 +470,8 @@ export function createGateHandler(deps: GateDeps): Handler {
       if (path === VERIFY_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
         return await verify(deps, req, res);
       }
-      if (path === STYLE_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
-        return send(res, 200, GATE_STYLESHEET, STYLE_HEADERS);
+      if (path === FONT_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
+        return send(res, 200, GATE_FONT, FONT_HEADERS);
       }
       if (path === LOGIN_PATH && req.method === 'POST') {
         return await login(deps, req, res);

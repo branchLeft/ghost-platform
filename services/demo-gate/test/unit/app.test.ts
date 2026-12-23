@@ -12,9 +12,10 @@ import {
   type LeaseId,
   type SlotName,
 } from '@branchleft/ghost-platform-render-core';
-import { STYLE_PATH } from '../../src/style.js';
+import { FONT_PATH } from '../../src/style.js';
 import {
   createGateHandler,
+  PAGE_HEADERS,
   selectVerificationHash,
   VERIFY_PATH,
   type GateDeps,
@@ -368,7 +369,7 @@ describe('login', () => {
     expect(reply.headers['set-cookie']).toBeUndefined();
     expect(reply.body).toContain('That passphrase did not open this site. Check it and try again.');
     expect(reply.headers['content-security-policy']).toBe(
-      "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+      PAGE_HEADERS['Content-Security-Policy']
     );
   });
 
@@ -903,26 +904,29 @@ describe('everything else', () => {
   });
 });
 
-describe('the stylesheet route', () => {
-  it('answers the stylesheet to a visitor with no passphrase, with no cookie', async () => {
-    const reply = await send('GET', STYLE_PATH, { host: HOST });
+describe('the font route', () => {
+  it('answers the font to a visitor with no passphrase, with no cookie, in WOFF2 and cacheable', async () => {
+    const reply = await send('GET', FONT_PATH, { host: HOST });
     expect(reply.status).toBe(200);
-    expect(reply.headers['content-type']).toBe('text/css; charset=utf-8');
+    expect(reply.headers['content-type']).toBe('font/woff2');
+    expect(reply.headers['cache-control']).toBe('public, max-age=86400');
     expect(reply.headers['set-cookie']).toBeUndefined();
-    expect(reply.body).toContain('--blue: #3255a4');
+    expect(reply.body.slice(0, 4)).toBe('wOF2');
   });
 
-  it('answers HEAD for the stylesheet the same way', async () => {
-    expect((await send('HEAD', STYLE_PATH, { host: HOST })).status).toBe(200);
+  it('answers HEAD for the font the same way', async () => {
+    const reply = await send('HEAD', FONT_PATH, { host: HOST });
+    expect(reply.status).toBe(200);
+    expect(reply.headers['content-type']).toBe('font/woff2');
   });
 
-  it('answers nothing else new to a visitor with no passphrase', async () => {
-    for (const path of ['/__gate/style.css.map', '/__gate/style.cssx', '/__gate/style.css/x']) {
+  it('answers no other font path to a visitor with no passphrase', async () => {
+    for (const path of ['/__gate/other.woff2', '/__gate/jost.woff', '/__gate/jost.woff2/x']) {
       expect((await send('GET', path, { host: HOST })).status).not.toBe(200);
     }
   });
 
-  it('does not answer a POST to the stylesheet path with the stylesheet', async () => {
-    expect((await send('POST', STYLE_PATH, { host: HOST })).status).not.toBe(200);
+  it('does not answer a POST to the font path with the font', async () => {
+    expect((await send('POST', FONT_PATH, { host: HOST })).status).not.toBe(200);
   });
 });

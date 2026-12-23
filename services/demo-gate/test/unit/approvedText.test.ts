@@ -5,7 +5,7 @@ import {
   passphrasePage,
   type ArrivalNotice,
 } from '../../src/page.js';
-import { GATE_STYLESHEET, STYLE_PATH } from '../../src/style.js';
+import { FONT_PATH, GATE_STYLESHEET } from '../../src/style.js';
 
 // The approved wording, written out here as literal strings so a test that
 // passes proves the page shows these exact lines and not whatever the code holds.
@@ -30,7 +30,7 @@ const ARRIVAL_TEXT: Record<ArrivalNotice, string> = {
     'Too many tries. Wait a while, then open the link from our email again.',
 };
 
-const LINK = `<link rel="stylesheet" href="${STYLE_PATH}">`;
+const STYLE_ELEMENT = `<style>${GATE_STYLESHEET}</style>`;
 
 describe('the passphrase page', () => {
   it('shows the approved tab title, heading, label and button', () => {
@@ -54,11 +54,12 @@ describe('the passphrase page', () => {
     );
   });
 
-  it('links the stylesheet and nothing else: no script, no inline style', () => {
+  it('carries its one style element and no script, link or inline style attribute', () => {
     const page = passphrasePage('/', 'DEMO_GATE_WRONG_PASSPHRASE');
-    expect(page).toContain(LINK);
+    expect(page).toContain(STYLE_ELEMENT);
+    expect(page.match(/<style/gi)).toHaveLength(1);
+    expect(page).not.toMatch(/<link/i);
     expect(page).not.toMatch(/<script/i);
-    expect(page).not.toMatch(/<style/i);
     expect(page).not.toMatch(/\sstyle=/i);
   });
 });
@@ -79,9 +80,9 @@ describe('the arrival pages', () => {
     expect(page).toContain('>DEMO_ARRIVAL_SUBMIT</button>');
   });
 
-  it('links the stylesheet on every arrival page', () => {
-    expect(arrivalPage('tok')).toContain(LINK);
-    expect(arrivalNoticePage('DEMO_ARRIVAL_LINK_USED')).toContain(LINK);
+  it('carries the style element on every arrival page', () => {
+    expect(arrivalPage('tok')).toContain(STYLE_ELEMENT);
+    expect(arrivalNoticePage('DEMO_ARRIVAL_LINK_USED')).toContain(STYLE_ELEMENT);
   });
 });
 
@@ -98,11 +99,13 @@ describe('no placeholder from the gate stays in any page', () => {
 });
 
 describe('the stylesheet', () => {
-  it('uses no import, no remote address and no inline script-like construct', () => {
+  it('uses no import, no remote address and no script-like construct, and its one url() is the font', () => {
     expect(GATE_STYLESHEET).not.toMatch(/@import/i);
-    expect(GATE_STYLESHEET).not.toMatch(/url\(/i);
     expect(GATE_STYLESHEET).not.toMatch(/expression\(/i);
     expect(GATE_STYLESHEET).not.toMatch(/<\/?style/i);
+    expect([...GATE_STYLESHEET.matchAll(/url\(([^)]*)\)/gi)].map((m) => m[1])).toEqual([
+      `'${FONT_PATH}'`,
+    ]);
   });
 
   it('styles the page with the approved colours', () => {
