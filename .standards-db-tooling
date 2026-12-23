@@ -201,7 +201,7 @@ portal/data/test/eraseUnapproved.test.ts
 portal/data/test/upgradeHoldSignup.test.ts
 
 # Test of the number of sign-ups that wait for approval: as an administrator it seeds sign-ups and
-# approvals with raw statements and puts an older copy of the sign-up function in place, to prove
+# approvals with raw statements and puts a changed copy of the sign-up function in place, to prove
 # that the limit and the monitoring read the same number.
 portal/data/test/signupsWaiting.test.ts
 

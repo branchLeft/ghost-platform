@@ -13,7 +13,7 @@ import { DemoEndHeldError, NoDemoToEndError } from 'ghost-platform-portal-data/p
  * layer's row policy makes that the only demo it can name. A request with
  * nobody signed in is refused 401 before the port is called. Asking again is
  * the same as asking once. Every word is an ALL_CAPS placeholder for the owner's
- * copy.
+ * copy, but for the page of a trial that cannot end yet: those words are approved.
  */
 export interface EndPorts {
   /** Records the signed-in address's request to end its own demo; the demo's id comes back. */
@@ -42,7 +42,10 @@ const CONFIRM =
   '<form method="post" action="/end"><button type="submit">END_DEMO_CONFIRM</button></form>';
 const DONE = '<h1>END_DEMO_DONE_HEADING</h1><p>END_DEMO_DONE</p>';
 const NO_DEMO = '<h1>END_DEMO_NONE_HEADING</h1><p>END_DEMO_NONE_BODY</p>';
-const HELD = '<h1>END_DEMO_HELD_HEADING</h1><p>END_DEMO_HELD_BODY</p>';
+const HELD =
+  "<h1>Your trial can't end yet.</h1>" +
+  "<p>You've asked to move to Essentials, so we're keeping your trial site while we look at your " +
+  'request. Changed your mind? Write to us from the Support page in your portal.</p>';
 
 export async function handleEnd(request: EndRequest, deps: EndDeps): Promise<EndResponse> {
   if (request.verifiedAddress === undefined) return { status: 401, body: SIGN_IN_REQUIRED };
