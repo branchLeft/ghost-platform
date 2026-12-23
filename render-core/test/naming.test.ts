@@ -22,7 +22,7 @@ import {
   validateDatabaseIdentity,
   validateSlugAvailability,
 } from '../src/naming.js';
-import { MAIL_SPOOL_STACK } from '../src/spool.js';
+import { MAIL_SPOOL_STACK, TENANT_MAIL_SPOOL_STACK } from '../src/spool.js';
 import { render } from '../src/render.js';
 import { validate, validateTenantStack } from '../src/validate.js';
 import {
@@ -163,6 +163,7 @@ describe('the reserved list and tenant zero', () => {
     'monitoring',
     'nextcloud1',
     'mail-spool',
+    'tenant-mail-spool',
     'publicpress-website',
     'activitypub',
   ];
@@ -198,6 +199,11 @@ describe('the reserved list and tenant zero', () => {
 
   it("holds the spool's own stack name, so the two cannot disagree", () => {
     expect(RESERVED_STACK_NAMES).toContain(MAIL_SPOOL_STACK);
+  });
+
+  it("holds the customers' spool stack name, so no tenant can take it", () => {
+    expect(RESERVED_STACK_NAMES).toContain(TENANT_MAIL_SPOOL_STACK);
+    expect(() => validateSlugAvailability(TENANT_MAIL_SPOOL_STACK as Slug)).toThrow(/reserved/);
   });
 });
 

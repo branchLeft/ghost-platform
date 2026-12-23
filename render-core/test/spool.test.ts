@@ -818,7 +818,7 @@ describe('the posture check guards the renderer itself -- source-mutation sabota
     const broken = await sabotagedRender((s) =>
       replaceOrFail(
         s,
-        '[tokenKey]: `\\${${tokenKey}:?set ${tokenKey} in ${MAIL_SPOOL_SECRETS_PATH}}`,',
+        '[tokenKey]: `\\${${tokenKey}:?set ${tokenKey} in ${secretsPathOf(form)}}`,',
         "[tokenKey]: 'hunter2',"
       )
     );
