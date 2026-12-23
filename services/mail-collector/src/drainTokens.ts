@@ -65,7 +65,7 @@ async function readTokenFile(dir: string, slug: string): Promise<string | undefi
   try {
     info = await lstat(file);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if ((error as { code?: string }).code === 'ENOENT') {
       return undefined;
     }
     refuse(slug, 'token-file-unreadable');
@@ -77,7 +77,7 @@ async function readTokenFile(dir: string, slug: string): Promise<string | undefi
   try {
     handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = (error as { code?: string }).code;
     if (code === 'ELOOP' || code === 'EMLINK') {
       refuse(slug, 'token-file-not-regular');
     }

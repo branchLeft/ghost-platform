@@ -27,8 +27,7 @@ const COMPRESS_FLOOR = [1, 20, 2];
 
 // The one package line the final stage may carry: busybox and busybox-binsh,
 // each at a version floor of 1.37.0-r35 or newer. Nothing else may be added.
-const BUSYBOX_LINE =
-  "RUN apk add --no-cache 'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35'";
+const BUSYBOX_LINE = "RUN apk add --no-cache 'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35'";
 const BUSYBOX_ADD =
   /^RUN apk add --no-cache 'busybox>=(\d+\.\d+\.\d+-r\d+)' 'busybox-binsh>=(\d+\.\d+\.\d+-r\d+)'$/;
 const BUSYBOX_FLOOR = [1, 37, 0, 35];
@@ -210,7 +209,9 @@ export function dockerfileProblems(source) {
   // floor of r35 or newer, and the one that removes apk itself.
   const installs = final
     .split('\n')
-    .filter((l) => /\bapk\b/.test(l) && !/^\s*#/.test(l) && l !== 'RUN apk del --no-cache apk-tools');
+    .filter(
+      (l) => /\bapk\b/.test(l) && !/^\s*#/.test(l) && l !== 'RUN apk del --no-cache apk-tools'
+    );
   const allowed = installs.filter((l) => BUSYBOX_ADD.test(l));
   if (installs.length !== allowed.length) {
     found.push('the final stage installs or upgrades a package');
@@ -362,11 +363,11 @@ test('the Dockerfile checker reports each way the build can loosen', () => {
     ],
     [swap(real, 'RUN apk del --no-cache apk-tools\n', ''), 'keeps the package manager'],
     // The package line may carry only busybox and busybox-binsh, at a floor.
+    [swap(real, BUSYBOX_LINE, `${BUSYBOX_LINE} 'wget'`), 'installs or upgrades a package'],
     [
-      swap(real, BUSYBOX_LINE, `${BUSYBOX_LINE} 'wget'`),
+      swap(real, BUSYBOX_LINE, 'RUN apk upgrade --no-cache busybox'),
       'installs or upgrades a package',
     ],
-    [swap(real, BUSYBOX_LINE, 'RUN apk upgrade --no-cache busybox'), 'installs or upgrades a package'],
     [
       swap(real, BUSYBOX_LINE, `${BUSYBOX_LINE}\nRUN apk --no-cache add wget`),
       'installs or upgrades a package',

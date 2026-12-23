@@ -48,8 +48,7 @@ afterEach(() => {
 function writeLockHeld(): boolean {
   const other = new Database(file, { timeout: 0 });
   try {
-    other.exec('BEGIN IMMEDIATE');
-    other.exec('ROLLBACK');
+    other.transaction(() => {}).immediate();
     return false;
   } catch {
     return true;

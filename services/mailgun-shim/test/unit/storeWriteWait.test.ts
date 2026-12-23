@@ -36,8 +36,7 @@ function payload(): QueueBatchPayload {
 function writeLockHeld(): boolean {
   const other = new Database(file, { timeout: 0 });
   try {
-    other.exec('BEGIN IMMEDIATE');
-    other.exec('ROLLBACK');
+    other.transaction(() => {}).immediate();
     return false;
   } catch {
     return true;
@@ -51,7 +50,7 @@ const HOLD_MS = 500;
 const MIN_WAIT_MS = 200;
 
 /**
- * Starts a child that takes the write lock, waits until it says "held" (its write has returned),
+ * Starts a child that takes the write lock, waits until it says "held" (it has the lock),
  * then runs `during` while the lock is held for HOLD_MS. `during` is synchronous, so the store
  * under test blocks in it, as the service would, until the child commits.
  */
