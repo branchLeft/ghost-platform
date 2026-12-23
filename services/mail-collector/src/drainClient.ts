@@ -76,8 +76,17 @@ export interface DrainClientOptions {
   tokenFor?: DrainTokenFor;
   /** Client-side timeout for one GET /drain call -- must exceed the target's own holdMs or every long-poll reads as a failure. */
   drainTimeoutMs: number;
+  /** Client-side timeout for one POST /drain/ack call. Default ACK_TIMEOUT_MS. */
+  ackTimeoutMs?: number;
   fetchImpl?: typeof fetch;
 }
+
+/**
+ * How long an ack may go unanswered. A stop waits for the ack in hand, so this
+ * is below the time a stop is usually given, and above the 5 s the spool may
+ * itself wait for its database.
+ */
+export const ACK_TIMEOUT_MS = 10_000;
 
 /**
  * The collector's only outbound HTTP surface into a drained host: GET
@@ -119,6 +128,7 @@ export function createDrainClient(opts: DrainClientOptions): DrainClient & Outco
     signal?: AbortSignal
   ): Promise<AckResult> {
     const token = await tokenFor(target);
+    const timeout = AbortSignal.timeout(opts.ackTimeoutMs ?? ACK_TIMEOUT_MS);
     const res = await doFetch(`${target.baseUrl}/drain/ack`, {
       method: 'POST',
       headers: {
@@ -126,7 +136,7 @@ export function createDrainClient(opts: DrainClientOptions): DrainClient & Outco
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ acks }),
-      signal,
+      signal: signal ? anySignal([signal, timeout]) : timeout,
     });
     if (!res.ok) {
       throw new Error(`POST ${target.baseUrl}/drain/ack -> ${res.status}`);

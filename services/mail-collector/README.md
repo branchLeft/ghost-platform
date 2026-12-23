@@ -293,6 +293,12 @@ that does not answer within the stop time, can still send one message per host
 twice, and never loses one: a message is marked only after its SMTP server has
 accepted it.
 
+An ack the spool does not answer within 10 seconds (`ACK_TIMEOUT_MS`) is given
+up and logged as `ack_failed`, so a silent spool holds neither its own loop nor a
+stop for longer. The messages it named were sent and stay marked as submitted.
+If the spool had not taken the ack, it offers them again when their lease lapses;
+the collector logs `resubmission_skipped`, sends nothing, and acks them again.
+
 ### descriptorTargets DescriptorTargetStore
 
 The drain list this collector's whole design turns on (LLD-6 §09,
