@@ -26,8 +26,11 @@ export const MAIL_SPOOL_STACK = 'mail-spool';
 
 /** The customers' host's stack name, in place of `MAIL_SPOOL_STACK` on that
  * host: the demo role already owns the `mail-spool` paths, and a path may be
- * written by one role only. Reserved against tenant slugs. */
-export const TENANT_MAIL_SPOOL_STACK = 'tenant-mail-spool';
+ * written by one role only. It is longer than a tenant slug may be
+ * (MAX_TENANT_SLUG_LENGTH), so no site can take it and it needs no reservation.
+ * The name is kept hyphenated: the health gate reads unit names as lowercase
+ * letters, digits and hyphens only. */
+export const TENANT_MAIL_SPOOL_STACK = 'mail-spool-for-all-tenant-sites';
 
 /** The stack name a host's form deploys as. */
 function stackNameOf(form: MailSpoolHostForm): string {
