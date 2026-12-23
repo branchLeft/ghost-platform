@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
 import { CALLBACK_PATH } from 'ghost-platform-identity/dist/index.js';
 import {
   ProspectDb,
