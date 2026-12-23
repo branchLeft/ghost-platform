@@ -103,7 +103,17 @@ beforeAll(() => {
 
 describe('a check-only run on a real Zitadel', () => {
   it('says everything would be created on an instance nobody has set up, and creates nothing', async (context) => {
-    if (await client.findOrg('branchleft-owner')) context.skip();
+    if (await client.findOrg('branchleft-owner')) {
+      // CI always starts blank and runs this file first (test-local/sequencer.ts),
+      // so a set-up instance there means the order broke: fail, do not skip.
+      if (process.env['CI']) {
+        throw new Error(
+          'the instance is already set up, so this check cannot prove a blank run; ' +
+            'it must run before the other files on a fresh instance'
+        );
+      }
+      context.skip();
+    }
     const before = { event: await newestEvent(), view: await view(['checkone']) };
     const run = check(configFile('blank.json', [{ slug: 'checkone', displayName: 'CHECKONE' }]));
     expect(run.status).toBe(3);
