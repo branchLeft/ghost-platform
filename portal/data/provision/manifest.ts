@@ -1345,7 +1345,7 @@ export const FUNCTIONS: Record<
   'portal.demo_upgrade_hold_frozen()': {
     since: DEMO_HOLD,
     fingerprint:
-      'src=bda75c58f4d25a5801db5bf19fac3e8dea23f6f85de5a628aa11db03158e579e lang=plpgsql ' +
+      'src=3f5400230282682f633c8cbcd63c277d9a468ea6b81e3163577d253d8b083256 lang=plpgsql ' +
       'volatile=v secdef=false leakproof=false config=null',
   },
   'portal.demo_upgrade_hold_release_on_promotion()': {
@@ -1456,6 +1456,15 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=7aad67764553de2501fdecb37cfe36498336018ed2fc64511149147c3ddbabc1 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    // 0040 lets a sign-up with a hold be let go: its hold rows are deleted by the sweep.
+    revised: [
+      {
+        since: DEMO_HOLD,
+        fingerprint:
+          'src=6cc8ced8fda104e461c18a1a2b268a64f942d47fba857a2a852f55bf857cb4d6 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   'portal.erasure_owed_settled()': {
     since: ERASE_UNAPPROVED,
