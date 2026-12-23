@@ -9,10 +9,10 @@
 # beside this file says what is pinned and how to bump it.
 
 # Builder. Pinned by digest as well as tag: the digest is the multi-arch index
-# of golang:1.27.3-alpine3.24 as read from Docker Hub, so a re-pointed tag
+# of golang:1.27.5-alpine3.24 as read from Docker Hub, so a re-pointed tag
 # cannot change the compiler. The exporter's go.mod asks for Go 1.26.0 or
 # newer. Build tools are not shipped; only /out is copied into the final image.
-FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine3.24@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS build
 
 # What is built, as ENV rather than ARG so a --build-arg cannot change it.
 # EXPORTER_COMMIT is the commit the upstream release tag points at.
@@ -23,7 +23,7 @@ FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine3.24@sha256:fa3d596898d9f126a
 ENV EXPORTER_VERSION=0.21.0 \
     EXPORTER_COMMIT=8feed91b970d346a15c12f164957c8f9a0e3291e \
     EXPORTER_MODULE_SUM=h1:ZCpQHJqLiwqYxKn2JmbMDsoGNEAB0YKevy6jcU+tuII= \
-    XNET_VERSION=v0.62.0 \
+    XNET_VERSION=v0.64.0 \
     COMPRESS_VERSION=v1.20.2
 
 # The toolchain stays the one in the image, and module downloads keep their
@@ -98,6 +98,11 @@ LABEL org.opencontainers.image.title="mysqld_exporter" \
       org.opencontainers.image.version="0.21.0" \
       org.opencontainers.image.revision="8feed91b970d346a15c12f164957c8f9a0e3291e" \
       org.opencontainers.image.licenses="Apache-2.0"
+
+# The pinned Alpine image ships busybox 1.37.0-r31, which has five high CVEs
+# fixed in r35. Alpine's package source has r35, so busybox is taken from it
+# here. Drop this line once the pinned Alpine image ships r35 or newer.
+RUN apk add --no-cache 'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35'
 
 # The exporter never installs a package. Removing the package manager removes
 # it and the libraries only it needs (zlib among them) from the image, so
