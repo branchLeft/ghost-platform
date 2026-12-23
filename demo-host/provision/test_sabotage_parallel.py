@@ -115,6 +115,19 @@ class ScriptExitTests(unittest.TestCase):
     def render_patches(self) -> dict[str, object]:
         provision = self.root / "provision"
         write_fake_suite(provision, "render_demo_site", "test_render_demo_site")
+        # The render script refuses a suite without its two Docker-named classes, so the
+        # fake suite has them too (they pass: they stand in for the Docker-backed classes).
+        (provision / "test_render_demo_site.py").write_text(
+            "import unittest\nfrom render_demo_site import VALUE\n\n\n"
+            "class Suite(unittest.TestCase):\n"
+            '    def test_value(self):\n        self.assertEqual(VALUE, "ok")\n\n\n'
+            "class FederationCaddyTests(unittest.TestCase):\n"
+            "    def test_stand_in(self):\n        self.assertTrue(True)\n\n\n"
+            "class AdminRefusalCaddyTests(unittest.TestCase):\n"
+            "    def test_stand_in(self):\n        self.assertTrue(True)\n",
+            encoding="utf-8",
+        )
+
         golden = self.root / "golden.json"
         golden.write_text("{}", encoding="utf-8")
         return {"HERE": provision, "GOLDEN": golden}
@@ -167,7 +180,9 @@ class ScriptExitTests(unittest.TestCase):
             "class GateTests(unittest.TestCase):\n"
             "    def test_gate(self):\n        self.assertTrue(True)\n\n\n"
             "class FederationCaddyTests(unittest.TestCase):\n"
-            '    def test_value(self):\n        self.assertEqual(VALUE, "ok")\n',
+            '    def test_value(self):\n        self.assertEqual(VALUE, "ok")\n\n\n'
+            "class AdminRefusalCaddyTests(unittest.TestCase):\n"
+            "    def test_stand_in(self):\n        self.assertTrue(True)\n",
             encoding="utf-8",
         )
         golden = self.root / "golden.json"
@@ -223,6 +238,76 @@ class ScriptExitTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.run_main(
                     probe_proof, [("any", [('VALUE = "ok"', 'VALUE = "bad"')])], **self.probe_patches())
+
+    # Controls: a broken untouched copy must stop the proof before any case reads RED.
+    def test_go_live_refuses_a_broken_untouched_copy(self):
+        provision = self.root / "provision"
+        write_fake_suite(provision, "demo_go_live", "test_demo_go_live")
+        (provision / "test_demo_go_live.py").write_text(
+            "import unittest\n\n\nclass Suite(unittest.TestCase):\n"
+            "    def test_fails(self):\n        self.fail('broken copy')\n", encoding="utf-8")
+        repo = self.root / "repo"
+        for relative in go_live_proof.BROKER_FILES:
+            (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+            (repo / relative).write_text("broker\n", encoding="utf-8")
+        code, out = self.run_main(
+            go_live_proof, [("red", 'VALUE = "ok"', 'VALUE = "bad"')], HERE=provision, REPO=repo)
+        self.assertEqual(code, 1, out)
+        self.assertIn("CONTROL", out)
+        self.assertNotIn("RED:", out)
+
+    def test_probe_refuses_a_broken_untouched_copy(self):
+        provision = self.root / "provision"
+        write_fake_suite(provision, "branchleft_demo_isolation_probe", "test_branchleft_demo_isolation_probe")
+        (provision / "test_branchleft_demo_isolation_probe.py").write_text(
+            "import unittest\n\n\nclass Suite(unittest.TestCase):\n"
+            "    def test_fails(self):\n        self.fail('broken copy')\n", encoding="utf-8")
+        code, out = self.run_main(
+            probe_proof, [("red", [('VALUE = "ok"', 'VALUE = "bad"')])], HERE=provision)
+        self.assertEqual(code, 1, out)
+        self.assertIn("not green", out)
+        self.assertNotIn("-> red", out)
+
+    def render_fake_with_classes(self, classes_source: str) -> pathlib.Path:
+        provision = self.root / "provision"
+        provision.mkdir(exist_ok=True)
+        (provision / "render_demo_site.py").write_text(FAKE_VALUE, encoding="utf-8")
+        (provision / "test_render_demo_site.py").write_text(
+            "import unittest\nfrom render_demo_site import VALUE\n\n\n" + classes_source, encoding="utf-8")
+        golden = self.root / "golden.json"
+        golden.write_text("{}", encoding="utf-8")
+        return provision
+
+    def test_render_refuses_a_broken_untouched_copy(self):
+        provision = self.render_fake_with_classes(
+            "class GateTests(unittest.TestCase):\n    def test_fails(self):\n        self.fail('broken copy')\n\n\n"
+            "class FederationCaddyTests(unittest.TestCase):\n    def test_stand_in(self):\n        self.assertTrue(True)\n\n\n"
+            "class AdminRefusalCaddyTests(unittest.TestCase):\n    def test_stand_in(self):\n        self.assertTrue(True)\n")
+        code, out = self.run_main(
+            render_proof, [("red", 'VALUE = "ok"', 'VALUE = "bad"')], HERE=provision,
+            GOLDEN=self.root / "golden.json")
+        self.assertEqual(code, 1, out)
+        self.assertIn("CONTROL", out)
+        self.assertNotIn("RED:", out)
+
+    def test_render_refuses_an_empty_docker_free_list(self):
+        provision = self.render_fake_with_classes(
+            "class FederationCaddyTests(unittest.TestCase):\n    def test_value(self):\n        self.assertEqual(VALUE, 'ok')\n\n\n"
+            "class AdminRefusalCaddyTests(unittest.TestCase):\n    def test_value(self):\n        self.assertEqual(VALUE, 'ok')\n")
+        code, out = self.run_main(
+            render_proof, [("red", 'VALUE = "ok"', 'VALUE = "bad"')], HERE=provision,
+            GOLDEN=self.root / "golden.json")
+        self.assertEqual(code, 1, out)
+        self.assertIn("no Docker-free test class", out)
+
+    def test_render_refuses_a_docker_name_not_in_the_file(self):
+        provision = self.render_fake_with_classes(
+            "class GateTests(unittest.TestCase):\n    def test_value(self):\n        self.assertEqual(VALUE, 'ok')\n")
+        code, out = self.run_main(
+            render_proof, [("red", 'VALUE = "ok"', 'VALUE = "bad"')], HERE=provision,
+            GOLDEN=self.root / "golden.json")
+        self.assertEqual(code, 1, out)
+        self.assertIn("not in the test file", out)
 
 
 if __name__ == "__main__":

@@ -153,16 +153,20 @@ def prove_case(case: tuple[str, ...]) -> tuple[str, bool]:
 
 
 def main() -> int:
+    # The control first: the untouched copy, run as each case is run. If it is not
+    # green, every case would read RED for the wrong reason, so the proof stops here.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        mirror(root)
+        if not run_suite(root):
+            print("CONTROL: the untouched scratch copy is not green")
+            return 1
     failures = 0
     for _case, (line, proven) in run_in_parallel(SABOTAGES, prove_case):
         print(line)
         failures += 0 if proven else 1
-    with tempfile.TemporaryDirectory() as tmp:
-        root = pathlib.Path(tmp)
-        mirror(root)
-        green = run_suite(root)
-    print(f"{'GREEN' if green else 'NOT GREEN'}: unsabotaged suite")
-    return 0 if failures == 0 and green else 1
+    print("GREEN: unsabotaged suite")
+    return 0 if failures == 0 else 1
 
 
 if __name__ == "__main__":
