@@ -203,16 +203,16 @@ describe('loadConfig', () => {
       expect(() => loadConfig({ ...keys, [ENV.adminErasureCallerAbsent]: bad })).toThrow(
         ENV.adminErasureCallerAbsent
       );
-      expect(() =>
-        loadConfig({ ...GOOD, [ENV.adminErasureCallerAbsent]: bad })
-      ).toThrow(ENV.adminErasureCallerAbsent);
+      expect(() => loadConfig({ ...GOOD, [ENV.adminErasureCallerAbsent]: bad })).toThrow(
+        ENV.adminErasureCallerAbsent
+      );
     }
   });
 
   it('refuses the erasure-caller-absent setting without an admin keys file', () => {
-    expect(() =>
-      loadConfig({ ...GOOD, [ENV.adminErasureCallerAbsent]: 'true' })
-    ).toThrow(ENV.adminKeysFile);
+    expect(() => loadConfig({ ...GOOD, [ENV.adminErasureCallerAbsent]: 'true' })).toThrow(
+      ENV.adminKeysFile
+    );
   });
 
   it('binds the admin interface to loopback unless the host is told, in so many words, that it may leave it', () => {

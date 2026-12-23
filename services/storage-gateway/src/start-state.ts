@@ -157,13 +157,10 @@ export async function startStateGateway(
         log,
         options.trustedUid === undefined ? {} : { trustedUid: options.trustedUid }
       );
-      erasureRefusals = callers.absentErasureCaller;
+      erasureRefusals = callers.erasureRefusals;
       const admin = createAdminInterface({
         auth: {
-          callerKeys: callers.callerKeys,
-          ...(callers.absentErasureCaller === undefined
-            ? {}
-            : { absentErasureCaller: callers.absentErasureCaller }),
+          ...callers.auth,
           replayWindowSeconds: config.admin.replayWindowSeconds,
           nonces: createInMemoryNonceStore(),
           processStartSeconds: Math.floor(clock() / 1000),

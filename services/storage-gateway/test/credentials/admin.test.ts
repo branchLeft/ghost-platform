@@ -1156,7 +1156,9 @@ describe('an absent erasure caller', () => {
   it('still authenticates the controller exactly as before, and counts nothing for it', () => {
     const counter = createAbsentErasureCaller(() => undefined);
     const deps = absentAuth(counter);
-    expect(verify(signed('provisioning-controller', controller.privateKey, 'GET', PATH), deps)).toEqual({
+    expect(
+      verify(signed('provisioning-controller', controller.privateKey, 'GET', PATH), deps)
+    ).toEqual({
       ok: true,
       caller: 'provisioning-controller',
     });

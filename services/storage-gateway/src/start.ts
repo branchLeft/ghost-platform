@@ -9,8 +9,7 @@ import {
   createAbsentErasureCaller,
   createInMemoryNonceStore,
   loadPinnedCallerKeys,
-  type AbsentErasureCaller,
-  type PinnedCallerKeys,
+  type AdminAuthDeps,
   type PinnedKeysOptions,
 } from './credentials/adminAuth.js';
 import { loadMasterSecret } from './credentials/masterSecret.js';
@@ -93,10 +92,13 @@ export function secretText(path: string, label: string): string {
   return value;
 }
 
+/** The admin callers' auth fragment: both paths spread it whole, so its fields cannot be dropped apart. */
+export type AdminCallerAuth = Pick<AdminAuthDeps, 'callerKeys' | 'absentErasureCaller'>;
+
 export interface AdminCallers {
-  readonly callerKeys: PinnedCallerKeys;
-  /** Present exactly when the erasure caller is absent. */
-  readonly absentErasureCaller?: AbsentErasureCaller;
+  readonly auth: AdminCallerAuth;
+  /** Present exactly when the erasure caller is absent: read back by a test or an operator. */
+  readonly erasureRefusals?: { count(): number };
 }
 
 /**
@@ -113,7 +115,7 @@ export function adminCallers(
     ...options,
     erasureCallerAbsent: admin.erasureCallerAbsent,
   });
-  if (!admin.erasureCallerAbsent) return { callerKeys };
+  if (!admin.erasureCallerAbsent) return { auth: { callerKeys } };
   log.service({ event: 'service', message: 'no erasure caller is configured' });
   const absentErasureCaller = createAbsentErasureCaller((total) =>
     log.service({
@@ -122,7 +124,7 @@ export function adminCallers(
       detail: String(total),
     })
   );
-  return { callerKeys, absentErasureCaller };
+  return { auth: { callerKeys, absentErasureCaller }, erasureRefusals: absentErasureCaller };
 }
 
 /** Builds the service from its configuration and starts listening. Opens nothing before the settings are checked. */
@@ -246,13 +248,10 @@ export async function startGateway(
         log,
         options.trustedUid === undefined ? {} : { trustedUid: options.trustedUid }
       );
-      erasureRefusals = callers.absentErasureCaller;
+      erasureRefusals = callers.erasureRefusals;
       const admin = createAdminInterface({
         auth: {
-          callerKeys: callers.callerKeys,
-          ...(callers.absentErasureCaller === undefined
-            ? {}
-            : { absentErasureCaller: callers.absentErasureCaller }),
+          ...callers.auth,
           replayWindowSeconds: config.admin.replayWindowSeconds,
           nonces: createInMemoryNonceStore(),
           processStartSeconds: Math.floor(clock() / 1000),
