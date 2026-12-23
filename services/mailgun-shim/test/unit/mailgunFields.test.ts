@@ -261,6 +261,21 @@ describe('parseMailgunMessageFields', () => {
     expect(parsed.from).toBe('noreply@tenant1.example.com');
   });
 
+  it.each(['To', 'to', 'Cc', 'CC', 'Bcc', 'bCC', 'Resent-To', 'resent-cc', 'RESENT-BCC'])(
+    'drops an h:%s field: a header never names a recipient',
+    async (name) => {
+      const req = multipartRequest([
+        ['from', 'noreply@tenant1.example.com'],
+        ['to', 'reader@example.com'],
+        [`h:${name}`, 'hidden@else.example'],
+        ['h:X-Custom', 'kept'],
+      ]);
+      const parsed = await parseMailgunMessageFields(req);
+      expect(parsed.headers).toEqual({ 'X-Custom': 'kept' });
+      expect(parsed.to).toEqual(['reader@example.com']);
+    }
+  );
+
   it('accepts every other h:* header unchanged — validation and the Sender drop are scoped to their own cases, not the whole field', async () => {
     const req = multipartRequest([
       ['from', 'noreply@tenant1.example.com'],

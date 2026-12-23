@@ -70,6 +70,16 @@ FAILURES=0
 note() { echo; echo "== $* =="; }
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; FAILURES=$((FAILURES + 1)); }
+# Printed to stderr when a database statement or readiness wait fails: the
+# named container's State (status, exit code, OOM kill) and its last 60 log
+# lines. Never the whole inspect: Config.Env holds the passwords.
+diagnose() {
+    echo "DIAGNOSTICS for container $1:" >&2
+    docker inspect --format 'status={{.State.Status}} exit_code={{.State.ExitCode}} oom_killed={{.State.OOMKilled}}' "$1" >&2 \
+        || echo "  (no container named $1)" >&2
+    echo "last 60 log lines of $1:" >&2
+    docker logs --tail 60 "$1" >&2 2>&1 || true
+}
 
 restore_original() {
     [ -f "$WORK/restore_drill.py.orig" ] && cp "$WORK/restore_drill.py.orig" "$DRILL"
@@ -221,7 +231,7 @@ docker run --init -d --name "$S3" --network "$NET" -p "127.0.0.1:$S3_PORT:7070" 
     "$S3_IMAGE" --cert /certs/s3.crt --key /certs/s3.key posix /data >/dev/null
 deadline=$(($(date +%s) + 30))
 until s3 "$SCRIPTS" mkbucket "localhost:$S3_PORT" drill-primary 2>/dev/null; do
-    [ "$(date +%s)" -lt "$deadline" ] || { echo "FAILED: S3 gateway never answered" >&2; docker logs "$S3" | tail; exit 1; }
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "FAILED: S3 gateway never answered" >&2; diagnose "$S3"; exit 1; }
     sleep 1
 done
 s3 "$SCRIPTS" mkbucket "localhost:$S3_PORT" drill-secondary
@@ -232,11 +242,12 @@ docker run --init -d --name "$SOURCE_DB" --network "$NET" -e MYSQL_ROOT_PASSWORD
     -e MYSQL_DATABASE="ghost_$TENANT" "$MYSQL_IMAGE" >/dev/null
 deadline=$(($(date +%s) + 120))
 until docker exec "$SOURCE_DB" mysqladmin ping -h 127.0.0.1 -uroot -p"$DB_ROOT_PW" --silent >/dev/null 2>&1; do
-    [ "$(date +%s)" -lt "$deadline" ] || { echo "FAILED: source MySQL never ready" >&2; exit 1; }
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "FAILED: source MySQL never ready" >&2; diagnose "$SOURCE_DB"; exit 1; }
     sleep 1
 done
 docker exec "$SOURCE_DB" mysql -h 127.0.0.1 -uroot -p"$DB_ROOT_PW" -e \
-    "CREATE USER 'backup_drill'@'%' IDENTIFIED BY '$DUMP_PW' REQUIRE SSL; GRANT SELECT, RELOAD, PROCESS, REPLICATION CLIENT, SHOW VIEW, TRIGGER ON *.* TO 'backup_drill'@'%';" 2>/dev/null
+    "CREATE USER 'backup_drill'@'%' IDENTIFIED BY '$DUMP_PW' REQUIRE SSL; GRANT SELECT, RELOAD, PROCESS, REPLICATION CLIENT, SHOW VIEW, TRIGGER ON *.* TO 'backup_drill'@'%';" \
+    || { echo "FAILED: backup_drill CREATE USER / GRANT on the source database" >&2; diagnose "$SOURCE_DB"; exit 1; }
 docker cp "$SOURCE_DB:/var/lib/mysql/ca.pem" "$WORK/certs/db-ca.pem" >/dev/null
 chmod 0644 "$WORK/certs/db-ca.pem"
 pass "source MySQL ready; backup_drill has SELECT, RELOAD, PROCESS, REPLICATION CLIENT, SHOW VIEW, TRIGGER, TLS required"
@@ -258,7 +269,7 @@ docker run --init -d --name "$SOURCE_GHOST" --network "$NET" -p "127.0.0.1:${SOU
 ORIGIN="http://localhost:${SOURCE_GHOST_PORT}"
 deadline=$(($(date +%s) + 300))
 until [ "$(curl -s -o /dev/null -w '%{http_code}' "$ORIGIN/")" = "200" ]; do
-    [ "$(date +%s)" -lt "$deadline" ] || { echo "FAILED: source Ghost never answered 200" >&2; docker logs "$SOURCE_GHOST" | tail -30; exit 1; }
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "FAILED: source Ghost never answered 200" >&2; diagnose "$SOURCE_GHOST"; exit 1; }
     sleep 2
 done
 COOKIES="$WORK/cookies.txt"

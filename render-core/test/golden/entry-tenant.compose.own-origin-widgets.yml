@@ -53,6 +53,8 @@ services:
       comments__url: 'https://blog.entry-co.example/bl-assets/comments-ui.min.js'
       adminToolbar__url: 'https://blog.entry-co.example/bl-assets/admin-toolbar.min.js'
       signupForm__url: 'https://blog.entry-co.example/bl-assets/signup-form.min.js'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'mysql'
       database__connection__host: 'db-t1.internal'
       database__connection__port: 3306
@@ -188,6 +190,8 @@ services:
       comments__url: 'https://blog.entry-co.example/bl-assets/comments-ui.min.js'
       adminToolbar__url: 'https://blog.entry-co.example/bl-assets/admin-toolbar.min.js'
       signupForm__url: 'https://blog.entry-co.example/bl-assets/signup-form.min.js'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'mysql'
       database__connection__host: 'db-t1.internal'
       database__connection__port: 3306

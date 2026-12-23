@@ -122,7 +122,12 @@ export interface TestBroker {
   readonly nowMs: () => number;
   readonly processStartSeconds: number;
   setNowMs(value: number): void;
-  signedFetch(method: string, path: string, body?: unknown): Promise<Response>;
+  signedFetch(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal
+  ): Promise<Response>;
   /** The three signed headers a real control plane would send for `POST /image` with this exact (digest, size) pair. */
   signImagePushHeaders(
     digest: string,
@@ -387,13 +392,14 @@ export async function startTestBroker(options: TestBrokerOptions = {}): Promise<
     setNowMs: (value) => {
       nowMs = value;
     },
-    async signedFetch(method, path, body) {
+    async signedFetch(method, path, body, signal) {
       const rawBody = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body));
       const headers = signHeaders(keyPair, method, path, rawBody, Math.floor(nowMs / 1000));
       return fetch(`${baseUrl}${path}`, {
         method,
         headers: { 'Content-Type': 'application/json', ...headers },
         body: body === undefined ? undefined : rawBody,
+        signal,
       });
     },
     signImagePushHeaders(digest, size) {

@@ -34,7 +34,10 @@ const QUARANTINE = '/tmp/importer-quarantine';
 const COMPONENT = 'importer-handlers-test';
 
 // One decorator per feature, over the local adapters, as the other image tests
-// configure them. `tier` lets the media decorator take an mp4.
+// configure them. This test proves that an mp4 and a PDF are stored by the
+// import, which a demo or Essentials site refuses (image-kind.md), so the media
+// and files decorators run at the professional tier. The images decorator stays
+// on the default tier, so an image is still checked.
 function decoratorEnv() {
   const env = {
     url: 'http://localhost:2368',
@@ -43,6 +46,7 @@ function decoratorEnv() {
     database__client: 'sqlite3',
     database__connection__filename: '/tmp/importer.db',
     storage__media__tier: 'professional',
+    storage__files__tier: 'professional',
   };
   for (const [feature, wraps] of [
     ['images', 'LocalImagesStorage'],

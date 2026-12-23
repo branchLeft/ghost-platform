@@ -21,7 +21,10 @@ executes nothing and writes nothing.
 - **Steps that do not apply.** A step the register makes empty is planned in its place with a typed
   `notApplicable` reason, which is also one of its `inputs`, so its `inputDigest` is its own. The
   register's facts are: no hostnames (`publish-mail-dns` and `publish-hostnames` are
-  `no-hostnames`); `mail: false` (`publish-mail-dns` is `mail-off`); `mediaMode: "s3"` (the
+  `no-hostnames`); `mail: false` (`publish-mail-dns` is `mail-off`); every name one label under the
+  sites zone, `<name>.sites.publicpress.co.uk`, with no other name (`publish-mail-dns` and
+  `withdraw-mail-dns` are `shared-mail-key`, since those tenants share one mail key and have no
+  mail records of their own); `mediaMode: "s3"` (the
   storage-gateway media mint is `s3-media`, and it names the placeholder secrets it stands
   in for in `inputs.placeholders`, never a value); `backups: false` (`enrol-backups` is
   `backups-off`). `mail`, `mediaMode` and `backups` default to the applicable choice when absent, so

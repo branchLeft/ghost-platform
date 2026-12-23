@@ -12,6 +12,9 @@ const GHOST_LISTEN = '127.0.0.1:2368';
 /** Marks a refusal from the inner script's stderr, which cannot cross the docker exec boundary as a class. */
 const REFUSED_MARKER = 'OWNER_PROVISION_REFUSED: ';
 
+/** Printed by the inner script before it writes Ghost's settings, so a later failure still gets the restart. */
+const SETTINGS_CHANGING_MARKER = 'OWNER_PROVISION_SETTINGS_CHANGING';
+
 /** Ghost already has an owner, or the setup route did not accept the request. */
 export class OwnerProvisionRefusedError extends Error {
   constructor(message) {
@@ -39,6 +42,9 @@ export function parseOwnerEmail(secretsText) {
   return email;
 }
 
+/** Flags that may be absent. An absent tagline and an empty one mean the same: ''. */
+const OPTIONAL_KEYS = new Set(['tagline']);
+
 export function parseArgs(argv) {
   const known = {
     '--container': 'container',
@@ -46,16 +52,19 @@ export function parseArgs(argv) {
     '--name': 'name',
     '--site-url': 'siteUrl',
     '--site-title': 'siteTitle',
+    '--tagline': 'tagline',
   };
   const args = {};
   for (let i = 0; i < argv.length; i += 1) {
     const key = known[argv[i]];
     if (!key) throw new Error(`unrecognised argument: ${argv[i]}`);
+    // A flag with no value after it is refused, never read as a blank.
+    if (i + 1 >= argv.length) throw new Error(`${argv[i]} needs a value`);
     args[key] = argv[i + 1];
     i += 1;
   }
   for (const [flag, key] of Object.entries(known)) {
-    if (!args[key]) throw new Error(`${flag} is required`);
+    if (!OPTIONAL_KEYS.has(key) && !args[key]) throw new Error(`${flag} is required`);
   }
   let url;
   try {
@@ -125,7 +134,6 @@ async function ownerEmail(knex) {
 // cover image is hosted on static.ghost.org; a fresh tenant makes no third-party
 // request it did not choose.
 const DELETED_FIXTURE_SLUGS = ['coming-soon'];
-const BLANKED_SETTINGS = ['description', 'twitter', 'facebook'];
 const ABOUT_SLUG = 'about';
 const STATIC_GHOST = 'https://static.ghost.org/';
 function aboutLexical() {
@@ -144,14 +152,16 @@ async function withKnex(fn) {
 // removeFixturePosts is true only right after the owner is created: no tenant
 // content can exist yet, so the slugs are Ghost's own fixtures. Ghost's own
 // setup route is the only path that gets here fresh; re-runs only null links.
-async function clearSeededDefaults(knex, removeFixturePosts) {
+async function clearSeededDefaults(knex, removeFixturePosts, tagline) {
   let settingsChanged = false;
   if (removeFixturePosts) {
     // Ghost's default tagline and X and Facebook links name Ghost's own accounts.
-    // A fresh site is blanked to empty values only; the publisher writes their own.
-    // A row that is missing would mean Ghost's default still shows, so it fails loudly.
-    for (const key of BLANKED_SETTINGS) {
-      const changed = await knex('settings').where('key', key).update({ value: '' });
+    // On a fresh site the tagline is the owner's (empty when none was given), and
+    // the X and Facebook links are blank. A row that is missing would mean Ghost's
+    // default still shows, so it fails loudly.
+    const fresh = { description: tagline, twitter: '', facebook: '' };
+    for (const [key, value] of Object.entries(fresh)) {
+      const changed = await knex('settings').where('key', key).update({ value });
       if (changed !== 1) throw new Error('Ghost has no settings row for ' + key);
       settingsChanged = true;
     }
@@ -191,7 +201,7 @@ async function main() {
       if (!existing || existing.toLowerCase() !== owner.email.toLowerCase()) {
         refuse('this Ghost is already set up with a different owner: it was claimed by someone else');
       }
-      return clearSeededDefaults(knex, false);
+      return clearSeededDefaults(knex, false, '');
     });
     console.log(JSON.stringify({ created: false, alreadySetUp: true, settingsCleared }));
     return;
@@ -205,7 +215,10 @@ async function main() {
     }],
   });
   if (created.status !== 201) refuse('setup answered ' + created.status + ' ' + created.text.slice(0, 300));
-  const settingsCleared = await withKnex((knex) => clearSeededDefaults(knex, true));
+  console.log('${SETTINGS_CHANGING_MARKER}');
+  const settingsCleared = await withKnex((knex) =>
+    clearSeededDefaults(knex, true, owner.tagline || '')
+  );
   const link = await call('POST', '/ghost/api/admin/authentication/password_reset/', {
     password_reset: [{ email: owner.email }],
   });
@@ -222,32 +235,32 @@ main().catch((error) => {
  * Creates the owner through Ghost's own setup route from inside `container`
  * and asks Ghost to email them a sign-in link. A Ghost that already has an
  * owner is left untouched and reported as `alreadySetUp`. Throws
- * `OwnerProvisionRefusedError` if Ghost refuses a step.
+ * `OwnerProvisionRefusedError` if Ghost refuses a step. A failure after the
+ * settings changed is thrown only once Ghost has been restarted: a second run
+ * finds the owner there and does not restart it.
  *
  * The owner's values travel on the container's stdin, never in the docker
  * argv, which the host's process list shows to every local user.
  */
 export function provisionOwner(
-  { container, email, name, siteUrl, siteTitle },
+  { container, email, name, siteUrl, siteTitle, tagline = '' },
   execFile = execFileSync
 ) {
   const args = ['exec', '-i', container, 'node', '-e', INNER_SCRIPT];
-  const owner = JSON.stringify({ email, name, siteUrl, siteTitle });
+  const owner = JSON.stringify({ email, name, siteUrl, siteTitle, tagline });
   let output;
   try {
     output = execFile('docker', args, { encoding: 'utf8', input: owner });
   } catch (error) {
-    const stderr = typeof error.stderr === 'string' ? error.stderr : '';
-    const at = stderr.indexOf(REFUSED_MARKER);
-    if (at !== -1) {
-      throw new OwnerProvisionRefusedError(
-        stderr
-          .slice(at + REFUSED_MARKER.length)
-          .split('\n')[0]
-          .trim()
-      );
+    const failure = refusalIn(error) ?? error;
+    if (String(error.stdout ?? '').includes(SETTINGS_CHANGING_MARKER)) {
+      try {
+        restartAndWait(container, execFile);
+      } catch {
+        failure.message += ' (Ghost was not restarted, so it still serves its old settings)';
+      }
     }
-    throw error;
+    throw failure;
   }
   const { settingsCleared, ...result } = JSON.parse(output.trim().split('\n').pop());
   // Ghost reads settings into an in-memory cache at boot, and this step runs in
@@ -255,6 +268,19 @@ export function provisionOwner(
   // Provisioning has no admin session to clear it through Ghost's own API.
   if (settingsCleared) restartAndWait(container, execFile);
   return result;
+}
+
+/** The refusal the inner script wrote to stderr, or undefined when it failed another way. */
+function refusalIn(error) {
+  const stderr = typeof error.stderr === 'string' ? error.stderr : '';
+  const at = stderr.indexOf(REFUSED_MARKER);
+  if (at === -1) return undefined;
+  return new OwnerProvisionRefusedError(
+    stderr
+      .slice(at + REFUSED_MARKER.length)
+      .split('\n')[0]
+      .trim()
+  );
 }
 
 /**

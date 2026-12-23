@@ -82,6 +82,15 @@
     "reason": "Turns Ghost's Gravatar lookup off for every tenant; the 5.0.0 render did not set it, so the blog's members saw a Gravatar picture built from a hash of their address, and now see Ghost's initial avatar."
   },
   {
+    "id": "code-injection-boxes-empty",
+    "status": "intended",
+    "paths": [
+      "compose.services.ghost-a.environment.hostSettings__settingsOverrides__codeinjection_foot",
+      "compose.services.ghost-a.environment.hostSettings__settingsOverrides__codeinjection_head"
+    ],
+    "reason": "Holds Ghost's two site-wide code-injection boxes empty and read-only for every site without managed code; the 5.0.0 render did not set them, so confirm both boxes are empty on the blog before its first render, because anything saved there stops showing."
+  },
+  {
     "id": "welcome-email-off",
     "status": "intended",
     "paths": ["compose.services.ghost-a.environment.sendWelcomeEmail"],
