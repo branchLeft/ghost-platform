@@ -59,7 +59,6 @@ import {
   tenantHistory,
   tenantRegister,
   approval,
-  demoSlotBinding,
   demoUpgradeHold,
 } from '../schema.js';
 import { InvalidApprovalError, parseApproval, type RecordedApproval } from '../approvals.js';
@@ -1376,12 +1375,14 @@ export class OwnerDb {
         .select({ tenantId: tenantRegister.tenantId, tenantName: tenantRegister.tenantName })
         .from(tenantRegister)
         .where(inArray(tenantRegister.tenantId, tenantIds));
-      const slots = await tx
-        .select({ demoId: demoSlotBinding.demoId, slot: demoSlotBinding.slot })
-        .from(demoSlotBinding)
-        .where(inArray(demoSlotBinding.demoId, demoIds));
+      // The owner reads a slot only through portal.held_demo_slots (migration 0040): no read of the slot table.
+      const slots = (
+        await tx.execute(
+          sql`SELECT demo_id, slot FROM portal.held_demo_slots(${`{${demoIds.join(',')}}`}::uuid[])`
+        )
+      ).rows as { demo_id: string; slot: number }[];
       const nameOf = new Map(names.map((n) => [n.tenantId, n.tenantName]));
-      const slotOf = new Map(slots.map((s) => [s.demoId, s.slot]));
+      const slotOf = new Map(slots.map((s) => [s.demo_id, s.slot]));
       return open.map((r) => ({
         holdId: r.holdId,
         demoId: r.demoId,

@@ -502,6 +502,13 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: ERASE_UNAPPROVED,
       grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
     },
+    // The slots of the held demos, for the owner's list of open holds: the owner's only read of slots.
+    {
+      kind: 'function',
+      identity: 'portal.held_demo_slots(pg_catalog.uuid[])',
+      since: DEMO_HOLD,
+      grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
+    },
     // The erasure's two trigger functions: nobody may call them, PUBLIC's default is revoked.
     {
       kind: 'function',
@@ -1147,10 +1154,6 @@ export function manifest(major: number, database: string): readonly ManifestObje
             },
           ],
         },
-        {
-          since: DEMO_HOLD,
-          grants: [{ grantee: 'ownerRole', privileges: ['SELECT'], columns: ['demo_id', 'slot'] }],
-        },
       ],
     },
     // ProspectDb.submit inserts. ProspectDb.ownRequest reads once the status
@@ -1453,6 +1456,13 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=3f79a23ed62b70e4935116c93bdf800daae9027bdb07d1cfba55714cb99a838b lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.held_demo_slots(pg_catalog.uuid[])': {
+    since: DEMO_HOLD,
+    definer: true,
+    fingerprint:
+      'src=dc3b2486024440bd8b4129fd0e4a145f0e5a0e7dc1d28380c051ec0dbef36900 lang=sql ' +
+      'volatile=s secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.expire_signups(pg_catalog.uuid[])': {
     since: ERASE_UNAPPROVED,
