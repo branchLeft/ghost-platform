@@ -48,7 +48,7 @@ const pathOf = (link: string): string => {
 const returnPathIn = (html: string): string =>
   (/name="r" value="([^"]*)"/.exec(html)?.[1] ?? '<no return field>').replace(/&amp;/g, '&');
 
-/** Ghost's own answer to who is signed in, or null when no member session is held. */
+/** Ghost's own answer to who is signed in, or null for nobody. Only for a browser past the gate. */
 async function memberOf(browser: Browser): Promise<string | null> {
   const reply = await browser.request('GET', '/members/api/member/');
   const member = JSON.parse(reply.text || 'null') as { email?: string } | null;
@@ -173,7 +173,10 @@ describe('a reader arrives from the emailed log-in link on a passphrase site', (
     expect(wrong.status).toBe(401);
     expect(reader.cookieNames).toEqual([]);
     expect(returnPathIn(wrong.text)).toBe(path);
-    expect(await memberOf(reader)).toBeNull();
+    // The gate is still shut, so Ghost is not even asked who is logged in.
+    const shut = await reader.request('GET', '/members/api/member/');
+    expect(shut.status).toBe(401);
+    expect(shut.text).toContain('name="passphrase"');
 
     const right = await reader.request('POST', '/__gate/login', {
       passphrase: PASSPHRASE,
