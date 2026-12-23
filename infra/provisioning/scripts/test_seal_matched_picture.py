@@ -370,12 +370,20 @@ class RecordFileTests(unittest.TestCase):
     def test_a_proof_cannot_be_widened(self) -> None:
         proof = self.seal(standard_store(), StandInTools())
         with self.assertRaises((TypeError, ValueError)):
-            dataclasses.replace(proof, covered=frozenset())
+            widen: Callable[..., object] = dataclasses.replace
+            widen(proof, covered=frozenset())
 
     def refused(self, store: FakeStore, proof: sm.SealedProof, item: em.ObjectVersion) -> None:
         with self.assertRaises(em.Refusal):
             sm.delete_proven(store, proof, item)
         self.assertEqual(store.deleted, [])
+
+    def test_an_older_version_stored_after_the_seal_is_never_deleted(self) -> None:
+        store = standard_store()
+        proof = self.seal(store, StandInTools())
+        later = version(OBJECT, "later", False)
+        store.objects[later] = b"stored after the seal"
+        self.refused(store, proof, later)
 
     def test_the_newest_version_is_never_deleted(self) -> None:
         store = standard_store()
