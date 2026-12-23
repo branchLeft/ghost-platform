@@ -824,39 +824,42 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
 
     purgeLease(leaseId) {
       assertLeaseId(leaseId);
-      return db.transaction((tx) => {
-        const batchIds = tx
-          .select({ batchId: queueBatches.batchId })
-          .from(queueBatches)
-          .where(eq(queueBatches.leaseId, leaseId))
-          .all()
-          .map((row) => row.batchId);
-        let recipients = 0;
-        let batches = 0;
-        for (const batchId of batchIds) {
-          recipients += tx
-            .delete(queueRecipients)
-            .where(
-              and(
-                eq(queueRecipients.batchId, batchId),
-                inArray(queueRecipients.status, UNDRAINED_STATUSES)
+      return db.transaction(
+        (tx) => {
+          const batchIds = tx
+            .select({ batchId: queueBatches.batchId })
+            .from(queueBatches)
+            .where(eq(queueBatches.leaseId, leaseId))
+            .all()
+            .map((row) => row.batchId);
+          let recipients = 0;
+          let batches = 0;
+          for (const batchId of batchIds) {
+            recipients += tx
+              .delete(queueRecipients)
+              .where(
+                and(
+                  eq(queueRecipients.batchId, batchId),
+                  inArray(queueRecipients.status, UNDRAINED_STATUSES)
+                )
               )
-            )
-            .run().changes;
-          const left = tx
-            .select({ c: count() })
-            .from(queueRecipients)
-            .where(eq(queueRecipients.batchId, batchId))
-            .get();
-          if (left?.c === 0) {
-            batches += tx
-              .delete(queueBatches)
-              .where(eq(queueBatches.batchId, batchId))
               .run().changes;
+            const left = tx
+              .select({ c: count() })
+              .from(queueRecipients)
+              .where(eq(queueRecipients.batchId, batchId))
+              .get();
+            if (left?.c === 0) {
+              batches += tx
+                .delete(queueBatches)
+                .where(eq(queueBatches.batchId, batchId))
+                .run().changes;
+            }
           }
-        }
-        return { recipients, batches };
-      });
+          return { recipients, batches };
+        },
+        { behavior: 'immediate' }
+      );
     },
 
     recordEvent(event) {
@@ -919,281 +922,293 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
     },
 
     enqueueBatch({ batchId, domain, emailId, payload, recipients: offered, now }) {
-      db.transaction((tx) => {
-        // A recipient already queued or sent this newsletter is dropped, whichever
-        // batch carried it; a failed or suppressed copy is not. Mail with no
-        // email id is not checked. See store.md#a-replayed-batch-is-refused.
-        const recipients =
-          emailId === null || emailId === ''
-            ? offered
-            : offered.filter(
-                (recipient) =>
-                  tx
-                    .select({ one: sql<number>`1` })
-                    .from(queueRecipients)
-                    .innerJoin(queueBatches, eq(queueBatches.batchId, queueRecipients.batchId))
-                    .where(
-                      and(
-                        eq(queueBatches.domain, domain),
-                        eq(queueBatches.emailId, emailId),
-                        eq(queueRecipients.recipient, recipient),
-                        inArray(queueRecipients.status, REPLAY_REFUSING_STATUSES)
+      db.transaction(
+        (tx) => {
+          // A recipient already queued or sent this newsletter is dropped, whichever
+          // batch carried it; a failed or suppressed copy is not. Mail with no
+          // email id is not checked. See store.md#a-replayed-batch-is-refused.
+          const recipients =
+            emailId === null || emailId === ''
+              ? offered
+              : offered.filter(
+                  (recipient) =>
+                    tx
+                      .select({ one: sql<number>`1` })
+                      .from(queueRecipients)
+                      .innerJoin(queueBatches, eq(queueBatches.batchId, queueRecipients.batchId))
+                      .where(
+                        and(
+                          eq(queueBatches.domain, domain),
+                          eq(queueBatches.emailId, emailId),
+                          eq(queueRecipients.recipient, recipient),
+                          inArray(queueRecipients.status, REPLAY_REFUSING_STATUSES)
+                        )
                       )
-                    )
-                    .limit(1)
-                    .get() === undefined
-              );
-        if (recipients.length === 0 && offered.length > 0) {
-          return;
-        }
-        // The lease is read in the same transaction as the insert, so a batch
-        // is stamped with the lease its credential served at that moment.
-        const leaseId =
-          tx
-            .select({ leaseId: tenants.leaseId })
-            .from(tenants)
-            .where(eq(tenants.domain, domain))
-            .get()?.leaseId ?? null;
-        tx.insert(queueBatches)
-          .values({
-            batchId,
-            domain,
-            emailId,
-            payload: JSON.stringify(payload),
-            createdAt: now,
-            leaseId,
-          })
-          .run();
-        for (const recipient of recipients) {
-          tx.insert(queueRecipients)
-            .values({ id: randomUUID(), batchId, recipient, availableAt: now })
+                      .limit(1)
+                      .get() === undefined
+                );
+          if (recipients.length === 0 && offered.length > 0) {
+            return;
+          }
+          // The lease is read in the same transaction as the insert, so a batch
+          // is stamped with the lease its credential served at that moment.
+          const leaseId =
+            tx
+              .select({ leaseId: tenants.leaseId })
+              .from(tenants)
+              .where(eq(tenants.domain, domain))
+              .get()?.leaseId ?? null;
+          tx.insert(queueBatches)
+            .values({
+              batchId,
+              domain,
+              emailId,
+              payload: JSON.stringify(payload),
+              createdAt: now,
+              leaseId,
+            })
             .run();
-        }
-      });
+          for (const recipient of recipients) {
+            tx.insert(queueRecipients)
+              .values({ id: randomUUID(), batchId, recipient, availableAt: now })
+              .run();
+          }
+        },
+        { behavior: 'immediate' }
+      );
     },
 
     claimForDrain(now, leaseSeconds, limit, canSend) {
-      return db.transaction((tx) => {
-        const candidates = tx
-          .select({
-            id: queueRecipients.id,
-            batchId: queueRecipients.batchId,
-            recipient: queueRecipients.recipient,
-            drainCount: queueRecipients.drainCount,
-            domain: queueBatches.domain,
-            emailId: queueBatches.emailId,
-            payload: queueBatches.payload,
-          })
-          .from(queueRecipients)
-          .innerJoin(queueBatches, eq(queueBatches.batchId, queueRecipients.batchId))
-          .where(
-            or(
-              and(eq(queueRecipients.status, 'pending'), lte(queueRecipients.availableAt, now)),
-              and(eq(queueRecipients.status, 'held'), lte(queueRecipients.heldUntil, now))
+      return db.transaction(
+        (tx) => {
+          const candidates = tx
+            .select({
+              id: queueRecipients.id,
+              batchId: queueRecipients.batchId,
+              recipient: queueRecipients.recipient,
+              drainCount: queueRecipients.drainCount,
+              domain: queueBatches.domain,
+              emailId: queueBatches.emailId,
+              payload: queueBatches.payload,
+            })
+            .from(queueRecipients)
+            .innerJoin(queueBatches, eq(queueBatches.batchId, queueRecipients.batchId))
+            .where(
+              or(
+                and(eq(queueRecipients.status, 'pending'), lte(queueRecipients.availableAt, now)),
+                and(eq(queueRecipients.status, 'held'), lte(queueRecipients.heldUntil, now))
+              )
             )
-          )
-          // Login mail first, so it is never queued behind a bulk batch enqueued earlier;
-          // then oldest batch first. rowid is enqueue order within a batch; SQLite-only,
-          // and the one ordering key the schema lacks. See store.md#claiming-for-drain.
-          .orderBy(
-            asc(MAIL_CLASS_RANK),
-            asc(queueBatches.createdAt),
-            asc(sql`${queueRecipients}.rowid`)
-          )
-          .limit(limit)
-          .all();
+            // Login mail first, so it is never queued behind a bulk batch enqueued earlier;
+            // then oldest batch first. rowid is enqueue order within a batch; SQLite-only,
+            // and the one ordering key the schema lacks. See store.md#claiming-for-drain.
+            .orderBy(
+              asc(MAIL_CLASS_RANK),
+              asc(queueBatches.createdAt),
+              asc(sql`${queueRecipients}.rowid`)
+            )
+            .limit(limit)
+            .all();
 
-        const drained: DrainedRecipient[] = [];
+          const drained: DrainedRecipient[] = [];
 
-        for (const row of candidates) {
-          if (
-            SUPPRESSION_TYPES.some((type) => isSuppressedIn(tx, row.domain, type, row.recipient))
-          ) {
+          for (const row of candidates) {
+            if (
+              SUPPRESSION_TYPES.some((type) => isSuppressedIn(tx, row.domain, type, row.recipient))
+            ) {
+              tx.update(queueRecipients)
+                .set({ status: 'suppressed', heldUntil: null })
+                .where(eq(queueRecipients.id, row.id))
+                .run();
+              maybeCompleteBatch(tx, row.batchId, now);
+              continue;
+            }
+
+            if (!isSafeRecipientAddress(row.recipient)) {
+              tx.update(queueRecipients)
+                .set({ status: 'failed', heldUntil: null, lastError: 'Invalid recipient address' })
+                .where(eq(queueRecipients.id, row.id))
+                .run();
+              // Recorded so Ghost's events polling learns of this terminal failure.
+              insertEvent(tx, {
+                domain: row.domain,
+                type: 'failed',
+                severity: 'permanent',
+                recipient: row.recipient,
+                emailId: row.emailId,
+                providerMessageId: null,
+                timestamp: now,
+                errorCode: null,
+                errorMessage: 'Invalid recipient address',
+              });
+              maybeCompleteBatch(tx, row.batchId, now);
+              continue;
+            }
+
+            if (canSend && !canSend()) {
+              // Throttled: this row and every later candidate stay exactly as they were,
+              // a lapsed lease keeping its original held_until. See store.md#claiming-for-drain.
+              break;
+            }
+
+            const drainCount = row.drainCount + 1;
             tx.update(queueRecipients)
-              .set({ status: 'suppressed', heldUntil: null })
+              .set({ status: 'held', drainCount, heldUntil: now + leaseSeconds })
               .where(eq(queueRecipients.id, row.id))
               .run();
-            maybeCompleteBatch(tx, row.batchId, now);
-            continue;
-          }
-
-          if (!isSafeRecipientAddress(row.recipient)) {
-            tx.update(queueRecipients)
-              .set({ status: 'failed', heldUntil: null, lastError: 'Invalid recipient address' })
-              .where(eq(queueRecipients.id, row.id))
-              .run();
-            // Recorded so Ghost's events polling learns of this terminal failure.
-            insertEvent(tx, {
+            drained.push({
+              id: row.id,
+              batchId: row.batchId,
               domain: row.domain,
-              type: 'failed',
-              severity: 'permanent',
-              recipient: row.recipient,
               emailId: row.emailId,
-              providerMessageId: null,
-              timestamp: now,
-              errorCode: null,
-              errorMessage: 'Invalid recipient address',
+              payload: JSON.parse(row.payload) as QueueBatchPayload,
+              recipient: row.recipient,
+              drainCount,
             });
-            maybeCompleteBatch(tx, row.batchId, now);
-            continue;
           }
 
-          if (canSend && !canSend()) {
-            // Throttled: this row and every later candidate stay exactly as they were,
-            // a lapsed lease keeping its original held_until. See store.md#claiming-for-drain.
-            break;
-          }
-
-          const drainCount = row.drainCount + 1;
-          tx.update(queueRecipients)
-            .set({ status: 'held', drainCount, heldUntil: now + leaseSeconds })
-            .where(eq(queueRecipients.id, row.id))
-            .run();
-          drained.push({
-            id: row.id,
-            batchId: row.batchId,
-            domain: row.domain,
-            emailId: row.emailId,
-            payload: JSON.parse(row.payload) as QueueBatchPayload,
-            recipient: row.recipient,
-            drainCount,
-          });
-        }
-
-        return drained;
-      });
+          return drained;
+        },
+        { behavior: 'immediate' }
+      );
     },
 
     ackDrain(acks, now) {
-      return db.transaction((tx) => {
-        const acked: string[] = [];
-        const alreadyHandled: string[] = [];
-        const unknown: string[] = [];
+      return db.transaction(
+        (tx) => {
+          const acked: string[] = [];
+          const alreadyHandled: string[] = [];
+          const unknown: string[] = [];
 
-        for (const { id, drainCount } of acks) {
-          const row = tx
-            .select({
-              batchId: queueRecipients.batchId,
-              status: queueRecipients.status,
-              drainCount: queueRecipients.drainCount,
-            })
-            .from(queueRecipients)
-            .where(eq(queueRecipients.id, id))
-            .get();
-          if (!row) {
-            unknown.push(id);
-          } else if (row.status === 'sent' || row.status === 'delivered') {
-            alreadyHandled.push(id);
-          } else if (row.status !== 'held' || row.drainCount !== drainCount) {
-            // Lapsed and reclaimed, resolved otherwise, or re-offered to a newer claim.
-            unknown.push(id);
-          } else {
-            tx.update(queueRecipients)
-              .set({ status: 'sent', heldUntil: null })
+          for (const { id, drainCount } of acks) {
+            const row = tx
+              .select({
+                batchId: queueRecipients.batchId,
+                status: queueRecipients.status,
+                drainCount: queueRecipients.drainCount,
+              })
+              .from(queueRecipients)
               .where(eq(queueRecipients.id, id))
-              .run();
-            maybeCompleteBatch(tx, row.batchId, now);
-            acked.push(id);
+              .get();
+            if (!row) {
+              unknown.push(id);
+            } else if (row.status === 'sent' || row.status === 'delivered') {
+              alreadyHandled.push(id);
+            } else if (row.status !== 'held' || row.drainCount !== drainCount) {
+              // Lapsed and reclaimed, resolved otherwise, or re-offered to a newer claim.
+              unknown.push(id);
+            } else {
+              tx.update(queueRecipients)
+                .set({ status: 'sent', heldUntil: null })
+                .where(eq(queueRecipients.id, id))
+                .run();
+              maybeCompleteBatch(tx, row.batchId, now);
+              acked.push(id);
+            }
           }
-        }
 
-        return { acked, alreadyHandled, unknown };
-      });
+          return { acked, alreadyHandled, unknown };
+        },
+        { behavior: 'immediate' }
+      );
     },
 
     recordOutcomes(outcomes, now) {
       const newlySuppressed: string[] = [];
-      const result = db.transaction((tx) => {
-        const recorded: string[] = [];
-        const alreadyHandled: string[] = [];
-        const unknown: string[] = [];
+      const result = db.transaction(
+        (tx) => {
+          const recorded: string[] = [];
+          const alreadyHandled: string[] = [];
+          const unknown: string[] = [];
 
-        for (const report of outcomes) {
-          const row = tx
-            .select({
-              status: queueRecipients.status,
-              drainCount: queueRecipients.drainCount,
-              recipient: queueRecipients.recipient,
-              domain: queueBatches.domain,
-              emailId: queueBatches.emailId,
-            })
-            .from(queueRecipients)
-            .innerJoin(queueBatches, eq(queueBatches.batchId, queueRecipients.batchId))
-            .where(eq(queueRecipients.id, report.id))
-            .get();
-          if (!row || row.drainCount !== report.drainCount) {
-            unknown.push(report.id);
-            continue;
-          }
-          if (row.status === 'delivered' || (row.status === 'failed' && row.drainCount > 0)) {
-            alreadyHandled.push(report.id);
-            continue;
-          }
-          if (row.status !== 'sent') {
-            // Not acked yet (or never drained): the drainer has no outcome to give.
-            unknown.push(report.id);
-            continue;
-          }
-
-          const base = {
-            domain: row.domain,
-            recipient: row.recipient,
-            emailId: row.emailId,
-            providerMessageId: null,
-            timestamp: now,
-            queueId: report.id,
-          };
-          if (report.outcome === 'delivered') {
-            tx.update(queueRecipients)
-              .set({ status: 'delivered' })
+          for (const report of outcomes) {
+            const row = tx
+              .select({
+                status: queueRecipients.status,
+                drainCount: queueRecipients.drainCount,
+                recipient: queueRecipients.recipient,
+                domain: queueBatches.domain,
+                emailId: queueBatches.emailId,
+              })
+              .from(queueRecipients)
+              .innerJoin(queueBatches, eq(queueBatches.batchId, queueRecipients.batchId))
               .where(eq(queueRecipients.id, report.id))
-              .run();
-            insertEvent(tx, {
-              ...base,
-              type: 'delivered',
-              severity: null,
-              errorCode: null,
-              errorMessage: null,
-            });
-          } else if (report.severity === 'permanent') {
-            tx.update(queueRecipients)
-              .set({ status: 'failed', lastError: report.message ?? 'Permanent delivery failure' })
-              .where(eq(queueRecipients.id, report.id))
-              .run();
-            insertEvent(tx, {
-              ...base,
-              type: 'failed',
-              severity: 'permanent',
-              errorCode: report.code ?? null,
-              errorMessage: report.message ?? null,
-            });
-            tx.insert(suppressions)
-              .values({ domain: row.domain, type: 'bounces', email: row.recipient })
-              .onConflictDoNothing()
-              .run();
-          } else {
-            // Temporary: the receiving MTA may still deliver, so the row stays 'sent'
-            // (accepted) and a later final outcome can still arrive.
-            insertEvent(tx, {
-              ...base,
-              type: 'failed',
-              severity: 'temporary',
-              errorCode: report.code ?? null,
-              errorMessage: report.message ?? null,
-            });
-            const inARow = temporaryFailuresInARow(tx, row.domain, row.recipient);
-            if (
-              inARow >= REPEATED_TEMPORARY_FAILURE_LIMIT &&
-              suppressAfterTemporaryFailures(tx, row.domain, row.recipient)
-            ) {
-              newlySuppressed.push(row.domain);
+              .get();
+            if (!row || row.drainCount !== report.drainCount) {
+              unknown.push(report.id);
+              continue;
             }
-          }
-          recorded.push(report.id);
-        }
+            if (row.status === 'delivered' || (row.status === 'failed' && row.drainCount > 0)) {
+              alreadyHandled.push(report.id);
+              continue;
+            }
+            if (row.status !== 'sent') {
+              // Not acked yet (or never drained): the drainer has no outcome to give.
+              unknown.push(report.id);
+              continue;
+            }
 
-        return { recorded, alreadyHandled, unknown };
-      });
+            const base = {
+              domain: row.domain,
+              recipient: row.recipient,
+              emailId: row.emailId,
+              providerMessageId: null,
+              timestamp: now,
+              queueId: report.id,
+            };
+            if (report.outcome === 'delivered') {
+              tx.update(queueRecipients)
+                .set({ status: 'delivered' })
+                .where(eq(queueRecipients.id, report.id))
+                .run();
+              insertEvent(tx, {
+                ...base,
+                type: 'delivered',
+                severity: null,
+                errorCode: null,
+                errorMessage: null,
+              });
+            } else if (report.severity === 'permanent') {
+              tx.update(queueRecipients)
+                .set({ status: 'failed', lastError: report.message ?? 'Permanent delivery failure' })
+                .where(eq(queueRecipients.id, report.id))
+                .run();
+              insertEvent(tx, {
+                ...base,
+                type: 'failed',
+                severity: 'permanent',
+                errorCode: report.code ?? null,
+                errorMessage: report.message ?? null,
+              });
+              tx.insert(suppressions)
+                .values({ domain: row.domain, type: 'bounces', email: row.recipient })
+                .onConflictDoNothing()
+                .run();
+            } else {
+              // Temporary: the receiving MTA may still deliver, so the row stays 'sent'
+              // (accepted) and a later final outcome can still arrive.
+              insertEvent(tx, {
+                ...base,
+                type: 'failed',
+                severity: 'temporary',
+                errorCode: report.code ?? null,
+                errorMessage: report.message ?? null,
+              });
+              const inARow = temporaryFailuresInARow(tx, row.domain, row.recipient);
+              if (
+                inARow >= REPEATED_TEMPORARY_FAILURE_LIMIT &&
+                suppressAfterTemporaryFailures(tx, row.domain, row.recipient)
+              ) {
+                newlySuppressed.push(row.domain);
+              }
+            }
+            recorded.push(report.id);
+          }
+
+          return { recorded, alreadyHandled, unknown };
+        },
+        { behavior: 'immediate' }
+      );
       // Logged only now that the transaction has committed. Domain and reason, never an address.
       for (const domain of newlySuppressed) {
         log.info('address_suppressed', {
@@ -1226,18 +1241,21 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
     },
 
     cleanupCompletedBatches(olderThan) {
-      return db.transaction((tx) => {
-        const rows = tx
-          .select({ batchId: queueBatches.batchId })
-          .from(queueBatches)
-          .where(and(isNotNull(queueBatches.completedAt), lt(queueBatches.completedAt, olderThan)))
-          .all();
-        for (const { batchId } of rows) {
-          tx.delete(queueRecipients).where(eq(queueRecipients.batchId, batchId)).run();
-          tx.delete(queueBatches).where(eq(queueBatches.batchId, batchId)).run();
-        }
-        return rows.length;
-      });
+      return db.transaction(
+        (tx) => {
+          const rows = tx
+            .select({ batchId: queueBatches.batchId })
+            .from(queueBatches)
+            .where(and(isNotNull(queueBatches.completedAt), lt(queueBatches.completedAt, olderThan)))
+            .all();
+          for (const { batchId } of rows) {
+            tx.delete(queueRecipients).where(eq(queueRecipients.batchId, batchId)).run();
+            tx.delete(queueBatches).where(eq(queueBatches.batchId, batchId)).run();
+          }
+          return rows.length;
+        },
+        { behavior: 'immediate' }
+      );
     },
 
     pruneEvents(olderThan) {
