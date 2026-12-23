@@ -1,20 +1,14 @@
-import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ProspectDb, SignupCapacityError } from '../src/prospect/index.js';
 import { createFixture, type Fixture } from './helpers.js';
+import { withFunctionChanged } from './sqlSabotage.js';
 
 // The register is a shared resource: the approval API stops answering above 10,000
 // rows, so strangers must not be able to fill it with sign-ups nobody approves.
 // `accept_signup` refuses a new sign-up once 500 wait for approval, under its lock.
 
 const CAP = 500;
-const MIGRATION = readFileSync(
-  new URL('../drizzle/0041_signups_waiting.sql', import.meta.url),
-  'utf8'
-);
-const FUNCTION_TEXT = /CREATE (?:OR REPLACE )?FUNCTION portal\.accept_signup[\s\S]*?\n\$\$;/.exec(
-  MIGRATION
-)?.[0];
+const ACCEPT_SIGNUP = 'portal.accept_signup(text, text)';
 const CAP_CHECK = 'IF v_unapproved >= signup_cap THEN';
 const LOCK = "PERFORM pg_advisory_xact_lock(hashtextextended('portal.accept_signup', 0));";
 
@@ -86,16 +80,7 @@ afterAll(async () => {
 });
 
 async function mutated<T>(from: string, to: string, work: () => Promise<T>): Promise<T> {
-  if (FUNCTION_TEXT === undefined) throw new Error('the migration holds no sign-up function');
-  if (FUNCTION_TEXT.split(from).length !== 2) throw new Error('the target must occur exactly once');
-  const replace = (text: string): string =>
-    text.replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION');
-  await fx.admin.query(replace(FUNCTION_TEXT.replace(from, to)));
-  try {
-    return await work();
-  } finally {
-    await fx.admin.query(replace(FUNCTION_TEXT));
-  }
+  return withFunctionChanged(fx.admin, ACCEPT_SIGNUP, [[from, to, 1]], work);
 }
 
 describe('sign-ups waiting for approval are capped', () => {

@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { OwnerDb, TenantNotRegisteredError } from '../src/owner/index.js';
 import {
@@ -10,20 +9,15 @@ import {
 import { signupKeyFor } from '../src/signup.js';
 import { COMMENT_CHECKS, TenantDb } from '../src/tenant/index.js';
 import { createFixture, ORG_A, type Fixture } from './helpers.js';
+import { functionText, withFunctionChanged, type Edit } from './sqlSabotage.js';
 
 // Each control of the sign-up function is proven by sabotage: the same scenario
 // runs against the function as committed (the control holds) and against the same
 // function with that one protection cut out (the harm happens). The mutated text
-// is the committed migration's own, changed once, and a change that matches
-// nothing throws, so a sabotage cannot turn into a no-op when the function moves.
+// is the one the server runs, changed once, and a change that matches nothing
+// throws, so a sabotage cannot turn into a no-op when the function moves.
 
-const MIGRATION = readFileSync(
-  new URL('../drizzle/0041_signups_waiting.sql', import.meta.url),
-  'utf8'
-);
-const FUNCTION_TEXT = /CREATE (?:OR REPLACE )?FUNCTION portal\.accept_signup[\s\S]*?\n\$\$;/.exec(
-  MIGRATION
-)?.[0];
+const ACCEPT_SIGNUP = 'portal.accept_signup(text, text)';
 
 const RESERVED_RAISE = `    RAISE EXCEPTION 'the sign-up name is reserved'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'signup_name_reserved';`;
@@ -59,18 +53,7 @@ afterAll(async () => {
 
 /** Runs `work` with the function changed once from `from` to `to`, then puts the committed one back. */
 async function mutated<T>(from: string, to: string, work: () => Promise<T>): Promise<T> {
-  if (FUNCTION_TEXT === undefined) throw new Error('the migration holds no sign-up function');
-  if (FUNCTION_TEXT.split(from).length !== 2) {
-    throw new Error('the target must occur exactly once in the sign-up function');
-  }
-  const replace = (text: string): string =>
-    text.replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION');
-  await fx.admin.query(replace(FUNCTION_TEXT.replace(from, to)));
-  try {
-    return await work();
-  } finally {
-    await fx.admin.query(replace(FUNCTION_TEXT));
-  }
+  return withFunctionChanged(fx.admin, ACCEPT_SIGNUP, [[from, to, 1]], work);
 }
 
 async function refusal(work: Promise<unknown>): Promise<unknown> {
@@ -223,17 +206,11 @@ describe('sabotage: the identity organisation is never the visitor own', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// An abandoned sign-up frees its name (migration 0030, replaced whole by 0034). Every rule of `portal.expire_signups`
+// An abandoned sign-up frees its name (migration 0030, replaced whole since). Every rule of `portal.expire_signups`
 // is proven the same way: the scenario runs against the function as committed (nothing is
 // harmed) and against the same function with that one rule cut out (the harm shows).
 
-const EXPIRY_MIGRATION = readFileSync(
-  new URL('../drizzle/0039_erase_unapproved.sql', import.meta.url),
-  'utf8'
-);
-const EXPIRY_TEXT = /CREATE (?:OR REPLACE )?FUNCTION portal\.expire_signups[\s\S]*?\n\$\$;/.exec(
-  EXPIRY_MIGRATION
-)?.[0];
+const EXPIRE_SIGNUPS = 'portal.expire_signups(uuid[])';
 
 const AGE = '(r.created_at <= now() - signup_expiry';
 const APPROVAL_LISTED =
@@ -257,26 +234,9 @@ const HISTORY_DELETE = 'DELETE FROM portal.tenant_history AS h WHERE h.tenant_id
 const ACCOUNT_DELETE = 'DELETE FROM portal.account AS a\n       WHERE a.account_id = v_account';
 const HELD_CATCH = 'EXCEPTION WHEN foreign_key_violation THEN';
 
-type Edit = readonly [from: string, to: string, times: number];
-
 /** Runs `work` with the expiry function changed as `edits` say, then puts the committed one back. */
 async function expiryMutated<T>(edits: readonly Edit[], work: () => Promise<T>): Promise<T> {
-  if (EXPIRY_TEXT === undefined) throw new Error('the migration holds no expiry function');
-  let text = EXPIRY_TEXT;
-  for (const [from, to, times] of edits) {
-    if (text.split(from).length !== times + 1) {
-      throw new Error(`the target must occur exactly ${times} time(s) in the expiry function`);
-    }
-    text = text.split(from).join(to);
-  }
-  const replace = (value: string): string =>
-    value.replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION');
-  await fx.admin.query(replace(text));
-  try {
-    return await work();
-  } finally {
-    await fx.admin.query(replace(EXPIRY_TEXT));
-  }
+  return withFunctionChanged(fx.admin, EXPIRE_SIGNUPS, edits, work);
 }
 
 interface Made {
@@ -757,7 +717,7 @@ describe('expiry: what it does', () => {
       const step = new RegExp(
         `DELETE FROM portal\\.${table} AS \\w WHERE \\w\\.tenant_id = v_tenant;`
       );
-      const line = step.exec(EXPIRY_TEXT ?? '')?.[0];
+      const line = step.exec(await functionText(fx.admin, EXPIRE_SIGNUPS))?.[0];
       if (line === undefined) throw new Error(`the expiry has no step for ${table}`);
       const outcome = await expiryMutated([[line, '', 1]], () => owner().expireSignups([]));
       expect(outcome).toEqual({ freed: 0, heldBack: 1 });

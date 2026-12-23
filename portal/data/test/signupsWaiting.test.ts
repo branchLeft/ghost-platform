@@ -1,20 +1,14 @@
-import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ProspectDb, SignupCapacityError } from '../src/prospect/index.js';
 import { createFixture, type Fixture } from './helpers.js';
+import { withFunctionChanged } from './sqlSabotage.js';
 
 // `portal.signups_waiting()` is the one number of sign-ups that wait for approval. The cap in
 // `portal.accept_signup` reads it, and the monitoring reads it through the look login. These
 // tests hold the two to one number, and hold what is counted to the rule the cap has always had.
 
 const CAP = 500;
-const MIGRATION = readFileSync(
-  new URL('../drizzle/0041_signups_waiting.sql', import.meta.url),
-  'utf8'
-);
-const FUNCTION_TEXT = /CREATE OR REPLACE FUNCTION portal\.accept_signup[\s\S]*?\n\$\$;/.exec(
-  MIGRATION
-)?.[0];
+const ACCEPT_SIGNUP = 'portal.accept_signup(text, text)';
 const COUNT_LINE = 'SELECT portal.signups_waiting() INTO v_unapproved;';
 
 let fx: Fixture;
@@ -75,14 +69,7 @@ afterAll(async () => {
 });
 
 async function mutated<T>(from: string, to: string, work: () => Promise<T>): Promise<T> {
-  if (FUNCTION_TEXT === undefined) throw new Error('the migration holds no sign-up function');
-  if (FUNCTION_TEXT.split(from).length !== 2) throw new Error('the target must occur exactly once');
-  await fx.admin.query(FUNCTION_TEXT.replace(from, to));
-  try {
-    return await work();
-  } finally {
-    await fx.admin.query(FUNCTION_TEXT);
-  }
+  return withFunctionChanged(fx.admin, ACCEPT_SIGNUP, [[from, to, 1]], work);
 }
 
 describe('the number waiting and the cap agree at the boundary', () => {

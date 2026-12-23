@@ -16,6 +16,7 @@ import {
   pendingOrganisationFor as pendingFromProspect,
 } from '../src/prospect/index.js';
 import { createFixture, type Fixture } from './helpers.js';
+import { withFunctionChanged } from './sqlSabotage.js';
 
 // Known answers for the key, each made with `shasum -a 256` on the exact bytes.
 interface SignupKeyVector {
@@ -366,41 +367,20 @@ describe('tenant erasure nulls the key', () => {
 });
 
 // Sabotage: each function is changed once, in the database, and the test that guards it must go
-// red; then the committed text is put back and it is green. The text comes from the migration.
+// red; then the committed text is put back and it is green. The text is the one the server runs.
 
-const MIGRATION = readFileSync(
-  new URL('../drizzle/0029_tenant_signup.sql', import.meta.url),
-  'utf8'
-);
-// The sign-up function is read from the migration that last replaced it (0041).
-const SIGNUP_MIGRATION = readFileSync(
-  new URL('../drizzle/0041_signups_waiting.sql', import.meta.url),
-  'utf8'
-);
-const SIGNUP_FUNCTION = /CREATE (?:OR REPLACE )?FUNCTION portal\.accept_signup[\s\S]*?\n\$\$;/.exec(
-  SIGNUP_MIGRATION
-)?.[0];
-const ERASE_FUNCTION =
-  /CREATE OR REPLACE FUNCTION portal\.erase_tenant_history[\s\S]*?\n\$\$;/.exec(MIGRATION)?.[0];
+const SIGNUP_FUNCTION = 'portal.accept_signup(text, text)';
+const ERASE_FUNCTION = 'portal.erase_tenant_history(uuid)';
 const KEY_LOOKUP = 'WHERE a.signup_key = v_key;';
 const KEY_NULL = 'SET signup_key = NULL,';
 
 async function mutated<T>(
-  text: string | undefined,
+  signature: string,
   from: string,
   to: string,
   work: () => Promise<T>
 ): Promise<T> {
-  if (text === undefined) throw new Error('the migration lacks the function');
-  if (text.split(from).length !== 2) throw new Error('the target must occur exactly once');
-  const replace = (value: string): string =>
-    value.replace(/^CREATE FUNCTION/, 'CREATE OR REPLACE FUNCTION');
-  await fx.admin.query(replace(text.replace(from, () => to)));
-  try {
-    return await work();
-  } finally {
-    await fx.admin.query(replace(text));
-  }
+  return withFunctionChanged(fx.admin, signature, [[from, to, 1]], work);
 }
 
 describe('sabotage: the key, not the placeholder, holds the identity', () => {
