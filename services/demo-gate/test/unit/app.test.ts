@@ -571,6 +571,22 @@ describe('login', () => {
   });
 
   it.each([
+    ['a reader’s log-in link', '/members/?token=abc&action=signin'],
+    [
+      'a link with an address and special characters in it',
+      '/members/?token=a%2Bb_c-d&action=signup&r=https%3A%2F%2Fsite.example%2F%3Fx%3D1%26y%3D%27%22%3C%C3%A9',
+    ],
+    ['an invitation to write, its token in the path', '/ghost/signup/YWJjfDEyMw==/'],
+  ])('keeps %s whole, from the passphrase form to the redirect', async (_name, path) => {
+    const form = await verifyAs(HOST, undefined, { 'x-forwarded-uri': path });
+    expect(form.status).toBe(401);
+    expect(form.body).toContain(`name="r" value="${path.replace(/&/g, '&amp;')}"`);
+    const reply = await login(PASSPHRASE, { r: path });
+    expect(reply.status).toBe(303);
+    expect(reply.headers.location).toBe(path);
+  });
+
+  it.each([
     { label: 'narrow', limits: { narrow: 10, broad: 100 } },
     { label: 'broad', limits: { narrow: 100, broad: 10 } },
   ])('ten malformed POSTs do not lock a valid login', async ({ limits }) => {
