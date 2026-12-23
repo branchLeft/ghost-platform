@@ -140,7 +140,7 @@ per host, serving both SMTP and the Mailgun-shaped API. Rendered from
 all) still gets a bulk path pointed at the spool; the two paths share a
 spool, not a `TransportSpec` variant. Absent `mail.bulk`, the base URL is
 `spool.ts`'s `MAIL_SPOOL_BASE_URL`, the spool's own service name and port, and
-the credential is `GHOST_BULK_EMAIL_API_KEY`. A paying tenant with an SMTP
+the credential is `GHOST_BULK_EMAIL_API_KEY`. A `customer` bulk provider (mail.md#bulk-provider) renders none of the three keys. A paying tenant with an SMTP
 transport may name `mail.bulk` instead: its `endpoint` and `domain` render as
 the base URL and domain, and its `credentialRef` names the secrets-file key
 the API key reference reads. See mail.md#bulk-endpoint.

@@ -124,7 +124,8 @@ export function keyNamesOf(mediaMode: string): StorageKeyNames | undefined {
 /** The secrets the stack references for a row: the media's key pair, the database password, and mail's key. */
 function secretReferencesOf(
   keys: StorageKeyNames,
-  mail: boolean
+  mail: boolean,
+  ours: boolean
 ): Record<string, EnvironmentValue> {
   const refs: Record<string, EnvironmentValue> = {
     database__connection__password: { secret: 'GHOST_DB_PASSWORD' },
@@ -135,13 +136,16 @@ function secretReferencesOf(
   }
   if (mail) {
     refs['mail__options__auth__pass'] = { secret: BULK_API_KEY_SECRET };
-    refs['bulkEmail__mailgun__apiKey'] = { secret: BULK_API_KEY_SECRET };
+    if (ours) refs['bulkEmail__mailgun__apiKey'] = { secret: BULK_API_KEY_SECRET };
   }
   return refs;
 }
 
 /** render-core's transport and bulk-mail keys for a site sent through the host's spool, signed in as `domain`. */
-function mailEnvironmentOf(domain: string): Record<string, EnvironmentValue> {
+function mailEnvironmentOf(domain: string, ours: boolean): Record<string, EnvironmentValue> {
+  const bulk: Record<string, EnvironmentValue> = ours
+    ? { bulkEmail__mailgun__baseUrl: MAIL_SPOOL_BASE_URL, bulkEmail__mailgun__domain: domain }
+    : {};
   return {
     mail__transport: 'SMTP',
     mail__options__host: MAIL_SPOOL_SERVICE,
@@ -151,8 +155,7 @@ function mailEnvironmentOf(domain: string): Record<string, EnvironmentValue> {
     mail__options__connectionTimeout: MAIL_CONNECTION_TIMEOUT_MS,
     mail__options__greetingTimeout: MAIL_GREETING_TIMEOUT_MS,
     mail__options__socketTimeout: MAIL_SOCKET_TIMEOUT_MS,
-    bulkEmail__mailgun__baseUrl: MAIL_SPOOL_BASE_URL,
-    bulkEmail__mailgun__domain: domain,
+    ...bulk,
   };
 }
 
@@ -232,6 +235,7 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
   const region = (gateway ? facts.gatewayRegion : facts.s3Region) as string;
   const cdnUrl = gateway ? (facts.mediaAddress as string) : `${endpoint}/${bucket}`;
   const mail = row.mail === true;
+  const ours = (row.bulkProvider ?? 'ours') === 'ours';
   const environment: Record<string, EnvironmentValue> = {
     url: facts.siteUrl as string,
     database__connection__host: facts.databaseHost as string,
@@ -239,9 +243,9 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
     database__connection__database: facts.databaseName as string,
     database__connection__user: facts.databaseUser as string,
     mail__from: facts.mailFrom as string,
-    ...(mail && mailEnvironmentOf(siteDomain as string)),
+    ...(mail && mailEnvironmentOf(siteDomain as string, ours)),
     ...FIXED_ENVIRONMENT,
-    ...secretReferencesOf(keys, mail),
+    ...secretReferencesOf(keys, mail, ours),
   };
   for (const kind of STORAGE_KINDS) {
     const p = `storage__${kind}`;

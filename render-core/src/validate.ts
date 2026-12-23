@@ -38,9 +38,11 @@ import {
 import {
   BULK_CREDENTIAL_REF_PATTERN,
   BULK_DOMAIN_PATTERN,
+  BULK_PROVIDER_VALUES,
   MAIL_ROUTES,
   MAX_BULK_DOMAIN_LENGTH,
   MAX_SWEEGO_ALLOWANCE,
+  bulkProviderOf,
   mailRouteOf,
 } from './mail.js';
 
@@ -234,7 +236,15 @@ const MEDIA_GATEWAY_KEYS = [
 ] as const;
 const TRANSPORT_QUEUE_KEYS = ['kind', 'path'] as const;
 const TRANSPORT_SMTP_KEYS = ['kind', 'host', 'port', 'user'] as const;
-const MAIL_KEYS = ['enabled', 'ceiling', 'estateCeiling', 'identity', 'route', 'bulk'] as const;
+const MAIL_KEYS = [
+  'enabled',
+  'ceiling',
+  'estateCeiling',
+  'identity',
+  'route',
+  'bulk',
+  'bulkProvider',
+] as const;
 const MAIL_BULK_KEYS = ['endpoint', 'domain', 'credentialRef'] as const;
 const MAIL_ROUTE_KEYS = ['primary', 'sweegoAllowance'] as const;
 const SENDING_IDENTITY_DEMO_KEYS = ['kind', 'localPart'] as const;
@@ -473,6 +483,16 @@ function assertShape(descriptor: TenantStackDescriptor, owner: OwnerEmailPlaceme
       );
     }
     assertSweegoAllowance(descriptor.mail.route);
+  }
+  if (
+    descriptor.mail.bulkProvider !== undefined &&
+    !(BULK_PROVIDER_VALUES as readonly unknown[]).includes(descriptor.mail.bulkProvider)
+  ) {
+    throw new FieldValidationError(
+      'mail.bulkProvider',
+      `mail.bulkProvider must be one of ${BULK_PROVIDER_VALUES.join(', ')}, got ` +
+        `${JSON.stringify(descriptor.mail.bulkProvider)}.`
+    );
   }
   if (descriptor.mail.bulk !== undefined) {
     assertObject(descriptor.mail.bulk, 'mail.bulk');
@@ -764,6 +784,12 @@ function validateBulkMail(descriptor: TenantStackDescriptor): void {
   const bulk = descriptor.mail.bulk;
   if (bulk === undefined) {
     return;
+  }
+  if (bulkProviderOf(descriptor.mail) === 'customer') {
+    throw new FieldValidationError(
+      'mail.bulkProvider',
+      'mail.bulkProvider "customer" cannot be set with mail.bulk: a site names one bulk account, its own or ours.'
+    );
   }
   if (descriptor.kind !== 'tenant') {
     throw new TierMismatchError(
@@ -1571,6 +1597,12 @@ function checkTierVariants(descriptor: TenantStackDescriptor): void {
     throw new TierMismatchError(
       `kind "demo" requires mail.identity.kind "demo", got "${descriptor.mail.identity.kind}". ` +
         `Demo slots get no DKIM key, selector or domain of their own.`
+    );
+  }
+  if (bulkProviderOf(descriptor.mail) !== 'ours') {
+    throw new TierMismatchError(
+      `kind "demo" requires mail.bulkProvider "ours" (or none), got "${bulkProviderOf(descriptor.mail)}". ` +
+        `A demo never sends through a bulk account of its own.`
     );
   }
   if (mailRouteOf(descriptor.mail) !== 'mx1') {

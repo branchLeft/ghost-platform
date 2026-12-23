@@ -119,3 +119,21 @@ No provider is named anywhere in the key names, the rendered config or the code.
   `GHOST_MAIL_PASSWORD`. `bulk` is the same idea for newsletters.
 - **Strict.** The object takes `endpoint`, `domain` and `credentialRef` and
   nothing else; a stray key such as a literal credential is refused.
+
+## Bulk provider
+
+`mail.bulkProvider` says whose bulk account a paying tenant's newsletters go
+through: `ours` (the default, when absent) or `customer`. `customer` is for a
+site that sends newsletters from a Mailgun-shaped account its owner holds and
+types into Ghost itself; the platform then renders none of the three
+`bulkEmail__*` keys, so Ghost's own settings are the ones it reads. Everything
+else is unchanged, and the spool's SMTP key stays required for log-in mail.
+`bulkProviderOf` is the one place the default lives.
+
+It is not `mail.route`. `route` says where the mail collector sends drained
+mail; log-in emails still drain through the spool whatever the bulk provider,
+so the two answers are independent and neither implies the other.
+
+- **Refused on a demo** (a tier mismatch, as a demo with a `sweego` route is),
+  and **refused beside `mail.bulk`**: a site names one bulk account, its own or
+  ours, not both. An unknown value is a malformed field.

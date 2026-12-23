@@ -15,7 +15,7 @@ import type {
   Slug,
   TenantUid,
 } from './brand.js';
-import type { MAIL_ROUTE_VALUES } from './mail.js';
+import type { BULK_PROVIDER_VALUES, MAIL_ROUTE_VALUES } from './mail.js';
 
 export type TenantKind = 'demo' | 'tenant';
 
@@ -129,6 +129,13 @@ export interface MailSpec {
    * renders exactly what it always did. See mail.md#bulk-endpoint.
    */
   readonly bulk?: BulkMailSpec;
+  /**
+   * Whose bulk account a paying tenant's newsletters go through. Absent means `ours`, so a
+   * descriptor written before this field existed renders exactly what it always did. `customer`
+   * renders none of the three `bulkEmail__*` keys. It is not `route`: log-in mail still drains through
+   * the host's spool. See mail.md#bulk-provider.
+   */
+  readonly bulkProvider?: BulkProvider;
 }
 
 /**
@@ -146,6 +153,9 @@ export interface BulkMailSpec {
   /** The secrets-file key holding the credential: `GHOST_BULK_` then upper-case letters, digits and `_`. */
   readonly credentialRef: string;
 }
+
+/** The bulk accounts a paying tenant's newsletters may go through: each value in mail.ts's list. */
+export type BulkProvider = (typeof BULK_PROVIDER_VALUES)[number];
 
 /** The sending targets the collector may be told to use: each value in mail.ts's list, the one place they are written. */
 export type MailRoute = (typeof MAIL_ROUTE_VALUES)[number];
