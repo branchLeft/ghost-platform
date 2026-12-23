@@ -16,6 +16,7 @@ import { requestContext, type GatewayLog } from './logging.js';
 import { refusal, refusalBody } from './refusal.js';
 import type { ReplayGuard } from './replay.js';
 import { requestIdentity } from './sigv4-verifier.js';
+import { createUploadQueue, type Place } from './upload-queue.js';
 import type { Upstream, UpstreamAnswer } from './upstream.js';
 
 export interface GatewayServerDeps {
@@ -147,10 +148,11 @@ export function createGatewayHandler(
   const now = deps.now ?? Date.now;
   const newRequestId = deps.newRequestId ?? randomUUID;
 
-  /** Authenticated body-bearing requests being received or forwarded: each may hold a spool file. */
-  let uploadsInFlight = 0;
-  /** The same, by tenant folder; an entry is removed when it falls to zero, so the map stays small. */
-  const uploadsByTenant = new Map<string, number>();
+  /** Authenticated body-bearing requests being received or forwarded: each holds a place while it does. */
+  const uploads = createUploadQueue({
+    maxConcurrent: deps.maxConcurrentUploads,
+    maxPerTenant: deps.maxConcurrentUploadsPerTenant,
+  });
 
   /**
    * A spent signature stays spent unless the answer was "try again": the
@@ -186,8 +188,7 @@ export function createGatewayHandler(
 
     const expectsBody = BODY_METHODS.has(method) || declaresBody(req);
     let body: ReceivedBody | undefined;
-    let slotTaken = false;
-    let slotFolder: string | undefined;
+    let place: Place | undefined;
     try {
       // Who signed it is settled before a single body byte is read. The
       // signature covers the digest the client declares for its body; the
@@ -282,15 +283,15 @@ export function createGatewayHandler(
         if (declaredLength !== undefined && declaredLength > capBytes) {
           return refusedWith('body-too-large');
         }
-        // Checked and taken with no await between, or two requests could both pass.
-        if ((uploadsByTenant.get(tenant.folder) ?? 0) >= deps.maxConcurrentUploadsPerTenant) {
-          return refusedWith('tenant-upload-limit');
+        // A tenant at its cap waits for a place, bounded in time and number; the
+        // gateway as a whole refuses at once. Nothing is read until a place is held.
+        const got = await uploads.acquire(tenant.folder, signal);
+        if (!got.granted) {
+          return refusedWith(
+            got.code === 'upstream-throttled' ? 'upstream-throttled' : 'tenant-upload-limit'
+          );
         }
-        if (uploadsInFlight >= deps.maxConcurrentUploads) return refusedWith('upstream-throttled');
-        uploadsInFlight += 1;
-        uploadsByTenant.set(tenant.folder, (uploadsByTenant.get(tenant.folder) ?? 0) + 1);
-        slotTaken = true;
-        slotFolder = tenant.folder;
+        place = got;
 
         // Only now is the client told to send what it holds back.
         if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
@@ -343,12 +344,7 @@ export function createGatewayHandler(
       return refuse('internal-error', { closeAfter: true });
     } finally {
       await body?.dispose().catch(() => undefined);
-      if (slotTaken) uploadsInFlight -= 1;
-      if (slotFolder !== undefined) {
-        const left = (uploadsByTenant.get(slotFolder) ?? 1) - 1;
-        if (left > 0) uploadsByTenant.set(slotFolder, left);
-        else uploadsByTenant.delete(slotFolder);
-      }
+      place?.release();
     }
   }
 
