@@ -43,6 +43,8 @@ export class FakeShimServer {
   private server: Server | undefined;
   readonly drainRequests: number[] = [];
   readonly ackRequests: Array<{ id: string; drainCount: number }[]> = [];
+  /** Every claim the spool hands out, in order: the message id and its drain count. */
+  readonly offers: Array<{ id: string; drainCount: number }> = [];
   /** Every POST /drain/outcomes body's list, in order. */
   readonly outcomeRequests: Array<Array<Record<string, unknown>>> = [];
   /** Off by default, like the real shim: POST /drain/outcomes then answers 404. */
@@ -99,6 +101,7 @@ export class FakeShimServer {
           const { state, heldUntil, ...wire } = row;
           void state;
           void heldUntil;
+          this.offers.push({ id: row.id, drainCount: row.drainCount });
           messages.push(wire);
         }
       }

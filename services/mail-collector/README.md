@@ -299,6 +299,8 @@ stop for longer. The messages it named were sent and stay marked as submitted.
 If the spool had not taken the ack, it offers them again when their lease lapses;
 the collector logs `resubmission_skipped`, sends nothing, and acks them again.
 
+The one exception: after a restart with the state file missing or never written, the collector does not remember the message and sends it again.
+
 ### descriptorTargets DescriptorTargetStore
 
 The drain list this collector's whole design turns on (LLD-6 §09,
