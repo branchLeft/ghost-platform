@@ -133,7 +133,10 @@ def git(repo_dir: str, *args: str) -> bytes:
 def local_changes(repo_dir: str) -> tuple[list[Change], str]:
     """Stage everything, then return the changes against HEAD and the local tree id."""
     git(repo_dir, "add", "-A")
-    changes = parse_raw_diff(git(repo_dir, "diff", "--cached", "--no-renames", "--raw", "-z", "HEAD"))
+    # --no-abbrev: each id is sent to GitHub and compared with the full one it answers with.
+    changes = parse_raw_diff(
+        git(repo_dir, "diff", "--cached", "--no-renames", "--no-abbrev", "--raw", "-z", "HEAD")
+    )
     tree = git(repo_dir, "write-tree").decode("ascii").strip()
     return changes, tree
 
