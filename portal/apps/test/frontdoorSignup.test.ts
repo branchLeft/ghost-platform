@@ -160,15 +160,16 @@ describe('the sign-up route', () => {
   it('answers a refused publication name or tagline with 422 and the form, and never echoes it', async () => {
     const fields = { name: 'nice-name', publicationName: 'refused-word', tagline: 'refused-word' };
     for (const [field, message] of [
-      ['publicationName', 'SIGNUP_PUBLICATION_NAME_INVALID'],
-      ['tagline', 'SIGNUP_TAGLINE_INVALID'],
+      ['publicationName', words['paid-publication.bad']],
+      ['tagline', words['paid-tagline.bad']],
     ] as const) {
       const response = await handleSignup(
         { method: 'POST', ...SIGNED_IN, fields },
         deps(new InvalidSiteWordsError(field))
       );
       expect(response.status).toBe(422);
-      expect(response.body).toContain(message);
+      const beside = `id="refused">${message}</p><label>[^<]*<input type="text" name="${field}"[^>]*aria-describedby="refused"`;
+      expect(response.body).toMatch(new RegExp(beside));
       expect(response.body).toContain('action="/signup"');
       expect(response.body).not.toContain('refused-word');
     }

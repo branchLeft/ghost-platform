@@ -3,8 +3,7 @@ import { escapeHtml } from '../shell/html.js';
 import { LEGEND, STAR } from './demoRequestPage.js';
 
 /**
- * The page where someone with no account asks for one. A word in ALL_CAPS is a
- * placeholder for the owner's copy.
+ * The page where someone with no account asks for one.
  */
 
 /** The form's field names. */
@@ -22,8 +21,8 @@ const TEXTS: Readonly<Record<Field, readonly [label: string, refused: string]>> 
     'Email address',
     "That isn't an email address we can write to. Check it and try again.",
   ],
-  givenName: ['First name', 'ACCOUNT_GIVEN_NAME_REFUSED'],
-  familyName: ['Last name', 'ACCOUNT_FAMILY_NAME_REFUSED'],
+  givenName: ['First name', 'Enter your first name.'],
+  familyName: ['Last name', 'Enter your last name.'],
 };
 
 /**
@@ -32,7 +31,9 @@ const TEXTS: Readonly<Record<Field, readonly [label: string, refused: string]>> 
  */
 export function renderAccountForm(typed: AccountRequestInput = {}, refused?: Field): string {
   const input = (field: Field, attributes: string): string =>
-    (field === refused ? `<p role="alert" id="refused">${TEXTS[field][1]}</p>` : '') +
+    (field === refused
+      ? `<p class="required" role="alert" id="refused">${TEXTS[field][1]}</p>`
+      : '') +
     `<p><label>${TEXTS[field][0]}${STAR} <input name="${ACCOUNT_FIELDS[field]}" ${attributes} required ` +
     `value="${escapeHtml(typed[field] ?? '')}"` +
     `${field === refused ? ' aria-invalid="true" aria-describedby="refused"' : ''}></label></p>`;

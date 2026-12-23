@@ -13,6 +13,10 @@ const REFUSALS: Readonly<Record<string, readonly [heading: string, next?: string
   ],
   // What to do next speaks of the logo, which the form does not ask for yet.
   TOO_LARGE: ['That was too much to send.'],
+  BAD_REQUEST: [
+    'We could not read that address.',
+    'Check it for a typing mistake, then try again.',
+  ],
   RATE_LIMITED: ['Too many tries.', 'Wait a few minutes, then try again.'],
   NOT_FOUND: ['That page is not here.', 'The address may be mistyped, or the page may have moved.'],
   METHOD_NOT_ALLOWED: [

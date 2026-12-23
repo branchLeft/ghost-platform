@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  InvalidSiteWordsError,
   InvalidTenantNameError,
   NoDemoToEndError,
   SignupAlreadyOpenError,
@@ -105,14 +106,29 @@ describe('the front door pages say what the owner approved', () => {
 
   it('the paid sign-up', async () => {
     const form = seen(await signUp('GET'));
-    expect(form).toContain(said('paid-form.1', 'paid-form.2', 'paid-form.3'));
-    expect(form.endsWith(words['paid-form.4'])).toBe(true);
-    expect(seen(await signUp('POST', new InvalidTenantNameError()))).toBe(
-      `${words['paid-name.1']} ${form}`
-    );
-    expect(seen(await signUp('POST', new TenantNameTakenError()))).toBe(
-      `${words['paid-name.2']} ${form}`
-    );
+    const start = said('paid-form.1', 'paid-form.2');
+    const [name, publication, tagline, send] = [
+      words['paid-form.3'],
+      formWords['form-about.1'],
+      words['paid-tagline.label'],
+      words['paid-form.4'],
+    ];
+    expect(form).toBe([start, name, publication, tagline, send].join(' '));
+    // Each refusal stands before the box it is about.
+    for (const [refusal, page] of [
+      [new InvalidTenantNameError(), [start, words['paid-name.1'], name, publication, tagline]],
+      [new TenantNameTakenError(), [start, words['paid-name.2'], name, publication, tagline]],
+      [
+        new InvalidSiteWordsError('publicationName'),
+        [start, name, words['paid-publication.bad'], publication, tagline],
+      ],
+      [
+        new InvalidSiteWordsError('tagline'),
+        [start, name, publication, words['paid-tagline.bad'], tagline],
+      ],
+    ] as const) {
+      expect(seen(await signUp('POST', refusal))).toBe([...page, send].join(' '));
+    }
     expect(seen(await signUp('POST', new SignupAlreadyOpenError()))).toBe(
       said('paid-open.1', 'paid-open.2')
     );
@@ -128,7 +144,13 @@ describe('the front door pages say what the owner approved', () => {
     expect(seen(form)).toContain(`* ${formWords['form-head.3']}`);
     expect(form).toContain(`>${words['account.submit']}</button>`);
     expect(form).toContain(`<a href="/login">${words['account.have']}</a>`);
-    expect(seen(renderAccountForm({}, 'address'))).toContain(words['account.bad-address']);
+    for (const [field, key] of [
+      ['address', 'account.bad-address'],
+      ['givenName', 'account.no-given'],
+      ['familyName', 'account.no-family'],
+    ] as const) {
+      expect(seen(renderAccountForm({}, field))).toContain(words[key]);
+    }
     expect(seen(ACCOUNT_RECEIVED)).toBe(
       said('account.sent.heading', 'account.sent.body', 'account.sent.again')
     );
@@ -157,6 +179,7 @@ describe('the front door pages say what the owner approved', () => {
     ['NOT_FOUND', 'wrong-missing'],
     ['METHOD_NOT_ALLOWED', 'wrong-method'],
     ['FAILED', 'wrong-ours'],
+    ['BAD_REQUEST', 'bad-address'],
   ] as const)('a refusal: %s', (code, key) => {
     const page = refusalPage(code);
     expect(seen(page)).toContain(said(`${key}.1`, `${key}.2`));

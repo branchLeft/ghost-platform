@@ -25,8 +25,7 @@ import { SOCIAL_LINKS } from './socialLinks.js';
  * can set a place, a tier, a limit or an identity organisation: any other field a
  * request carries is not read. A name that is taken, reserved, or too like one
  * that is held is answered with the same page, so the page tells a visitor
- * nothing of who holds what. A word in ALL_CAPS is a
- * placeholder for the owner's copy.
+ * nothing of who holds what.
  *
  * Signed out is 401 before anything is read.
  */
@@ -60,25 +59,48 @@ export const SIGNUP_NAME_FIELD = 'name';
 export const SIGNUP_PUBLICATION_NAME_FIELD = 'publicationName';
 export const SIGNUP_TAGLINE_FIELD = 'tagline';
 
-const FORM =
-  '<h1>Name your site.</h1><p>This becomes your address, name.sites.publicpress.co.uk, until you bring your own domain. ' +
-  'Use 3 to 26 letters, numbers and single hyphens, starting with a letter.</p>' +
-  `<form method="post" action="/signup"><label>Site name ` +
-  `<input type="text" name="${SIGNUP_NAME_FIELD}" maxlength="64" required></label>` +
-  "<label>Your publication's name " +
-  `<input type="text" name="${SIGNUP_PUBLICATION_NAME_FIELD}" ` +
-  `maxlength="${String(PUBLICATION_NAME_MAX)}" required></label>` +
-  '<label>SIGNUP_TAGLINE_LABEL ' +
-  `<input type="text" name="${SIGNUP_TAGLINE_FIELD}" maxlength="${String(TAGLINE_MAX)}">` +
-  '</label>' +
-  '<button type="submit">Reserve this name</button></form>';
-const NAME_INVALID =
-  "<p>That name won't work. Use 3 to 26 letters, numbers and single hyphens, starting with a letter " +
-  'and ending with a letter or a number.</p>' +
-  FORM;
-const PUBLICATION_NAME_INVALID = '<p>SIGNUP_PUBLICATION_NAME_INVALID</p>' + FORM;
-const TAGLINE_INVALID = '<p>SIGNUP_TAGLINE_INVALID</p>' + FORM;
-const NAME_UNAVAILABLE = '<p>That name is not available. Try another.</p>' + FORM;
+type SignupField =
+  typeof SIGNUP_NAME_FIELD | typeof SIGNUP_PUBLICATION_NAME_FIELD | typeof SIGNUP_TAGLINE_FIELD;
+
+/** The form, with why the last try was refused beside the box it was refused for. */
+function form(refused?: SignupField, reason = ''): string {
+  const input = (field: SignupField, label: string, attributes: string): string =>
+    (field === refused ? `<p class="required" role="alert" id="refused">${reason}</p>` : '') +
+    `<label>${label} <input type="text" name="${field}" ${attributes}` +
+    `${field === refused ? ' aria-invalid="true" aria-describedby="refused"' : ''}></label>`;
+  return (
+    '<h1>Name your site.</h1><p>This becomes your address, name.sites.publicpress.co.uk, until you bring your own domain. ' +
+    'Use 3 to 26 letters, numbers and single hyphens, starting with a letter.</p>' +
+    '<form method="post" action="/signup">' +
+    input(SIGNUP_NAME_FIELD, 'Site name', 'maxlength="64" required') +
+    input(
+      SIGNUP_PUBLICATION_NAME_FIELD,
+      "Your publication's name",
+      `maxlength="${String(PUBLICATION_NAME_MAX)}" required`
+    ) +
+    input(
+      SIGNUP_TAGLINE_FIELD,
+      'A line that says what it is about, if you have one',
+      `maxlength="${String(TAGLINE_MAX)}"`
+    ) +
+    '<button type="submit">Reserve this name</button></form>'
+  );
+}
+const FORM = form();
+const NAME_INVALID = form(
+  SIGNUP_NAME_FIELD,
+  "That name won't work. Use 3 to 26 letters, numbers and single hyphens, starting with a letter " +
+    'and ending with a letter or a number.'
+);
+const PUBLICATION_NAME_INVALID = form(
+  SIGNUP_PUBLICATION_NAME_FIELD,
+  `Your publication needs a name of ${String(PUBLICATION_NAME_MAX)} characters or fewer.`
+);
+const TAGLINE_INVALID = form(
+  SIGNUP_TAGLINE_FIELD,
+  'That line is too long. Shorten it, or leave it out.'
+);
+const NAME_UNAVAILABLE = form(SIGNUP_NAME_FIELD, 'That name is not available. Try another.');
 const ALREADY_OPEN =
   '<h1>You have already signed up.</h1><p>Your sign-up is with us and your name is held. There is nothing more to do here.</p>';
 const ERASURE_OWED = '<h1>SIGNUP_ERASURE_OWED_HEADING</h1><p>SIGNUP_ERASURE_OWED_BODY</p>';

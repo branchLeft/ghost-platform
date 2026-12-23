@@ -52,5 +52,12 @@
   "account.sent.body": "If we can write to that address, an email with a link is on its way. Open it to carry on.",
   "account.sent.again": "Correct the address",
   "account.link": "Make a log-in",
-  "too-many": "Too many tries. Wait a few minutes, then try again."
+  "too-many": "Too many tries. Wait a few minutes, then try again.",
+  "account.no-given": "Enter your first name.",
+  "account.no-family": "Enter your last name.",
+  "paid-publication.bad": "Your publication needs a name of 100 characters or fewer.",
+  "paid-tagline.label": "A line that says what it is about, if you have one",
+  "paid-tagline.bad": "That line is too long. Shorten it, or leave it out.",
+  "bad-address.1": "We could not read that address.",
+  "bad-address.2": "Check it for a typing mistake, then try again."
 }
