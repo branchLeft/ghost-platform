@@ -15,10 +15,10 @@ from dataclasses import dataclass
 type Json = str | int | float | bool | list[Json] | dict[str, Json] | None
 
 UPSTREAM_REPOSITORY = "https://github.com/TryGhost/ActivityPub.git"
-UPSTREAM_COMMIT = "c0124ca6c8a7796f65a2cae5783a79058c7a5a61"
-# Upstream's Dockerfile names its Node base in full, and the build replaces that one
-# base with upstream's own later image. The published image is built the same way:
-# test_contract.py holds this pair equal to .github/workflows/activitypub-image.yml.
+UPSTREAM_COMMIT = "05d766eb643169438324871b7e1a3f5d5e37a883"
+# At this commit upstream's Dockerfile already names NODE_BASE, so the replacement below
+# matches nothing and changes nothing. It stays while the published image's build carries
+# it: test_contract.py holds this pair equal to .github/workflows/activitypub-image.yml.
 UPSTREAM_NODE_BASE = (
     "node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5"
 )
@@ -104,8 +104,16 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", "/.ghost/activitypub/v1/webhooks/post/unpublished", "Ghost webhook, unsigned"),
     Route("POST", "/.ghost/activitypub/v1/webhooks/post/updated", "Ghost webhook, unsigned"),
     Route("POST", "/.ghost/activitypub/v1/webhooks/post/deleted", "Ghost webhook, unsigned"),
-    Route("POST", "/.ghost/activitypub/pubsub/ghost/push", "queue push endpoint"),
-    Route("POST", "/.ghost/activitypub/pubsub/fedify/push", "queue push endpoint"),
+    Route(
+        "POST",
+        "/.ghost/activitypub/pubsub/ghost/push",
+        "queue push route, absent without a configured queue",
+    ),
+    Route(
+        "POST",
+        "/.ghost/activitypub/pubsub/fedify/push",
+        "queue push route, absent without a configured queue",
+    ),
     Route("GET", "/.ghost/activitypub/local-storage/images/none.png", "stored files"),
 )
 
@@ -166,8 +174,10 @@ ROUTE_ANSWERS: Mapping[str, tuple[int, int]] = {
     "route POST /.ghost/activitypub/v1/webhooks/post/unpublished": (403, 401),
     "route POST /.ghost/activitypub/v1/webhooks/post/updated": (403, 401),
     "route POST /.ghost/activitypub/v1/webhooks/post/deleted": (403, 401),
-    "route POST /.ghost/activitypub/pubsub/ghost/push": (400, 400),
-    "route POST /.ghost/activitypub/pubsub/fedify/push": (429, 429),
+    # The queue push routes exist only when the queue is configured, or outside production
+    # (upstream f0860529e); the lab's production service is neither, so there is no route
+    "route POST /.ghost/activitypub/pubsub/ghost/push": (403, 404),
+    "route POST /.ghost/activitypub/pubsub/fedify/push": (403, 404),
     "route GET /.ghost/activitypub/local-storage/images/none.png": (403, 404),
 }
 
@@ -255,7 +265,7 @@ def _facts() -> list[Fact]:
             0,
         ),
         Fact(
-            "migrate.version", "the schema version after migrating and whether it is dirty", "84:0"
+            "migrate.version", "the schema version after migrating and whether it is dirty", "86:0"
         ),
         Fact(
             "migrate.rerun.exit",
@@ -280,7 +290,7 @@ def _facts() -> list[Fact]:
             dict.fromkeys(MIGRATE_PRIVILEGES, "required"),
         ),
         Fact("db.mysql-8.4.13.migrate_exit", "the migrate image succeeds on MySQL 8.4", 0),
-        Fact("db.mysql-8.4.13.migration_version", "to the same schema version", "84:0"),
+        Fact("db.mysql-8.4.13.migration_version", "to the same schema version", "86:0"),
         Fact("db.mysql-8.4.13.table_count", "with the same number of tables", 23),
         Fact("db.mysql-8.4.13.service_ping", "the service starts on it", True),
         Fact(
@@ -471,6 +481,12 @@ def _facts() -> list[Fact]:
             "storage.upload_without.LOCAL_STORAGE_HOSTING_URL",
             "with LOCAL_STORAGE_HOSTING_URL left out",
             "exits",
+        ),
+        Fact(
+            "public_lookup.production.reached_the_site",
+            "in production the service fetches a site only at a public address, looked up through DNS: a lookup of an actor on the site's own name, which resolves to a public address, reaches the site",
+            1,
+            "ge",
         ),
         Fact(
             "private_lookup.production.reached_the_site",

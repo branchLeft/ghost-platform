@@ -14,7 +14,8 @@ python3 scripts/activitypub-contract/harness.py --ghost-image ghost-platform:ci
 ```
 
 The harness fetches the pinned commit, builds the service (`production` target) and the migrate
-image from it, and starts, on one throwaway Docker network:
+image from it, and puts the platform's overlay (`services/activitypub/licence.Dockerfile`) on the
+service image, as the published image has it. It then starts, on one throwaway Docker network:
 
 - a database (the platform's Percona 8.0.46 by digest; MySQL 8.4.13, the upstream project's own
   version, for the other end of the range);
@@ -52,7 +53,7 @@ Variables the platform must set (`REQUIRED_ENV`), and what leaving one out does 
 
 ### 2. The database
 
-- The migrate image runs `migrate up` and applies 84 migrations to 23 tables (`migrate.tables`).
+- The migrate image runs `migrate up` and applies 86 migrations to 23 tables (`migrate.tables`).
   It reads `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`, or one DSN in `MYSQL_DB`; both
   forms work. A second run changes nothing. Its working directory is `/`, it runs as root.
 - **Migrate needs ten privileges**, and taking away any one makes it fail
@@ -87,10 +88,12 @@ know and for the registered one. The findings that matter:
 - Public once a site is registered: webfinger, nodeinfo, the actor, followers and outbox
   collections and `stable/client-config` answer 200 anonymously; the inbox answers 400 to an
   unsigned post; the four Ghost webhooks answer 401 unless signed with the site's secret.
-- **Two routes answer for any `Host`, registered or not**, and are not behind the site check:
-  `POST /.ghost/activitypub/pubsub/ghost/push` (400) and `.../pubsub/fedify/push` (429), plus
-  `/ping` (200). The edge must not route them. They sit under the prefix the edge routes, so
-  the edge rule has to deny them explicitly.
+- **The two queue push routes exist only where the queue is configured**: `PUBSUB_PUSH_AUDIENCE` and
+  `PUBSUB_PUSH_SERVICE_ACCOUNT` set, or a local environment (upstream commit f0860529e). In the
+  lab's production service they are absent, so an unregistered Host gets the site check's 403 and a
+  registered Host gets 404 for `POST /.ghost/activitypub/pubsub/ghost/push` and `.../pubsub/fedify/push`.
+  `/ping` (200) answers for any `Host`. The edge must not route the pubsub paths, which sit under the
+  prefix the edge routes, so the edge rule has to deny them explicitly.
 - A request with no `Host` is refused by the HTTP server (400). Everything else for an unknown
   `Host` is 403 `SITE_MISSING`.
 - `/.ghost/activitypub/local-storage/*` answers 404 for a registered host, and 403 for an
@@ -116,11 +119,16 @@ Registration fetches two URLs from the site, from the service's own host, over h
 (production forces the scheme): `https://<Host>/ghost/.well-known/jwks.json` (to verify the
 token) and `https://<Host>/ghost/api/admin/site/` (the site's UUID). The site name therefore has
 to resolve, from the service host, to something that serves a certificate the service trusts, and
-Ghost must answer both paths. **Registration does not refuse private addresses**: in the lab the
-name resolved to a private bridge address and registration worked. The refusal is on federation
-lookups: a lookup of an actor on a host that resolves to a private address makes no request in
-production (`private_lookup.production.*`), and does make one with `NODE_ENV=testing` and
-`ALLOW_PRIVATE_ADDRESS=true` (the control). Those two variables only act outside production.
+Ghost must answer both paths. **Registration refuses private addresses too.** Upstream's site
+fetches (commits 9f0dda5a and 4519a041) connect only to an address its check counts as public, and
+the check looks each name up through DNS, not `/etc/hosts`. So in the lab the site name resolves
+to an address on the lab's public subnet (`PUBLIC_SUBNETS` in `dockerx.py`, chosen inside a range
+upstream's check accepts and kept on the lab's own bridge). A federation lookup of an actor on a
+host that resolves to a private address makes no request in production (`private_lookup.production.*`).
+Its name exists only on a private network that the service and the edge also join. The same
+lookup with `NODE_ENV=testing` and `ALLOW_PRIVATE_ADDRESS=true` does make one (the control). A lookup
+of the site's public name does reach the site in production (`public_lookup.production.*`). Those
+two variables only act outside production.
 
 ### 6. `LOCAL_STORAGE_HOSTING_URL`
 
@@ -183,7 +191,7 @@ Start to `/ping` 200 took about one second.
 | `db.server.max_connections` | the platform database image's connection cap, which the service's pool must stay under | `151` |
 | `migrate.full_privileges.exit` | the migrate image succeeds with exactly the ten privileges in MIGRATE_PRIVILEGES | `0` |
 | `migrate.dsn_form.exit` | the migrate image also succeeds when given one DSN in MYSQL_DB | `0` |
-| `migrate.version` | the schema version after migrating and whether it is dirty | `"84:0"` |
+| `migrate.version` | the schema version after migrating and whether it is dirty | `"86:0"` |
 | `migrate.rerun.exit` | a second run of the migrate image against a migrated schema succeeds | `0` |
 | `migrate.rerun.says_no_change` | and says it changed nothing | `true` |
 | `migrate.table_collations` | every table collation the migrations create | `["utf8mb4_0900_ai_ci"]` |
@@ -191,7 +199,7 @@ Start to `/ping` 200 took about one second.
 | `migrate.tables` | the tables the migrations create | `["account_aliases", "account_delivery_backoffs", "account_moves", "account_topics", "accounts", "blocks", "bluesky_integration_account_handles", "discovery_feeds", "domain_blocks", "feeds", "follows", "ghost_ap_post_mappings", "key_value", "likes", "mentions", "notifications", "outboxes", "posts", "reposts", "schema_migrations", "sites", "topics", "users"]` |
 | `migrate.privilege_necessity` | taking any one privilege away makes the migrate image fail | `{"ALTER": "required", "CREATE": "required", "CREATE TEMPORARY TABLES": "required", "DELETE": "required", "DROP": "required", "INDEX": "required", "INSERT": "required", "REFERENCES": "required", "SELECT": "required", "UPDATE": "required"}` |
 | `db.mysql-8.4.13.migrate_exit` | the migrate image succeeds on MySQL 8.4 | `0` |
-| `db.mysql-8.4.13.migration_version` | to the same schema version | `"84:0"` |
+| `db.mysql-8.4.13.migration_version` | to the same schema version | `"86:0"` |
 | `db.mysql-8.4.13.table_count` | with the same number of tables | `23` |
 | `db.mysql-8.4.13.service_ping` | the service starts on it | `true` |
 | `db.mysql-8.4.13.service_reaches_database` | and reaches its database (403 means the site lookup ran) | `403` |
@@ -239,8 +247,8 @@ Start to `/ping` 200 took about one second.
 | `route POST /.ghost/activitypub/v1/webhooks/post/unpublished` | Ghost webhook, unsigned: anonymous answer for an unregistered and for a registered Host | `{"registered": 401, "unregistered": 403}` |
 | `route POST /.ghost/activitypub/v1/webhooks/post/updated` | Ghost webhook, unsigned: anonymous answer for an unregistered and for a registered Host | `{"registered": 401, "unregistered": 403}` |
 | `route POST /.ghost/activitypub/v1/webhooks/post/deleted` | Ghost webhook, unsigned: anonymous answer for an unregistered and for a registered Host | `{"registered": 401, "unregistered": 403}` |
-| `route POST /.ghost/activitypub/pubsub/ghost/push` | queue push endpoint: anonymous answer for an unregistered and for a registered Host | `{"registered": 400, "unregistered": 400}` |
-| `route POST /.ghost/activitypub/pubsub/fedify/push` | queue push endpoint: anonymous answer for an unregistered and for a registered Host | `{"registered": 429, "unregistered": 429}` |
+| `route POST /.ghost/activitypub/pubsub/ghost/push` | queue push route, absent without a configured queue: anonymous answer for an unregistered and for a registered Host | `{"registered": 404, "unregistered": 403}` |
+| `route POST /.ghost/activitypub/pubsub/fedify/push` | queue push route, absent without a configured queue: anonymous answer for an unregistered and for a registered Host | `{"registered": 404, "unregistered": 403}` |
 | `route GET /.ghost/activitypub/local-storage/images/none.png` | stored files: anonymous answer for an unregistered and for a registered Host | `{"registered": 404, "unregistered": 403}` |
 | `registration.sites_row` | Ghost's own boot registers the site: one row, with a Ghost UUID and a webhook secret | `[["ghost.test", "uuid", "secret"]]` |
 | `registration.service_fetches_from_site` | what the service fetches from the site to register it | `["GET /ghost/.well-known/jwks.json", "GET /ghost/api/admin/site/"]` |
@@ -266,6 +274,7 @@ Start to `/ping` 200 took about one second.
 | `storage.hosting_url_is_global_not_per_host` | LOCAL_STORAGE_HOSTING_URL is one value for every site, not derived from the Host | `true` |
 | `storage.upload_without.LOCAL_STORAGE_PATH` | with LOCAL_STORAGE_PATH left out | `"exits"` |
 | `storage.upload_without.LOCAL_STORAGE_HOSTING_URL` | with LOCAL_STORAGE_HOSTING_URL left out | `"exits"` |
+| `public_lookup.production.reached_the_site` | in production the service fetches a site only at a public address, looked up through DNS: a lookup of an actor on the site's own name, which resolves to a public address, reaches the site | at least `1` |
 | `private_lookup.production.reached_the_site` | in production a lookup of an actor on a host that resolves to a private address is refused before any request is made | `0` |
 | `private_lookup.allowed.reached_the_site` | control: the same lookup with NODE_ENV=testing and ALLOW_PRIVATE_ADDRESS=true does reach the site | at least `1` |
 | `restart.stop_seconds` | seconds a stop takes: the service waits nine seconds on SIGTERM | at least `9` |

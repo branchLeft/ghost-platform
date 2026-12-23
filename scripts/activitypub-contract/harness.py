@@ -42,6 +42,7 @@ from dockerx import (
 from topology import (
     OWNER_EMAIL,
     OWNER_PASSWORD,
+    PRIVATE_SITE_NAME,
     SITE_NAME,
     STORAGE_URL,
     Topology,
@@ -58,6 +59,7 @@ MYSQL84 = DatabaseImage(
     "docker.io/library/mysql:8.4.13@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902",
     "8.4.13",
 )
+OVERLAY = Path(__file__).resolve().parents[2] / "services" / "activitypub"
 MIGRATE_USER = "ap_migrate"
 # Made fresh for every run; hex, so it is safe inside the migrate image's URL.
 MIGRATE_PASSWORD = secrets.token_hex(16)
@@ -141,7 +143,21 @@ def build_images(workdir: Path) -> tuple[str, str]:
         timeout=1800,
     )
     docker("build", "--tag", migrate, str(source / "migrate"), timeout=1800)
-    return service, migrate
+    # The published service image is upstream's with the platform's overlay on it (the
+    # licence, OS updates and fixed packages), so the facts are observed on that image.
+    published = f"apc-service:{short}"
+    docker(
+        "build",
+        "--file",
+        str(OVERLAY / "licence.Dockerfile"),
+        "--build-arg",
+        f"UPSTREAM_IMAGE={service}",
+        "--tag",
+        published,
+        str(OVERLAY),
+        timeout=1800,
+    )
+    return published, migrate
 
 
 def inspect_image(image: str, template: str) -> Json:
@@ -686,26 +702,45 @@ class Harness:
         )
 
     def observe_private_lookup(self, topology: Topology, db: Database) -> None:
-        o = self.obs
-        query = f"/.ghost/activitypub/v1/actions/search?query=@nobody@{SITE_NAME}"
+        """Lookups of a name in production, one that resolves to a private address and one to a public address.
 
-        def lookups() -> int:
-            pattern = re.compile(r"^\S+ - - .*webfinger\?resource=acct(:|%3A)nobody")
+        The private name exists only on the private network, which the edge and the
+        production service join, so production must refuse it before any request.
+        The site name resolves to the public subnet, so production must reach it.
+        The control runs the private lookup with NODE_ENV=testing and ALLOW_PRIVATE_ADDRESS.
+        """
+        o = self.obs
+        self.lab.join_private(topology.edge_name, PRIVATE_SITE_NAME)
+        self.lab.join_private(topology.service_name)
+
+        def search(domain: str) -> str:
+            return f"/.ghost/activitypub/v1/actions/search?query=@nobody@{domain}"
+
+        def lookups(domain: str) -> int:
+            pattern = re.compile(
+                rf"^\S+ - - .*webfinger\?resource=acct(:|%3A)nobody(@|%40){re.escape(domain)}(?![\w.-])"
+            )
             return sum(1 for line in topology.edge_log().splitlines() if pattern.search(line))
 
-        before = lookups()
-        status, found, _ = self.authed(topology, "GET", query)
+        before = lookups(PRIVATE_SITE_NAME)
+        status, found, _ = self.authed(topology, "GET", search(PRIVATE_SITE_NAME))
         o["private_lookup.production.search_status"] = status
         o["private_lookup.production.accounts_found"] = self.account_count(found)
-        o["private_lookup.production.reached_the_site"] = lookups() - before
+        o["private_lookup.production.reached_the_site"] = lookups(PRIVATE_SITE_NAME) - before
+        before = lookups(SITE_NAME)
+        public_status, public_found, _ = self.authed(topology, "GET", search(SITE_NAME))
+        o["public_lookup.production.search_status"] = public_status
+        o["public_lookup.production.accounts_found"] = self.account_count(public_found)
+        o["public_lookup.production.reached_the_site"] = lookups(SITE_NAME) - before
         testing_env = service_env(extra={"NODE_ENV": "testing", "ALLOW_PRIVATE_ADDRESS": "true"})
         name, port = self.start_service("service-testing", testing_env, topology)
+        self.lab.join_private(name)
         self.wait_ping(port, name)
-        before = lookups()
+        before = lookups(PRIVATE_SITE_NAME)
         result = http_request(
             port,
             "GET",
-            query,
+            search(PRIVATE_SITE_NAME),
             host=SITE_NAME,
             headers={
                 "Authorization": f"Bearer {self.owner_token(topology)}",
@@ -714,7 +749,7 @@ class Harness:
         )
         o["private_lookup.allowed.search_status"] = result.status
         o["private_lookup.allowed.accounts_found"] = self.account_count(result.body)
-        o["private_lookup.allowed.reached_the_site"] = lookups() - before
+        o["private_lookup.allowed.reached_the_site"] = lookups(PRIVATE_SITE_NAME) - before
         self.stop(name)
 
     @staticmethod
@@ -863,12 +898,20 @@ PHASE_ERRORS = (
 )
 
 
-def phase(name: str, step: Callable[[], None]) -> None:
-    """Run one phase; a failure is recorded as an observation and the next phase still runs."""
+def phase(lab: Lab, name: str, step: Callable[[], None]) -> None:
+    """Run one phase; a failure is recorded as an observation and the next phase still runs.
+
+    A failure also prints the tail of each service container's own log to stderr, so
+    a run that fails says why the service refused or crashed.
+    """
     try:
         step()
     except PHASE_ERRORS as error:
         PARTIAL[f"harness.failed.{name}"] = f"{type(error).__name__}: {error}"[:400]
+        for container in lab.containers:
+            if "-service" in container:
+                tail = "\n".join(logs(container).splitlines()[-40:])
+                print(f"--- {container} log after phase {name} failed ---\n{tail}", file=sys.stderr)
 
 
 def run(args: argparse.Namespace) -> Observations:
@@ -890,15 +933,15 @@ def run(args: argparse.Namespace) -> Observations:
         def start_baseline() -> None:
             topology.service_name = topology.start_service(service_env(), role="service")
 
-        phase("images", harness.observe_images)
-        phase("database_ready", wait_databases)
-        phase("primary_database", lambda: harness.observe_primary_database(primary))
-        phase("second_database", lambda: harness.observe_second_database(secondary, topology))
-        phase("service_alone", lambda: harness.observe_service_alone(topology, primary))
-        phase("baseline_start", start_baseline)
-        phase("beside_ghost", lambda: harness.observe_beside_ghost(topology, primary))
-        phase("public", lambda: harness.observe_public(topology, primary))
-        phase("restart_and_load", lambda: harness.observe_restart_and_load(topology, primary))
+        phase(lab, "images", harness.observe_images)
+        phase(lab, "database_ready", wait_databases)
+        phase(lab, "primary_database", lambda: harness.observe_primary_database(primary))
+        phase(lab, "second_database", lambda: harness.observe_second_database(secondary, topology))
+        phase(lab, "service_alone", lambda: harness.observe_service_alone(topology, primary))
+        phase(lab, "baseline_start", start_baseline)
+        phase(lab, "beside_ghost", lambda: harness.observe_beside_ghost(topology, primary))
+        phase(lab, "public", lambda: harness.observe_public(topology, primary))
+        phase(lab, "restart_and_load", lambda: harness.observe_restart_and_load(topology, primary))
         return harness.obs
 
 
