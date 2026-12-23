@@ -24,7 +24,7 @@ RUN wget -qO migrate.tar.gz "${MIGRATE_SOURCE_URL}" \
     && tar xzf migrate.tar.gz --strip-components=1 \
     && rm migrate.tar.gz
 
-# Only the six modules the scan flags, each pinned to an exact version: the ones
+# Only these six modules, each pinned to an exact version: the ones
 # CI run 46148853836 resolved, except golang.org/x/net at v0.64.0 and the
 # golang.org/x/crypto v0.60.0 that release requires. No -u:
 # every other module keeps the version golang-migrate pins, so the only changes to

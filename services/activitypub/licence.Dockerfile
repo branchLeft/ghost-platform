@@ -18,10 +18,10 @@ FROM ${UPSTREAM_IMAGE}
 RUN apk upgrade --no-cache \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /root/.npm
 
-# Two packages the pinned lockfile holds at versions the scan blocks on, moved to
-# fixed ones. No other package changes.
-# - domutils 4.1.1 replaces 3.2.2 and 4.0.2. Fixed in 4.1.0; 4.1.1 is the newest that
-#   takes the dom-serializer the lockfile has. css-select (for node-html-parser) asks for
+# Two packages the pinned lockfile holds at older versions, moved to current ones. No
+# other package changes.
+# - domutils 4.1.1 replaces 3.2.2 and 4.0.2. It is the newest that takes the
+#   dom-serializer the lockfile has. css-select (for node-html-parser) asks for
 #   ^4.0.2. htmlparser2 10 (for html-to-text) asks for ^3.2.2: it only loads the module
 #   for getFeed, which 4.x still exports, and html-to-text never calls it.
 # - es-toolkit 1.46.1 goes, and its users take the 1.54.0 the image already has. Fedify
