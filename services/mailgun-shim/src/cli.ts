@@ -39,7 +39,9 @@ const KEY_STDIN_LIMIT_BYTES = 128;
  * Reads standard input up to the limit and stops there. Null when the input
  * is longer than the limit or missing. Nothing read is ever echoed.
  */
-async function readBoundedKey(source: AsyncIterable<Buffer | string> | undefined): Promise<string | null> {
+async function readBoundedKey(
+  source: AsyncIterable<Buffer | string> | undefined
+): Promise<string | null> {
   if (source === undefined) return null;
   const chunks: Buffer[] = [];
   let total = 0;
@@ -106,7 +108,11 @@ const KEY_STDIN_SWITCHES = ['--rotate', '--key-stdin'];
  * the words this form knows may appear, so a key typed as an argument (even
  * after --key-stdin) is refused without being echoed.
  */
-async function registerFromStdin(rest: string[], openStore: () => ShimStore, io: CliIO): Promise<number> {
+async function registerFromStdin(
+  rest: string[],
+  openStore: () => ShimStore,
+  io: CliIO
+): Promise<number> {
   const usage =
     'Usage: register <credential-domain> --sender-domain <domain> [--sender-local-part <local-part>] [--lease <lease-id>] [--rotate] --key-stdin';
   const domain = rest[0];
@@ -117,7 +123,9 @@ async function registerFromStdin(rest: string[], openStore: () => ShimStore, io:
     } else if (KEY_STDIN_VALUE_FLAGS.includes(word)) {
       i += 2;
     } else {
-      io.stderr('Refused: an argument was not expected. A key is never an argument: pipe it on standard input.');
+      io.stderr(
+        'Refused: an argument was not expected. A key is never an argument: pipe it on standard input.'
+      );
       io.stderr(usage);
       return 1;
     }
@@ -136,7 +144,9 @@ async function registerFromStdin(rest: string[], openStore: () => ShimStore, io:
     !isPlainLowercaseHostname(domain) ||
     !isPlainLowercaseHostname(senderDomain) ||
     (localPartIndex !== -1 &&
-      (senderLocalPart === undefined || looksLikeFlag(senderLocalPart) || !isLocalPart(senderLocalPart))) ||
+      (senderLocalPart === undefined ||
+        looksLikeFlag(senderLocalPart) ||
+        !isLocalPart(senderLocalPart))) ||
     (leaseIndex !== -1 && (lease === undefined || !isLeaseId(lease)))
   ) {
     io.stderr(usage);
@@ -176,7 +186,9 @@ async function registerFromStdin(rest: string[], openStore: () => ShimStore, io:
       return 1;
     }
     if (outcome === 'unchanged') {
-      io.stdout(`Tenant ${domain} is already registered with this key, sender and lease. Nothing changed.`);
+      io.stdout(
+        `Tenant ${domain} is already registered with this key, sender and lease. Nothing changed.`
+      );
       return 0;
     }
     io.stdout(

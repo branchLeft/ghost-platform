@@ -1,5 +1,6 @@
 import express, { type Express } from 'express';
 import { createLogger, type Logger } from './log.js';
+import type { DrainTokenCheck } from './drainAuth.js';
 import type { DrainRouterOptions } from './routes/drain.js';
 import { createDrainRouter } from './routes/drain.js';
 import { createEventsRouter } from './routes/events.js';
@@ -46,7 +47,7 @@ function mountDrainRoutes(
   app: Express,
   store: ShimStore,
   wake: DrainWake,
-  drainToken: string,
+  drainToken: DrainTokenCheck,
   drainOptions: DrainRouterOptions,
   throttle: Throttle,
   log: Logger
@@ -76,7 +77,7 @@ export function createMailApp(
 export function createDrainApp(
   store: ShimStore,
   wake: DrainWake,
-  drainToken: string,
+  drainToken: DrainTokenCheck,
   drainOptions: DrainRouterOptions,
   throttle: Throttle,
   log: Logger = createLogger()
@@ -96,7 +97,7 @@ export function createDrainApp(
 export function createApp(
   store: ShimStore,
   wake: DrainWake,
-  drainToken: string,
+  drainToken: DrainTokenCheck,
   drainOptions: DrainRouterOptions,
   throttle: Throttle,
   log: Logger = createLogger()
