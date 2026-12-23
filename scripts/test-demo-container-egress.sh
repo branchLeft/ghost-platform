@@ -61,7 +61,7 @@ docker image inspect "$DIND_IMAGE" >/dev/null 2>&1 || docker pull -q "$DIND_IMAG
 docker image inspect "$GHOST_IMAGE" >/dev/null 2>&1 || docker pull -q "$GHOST_IMAGE" >/dev/null
 # A digest-only reference loads into the stand-in with no tag, and dockerd then
 # tries to pull it; a plain name keeps the load usable offline.
-GHOST_TAG="bl-demo-ghost-proof:base"
+GHOST_TAG="bl-demo-ghost-proof:local"
 docker tag "$GHOST_IMAGE" "$GHOST_TAG"
 
 docker network create "$NET" >/dev/null

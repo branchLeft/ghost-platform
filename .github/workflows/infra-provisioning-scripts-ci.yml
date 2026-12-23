@@ -2,7 +2,9 @@ name: Provisioning scripts CI
 
 # Runs the unit tests under infra/provisioning/scripts/ -- the bucket-fencing,
 # tenant-passphrase-escrow and provision-tenant.yml guard scripts that
-# `provision-tenant.yml` (retired) called at tenant-onboarding time.
+# `provision-tenant.yml` (retired) called at tenant-onboarding time -- and, in
+# a later step, every test_*.py in the repo's root scripts/ through
+# scripts/run_script_tests.py, which fails on a file in which no test passes.
 #
 # This job used to live inside infra-platform-ci.yml's `provisioning-typecheck`
 # job, alongside a `tsc --noEmit` of infra/provisioning's Pulumi program
@@ -136,6 +138,16 @@ jobs:
 
       - name: Run provisioning scripts' unit tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      # Every test in the repo's root scripts/, not only the files a workflow
+      # names. A file in which no test passes fails here. Two of the files read
+      # workflows as parsed YAML, so PyYAML is installed, pinned and as a binary
+      # wheel only.
+      - name: Run every root scripts/ test
+        working-directory: .
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3
+          python3 scripts/run_script_tests.py
 
       # Check 3 of the per-tenant state design, run on the real file and on its
       # seeded control. The self-test requires the seeded fixture to be reported;
