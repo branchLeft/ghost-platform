@@ -53,10 +53,10 @@ export const SECRET_ENV_KEYS = {
 
 const MULTIPART_UPLOAD_THRESHOLD_BYTES = 10485760; // 10 MiB
 const MULTIPART_CHUNK_SIZE_BYTES = 5242880; // S3Storage's own floor
-// A gateway tenant's threshold is its upload ceiling, so Ghost never splits an
-// upload: the gateway refuses every multipart call. S3Storage splits at
-// size >= threshold, so a body of exactly the ceiling is split as well.
-const GATEWAY_MULTIPART_THRESHOLD_BYTES = DEFAULT_UPLOAD_CEILING_MIB * 1024 * 1024;
+// A gateway tenant's threshold is its upload ceiling plus one byte, so Ghost never
+// splits an upload: the gateway refuses every multipart call. S3Storage splits at
+// size >= threshold, so a body of exactly the ceiling would be split.
+const GATEWAY_MULTIPART_THRESHOLD_BYTES = DEFAULT_UPLOAD_CEILING_MIB * 1024 * 1024 + 1;
 
 // Ghost sends transactional mail inside the reader's own request, so a silent
 // spool must fail that request in seconds, not the library's minutes.

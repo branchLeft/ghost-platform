@@ -63,7 +63,7 @@ services:
       storage__images__wrappedConfig__tenantPrefix: 'q7Zr2mXv9KpL4tWb8NcE'
       storage__images__wrappedConfig__staticFileURLPrefix: 'content/images'
       storage__images__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
-      storage__images__wrappedConfig__multipartUploadThresholdBytes: 134217728
+      storage__images__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__images__wrappedConfig__multipartChunkSizeBytes: 5242880
       storage__media__adapter: 'ScanningStorageAdapter'
       storage__media__wraps: 'S3Storage'
@@ -77,7 +77,7 @@ services:
       storage__media__wrappedConfig__tenantPrefix: 'q7Zr2mXv9KpL4tWb8NcE'
       storage__media__wrappedConfig__staticFileURLPrefix: 'content/media'
       storage__media__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
-      storage__media__wrappedConfig__multipartUploadThresholdBytes: 134217728
+      storage__media__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__media__wrappedConfig__multipartChunkSizeBytes: 5242880
       storage__files__adapter: 'ScanningStorageAdapter'
       storage__files__wraps: 'S3Storage'
@@ -91,7 +91,7 @@ services:
       storage__files__wrappedConfig__tenantPrefix: 'q7Zr2mXv9KpL4tWb8NcE'
       storage__files__wrappedConfig__staticFileURLPrefix: 'content/files'
       storage__files__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
-      storage__files__wrappedConfig__multipartUploadThresholdBytes: 134217728
+      storage__files__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__files__wrappedConfig__multipartChunkSizeBytes: 5242880
       mail__transport: 'SMTP'
       mail__options__host: 'mx.internal'
@@ -193,7 +193,7 @@ services:
       storage__images__wrappedConfig__tenantPrefix: 'q7Zr2mXv9KpL4tWb8NcE'
       storage__images__wrappedConfig__staticFileURLPrefix: 'content/images'
       storage__images__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
-      storage__images__wrappedConfig__multipartUploadThresholdBytes: 134217728
+      storage__images__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__images__wrappedConfig__multipartChunkSizeBytes: 5242880
       storage__media__adapter: 'ScanningStorageAdapter'
       storage__media__wraps: 'S3Storage'
@@ -207,7 +207,7 @@ services:
       storage__media__wrappedConfig__tenantPrefix: 'q7Zr2mXv9KpL4tWb8NcE'
       storage__media__wrappedConfig__staticFileURLPrefix: 'content/media'
       storage__media__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
-      storage__media__wrappedConfig__multipartUploadThresholdBytes: 134217728
+      storage__media__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__media__wrappedConfig__multipartChunkSizeBytes: 5242880
       storage__files__adapter: 'ScanningStorageAdapter'
       storage__files__wraps: 'S3Storage'
@@ -221,7 +221,7 @@ services:
       storage__files__wrappedConfig__tenantPrefix: 'q7Zr2mXv9KpL4tWb8NcE'
       storage__files__wrappedConfig__staticFileURLPrefix: 'content/files'
       storage__files__wrappedConfig__cdnUrl: 'https://media.platform-domain.example.test'
-      storage__files__wrappedConfig__multipartUploadThresholdBytes: 134217728
+      storage__files__wrappedConfig__multipartUploadThresholdBytes: 134217729
       storage__files__wrappedConfig__multipartChunkSizeBytes: 5242880
       mail__transport: 'SMTP'
       mail__options__host: 'mx.internal'

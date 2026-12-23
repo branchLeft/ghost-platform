@@ -78,10 +78,10 @@ describe('gateway media — what Ghost is given', () => {
   });
 
   it.each(FEATURES)(
-    '%s: the multipart threshold is the upload ceiling, so Ghost never splits',
+    '%s: the multipart threshold is one byte above the upload ceiling, so S3Storage never splits an upload the gateway admits',
     (feature) => {
       expect(env[`storage__${feature}__wrappedConfig__multipartUploadThresholdBytes`]).toBe(
-        DEFAULT_UPLOAD_CEILING_MIB * 1024 * 1024
+        DEFAULT_UPLOAD_CEILING_MIB * 1024 * 1024 + 1
       );
     }
   );
