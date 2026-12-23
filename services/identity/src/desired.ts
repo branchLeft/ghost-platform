@@ -55,6 +55,23 @@ export interface DesiredGrant {
   readonly roleKeys: readonly string[];
 }
 
+/** The sign-up settings, kept together so a later change to either is one deliberate
+ * edit here. Both are off today: accounts are made for approved customers, by the
+ * step that attaches a customer to their site; the sign-in service's own sign-up
+ * forms are not used. */
+export interface DesiredSignUp {
+  /** The default login policy's allowRegister: no one registers an account at
+   * the sign-in pages. Organisations without a policy of their own follow it. */
+  readonly allowRegister: boolean;
+  /** The instance restriction: no one makes an organisation at the sign-up page. */
+  readonly disallowPublicOrgRegistration: boolean;
+}
+
+export const SIGN_UP_FORMS_OFF: DesiredSignUp = {
+  allowRegister: false,
+  disallowPublicOrgRegistration: true,
+};
+
 export interface DesiredState {
   readonly ownerOrgName: string;
   readonly tenantOrgs: readonly DesiredTenantOrg[];
@@ -64,6 +81,7 @@ export interface DesiredState {
   readonly roles: readonly DesiredRole[];
   readonly applications: readonly DesiredApplication[];
   readonly grants: readonly DesiredGrant[];
+  readonly signUp: DesiredSignUp;
   /** The instance's mail provider; absent when the configuration names none. */
   readonly smtp?: SmtpConfig;
 }
@@ -254,6 +272,7 @@ export function desiredState(config: IdentityConfig, localDev?: LocalDevOrigins)
       orgName: tenantOrgName(tenant.slug),
       roleKeys: [ROLE_TENANT_ADMIN],
     })),
+    signUp: { ...SIGN_UP_FORMS_OFF },
     ...(config.smtp ? { smtp: config.smtp } : {}),
   };
   assertInvariants(state);

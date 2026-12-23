@@ -9,7 +9,7 @@ import type { HealthState } from './health.js';
 import { isDefiniteNonAcceptance, type Ip2Lane, type Ip2Slot } from './ip2Lane.js';
 import { isBulkDeferral, laneOf, type BulkCap, type Lane } from './lanes.js';
 import { mx1Lane } from './mx1Lane.js';
-import { checkHeaderFrom } from './headerFromScope.js';
+import { checkHeaderFrom, scopeOf } from './headerFromScope.js';
 import type { Logger } from './log.js';
 import type { OutcomeRunner } from './outcomeRunner.js';
 import { isReservedTestRecipient } from './reservedRecipient.js';
@@ -203,7 +203,11 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
       return 'refused';
     }
     if (deps.enforceHeaderFrom) {
-      const verdict = checkHeaderFrom(message, target.sendingDomain);
+      // A refused scope (a credential name the site may not send under) and a
+      // refused From end the same way below. Only a target with no scope at all
+      // is held.
+      const scope = scopeOf(target, message);
+      const verdict = scope.ok ? checkHeaderFrom(message, scope.scope) : scope;
       if (!verdict.ok) {
         deps.sweegoFailures?.record(verdict.reason);
         // The line names a reason and a message id only: no host, address,

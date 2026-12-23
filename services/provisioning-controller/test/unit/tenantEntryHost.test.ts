@@ -315,7 +315,12 @@ describe('TenantEntryHost: the controller plan for demo-tenant against a fake en
     const result = await executeOnboarding(DEMO_APPROVAL.approvalId, ports);
 
     expect(result.status).toBe('complete');
-    expect(result.ran).toEqual(STEP_IDS.map((id) => `${DEMO.tenantId}/${id}`));
+    // Its one name is on our own sites zone, which shares one signing key: no mail records of its own.
+    const shared = `${DEMO.tenantId}/publish-mail-dns`;
+    expect(result.notApplicable).toEqual([shared]);
+    expect(result.ran).toEqual(
+      STEP_IDS.map((id) => `${DEMO.tenantId}/${id}`).filter((key) => key !== shared)
+    );
     expect(entry.verbs()).toEqual(['claim', 'secrets', 'stack', 'enable', 'key', 'owner']);
     expect(new Set(entry.sent.map((s) => s.slug))).toEqual(new Set(['demo-tenant']));
     expect(entry.has('demo-tenant')).toEqual({
