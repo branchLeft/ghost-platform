@@ -67,11 +67,7 @@ export interface RegisterEntry {
   readonly hostnames: readonly string[];
   /** Whether the tenant sends mail. Absent means yes. The mail DNS step reads it (`mailDnsNotApplicable`). */
   readonly mail?: boolean;
-  /**
-   * Whose bulk account the site's newsletters go through. Absent means ours. A customer value leaves out the
-   * three bulk keys (the site's own account is named elsewhere); the spool's SMTP key stays. Nothing fills
-   * it yet. See render-core's mail.md#bulk-provider.
-   */
+  /** Whose account sends its newsletters; absent means ours, and nothing fills it yet. See render-core's mail.md#bulk-provider. */
   readonly bulkProvider?: 'ours' | 'customer';
   /**
    * Where media credentials come from. Absent or `gateway`: the storage gateway mints them.
