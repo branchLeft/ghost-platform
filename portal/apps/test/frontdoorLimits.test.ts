@@ -8,6 +8,7 @@ import * as account from '../src/frontdoor/accountRoute.js';
 import * as limit from '../src/frontdoor/requestLimit.js';
 import {
   ACCOUNTS_PER_ADDRESS,
+  ACCOUNTS_PER_BROAD_SOURCE,
   ACCOUNTS_PER_SOURCE,
   countedDomain,
   countedInbox,
@@ -16,6 +17,7 @@ import {
   SIGNUPS_PER_BROAD_SOURCE,
   SIGNUPS_PER_DOMAIN,
   SIGNUPS_PER_SOURCE,
+  type AccountVerdict,
   type RequestLimits,
 } from '../src/frontdoor/requestLimit.js';
 import { handleSignup } from '../src/frontdoor/signupRoute.js';
@@ -37,9 +39,17 @@ const place = (n: number): string => `198.51.${String(Math.floor(n / 250))}.${St
 const build = (create = createRequestLimits): RequestLimits =>
   create({ trustedProxies: parseTrustedProxies(EDGE) });
 
+/** A counted request reads as `store`, which is what the route does with it. */
+const plain = (verdict: AccountVerdict) =>
+  typeof verdict === 'object' && 'giveBack' in verdict ? 'store' : verdict;
+/** The nth /64 of one /48. */
+const inOne48 = (n: number): string => `2001:db8:1:${n.toString(16)}::1`;
+
 /** Asks `times` times, each from a new place, and returns the answers. */
 const askFor = (limits: RequestLimits, address: string, times: number, start = 0, now = 0) =>
-  Array.from({ length: times }, (_, n) => limits.account(from(place(start + n)), address, now));
+  Array.from({ length: times }, (_, n) =>
+    plain(limits.account(from(place(start + n)), address, now))
+  );
 
 beforeAll(clearMutants);
 afterAll(clearMutants);
@@ -66,7 +76,8 @@ describe('asking for an account', () => {
   it('turns one place away past its limit, and still serves another', () => {
     const limits = build();
     for (let n = 0; n < ACCOUNTS_PER_SOURCE; n += 1) {
-      expect(limits.account(from('198.51.100.1'), `r${String(n)}@example.test`, 0)).toBe('store');
+      const verdict = limits.account(from('198.51.100.1'), `r${String(n)}@example.test`, 0);
+      expect(plain(verdict)).toBe('store');
     }
     expect(limits.account(from('198.51.100.1'), 'last@example.test', 1000)).toEqual({
       retryAfterSeconds: DAY_MS / 1000 - 1,
@@ -75,8 +86,40 @@ describe('asking for an account', () => {
     expect(askFor(limits, 'last@example.test', ACCOUNTS_PER_ADDRESS)).not.toContain('skip');
   });
 
+  it('counts a whole IPv6 /48 too, so a new /64 each time does not get by', () => {
+    const limits = build();
+    const answers = Array.from({ length: ACCOUNTS_PER_BROAD_SOURCE + 1 }, (_, n) =>
+      plain(limits.account(from(inOne48(n)), `r${String(n)}@example.test`, 0))
+    );
+    expect(answers.pop()).toEqual({ retryAfterSeconds: DAY_MS / 1000 });
+    expect(new Set(answers)).toEqual(new Set(['store']));
+  });
+
+  it('gives an address its try back when the request could not be stored', async () => {
+    const limits = build();
+    const ask = (requestAccount: () => Promise<void>) =>
+      handleAccount(
+        {
+          method: 'POST',
+          fields: { address: 'reader@example.test', given_name: 'GIVEN', family_name: 'FAMILY' },
+        },
+        {
+          ports: { requestAccount },
+          accepts: () => true,
+          limit: (address) => limits.account(from('198.51.100.1'), address, 0),
+          wait: () => Promise.resolve(),
+        }
+      );
+    for (let n = 0; n < ACCOUNTS_PER_ADDRESS; n += 1) {
+      await expect(ask(() => Promise.reject(new Error('database down')))).rejects.toThrow();
+    }
+    for (let n = 0; n < ACCOUNTS_PER_ADDRESS; n += 1) await ask(() => Promise.resolve());
+    // All its tries were there again, and no more than those.
+    expect(askFor(limits, 'reader@example.test', 1)).toEqual(['skip']);
+  });
+
   it('answers an address past its limit exactly as any other, and stores nothing', async () => {
-    const run = async (verdict: 'store' | 'skip') => {
+    const run = async (verdict: AccountVerdict) => {
       const asked: unknown[] = [];
       const waited: number[] = [];
       const answer = await handleAccount(
@@ -93,7 +136,7 @@ describe('asking for an account', () => {
       );
       return { asked, seen: { answer, waited } };
     };
-    const [stored, skipped] = [await run('store'), await run('skip')];
+    const [stored, skipped] = [await run({ giveBack: () => undefined }), await run('skip')];
     expect(skipped.seen).toEqual(stored.seen);
     expect(stored.asked).toHaveLength(1);
     expect(stored.asked[0]).toBeDefined();
@@ -164,8 +207,7 @@ describe('signing up', () => {
   it('counts a whole IPv6 /48 too, so a new /64 each time does not get by', () => {
     const limits = build();
     const ask = (n: number) =>
-      'giveBack' in
-      limits.signup(from(`2001:db8:1:${n.toString(16)}::1`), `e@p${String(n)}.example`, 0);
+      'giveBack' in limits.signup(from(inOne48(n)), `e@p${String(n)}.example`, 0);
     const allowed = range(SIGNUPS_PER_BROAD_SOURCE + 5).map(ask);
     expect(allowed.filter((answer) => answer)).toHaveLength(SIGNUPS_PER_BROAD_SOURCE);
   });
@@ -235,11 +277,31 @@ describe('sabotage: each limit taken out', () => {
   it('without the count for each address, one address is sent links all day', async () => {
     const mutant = await mutate(
       'limit-no-address',
-      'accountAddresses.attempt(hidden(countedInbox(address)), nowMs).allowed',
+      'accountAddresses.attempt(inbox, nowMs).allowed',
       'true'
     );
     const answers = askFor(build(mutant.createRequestLimits), 'r@example.test', 10);
     expect(answers).not.toContain('skip');
+  });
+
+  it('without the count for each place, one place asks all day', async () => {
+    const mutant = await mutate('limit-no-place', '? [[narrow, key]]', '? []');
+    const limits = build(mutant.createRequestLimits);
+    for (let n = 0; n <= ACCOUNTS_PER_SOURCE; n += 1) {
+      const asked = limits.account(from('198.51.100.1'), `r${String(n)}@example.test`, 0);
+      const signedUp = limits.signup(from('198.51.100.1'), `e@p${String(n)}.example`, 0);
+      expect([plain(asked), 'giveBack' in signedUp]).toEqual(['store', true]);
+    }
+  });
+
+  it('without the count for each /48, a new /64 each time gets by', async () => {
+    const mutant = await mutate('limit-no-broad', '[broad, wide],', '');
+    const limits = build(mutant.createRequestLimits);
+    for (let n = 0; n <= ACCOUNTS_PER_BROAD_SOURCE; n += 1) {
+      const asked = limits.account(from(inOne48(n)), `r${String(n)}@example.test`, 0);
+      const signedUp = limits.signup(from(inOne48(n)), `e@p${String(n)}.example`, 0);
+      expect([plain(asked), 'giveBack' in signedUp]).toEqual(['store', true]);
+    }
   });
 
   it('without the count for each domain, one domain fills the places', async () => {
@@ -259,8 +321,8 @@ describe('sabotage: each limit taken out', () => {
   it('without the check, the account route stores a request past the limit', async () => {
     const mutant = await importSabotaged<typeof account>(
       'limit-route-ignores',
-      "verdict === 'store' && ",
-      '',
+      "verdict !== 'skip' && deps",
+      'deps',
       'frontdoor/accountRoute.ts'
     );
     const asked: unknown[] = [];
@@ -277,6 +339,30 @@ describe('sabotage: each limit taken out', () => {
       }
     );
     expect(asked[0]).toBeDefined();
+  });
+
+  it('without the give-back, a request that was not stored uses up a try', async () => {
+    const mutant = await importSabotaged<typeof account>(
+      'limit-account-no-give-back',
+      "if (verdict !== 'skip') verdict.giveBack();",
+      '',
+      'frontdoor/accountRoute.ts'
+    );
+    let given = 0;
+    const asked = mutant.handleAccount(
+      {
+        method: 'POST',
+        fields: { address: 'r@example.test', given_name: 'GIVEN', family_name: 'FAMILY' },
+      },
+      {
+        ports: { requestAccount: () => Promise.reject(new Error('database down')) },
+        accepts: () => true,
+        limit: () => ({ giveBack: () => void (given += 1) }),
+        wait: () => Promise.resolve(),
+      }
+    );
+    await expect(asked).rejects.toThrow('database down');
+    expect(given).toBe(0);
   });
 
   it('without the give-back, a taken name uses up the allowance', async () => {

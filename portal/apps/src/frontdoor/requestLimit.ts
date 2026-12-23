@@ -68,17 +68,17 @@ export interface TooMany {
   readonly retryAfterSeconds: number;
 }
 
-/** `store` and `skip` get the same answer; `skip` is an address that was sent enough today. */
-export type AccountVerdict = 'store' | 'skip' | TooMany;
-
-/** A counted sign-up. `giveBack` is for one that took no place, so another name can be tried. */
-export interface CountedSignup {
+/** Something counted and allowed. `giveBack` is for when nothing came of it. */
+export interface Counted {
   giveBack(): void;
 }
 
+/** A counted request is stored; `skip`, an address that was sent enough today, gets the same answer. */
+export type AccountVerdict = Counted | 'skip' | TooMany;
+
 export interface RequestLimits {
   account(request: IncomingMessage, address: string, nowMs: number): AccountVerdict;
-  signup(request: IncomingMessage, address: string, nowMs: number): CountedSignup | TooMany;
+  signup(request: IncomingMessage, address: string, nowMs: number): Counted | TooMany;
 }
 
 export function createRequestLimits(options: {
@@ -116,7 +116,7 @@ export function createRequestLimits(options: {
   };
 
   /** Counts against all of them or none, so a refusal by one never spends another's. */
-  const count = (counts: readonly Count[], nowMs: number): CountedSignup | TooMany => {
+  const count = (counts: readonly Count[], nowMs: number): Counted | TooMany => {
     let retryAfterSeconds = 0;
     for (const [ceiling, key] of counts) {
       const verdict = ceiling.peek(key, nowMs);
@@ -142,8 +142,10 @@ export function createRequestLimits(options: {
     account(request, address, nowMs) {
       const source = count(accountSources(request), nowMs);
       if ('retryAfterSeconds' in source) return source;
-      return accountAddresses.attempt(hidden(countedInbox(address)), nowMs).allowed
-        ? 'store'
+      const inbox = hidden(countedInbox(address));
+      // Only the address gets its try back: its sender did ask, and stays counted.
+      return accountAddresses.attempt(inbox, nowMs).allowed
+        ? { giveBack: () => accountAddresses.refund(inbox) }
         : 'skip';
     },
     signup(request, address, nowMs) {

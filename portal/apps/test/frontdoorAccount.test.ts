@@ -26,7 +26,7 @@ function deps(accepts: AccountDeps['accepts']) {
     asked,
     waited,
     accepts,
-    limit: () => 'store' as const,
+    limit: () => ({ giveBack: () => undefined }),
     ports: {
       requestAccount: (row: NewAccountRequest | undefined) => {
         asked.push(row);

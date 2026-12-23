@@ -670,7 +670,8 @@ In one day (24 hours from the first one counted), by `src/frontdoor/requestLimit
   numbers from the migrations and fails if a limit outgrows them.
 - **What this does not stop:** somebody with many places and a different inbox or domain
   for each few sign-ups. Only a warning before the places run out shows that.
-- **A sign-up that took no place is given back**, so somebody can try names.
+- **A sign-up that took no place is given back**, so somebody can try names. So is an address's
+  try when its request could not be stored, because no link will come of it.
 - **The `429` page here is not the sign-in's.** That one says to wait a few minutes; this one
   says 24 hours, the longest wait there can be. The `retry-after` header has the seconds left.
 

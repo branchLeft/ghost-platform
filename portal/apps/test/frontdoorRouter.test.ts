@@ -46,7 +46,7 @@ beforeAll(async () => {
     ...{ acceptsAccount: () => false },
     choices: { themes: [], fonts: [], outletTypes: [], platforms: [], logos: false },
     logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
-    limits: { account: () => 'store', signup: () => ({ giveBack: () => undefined }) },
+    limits: { account: () => 'skip', signup: () => ({ giveBack: () => undefined }) },
   });
   const route = createRouter({
     publicOrigin: PUBLIC_ORIGIN,

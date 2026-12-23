@@ -64,10 +64,20 @@ export async function handleAccount(
     return { status: 422, body: renderAccountForm(typed, error.field) };
   }
   const verdict = deps.limit(row.address);
-  if (typeof verdict === 'object') return { status: 429, body: '', ...verdict };
-  await Promise.all([
-    deps.ports.requestAccount(verdict === 'store' && deps.accepts(row.address) ? row : undefined),
-    (deps.wait ?? sleep)(ANSWER_MS),
-  ]);
+  if (verdict !== 'skip' && 'retryAfterSeconds' in verdict) {
+    return { status: 429, body: '', retryAfterSeconds: verdict.retryAfterSeconds };
+  }
+  const store = async (): Promise<void> => {
+    try {
+      await deps.ports.requestAccount(
+        verdict !== 'skip' && deps.accepts(row.address) ? row : undefined
+      );
+    } catch (error) {
+      // Nothing was stored, so no link will come: the address may ask again.
+      if (verdict !== 'skip') verdict.giveBack();
+      throw error;
+    }
+  };
+  await Promise.all([store(), (deps.wait ?? sleep)(ANSWER_MS)]);
   return { status: 200, body: ACCOUNT_RECEIVED };
 }
