@@ -53,6 +53,7 @@
   "account.sent.again": "Correct the address",
   "account.link": "Make a log-in",
   "too-many": "Too many tries. Wait a few minutes, then try again.",
+  "too-many-today": "Too many tries. Try again in 24 hours.",
   "account.no-given": "Enter your first name.",
   "account.no-family": "Enter your last name.",
   "paid-publication.bad": "Your publication needs a name of 100 characters or fewer.",

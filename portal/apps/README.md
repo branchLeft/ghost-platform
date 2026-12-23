@@ -671,8 +671,8 @@ In one day (24 hours from the first one counted), by `src/frontdoor/requestLimit
 - **What this does not stop:** somebody with many places and a different inbox or domain
   for each few sign-ups. Only a warning before the places run out shows that.
 - **A sign-up that took no place is given back**, so somebody can try names.
-- **The `429` page here is not the sign-in's.** That one says to wait a few minutes, which is
-  not true of a day's limit. The `retry-after` header has the seconds left.
+- **The `429` page here is not the sign-in's.** That one says to wait a few minutes; this one
+  says 24 hours, the longest wait there can be. The `retry-after` header has the seconds left.
 
 `FRONTDOOR_TRUSTED_PROXIES` is required: the address the edge connects from, with the
 meaning `PORTAL_TRUSTED_PROXIES` has below. The front door's sign-in is limited by it too.

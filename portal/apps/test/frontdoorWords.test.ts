@@ -195,7 +195,7 @@ describe('the front door pages say what the owner approved', () => {
 
   it('tells nobody to wait a few minutes for a limit that lasts a day', () => {
     const page = seen(refusalPage('TOO_MANY_TODAY'));
-    expect(page).toContain('Too many tries.');
+    expect(page).toContain(words['too-many-today']);
     expect(page).not.toMatch(/minutes|TOO_MANY/);
   });
 
