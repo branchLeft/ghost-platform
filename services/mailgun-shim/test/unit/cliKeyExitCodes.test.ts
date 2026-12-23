@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { generateApiKey, runCli, type CliIO } from '../../src/cli.js';
+import { describeFailure, generateApiKey, runCli, type CliIO } from '../../src/cli.js';
 import { createSqliteStore, type ShimStore } from '../../src/store.js';
 
 const DOMAIN = 'site.sites.publicpress.co.uk';
@@ -147,5 +147,22 @@ describe('exit codes of register --key-stdin', () => {
       )
     ).rejects.toThrow('database is locked');
     store.close();
+  });
+});
+
+describe('what is printed of an unexpected error', () => {
+  it('names the error, its cause and the code, and no message of either', () => {
+    const cause = Object.assign(new Error('UNIQUE failed: value SECRET-A'), {
+      name: 'SqliteError',
+      code: 'SQLITE_FULL',
+    });
+    const err = new Error('Failed query: insert params: SECRET-B', { cause });
+    expect(describeFailure(err)).toBe('Failed: Error, caused by SqliteError SQLITE_FULL.');
+  });
+
+  it('prints neither a name nor a code that is not a plain word', () => {
+    const err = Object.assign(new Error('x'), { name: 'SECRET C', code: 'secret-d' });
+    expect(describeFailure(err)).toBe('Failed: Error.');
+    expect(describeFailure('SECRET-E')).toBe('Failed: unknown error.');
   });
 });
