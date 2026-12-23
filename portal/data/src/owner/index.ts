@@ -242,6 +242,7 @@ export {
   type PaymentState,
 } from '../billing.js';
 export { TenantNotRegisteredError } from '../tenant/session.js';
+export { UpgradeHoldRefusedError } from '../upgradeHold.js';
 export {
   EntryRefusedError,
   type EntryRefusal,

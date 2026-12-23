@@ -1485,7 +1485,7 @@ export const FUNCTIONS: Record<
     since: DEMO_HOLD,
     definer: true,
     fingerprint:
-      'src=dc3b2486024440bd8b4129fd0e4a145f0e5a0e7dc1d28380c051ec0dbef36900 lang=sql ' +
+      'src=3d7887d1b958c63bf5263c9a4b02d212346c2e9b4bcb4b7281dbec8e256e7ea9 lang=sql ' +
       'volatile=s secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.expire_signups(pg_catalog.uuid[])': {

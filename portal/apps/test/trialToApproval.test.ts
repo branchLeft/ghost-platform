@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
-import { TenantDb } from 'ghost-platform-portal-data/tenant';
-import { createFixture, signUpFromTrial, type Fixture } from '../../data/test/helpers.js';
+import { bindTenant, TenantDb } from 'ghost-platform-portal-data/tenant';
+import {
+  createFixture,
+  registerHolds,
+  signUpFromTrial,
+  type Fixture,
+} from '../../data/test/helpers.js';
 import { moveApproval } from '../../data/src/schema.js';
 import {
   PortalDbReader,
@@ -18,6 +23,10 @@ import {
   type Rig as ServiceRig,
   type RunningService,
 } from '../../../services/provisioning-controller/test/support/serviceHarness.js';
+import { createApprovalReconciler } from '../src/console/approvalReconcile.js';
+import { approvalRecorder } from '../src/console/requestsScreen.js';
+import { createSignupExpiry } from '../src/console/signupExpiry.js';
+import { createSignupLock } from '../src/console/signupLock.js';
 import { serve, type Running } from './browser.js';
 import { startRig, type Rig } from './ownerRequestsRig.js';
 import { portalOn, postForm, signedInAsCustomer } from './promotionRig.js';
@@ -42,8 +51,11 @@ let api: RunningService;
 let portal: Running;
 let console_: Rig;
 const errors: string[] = [];
+/** What happens after the API has approved and before the console writes: nothing, unless a test says so. */
+let beforeWrite: () => Promise<unknown>;
 
 beforeEach(async () => {
+  beforeWrite = () => Promise.resolve();
   fx = await createFixture();
   owner = new OwnerDb(fx.owner);
   files = makeServiceRig();
@@ -69,7 +81,10 @@ beforeEach(async () => {
     readiness: (id, demoId) => owner.approvalReadinessOf(id, ESTATE, demoId),
     markPaid: (id, reference) => owner.markPaid(id, reference),
     demoRequest: (demoId) => owner.demoRequest(demoId),
-    approveAndPlace: (approval, estate, move) => owner.approveAndPlace(approval, estate, move),
+    approveAndPlace: async (approval, estate, move) => {
+      await beforeWrite();
+      return owner.approveAndPlace(approval, estate, move);
+    },
   });
 }, 60000);
 afterEach(async () => {
@@ -146,5 +161,59 @@ describe('a customer who signed up from a trial', () => {
     expect(api.service.store.listRequests('approved')).toEqual([]);
     expect(await owner.approvalsOf(tenantId)).toEqual([]);
     expect(await fx.adminDb.select().from(moveApproval)).toEqual([]);
+  });
+});
+
+describe('a customer who asks for erasure between the approval and its record', () => {
+  it('is refused on a page of its own, is kept and not approved, and holds nobody else back', async () => {
+    const tenant = new TenantDb(fx.tenant);
+    const { tenantId, subject } = await signUpFromTrial(fx, 1, 'erasure-between');
+    const other = await signUpFromTrial(fx, 2, 'erasure-other');
+    await tenant.requestOwnErasure(bindTenant(other.tenantId));
+    const customer = await signedInAsCustomer(portal.origin, subject);
+    await postForm(customer, portal.origin, '/essentials/request', { consent: 'yes' });
+    await owner.markPaid(tenantId, 'INV-1');
+    const [request] = api.service.store.listRequests('pending');
+    beforeWrite = () => tenant.requestOwnErasure(bindTenant(tenantId));
+    const browser = await console_.ownerBrowser();
+    const reply = await console_.post(browser, '/requests/approve', {
+      request_id: request?.request_id ?? '',
+    });
+    expect(reply.location).toBe('/requests/erasure-requested');
+    expect((await browser.request('/requests/erasure-requested')).body).toContain(
+      'APPROVAL_ERASURE_REQUESTED'
+    );
+    // The API holds the approval, the database does not.
+    const [approved] = api.service.store.listRequests('approved');
+    expect(await owner.approvalsOf(tenantId)).toEqual([]);
+
+    /** A console process: what it has refused is forgotten when it starts again. */
+    const started = () => {
+      const lines: string[] = [];
+      const line = (text: string) => void lines.push(text);
+      const reconciler = createApprovalReconciler(
+        { baseUrl: api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
+        approvalRecorder(owner, ESTATE),
+        line
+      );
+      return { expiry: createSignupExpiry(owner, reconciler, createSignupLock(), line), lines };
+    };
+    const first = started();
+    expect(await first.expiry.run()).toEqual({ freed: 1, heldBack: 0 });
+    expect(await registerHolds(fx, other.tenantId)).toBe(false);
+    expect(await registerHolds(fx, tenantId)).toBe(true);
+    await first.expiry.run();
+    // Named once, by its id and its reason, however many passes follow.
+    expect(first.lines).toEqual([
+      `ApprovalReconcile fault: approval ${approved?.approval?.approval_id ?? ''} is refused for good: erasure-requested`,
+      'SignupExpiry freed 1, held back 0',
+    ]);
+
+    // The erasure is finished and the console starts again: the customer is still not approved.
+    expect(await owner.recordKeyDestroyed(tenantId)).toBe(true);
+    await started().expiry.run();
+    expect(await owner.approvalsOf(tenantId)).toEqual([]);
+    expect(await fx.adminDb.select().from(moveApproval)).toEqual([]);
+    expect((await owner.settingsOf(tenantId))?.placement.host).toBeNull();
   });
 });

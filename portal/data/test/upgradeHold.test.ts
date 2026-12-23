@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ProspectDb } from '../src/prospect/index.js';
 import { TenantDb } from '../src/tenant/session.js';
@@ -10,6 +10,7 @@ import { OwnerDb } from '../src/owner/index.js';
 import { UpgradeHoldRefusedError } from '../src/upgradeHold.js';
 import { DemoEndHeldError } from '../src/demoEnd.js';
 import { newAccount, createFixture, type Fixture } from './helpers.js';
+import { withFunctionChanged } from './sqlSabotage.js';
 
 // A trial whose term has passed while its customer's upgrade request is open. The sweep must not
 // expire it; the same trial with no request is expired as before (the control).
@@ -242,6 +243,62 @@ describe('the owner lists every open hold, oldest first', () => {
     expect(ours[1]).toMatchObject({ customer: 'held-beta', slot: null });
     const times = list.map((h) => h.askedAt.getTime());
     expect([...times].sort((a, b) => a - b)).toEqual(times);
+  });
+
+  it('is given the slot of a trial only while its hold is open', async () => {
+    const [held, released, never] = [
+      await trialWithTermStartedDaysAgo(1),
+      await trialWithTermStartedDaysAgo(1),
+      await trialWithTermStartedDaysAgo(1),
+    ];
+    await fx.adminDb.insert(demoSlotBinding).values([
+      { demoId: held.demoId, slot: 1 },
+      { demoId: released.demoId, slot: 2 },
+      { demoId: never.demoId, slot: 4 },
+    ]);
+    // Released once and asked for again: the open hold counts, whatever came before it.
+    for (const { trial, again } of [
+      { trial: held, again: true },
+      { trial: released, again: false },
+    ]) {
+      const holdId = await holdOf(trial.demoId, trial.tenantId);
+      await fx.adminDb.insert(demoUpgradeHold).values({
+        holdEventId: randomUUID(),
+        holdId,
+        demoId: trial.demoId,
+        tenantId: trial.tenantId,
+        kind: 'released',
+        reason: 'controller-not-recorded',
+      });
+      if (again) await holdOf(trial.demoId, trial.tenantId);
+    }
+    const asked = `{${[held, released, never].map((trial) => trial.demoId).join(',')}}`;
+    const given = async () =>
+      (
+        await new OwnerDb(fx.owner).run((tx) =>
+          tx.execute(
+            sql`SELECT demo_id, slot FROM portal.held_demo_slots(${asked}::uuid[]) ORDER BY slot`
+          )
+        )
+      ).rows;
+    expect(await given()).toEqual([{ demo_id: held.demoId, slot: 1 }]);
+    // Red: without the rule on the release a hold that has ended counts, and without the rule on the
+    // hold every trial's slot is given.
+    const slots = 'portal.held_demo_slots(uuid[])';
+    const ended = await withFunctionChanged(
+      fx.admin,
+      slots,
+      [["r.kind = 'released'", 'false', 1]],
+      given
+    );
+    expect(ended).toHaveLength(2);
+    const any = await withFunctionChanged(
+      fx.admin,
+      slots,
+      [['AND EXISTS', 'AND true OR false AND EXISTS', 1]],
+      given
+    );
+    expect(any).toHaveLength(3);
   });
 });
 

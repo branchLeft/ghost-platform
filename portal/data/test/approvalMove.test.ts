@@ -128,6 +128,11 @@ describe('a customer who signed up from a trial', () => {
     const refused = await rejection(owner.approveAndPlace(approval, ESTATE, move));
     expect(refused).toMatchObject({ refusal: 'erasure-open' });
     await nothingRecorded(tenantId);
+    // Nor once the erasure is done, when the API's approval may be tried again: the sign-in is marked erased.
+    expect(await owner.recordKeyDestroyed(tenantId)).toBe(true);
+    const after = await rejection(owner.approveAndPlace(approval, ESTATE, move));
+    expect(after).toMatchObject({ name: 'TenantSignInNotReadyError' });
+    await nothingRecorded(tenantId);
   });
 
   it('gets the move of an approval that was on record without one', async () => {

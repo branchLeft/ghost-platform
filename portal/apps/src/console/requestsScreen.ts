@@ -7,6 +7,7 @@ import {
   TenantReturnRefusedError,
   TenantSignInNotReadyError,
   TenantTrialError,
+  UpgradeHoldRefusedError,
   type ApprovalBlocker,
   type ApprovalReadiness,
   type EstateSettings,
@@ -136,11 +137,15 @@ export const TENANT_NOT_REGISTERED = 'approval-tenant-not-registered';
  * The step an approval's refusal is named by. Three are waiting, not failing: the approval is with
  * the API, and the database will take it once the tenant has paid, its sign-in is in order or a
  * place is free, so the reconcile tries again. A tenant that has left is refused for good, and so
- * is one whose trial is not there to promote: the trial is linked at sign-up and never later.
+ * is one whose trial is not there to promote: the trial is linked at sign-up and never later. So is
+ * one whose customer asked for erasure after the API approved.
  */
 function stepOf(error: unknown): string {
   if (error instanceof TenantReturnRefusedError) return RETURN_REFUSED;
   if (error instanceof TenantTrialError) return error.reason;
+  if (error instanceof UpgradeHoldRefusedError && error.refusal === 'erasure-open') {
+    return ERASURE_REQUESTED;
+  }
   // A tenant the register does not hold: its own named step, so the reconciler reports it once
   // and goes on, trying it again each pass in case the row appears.
   if (error instanceof TenantNotRegisteredError) return TENANT_NOT_REGISTERED;
@@ -165,11 +170,14 @@ export const RETURN_REFUSED = 'return-refused';
 /** The step names of an approval refused because the tenant has no trial to promote, or another: never retried. */
 export const NO_TRIAL = 'no-trial';
 export const OTHER_TRIAL = 'other-trial';
+/** The step name of an approval refused because its customer has asked for erasure: never retried. */
+export const ERASURE_REQUESTED = 'erasure-requested';
 /** Every step that is refused for good, with the page the owner is told on. */
 const REFUSED_FOR_GOOD: Readonly<Record<string, string>> = {
   [RETURN_REFUSED]: '/requests/return-refused',
   [NO_TRIAL]: '/requests/blocked/no-trial',
   [OTHER_TRIAL]: '/requests/blocked/other-trial',
+  [ERASURE_REQUESTED]: '/requests/erasure-requested',
 };
 /** The page for a failure that is refused for good; undefined for any other. */
 export function refusedForGoodPathOf(error: unknown): string | undefined {
@@ -214,6 +222,8 @@ export const SIGNUP_LAPSED_PATH = '/requests/signup-lapsed';
 export const PAY_AND_APPROVE_PATH = '/requests/pay-and-approve';
 export const REFERENCE_REFUSED_PATH = '/requests/reference-refused';
 export const RETURN_REFUSED_PATH = '/requests/return-refused';
+/** Where an approval lands when the customer asked for erasure after the API took it: never recorded. */
+export const ERASURE_REQUESTED_PATH = '/requests/erasure-requested';
 /** Where an approval lands when a rule stops it before the API is asked: nothing was sent. */
 export const BLOCKED_PATH = '/requests/blocked';
 /** Where an approval lands when the API took it and the database is holding it back for now. */
@@ -481,6 +491,7 @@ export function createRequestsScreen(
       [SIGNUP_LAPSED_PATH]: outcome('REQUEST_SIGNUP_LAPSED'),
       [REFERENCE_REFUSED_PATH]: outcome('REQUEST_REFERENCE_REFUSED'),
       [RETURN_REFUSED_PATH]: outcome('APPROVAL_RETURN_REFUSED'),
+      [ERASURE_REQUESTED_PATH]: outcome('APPROVAL_ERASURE_REQUESTED'),
       ...Object.fromEntries(
         BLOCKERS.map((blocker) => [blockedPath(blocker), outcome(blockedLine(blocker))])
       ),

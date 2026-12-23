@@ -283,10 +283,17 @@ GRANT SELECT ("hold_id", "demo_id", "tenant_id", "kind", "recorded_at") ON "port
 DROP POLICY IF EXISTS "owner_read" ON "portal"."demo_upgrade_hold";--> statement-breakpoint
 CREATE POLICY "owner_read" ON "portal"."demo_upgrade_hold" AS PERMISSIVE FOR SELECT TO portal_owner USING (true);
 -- The owner's list of open holds shows each held trial's slot. The owner has no read of the
--- slot table (its boundary is pinned by controllerFact), so this definer function returns the slot of the
--- demos it is given and nothing else; the owner reads through it, never the table.
+-- slot table (its boundary is pinned by controllerFact), so this definer function returns the slot of those
+-- demos it is given whose hold is open, and nothing else; the owner reads through it, never the table.
 CREATE OR REPLACE FUNCTION "portal"."held_demo_slots"(p_demo_ids uuid[]) RETURNS TABLE (demo_id uuid, slot integer) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-  SELECT b.demo_id, b.slot FROM portal.demo_slot_binding AS b WHERE b.demo_id = ANY (p_demo_ids)
+  SELECT b.demo_id, b.slot FROM portal.demo_slot_binding AS b
+   WHERE b.demo_id = ANY (p_demo_ids)
+     AND EXISTS (
+       SELECT 1 FROM portal.demo_upgrade_hold AS h
+        WHERE h.demo_id = b.demo_id AND h.kind = 'held'
+          AND NOT EXISTS (SELECT 1 FROM portal.demo_upgrade_hold AS r
+                           WHERE r.hold_id = h.hold_id AND r.kind = 'released')
+     )
 $$;--> statement-breakpoint
 REVOKE ALL ON FUNCTION "portal"."held_demo_slots"(uuid[]) FROM PUBLIC;--> statement-breakpoint
 GRANT EXECUTE ON FUNCTION "portal"."held_demo_slots"(uuid[]) TO portal_owner;
