@@ -47,6 +47,12 @@ export const ACCOUNT_RECEIVED =
   '<h1>ACCOUNT_RECEIVED_HEADING</h1><p>ACCOUNT_RECEIVED_BODY</p>' +
   '<p><a href="/login">SIGN_IN_LINK</a></p>';
 
-/** The two ways on from a page that needs a sign-in. */
+/** The two ways on from a page that needs a log-in. */
 export const SIGNED_OUT_LINKS =
-  '<p><a href="/login">SIGN_IN_LINK</a></p><p><a href="/account">ACCOUNT_LINK</a></p>';
+  '<p><a href="/login">Log in</a></p><p><a href="/account">Make a log-in</a></p>';
+
+/** What a signed-out visitor sees where a log-in is needed. */
+export const SIGN_IN_REQUIRED =
+  '<h1>Log in first.</h1>' +
+  "<p>You need a PublicPress log-in to see this page. If you don't have one yet, you can make one.</p>" +
+  SIGNED_OUT_LINKS;

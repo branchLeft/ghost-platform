@@ -13,6 +13,7 @@ import {
 } from 'ghost-platform-portal-data/prospect';
 import * as signup from '../src/frontdoor/signupRoute.js';
 import { handleSignup, type SignupDeps } from '../src/frontdoor/signupRoute.js';
+import words from './fixtures/approvedPageWords.json' with { type: 'json' };
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
 
 type SignupModule = typeof signup;
@@ -152,7 +153,7 @@ describe('the sign-up route', () => {
       deps(new InvalidTenantNameError())
     );
     expect(response.status).toBe(422);
-    expect(response.body).toContain('SIGNUP_NAME_INVALID');
+    expect(response.body).toContain(words['paid-name.1']);
     expect(response.body).not.toContain('not a slug');
   });
 
@@ -188,7 +189,7 @@ describe('the sign-up route', () => {
       );
     }
     expect(pages[0]?.status).toBe(409);
-    expect(pages[0]?.body).toContain('SIGNUP_NAME_UNAVAILABLE');
+    expect(pages[0]?.body).toContain(words['paid-name.2']);
     expect(pages[1]).toEqual(pages[0]);
     expect(pages[2]).toEqual(pages[0]);
   });
@@ -199,7 +200,7 @@ describe('the sign-up route', () => {
       deps(new SignupAlreadyOpenError())
     );
     expect(response.status).toBe(409);
-    expect(response.body).toContain('SIGNUP_OPEN_BODY');
+    expect(response.body).toContain(words['paid-open.2']);
   });
 
   it('answers someone who asked to be erased with 409 and a page of its own, and says nothing of the name', async () => {
@@ -218,7 +219,7 @@ describe('the sign-up route', () => {
       deps(new SignupCapacityError())
     );
     expect(response.status).toBe(503);
-    expect(response.body).toContain('SIGNUP_BUSY_BODY');
+    expect(response.body).toContain(words['paid-busy.1']);
     expect(response.body).not.toContain('nice-name');
   });
 
@@ -247,48 +248,6 @@ describe('the sign-up route', () => {
         deps(new Error('database down'))
       )
     ).rejects.toThrow('database down');
-  });
-
-  it('holds only placeholder copy: every word of every page is an ALL_CAPS token', async () => {
-    const pages = [
-      await handleSignup({ method: 'GET', ...SIGNED_IN, fields: {} }, deps()),
-      await handleSignup({ method: 'POST', ...SIGNED_IN, fields: { name: 'nice-name' } }, deps()),
-      await handleSignup(
-        { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
-        deps(new InvalidTenantNameError())
-      ),
-      await handleSignup(
-        { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
-        deps(new InvalidSiteWordsError('publicationName'))
-      ),
-      await handleSignup(
-        { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
-        deps(new InvalidSiteWordsError('tagline'))
-      ),
-      await handleSignup(
-        { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
-        deps(new TenantNameTakenError())
-      ),
-      await handleSignup(
-        { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
-        deps(new SignupAlreadyOpenError())
-      ),
-      await handleSignup(
-        { method: 'POST', ...SIGNED_IN, fields: { name: 'x' } },
-        deps(new SignupCapacityError())
-      ),
-      await handleSignup(
-        { method: 'GET', verifiedSubject: undefined, verifiedAddress: undefined, fields: {} },
-        deps()
-      ),
-    ];
-    for (const page of pages) {
-      // Markup is not copy: drop the tags, and the form's own attribute values with them.
-      const text = page.body.replace(/<[^>]*>/g, ' ');
-      for (const word of text.split(/\s+/).filter((w) => w !== '')) {
-        expect(word).toMatch(/^[A-Z][A-Z0-9_]*$/);
-      }
-    }
   });
 });
 

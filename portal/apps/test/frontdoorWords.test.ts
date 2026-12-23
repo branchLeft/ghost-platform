@@ -1,0 +1,156 @@
+import { describe, expect, it } from 'vitest';
+import {
+  InvalidTenantNameError,
+  NoDemoToEndError,
+  SignupAlreadyOpenError,
+  SignupCapacityError,
+  TenantNameTakenError,
+} from 'ghost-platform-portal-data/prospect';
+import { handleDemoRequest } from '../src/frontdoor/demoRequestRoute.js';
+import { handleEnd } from '../src/frontdoor/endRoute.js';
+import { handleProvision } from '../src/frontdoor/provisionRoute.js';
+import { refusalPage } from '../src/frontdoor/refusalPage.js';
+import { handleSignup } from '../src/frontdoor/signupRoute.js';
+import words from './fixtures/approvedPageWords.json' with { type: 'json' };
+
+type Key = keyof typeof words;
+
+/** What a reader sees of a page, as one line. */
+const seen = (body: string): string =>
+  body
+    .replace(/<[^>]*>/g, ' ')
+    .replaceAll('&#39;', "'")
+    .replace(/\s+/g, ' ')
+    .replace(/ ([.,])/g, '$1')
+    .trim();
+const said = (...keys: Key[]): string => keys.map((key) => words[key]).join(' ');
+
+const WHO = { verifiedSubject: 'subject', verifiedAddress: 'visitor@example.test' };
+const NOBODY = { verifiedSubject: undefined, verifiedAddress: undefined };
+
+const signUp = async (method: string, outcome?: Error, who: typeof WHO | typeof NOBODY = WHO) =>
+  (
+    await handleSignup(
+      { method, ...who, fields: { name: 'nice-name' } },
+      { ports: { signUp: () => (outcome ? Promise.reject(outcome) : Promise.resolve('created')) } }
+    )
+  ).body;
+const end = async (method: string, outcome?: Error, verifiedAddress?: string) =>
+  (
+    await handleEnd(
+      { method, verifiedAddress },
+      {
+        ports: {
+          requestEnd: () => (outcome ? Promise.reject(outcome) : Promise.resolve({ demoId: 'id' })),
+        },
+      }
+    )
+  ).body;
+const record = async (publicationName?: string, verifiedAddress?: string) =>
+  (
+    await handleProvision(
+      { method: 'GET', verifiedAddress },
+      {
+        ports: {
+          ownRequest: () =>
+            Promise.resolve(
+              publicationName === undefined
+                ? undefined
+                : { demoId: 'id', publicationName, submittedAt: new Date(0) }
+            ),
+        },
+      }
+    )
+  ).body;
+
+describe('the front door pages say what the owner approved', () => {
+  it('asks a signed-out visitor to log in, in the same words on each page', async () => {
+    const page = await signUp('GET', undefined, NOBODY);
+    expect(seen(page)).toBe(`${said('login-first.1', 'login-first.2')} Log in Make a log-in`);
+    expect(await record()).toBe(page);
+    const form = await handleDemoRequest(
+      { method: 'GET', ...NOBODY, fields: {} },
+      {
+        ports: { submit: () => Promise.reject(new Error('not asked')) },
+        choices: { themes: [], fonts: [], outletTypes: [], platforms: [], logos: false },
+        logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
+      }
+    );
+    expect(form.body).toBe(page);
+  });
+
+  it('ending a trial', async () => {
+    const who = WHO.verifiedAddress;
+    expect(seen(await end('GET'))).toBe(
+      `${said('end-login.1', 'end-login.2')} Log in Make a log-in`
+    );
+    expect(seen(await end('GET', undefined, who))).toBe(
+      said('end-ask.1', 'end-ask.2', 'end-ask.3')
+    );
+    expect(seen(await end('POST', undefined, who))).toBe(said('end-done.1', 'end-done.2'));
+    expect(seen(await end('POST', new NoDemoToEndError(), who))).toBe(
+      said('end-none.1', 'end-none.2')
+    );
+  });
+
+  it('the request on record', async () => {
+    const who = WHO.verifiedAddress;
+    expect(seen(await record('NAME', who))).toContain(said('record.1', 'record.2'));
+    expect(seen(await record(undefined, who))).toBe(said('record-none.1', 'record-none.2'));
+  });
+
+  it('the paid sign-up', async () => {
+    const form = seen(await signUp('GET'));
+    expect(form).toContain(said('paid-form.1', 'paid-form.2', 'paid-form.3'));
+    expect(form.endsWith(words['paid-form.4'])).toBe(true);
+    expect(seen(await signUp('POST', new InvalidTenantNameError()))).toBe(
+      `${words['paid-name.1']} ${form}`
+    );
+    expect(seen(await signUp('POST', new TenantNameTakenError()))).toBe(
+      `${words['paid-name.2']} ${form}`
+    );
+    expect(seen(await signUp('POST', new SignupAlreadyOpenError()))).toBe(
+      said('paid-open.1', 'paid-open.2')
+    );
+    expect(seen(await signUp('POST'))).toContain(words['paid-thanks.1']);
+  });
+
+  it('says nothing of an invoice while nothing sends one', async () => {
+    expect(await signUp('POST')).toContain('SIGNUP_RECEIVED_BODY');
+  });
+
+  it('the page for a full register, with each place to follow behind its logo', async () => {
+    const page = await signUp('POST', new SignupCapacityError());
+    expect(seen(page)).toBe(said('paid-busy.1', 'paid-busy.2').replace(' <links>', ''));
+    expect(page).toContain('<a href="https://blog.branchleft.co.uk/">branchLeft blog</a>');
+    const logos = [...page.matchAll(/<a href="(https:[^"]+)" aria-label="(\w+)"><svg /g)];
+    expect(logos.map((logo) => [logo[2], new URL(logo[1] ?? '').hostname])).toEqual([
+      ['Bluesky', 'bsky.app'],
+      ['LinkedIn', 'www.linkedin.com'],
+      ['Medium', 'medium.com'],
+      ['GitHub', 'github.com'],
+    ]);
+    // The page policy allows no style attribute and no picture from a file.
+    expect(page).not.toMatch(/ style=|<img/);
+  });
+
+  it.each([
+    ['SIGN_IN_REFUSED', 'wrong-login'],
+    ['UNAVAILABLE', 'wrong-busy'],
+    ['FORBIDDEN', 'wrong-elsewhere'],
+    ['REFUSED', 'wrong-elsewhere'],
+    ['NOT_FOUND', 'wrong-missing'],
+    ['METHOD_NOT_ALLOWED', 'wrong-method'],
+    ['FAILED', 'wrong-ours'],
+  ] as const)('a refusal: %s', (code, key) => {
+    const page = refusalPage(code);
+    expect(seen(page)).toContain(said(`${key}.1`, `${key}.2`));
+    expect(page).not.toContain(code);
+  });
+
+  it('speaks of no logo while the form asks for none', () => {
+    const page = seen(refusalPage('TOO_LARGE'));
+    expect(page).toContain(words['wrong-large.1']);
+    expect(page).not.toContain('logo');
+  });
+});

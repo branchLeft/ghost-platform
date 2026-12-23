@@ -5,7 +5,7 @@ import {
   type DemoRequestInput,
 } from 'ghost-platform-portal-data/prospect';
 import { checkLogo, LogoRefusedError, type LogoCheckOptions } from './logoCheck.js';
-import { SIGNED_OUT_LINKS } from './accountPage.js';
+import { SIGN_IN_REQUIRED } from './accountPage.js';
 import {
   DEMO_CONSENT_WORDING,
   DEMO_EXPLAINER_WORDING,
@@ -55,9 +55,6 @@ export interface DemoRequestDeps {
   readonly logo: LogoCheckOptions;
 }
 
-const SIGN_IN_REQUIRED =
-  "<h1>Log in first.</h1><p>You need a PublicPress log-in to see this page. If you don't have one yet, you can make one.</p>" +
-  SIGNED_OUT_LINKS;
 const REQUEST_RECEIVED = "<h1>Thank you. We're on it.</h1><p>DEMO_REQUEST_RECEIVED_BODY</p>";
 const REQUEST_EXISTS =
   '<h1>You already have a trial.</h1><p>It is one trial at a time for each email address, and yours is running or on its way.</p>';

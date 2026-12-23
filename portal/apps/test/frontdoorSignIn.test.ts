@@ -11,6 +11,7 @@ import {
   PROJECT_ID,
   PROSPECT_ORG,
 } from './idp.js';
+import words from './fixtures/approvedPageWords.json' with { type: 'json' };
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
 
 // The front door takes a visitor's address from the sign-in service, never from the token,
@@ -85,6 +86,13 @@ describe('signing in at the front door', () => {
     const other = await frontDoor();
     expect((await other.finish(issuer.issue(visitor(false)))).status).toBe(403);
     expect((await other.request('/address')).body).toBe('null');
+  });
+
+  it('answers a refused sign-in with a page of its own, and a way to start again', async () => {
+    const reply = await browser.request('/auth/callback?state=STATE&code=CODE');
+    expect(reply.status).toBe(400);
+    expect(reply.body).toContain(`<h1>${words['wrong-login.1']}</h1>`);
+    expect(reply.body).toContain('<a href="/login">');
   });
 
   it('red: without the question, an address that is not confirmed is admitted', async () => {

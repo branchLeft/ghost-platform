@@ -10,6 +10,7 @@ import * as app from '../src/frontdoor/app.js';
 import { createFrontDoor, type FrontDoorOptions } from '../src/frontdoor/app.js';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../src/contentSecurityPolicy.js';
 import { STYLESHEET } from '../src/shell/html.js';
+import words from './fixtures/approvedPageWords.json' with { type: 'json' };
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
 
 type AppModule = typeof app;
@@ -186,7 +187,7 @@ describe('the end route through the server', () => {
     ended = [];
     const reply = await postEnd({ origin });
     expect(reply.status).toBe(200);
-    expect(reply.body).toContain('END_DEMO_DONE');
+    expect(reply.body).toContain(words['end-done.2']);
     expect(ended).toEqual([SIGNED_IN.address]);
   });
 
@@ -205,7 +206,7 @@ describe('the end route through the server', () => {
   it('shows the confirmation on a get', async () => {
     const reply = await send('GET', '/end');
     expect(reply.status).toBe(200);
-    expect(reply.body).toContain('END_DEMO_CONFIRM');
+    expect(reply.body).toContain(words['end-ask.3']);
   });
 });
 
@@ -335,6 +336,12 @@ describe('the stylesheet path', () => {
     } finally {
       session = () => Promise.resolve(SIGNED_IN);
     }
+  });
+
+  it('answers a method no page takes with a page, never an empty one', async () => {
+    const reply = await send('PUT', '/signup', { origin });
+    expect(reply.status).toBe(405);
+    expect(reply.body).toContain(words['wrong-method.1']);
   });
 
   it('answers a head with the same status and type, and no body', async () => {

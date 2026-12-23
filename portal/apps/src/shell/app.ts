@@ -103,6 +103,8 @@ export interface ShellOptions<S> extends OidcClient {
   readonly onError?: (line: string) => void;
   /** False only for local development over plain HTTP. */
   readonly secureCookies?: boolean;
+  /** The whole page for a refusal, by its code. Absent, the code itself is the answer. */
+  readonly refusalPage?: (code: string) => string;
   /**
    * A per-client limit on `GET /login` and the callback, keyed on the client
    * address the trusted proxies vouch for and answered `429` with
@@ -152,6 +154,11 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
   const clientLimit =
     options.clientLimit === undefined ? undefined : createClientLimit(options.clientLimit);
 
+  const refuse = (response: ServerResponse, status: number, code: string, extra = {}): void =>
+    options.refusalPage === undefined
+      ? text(response, status, code, extra)
+      : send(response, status, 'text/html; charset=utf-8', options.refusalPage(code), extra);
+
   function report(step: PortalErrorStep, error: unknown): void {
     if (options.onError === undefined) return;
     try {
@@ -169,11 +176,11 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     const clearLogin = setCookie(loginName, '', { maxAge: 0, secure });
     const pending = logins.open(cookies.get(loginName), clock());
     if (!pending || state === '' || pending.state !== state || code === '') {
-      return text(response, 400, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
+      return refuse(response, 400, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
     }
     // A pending sign-in that already opened a session is refused before the token endpoint.
     if (spent.has(pending.state)) {
-      return text(response, 400, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
+      return refuse(response, 400, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
     }
     const token = await exchangeCode(
       options,
@@ -184,14 +191,14 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     );
     const verdict = token === null ? null : await options.verifier.verify(token);
     if (token === null || verdict === null || !verdict.ok) {
-      return text(response, 403, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
+      return refuse(response, 403, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
     }
     // Taken only once the token is verified, so only a real sign-in can spend one.
     const claim = spent.claim(pending.state, pending.expiresAt);
     if (claim === 'spent') {
-      return text(response, 400, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
+      return refuse(response, 400, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
     }
-    if (claim === 'full') return text(response, 503, 'UNAVAILABLE', { 'set-cookie': clearLogin });
+    if (claim === 'full') return refuse(response, 503, 'UNAVAILABLE', { 'set-cookie': clearLogin });
     const identity: Signed = {
       subject: verdict.subject,
       orgId: verdict.orgId,
@@ -202,14 +209,15 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       bound = await options.bind(identity);
     } catch (error) {
       report('bind', error);
-      return text(response, 503, 'UNAVAILABLE', { 'set-cookie': clearLogin });
+      return refuse(response, 503, 'UNAVAILABLE', { 'set-cookie': clearLogin });
     }
-    if (bound === null) return text(response, 403, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
+    if (bound === null)
+      return refuse(response, 403, 'SIGN_IN_REFUSED', { 'set-cookie': clearLogin });
     const now = clock();
     const tokenExpiry = expiryOf(token) ?? now;
     const expiresAt = Math.min(now + sessionSeconds, tokenExpiry);
     const id = sessions.put({ ...identity, expiresAt, bound });
-    if (id === null) return text(response, 503, 'UNAVAILABLE', { 'set-cookie': clearLogin });
+    if (id === null) return refuse(response, 503, 'UNAVAILABLE', { 'set-cookie': clearLogin });
     response.writeHead(302, {
       ...SECURITY_HEADERS,
       location: '/',
@@ -252,7 +260,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
         bound = await options.bind({ subject: session.subject, orgId: session.orgId });
       } catch (error) {
         report('bind', error);
-        text(response, 503, 'UNAVAILABLE');
+        refuse(response, 503, 'UNAVAILABLE');
         return null;
       }
       if (bound !== null) return { ...session, bound };
@@ -286,7 +294,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       );
     } catch (error) {
       report('landing', error);
-      return text(response, 500, 'FAILED');
+      return refuse(response, 500, 'FAILED');
     }
     send(
       response,
@@ -321,17 +329,17 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     run: (bound: S, identity: Signed, form: URLSearchParams) => Promise<string>,
     limit: number
   ): Promise<void> {
-    if (request.headers.origin !== options.publicOrigin) return text(response, 403, 'REFUSED');
+    if (request.headers.origin !== options.publicOrigin) return refuse(response, 403, 'REFUSED');
     const session = await sessionFor(request, response);
     if (session === null) return;
     const form = await readForm(request, limit);
-    if (form === null) return text(response, 413, 'TOO_LARGE');
+    if (form === null) return refuse(response, 413, 'TOO_LARGE');
     let location: string;
     try {
       location = await run(session.bound, { subject: session.subject, orgId: session.orgId }, form);
     } catch (error) {
       report('action', error);
-      return text(response, 400, 'REFUSED');
+      return refuse(response, 400, 'REFUSED');
     }
     response.writeHead(303, { ...SECURITY_HEADERS, location });
     response.end();
@@ -340,7 +348,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
   function signOut(request: IncomingMessage, response: ServerResponse): void {
     const origin = request.headers.origin;
     if (origin !== undefined && origin !== options.publicOrigin)
-      return text(response, 403, 'REFUSED');
+      return refuse(response, 403, 'REFUSED');
     sessions.delete(parseCookies(request.headers.cookie).get(sessionName));
     response.writeHead(302, {
       ...SECURITY_HEADERS,
@@ -357,7 +365,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       path = new URL(request.url ?? '/', options.publicOrigin).pathname;
     } catch {
       // A request target that does not parse (e.g. `//[`) is refused, not thrown: a throw here escapes the server callback and ends the process.
-      return text(response, 400, 'BAD_REQUEST');
+      return refuse(response, 400, 'BAD_REQUEST');
     }
     const callbackPath = new URL(options.redirectUri).pathname;
     const routes: Record<string, { method: string; run: () => void | Promise<void> }> = {
@@ -382,8 +390,8 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       }
     }
     const route = Object.hasOwn(routes, path) ? routes[path] : undefined;
-    if (!route) return text(response, 404, 'NOT_FOUND');
-    if (route.method !== method) return text(response, 405, 'METHOD_NOT_ALLOWED');
+    if (!route) return refuse(response, 404, 'NOT_FOUND');
+    if (route.method !== method) return refuse(response, 405, 'METHOD_NOT_ALLOWED');
     // Counted before anything else is done for the request: no cookie is
     // opened, no token endpoint is called and no cookie is set for a client
     // that is over its limit.
@@ -393,7 +401,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
           ? clientLimit.login(request, clock() * 1000)
           : clientLimit.callback(request, clock() * 1000);
       if (!verdict.allowed) {
-        return text(response, 429, 'RATE_LIMITED', {
+        return refuse(response, 429, 'RATE_LIMITED', {
           'retry-after': String(verdict.retryAfterSeconds),
         });
       }
@@ -402,7 +410,7 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       await route.run();
     } catch (error) {
       report('handler', error);
-      if (!response.headersSent) text(response, 500, 'FAILED');
+      if (!response.headersSent) refuse(response, 500, 'FAILED');
     }
   };
   return Object.assign(handler, {
