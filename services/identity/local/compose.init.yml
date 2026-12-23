@@ -4,10 +4,15 @@
 # administrator's credential. prove.sh uses it for the first start of each run,
 # and for the previous version's first start in the upgrade rehearsal.
 services:
-  # The service itself, with its read-only root, dropped capabilities and limits, is in compose.yml.
-  # standards-allow-next-line CON-5 overlay; standards-allow-next-line CON-6 overlay; standards-allow-next-line CON-10 overlay
   zitadel:
     command: start-from-init --masterkeyFromEnv --tlsMode disabled
+    # The same as in compose.yml: this file, read alone, starts no service without them.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 512m
+    cpus: 2.0
+    pids_limit: 100
     environment:
       ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: postgres
       ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: ${PROOF_DB_PASSWORD:?set by prove.sh}
