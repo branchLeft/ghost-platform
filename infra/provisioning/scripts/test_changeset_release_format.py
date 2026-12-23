@@ -3,7 +3,7 @@
 `changeset version` looks for a formatter from the repository root and runs it through pnpm.
 The release jobs install neither, so the step fails and no release pull request opens.
 It also skips a private package without an error, unless the settings ask for its version.
-Run: python3 -m unittest scripts/test_changeset_release_format.py
+Run, from infra/provisioning: python3 -m unittest discover -s scripts -p test_changeset_release_format.py
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import re
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github" / "workflows"
 VERSION_COMMAND = re.compile(r"^\s*(?:- )?run: npx --yes @changesets/cli@\S+ version\s*$")
 WORKING_DIRECTORY = re.compile(r"^\s*working-directory: (\S+)\s*$")
