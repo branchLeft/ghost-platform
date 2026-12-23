@@ -39,5 +39,18 @@
   "wrong-missing.1": "That page is not here.",
   "wrong-missing.2": "The address may be mistyped, or the page may have moved.",
   "wrong-ours.1": "Something went wrong on our side.",
-  "wrong-ours.2": "Try again in a few minutes. If it keeps happening, email info@branchleft.co.uk."
+  "wrong-ours.2": "Try again in a few minutes. If it keeps happening, email info@branchleft.co.uk.",
+  "account.heading": "Make your log-in.",
+  "account.body": "You log in with your email address. We send a link to it, and you choose a password from there.",
+  "account.address": "Email address",
+  "account.given": "First name",
+  "account.family": "Last name",
+  "account.submit": "Make my log-in",
+  "account.have": "I have a log-in",
+  "account.bad-address": "That isn't an email address we can write to. Check it and try again.",
+  "account.sent.heading": "Check your email.",
+  "account.sent.body": "If we can write to that address, an email with a link is on its way. Open it to carry on.",
+  "account.sent.again": "Correct the address",
+  "account.link": "Make a log-in",
+  "too-many": "Too many tries. Wait a few minutes, then try again."
 }

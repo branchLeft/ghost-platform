@@ -65,7 +65,7 @@ const FORM =
   'Use 3 to 26 letters, numbers and single hyphens, starting with a letter.</p>' +
   `<form method="post" action="/signup"><label>Site name ` +
   `<input type="text" name="${SIGNUP_NAME_FIELD}" maxlength="64" required></label>` +
-  '<label>SIGNUP_PUBLICATION_NAME_LABEL ' +
+  "<label>Your publication's name " +
   `<input type="text" name="${SIGNUP_PUBLICATION_NAME_FIELD}" ` +
   `maxlength="${String(PUBLICATION_NAME_MAX)}" required></label>` +
   '<label>SIGNUP_TAGLINE_LABEL ' +
@@ -88,7 +88,8 @@ const BUSY =
   "We're doing our best to scale at pace. Please come back soon, and follow " +
   'the <a href="https://blog.branchleft.co.uk/">branchLeft blog</a> and our socials for updates.</p>' +
   SOCIAL_LINKS;
-const RECEIVED = '<h1>Thank you. Your name is reserved.</h1><p>SIGNUP_RECEIVED_BODY</p>';
+const RECEIVED =
+  '<h1>Thank you. Your name is reserved.</h1><p>We will email you an invoice to pay by bank transfer. Once it is paid and we have approved your sign-up, we make your site. We hold the name for 30 days.</p>';
 
 export async function handleSignup(
   request: SignupRequest,

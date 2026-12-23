@@ -5,6 +5,7 @@ import { ANSWER_MS, handleAccount, type AccountDeps } from '../src/frontdoor/acc
 import * as config from '../src/frontdoor/config.js';
 import { loadFrontDoorConfig, parseAccepted } from '../src/frontdoor/config.js';
 import { ConfigError } from '../src/shell/config.js';
+import words from './fixtures/approvedPageWords.json' with { type: 'json' };
 import { clearMutants, importSabotaged } from './sourceSabotage.js';
 
 // The page where a stranger asks for an account. The control cases: an address the
@@ -104,7 +105,7 @@ describe('the account route', () => {
     const d = deps(() => true);
     const answer = await handleAccount(post('not an address', { given_name: '"><b>' }), d);
     expect(answer.status).toBe(422);
-    expect(answer.body).toContain('ACCOUNT_ADDRESS_REFUSED');
+    expect(answer.body).toContain(words['account.bad-address']);
     expect(answer.body.match(/aria-invalid/g)).toHaveLength(1);
     expect(answer.body).toContain('value="&quot;&gt;&lt;b&gt;"');
     expect((await handleAccount({ method: 'POST', fields: {} }, d)).status).toBe(422);

@@ -6,11 +6,13 @@ import {
   SignupCapacityError,
   TenantNameTakenError,
 } from 'ghost-platform-portal-data/prospect';
+import { ACCOUNT_RECEIVED, renderAccountForm } from '../src/frontdoor/accountPage.js';
 import { handleDemoRequest } from '../src/frontdoor/demoRequestRoute.js';
 import { handleEnd } from '../src/frontdoor/endRoute.js';
 import { handleProvision } from '../src/frontdoor/provisionRoute.js';
 import { refusalPage } from '../src/frontdoor/refusalPage.js';
 import { handleSignup } from '../src/frontdoor/signupRoute.js';
+import formWords from './fixtures/approvedFormWords.json' with { type: 'json' };
 import words from './fixtures/approvedPageWords.json' with { type: 'json' };
 
 type Key = keyof typeof words;
@@ -66,7 +68,9 @@ const record = async (publicationName?: string, verifiedAddress?: string) =>
 describe('the front door pages say what the owner approved', () => {
   it('asks a signed-out visitor to log in, in the same words on each page', async () => {
     const page = await signUp('GET', undefined, NOBODY);
-    expect(seen(page)).toBe(`${said('login-first.1', 'login-first.2')} Log in Make a log-in`);
+    expect(seen(page)).toBe(
+      `${said('login-first.1', 'login-first.2')} Log in ${words['account.link']}`
+    );
     expect(await record()).toBe(page);
     const form = await handleDemoRequest(
       { method: 'GET', ...NOBODY, fields: {} },
@@ -112,11 +116,22 @@ describe('the front door pages say what the owner approved', () => {
     expect(seen(await signUp('POST', new SignupAlreadyOpenError()))).toBe(
       said('paid-open.1', 'paid-open.2')
     );
-    expect(seen(await signUp('POST'))).toContain(words['paid-thanks.1']);
+    expect(seen(await signUp('POST'))).toBe(said('paid-thanks.1', 'paid-thanks.2'));
   });
 
-  it('says nothing of an invoice while nothing sends one', async () => {
-    expect(await signUp('POST')).toContain('SIGNUP_RECEIVED_BODY');
+  it('asking for a log-in', () => {
+    const form = renderAccountForm();
+    expect(seen(form)).toContain(said('account.heading', 'account.body'));
+    for (const key of ['address', 'given', 'family'] as const) {
+      expect(form).toContain(`<label>${words[`account.${key}`]} <span class="required"`);
+    }
+    expect(seen(form)).toContain(`* ${formWords['form-head.3']}`);
+    expect(form).toContain(`>${words['account.submit']}</button>`);
+    expect(form).toContain(`<a href="/login">${words['account.have']}</a>`);
+    expect(seen(renderAccountForm({}, 'address'))).toContain(words['account.bad-address']);
+    expect(seen(ACCOUNT_RECEIVED)).toBe(
+      said('account.sent.heading', 'account.sent.body', 'account.sent.again')
+    );
   });
 
   it('the page for a full register, with each place to follow behind its logo', async () => {
@@ -146,6 +161,10 @@ describe('the front door pages say what the owner approved', () => {
     const page = refusalPage(code);
     expect(seen(page)).toContain(said(`${key}.1`, `${key}.2`));
     expect(page).not.toContain(code);
+  });
+
+  it('a refusal: too many tries', () => {
+    expect(seen(refusalPage('RATE_LIMITED'))).toContain(words['too-many']);
   });
 
   it('speaks of no logo while the form asks for none', () => {
