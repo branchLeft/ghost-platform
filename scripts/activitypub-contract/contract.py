@@ -104,8 +104,16 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", "/.ghost/activitypub/v1/webhooks/post/unpublished", "Ghost webhook, unsigned"),
     Route("POST", "/.ghost/activitypub/v1/webhooks/post/updated", "Ghost webhook, unsigned"),
     Route("POST", "/.ghost/activitypub/v1/webhooks/post/deleted", "Ghost webhook, unsigned"),
-    Route("POST", "/.ghost/activitypub/pubsub/ghost/push", "queue push route, absent without a configured queue"),
-    Route("POST", "/.ghost/activitypub/pubsub/fedify/push", "queue push route, absent without a configured queue"),
+    Route(
+        "POST",
+        "/.ghost/activitypub/pubsub/ghost/push",
+        "queue push route, absent without a configured queue",
+    ),
+    Route(
+        "POST",
+        "/.ghost/activitypub/pubsub/fedify/push",
+        "queue push route, absent without a configured queue",
+    ),
     Route("GET", "/.ghost/activitypub/local-storage/images/none.png", "stored files"),
 )
 

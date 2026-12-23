@@ -101,10 +101,11 @@ def create_network(name: str, subnets: Sequence[str]) -> None:
                 subnet,
                 name,
             )
-            return
         except DockerError as error:
             if "overlap" not in str(error).lower():
                 raise
+        else:
+            return
     raise DockerError(f"no free subnet for {name} among {', '.join(subnets)}")
 
 

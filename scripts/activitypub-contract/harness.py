@@ -703,7 +703,7 @@ class Harness:
 
         def lookups(domain: str) -> int:
             pattern = re.compile(
-                rf"webfinger\?resource=acct(:|%3A)nobody(@|%40){re.escape(domain)}(?![\w.-])"
+                rf"^\S+ - - .*webfinger\?resource=acct(:|%3A)nobody(@|%40){re.escape(domain)}(?![\w.-])"
             )
             return sum(1 for line in topology.edge_log().splitlines() if pattern.search(line))
 

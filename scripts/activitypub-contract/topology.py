@@ -34,7 +34,7 @@ STORAGE_URL = f"https://{SITE_NAME}/.ghost/activitypub/local-storage"
 EDGE_FEDERATION_PATTERN = r"^/(\.ghost/activitypub/|\.well-known/(webfinger|nodeinfo)$)"
 
 NGINX_CONF = """\
-log_format apc '$remote_addr - - [$time_local] "$request_method $request_uri $server_protocol" $status $host scheme=$scheme to=$upstream_addr';
+log_format apc '$request_method $uri $status $host scheme=$scheme to=$upstream_addr';
 access_log /dev/stdout apc;
 server {
     listen 443 ssl;
