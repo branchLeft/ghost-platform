@@ -470,8 +470,8 @@ def seal(
     run: Runner = run_command,
 ) -> SealedProof:
     """Seals every stored version of one picture into a record in `directory`
-    and returns the proof only after the record is read back. A failed read,
-    listing or check makes no record and raises. Nothing is deleted here."""
+    and returns the proof only after the record is read back. A failure
+    raises, makes no proof, and leaves at most an unproven file."""
     _check_recipient(evidence_recipient)
     _check_directory(directory)
     _check_context(context)

@@ -22,8 +22,10 @@ encrypted record, and proves the record by reading it back from disk.
   read from the store: manifest, names, version ids, kinds, latest flags, sizes,
   SHA-256 and member bytes, and the set of items must be the whole family. Only
   then does it get its final name, ending in `.age`. A difference raises
-  `RecordNotProven`, and any failure or crash before that point leaves the
-  `.unproven` name, so a file that ends in `.age` was proven.
+  `RecordNotProven`. A failed write removes the file, and any later failure or
+  crash leaves the `.unproven` name, so a file that ends in `.age` was proven.
+  Nothing here clears `.unproven` files away: the caller must, or retries fill
+  the disk.
 - `SealedProof` can be made only by `seal`. It holds the SHA-256 of each sealed
   version, so a later step can ask about exactly the bytes that were sealed.
 - `delete_proven` is the only function that deletes. It deletes only a version
