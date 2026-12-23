@@ -328,8 +328,14 @@ ZITADEL_SMTP_PASSWORD_FILE=/path/to/password \
 
 ## Proof against real containers
 
-`local/prove.sh` starts a throwaway Zitadel and PostgreSQL in Docker, then:
-reconciles a two-tenant list and asserts the second run changed nothing and each
+`local/prove.sh` starts a throwaway Zitadel and PostgreSQL in Docker. It first
+rehearses an upgrade on one database: the previous Zitadel version (pinned by
+digest in `prove.sh`) makes the database and a person signs in; that version
+stops; the pinned version starts on the same database with `start-from-setup`,
+login only, as production runs it; then the reconciler's check, a sign-in, a
+password reset and an invitation are proven again (`test-local/upgrade.local.test.ts`).
+The log records how long each first start took. Then it runs the rest, on the
+pinned version: reconciles a two-tenant list and asserts the second run changed nothing and each
 tenant holds `tenant-admin` only; signs real users in through the code-and-PKCE
 flow; checks that Zitadel refuses organisation A's user a token for organisation
 B; and checks that a real console token is refused by the portal check and the

@@ -30,8 +30,11 @@ services:
       retries: 30
 
   zitadel:
-    image: ghcr.io/zitadel/zitadel:v4.19.4@sha256:90a3045b80a2b5b395e1e770302076906af3a5911225af7c464b4f3bd00d0a1b
-    command: start-from-init --masterkeyFromEnv --tlsMode disabled
+    # prove.sh sets PROOF_ZITADEL_IMAGE only for the upgrade rehearsal's first start.
+    image: ${PROOF_ZITADEL_IMAGE:-ghcr.io/zitadel/zitadel:v4.23.2@sha256:4faf6b9c782592d2292f608baa730b9f93d24bba0104d0eb77475e7f6be95323}
+    # Serves on an existing database and runs the setup phase first, as production does.
+    # The first start that creates the database login is compose.init.yml.
+    command: start-from-setup --masterkeyFromEnv --tlsMode disabled
     read_only: true
     tmpfs:
       - /tmp
@@ -58,9 +61,6 @@ services:
       ZITADEL_DATABASE_POSTGRES_USER_USERNAME: zitadel
       ZITADEL_DATABASE_POSTGRES_USER_PASSWORD: ${PROOF_ZITADEL_DB_PASSWORD:?set by prove.sh}
       ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE: disable
-      ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: postgres
-      ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: ${PROOF_DB_PASSWORD:?set by prove.sh}
-      ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE: disable
       ZITADEL_EXTERNALSECURE: 'false'
       ZITADEL_EXTERNALDOMAIN: localhost
       ZITADEL_EXTERNALPORT: ${PROOF_ZITADEL_PORT:-18080}
