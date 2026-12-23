@@ -18,7 +18,7 @@ import type {
   TenantKind,
   TransportSpec,
 } from './descriptor.js';
-import { credentialDomainOf, renderSendingAddress } from './mail.js';
+import { bulkProviderOf, credentialDomainOf, renderSendingAddress } from './mail.js';
 import {
   bareHttpsOrigin,
   mediaBucketName,
@@ -462,7 +462,7 @@ function bulkMailEnvironment(
   const env: Record<string, string | number | boolean> = {
     mail__from: renderSendingAddress(mail.identity, zones),
   };
-  if (mail.enabled) {
+  if (mail.enabled && bulkProviderOf(mail) === 'ours') {
     // A descriptor that names no bulk endpoint keeps the host's own spool.
     env.bulkEmail__mailgun__baseUrl = mail.bulk?.endpoint ?? MAIL_SPOOL_BASE_URL;
     env.bulkEmail__mailgun__domain =
@@ -764,7 +764,7 @@ export function tenantEnvironment(
     // per-tenant key its Mailgun-shaped API takes, so no second secret.
     escaped.mail__options__auth__pass = required('bulkEmailApiKey', secretsFilePath);
   }
-  if (descriptor.mail.enabled) {
+  if (descriptor.mail.enabled && bulkProviderOf(descriptor.mail) === 'ours') {
     escaped.bulkEmail__mailgun__apiKey = requiredKey(
       bulkCredentialKeyOf(descriptor.mail),
       secretsFilePath

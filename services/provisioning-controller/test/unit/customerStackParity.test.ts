@@ -58,7 +58,11 @@ const LIMITS = {
 const ZONES = { demoMailDomain: 'demo.example.test', mediaOrigin: MEDIA_ADDRESS };
 
 /** The register row for this customer: its own slot and folder, and the one shared bucket. */
-const row = (mediaMode: 's3' | 'gateway', mail: boolean): RegisterEntry => ({
+const row = (
+  mediaMode: 's3' | 'gateway',
+  mail: boolean,
+  bulkProvider?: 'ours' | 'customer'
+): RegisterEntry => ({
   tenantId: '22222222-2222-4222-8222-222222222222',
   mediaFolder: FOLDER,
   stateFolder: 'Qm7rWk2sHn4d',
@@ -70,6 +74,7 @@ const row = (mediaMode: 's3' | 'gateway', mail: boolean): RegisterEntry => ({
   backups: false,
   mediaMode,
   imageDigest: `sha256:${'a'.repeat(64)}`,
+  ...(bulkProvider === undefined ? {} : { bulkProvider }),
 });
 
 const FACTS: StackFacts = {
@@ -88,7 +93,11 @@ const FACTS: StackFacts = {
 };
 
 /** render-core's descriptor for the same customer. Only the fields its environment reads are set. */
-function descriptorFor(mediaMode: 's3' | 'gateway', mail: boolean): unknown {
+function descriptorFor(
+  mediaMode: 's3' | 'gateway',
+  mail: boolean,
+  bulkProvider?: 'ours' | 'customer'
+): unknown {
   const media =
     mediaMode === 's3'
       ? {
@@ -125,6 +134,7 @@ function descriptorFor(mediaMode: 's3' | 'gateway', mail: boolean): unknown {
     transport: { kind: 'queue', path: '/var/spool/mail' },
     mail: {
       enabled: mail,
+      ...(bulkProvider === undefined ? {} : { bulkProvider }),
       ceiling: 100,
       estateCeiling: 1000,
       // render-core's `site` identity has no rendered address yet (its own comment says so), so a
@@ -244,12 +254,18 @@ function valuesOf(
 function checkMix(
   mediaMode: 's3' | 'gateway',
   mail: boolean,
-  excused: Record<string, Excused>
+  excused: Record<string, Excused>,
+  bulkProvider?: 'ours' | 'customer'
 ): void {
-  const built = stackFromRow(row(mediaMode, mail), FACTS);
+  const built = stackFromRow(row(mediaMode, mail, bulkProvider), FACTS);
   if (!built.ok) throw new Error(JSON.stringify(built.refusals));
   expect(built.entry.mail).toBe(mail);
-  const rendered = tenantEnvironment(descriptorFor(mediaMode, mail), LIMITS, '/SECRETS', ZONES);
+  const rendered = tenantEnvironment(
+    descriptorFor(mediaMode, mail, bulkProvider),
+    LIMITS,
+    '/SECRETS',
+    ZONES
+  );
 
   const expected = Object.fromEntries(
     Object.entries(excused).map(([key, v]) => [key, { render: v.render, builder: v.builder }])
@@ -273,4 +289,21 @@ describe('customer stack parity: the same customer, built by render-core and by 
   it('gateway media, mail on: every key differs only as listed, with both values', () => {
     checkMix('gateway', true, { ...NOT_BUILT, ...DIFFERENT });
   });
+
+  it.each(['s3', 'gateway'] as const)(
+    '%s media, mail on, customer bulk provider: no bulkEmail__ key on either side, and every key agrees',
+    (mediaMode) => {
+      checkMix(
+        mediaMode,
+        true,
+        { ...NOT_BUILT, ...DIFFERENT, ...(mediaMode === 's3' ? BUILDER_ONLY_FOLDER_PREFIX : {}) },
+        'customer'
+      );
+      const built = stackFromRow(row(mediaMode, true, 'customer'), FACTS);
+      if (!built.ok) throw new Error(JSON.stringify(built.refusals));
+      expect(
+        Object.keys(built.entry.environment).filter((k) => k.startsWith('bulkEmail__'))
+      ).toEqual([]);
+    }
+  );
 });
