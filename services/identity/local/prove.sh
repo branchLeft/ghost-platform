@@ -10,13 +10,19 @@
 # password reset and an invitation are proven again. A probe then starts the previous version on the
 # upgraded database, with nothing restored, and records whether it runs there. The way back is
 # proven next: the copy is restored and the previous version starts on it. The pinned version starts
-# on the restored copy too. The rest of the proof then runs on the pinned version.
+# on the restored copy too. The rest of the proof then runs on the pinned version, on a new and
+# empty instance.
 #
 # Creates no cloud resource and leaves nothing behind (volumes included).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 service="$(dirname "$here")"
+
+# The pinned version, and the one before it, which only the upgrade rehearsal starts. When the
+# first moves to a new version, the second moves to the version production still runs.
+PINNED_IMAGE="ghcr.io/zitadel/zitadel:v4.23.2@sha256:4faf6b9c782592d2292f608baa730b9f93d24bba0104d0eb77475e7f6be95323"
+PREVIOUS_IMAGE="ghcr.io/zitadel/zitadel:v4.19.4@sha256:90a3045b80a2b5b395e1e770302076906af3a5911225af7c464b4f3bd00d0a1b"
 
 PROOF_DB_PASSWORD="$(openssl rand -hex 16)"
 PROOF_ZITADEL_DB_PASSWORD="$(openssl rand -hex 16)"
@@ -31,11 +37,10 @@ chmod 777 "$PROOF_STATE_DIR"
 DATABASE_COPY="$PROOF_STATE_DIR/zitadel-before-upgrade.sql.gz"
 export PROOF_DB_PASSWORD PROOF_ZITADEL_DB_PASSWORD PROOF_MASTERKEY PROOF_ZITADEL_PORT PROOF_STATE_DIR
 export PROOF_SMTP_USER PROOF_SMTP_PASSWORD PROOF_SINK_PORT
+# What every Compose command below reads, unless a start says otherwise for itself.
+export PROOF_ZITADEL_IMAGE="$PINNED_IMAGE" PROOF_ZITADEL_START=start-from-setup
 
 compose=(docker compose -f "$here/compose.yml")
-# The version before the pinned one. Only the upgrade rehearsal starts it.
-previous=("${compose[@]}" -f "$here/compose.previous.yml")
-first_start=("${previous[@]}" -f "$here/compose.init.yml")
 cleanup() {
   "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$PROOF_STATE_DIR"
@@ -74,6 +79,21 @@ wait_ready() {
   exit 1
 }
 
+# The first start of an instance, on the image given: the init phase makes the service's database
+# login, so this is the only start that is handed the database administrator's credential.
+first_start() {
+  PROOF_ZITADEL_IMAGE="$1" PROOF_ZITADEL_START=start-from-init \
+    ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME=postgres \
+    ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD="$PROOF_DB_PASSWORD" \
+    ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE=disable \
+    "${compose[@]}" up --detach
+}
+
+# Starts the previous version on the database that is there.
+start_previous() {
+  PROOF_ZITADEL_IMAGE="$PREVIOUS_IMAGE" "${compose[@]}" up --detach
+}
+
 # Copies the zitadel database the way production's backup does. Run while the previous version is
 # still up, after its person is made, so the copy holds that person.
 copy_database() {
@@ -106,7 +126,7 @@ probe_previous_on_upgraded() {
   PROBE_OK=yes
   # A failed start is an answer too: it is read like a service that never became ready. Inside an
   # `if` condition set -e does not end the script, so both failures reach the branch below.
-  if ! "${previous[@]}" up --detach || ! ready_within 120; then
+  if ! start_previous || ! ready_within 120; then
     echo "probe: the previous version on the upgraded database: did not become ready"
     "${compose[@]}" logs --tail 20 zitadel || true
     echo "probe: the previous version runs correctly on the upgraded database: no"
@@ -134,16 +154,25 @@ restore_copy() {
 # The previous version starts on the restored copy. The person made before the upgrade signs in, the
 # person invited after the upgrade is gone, and so is the person invited during the probe.
 go_back_on_copy() {
-  "${previous[@]}" up --detach
+  start_previous
   wait_ready "previous version on the restored copy" 90
   PROOF_UPGRADE_PHASE=back pnpm exec vitest run --config vitest.local.config.ts test-local/upgrade.local.test.ts
 }
 
-# The pinned version starts on the restored copy, so the rest of the proof runs on it again.
+# The pinned version starts on the restored copy: the same upgrade, a second time.
 start_pinned_on_copy() {
   "${compose[@]}" stop zitadel
   "${compose[@]}" up --detach
   wait_ready "pinned version on the restored copy" 90
+}
+
+# A new and empty instance of the pinned version, for the proof that needs one nobody has set up
+# (test-local/sequencer.ts). Nothing of the rehearsal stays: not the database, nor its state files.
+start_pinned_blank() {
+  "${compose[@]}" down --volumes --remove-orphans
+  find "$PROOF_STATE_DIR" -mindepth 1 -delete
+  first_start "$PINNED_IMAGE"
+  wait_ready "pinned version, first start"
 }
 
 export ZITADEL_URL="http://localhost:${PROOF_ZITADEL_PORT}"
@@ -151,17 +180,28 @@ export ZITADEL_TOKEN_FILE="$PROOF_STATE_DIR/reconciler.pat"
 cd "$service"
 
 # 1. The previous version makes the database: its first start, with the init phase.
-"${first_start[@]}" up --detach
+first_start "$PREVIOUS_IMAGE"
 wait_ready "previous version, first start"
 PROOF_UPGRADE_PHASE=before pnpm exec vitest run --config vitest.local.config.ts test-local/upgrade.local.test.ts
 copy_database
 
 # 2. The pinned version starts on that database, login only, with start-from-setup.
-"${first_start[@]}" stop zitadel
+"${compose[@]}" stop zitadel
 "${compose[@]}" up --detach
 wait_ready "pinned version, start-from-setup"
 
-# The service's own database login is not a superuser, and the start above had no administrator credential.
+# That start held no administrator credential, and the service's own database login is not a superuser.
+# Only the names of the settings the container was given are read, never a value.
+container_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$("${compose[@]}" ps --quiet zitadel)" | sed -n 's/=.*//p')"
+if ! grep -qx ZITADEL_DATABASE_POSTGRES_USER_USERNAME <<<"$container_env"; then
+  echo "the settings of the pinned version's container could not be read" >&2
+  exit 1
+fi
+if grep -q '^ZITADEL_DATABASE_POSTGRES_ADMIN_' <<<"$container_env"; then
+  echo "the upgrade's start was handed a database administrator credential" >&2
+  exit 1
+fi
+echo "the upgrade's start held no database administrator credential"
 role_super="$("${compose[@]}" exec -T db psql -U postgres -d zitadel -tAc "select rolsuper from pg_roles where rolname = 'zitadel'")"
 if [ "$(printf '%s' "$role_super" | tr -d '[:space:]')" != f ]; then
   echo "the service's database login is a superuser" >&2
@@ -179,5 +219,6 @@ go_back_on_copy
 # 4. The pinned version starts again on the restored copy, so upgrading a second time is proven too.
 start_pinned_on_copy
 
-# 5. The rest of the proof, on the pinned version.
+# 5. The rest of the proof, on a new and empty instance of the pinned version.
+start_pinned_blank
 pnpm exec vitest run --config vitest.local.config.ts "$@"
