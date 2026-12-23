@@ -607,6 +607,51 @@
       "reason": "No fix: Grype 0.121.1, checked 2026-12-12, reports a Debian decision not to fix for libc6 2.41-12+deb13u6 (CVE-2026-146838) in the base debian:trixie-slim@sha256:a72b4433 of the recovery image, which carries no Python after its build step. Run by an operator on a decrypted dump: user 10001, command bash, no port, no service, and the only programs used are mysql, mysqldump, mysqlbinlog and age. No untrusted input reaches this package. Revisit when Debian ships a fix.",
       "granted": "2026-12-12",
       "expires": "2027-01-08"
+    },
+    {
+      "vulnerability": "GHSA-wp8c-jm64-5g84",
+      "package": "parse5",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "reason": "CVE-2026-133245. The copy is in the image, but by reading Ghost's code it is not loaded: Ghost uses cheerio/slim, which leaves parse5 out. Fixed only in parse5 8.1.1, which cheerio 1.2.0, the newest cheerio, does not accept. Revisit when a cheerio release takes it and Ghost ships that cheerio.",
+      "granted": "2026-12-23",
+      "expires": "2027-01-22",
+      "held-by": {
+        "product": "Ghost",
+        "version": "6.85.1",
+        "package-version": "7.3.0",
+        "checked": "2026-12-22",
+        "evidence": "https://github.com/TryGhost/Ghost/blob/v6.85.1/pnpm-lock.yaml"
+      }
+    },
+    {
+      "vulnerability": "GHSA-42h4-gpjh-8xhf",
+      "package": "domutils",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "reason": "CVE-2026-145165. Ghost loads this copy when it reads outside pages, for link previews and mentions; a page built for it can keep one site's process busy. It gives no access to data. Fixed only in domutils 4.1.0, which cheerio 1.2.0, the newest cheerio, does not accept. Revisit when a cheerio release takes it and Ghost ships that cheerio.",
+      "granted": "2026-12-23",
+      "expires": "2027-01-22",
+      "held-by": {
+        "product": "Ghost",
+        "version": "6.85.1",
+        "package-version": "3.2.2",
+        "checked": "2026-12-22",
+        "evidence": "https://github.com/TryGhost/Ghost/blob/v6.85.1/pnpm-lock.yaml"
+      }
+    },
+    {
+      "vulnerability": "GHSA-67qx-9g9r-35qr",
+      "package": "domutils",
+      "image": "ghcr.io/branchleft/ghost-tenant",
+      "reason": "CVE-2026-145164. The flaw is in reading RSS or Atom feeds with getFeed(); Ghost's own code and its libraries' sources do not call it or parseFeed() (searched 2026-12-22). Fixed only in domutils 4.1.0, which cheerio 1.2.0, the newest cheerio, does not accept. Revisit when a cheerio release takes it and Ghost ships that cheerio.",
+      "granted": "2026-12-23",
+      "expires": "2027-01-22",
+      "held-by": {
+        "product": "Ghost",
+        "version": "6.85.1",
+        "package-version": "3.2.2",
+        "checked": "2026-12-22",
+        "evidence": "https://github.com/TryGhost/Ghost/blob/v6.85.1/pnpm-lock.yaml"
+      }
     }
   ]
 }
