@@ -142,7 +142,7 @@ describe('migration 0032', () => {
         .orderBy(oldTenantRegister.tenantId);
       expect(before.length).toBeGreaterThanOrEqual(3);
 
-      // The real migrator, over the full folder: applies 0032 and 0033, and nothing before.
+      // The real migrator, over the full folder: applies 0032 and what follows it.
       await migrateSchema(pre, { migrationsTable: '__pre0032_migrations' });
 
       const after = await db

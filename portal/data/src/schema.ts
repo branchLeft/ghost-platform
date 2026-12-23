@@ -260,8 +260,7 @@ export const account = portal
       createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       // What ties a sign-up to the identity that made it: the SHA-256 of the sign-in
       // subject, lower-case hex, the same digest the `pending:` placeholder carries.
-      // Unique, so each identity holds one open sign-up even after a later job replaces
-      // the placeholder with the real organisation id. Null for an account no sign-up
+      // Unique, so each identity holds one open sign-up. Null for an account no sign-up
       // made, and null again once the tenant's erasure reaches key_destroyed.
       signupKey: text('signup_key'),
     },
