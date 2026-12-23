@@ -194,6 +194,11 @@ portal/data/test/prospectRole.test.ts
 # missing or broken list of approvals, and puts a changed copy of the function in place to prove
 # its test goes red. Every statement is the thing being proven, never the ORM.
 portal/data/test/eraseUnapproved.test.ts
+
+# Test of the console's count of unfinished erasures: as an administrator it puts erasure
+# requests and owed rows in the database with raw statements, takes them out again, and
+# compares what the console counts. The raw statements are the fixture, never the ORM.
+portal/apps/test/erasuresWaiting.test.ts
 # Test of the sign-up's own words: it calls the four-argument accept_signup past the code's
 # checks to prove the table refuses, reads the roles' privileges from the catalog, signs up as
 # the release in service does, and replaces erase_tenant_history with a copy that has one step
