@@ -2904,7 +2904,15 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_end_request_pkey PRIMARY KEY (demo_id)',
       'index portal.demo_end_request_pkey CREATE UNIQUE INDEX demo_end_request_pkey ON ' +
         'portal.demo_end_request USING btree (demo_id)',
-      'trigger demo_end_request_held_guard CREATE TRIGGER demo_end_request_held_guard BEFORE INSERT ON portal.demo_end_request FOR EACH ROW EXECUTE FUNCTION portal.demo_end_request_held_guard()',
+    ],
+    // The hold's pre-check (0040) is an extra before that migration, so a server at 0039 verifies.
+    added: [
+      {
+        since: DEMO_HOLD,
+        lines: [
+          'trigger demo_end_request_held_guard CREATE TRIGGER demo_end_request_held_guard BEFORE INSERT ON portal.demo_end_request FOR EACH ROW EXECUTE FUNCTION portal.demo_end_request_held_guard()',
+        ],
+      },
     ],
   },
   'portal.demo_upgrade_hold': {
