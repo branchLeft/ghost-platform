@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeStorageBase } from '../helpers/fake-storage-base.mjs';
 import {
   FakeWrappedAdapter,
@@ -85,13 +85,21 @@ let tmpDir: string;
 let quarantinePath: string;
 
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
   tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'recheck-test-'));
   quarantinePath = path.join(tmpDir, 'quarantine');
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
+
+// The clock stands still until a test moves it, so two answers are never in
+// the same millisecond by chance.
+function later(): void {
+  vi.setSystemTime(Date.now() + 1000);
+}
 
 function build(): Built {
   const logged: string[] = [];
@@ -172,7 +180,9 @@ describe('the copy ledger records when a copy was last asked about', () => {
   it('lists the oldest answer first, and a copy with no answer before any', async () => {
     const { adapter } = build();
     await adapter.saveRaw(PROCESSED.bytes, PROCESSED.key);
+    later();
     await adapter.saveRaw(OTHER.bytes, OTHER.key);
+    later();
     // Ask the first one again: it moves behind the second.
     expect(
       await adapter.recheckCopy({ path: PROCESSED.key, digest: digestBytes(PROCESSED.bytes) })
@@ -195,7 +205,9 @@ describe('recheckCopy answers as an upload does', () => {
   it('clean: no match, askedAt is set, and the copy goes to the back of the queue', async () => {
     const { adapter } = build();
     await adapter.saveRaw(OTHER.bytes, OTHER.key);
+    later();
     await adapter.saveRaw(PROCESSED.bytes, PROCESSED.key);
+    later();
     const before = (await copyOf(OTHER.key))?.askedAt;
     const answer = await adapter.recheckCopy({
       path: OTHER.key,
@@ -204,7 +216,7 @@ describe('recheckCopy answers as an upload does', () => {
     expect(answer).toBe('clean');
     const after = (await copyOf(OTHER.key))?.askedAt;
     expect(typeof after).toBe('string');
-    expect(Date.parse(after ?? '')).toBeGreaterThanOrEqual(Date.parse(before ?? ''));
+    expect(Date.parse(after ?? '')).toBeGreaterThan(Date.parse(before ?? ''));
     expect(await adapter.exists(path.posix.basename(OTHER.key), DAY)).toBe(true);
     expect(adapter.copiesToRecheck().map((c) => c.path)).toEqual([PROCESSED.key, OTHER.key]);
   });
@@ -229,11 +241,14 @@ describe('recheckCopy answers as an upload does', () => {
     const digest = digestBytes(OTHER.bytes);
     const { adapter, verdicts } = build();
     await adapter.saveRaw(OTHER.bytes, OTHER.key);
+    later();
     await adapter.saveRaw(PROCESSED.bytes, PROCESSED.key);
+    later();
     // Unavailable only now, after the copy is stored: at upload it would be held.
     verdicts.unavailable.add(digest);
     const ledgerBefore = await ledgers();
     const queueBefore = adapter.copiesToRecheck().map((c) => c.path);
+    expect(queueBefore).toEqual([OTHER.key, PROCESSED.key]);
     expect(await adapter.recheckCopy({ path: OTHER.key, digest })).toBe('no-answer');
     expect(adapter.copiesToRecheck().map((c) => c.path)).toEqual(queueBefore);
     expect(await adapter.exists(path.posix.basename(OTHER.key), DAY)).toBe(true);
@@ -257,7 +272,9 @@ describe('recheckCopy answers as an upload does', () => {
   it('unreadable: a copy deleted meanwhile changes nothing', async () => {
     const { adapter } = build();
     await adapter.saveRaw(OTHER.bytes, OTHER.key);
+    later();
     await adapter.saveRaw(PROCESSED.bytes, PROCESSED.key);
+    later();
     const askedBefore = (await copyOf(OTHER.key))?.askedAt;
     adapter.wrapped.files.delete(OTHER.key);
     const answer = await adapter.recheckCopy({ path: OTHER.key, digest: digestBytes(OTHER.bytes) });
