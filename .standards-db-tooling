@@ -198,6 +198,11 @@ portal/data/test/signupSiteWords.test.ts
 # a rolled-back transaction, to prove the read then widens, and reads the
 # table's grants and policies back from the catalog.
 portal/data/test/prospectStatusRead.test.ts
+
+# Test of the look login's boundary: as an administrator it creates the look role,
+# grants it and alters it inside a rolled-back or dropped role, to prove the provisioning
+# check refuses each extra membership and attribute, and reads the result back.
+portal/data/test/lookLogin.test.ts
 # The rollback proof: reads the column catalogue of a throwaway MySQL that a
 # candidate image has migrated, to compare it with the old image's schema.
 rollback-proof/live-schema.mjs
