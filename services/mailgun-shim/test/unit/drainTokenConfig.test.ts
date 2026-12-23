@@ -37,7 +37,9 @@ describe('drain token configuration', () => {
   });
 
   it('treats an empty SHIM_DRAIN_TOKEN as unset, so the hash alone is accepted', () => {
-    expect(loadConfig({ ...base, SHIM_DRAIN_TOKEN: '', SHIM_DRAIN_TOKEN_SHA256: DIGEST }).drainToken).toEqual({
+    expect(
+      loadConfig({ ...base, SHIM_DRAIN_TOKEN: '', SHIM_DRAIN_TOKEN_SHA256: DIGEST }).drainToken
+    ).toEqual({
       sha256: DIGEST,
     });
   });
@@ -48,14 +50,17 @@ describe('drain token configuration', () => {
     ['uppercase hex', DIGEST.toUpperCase()],
     ['not hex', `${'z'.repeat(64)}`],
     ['the raw token in the hash variable', RAW],
-  ])('refuses a SHIM_DRAIN_TOKEN_SHA256 that is %s, naming the variable and printing no value', (_label, value) => {
-    let message = '';
-    try {
-      loadConfig({ ...base, SHIM_DRAIN_TOKEN_SHA256: value });
-    } catch (err) {
-      message = (err as Error).message;
+  ])(
+    'refuses a SHIM_DRAIN_TOKEN_SHA256 that is %s, naming the variable and printing no value',
+    (_label, value) => {
+      let message = '';
+      try {
+        loadConfig({ ...base, SHIM_DRAIN_TOKEN_SHA256: value });
+      } catch (err) {
+        message = (err as Error).message;
+      }
+      expect(message).toMatch(/SHIM_DRAIN_TOKEN_SHA256/);
+      expect(message).not.toContain(value);
     }
-    expect(message).toMatch(/SHIM_DRAIN_TOKEN_SHA256/);
-    expect(message).not.toContain(value);
-  });
+  );
 });
