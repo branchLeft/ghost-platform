@@ -313,6 +313,17 @@ function tokenKeyOf(form: MailSpoolHostForm): string {
 
 function header(form: MailSpoolHostForm): string {
   const tokenKey = tokenKeyOf(form);
+  const secretLines =
+    form === 'customer'
+      ? [
+          `# \`\${${tokenKey}}\` is the SHA-256 of the drain token, written into`,
+          `# ${MAIL_SPOOL_SECRETS_PATH} by this host's delivery. The token itself`,
+          '# is never on this host.',
+        ]
+      : [
+          `# \`\${${tokenKey}}\` comes from ${MAIL_SPOOL_SECRETS_PATH},`,
+          '# root-owned 0600 and written by an operator alone.',
+        ];
   return [
     `# The host's one mail spool, deployed as \`${MAIL_SPOOL_STACK}\` under`,
     `# /opt/branchleft/${MAIL_SPOOL_STACK}.`,
@@ -321,8 +332,7 @@ function header(form: MailSpoolHostForm): string {
     '# the host: the networks and the one published port below are what keep',
     '# queued mail on this host, and a file that drops one still starts.',
     '#',
-    `# \`\${${tokenKey}}\` comes from ${MAIL_SPOOL_SECRETS_PATH},`,
-    '# root-owned 0600 and written by an operator alone.',
+    ...secretLines,
   ].join('\n');
 }
 

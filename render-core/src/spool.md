@@ -47,8 +47,9 @@ bytes. The demo host's file is `render-core/test/golden/mail-spool-compose.demo1
 - **`customer`** (the customers' host, `render-core/test/golden/mail-spool-compose.appt1.yml`).
   The file lists every slot number from `MAIL_SPOOL_CUSTOMER_FIRST_UID` (30000)
   to `MAIL_SPOOL_CUSTOMER_LAST_UID` (30063), each network `internal: true` with a
-  fixed `/29`. The drain token is `SHIM_DRAIN_TOKEN_SHA256`, the SHA-256 of the
-  token, held in the same root-owned env file as the token itself.
+  fixed `/29`. The drain token is `SHIM_DRAIN_TOKEN_SHA256`: the SHA-256 of the
+  token, written into the host's root-owned env file by the host's delivery.
+  The token itself is never on this host.
 
 The customer range is a function of the slot number alone, so a network never
 moves when the list changes: 30000 gets `10.231.204.0/29`, 30001 gets
