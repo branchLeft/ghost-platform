@@ -14,9 +14,10 @@ const MIGRATION = readFileSync(
   new URL('../drizzle/0040_demo_upgrade_hold.sql', import.meta.url),
   'utf8'
 );
-const FROZEN = /CREATE OR REPLACE FUNCTION "portal"\."demo_upgrade_hold_frozen"[\s\S]*?\n\$\$;/.exec(
-  MIGRATION
-)?.[0];
+const FROZEN =
+  /CREATE OR REPLACE FUNCTION "portal"\."demo_upgrade_hold_frozen"[\s\S]*?\n\$\$;/.exec(
+    MIGRATION
+  )?.[0];
 
 let fx: Fixture;
 let owner: OwnerDb;
@@ -43,14 +44,15 @@ afterEach(async () => {
   try {
     await client.query('SET session_replication_role = replica');
     for (const who of made.splice(0)) {
-      await client.query('DELETE FROM portal.demo_upgrade_hold WHERE tenant_id = $1', [who.tenantId]);
-      await client.query('DELETE FROM portal.tenant_erasure_request WHERE tenant_id = $1', [who.tenantId]);
+      await client.query('DELETE FROM portal.demo_upgrade_hold WHERE tenant_id = $1', [
+        who.tenantId,
+      ]);
+      await client.query('DELETE FROM portal.tenant_erasure_request WHERE tenant_id = $1', [
+        who.tenantId,
+      ]);
       await client.query('DELETE FROM portal.erasure_owed WHERE signup_key = $1', [who.signupKey]);
       await client.query('DELETE FROM portal.tenant_register WHERE tenant_id = $1', [who.tenantId]);
-      await client.query(
-        'DELETE FROM portal.account WHERE signup_key = $1',
-        [who.signupKey]
-      );
+      await client.query('DELETE FROM portal.account WHERE signup_key = $1', [who.signupKey]);
     }
   } finally {
     client.release();
@@ -71,7 +73,10 @@ async function signedUp(age: string): Promise<string> {
       WHERE r.tenant_id = $1`,
     [made1.tenantId]
   );
-  made.push({ tenantId: made1.tenantId, signupKey: (key.rows[0] as { signup_key: string }).signup_key });
+  made.push({
+    tenantId: made1.tenantId,
+    signupKey: (key.rows[0] as { signup_key: string }).signup_key,
+  });
   return made1.tenantId;
 }
 

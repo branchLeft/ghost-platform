@@ -213,9 +213,7 @@ export class TenantDb {
    */
   async holdForUpgrade(scope: TenantScope): Promise<{ holdId: string; created: boolean }> {
     return this.run(scope, async (tx) => {
-      const [register] = await tx
-        .select({ demoId: tenantRegister.demoId })
-        .from(tenantRegister);
+      const [register] = await tx.select({ demoId: tenantRegister.demoId }).from(tenantRegister);
       if (register === undefined || register.demoId === null) {
         throw new UpgradeHoldRefusedError('not-a-trial');
       }
@@ -323,9 +321,7 @@ export class TenantDb {
     try {
       const inserted = await this.run(scope, async (tx) => {
         // M2: the demo's lock first, so a hold being written and this erasure cannot interleave.
-        const [register] = await tx
-          .select({ demoId: tenantRegister.demoId })
-          .from(tenantRegister);
+        const [register] = await tx.select({ demoId: tenantRegister.demoId }).from(tenantRegister);
         if (register?.demoId) await lockDemoHold(tx, register.demoId);
         const rows = await tx
           .insert(tenantErasureRequest)

@@ -160,7 +160,7 @@ describe('a hold and a sweep that meet', () => {
 });
 
 describe('the hold ends only by a named reason', () => {
-  it('the customer\'s erasure request ends the open hold, named erasure-requested, in the same transaction', async () => {
+  it("the customer's erasure request ends the open hold, named erasure-requested, in the same transaction", async () => {
     const { demoId, tenantId } = await trialWithTermStartedDaysAgo(8);
     const holdId = await holdOf(demoId, tenantId);
     expect(await new TenantDb(fx.tenant).requestOwnErasure(bindTenant(tenantId))).toBe(true);
@@ -173,7 +173,7 @@ describe('the hold ends only by a named reason', () => {
     expect(await provisioner.expireIfDue(demoId)).toBe(true);
   });
 
-  it('the customer\'s own release names controller-not-recorded, and a second release is left as it is', async () => {
+  it("the customer's own release names controller-not-recorded, and a second release is left as it is", async () => {
     const { demoId, tenantId } = await trialWithTermStartedDaysAgo(8);
     const holdId = await holdOf(demoId, tenantId);
     const db = new TenantDb(fx.tenant);
@@ -188,7 +188,7 @@ describe('the hold ends only by a named reason', () => {
     ]);
   });
 
-  it('the customer\'s login cannot name promotion-recorded: only the controller\'s mark writes it', async () => {
+  it("the customer's login cannot name promotion-recorded: only the controller's mark writes it", async () => {
     const { demoId, tenantId } = await trialWithTermStartedDaysAgo(8);
     const holdId = await holdOf(demoId, tenantId);
     await expect(

@@ -118,7 +118,9 @@ describe('the insert shape of portal.demo_upgrade_hold', () => {
   it('is exactly the columns the manifest grants the tenant role INSERT on', () => {
     const grants = manifest(17, 'portal')
       .find((object) => object.identity === 'portal.demo_upgrade_hold')!
-      .grants.filter((grant) => grant.grantee === 'tenantRole' && grant.privileges.includes('INSERT'));
+      .grants.filter(
+        (grant) => grant.grantee === 'tenantRole' && grant.privileges.includes('INSERT')
+      );
     expect(grants).toHaveLength(1);
     expect([...grants[0]!.columns!].sort()).toEqual(names(demoUpgradeHoldInsert));
   });

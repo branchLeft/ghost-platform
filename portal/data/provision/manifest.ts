@@ -1772,7 +1772,14 @@ export const POLICIES: readonly PolicyEntry[] = [
     'null',
     'provisionerRole'
   ),
-  policy('portal.demo_upgrade_hold', 'tenant_isolation', DEMO_HOLD, '*', `(${BOUND})`, `(${BOUND})`),
+  policy(
+    'portal.demo_upgrade_hold',
+    'tenant_isolation',
+    DEMO_HOLD,
+    '*',
+    `(${BOUND})`,
+    `(${BOUND})`
+  ),
   policy(
     'portal.demo_upgrade_hold',
     'provisioner_read',
@@ -1782,15 +1789,7 @@ export const POLICIES: readonly PolicyEntry[] = [
     'null',
     'provisionerRole'
   ),
-  policy(
-    'portal.demo_upgrade_hold',
-    'owner_read',
-    DEMO_HOLD,
-    'r',
-    'true',
-    'null',
-    'ownerRole'
-  ),
+  policy('portal.demo_upgrade_hold', 'owner_read', DEMO_HOLD, 'r', 'true', 'null', 'ownerRole'),
   policy(
     'portal.support_access_reading',
     'tenant_isolation',
