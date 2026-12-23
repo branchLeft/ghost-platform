@@ -1,0 +1,446 @@
+"""Tests for seal_matched_picture.py. The record tests use the real age and
+age-keygen; they skip with a message when the tools are absent, and fail when
+the CI variable is set. The store is in memory and the picture bytes are
+generated patterns. No key or identity is printed. See seal_matched_picture.md.
+"""
+
+from __future__ import annotations
+
+import datetime
+import io
+import os
+import pathlib
+import re
+import shutil
+import stat
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from collections.abc import Callable, Mapping, Sequence
+from unittest import mock
+
+import erase_tenant_media as em
+import seal_matched_picture as sm
+
+FOLDER = "folderaaaaaaaaaa1"
+BUCKET = "shard-one"
+IMAGES = f"{FOLDER}/content/images/"
+OBJECT = f"{IMAGES}2026/12/photo.png"
+REGISTER = [em.RegisteredTenant("tenant-a", FOLDER, BUCKET)]
+CONTEXT: Mapping[str, object] = {"match_class": "exact", "source": "upload", "tier": 1}
+WHEN = datetime.datetime(2026, 12, 23, 1, 2, 3, tzinfo=datetime.UTC)
+KEYGEN_ARGV0 = "age-keygen"
+
+
+def clock() -> datetime.datetime:
+    return WHEN
+
+
+def pattern(seed: int, size: int) -> bytes:
+    return bytes((seed + index) % 256 for index in range(size))
+
+
+def version(key: str, version_id: str, latest: bool = False) -> em.ObjectVersion:
+    return em.ObjectVersion(key, version_id, "version", latest)
+
+
+def marker(key: str, version_id: str) -> em.ObjectVersion:
+    return em.ObjectVersion(key, version_id, "delete_marker", False)
+
+
+FAMILY_KEYS = {
+    version(OBJECT, "v2", True),
+    version(OBJECT, "v1"),
+    version(f"{IMAGES}2026/12/photo_o.png", "o1"),
+    version(f"{IMAGES}size/w600/2026/12/photo.png", "s1"),
+    version(f"{IMAGES}size/w600/format/webp/2026/12/photo.png", "f1"),
+    marker(OBJECT, "m1"),
+}
+OTHERS = {
+    version(f"{IMAGES}2026/12/photo-2.png", "x1"),
+    version(f"{IMAGES}2026/12/my-photo.png", "x2"),
+    version(f"{IMAGES}2026/11/photo.png", "x3"),
+    version(f"{FOLDER}/content/files/photo.png", "x4"),
+}
+
+
+class FakeStore:
+    """A versioned store in memory. Records deletions and reads."""
+
+    def __init__(self, objects: Mapping[em.ObjectVersion, bytes]) -> None:
+        self.objects = dict(objects)
+        self.deleted: list[em.ObjectVersion] = []
+        self.reads = 0
+        self.fail_read_at: int | None = None
+        self.on_first_read: Callable[[], None] | None = None
+
+    def list_versions(self, prefix: str) -> list[em.ObjectVersion]:
+        return sorted(v for v in self.objects if v.key.startswith(prefix))
+
+    def delete_version(self, version_: em.ObjectVersion) -> None:
+        self.deleted.append(version_)
+
+    def read_version(self, version_: em.ObjectVersion) -> bytes:
+        self.reads += 1
+        if self.on_first_read is not None and self.reads == 1:
+            self.on_first_read()
+        if self.fail_read_at == self.reads:
+            raise em.StoreError("read failed", 500)
+        return self.objects[version_]
+
+
+def standard_store() -> FakeStore:
+    objects: dict[em.ObjectVersion, bytes] = {}
+    for index, key in enumerate(sorted(FAMILY_KEYS | OTHERS, key=lambda v: (v.key, v.version_id))):
+        objects[key] = pattern(index, 40 + index) if key.kind == "version" else b""
+    return FakeStore(objects)
+
+
+def family_of(store: FakeStore) -> list[em.ObjectVersion]:
+    return sm.family_versions(store.list_versions(em.folder_prefix(FOLDER)), FOLDER, OBJECT)
+
+
+def retar(tar_bytes: bytes, change: Callable[[str, bytes], bytes]) -> bytes:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as source:
+        with tarfile.open(fileobj=out, mode="w") as target:
+            for info in source.getmembers():
+                handle = source.extractfile(info)
+                if handle is None:
+                    raise AssertionError("a member has no data")
+                data = change(info.name, handle.read())
+                new = tarfile.TarInfo(info.name)
+                new.size = len(data)
+                new.mode = info.mode
+                target.addfile(new, io.BytesIO(data))
+    return out.getvalue()
+
+
+def flip_first_byte(data: bytes) -> bytes:
+    return bytes([data[0] ^ 1]) + data[1:] if data else data
+
+
+class Runner:
+    """Runs the real tools and records every argv. Can edit the bytes going into
+    encryption or coming out of decryption, to test the checks."""
+
+    def __init__(
+        self,
+        *,
+        edit_encrypt_input: Callable[[bytes], bytes] | None = None,
+        edit_decrypted: Callable[[bytes], bytes] | None = None,
+    ) -> None:
+        self.argvs: list[list[str]] = []
+        self.identities: list[bytes] = []
+        self.edit_encrypt_input = edit_encrypt_input
+        self.edit_decrypted = edit_decrypted
+
+    def __call__(self, argv: Sequence[str], stdin: bytes) -> bytes:
+        self.argvs.append(list(argv))
+        if len(argv) > 1 and argv[1] == "-r" and self.edit_encrypt_input is not None:
+            stdin = self.edit_encrypt_input(stdin)
+        out = sm.run_command(argv, stdin)
+        if len(argv) > 1 and argv[1] == "-d" and self.edit_decrypted is not None:
+            out = self.edit_decrypted(out)
+        if argv[0] == KEYGEN_ARGV0:
+            self.identities.append(out)
+        return out
+
+
+FAKE_RECIPIENT = "age1" + "q" * 58
+
+
+class SealRefusalTests(unittest.TestCase):
+    """Rules that refuse before any record is made. These need no age."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.directory, True)
+
+    def seal(
+        self,
+        store: FakeStore,
+        *,
+        evidence_recipient: str = FAKE_RECIPIENT,
+        directory: str | None = None,
+        context: Mapping[str, object] = CONTEXT,
+        when: Callable[[], datetime.datetime] = clock,
+    ) -> sm.SealedProof:
+        return sm.seal(
+            store=store,
+            register=REGISTER,
+            folder=FOLDER,
+            bucket=BUCKET,
+            object_key=OBJECT,
+            context=context,
+            evidence_recipient=evidence_recipient,
+            directory=self.directory if directory is None else directory,
+            clock=when,
+            run=Runner(),
+        )
+
+    def test_family_is_exact_and_matches_the_adapter_naming(self) -> None:
+        store = standard_store()
+        found = set(family_of(store))
+        self.assertEqual(found, FAMILY_KEYS)
+        self.assertFalse(found & OTHERS)
+
+    def test_original_given_gives_the_same_family(self) -> None:
+        store = standard_store()
+        found = sm.family_versions(store.list_versions(em.folder_prefix(FOLDER)), FOLDER, f"{IMAGES}2026/12/photo_o.png")
+        self.assertEqual(set(found), FAMILY_KEYS)
+
+    def test_family_key_takes_off_size_format_and_original(self) -> None:
+        self.assertEqual(sm.family_key("2026/12/photo_o.png"), "2026/12/photo.png")
+        self.assertEqual(sm.family_key("size/w600/format/webp/2026/12/photo.png"), "2026/12/photo.png")
+        self.assertEqual(sm.family_key("size/w600/2026/12/a.b.png"), "2026/12/a.b.png")
+        self.assertEqual(sm.family_key(".hidden"), ".hidden")
+        self.assertEqual(sm.family_key("2026/12/photo.png"), "2026/12/photo.png")
+
+    def test_object_outside_images_is_refused(self) -> None:
+        with self.assertRaises(em.Refusal):
+            sm.family_versions([], FOLDER, f"{FOLDER}/content/files/a.png")
+
+    def test_empty_family_is_refused_and_nothing_is_read(self) -> None:
+        store = FakeStore({version(f"{IMAGES}size/w600/2026/12/photo.png", "s1"): b"x"})
+        with self.assertRaises(em.Refusal):
+            self.seal(store)
+        self.assertEqual(store.reads, 0)
+        self.assertEqual(os.listdir(self.directory), [])
+
+    def test_null_and_empty_version_ids_are_refused(self) -> None:
+        for bad in ("null", ""):
+            store = standard_store()
+            store.objects[version(OBJECT, bad)] = b"x"
+            with self.assertRaises(em.Refusal):
+                self.seal(store)
+            self.assertEqual(store.reads, 0)
+
+    def test_read_failure_at_third_version_gives_no_proof_and_deletes_nothing(self) -> None:
+        store = standard_store()
+        store.fail_read_at = 3
+        with self.assertRaises(em.StoreError):
+            self.seal(store)
+        self.assertEqual(store.deleted, [])
+        self.assertEqual(os.listdir(self.directory), [])
+
+    def test_held_bytes_over_the_cap_refuse_with_no_record(self) -> None:
+        store = standard_store()
+        with mock.patch.object(sm, "MAX_HELD_BYTES", 100):
+            with self.assertRaises(em.Refusal):
+                self.seal(store)
+        self.assertEqual(os.listdir(self.directory), [])
+
+    def test_evidence_recipient_must_be_one_age_key(self) -> None:
+        store = standard_store()
+        for bad in ("", "age1short", "AGE1" + "q" * 58, "age1" + "b" * 58, "x" + "age1" + "q" * 58, "age1" + "q" * 58 + "\n"):
+            with self.assertRaises(em.Refusal):
+                self.seal(store, evidence_recipient=bad)
+        self.assertEqual(store.reads, 0)
+
+    def test_directory_must_be_private_and_real(self) -> None:
+        store = standard_store()
+        parent = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, parent, True)
+        link = os.path.join(parent, "link")
+        os.symlink(self.directory, link)
+        for bad in (link, os.path.join(self.directory, "missing")):
+            with self.assertRaises(em.Refusal):
+                self.seal(store, directory=bad)
+        os.chmod(self.directory, 0o750)
+        with self.assertRaises(em.Refusal):
+            self.seal(store)
+        os.chmod(self.directory, 0o700)
+        self.assertEqual(stat.S_IMODE(os.lstat(self.directory).st_mode), 0o700)
+
+    def test_context_must_be_json(self) -> None:
+        with self.assertRaises(em.Refusal):
+            self.seal(standard_store(), context={"when": object()})
+
+    def test_clock_without_zone_is_refused(self) -> None:
+        with self.assertRaises(em.Refusal):
+            self.seal(standard_store(), when=lambda: datetime.datetime(2026, 1, 1))
+
+
+def _require_age() -> None:
+    if shutil.which("age") is None or shutil.which("age-keygen") is None:
+        message = "age and age-keygen are not on PATH"
+        if os.environ.get("CI"):
+            raise AssertionError(message)
+        raise unittest.SkipTest(message)
+
+
+class SealedRecordTests(unittest.TestCase):
+    """Record tests against the real age. Built in setUp so a missing tool
+    skips, or fails under CI, before anything else runs."""
+
+    def setUp(self) -> None:
+        _require_age()
+        self.keys = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.keys, True)
+        self.directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.directory, True)
+        self.evidence_file = os.path.join(self.keys, "evidence.txt")
+        subprocess.run(["age-keygen", "-o", self.evidence_file], check=True, capture_output=True)
+        self.evidence_public = self.public_key_of(self.evidence_file)
+
+    @staticmethod
+    def public_key_of(path: str) -> str:
+        with open(path, encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("# public key: "):
+                    return line[len("# public key: ") :].strip()
+        raise AssertionError("no public key line")
+
+    def seal(self, store: FakeStore, run: Runner | None = None) -> sm.SealedProof:
+        return sm.seal(
+            store=store,
+            register=REGISTER,
+            folder=FOLDER,
+            bucket=BUCKET,
+            object_key=OBJECT,
+            context=CONTEXT,
+            evidence_recipient=self.evidence_public,
+            directory=self.directory,
+            clock=clock,
+            run=run if run is not None else Runner(),
+        )
+
+    def open_with_evidence(self, path: str) -> dict[str, bytes]:
+        plain = subprocess.run(
+            ["age", "-d", "-i", self.evidence_file, path], check=True, capture_output=True
+        ).stdout
+        members: dict[str, bytes] = {}
+        with tarfile.open(fileobj=io.BytesIO(plain), mode="r:") as archive:
+            for info in archive.getmembers():
+                handle = archive.extractfile(info)
+                assert handle is not None
+                members[info.name] = handle.read()
+        return members
+
+    def test_clean_record_holds_every_version_byte_for_byte(self) -> None:
+        store = standard_store()
+        proof = self.seal(store)
+        members = self.open_with_evidence(proof.path)
+        self.assertEqual(sorted(proof.covered), sorted((v.key, v.version_id, v.kind) for v in family_of(store)))
+        stored = [name for name in members if name.startswith("item-")]
+        self.assertEqual(len(stored), 5)
+        for version_ in family_of(store):
+            if version_.kind == "version":
+                self.assertEqual(members[self.member_of(store, version_)], store.objects[version_])
+
+    def member_of(self, store: FakeStore, wanted: em.ObjectVersion) -> str:
+        count = 0
+        for version_ in family_of(store):
+            if version_.kind == "version":
+                count += 1
+                if version_ == wanted:
+                    return f"item-{count:04d}"
+        raise AssertionError("not a version")
+
+    def test_sabotage_a_record_holds_every_version(self) -> None:
+        store = standard_store()
+        proof = self.seal(store)
+        manifest_members = self.open_with_evidence(proof.path)
+        self.assertIn("manifest.json", manifest_members)
+        self.assertEqual(len([n for n in manifest_members if n.startswith("item-")]), 5)
+        for version_ in family_of(store):
+            self.assertTrue(proof.covers(version_))
+
+    def test_sabotage_b_every_item_byte_matches_the_store(self) -> None:
+        store = standard_store()
+        proof = self.seal(store)
+        members = self.open_with_evidence(proof.path)
+        for version_ in family_of(store):
+            if version_.kind == "version":
+                self.assertEqual(members[self.member_of(store, version_)], store.objects[version_])
+
+    def test_one_byte_difference_in_the_file_is_refused(self) -> None:
+        store = standard_store()
+
+        def tamper(tar_bytes: bytes) -> bytes:
+            return retar(tar_bytes, lambda name, data: flip_first_byte(data) if name == "item-0001" else data)
+
+        with self.assertRaises(sm.RecordNotProven):
+            self.seal(store, Runner(edit_encrypt_input=tamper))
+        self.assertEqual(store.deleted, [])
+        names = os.listdir(self.directory)
+        self.assertEqual(len(names), 1)
+        self.assertTrue(names[0].endswith(sm.UNPROVEN_SUFFIX))
+
+    def test_sabotage_c_read_back_refuses_a_record_that_differs(self) -> None:
+        store = standard_store()
+
+        def tamper(plain: bytes) -> bytes:
+            return retar(plain, lambda name, data: flip_first_byte(data) if name == "item-0002" else data)
+
+        with self.assertRaises(sm.RecordNotProven):
+            self.seal(store, Runner(edit_decrypted=tamper))
+        self.assertTrue(all(not n.endswith(sm.RECORD_SUFFIX) for n in os.listdir(self.directory)))
+
+    def test_version_after_the_listing_is_not_covered(self) -> None:
+        store = standard_store()
+        late = version(OBJECT, "late", True)
+
+        def add_late() -> None:
+            store.objects[late] = b"late bytes"
+
+        store.on_first_read = add_late
+        proof = self.seal(store)
+        self.assertFalse(proof.covers(late))
+
+    def test_run_key_not_on_disk_and_not_in_argv(self) -> None:
+        run = Runner()
+        proof = self.seal(standard_store(), run)
+        self.assertEqual(len(run.identities), 1)
+        secret = next(line for line in run.identities[0].splitlines() if line.startswith(b"AGE-SECRET-KEY-1"))
+        for argv in run.argvs:
+            self.assertNotIn(secret.decode("ascii"), " ".join(argv))
+        for name in os.listdir(self.directory):
+            with open(os.path.join(self.directory, name), "rb") as handle:
+                self.assertNotIn(secret, handle.read())
+        self.assertTrue(os.path.exists(proof.path))
+
+    def test_record_name_and_mode_carry_no_picture_name(self) -> None:
+        proof = self.seal(standard_store())
+        name = os.path.basename(proof.path)
+        self.assertRegex(name, re.compile(r"^20261223T010203Z-[0-9a-f]{16}\.age$"))
+        self.assertEqual(stat.S_IMODE(os.lstat(proof.path).st_mode), 0o600)
+
+    def test_delete_proven_deletes_only_a_covered_version(self) -> None:
+        store = standard_store()
+        proof = self.seal(store)
+        covered = next(v for v in family_of(store) if v.kind == "version")
+        sm.delete_proven(store, proof, covered)
+        self.assertEqual(store.deleted, [covered])
+        with self.assertRaises(em.Refusal):
+            sm.delete_proven(store, proof, version(f"{IMAGES}2026/12/photo-2.png", "x1"))
+        self.assertEqual(store.deleted, [covered])
+
+    def test_delete_proven_refuses_when_the_record_changed(self) -> None:
+        store = standard_store()
+        proof = self.seal(store)
+        covered = next(v for v in family_of(store) if v.kind == "version")
+        with open(proof.path, "ab") as handle:
+            handle.write(b"x")
+        with self.assertRaises(em.Refusal):
+            sm.delete_proven(store, proof, covered)
+        self.assertEqual(store.deleted, [])
+
+    def test_sabotage_d_delete_proven_refuses_an_uncovered_version(self) -> None:
+        store = standard_store()
+        proof = self.seal(store)
+        with self.assertRaises(em.Refusal):
+            sm.delete_proven(store, proof, version(f"{IMAGES}2026/12/photo-2.png", "x1"))
+        self.assertEqual(store.deleted, [])
+
+    def test_sabotage_e_family_is_exact_not_by_name_start(self) -> None:
+        store = standard_store()
+        self.assertNotIn(version(f"{IMAGES}2026/12/photo-2.png", "x1"), family_of(store))
+        self.assertNotIn(version(f"{IMAGES}2026/12/my-photo.png", "x2"), family_of(store))
+        self.assertNotIn(version(f"{IMAGES}2026/11/photo.png", "x3"), family_of(store))
+
+
+if __name__ == "__main__":
+    unittest.main()
