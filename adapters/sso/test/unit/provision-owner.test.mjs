@@ -224,7 +224,9 @@ describe('provisionOwner', () => {
     expect(ABOUT_PAGE_TITLE).toBe('About');
     expect(ABOUT_PAGE_BODY).toBe('This site is new. This page has not been written yet.');
     const broker = readFileSync(
-      fileURLToPath(new URL('../../../../services/broker/src/ghostAdmin/client.ts', import.meta.url)),
+      fileURLToPath(
+        new URL('../../../../services/broker/src/ghostAdmin/client.ts', import.meta.url)
+      ),
       'utf8'
     );
     const constant = (name) => broker.match(new RegExp(`export const ${name} = '([^']*)';`))?.[1];
