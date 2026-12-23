@@ -7,6 +7,8 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ABOUT_PAGE_BODY,
+  ABOUT_PAGE_TITLE,
   OwnerProvisionRefusedError,
   parseArgs,
   parseOwnerEmail,
@@ -192,6 +194,52 @@ describe('provisionOwner', () => {
     expect(script).toMatch(/update\(\{ value \}\)/);
     expect(script).toMatch(/if \(removeFixturePosts\)/);
     expect(script).not.toMatch(/value: '(?!')[^']+'/);
+  });
+
+  it('keeps the paid path fresh-only: the re-run passes false, and the blanking and About write sit inside the fresh branch', () => {
+    const execFile = vi.fn(() => '{"created":true,"alreadySetUp":false,"linkRequested":true}');
+    provisionOwner(input, execFile);
+    const script = execFile.mock.calls[0][1].at(-1);
+    expect(script).toMatch(/return clearSeededDefaults\(knex, false, ''\)/);
+    expect(script).toMatch(/if \(removeFixturePosts\) \{/);
+    // The fresh branch is the block that opens at its brace and closes at the matching one.
+    const open = script.indexOf('if (removeFixturePosts) {') + 'if (removeFixturePosts) '.length;
+    let depth = 0;
+    let close = -1;
+    for (let i = open; i < script.length && close === -1; i += 1) {
+      if (script[i] === '{') depth += 1;
+      if (script[i] === '}') {
+        depth -= 1;
+        if (depth === 0) close = i;
+      }
+    }
+    expect(close).toBeGreaterThan(open);
+    const freshBranch = script.slice(open, close + 1);
+    expect(freshBranch).toMatch(/knex\('settings'\)\.where\('key', key\)/);
+    expect(freshBranch).toMatch(/where\('slug', ABOUT_SLUG\)\.update/);
+    expect(script.indexOf("where('slug', ABOUT_SLUG).update")).toBeLessThan(close);
+  });
+
+  it('the About page words are the owner-approved ones, and the broker holds the same two strings', () => {
+    expect(ABOUT_PAGE_TITLE).toBe('About');
+    expect(ABOUT_PAGE_BODY).toBe('This site is new. This page has not been written yet.');
+    const broker = readFileSync(
+      fileURLToPath(
+        new URL('../../../../services/broker/src/ghostAdmin/client.ts', import.meta.url)
+      ),
+      'utf8'
+    );
+    const constant = (name) => broker.match(new RegExp(`export const ${name} = '([^']*)';`))?.[1];
+    expect(constant('ABOUT_PAGE_TITLE')).toBe(ABOUT_PAGE_TITLE);
+    expect(constant('ABOUT_PAGE_BODY')).toBe(ABOUT_PAGE_BODY);
+  });
+
+  it('a tagline the owner gave wins over the empty start on a fresh site', () => {
+    const execFile = vi.fn(() => '{"created":true,"alreadySetUp":false,"linkRequested":true}');
+    provisionOwner({ ...input, tagline: "Café news: the valley's first paper" }, execFile);
+    const script = execFile.mock.calls[0][1].at(-1);
+    expect(script).toMatch(/clearSeededDefaults\(knex, true, owner\.tagline \|\| ''\)/);
+    expect(script).toMatch(/const fresh = \{ description: tagline, twitter: '', facebook: '' \}/);
   });
 
   it('sends the tagline on stdin, never in argv, and copies it as typed', () => {

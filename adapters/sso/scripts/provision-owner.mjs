@@ -83,11 +83,12 @@ export function parseArgs(argv) {
  * owner gets a reset link by email and chooses their own.
  */
 /**
- * The About page a fresh site starts with. This is product prose, owned by the
- * owner: the ALL_CAPS values are placeholders until the owner fills them in.
+ * The About page a fresh site starts with: the owner's approved wording. The
+ * broker's copy (services/broker/src/ghostAdmin/client.ts) must match; a test
+ * in test/unit/provision-owner.test.mjs compares the two.
  */
-export const ABOUT_PAGE_TITLE = 'ABOUT_PAGE_TITLE';
-export const ABOUT_PAGE_BODY = 'ABOUT_PAGE_BODY';
+export const ABOUT_PAGE_TITLE = 'About';
+export const ABOUT_PAGE_BODY = 'This site is new. This page has not been written yet.';
 
 const INNER_SCRIPT = `
 const ABOUT_PAGE_TITLE = ${JSON.stringify(ABOUT_PAGE_TITLE)};
