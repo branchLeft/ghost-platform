@@ -10,7 +10,7 @@ path.
 | Entry point | `src/tenant/main.ts` | `src/console/main.ts` |
 | Hostname | its own (`PORTAL_PUBLIC_ORIGIN`) | its own (`CONSOLE_PUBLIC_ORIGIN`) |
 | Sign-in client | the portal client only | the console client only |
-| Role and organisations | `tenant-admin`, the organisations the register holds a row for, asked at each sign-in | `owner`, the owner organisation alone |
+| Role and organisations | `prospect` in the prospect organisation, for a customer whose own sign-up the register holds; or `tenant-admin` in an organisation the register holds a row for; asked at each sign-in | `owner`, the owner organisation alone |
 | Storage | `portal-data/tenant` (`TenantDb`) | `portal-data/owner` (`OwnerDb`) |
 
 Every visible string is an ALL_CAPS placeholder; real copy needs the owner's
@@ -19,12 +19,31 @@ landing area, sign-out), and nothing else.
 
 ## How the tenant is bound
 
-The tenant comes from the signed-in session's organisation and from nothing
+The tenant comes from the signed-in session's verified identity and from nothing
 else. At sign-in the application exchanges the code (PKCE), verifies the access
 token with `createTokenVerifier` (signature, issuer, its own client id, role,
-organisation), then resolves the organisation to a tenant through
-`TenantDb.scopeForOrganisation`. An organisation with no register row gets no
-session. The resulting `TenantScope` is kept with the server-side session and is
+organisation), then finds the tenant. There are two ways in, and the organisation the
+token carries picks one (`src/tenant/admission.ts`):
+
+- **A customer who signed up**, by the one login they made to do it: the `prospect`
+  role in the prospect organisation (`prospectOrgId` in the identity outputs). All
+  customers share that organisation, so the tenant is the one this person's own subject
+  signed up (`TenantDb.scopeForSignup`). It works from the sign-up on, before any
+  approval, and stops when the sign-up lapses or the tenant is erased. The sign-in
+  service must have confirmed their address (the portal asks for the `email` scope and
+  asks the service for this alone, and keeps no address in its session).
+- **A user of an organisation the register names**, holding `tenant-admin` there
+  (`TenantDb.scopeForOrganisation`). The prospect organisation is never looked up this
+  way, even if a register row names it.
+
+Anyone else gets no session: a person who never signed up, an organisation with no
+row, or a customer while the identity outputs name no prospect organisation. The
+register is asked again, for the same signed-in identity, before every page and every
+form (`rebindEachRequest`), so a person who may no longer sign in loses what they have
+open at their next request, with no restart. A login switched off in the sign-in service
+alone is different: it stops new sign-ins, and an open session lasts until it expires
+(an hour unless configured otherwise).
+The resulting `TenantScope` is kept with the server-side session and is
 the only thing the landing page is given: the request is not an argument, so a
 URL, a form field or a header cannot name a tenant. Without a scope a tenant
 query does not compile, and the database refuses an unbound one.
@@ -484,6 +503,24 @@ through the generated client), `provisioningSettings.ts` and `promotionPages.ts`
 through the generated `createServer` (built from `services/provisioning-controller`,
 imported by tests only), never a hand-rolled fetch.
 
+## Asking for an account
+
+`/account` on the front door is for someone who is not signed in. It stores a
+request (`portal.account_request`) and makes no account: the front door holds no
+key to the sign-in service's management side. Whose request is stored is set by
+`FRONTDOOR_ACCOUNTS`:
+
+| Value             | Stored                                                                             |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| not set, or empty | nobody's                                                                           |
+| `listed`          | exactly the addresses in `FRONTDOOR_ACCOUNT_LIST_FILE`, one on each line           |
+| `everyone`        | anybody's; not before requests are limited for each source and each email domain   |
+
+Any other value stops the process at start. An address that is not accepted is
+never stored, logged or sent to the database. Every well-formed request gets the
+same page, no sooner than one second after it was sent, so the page tells nobody
+who is on the list or who already has an account.
+
 ## Running
 
 Each application reads its own variables; secrets are read from files.
@@ -497,8 +534,10 @@ CONSOLE_PLACEMENT_FILE   optional: the estate's placement settings; an approval 
 PORTAL_ALLOW_PLACEHOLDER_COPY   optional, 1 or 0: a ring under inspection may show unfilled copy (see "Why FirstPromoter and Transistor are off")
 ```
 
-`*_OUTPUTS_FILE` is the identity reconciler's `outputs.json`. The portal's
-allowed organisations are read from it at start, so a tenant added later needs a
+`*_OUTPUTS_FILE` is the identity reconciler's `outputs.json`, read at start: the client
+and project ids, the console's owner organisation, and the prospect organisation that
+lets a customer who signed up into the portal (absent, they are refused). Which tenants
+may sign in is asked of the register at each sign-in, so a tenant added later needs no
 restart. `*_DATABASE_URL_FILE` holds the connection URL of a login that is a
 member of `portal_tenant` alone (portal) or `portal_owner` alone (console).
 The URL may omit the password (`postgres://LOGIN@HOST:PORT/portal`): the `pg`
@@ -729,8 +768,8 @@ approval would place a customer who has not paid or has no way to sign in.
 
 **Approval checks.** Whatever `CONSOLE_PLACEMENT_FILE` says, the console holds the
 database's rules for a real tenant (it came from a trial, and the request names that
-same one; paid; named; a real or well-formed pending identity
-organisation whose account holds its key, `portal/data/README.md`, "The approval checks payment and
+same one; paid; named; a real identity
+organisation or a sign-up's own mark whose account holds its key, `portal/data/README.md`, "The approval checks payment and
 sign-in") and runs them before it calls the provisioning API, so the API's ledger
 never holds an approval the database refused. The queue then shows, for each
 waiting request, payment, sign-in and place in fixed words (`PAYMENT_*`,
@@ -864,8 +903,8 @@ provider and the mail double are never in the image.
   (`test/journey/steps/documents.ts`) are the promotion gate: with terms and
   usage published, Approve is refused by name and the request stays waiting; once
   the tenant has accepted both, Approve proceeds. These walks sign in as a customer the
-  rig makes with the product's own writers (request, trial, sign-up); the rig stands in
-  for the job that makes the identity organisation and for the invoice being paid.
+  rig makes with the product's own writers (request, trial, sign-up), as the same person
+  who signed up; the rig stands in for the invoice being paid.
   `NO_TRIAL_JOURNEY` is the refused case: a demo slot's request, stopped by name. To add a screen, add one `JourneyStep`: whose page
   it is, how to reach the screen, and the placeholder text it must show.
 - Each delivered feature with a screen has its own walk in the same file, with

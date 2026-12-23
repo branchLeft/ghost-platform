@@ -21,6 +21,7 @@ import { SUPPORT_ACCESS_STATES, SUPPORT_LANES, SUPPORT_REQUEST_STATUSES } from '
 import { ERASURE_STATUSES } from './tenantErasure.js';
 import { TENANT_KINDS } from './tenantKind.js';
 import { BILLING_REFERENCE_PATTERN, CARD_NUMBER_LIKE_PATTERN, PAYMENT_STATES } from './billing.js';
+import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from './siteWords.js';
 import { TENANT_NAME_PATTERN } from './tenantName.js';
 import {
   APP_HOST_PORT_MAX,
@@ -135,6 +136,10 @@ export const tenantRegister = portal
       mailEnabled: boolean('mail_enabled').notNull().default(true),
       backupsEnabled: boolean('backups_enabled').notNull().default(true),
       mediaMode: text('media_mode').notNull().default('gateway'),
+      // The customer's own words for their site, from the sign-up (`siteWords.ts`): its
+      // title, and a tagline they may leave out. Null for a tenant made without them.
+      publicationName: text('publication_name'),
+      tagline: text('tagline'),
     },
     (table) => [
       check(
@@ -220,6 +225,14 @@ export const tenantRegister = portal
         'tenant_register_tenant_name_shape',
         sql`${table.tenantName} ~ ${sql.raw(`'${TENANT_NAME_PATTERN}'`)}`
       ),
+      check(
+        'tenant_register_publication_name_shape',
+        sql`char_length(${table.publicationName}) <= ${sql.raw(String(PUBLICATION_NAME_MAX))} AND ${table.publicationName} ~ ${sql.raw(`'${SITE_WORDS_PATTERN}'`)}`
+      ),
+      check(
+        'tenant_register_tagline_shape',
+        sql`char_length(${table.tagline}) <= ${sql.raw(String(TAGLINE_MAX))} AND ${table.tagline} ~ ${sql.raw(`'${SITE_WORDS_PATTERN}'`)}`
+      ),
       pgPolicy('tenant_isolation', {
         as: 'permissive',
         for: 'all',
@@ -260,8 +273,7 @@ export const account = portal
       createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
       // What ties a sign-up to the identity that made it: the SHA-256 of the sign-in
       // subject, lower-case hex, the same digest the `pending:` placeholder carries.
-      // Unique, so each identity holds one open sign-up even after a later job replaces
-      // the placeholder with the real organisation id. Null for an account no sign-up
+      // Unique, so each identity holds one open sign-up. Null for an account no sign-up
       // made, and null again once the tenant's erasure reaches key_destroyed.
       signupKey: text('signup_key'),
     },
@@ -1321,6 +1333,37 @@ export const demoEndRequest = portal
     ]
   )
   .enableRLS();
+
+/**
+ * A stranger's request for an account: the address they typed, which nobody has
+ * proved is theirs, and their name. The front door may add a row and nothing
+ * else. A row is one waiting request, keyed on the address: asking again while it
+ * waits changes nothing. No role can read or delete a row until the program that
+ * makes the account is added, so nothing may be let in before that.
+ */
+export const accountRequest = portal.table(
+  'account_request',
+  {
+    address: text('address').primaryKey(),
+    givenName: text('given_name').notNull(),
+    familyName: text('family_name').notNull(),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      'account_request_address_shape',
+      sql`${table.address} = lower(${table.address}) AND char_length(${table.address}) <= ${sql.raw(String(ADDRESS_MAX))} AND ${table.address} ~ ${sql.raw(`'${ADDRESS_PATTERN}'`)}`
+    ),
+    check(
+      'account_request_given_name_length',
+      sql`char_length(${table.givenName}) BETWEEN 1 AND ${sql.raw(String(NAME_MAX))}`
+    ),
+    check(
+      'account_request_family_name_length',
+      sql`char_length(${table.familyName}) BETWEEN 1 AND ${sql.raw(String(NAME_MAX))}`
+    ),
+  ]
+);
 
 /** What a queue item is about; the content itself is never stored. */
 export const SUBJECT_KINDS = ['comment', 'post'] as const;

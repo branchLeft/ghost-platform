@@ -156,7 +156,7 @@ export class DemoRequestIdTakenError extends Error {
 export type NewDemoRequest = Omit<typeof demoRequest.$inferInsert, 'demoId' | 'submittedAt'>;
 
 /** A control character is never wanted; a block of text may also hold line breaks and tabs. */
-function hasControl(value: string, block: boolean): boolean {
+export function hasControl(value: string, block: boolean): boolean {
   for (const char of value) {
     const code = char.codePointAt(0)!;
     if (block && (code === 9 || code === 10 || code === 13)) continue;

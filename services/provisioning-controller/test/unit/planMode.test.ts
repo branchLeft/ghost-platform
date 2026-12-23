@@ -195,6 +195,8 @@ describe('runCli --plan: the database source', () => {
   const registerRow = {
     tenant_id: DB_TENANT,
     tenant_name: 'demo-tenant',
+    publication_name: null,
+    tagline: null,
     kind: 'DEMO',
     host: 'app1',
     slot: 3,

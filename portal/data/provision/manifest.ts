@@ -4,6 +4,8 @@
 // never repairs. A migration that adds an object needs an entry here, or the
 // migration-sync test fails before the migration can reach a server.
 
+import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from '../src/siteWords.js';
+
 /** The fifteen principals, by the part each plays. */
 export type Principal =
   | 'tenantRole'
@@ -246,6 +248,12 @@ const TENANT_SIGNUP = '0029_tenant_signup';
 const SIGNUP_EXPIRY = '0030_signup_expiry';
 /** The sign-up refuses `activitypub`, an infrastructure name on the public register. */
 const SIGNUP_RESERVED = '0033_signup_reserved_name';
+/** The expiry again, letting go of what an unapproved customer wrote in the portal too. */
+const SIGNUP_EXPIRY_OWN_RECORDS = '0034_signup_expiry_own_records';
+/** The tie from a sign-up to its trial again, for every trial still running and not only a LIVE one. */
+const SIGNUP_RUNNING_TRIAL = '0035_signup_running_trial';
+/** A stranger's request for an account, which waits here until it is handled. */
+const ACCOUNT_REQUEST = '0037_account_request';
 /**
  * The first move-approval tables, and the replacement that drops and remakes
  * them. A server at the first is what the replacement is applied to, so both
@@ -253,6 +261,10 @@ const SIGNUP_RESERVED = '0033_signup_reserved_name';
  */
 const CONTROLLER_FACT_FIRST = '0031_controller_fact';
 const CONTROLLER_FACT = '0032_controller_fact';
+/** The customer's own words for their site, from the sign-up: its name and tagline. */
+const SITE_WORDS = '0036_signup_site_words';
+const ACCEPT_SIGNUP_WITH_WORDS =
+  'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -436,6 +448,13 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: TENANT_SIGNUP,
       grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
     },
+    // The same sign-up with the customer's words for their site; it calls the one above.
+    {
+      kind: 'function',
+      identity: ACCEPT_SIGNUP_WITH_WORDS,
+      since: SITE_WORDS,
+      grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
+    },
     // Frees the sign-ups nobody approved or paid for in 30 days. Only the owner role's
     // console timer calls it; it takes no argument, so no caller can shorten the term.
     {
@@ -503,6 +522,23 @@ export function manifest(major: number, database: string): readonly ManifestObje
               grantee: 'provisioningApiRole',
               privileges: ['SELECT'],
               columns: [...CONTROLLER_REGISTER_COLUMNS],
+            },
+          ],
+        },
+        // The words the controller titles the site with; the provisioning API's role
+        // reads what the controller reads.
+        {
+          since: SITE_WORDS,
+          grants: [
+            {
+              grantee: 'controllerRole',
+              privileges: ['SELECT'],
+              columns: ['publication_name', 'tagline'],
+            },
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: ['publication_name', 'tagline'],
             },
           ],
         },
@@ -1087,6 +1123,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['SELECT'] },
       ],
     },
+    // ProspectDb.requestAccount inserts and can read nothing back, so the front
+    // door cannot be made to say who has asked. No other role holds anything on it.
+    {
+      kind: 'table',
+      identity: 'portal.account_request',
+      since: ACCOUNT_REQUEST,
+      grants: [{ grantee: 'prospectRole', privileges: ['INSERT'] }],
+    },
   ];
 }
 
@@ -1130,6 +1174,8 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.controller_fact': { enabled: false, forced: false },
   'portal.move_approval': { enabled: true, forced: false },
   'portal.demo_end_request': { enabled: true, forced: false },
+  // One role may insert and none may read: there is no row to keep from anyone.
+  'portal.account_request': { enabled: false, forced: false },
   'drizzle.__drizzle_migrations': { enabled: false, forced: false },
 };
 
@@ -1188,6 +1234,14 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=8d16e6b1f63ab70b03d117adc4cd02fd505c2b79fac6bf702b9f0601d86cd3d8 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: SIGNUP_RUNNING_TRIAL,
+        fingerprint:
+          'src=7ee5d4d6cdd9b7d25c0673adcf0a1a4b14a3c972d59c9d23f263d3a272ef25a5 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   'public.bound_tenant()': {
     since: FIRST,
@@ -1235,6 +1289,12 @@ export const FUNCTIONS: Record<
           'src=6c0278a1e473843a724357438e7f1d7762d3626603ea82c9e622df0fe358d139 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
+      {
+        since: SITE_WORDS,
+        fingerprint:
+          'src=1461f1f2886a1d6f51ac75a5e495559558a6e37c51eb4219204d7bcf94d37be6 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
     ],
   },
   'portal.name_skeleton(pg_catalog.text)': {
@@ -1258,11 +1318,26 @@ export const FUNCTIONS: Record<
       },
     ],
   },
+  [ACCEPT_SIGNUP_WITH_WORDS]: {
+    since: SITE_WORDS,
+    definer: true,
+    fingerprint:
+      'src=3f79a23ed62b70e4935116c93bdf800daae9027bdb07d1cfba55714cb99a838b lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
   'portal.expire_signups()': {
     since: SIGNUP_EXPIRY,
     definer: true,
     fingerprint:
       'src=48d2cfdf4903b5ae26296fe812f4f9705655888b49d1c78b80b3f73d21fb5bb1 lang=plpgsql volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: SIGNUP_EXPIRY_OWN_RECORDS,
+        fingerprint:
+          'src=eb4847c055acf2b2f68405b068cd96c4d163100c4a7829217072f192bffb58f7 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   'public.bound_address()': {
     since: STATUS_READ,
@@ -1809,6 +1884,18 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'constraint tenant_register_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) REFERENCES portal.demo_request(demo_id)',
           'trigger tenant_register_demo_link CREATE TRIGGER tenant_register_demo_link BEFORE INSERT ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION portal.tenant_register_demo_link()',
           'trigger tenant_register_promotion_guard CREATE TRIGGER tenant_register_promotion_guard BEFORE UPDATE OF promotion_id ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION portal.tenant_register_promotion_guard()',
+        ],
+      },
+      // The customer's own words for their site: null for a tenant made without them.
+      {
+        since: SITE_WORDS,
+        lines: [
+          `column publication_name text notnull=false ${PLAIN}`,
+          `column tagline text notnull=false ${PLAIN}`,
+          'constraint tenant_register_publication_name_shape CHECK (((char_length(publication_name) ' +
+            `<= ${String(PUBLICATION_NAME_MAX)}) AND (publication_name ~ '${SITE_WORDS_PATTERN}'::text)))`,
+          'constraint tenant_register_tagline_shape CHECK (((char_length(tagline) ' +
+            `<= ${String(TAGLINE_MAX)}) AND (tagline ~ '${SITE_WORDS_PATTERN}'::text)))`,
         ],
       },
       // The federation switch: off by default, and never on for a demo slot.
@@ -2587,6 +2674,25 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_end_request_pkey PRIMARY KEY (demo_id)',
       'index portal.demo_end_request_pkey CREATE UNIQUE INDEX demo_end_request_pkey ON ' +
         'portal.demo_end_request USING btree (demo_id)',
+    ],
+  },
+  'portal.account_request': {
+    since: ACCOUNT_REQUEST,
+    lines: [
+      `column address text notnull=true ${PLAIN}`,
+      `column family_name text notnull=true ${PLAIN}`,
+      `column given_name text notnull=true ${PLAIN}`,
+      `column requested_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default requested_at now()',
+      'constraint account_request_address_shape CHECK (((address = lower(address)) AND ' +
+        "(char_length(address) <= 254) AND (address ~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'::text)))",
+      'constraint account_request_family_name_length CHECK (((char_length(family_name) >= 1) AND ' +
+        '(char_length(family_name) <= 100)))',
+      'constraint account_request_given_name_length CHECK (((char_length(given_name) >= 1) AND ' +
+        '(char_length(given_name) <= 100)))',
+      'constraint account_request_pkey PRIMARY KEY (address)',
+      'index portal.account_request_pkey CREATE UNIQUE INDEX account_request_pkey ON ' +
+        'portal.account_request USING btree (address)',
     ],
   },
 };

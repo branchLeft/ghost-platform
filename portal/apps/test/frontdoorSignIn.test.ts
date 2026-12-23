@@ -32,6 +32,7 @@ async function frontDoor({ createFrontDoorSignIn }: SignInModule = real): Promis
         projectId: PROJECT_ID,
         prospectOrgId: PROSPECT_ORG,
         databaseUrl: '',
+        acceptsAccount: () => false,
         port: 0,
       },
       { fetch: issuer.fetch, fetchKeys: async () => jwks, clock: () => NOW }
@@ -66,6 +67,12 @@ afterAll(async () => {
 });
 
 describe('signing in at the front door', () => {
+  it('asks for the visitor’s address, which the service answers only if asked', async () => {
+    const reply = await browser.request('/login');
+    const scope = new URL(reply.location ?? '').searchParams.get('scope') ?? '';
+    expect(scope.split(' ')).toContain('email');
+  });
+
   it('green: admits a confirmed address, and holds it for the visitor’s forms', async () => {
     expect((await browser.finish(issuer.issue(visitor(true)))).status).toBe(302);
     expect(JSON.parse((await browser.request('/address')).body)).toMatchObject({

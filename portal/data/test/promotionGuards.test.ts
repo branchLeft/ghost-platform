@@ -601,7 +601,10 @@ describe('every rule on the approvals and marks goes red without it', () => {
       await provisioner.allocateHostname(demoId);
       await provisioner.transition(demoId, 'PROVISIONING');
       await provisioner.transition(demoId, 'LIVE');
-      if (ended) await provisioner.transition(demoId, 'EXPIRING');
+      if (ended) {
+        await provisioner.transition(demoId, 'EXPIRING');
+        await provisioner.transition(demoId, 'PURGED');
+      }
       return demoId;
     };
     const linked = async (subject: string): Promise<string | null | undefined> => {

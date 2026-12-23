@@ -123,10 +123,10 @@ describe('the rules, as pure functions', () => {
     );
   });
 
-  it('reads an organisation as real, pending, exempt or refused', () => {
+  it('reads an organisation as ready, exempt or refused', () => {
     expect(signInOf(tenant('org-12'))).toBe('ready');
     expect(signInOf(tenant('291834756102'))).toBe('ready');
-    expect(signInOf(tenant(PENDING, 'site', null, KEY))).toBe('after-approval');
+    expect(signInOf(tenant(PENDING, 'site', null, KEY))).toBe('ready');
     // A placeholder its account does not vouch for can never be matched to anyone.
     expect(signInOf(tenant(PENDING))).toBe('refused');
     expect(signInOf(tenant(PENDING, 'site', null, 'cd'.repeat(32)))).toBe('refused');
@@ -420,7 +420,7 @@ describe('what the owner sees before approving', () => {
     expect(await owner.approvalReadinessOf(tenantId, settings)).toEqual({
       payment: 'unpaid',
       billingReference: null,
-      signIn: 'after-approval',
+      signIn: 'ready',
       place: 'free',
       blockers: ['not-paid'],
     });
@@ -428,7 +428,7 @@ describe('what the owner sees before approving', () => {
     expect(await owner.approvalReadinessOf(tenantId, settings)).toEqual({
       payment: 'paid',
       billingReference: 'INV-7',
-      signIn: 'after-approval',
+      signIn: 'ready',
       place: 'free',
       blockers: [],
     });
