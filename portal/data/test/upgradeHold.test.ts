@@ -5,12 +5,7 @@ import { ProspectDb } from '../src/prospect/index.js';
 import { TenantDb } from '../src/tenant/session.js';
 import { bindTenant } from '../src/tenant/scope.js';
 import { ProvisionerDb } from '../src/provisioner/index.js';
-import {
-  demoSlotBinding,
-  demoStateEvent,
-  demoUpgradeHold,
-  tenantRegister,
-} from '../src/schema.js';
+import { demoSlotBinding, demoStateEvent, demoUpgradeHold, tenantRegister } from '../src/schema.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { UpgradeHoldRefusedError } from '../src/upgradeHold.js';
 import { DemoEndHeldError } from '../src/demoEnd.js';
@@ -213,8 +208,14 @@ describe('the owner lists every open hold, oldest first (issue #6006)', () => {
     const first = await trialWithTermStartedDaysAgo(1);
     const second = await trialWithTermStartedDaysAgo(1);
     const third = await trialWithTermStartedDaysAgo(1);
-    await fx.adminDb.update(tenantRegister).set({ tenantName: 'held-alpha' }).where(eq(tenantRegister.tenantId, first.tenantId));
-    await fx.adminDb.update(tenantRegister).set({ tenantName: 'held-beta' }).where(eq(tenantRegister.tenantId, second.tenantId));
+    await fx.adminDb
+      .update(tenantRegister)
+      .set({ tenantName: 'held-alpha' })
+      .where(eq(tenantRegister.tenantId, first.tenantId));
+    await fx.adminDb
+      .update(tenantRegister)
+      .set({ tenantName: 'held-beta' })
+      .where(eq(tenantRegister.tenantId, second.tenantId));
     await fx.adminDb.insert(demoSlotBinding).values({ demoId: first.demoId, slot: 3 });
     // A pause between the presses: the time is kept to the millisecond, so two in one millisecond would tie.
     const firstHold = await holdOf(first.demoId, first.tenantId);
@@ -245,7 +246,7 @@ describe('the owner lists every open hold, oldest first (issue #6006)', () => {
 });
 
 describe('two open holds are released in one fixed order (lock order, #6006)', () => {
-  it('the customer\'s erasure releases both open holds in hold_id order, whatever order they were written in', async () => {
+  it("the customer's erasure releases both open holds in hold_id order, whatever order they were written in", async () => {
     const { demoId, tenantId } = await trialWithTermStartedDaysAgo(1);
     // Written high id first: the heap order is the opposite of the id order.
     const high = 'ffffffff-ffff-4fff-8fff-ffffffffffff';

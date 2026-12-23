@@ -22,7 +22,13 @@ const alpha: OpenHold = {
   slot: 3,
   askedAt: new Date('2027-01-01T00:00:00Z'),
 };
-const beta: OpenHold = { ...alpha, holdId: '44444444-4444-4444-8444-444444444444', customer: 'held-beta', slot: null, askedAt: new Date('2027-01-08T12:00:00Z') };
+const beta: OpenHold = {
+  ...alpha,
+  holdId: '44444444-4444-4444-8444-444444444444',
+  customer: 'held-beta',
+  slot: null,
+  askedAt: new Date('2027-01-08T12:00:00Z'),
+};
 
 describe('the owner sees every open hold, read-only (issue #6006)', () => {
   it('lists each hold with its customer, slot, time and days open, in the order given', async () => {
@@ -39,7 +45,10 @@ describe('the owner sees every open hold, read-only (issue #6006)', () => {
   });
 
   it('shows a missing customer name or slot as a placeholder, and escapes a name', async () => {
-    const body = await pageWith([{ ...alpha, customer: null, slot: null }, { ...beta, customer: '<b>x</b>' }]);
+    const body = await pageWith([
+      { ...alpha, customer: null, slot: null },
+      { ...beta, customer: '<b>x</b>' },
+    ]);
     expect(body).toContain('HOLDS_NO_NAME');
     expect(body).toContain('HOLDS_NO_SLOT');
     expect(body).toContain('&lt;b&gt;x&lt;/b&gt;');

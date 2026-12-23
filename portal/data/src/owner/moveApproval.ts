@@ -69,7 +69,12 @@ export async function recordMoveApprovalIn(tx: Tx, input: MoveApprovalInput): Pr
   const [erasing] = await tx
     .select({ tenantId: tenantErasureRequest.tenantId })
     .from(tenantErasureRequest)
-    .where(and(eq(tenantErasureRequest.tenantId, input.tenantId), eq(tenantErasureRequest.status, 'requested')));
+    .where(
+      and(
+        eq(tenantErasureRequest.tenantId, input.tenantId),
+        eq(tenantErasureRequest.status, 'requested')
+      )
+    );
   if (erasing !== undefined) throw new UpgradeHoldRefusedError('erasure-open');
   // The open hold on a trial is decided before the provisioning API is asked (the readiness rules
   // name `no-open-hold`). By now the API has approved the move, so it is recorded here, never refused.
