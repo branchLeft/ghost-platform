@@ -917,6 +917,9 @@ present, at which point the switch pings (subject to `shouldPing()`) and
 the set is cleared for the next period. A target that drops out of the
 expected set (removed from the descriptor) is simply no longer required;
 one that is added starts the next period absent, same as any other.
+Pings are at least a minute apart: while mail flows a cycle takes well under a
+second, and Healthchecks takes five pings a minute for one check. A period that
+is complete too soon keeps its set, and the next cycle after the minute pings.
 
 The ping itself is fire-and-forget: `onCycleComplete()` never returns a
 promise the caller could accidentally await, because awaiting a slow or
