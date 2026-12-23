@@ -395,9 +395,13 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   or over-long value, a control character (a line break would let a second line
   be read as the header), no mailbox, more than one mailbox, group syntax, an
   `@` left in the local part, a space in the local part, an encoded word in the
-  address, a domain that is not a hostname, and a custom `From`, `Sender`,
-  `Return-Path`, `Resent-From` or `Resent-Sender` header (the spool never
-  forwards `Sender`, so one here was not made by the spool). A display name is
+  address, a domain that is not a hostname, a custom `From`, `Sender`,
+  `Return-Path`, `Resent-From` or `Resent-Sender` header, and a custom `To`,
+  `Cc`, `Bcc`, `Resent-To`, `Resent-Cc` or `Resent-Bcc` header, which would name
+  a recipient nobody checked (the spool forwards none of these, so one here was
+  not made by the spool). Both sending clients also give the relay the one
+  checked address as the only recipient, whatever the headers say
+  (`singleRecipient.ts`). A display name is
   not read: a name that looks like an in-scope address does not make a message
   in scope.
 - **Refused as `from-out-of-scope`:** one readable mailbox in any other domain,

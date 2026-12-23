@@ -32,8 +32,9 @@ export type HeaderFromVerdict =
 const MAX_FROM_LENGTH = 998;
 
 /**
- * Custom headers that name a sender other than the From header. The spool
- * never forwards Sender (it sends it as a field of its own), so one here was
+ * Custom headers that name a sender other than the From header, or a recipient
+ * other than the one address the message was checked for. The spool forwards
+ * neither kind (sender and recipient are fields of their own), so one here was
  * not made by the spool. Matched case-insensitively.
  */
 const COMPETING_IDENTITY_HEADERS: ReadonlySet<string> = new Set([
@@ -42,6 +43,12 @@ const COMPETING_IDENTITY_HEADERS: ReadonlySet<string> = new Set([
   'return-path',
   'resent-from',
   'resent-sender',
+  'to',
+  'cc',
+  'bcc',
+  'resent-to',
+  'resent-cc',
+  'resent-bcc',
 ]);
 
 /**

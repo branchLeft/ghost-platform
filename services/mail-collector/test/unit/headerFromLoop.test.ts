@@ -185,6 +185,20 @@ describe('the header From check in the collector loop', () => {
       expect(run.failures.counts()).toEqual({ 'from-unreadable': 1 });
     });
 
+    it('refuses a Bcc and a Cc header, which would name recipients nobody checked, and delivers the next message', async () => {
+      shimA.enqueue(
+        withFrom('m-bcc', `hello@${SCOPE_A}`, { headers: { Bcc: 'hidden@else.example' } })
+      );
+      shimA.enqueue(
+        withFrom('m-cc', `hello@${SCOPE_A}`, { headers: { Cc: 'copied@else.example' } })
+      );
+      shimA.enqueue(withFrom('m-plain', `hello@${SCOPE_A}`));
+      const run = start({ targets: [target()], withSweego: true });
+      await until(() => ackedA().length === 3, 'all three acked');
+      expect(delivered(run)).toEqual(['m-plain']);
+      expect(other(run)).toEqual([]);
+    });
+
     it('delivers a case and trailing-dot spelling of the in-scope domain', async () => {
       shimA.enqueue(withFrom('case-1', `Hello@TENANT-A.Example.`));
       const run = start({ targets: [target()], withSweego: true });
@@ -272,8 +286,7 @@ describe('the header From check in the collector loop', () => {
       route: 'mx1',
       sitesParent: PARENT,
     });
-    const fromSite = (id: string, from: string, domain: string) =>
-      withFrom(id, from, { domain });
+    const fromSite = (id: string, from: string, domain: string) => withFrom(id, from, { domain });
 
     // This is the test that proves the per-site check. It goes red if collectorLoop
     // passes target.sendingDomain again (none on this host, so every message is
