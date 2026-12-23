@@ -444,6 +444,19 @@ class AdminRefusalTests(unittest.TestCase):
                     with self.subTest(row=row.name, method=method, address=address):
                         self.assertTrue(refused(self.text, method, address, prefix=ADMIN_MATCHER))
 
+    def test_the_pattern_alone_covers_every_listed_address(self):
+        # The globs cover the same addresses, so the test above stays green with a
+        # broken pattern. The pattern reads the path as received, the globs do not.
+        patterns = {name: regexps for name, (_methods, _globs, regexps)
+                    in respond_matchers(self.text).items()
+                    if name.startswith(ADMIN_MATCHER) and name.endswith("ByPattern")}
+        self.assertEqual(len(patterns), len(EXPECTED_ADMIN_REFUSALS))
+        for index, row in enumerate(EXPECTED_ADMIN_REFUSALS, start=1):
+            (pattern,) = patterns[f"{ADMIN_MATCHER}{index}ByPattern"]
+            for address in listed_addresses(row.path):
+                with self.subTest(row=row.name, address=address):
+                    self.assertRegex(address, pattern)
+
     def test_an_unlisted_method_on_a_listed_path_passes(self):
         for method, address in (
             ("GET", "/ghost/api/admin/posts/upload"),
