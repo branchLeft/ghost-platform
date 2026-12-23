@@ -53,7 +53,7 @@ export function createFrontDoorSignIn(
     secureCookies: config.secureCookies,
     title: 'PublicPress',
     nav: [],
-    signOutLabel: 'SIGN_OUT',
+    signOutLabel: 'Log out',
     bind: () => Promise.resolve(true),
     // The front door serves its own pages; the shell's landing is never routed.
     landing: () => Promise.resolve(''),

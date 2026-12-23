@@ -325,8 +325,29 @@ describe('the words the owner approved', () => {
 
   it('asks each question, offers each button and warns in those words', () => {
     const shown: [number, readonly (keyof typeof approved)[]][] = [
-      [1, ['form-head.3', 'form-about.1', 'form-about.2', 'form-kind.1', 'form-send.1']],
-      [2, ['form-ghost.1', 'form-ghost.2', 'form-ghost.3', 'form-ghost.4', 'form-send.2']],
+      [
+        1,
+        [
+          'form-head.3',
+          'form-about.1',
+          'form-about.2',
+          'form-kind.1',
+          'form-kind-other.1',
+          'form-send.1',
+        ],
+      ],
+      [
+        2,
+        [
+          'form-platforms.1',
+          'form-platforms.12',
+          'form-ghost.1',
+          'form-ghost.2',
+          'form-ghost.3',
+          'form-ghost.4',
+          'form-send.2',
+        ],
+      ],
       [3, ['form-look.1', 'form-look.2', 'form-look.3', 'form-look.4', 'form-send.1']],
       [4, ['form-send.2', 'form-send.3', 'form-refused.1']],
     ];
@@ -378,16 +399,22 @@ describe('the four steps', () => {
 
   it.each([
     ['publicationName', '', '2', approved['form-head.1'], approved['errors.1']],
-    ['publicationName', 'N'.repeat(101), '2', approved['form-head.1'], 'PUBLICATION_NAME_TOO_LONG'],
+    [
+      'publicationName',
+      'N'.repeat(101),
+      '2',
+      approved['form-head.1'],
+      approved['form-name-long.1'],
+    ],
     ['description', '', '2', approved['form-head.1'], toGo(DESCRIPTION_MIN)],
     ['description', 'D'.repeat(60), '2', approved['form-head.1'], approved['errors.2']],
-    ['description', 'D'.repeat(501), '2', approved['form-head.1'], 'DESCRIPTION_TOO_LONG'],
+    ['description', 'D'.repeat(501), '2', approved['form-head.1'], approved['form-about-long.1']],
     [
       'description',
       'D'.repeat(DESCRIPTION_MIN - 1),
       '2',
       approved['form-head.1'],
-      'DESCRIPTION_ONE_TO_GO',
+      approved['form-one-left.1'],
     ],
     ['outletType', '', '2', approved['form-head.1'], approved['errors.3']],
     ['newToGhost', '', '3', approved['ghost.1'], approved['errors.3']],
@@ -518,7 +545,7 @@ describe('the four steps', () => {
 
 describe("an answer in the prospect's own words", () => {
   const CASES = [
-    ['outletType', 'outletTypeOther', 1, 'local-news', 'OUTLET_TYPE_OTHER_TOO_LONG'],
+    ['outletType', 'outletTypeOther', 1, 'local-news', approved['form-name-long.2']],
     ['importSource', 'importSourceOther', 2, 'substack', approved['form-cant-use.2']],
   ] as const;
 

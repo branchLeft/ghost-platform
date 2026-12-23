@@ -62,15 +62,12 @@ describe('curated lists', () => {
     }
   );
 
-  it('offers the themes, fonts and outlet types the owner approved, in that order', () => {
+  it('offers the choices the owner approved, in that order', () => {
     const labels = (list: readonly CuratedChoice[]) => list.map((choice) => choice.label);
     expect(labels(CURATED_THEMES)).toEqual(approved.themes);
     expect(labels(CURATED_FONTS)).toEqual(approved.fonts);
     expect(labels(CURATED_OUTLET_TYPES)).toEqual(approved.outletTypes);
-  });
-
-  it('every label on the platforms list is an ALL_CAPS placeholder', () => {
-    for (const choice of CURATED_PLATFORMS) expect(choice.label).toMatch(ALL_CAPS_PLACEHOLDER);
+    expect(labels(CURATED_PLATFORMS)).toEqual(approved.platforms);
   });
 
   it('the choice that asks for their own words is last on both lists that have it', () => {

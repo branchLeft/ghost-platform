@@ -294,10 +294,10 @@ const LABELS: Readonly<Record<CarriedField, string>> = {
   publicationName: "Your publication's name",
   description: 'What it covers, in 100 characters or more',
   outletType: 'What kind of publication is it?',
-  outletTypeOther: 'OUTLET_TYPE_OTHER_LABEL',
+  outletTypeOther: 'What kind is it?',
   newToGhost: 'Are you new to Ghost?',
   importSource: 'If you are moving from another platform, which one?',
-  importSourceOther: 'IMPORT_SOURCE_OTHER_LABEL',
+  importSourceOther: 'Which platform is it?',
   theme: 'Theme',
   accentColour: 'Your colour',
   font: 'Font',
@@ -308,12 +308,12 @@ const LABELS: Readonly<Record<CarriedField, string>> = {
 function refusalOf(name: CarriedField, value = ''): string {
   switch (name) {
     case 'publicationName':
-      return value === '' ? 'Your publication needs a name.' : 'PUBLICATION_NAME_TOO_LONG';
+      return value === '' ? 'Your publication needs a name.' : 'Use 100 characters or fewer.';
     case 'description': {
       const missing = DESCRIPTION_MIN - lengthOf(value);
-      if (missing <= 0) return 'DESCRIPTION_TOO_LONG';
+      if (missing <= 0) return 'Use 500 characters or fewer.';
       return missing === 1
-        ? 'DESCRIPTION_ONE_TO_GO'
+        ? 'A little more: 1 character to go.'
         : `A little more: ${String(missing)} characters to go.`;
     }
     case 'outletType':
@@ -323,7 +323,7 @@ function refusalOf(name: CarriedField, value = ''): string {
     case 'importSource':
       return 'Choose one of these.';
     case 'outletTypeOther':
-      return 'OUTLET_TYPE_OTHER_TOO_LONG';
+      return 'Use 100 characters or fewer.';
     case 'importSourceOther':
       return 'Use 100 characters or fewer.';
     case 'accentColour':
@@ -396,7 +396,7 @@ function stepInputs(
     outletType: () => pick('outletType', choices.outletTypes),
     outletTypeOther: () => ownWords('outletTypeOther'),
     newToGhost: () => pick('newToGhost', YES_OR_NO),
-    importSource: () => select('importSource', choices.platforms, 'IMPORT_SOURCE_NONE_LABEL'),
+    importSource: () => select('importSource', choices.platforms, "I'm not moving"),
     importSourceOther: () => ownWords('importSourceOther'),
     theme: () => select('theme', choices.themes, NO_PREFERENCE),
     accentColour: () => line('accentColour', 'placeholder="#3255a4"'),

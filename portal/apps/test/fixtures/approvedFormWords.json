@@ -43,5 +43,13 @@
   "login-first.2": "You need a PublicPress log-in to see this page. If you don't have one yet, you can make one.",
   "sent-exists.1": "You already have a trial.",
   "sent-exists.2": "It is one trial at a time for each email address, and yours is running or on its way.",
-  "sent-thanks.1": "Thank you. We're on it."
+  "sent-thanks.1": "Thank you. We're on it.",
+  "form-kind-other.1": "What kind is it?",
+  "form-one-left.1": "A little more: 1 character to go.",
+  "form-name-long.1": "Use 100 characters or fewer.",
+  "form-name-long.2": "Use 100 characters or fewer.",
+  "form-about-long.1": "Use 500 characters or fewer.",
+  "form-platforms.1": "I'm not moving",
+  "form-platforms.12": "Which platform is it?",
+  "r1-bar-logout.1": "Log out"
 }

@@ -4,7 +4,7 @@
  * A choice is held as its slug. The table fixes only the slug's shape, so
  * membership is enforced by parseDemoRequest in demoRequest.ts.
  *
- * The themes, the fonts and the outlet types are the owner's, names and order. A
+ * The themes, fonts, outlet types and platforms are the owner's, names and order. A
  * label the owner has not written yet is an ALL_CAPS placeholder, and so is the
  * landing text.
  */
@@ -54,16 +54,16 @@ export const CURATED_OUTLET_TYPES: readonly CuratedChoice[] = [
 
 /** The software somebody may be moving from. */
 export const CURATED_PLATFORMS: readonly CuratedChoice[] = [
-  { slug: 'wordpress', label: 'PLATFORM_WORDPRESS' },
-  { slug: 'substack', label: 'PLATFORM_SUBSTACK' },
-  { slug: 'squarespace', label: 'PLATFORM_SQUARESPACE' },
-  { slug: 'wix', label: 'PLATFORM_WIX' },
-  { slug: 'medium', label: 'PLATFORM_MEDIUM' },
-  { slug: 'mailchimp', label: 'PLATFORM_MAILCHIMP' },
-  { slug: 'beehiiv', label: 'PLATFORM_BEEHIIV' },
-  { slug: 'blogger', label: 'PLATFORM_BLOGGER' },
-  { slug: 'drupal', label: 'PLATFORM_DRUPAL' },
-  { slug: OTHER, label: 'PLATFORM_OTHER' },
+  { slug: 'wordpress', label: 'WordPress' },
+  { slug: 'substack', label: 'Substack' },
+  { slug: 'squarespace', label: 'Squarespace' },
+  { slug: 'wix', label: 'Wix' },
+  { slug: 'medium', label: 'Medium' },
+  { slug: 'mailchimp', label: 'Mailchimp' },
+  { slug: 'beehiiv', label: 'beehiiv' },
+  { slug: 'blogger', label: 'Blogger' },
+  { slug: 'drupal', label: 'Drupal' },
+  { slug: OTHER, label: 'Another platform' },
 ];
 
 /** How large the prospect's audience is: a band, held as its slug. PLACEHOLDERS until the owner rules on the bands. */

@@ -83,12 +83,12 @@ export const frontDoorSubmitted: JourneyStep = {
   go: async ({ pages, frontdoorOrigin }) => {
     const page = pages.prospect;
     // The box for their own words is there only while the choice that asks for them is made.
-    const kind = page.getByLabel('OUTLET_TYPE_OTHER_LABEL');
+    const kind = page.getByLabel(words['form-kind-other.1']);
     await kind.waitFor({ state: 'hidden' });
     await page.getByLabel(words['form-kind.3'], { exact: true }).check();
     await kind.fill('JOURNEY_KIND');
     await answerPublication(page, FRONTDOOR_PUBLICATION);
-    const platform = page.getByLabel('IMPORT_SOURCE_OTHER_LABEL');
+    const platform = page.getByLabel(words['form-platforms.12']);
     await platform.waitFor({ state: 'hidden' });
     await page.getByLabel(words['form-ghost.4']).selectOption('other');
     await platform.fill('JOURNEY_PLATFORM');

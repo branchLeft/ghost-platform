@@ -25,5 +25,17 @@
     "IBM Plex Serif",
     "IBM Plex Mono",
     "Space Grotesk"
+  ],
+  "platforms": [
+    "WordPress",
+    "Substack",
+    "Squarespace",
+    "Wix",
+    "Medium",
+    "Mailchimp",
+    "beehiiv",
+    "Blogger",
+    "Drupal",
+    "Another platform"
   ]
 }

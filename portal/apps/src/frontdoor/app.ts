@@ -179,7 +179,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
           : renderPage({
               title: 'PublicPress',
               nav: [],
-              signOutLabel: 'SIGN_OUT',
+              signOutLabel: 'Log out',
               body: result.body,
             })
       );

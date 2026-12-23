@@ -369,12 +369,12 @@ describe('the stylesheet path', () => {
 });
 
 describe('the sign-out button on a front door page', () => {
-  it('carries a label, the same placeholder word the sign-in shell uses', async () => {
+  it('carries the approved label', async () => {
     session = () => Promise.resolve(undefined);
     try {
       const reply = await send('GET', '/signup');
       expect(reply.body).toContain('<form method="post" action="/logout">');
-      expect(reply.body).toContain('<button type="submit">SIGN_OUT</button>');
+      expect(reply.body).toContain('<button type="submit">Log out</button>');
     } finally {
       session = () => Promise.resolve(SIGNED_IN);
     }
