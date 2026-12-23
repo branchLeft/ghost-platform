@@ -49,8 +49,17 @@ function findFreePort(): Promise<number> {
   });
 }
 
-/** A spool stand-in: records each request's Host and Authorization, answers an empty drain. */
-function recordingSpool(ip: string, port: number, seen: Received[]): Promise<Server> {
+/**
+ * A spool stand-in: records each request's Host and Authorization, answers an empty drain.
+ * While `holdsPolls` says so it answers no drain at all, as a spool with nothing to give does
+ * for the length of a long poll.
+ */
+function recordingSpool(
+  ip: string,
+  port: number,
+  seen: Received[],
+  holdsPolls: () => boolean
+): Promise<Server> {
   return new Promise((resolve, reject) => {
     const server = createHttpServer((req: IncomingMessage, res: ServerResponse) => {
       seen.push({ host: req.headers.host ?? '', authorization: req.headers.authorization ?? '' });
@@ -62,7 +71,7 @@ function recordingSpool(ip: string, port: number, seen: Received[]): Promise<Ser
         } else if (req.url?.startsWith('/drain/outcomes')) {
           res.statusCode = 404;
           res.end('{}');
-        } else {
+        } else if (!holdsPolls()) {
           res.end(JSON.stringify({ messages: [] }));
         }
       });
@@ -97,6 +106,7 @@ describe('dist/server.js -- each host gets its own drain token', () => {
   let seen: Received[];
   let child: ChildProcessByStdio<null, Readable, Readable> | undefined;
   let logs: string[];
+  let holdPolls: boolean;
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'collector-drain-tokens-'));
@@ -105,12 +115,13 @@ describe('dist/server.js -- each host gets its own drain token', () => {
     mkdirSync(descriptorDir);
     mkdirSync(tokenDir);
     logs = [];
+    holdPolls = false;
     sink = await startSmtpSink('collector', 'sink-secret');
     seen = [];
     port = await findFreePort();
     spools = [
-      await recordingSpool('127.0.0.1', port, seen),
-      await recordingSpool('::1', port, seen),
+      await recordingSpool('127.0.0.1', port, seen, () => holdPolls),
+      await recordingSpool('::1', port, seen, () => holdPolls),
     ];
     // Three hosts, told apart by the Host header their URLs send.
     const sitesDescriptor = (slug: string, ip: string): object => ({
@@ -194,6 +205,30 @@ describe('dist/server.js -- each host gets its own drain token', () => {
       .split('\n')
       .filter((line) => line.includes('drain_failed') && line.includes('no-token-file'))
       .map((line) => (line.includes('sites-no-file') ? 'sites-no-file' : 'another host'));
+
+  it('a stop signal during a held long poll ends the program at once, with exit code 0', async () => {
+    holdPolls = true;
+    await start();
+    await until(
+      () => requestsFrom(`127.0.0.1:${port}`).length > 0,
+      'a poll that the spool holds open',
+      15_000
+    );
+    const running = child!;
+    const exited = new Promise<number | null>((resolve) =>
+      running.once('exit', (code) => resolve(code))
+    );
+    running.kill('SIGTERM');
+    const outcome = await Promise.race([
+      exited,
+      new Promise<string>((resolve) => setTimeout(() => resolve('still running'), 5_000)),
+    ]);
+    if (outcome !== 'still running') {
+      child = undefined;
+    }
+    expect(outcome).toBe(0);
+    expect(logs.join('')).toContain('shutdown_complete');
+  }, 30_000);
 
   it('a demo host gets the shared token, a sites host its own, and a sites host with no file is never called', async () => {
     await start();

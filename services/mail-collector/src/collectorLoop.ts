@@ -140,13 +140,7 @@ export interface CollectorRuntime {
 const STOPPED_BEFORE_SEND = 'stopped-before-send' as const;
 
 type SubmitResult =
-  | 'submitted'
-  | 'dropped'
-  | 'refused'
-  | 'held'
-  | 'stop'
-  | DemoRefusal
-  | typeof STOPPED_BEFORE_SEND;
+  'submitted' | 'dropped' | 'refused' | 'held' | 'stop' | DemoRefusal | typeof STOPPED_BEFORE_SEND;
 
 const DEFAULT_DEDUPE_SWEEP_MS = 5 * 60 * 1000;
 // The shim re-offers an unacked row every SHIM_DRAIN_LEASE_SECONDS (30 s by default)
