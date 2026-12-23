@@ -270,6 +270,9 @@ export interface KeyedRegistrationInput {
   rotate: boolean;
 }
 
+/** How many times a keyed registration re-checks the rows when another write changes them meanwhile. */
+const KEYED_REGISTRATION_ATTEMPTS = 5;
+
 /**
  * Storage seam for tenant keys, delivery events, suppressions and the durable
  * send queue: one SQLite file, single-instance by design. See store.md.
@@ -295,13 +298,15 @@ export interface ShimStore {
     leaseId?: string | null
   ): void;
   /**
-   * The `register --key-stdin` path. The check and the write run in one IMMEDIATE
-   * transaction. Without `rotate`, a row that already holds this key, sender domain,
-   * sender local part and (when given) lease is left alone and reports `unchanged`;
-   * any other existing row reports `different` and is not touched. With `rotate`, or
-   * for a new row, it writes like `registerTenant`. See store.md#keyed-registration.
+   * The `register --key-stdin` path. Without `rotate`, a row that already holds this key,
+   * sender domain, sender local part and (when given) lease is left alone and reports
+   * `unchanged`; any other existing row reports `different` and is not touched. With `rotate`,
+   * or for a new row, it writes like `registerTenant`. Every slow hash runs before the write
+   * lock; the transaction only compares what was found (store.md#keyed-registration).
+   * `beforeWrite`, when given, runs after the reads and before the transaction; tests use it
+   * to change a row in between.
    */
-  registerTenantKeyed(input: KeyedRegistrationInput): KeyedRegistration;
+  registerTenantKeyed(input: KeyedRegistrationInput, beforeWrite?: () => void): KeyedRegistration;
   /** Resolves null for an unknown domain and for a wrong key alike: both are the same 401. */
   verifyTenant(domain: string, apiKey: string): Promise<Tenant | null>;
   tenantExists(domain: string): boolean;
@@ -653,42 +658,77 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
       );
     },
 
-    registerTenantKeyed(input) {
+    registerTenantKeyed(input, beforeWrite) {
       const { domain, apiKey, rotate, leaseId } = input;
       const claim = normaliseClaim(input.senderDomain, input.senderLocalPart);
       if (leaseId !== undefined) assertLeaseId(leaseId);
-      return db.transaction(
-        (tx): KeyedRegistration => {
-          const row = tx.select().from(tenants).where(eq(tenants.domain, domain)).get();
-          if (row !== undefined && !rotate) {
-            const stored = normaliseClaim(row.senderDomain, row.senderLocalPart);
-            const same =
-              keyMatchesSync(apiKey, { salt: row.apiKeySalt, hash: row.apiKeyHash }) &&
-              stored.senderDomain === claim.senderDomain &&
-              stored.senderLocalPart === claim.senderLocalPart &&
-              (leaseId === undefined || leaseId === row.leaseId);
-            return same ? 'unchanged' : 'different';
-          }
-          const holder = otherHolderOf(tx, domain, apiKey, new Map());
+      // As registerTenant does, every slow hash runs before the write lock is taken: the new
+      // key's hash, the repeat's one check, and a check of each other row that is new or has
+      // changed since the last pass. The transaction only compares what was found, so a row that
+      // changed meanwhile is judged again on its new content, outside the lock.
+      const fresh = hashApiKey(apiKey);
+      const checked = new Map<string, string>();
+      for (let attempt = 0; attempt < KEYED_REGISTRATION_ATTEMPTS; attempt += 1) {
+        const before = db.select().from(tenants).all();
+        const own = before.find((row) => row.domain === domain);
+        const repeatOf = own !== undefined && !rotate ? own : undefined;
+        let ownMatches = false;
+        if (repeatOf !== undefined) {
+          ownMatches = keyMatchesSync(apiKey, {
+            salt: repeatOf.apiKeySalt,
+            hash: repeatOf.apiKeyHash,
+          });
+        } else {
+          const holder = otherHolderOf(db, domain, apiKey, checked);
           if (holder !== undefined) {
             throw new TenantRegistrationRefused('key-bound-to-another-credential', holder);
           }
-          assertNoNewOverlap(tx, domain, claim);
-          const { salt, hash } = hashApiKey(apiKey);
-          const values = {
-            apiKeySalt: salt,
-            apiKeyHash: hash,
-            ...claim,
-            ...(leaseId === undefined ? {} : { leaseId }),
-          };
-          tx.insert(tenants)
-            .values({ domain, ...values })
-            .onConflictDoUpdate({ target: tenants.domain, set: values })
-            .run();
-          return 'written';
-        },
-        { behavior: 'immediate' }
-      );
+        }
+        beforeWrite?.();
+        const outcome = db.transaction(
+          (tx): KeyedRegistration | 'changed' => {
+            const now = tx.select().from(tenants).all();
+            if (repeatOf !== undefined) {
+              const row = now.find((r) => r.domain === domain);
+              if (
+                row === undefined ||
+                row.apiKeySalt !== repeatOf.apiKeySalt ||
+                row.apiKeyHash !== repeatOf.apiKeyHash
+              ) {
+                return 'changed';
+              }
+              const stored = normaliseClaim(row.senderDomain, row.senderLocalPart);
+              const same =
+                ownMatches &&
+                stored.senderDomain === claim.senderDomain &&
+                stored.senderLocalPart === claim.senderLocalPart &&
+                (leaseId === undefined || leaseId === row.leaseId);
+              return same ? 'unchanged' : 'different';
+            }
+            // Every other row must be one the pass above checked, with the same hash.
+            for (const other of now) {
+              if (other.domain !== domain && checked.get(other.domain) !== other.apiKeyHash) {
+                return 'changed';
+              }
+            }
+            assertNoNewOverlap(tx, domain, claim);
+            const values = {
+              apiKeySalt: fresh.salt,
+              apiKeyHash: fresh.hash,
+              ...claim,
+              ...(leaseId === undefined ? {} : { leaseId }),
+            };
+            tx.insert(tenants)
+              .values({ domain, ...values })
+              .onConflictDoUpdate({ target: tenants.domain, set: values })
+              .run();
+            return 'written';
+          },
+          { behavior: 'immediate' }
+        );
+        if (outcome !== 'changed') return outcome;
+      }
+      throw new Error('the keys changed too often while registering; try again');
     },
 
     async verifyTenant(domain, apiKey) {
