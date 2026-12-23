@@ -894,6 +894,27 @@ outside LIVE or EXPIRING refused; the front door refused another address's demo
 and an unbound insert; the front door's read, update and delete and the
 worker's update and delete refused with `42501`.
 
+## The account request
+
+Someone with no account asks for one on the front door's page. The request is
+`portal.account_request` (migration `0037_account_request`): the address they
+typed, their given and family names, and the database's time. Nobody has proved
+the address is theirs. It is keyed on the address, so a second request while the
+first waits changes nothing.
+
+**Who writes and reads it.** `portal_prospect` can `INSERT`
+(`ProspectDb.requestAccount`) and nothing else, so the front door cannot be made
+to say who has asked. No other role holds anything on it yet: the program that
+makes the account, and deletes the row, brings its own role. Until it does,
+`FRONTDOOR_ACCOUNTS` stays unset and the front door stores nothing.
+
+`requestAccount` is also called with nothing to store, for an address the setting
+does not accept: it still goes to the database, so an outage answers both alike.
+
+Control cases (`test/accountRequest.test.ts`): the row as stored; a second request
+keeping the first row; nothing stored for nothing; the front door's read, update
+and delete refused with `42501`; each check refused by the table on its own.
+
 ## The demo end request
 
 A prospect may end their own demo now and hand the slot back. The request is

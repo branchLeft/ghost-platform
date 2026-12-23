@@ -252,6 +252,8 @@ const SIGNUP_RESERVED = '0033_signup_reserved_name';
 const SIGNUP_EXPIRY_OWN_RECORDS = '0034_signup_expiry_own_records';
 /** The tie from a sign-up to its trial again, for every trial still running and not only a LIVE one. */
 const SIGNUP_RUNNING_TRIAL = '0035_signup_running_trial';
+/** A stranger's request for an account, which waits here until it is handled. */
+const ACCOUNT_REQUEST = '0037_account_request';
 /**
  * The first move-approval tables, and the replacement that drops and remakes
  * them. A server at the first is what the replacement is applied to, so both
@@ -1121,6 +1123,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['SELECT'] },
       ],
     },
+    // ProspectDb.requestAccount inserts and can read nothing back, so the front
+    // door cannot be made to say who has asked. No other role holds anything on it.
+    {
+      kind: 'table',
+      identity: 'portal.account_request',
+      since: ACCOUNT_REQUEST,
+      grants: [{ grantee: 'prospectRole', privileges: ['INSERT'] }],
+    },
   ];
 }
 
@@ -1164,6 +1174,8 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.controller_fact': { enabled: false, forced: false },
   'portal.move_approval': { enabled: true, forced: false },
   'portal.demo_end_request': { enabled: true, forced: false },
+  // One role may insert and none may read: there is no row to keep from anyone.
+  'portal.account_request': { enabled: false, forced: false },
   'drizzle.__drizzle_migrations': { enabled: false, forced: false },
 };
 
@@ -2662,6 +2674,25 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_end_request_pkey PRIMARY KEY (demo_id)',
       'index portal.demo_end_request_pkey CREATE UNIQUE INDEX demo_end_request_pkey ON ' +
         'portal.demo_end_request USING btree (demo_id)',
+    ],
+  },
+  'portal.account_request': {
+    since: ACCOUNT_REQUEST,
+    lines: [
+      `column address text notnull=true ${PLAIN}`,
+      `column family_name text notnull=true ${PLAIN}`,
+      `column given_name text notnull=true ${PLAIN}`,
+      `column requested_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default requested_at now()',
+      'constraint account_request_address_shape CHECK (((address = lower(address)) AND ' +
+        "(char_length(address) <= 254) AND (address ~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'::text)))",
+      'constraint account_request_family_name_length CHECK (((char_length(family_name) >= 1) AND ' +
+        '(char_length(family_name) <= 100)))',
+      'constraint account_request_given_name_length CHECK (((char_length(given_name) >= 1) AND ' +
+        '(char_length(given_name) <= 100)))',
+      'constraint account_request_pkey PRIMARY KEY (address)',
+      'index portal.account_request_pkey CREATE UNIQUE INDEX account_request_pkey ON ' +
+        'portal.account_request USING btree (address)',
     ],
   },
 };

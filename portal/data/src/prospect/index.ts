@@ -26,7 +26,8 @@ import {
   type SignupOutcome,
 } from '../signup.js';
 import { parseSiteWords, type SiteWordsInput } from '../siteWords.js';
-import { demoEndRequest, demoExtensionRequest, demoRequest } from '../schema.js';
+import type { NewAccountRequest } from '../accountRequest.js';
+import { accountRequest, demoEndRequest, demoExtensionRequest, demoRequest } from '../schema.js';
 
 export {
   DemoRequestExistsError,
@@ -50,6 +51,12 @@ export {
   type DemoExtensionInput,
 } from '../demoExtension.js';
 export { NoDemoToEndError } from '../demoEnd.js';
+export {
+  InvalidAccountRequestError,
+  parseAccountRequest,
+  type AccountRequestInput,
+  type NewAccountRequest,
+} from '../accountRequest.js';
 export {
   InvalidSignupError,
   InvalidTenantNameError,
@@ -221,6 +228,19 @@ export class ProspectDb {
       return { demoId: own.demoId };
     });
   }
+
+  /**
+   * Stores a visitor's request for an account, or nothing when there is none to
+   * store. Either way it goes to the database as this role, so an outage answers
+   * both alike and says nothing about whose request was taken. An address that is
+   * already waiting keeps its first row. The result is never read back.
+   */
+  async requestAccount(row: NewAccountRequest | undefined): Promise<void> {
+    await this.run(async (tx) => {
+      if (row !== undefined) await tx.insert(accountRequest).values(row).onConflictDoNothing();
+    });
+  }
+
   /**
    * Accepts a sign-up: makes the customer's record and reserves its site name,
    * through the one function the database gives this role (`portal.accept_signup`).

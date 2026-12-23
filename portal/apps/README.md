@@ -503,6 +503,24 @@ through the generated client), `provisioningSettings.ts` and `promotionPages.ts`
 through the generated `createServer` (built from `services/provisioning-controller`,
 imported by tests only), never a hand-rolled fetch.
 
+## Asking for an account
+
+`/account` on the front door is for someone who is not signed in. It stores a
+request (`portal.account_request`) and makes no account: the front door holds no
+key to the sign-in service's management side. Whose request is stored is set by
+`FRONTDOOR_ACCOUNTS`:
+
+| Value             | Stored                                                                             |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| not set, or empty | nobody's                                                                           |
+| `listed`          | exactly the addresses in `FRONTDOOR_ACCOUNT_LIST_FILE`, one on each line           |
+| `everyone`        | anybody's; not before requests are limited for each source and each email domain   |
+
+Any other value stops the process at start. An address that is not accepted is
+never stored, logged or sent to the database. Every well-formed request gets the
+same page, no sooner than one second after it was sent, so the page tells nobody
+who is on the list or who already has an account.
+
 ## Running
 
 Each application reads its own variables; secrets are read from files.

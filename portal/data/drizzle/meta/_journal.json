@@ -260,6 +260,13 @@
       "when": 1797984564991,
       "tag": "0036_signup_site_words",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797984664991,
+      "tag": "0037_account_request",
+      "breakpoints": true
     }
   ]
 }

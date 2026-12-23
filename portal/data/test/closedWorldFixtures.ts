@@ -574,6 +574,13 @@ export const MORE_EXTRAS: readonly Tamper[] = [
     expect: /extra M06: DELETE on table portal.demo_end_request to portal_provisioner/,
   },
   {
+    id: 'M06',
+    title: 'SELECT on the account requests given to the front door role',
+    apply: [[P, 'GRANT SELECT ON portal.account_request TO portal_prospect']],
+    undo: [[P, 'REVOKE SELECT ON portal.account_request FROM portal_prospect']],
+    expect: /extra M06: SELECT on table portal.account_request to portal_prospect/,
+  },
+  {
     id: 'M20',
     title: 'the end insert policy opened to every demo',
     apply: [[P, 'ALTER POLICY end_insert ON portal.demo_end_request WITH CHECK (true)']],

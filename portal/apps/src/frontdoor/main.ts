@@ -39,6 +39,7 @@ const frontDoor = createFrontDoor({
   publicOrigin: config.publicOrigin,
   session,
   demo: prospect,
+  acceptsAccount: config.acceptsAccount,
   choices: { themes: CURATED_THEMES, fonts: CURATED_FONTS, outletTypes: CURATED_OUTLET_TYPES },
   logo: { verdicts: noVerdicts },
   onError: writeLine,
