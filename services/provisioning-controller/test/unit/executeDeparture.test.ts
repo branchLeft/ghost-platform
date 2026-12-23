@@ -33,6 +33,26 @@ describe('planDeparture: the dry run', () => {
     expect(world.state.records).toEqual([]);
   });
 
+  it('marks withdraw-mail-dns shared-mail-key only when every name is one label under the sites zone', async () => {
+    const world = departing();
+    world.entry = { ...ENTRY, hostnames: ['the-herald.sites.publicpress.co.uk'] };
+    const plan = await planDeparture(APPROVAL.approvalId, world.ports());
+    const mail = plan.steps.find((s) => s.id === 'withdraw-mail-dns');
+    expect(mail?.notApplicable).toBe('shared-mail-key');
+    expect(mail?.inputs['notApplicable']).toBe('shared-mail-key');
+    expect(plan.steps.find((s) => s.id === 'withdraw-hostnames')?.notApplicable).toBeUndefined();
+  });
+
+  it('keeps withdraw-mail-dns applicable for a customer with its own domain among its names', async () => {
+    const world = departing();
+    world.entry = {
+      ...ENTRY,
+      hostnames: ['the-herald.sites.publicpress.co.uk', 'the-herald.example.invalid'],
+    };
+    const plan = await planDeparture(APPROVAL.approvalId, world.ports());
+    expect(plan.steps.find((s) => s.id === 'withdraw-mail-dns')?.notApplicable).toBeUndefined();
+  });
+
   it('puts the final export first and the portal close last, and every step after what it depends on', async () => {
     const plan = await planDeparture(APPROVAL.approvalId, departing().ports());
     const index = (id: string): number => plan.steps.findIndex((s) => s.id === id);

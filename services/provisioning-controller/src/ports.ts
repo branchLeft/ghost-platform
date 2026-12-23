@@ -65,7 +65,10 @@ export interface RegisterEntry {
   readonly slug?: string;
   /** Empty for a private slot with no public name; the steps that need one are then not applicable. */
   readonly hostnames: readonly string[];
-  /** Whether the tenant sends mail. Absent means yes; `false` makes the mail DNS step not applicable. */
+  /**
+   * Whether the tenant sends mail. Absent means yes; `false` makes the mail DNS step not applicable.
+   * So does a tenant whose every name is one label under the sites zone: those share one mail key.
+   */
   readonly mail?: boolean;
   /**
    * Where media credentials come from. Absent or `gateway`: the storage gateway mints them.
