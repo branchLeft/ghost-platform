@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -234,6 +237,55 @@ class ProbeScript(unittest.TestCase):
 
     def test_a_missing_root_exits_non_zero_with_no_end_line(self) -> None:
         result = self.run_script("/nonexistent/ghost-versions-root")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("end", result.stdout.splitlines())
+
+
+TYPESCRIPT_SEARCH_CASE = "*typescript*"
+PNPM_SEARCH_CASE = '*"/node_modules/.pnpm/* -prune"*'
+
+
+class ProbeFindFailures(unittest.TestCase):
+    """Runs the probe with /bin/sh and a stub `find` first on PATH, for this subprocess only.
+
+    The stub fails on one search, printing one line and exiting 1; every other
+    search runs the real find. The probe must then stop before `end`.
+    """
+
+    def run_with_failing_find(self, fail_when: str) -> subprocess.CompletedProcess[str]:
+        real_find = shutil.which("find")
+        self.assertIsNotNone(real_find)
+        with tempfile.TemporaryDirectory(prefix="ghost-probe-") as tmp:
+            root = Path(tmp) / "versions"
+            (root / "ghost-6.78" / "node_modules" / ".pnpm" / "ghost@6.78.0").mkdir(
+                parents=True
+            )
+            stub_dir = Path(tmp) / "bin"
+            stub_dir.mkdir()
+            stub = stub_dir / "find"
+            stub.write_text(
+                "#!/bin/sh\n"
+                f'case "$*" in\n  {fail_when}) echo partial; exit 1 ;;\nesac\n'
+                f'exec {shlex.quote(str(real_find))} "$@"\n',
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            env = {**os.environ, "PATH": f"{stub_dir}{os.pathsep}{os.environ['PATH']}"}
+            return subprocess.run(
+                ["/bin/sh", "-c", check.probe_script(str(root))],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=env,
+            )
+
+    def test_a_failing_typescript_search_stops_the_probe_before_end(self) -> None:
+        result = self.run_with_failing_find(TYPESCRIPT_SEARCH_CASE)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("end", result.stdout.splitlines())
+
+    def test_a_failing_pnpm_search_stops_the_probe_before_end(self) -> None:
+        result = self.run_with_failing_find(PNPM_SEARCH_CASE)
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("end", result.stdout.splitlines())
 
