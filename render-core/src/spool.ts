@@ -97,6 +97,61 @@ export const MAIL_SPOOL_SECRETS_PATH = `/etc/branchleft/${MAIL_SPOOL_STACK}.env`
 /** The one secret the spool's Compose file references, never carries. */
 export const MAIL_SPOOL_DRAIN_TOKEN_KEY = 'SHIM_DRAIN_TOKEN';
 
+/** The customers' host's drain token, held as its SHA-256 hash instead. The
+ * demo host never carries it. See spool.md#the-two-host-forms. */
+export const MAIL_SPOOL_DRAIN_TOKEN_SHA256_KEY = 'SHIM_DRAIN_TOKEN_SHA256';
+
+/** Which of the two spool files a host gets. `demo` is the demo host's file,
+ * byte for byte as before this field existed; `customer` is the customers'
+ * host. See spool.md#the-two-host-forms. */
+export type MailSpoolHostForm = 'demo' | 'customer';
+
+/** The customers' slot numbers: 64 of them, each with one network. A number
+ * is never used twice, so this is the most sites the host will ever hold. */
+export const MAIL_SPOOL_CUSTOMER_FIRST_UID = 30000;
+export const MAIL_SPOOL_CUSTOMER_LAST_UID = 30063;
+
+/** The block every customer slot's network takes its fixed /29 from. The 64
+ * /29s fill it exactly. Docker's own pools end at about 30 networks, so the
+ * fixed range is what lets all 64 exist. See spool.md#the-two-host-forms. */
+export const MAIL_SPOOL_CUSTOMER_RANGE = '10.231.204.0/23';
+const CUSTOMER_BASE_ADDRESS = '10.231.204.0';
+
+function ipv4ToInt(address: string): number {
+  const [a, b, c, d] = address.split('.').map(Number);
+  return ((a * 256 + b) * 256 + c) * 256 + d;
+}
+
+function intToIpv4(value: number): string {
+  return [
+    Math.floor(value / 16777216) % 256,
+    Math.floor(value / 65536) % 256,
+    Math.floor(value / 256) % 256,
+    value % 256,
+  ].join('.');
+}
+
+/**
+ * The fixed /29 of one customer slot's network. A function of the slot number
+ * alone, so a network never moves when the list changes: 30000 gets
+ * 10.231.204.0/29, 30001 gets 10.231.204.8/29, and so on.
+ */
+export function mailSpoolCustomerSubnet(uid: number): string {
+  if (
+    !Number.isInteger(uid) ||
+    uid < MAIL_SPOOL_CUSTOMER_FIRST_UID ||
+    uid > MAIL_SPOOL_CUSTOMER_LAST_UID
+  ) {
+    throw new FieldValidationError(
+      'uid',
+      `must be a slot number from ${MAIL_SPOOL_CUSTOMER_FIRST_UID} to ` +
+        `${MAIL_SPOOL_CUSTOMER_LAST_UID} on the customers' host, got ${uid}`
+    );
+  }
+  const offset = uid - MAIL_SPOOL_CUSTOMER_FIRST_UID;
+  return `${intToIpv4(ipv4ToInt(CUSTOMER_BASE_ADDRESS) + 8 * offset)}/29`;
+}
+
 /** The variable that makes the shim serve `POST /drain/outcomes`. See
  * spool.md#the-outcomes-route. */
 export const MAIL_SPOOL_DRAIN_OUTCOMES_KEY = 'SHIM_DRAIN_OUTCOMES';
@@ -138,6 +193,14 @@ export interface MailSpoolStackArgs {
    * `mailSpoolNeedsDrainOutcomes`. See spool.md#the-outcomes-route.
    */
   readonly drainOutcomes?: boolean;
+  /**
+   * Which host's form to render. Absent is `demo`, so every call that exists
+   * today renders the same bytes. `customer` lists every number from
+   * MAIL_SPOOL_CUSTOMER_FIRST_UID to MAIL_SPOOL_CUSTOMER_LAST_UID, each network
+   * with its fixed range, and the drain token as a hash. See
+   * spool.md#the-two-host-forms.
+   */
+  readonly form?: MailSpoolHostForm;
 }
 
 const SPOOL_LIMITS = {
@@ -165,7 +228,9 @@ function healthcheck(): Record<string, YamlValue> {
 
 /** The spool stack as a document, before the posture check and the header. */
 export function mailSpoolDocument(args: MailSpoolStackArgs): Record<string, YamlValue> {
-  const tenantNetworks = [...new Set(args.uids)].sort((a, b) => a - b).map(mailSpoolNetworkName);
+  const form = args.form ?? 'demo';
+  const tokenKey = tokenKeyOf(form);
+  const uids = [...new Set(args.uids)].sort((a, b) => a - b);
 
   const networks: Record<string, YamlValue> = {
     [MAIL_SPOOL_DRAIN_NETWORK]: {
@@ -187,8 +252,12 @@ export function mailSpoolDocument(args: MailSpoolStackArgs): Record<string, Yaml
   const serviceNetworks: Record<string, YamlValue> = {
     [MAIL_SPOOL_DRAIN_NETWORK]: { ipv4_address: MAIL_SPOOL_DRAIN_ADDRESS },
   };
-  for (const name of tenantNetworks) {
-    networks[name] = { name, internal: true };
+  for (const uid of uids) {
+    const name = mailSpoolNetworkName(uid as TenantUid);
+    networks[name] =
+      form === 'customer'
+        ? { name, internal: true, ipam: { config: [{ subnet: mailSpoolCustomerSubnet(uid) }] } }
+        : { name, internal: true };
     serviceNetworks[name] = { aliases: [MAIL_SPOOL_SERVICE] };
   }
 
@@ -221,9 +290,7 @@ export function mailSpoolDocument(args: MailSpoolStackArgs): Record<string, Yaml
             : {}),
           SMTP_LISTEN_PORT: MAIL_SPOOL_SMTP_PORT,
           SHIM_DB_PATH: DB_PATH,
-          [MAIL_SPOOL_DRAIN_TOKEN_KEY]:
-            `\${${MAIL_SPOOL_DRAIN_TOKEN_KEY}:?set ${MAIL_SPOOL_DRAIN_TOKEN_KEY} in ` +
-            `${MAIL_SPOOL_SECRETS_PATH}}`,
+          [tokenKey]: `\${${tokenKey}:?set ${tokenKey} in ${MAIL_SPOOL_SECRETS_PATH}}`,
         },
         ports: [drainPublish(args.drainPort)],
         networks: serviceNetworks,
@@ -238,7 +305,14 @@ export function mailSpoolDocument(args: MailSpoolStackArgs): Record<string, Yaml
   };
 }
 
-function header(): string {
+/** The one drain-token variable a host's form takes, and the other one it
+ * must not carry. */
+function tokenKeyOf(form: MailSpoolHostForm): string {
+  return form === 'customer' ? MAIL_SPOOL_DRAIN_TOKEN_SHA256_KEY : MAIL_SPOOL_DRAIN_TOKEN_KEY;
+}
+
+function header(form: MailSpoolHostForm): string {
+  const tokenKey = tokenKeyOf(form);
   return [
     `# The host's one mail spool, deployed as \`${MAIL_SPOOL_STACK}\` under`,
     `# /opt/branchleft/${MAIL_SPOOL_STACK}.`,
@@ -247,7 +321,7 @@ function header(): string {
     '# the host: the networks and the one published port below are what keep',
     '# queued mail on this host, and a file that drops one still starts.',
     '#',
-    `# \`\${${MAIL_SPOOL_DRAIN_TOKEN_KEY}}\` comes from ${MAIL_SPOOL_SECRETS_PATH},`,
+    `# \`\${${tokenKey}}\` comes from ${MAIL_SPOOL_SECRETS_PATH},`,
     '# root-owned 0600 and written by an operator alone.',
   ].join('\n');
 }
@@ -272,9 +346,36 @@ export function renderMailSpoolStack(args: MailSpoolStackArgs): string {
   if (args.drainOutcomes !== undefined && typeof args.drainOutcomes !== 'boolean') {
     throw new FieldValidationError('drainOutcomes', 'must be a boolean when given.');
   }
+  const form = args.form ?? 'demo';
+  if (form !== 'demo' && form !== 'customer') {
+    throw new FieldValidationError('form', 'must be "demo" or "customer" when given.');
+  }
+  if (form === 'customer') {
+    validateCustomerUids(args.uids);
+  }
   const document = mailSpoolDocument(args);
-  assertSpoolPosture(document, args.drainPort, args.drainOutcomes === true);
-  return `${header()}\n${toYaml(document)}`;
+  assertSpoolPosture(document, args.drainPort, args.drainOutcomes === true, form);
+  return `${header(form)}\n${toYaml(document)}`;
+}
+
+/** The customers' host lists each of its 64 numbers exactly once: no number
+ * outside the range, none twice, and none left out. */
+function validateCustomerUids(uids: readonly number[]): void {
+  const distinct = new Set(uids);
+  if (distinct.size !== uids.length) {
+    throw new FieldValidationError('uids', 'a slot number must not be listed twice.');
+  }
+  for (const uid of uids) {
+    mailSpoolCustomerSubnet(uid);
+  }
+  const expected = MAIL_SPOOL_CUSTOMER_LAST_UID - MAIL_SPOOL_CUSTOMER_FIRST_UID + 1;
+  if (distinct.size !== expected) {
+    throw new FieldValidationError(
+      'uids',
+      `the customers' host lists every slot number from ${MAIL_SPOOL_CUSTOMER_FIRST_UID} to ` +
+        `${MAIL_SPOOL_CUSTOMER_LAST_UID}, ${expected} in all; got ${distinct.size}.`
+    );
+  }
 }
 
 const FORBIDDEN_SPOOL_KEYS = [
@@ -461,20 +562,41 @@ function checkDrainOutcomes(
   }
 }
 
+function checkDrainToken(
+  environment: Record<string, YamlValue>,
+  form: MailSpoolHostForm,
+  at: (message: string) => void
+): void {
+  const key = tokenKeyOf(form);
+  const otherKey = tokenKeyOf(form === 'customer' ? 'demo' : 'customer');
+  const token = environment[key];
+  if (
+    typeof token !== 'string' ||
+    !token.startsWith(`\${${key}:?`) ||
+    !SECRET_REFERENCE.test(token)
+  ) {
+    at(`must carry ${key} as a \`\${${key}:?...}\` reference, never a value`);
+  }
+  if (environment[otherKey] !== undefined) {
+    at(
+      `must not carry ${otherKey}: this host's form takes ${key} alone, so a file with both ` +
+        'or the other one is refused'
+    );
+  }
+}
+
 function checkEnvironment(
   service: Record<string, YamlValue>,
   expectOutcomes: boolean | undefined,
-  at: (message: string) => void
+  at: (message: string) => void,
+  form: MailSpoolHostForm
 ): void {
   const environment = asRecord(service.environment);
   if (!environment) {
     at('must declare an `environment` map');
     return;
   }
-  const token = environment[MAIL_SPOOL_DRAIN_TOKEN_KEY];
-  if (typeof token !== 'string' || !SECRET_REFERENCE.test(token)) {
-    at(`must carry ${MAIL_SPOOL_DRAIN_TOKEN_KEY} as a \`\${VAR:?...}\` reference, never a value`);
-  }
+  checkDrainToken(environment, form, at);
   if (
     environment.PORT !== MAIL_SPOOL_HTTP_PORT ||
     environment.SHIM_DRAIN_PORT !== MAIL_SPOOL_DRAIN_CONTAINER_PORT
@@ -494,6 +616,104 @@ function checkEnvironment(
   }
 }
 
+/** The first and last address of a CIDR block, or undefined when it is not one. */
+function cidrBounds(cidr: string): { start: number; end: number } | undefined {
+  const match = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/.exec(cidr);
+  if (!match) return undefined;
+  const octets = match[1].split('.').map(Number);
+  const prefix = Number(match[2]);
+  if (octets.some((octet) => octet > 255) || prefix > 32) return undefined;
+  const start = ipv4ToInt(match[1]);
+  return { start, end: start + 2 ** (32 - prefix) - 1 };
+}
+
+/** The slot number a network name stands for, when it is one of the
+ * customers' slot networks and spelled exactly as `mailSpoolNetworkName` does. */
+function customerUidOf(name: string): number | undefined {
+  const match = /^branchleft-mail-(\d+)$/.exec(name);
+  if (!match) return undefined;
+  const uid = Number(match[1]);
+  if (
+    uid < MAIL_SPOOL_CUSTOMER_FIRST_UID ||
+    uid > MAIL_SPOOL_CUSTOMER_LAST_UID ||
+    mailSpoolNetworkName(uid as TenantUid) !== name
+  ) {
+    return undefined;
+  }
+  return uid;
+}
+
+/**
+ * The customers' form's networks: every slot number has one network, each with
+ * exactly its fixed range, the range the number gives, inside the customers'
+ * /23 and overlapping no other. A missing range, a range that is not the
+ * number's, and two ranges that share an address are each refused. Internal
+ * is checked per service by checkNetworks, for every network the spool joins.
+ */
+function checkCustomerNetworks(
+  topLevel: Record<string, YamlValue>,
+  problems: string[]
+): void {
+  const block = cidrBounds(MAIL_SPOOL_CUSTOMER_RANGE);
+  const declared = new Set<number>();
+  const placed: { name: string; subnet: string; start: number; end: number }[] = [];
+
+  for (const [name, raw] of Object.entries(topLevel)) {
+    if (name === MAIL_SPOOL_DRAIN_NETWORK) continue;
+    const at = (message: string) => problems.push(`network "${name}": ${message}`);
+    const uid = customerUidOf(name);
+    if (uid === undefined) {
+      at(
+        `is not a slot network of the customers' host (branchleft-mail-` +
+          `${MAIL_SPOOL_CUSTOMER_FIRST_UID} to branchleft-mail-${MAIL_SPOOL_CUSTOMER_LAST_UID})`
+      );
+      continue;
+    }
+    declared.add(uid);
+    const expected = mailSpoolCustomerSubnet(uid);
+    const ipam = asRecord(asRecord(raw)?.ipam);
+    const config = Array.isArray(ipam?.config) ? ipam.config : [];
+    const pool = config.length === 1 ? asRecord(config[0]) : undefined;
+    if (pool === undefined || typeof pool.subnet !== 'string') {
+      at(`has no fixed range; it must declare the subnet ${expected}`);
+      continue;
+    }
+    if (Object.keys(pool).join(',') !== 'subnet') {
+      at(`must declare only the subnet ${expected} in its ipam pool`);
+    }
+    const subnet = pool.subnet;
+    if (subnet !== expected) {
+      at(`has range ${subnet}, but its slot number gives ${expected}`);
+    }
+    const bounds = cidrBounds(subnet);
+    if (bounds === undefined) {
+      at(`range ${subnet} is not a CIDR block`);
+      continue;
+    }
+    if (block && (bounds.start < block.start || bounds.end > block.end)) {
+      at(`range ${subnet} lies outside ${MAIL_SPOOL_CUSTOMER_RANGE}`);
+    }
+    placed.push({ name, subnet, ...bounds });
+  }
+
+  for (let uid = MAIL_SPOOL_CUSTOMER_FIRST_UID; uid <= MAIL_SPOOL_CUSTOMER_LAST_UID; uid++) {
+    if (!declared.has(uid)) {
+      problems.push(`no network is declared for slot number ${uid}`);
+    }
+  }
+  for (let i = 0; i < placed.length; i++) {
+    for (let j = i + 1; j < placed.length; j++) {
+      const a = placed[i];
+      const b = placed[j];
+      if (a.start <= b.end && b.start <= a.end) {
+        problems.push(
+          `network "${a.name}" range ${a.subnet} overlaps network "${b.name}" range ${b.subnet}`
+        );
+      }
+    }
+  }
+}
+
 /**
  * Re-reads a rendered spool document and refuses anything that would give
  * the spool a route off the host, publish anything but the loopback drain
@@ -506,7 +726,8 @@ function checkEnvironment(
 export function assertSpoolPosture(
   document: Record<string, YamlValue>,
   drainPort: number,
-  expectOutcomes?: boolean
+  expectOutcomes?: boolean,
+  form: MailSpoolHostForm = 'demo'
 ): void {
   const services = asRecord(document.services) ?? {};
   const topLevelNetworks = asRecord(document.networks) ?? {};
@@ -515,6 +736,9 @@ export function assertSpoolPosture(
   const names = Object.keys(services);
   if (names.length !== 1 || names[0] !== MAIL_SPOOL_SERVICE) {
     problems.push(`the stack must declare exactly one service, "${MAIL_SPOOL_SERVICE}"`);
+  }
+  if (form === 'customer') {
+    checkCustomerNetworks(topLevelNetworks, problems);
   }
 
   for (const [name, raw] of Object.entries(services)) {
@@ -560,7 +784,7 @@ export function assertSpoolPosture(
 
     checkNetworks(service, topLevelNetworks, at);
     checkPorts(service, drainPort, at);
-    checkEnvironment(service, expectOutcomes, at);
+    checkEnvironment(service, expectOutcomes, at, form);
   }
 
   if (problems.length > 0) {

@@ -23,10 +23,16 @@ Needs the docker CLI and a running daemon. Never touches a host: CI only.
 
 from __future__ import annotations
 
+import io
+import ipaddress
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 from typing import Sequence
 
 
@@ -48,6 +54,7 @@ def compose_accepts(compose_file: str) -> str | None:
     """Return None when `docker compose config` accepts the file, else the error."""
     env = dict(os.environ)
     env.setdefault("SHIM_DRAIN_TOKEN", "ci-dummy-token-not-a-secret")
+    env.setdefault("SHIM_DRAIN_TOKEN_SHA256", "ci-dummy-hash-not-a-secret")
     done = run(["docker", "compose", "-f", compose_file, "config", "--quiet"], env=env)
     if done.returncode != 0:
         return done.stderr.strip() or f"exit {done.returncode}"
@@ -144,6 +151,131 @@ def prove_recreate(network: str, subnet: str, gateway: str, bridge: str) -> int:
         remove(network)
 
 
+CUSTOMER_FILE = "mail-spool-compose.appt1.yml"
+CUSTOMER_FIRST_UID = 30000
+CUSTOMER_COUNT = 64
+CUSTOMER_BASE = "10.231.204.0"
+CUSTOMER_PROJECT = "mail-spool"
+CUSTOMER_VOLUME = "branchleft-mail-spool-data"
+STANDIN_IMAGE = "branchleft-mail-spool-proof-standin:ci"
+IMAGE_LINE = re.compile(r"^(    image: )'[^']*'$", re.MULTILINE)
+
+
+def customer_subnet(uid: int) -> str:
+    """The fixed /29 a slot number gives; the same rule as render-core's."""
+    base = int(ipaddress.IPv4Address(CUSTOMER_BASE))
+    return f"{ipaddress.IPv4Address(base + 8 * (uid - CUSTOMER_FIRST_UID))}/29"
+
+
+def make_standin_image() -> str | None:
+    """A local image with no layers, so the proof runs with no registry pull.
+    Returns None on success, else the error."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w"):
+        pass
+    done = subprocess.run(
+        ["docker", "import", "-", STANDIN_IMAGE],
+        input=buffer.getvalue(),
+        capture_output=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        return done.stderr.decode(errors="replace").strip() or f"exit {done.returncode}"
+    return None
+
+
+def inspect_json(args: Sequence[str]) -> object:
+    return json.loads(run(["docker", *args]).stdout)
+
+
+def create_customer_stack(compose_file: str, workdir: str) -> str | None:
+    """Writes a copy of the customers' file with the stand-in image, creates the
+    stack, and returns the path of the copy. Returns the error on failure."""
+    text = open(compose_file, encoding="utf-8").read()
+    copy = os.path.join(workdir, "compose.yml")
+    with open(copy, "w", encoding="utf-8") as handle:
+        handle.write(IMAGE_LINE.sub(rf"\1'{STANDIN_IMAGE}'", text))
+    made = run(["docker", "volume", "create", CUSTOMER_VOLUME])
+    if made.returncode != 0:
+        return made.stderr.strip()
+    created = run(
+        [
+            "docker",
+            "compose",
+            "-f",
+            copy,
+            "--project-name",
+            CUSTOMER_PROJECT,
+            "create",
+            "--pull",
+            "never",
+        ]
+    )
+    if created.returncode != 0:
+        return created.stderr.strip() or f"exit {created.returncode}"
+    return None
+
+
+def prove_customer(compose_file: str, drain_subnet: str) -> int:
+    """The customers' file is created on real Docker with one container on all
+    64 slot networks and the drain network, each network with the range it was
+    given. The container is created, not started: the stand-in image has no
+    process to run, so the attachment is shown, not traffic."""
+    workdir = tempfile.mkdtemp(prefix="customer-spool-proof-")
+    expected = {
+        f"branchleft-mail-{CUSTOMER_FIRST_UID + i}": customer_subnet(CUSTOMER_FIRST_UID + i)
+        for i in range(CUSTOMER_COUNT)
+    }
+    try:
+        error = compose_accepts(compose_file)
+        if error is not None:
+            return fail("customer-compose-accepts", error)
+        print("PASS customer-compose-accepts: docker compose config accepts the customers' file")
+
+        error = make_standin_image()
+        if error is not None:
+            return fail("customer-standin", error)
+        error = create_customer_stack(compose_file, workdir)
+        if error is not None:
+            return fail("customer-create", error)
+        ids = run(
+            ["docker", "compose", "-f", os.path.join(workdir, "compose.yml"),
+             "--project-name", CUSTOMER_PROJECT, "ps", "-aq"]
+        ).stdout.split()
+        if len(ids) != 1:
+            return fail("customer-create", f"expected one container, got {len(ids)}")
+        container = inspect_json(["inspect", ids[0]])[0]  # type: ignore[index]
+        joined = set(container["NetworkSettings"]["Networks"])
+        want = set(expected) | {"branchleft-mail-spool-drain"}
+        if joined != want:
+            return fail(
+                "customer-joined",
+                f"container joined {len(joined)} networks, want {len(want)}; "
+                f"missing {sorted(want - joined)[:5]}, extra {sorted(joined - want)[:5]}",
+            )
+        print(f"PASS customer-joined: one container on {CUSTOMER_COUNT} slot networks and the drain network")
+
+        for name, subnet in sorted(expected.items()):
+            network = inspect_json(["network", "inspect", name])[0]  # type: ignore[index]
+            pools = network.get("IPAM", {}).get("Config") or []  # type: ignore[union-attr]
+            if not network.get("Internal") or len(pools) != 1 or pools[0].get("Subnet") != subnet:  # type: ignore[union-attr]
+                return fail("customer-range", f"{name} is not internal with exactly {subnet}: {pools}")
+        print(f"PASS customer-range: each slot network is internal with its own /29")
+
+        drain_net = inspect_json(["network", "inspect", "branchleft-mail-spool-drain"])[0]  # type: ignore[index]
+        drain_pools = drain_net.get("IPAM", {}).get("Config") or []  # type: ignore[union-attr]
+        if len(drain_pools) != 1 or drain_pools[0].get("Subnet") != drain_subnet:  # type: ignore[union-attr]
+            return fail("customer-range", f"drain network pool is {drain_pools}, want {drain_subnet}")
+        print(f"PASS customer-range-drain: the drain network has exactly {drain_subnet}")
+        return 0
+    finally:
+        run(["docker", "compose", "-f", os.path.join(workdir, "compose.yml"),
+             "--project-name", CUSTOMER_PROJECT, "down", "--remove-orphans"])
+        run(["docker", "volume", "rm", CUSTOMER_VOLUME])
+        run(["docker", "image", "rm", STANDIN_IMAGE])
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
 def main(argv: Sequence[str]) -> int:
     if len(argv) != 6:
         sys.stderr.write(
@@ -158,7 +290,14 @@ def main(argv: Sequence[str]) -> int:
         return fail("compose-accepts", error)
     print("PASS compose-accepts: docker compose config accepts the rendered file")
 
-    return prove_recreate(network, subnet, gateway, bridge)
+    status = prove_recreate(network, subnet, gateway, bridge)
+    if status != 0:
+        return status
+
+    # The customers' file sits beside the demo's golden and is proven in the
+    # same job, so the workflow that runs this script needs no change.
+    customer = os.path.join(os.path.dirname(compose_file), CUSTOMER_FILE)
+    return prove_customer(customer, subnet)
 
 
 if __name__ == "__main__":

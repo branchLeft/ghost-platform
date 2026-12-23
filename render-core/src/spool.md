@@ -36,6 +36,36 @@ without mail.
 The network is keyed on the uid, never the slug: a demo's slug changes every
 lease, and its slot's uid does not.
 
+## The two host forms
+
+A host gets one of two forms of this file, chosen by `MailSpoolStackArgs.form`.
+Absent is `demo`, so every call that existed before the field renders the same
+bytes. The demo host's file is `render-core/test/golden/mail-spool-compose.demo1.yml`.
+
+- **`demo`** (the demo host). Each slot's network is `internal: true` and takes
+  its addresses from Docker's own pools. The drain token is `SHIM_DRAIN_TOKEN`.
+- **`customer`** (the customers' host, `render-core/test/golden/mail-spool-compose.appt1.yml`).
+  The file lists every slot number from `MAIL_SPOOL_CUSTOMER_FIRST_UID` (30000)
+  to `MAIL_SPOOL_CUSTOMER_LAST_UID` (30063), each network `internal: true` with a
+  fixed `/29`. The drain token is `SHIM_DRAIN_TOKEN_SHA256`, the SHA-256 of the
+  token, held in the same root-owned env file as the token itself.
+
+The customer range is a function of the slot number alone, so a network never
+moves when the list changes: 30000 gets `10.231.204.0/29`, 30001 gets
+`10.231.204.8/29`, and so on up to 30063 at `10.231.205.248/29`. The 64 blocks
+fill `10.231.204.0/23` (`MAIL_SPOOL_CUSTOMER_RANGE`) exactly; the range is
+`mailSpoolCustomerSubnet(uid)`.
+
+Why a fixed range: Docker's own default pools (172.16/12, 192.168/16) end at
+about 30 networks, so auto-assigned pools cannot give 64 slot networks.
+
+A number is never used twice. The renderer refuses a number outside 30000 to
+30063, a number listed twice, and any list that is not all 64 numbers. The
+posture check refuses a customer network with no range, a range that is not
+the one its number gives, a range outside `10.231.204.0/23`, two ranges that
+share an address, a slot number with no network, and a network that is not
+internal.
+
 ## The drain port
 
 ops1's collector reaches the spool through an SSH local forward it dials,
@@ -148,7 +178,12 @@ before returning. It refuses:
 - `SHIM_DRAIN_OUTCOMES` as anything but the string `true`; and, when the
   caller states whether the host needs it, a file that disagrees (the variable
   missing when asked for, present when not);
-- the drain token as anything but a `${VAR:?...}` reference;
+- the drain token as anything but its form's `${VAR:?...}` reference: the
+  customer form carries `SHIM_DRAIN_TOKEN_SHA256` alone, the demo form
+  `SHIM_DRAIN_TOKEN` alone, so both, or neither, or the other form's name is
+  refused;
+- on the customer form, a slot network with a missing, altered or overlapping
+  range, a range outside `10.231.204.0/23`, and a slot number with no network;
 - an ephemeral queue, an overridden SMTP bind, an image not pinned by digest,
   any mount but the spool's own data volume;
 - the usual runtime hardening missing (`read_only`, `init`, `cap_drop`,
