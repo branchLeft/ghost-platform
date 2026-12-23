@@ -14,7 +14,6 @@ import type { Port, PrivateIpV4, Slug, TenantUid } from '../src/brand.js';
 import type { ComposeStackArgs } from '../src/compose.js';
 import {
   VERDICT_HOP_MOUNT_PATH,
-  VERDICT_HOP_SOCKET_PATH,
   VERDICT_HOP_VOLUME,
   VERDICT_HOST_ENTRYPOINT,
   VERDICT_HOST_LIMITS,
