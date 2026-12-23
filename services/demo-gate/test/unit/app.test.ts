@@ -12,8 +12,10 @@ import {
   type LeaseId,
   type SlotName,
 } from '@branchleft/ghost-platform-render-core';
+import { FONT_PATH } from '../../src/style.js';
 import {
   createGateHandler,
+  PAGE_HEADERS,
   selectVerificationHash,
   VERIFY_PATH,
   type GateDeps,
@@ -365,8 +367,8 @@ describe('login', () => {
     const reply = await login('wrong');
     expect(reply.status).toBe(401);
     expect(reply.headers['set-cookie']).toBeUndefined();
-    expect(reply.body).toContain('DEMO_GATE_WRONG_PASSPHRASE');
-    expect(reply.headers['content-security-policy']).toContain("default-src 'none'");
+    expect(reply.body).toContain('That passphrase did not open this site. Check it and try again.');
+    expect(reply.headers['content-security-policy']).toBe(PAGE_HEADERS['Content-Security-Policy']);
   });
 
   it('refuses the right passphrase on a slot with no current lease', async () => {
@@ -395,7 +397,7 @@ describe('login', () => {
     expect(reply.status).toBe(503);
     expect(reply.headers['retry-after']).toBe('1');
     expect(reply.headers['set-cookie']).toBeUndefined();
-    expect(reply.body).not.toContain('DEMO_GATE_WRONG_PASSPHRASE');
+    expect(reply.body).not.toContain('That passphrase did not open this site.');
   });
 
   it('propagates an unexpected derivation-gate error as a 500, not a 503', async () => {
@@ -913,5 +915,32 @@ describe('everything else', () => {
     const reply = await verifyAs(HOST, cookieFor(SLOT, LEASE_1));
     expect(reply.status).toBe(500);
     expect(h.logs.join()).toContain('slots file unreadable');
+  });
+});
+
+describe('the font route', () => {
+  it('answers the font to a visitor with no passphrase, with no cookie, in WOFF2 and cacheable', async () => {
+    const reply = await send('GET', FONT_PATH, { host: HOST });
+    expect(reply.status).toBe(200);
+    expect(reply.headers['content-type']).toBe('font/woff2');
+    expect(reply.headers['cache-control']).toBe('public, max-age=86400');
+    expect(reply.headers['set-cookie']).toBeUndefined();
+    expect(reply.body.slice(0, 4)).toBe('wOF2');
+  });
+
+  it('answers HEAD for the font the same way', async () => {
+    const reply = await send('HEAD', FONT_PATH, { host: HOST });
+    expect(reply.status).toBe(200);
+    expect(reply.headers['content-type']).toBe('font/woff2');
+  });
+
+  it('answers no other font path to a visitor with no passphrase', async () => {
+    for (const path of ['/__gate/other.woff2', '/__gate/jost.woff', '/__gate/jost.woff2/x']) {
+      expect((await send('GET', path, { host: HOST })).status).not.toBe(200);
+    }
+  });
+
+  it('does not answer a POST to the font path with the font', async () => {
+    expect((await send('POST', FONT_PATH, { host: HOST })).status).not.toBe(200);
   });
 });

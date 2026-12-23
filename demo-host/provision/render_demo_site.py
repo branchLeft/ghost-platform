@@ -36,7 +36,10 @@ GATE_VERIFY_URI = "/__gate/verify"
 GATE_LOGIN_PATH = "/__gate/login"
 # The emailed arrival link's two halves: a page that shows a form, and the form's POST.
 GATE_ENTER_PATH = "/__gate/enter"
-GATE_OWN_PATHS = (GATE_LOGIN_PATH, GATE_ENTER_PATH)
+# The gate's one font, served with no passphrase so the pages a visitor sees before
+# any login carry the house face.
+GATE_FONT_PATH = "/__gate/jost.woff2"
+GATE_OWN_PATHS = (GATE_LOGIN_PATH, GATE_ENTER_PATH, GATE_FONT_PATH)
 
 # The stranger's start page: the one page served before the gate. Its visible
 # words are ALL_CAPS placeholders until the owner authorises the copy. Its link
@@ -313,8 +316,9 @@ def body_limit_bytes(size: str) -> int:
 
 def render_slot_body(slot: str, edge: Mapping[str, Any]) -> list[str]:
     """One slot's gated directives, indented one tab. Every path goes through
-    `forward_auth`; the only routes that do not are the gate's own login and
-    arrival, which have to carry a body and are the gate's to answer."""
+    `forward_auth`; the only routes that do not are the gate's own paths: the
+    login and arrival forms, which carry a body and are the gate's to answer,
+    and the public font, which needs no session."""
     rde._validate_slot_name(slot)
     gate = edge.get("gate") or {}
     _require(gate.get("kind") == "passphrase",
@@ -380,6 +384,7 @@ def routing_lines(slot: str) -> list[str]:
         *render_landing(),
         "\t# The login form and the arrival link's form carry a body, which forward_auth does",
         "\t# not forward, and neither can hold a session yet: both are the gate's to answer.",
+        "\t# The font is public, so a visitor with no passphrase still gets it from the gate.",
         f"\t@gateOwn path {' '.join(GATE_OWN_PATHS)}",
         "\thandle @gateOwn {",
         f"\t\treverse_proxy {GATE_UPSTREAM}",
