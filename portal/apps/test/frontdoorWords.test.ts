@@ -35,7 +35,10 @@ const signUp = async (method: string, outcome?: Error, who: typeof WHO | typeof 
   (
     await handleSignup(
       { method, ...who, fields: { name: 'nice-name' } },
-      { ports: { signUp: () => (outcome ? Promise.reject(outcome) : Promise.resolve('created')) } }
+      {
+        ports: { signUp: () => (outcome ? Promise.reject(outcome) : Promise.resolve('created')) },
+        limit: () => ({ giveBack: () => undefined }),
+      }
     )
   ).body;
 const end = async (method: string, outcome?: Error, verifiedAddress?: string) =>
@@ -188,6 +191,12 @@ describe('the front door pages say what the owner approved', () => {
 
   it('a refusal: too many tries', () => {
     expect(seen(refusalPage('RATE_LIMITED'))).toContain(words['too-many']);
+  });
+
+  it('tells nobody to wait a few minutes for a limit that lasts a day', () => {
+    const page = seen(refusalPage('TOO_MANY_TODAY'));
+    expect(page).toContain('Too many tries.');
+    expect(page).not.toMatch(/minutes|TOO_MANY/);
   });
 
   it('speaks of no logo while the form asks for none', () => {

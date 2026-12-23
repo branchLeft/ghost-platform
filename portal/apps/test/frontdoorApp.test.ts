@@ -7,6 +7,7 @@ import type {
   SiteWordsInput,
 } from 'ghost-platform-portal-data/prospect';
 import * as app from '../src/frontdoor/app.js';
+import { refusalPage } from '../src/frontdoor/refusalPage.js';
 import { createFrontDoor, type FrontDoorOptions } from '../src/frontdoor/app.js';
 import { PORTAL_CONTENT_SECURITY_POLICY } from '../src/contentSecurityPolicy.js';
 import { parseTrustedProxies } from 'ghost-platform-request-guard/dist/index.js';
@@ -405,6 +406,7 @@ describe('the sign-out button on a front door page', () => {
 });
 
 describe('the limits through the server', () => {
+  const TOO_MANY = { status: 429, body: refusalPage('TOO_MANY_TODAY') };
   const form = 'application/x-www-form-urlencoded';
   const post = (path: string, client: string, fields: Record<string, string>) =>
     send(
@@ -432,7 +434,7 @@ describe('the limits through the server', () => {
       expect((await account('198.51.100.1', `r${String(n)}@example.test`)).status).toBe(200);
     }
     const refused = await account('198.51.100.1', 'last@example.test');
-    expect(refused).toEqual({ status: 429, body: 'RATE_LIMITED' });
+    expect(refused).toEqual(TOO_MANY);
     expect((await account('198.51.100.2', 'last@example.test')).status).toBe(200);
   });
 
@@ -442,7 +444,7 @@ describe('the limits through the server', () => {
     const ask = (n: number) =>
       post('/signup', `198.51.100.${String(n)}`, { name: 'nice-name', publicationName: 'NAME' });
     for (let n = 0; n < SIGNUPS_PER_DOMAIN; n += 1) expect((await ask(n)).status).toBe(200);
-    expect(await ask(200)).toEqual({ status: 429, body: 'RATE_LIMITED' });
+    expect(await ask(200)).toEqual(TOO_MANY);
     expect(signedUp).toHaveLength(SIGNUPS_PER_DOMAIN);
     limits = newLimits();
   });
