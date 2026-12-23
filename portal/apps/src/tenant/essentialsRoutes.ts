@@ -37,11 +37,7 @@ export interface TrialReader {
  */
 export interface UpgradeHolds {
   holdForUpgrade(scope: TenantScope): Promise<{ holdId: string; created: boolean }>;
-  releaseHold(
-    scope: TenantScope,
-    holdId: string,
-    reason: 'controller-not-recorded'
-  ): Promise<void>;
+  releaseHold(scope: TenantScope, holdId: string, reason: 'controller-not-recorded'): Promise<void>;
 }
 
 export type PromotionPage = (scope: TenantScope) => Promise<string>;
@@ -89,7 +85,11 @@ async function openHold(
  * Ends a hold this call opened, because the API definitely did not record the request. A failed
  * release keeps the hold: that is the safe side, and the customer's answer is not changed.
  */
-async function releaseOrKeep(holds: UpgradeHolds, scope: TenantScope, holdId: string): Promise<void> {
+async function releaseOrKeep(
+  holds: UpgradeHolds,
+  scope: TenantScope,
+  holdId: string
+): Promise<void> {
   try {
     await holds.releaseHold(scope, holdId, 'controller-not-recorded');
   } catch {

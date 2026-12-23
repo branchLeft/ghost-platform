@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TenantScope } from 'ghost-platform-portal-data/tenant';
 import { UpgradeHoldRefusedError } from 'ghost-platform-portal-data/tenant';
 import { createEssentialsRoutes, type UpgradeHolds } from '../src/tenant/essentialsRoutes.js';
-import { ESSENTIALS_SEND_PATH, ESSENTIALS_SENT_PATH, ESSENTIALS_UNAVAILABLE_PATH } from '../src/tenant/promotionPages.js';
+import {
+  ESSENTIALS_SEND_PATH,
+  ESSENTIALS_SENT_PATH,
+  ESSENTIALS_UNAVAILABLE_PATH,
+} from '../src/tenant/promotionPages.js';
 import { PromotionError } from '../src/tenant/promotionError.js';
 import type { ProvisioningSettings } from '../src/tenant/provisioningSettings.js';
 
@@ -96,7 +100,7 @@ describe('the essentials request holds the trial before it asks the API', () => 
     expect(holds.releaseHold).not.toHaveBeenCalled();
   });
 
-  it('a second press that found an open hold never ends the first press\'s hold', async () => {
+  it("a second press that found an open hold never ends the first press's hold", async () => {
     const holds = fakeHolds({ holdId: 'h1', created: false });
     requestPromotion.mockResolvedValue('NOT_PROMOTABLE');
     await send(holds);
