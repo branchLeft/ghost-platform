@@ -12,6 +12,7 @@ import {
   type LeaseId,
   type SlotName,
 } from '@branchleft/ghost-platform-render-core';
+import { STYLE_PATH } from '../../src/style.js';
 import {
   createGateHandler,
   selectVerificationHash,
@@ -365,8 +366,10 @@ describe('login', () => {
     const reply = await login('wrong');
     expect(reply.status).toBe(401);
     expect(reply.headers['set-cookie']).toBeUndefined();
-    expect(reply.body).toContain('DEMO_GATE_WRONG_PASSPHRASE');
-    expect(reply.headers['content-security-policy']).toContain("default-src 'none'");
+    expect(reply.body).toContain('That passphrase did not open this site. Check it and try again.');
+    expect(reply.headers['content-security-policy']).toBe(
+      "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    );
   });
 
   it('refuses the right passphrase on a slot with no current lease', async () => {
@@ -395,7 +398,7 @@ describe('login', () => {
     expect(reply.status).toBe(503);
     expect(reply.headers['retry-after']).toBe('1');
     expect(reply.headers['set-cookie']).toBeUndefined();
-    expect(reply.body).not.toContain('DEMO_GATE_WRONG_PASSPHRASE');
+    expect(reply.body).not.toContain('That passphrase did not open this site.');
   });
 
   it('propagates an unexpected derivation-gate error as a 500, not a 503', async () => {
@@ -897,5 +900,29 @@ describe('everything else', () => {
     const reply = await verifyAs(HOST, cookieFor(SLOT, LEASE_1));
     expect(reply.status).toBe(500);
     expect(h.logs.join()).toContain('slots file unreadable');
+  });
+});
+
+describe('the stylesheet route', () => {
+  it('answers the stylesheet to a visitor with no passphrase, with no cookie', async () => {
+    const reply = await send('GET', STYLE_PATH, { host: HOST });
+    expect(reply.status).toBe(200);
+    expect(reply.headers['content-type']).toBe('text/css; charset=utf-8');
+    expect(reply.headers['set-cookie']).toBeUndefined();
+    expect(reply.body).toContain('--blue: #3255a4');
+  });
+
+  it('answers HEAD for the stylesheet the same way', async () => {
+    expect((await send('HEAD', STYLE_PATH, { host: HOST })).status).toBe(200);
+  });
+
+  it('answers nothing else new to a visitor with no passphrase', async () => {
+    for (const path of ['/__gate/style.css.map', '/__gate/style.cssx', '/__gate/style.css/x']) {
+      expect((await send('GET', path, { host: HOST })).status).not.toBe(200);
+    }
+  });
+
+  it('does not answer a POST to the stylesheet path with the stylesheet', async () => {
+    expect((await send('POST', STYLE_PATH, { host: HOST })).status).not.toBe(200);
   });
 });

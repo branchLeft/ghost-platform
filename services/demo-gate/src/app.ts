@@ -20,6 +20,7 @@ import {
 import type { CurrentLease, GatedHost } from './slots.js';
 import type { SourceResolver } from 'ghost-platform-request-guard/dist/index.js';
 import type { TrafficCounterStore } from './trafficCounter.js';
+import { GATE_STYLESHEET, STYLE_PATH } from './style.js';
 
 export const VERIFY_PATH = '/__gate/verify';
 
@@ -107,10 +108,14 @@ const COMMON_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
 };
 
+const STYLE_HEADERS: Record<string, string> = {
+  'Content-Type': 'text/css; charset=utf-8',
+};
+
 const PAGE_HEADERS: Record<string, string> = {
   'Content-Type': 'text/html; charset=utf-8',
   'Content-Security-Policy':
-    "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   'Referrer-Policy': 'no-referrer',
 };
 
@@ -463,6 +468,9 @@ export function createGateHandler(deps: GateDeps): Handler {
       const path = (req.url ?? '').split('?')[0];
       if (path === VERIFY_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
         return await verify(deps, req, res);
+      }
+      if (path === STYLE_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
+        return send(res, 200, GATE_STYLESHEET, STYLE_HEADERS);
       }
       if (path === LOGIN_PATH && req.method === 'POST') {
         return await login(deps, req, res);

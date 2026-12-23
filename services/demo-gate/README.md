@@ -36,6 +36,11 @@ demo1 takes a `docker save` tar through the broker and never pulls from GHCR.
 - `GET`/`HEAD /__gate/verify` — the `forward_auth` target. `200` only when a
   request cookie names the host's current slot and its current lease;
   everything else, including any internal error, is a non-2xx.
+- `GET`/`HEAD /__gate/style.css` — the one stylesheet the gate's pages use. It
+  is answered to a visitor with no passphrase, so the edge must route this path
+  past `forward_auth` (it does not yet; see the edge's gate-own paths). The
+  page's Content-Security-Policy is `default-src 'none'; style-src 'self';
+  font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`.
 - `POST /__gate/login` — the passphrase form's target. Always derives
   exactly one `argon2id` hash per request (the slot's hash when the lease
   just read is tied to it -- see "The recycle contract" below -- a fixed
