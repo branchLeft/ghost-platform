@@ -15,7 +15,7 @@ from dataclasses import dataclass
 type Json = str | int | float | bool | list[Json] | dict[str, Json] | None
 
 UPSTREAM_REPOSITORY = "https://github.com/TryGhost/ActivityPub.git"
-UPSTREAM_COMMIT = "c0124ca6c8a7796f65a2cae5783a79058c7a5a61"
+UPSTREAM_COMMIT = "05d766eb643169438324871b7e1a3f5d5e37a883"
 # Upstream's Dockerfile names its Node base in full, and the build replaces that one
 # base with upstream's own later image. The published image is built the same way:
 # test_contract.py holds this pair equal to .github/workflows/activitypub-image.yml.
@@ -255,7 +255,7 @@ def _facts() -> list[Fact]:
             0,
         ),
         Fact(
-            "migrate.version", "the schema version after migrating and whether it is dirty", "84:0"
+            "migrate.version", "the schema version after migrating and whether it is dirty", "86:0"
         ),
         Fact(
             "migrate.rerun.exit",
@@ -280,7 +280,7 @@ def _facts() -> list[Fact]:
             dict.fromkeys(MIGRATE_PRIVILEGES, "required"),
         ),
         Fact("db.mysql-8.4.13.migrate_exit", "the migrate image succeeds on MySQL 8.4", 0),
-        Fact("db.mysql-8.4.13.migration_version", "to the same schema version", "84:0"),
+        Fact("db.mysql-8.4.13.migration_version", "to the same schema version", "86:0"),
         Fact("db.mysql-8.4.13.table_count", "with the same number of tables", 23),
         Fact("db.mysql-8.4.13.service_ping", "the service starts on it", True),
         Fact(

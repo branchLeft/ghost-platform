@@ -52,7 +52,7 @@ Variables the platform must set (`REQUIRED_ENV`), and what leaving one out does 
 
 ### 2. The database
 
-- The migrate image runs `migrate up` and applies 84 migrations to 23 tables (`migrate.tables`).
+- The migrate image runs `migrate up` and applies 86 migrations to 23 tables (`migrate.tables`).
   It reads `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`, or one DSN in `MYSQL_DB`; both
   forms work. A second run changes nothing. Its working directory is `/`, it runs as root.
 - **Migrate needs ten privileges**, and taking away any one makes it fail
@@ -183,7 +183,7 @@ Start to `/ping` 200 took about one second.
 | `db.server.max_connections` | the platform database image's connection cap, which the service's pool must stay under | `151` |
 | `migrate.full_privileges.exit` | the migrate image succeeds with exactly the ten privileges in MIGRATE_PRIVILEGES | `0` |
 | `migrate.dsn_form.exit` | the migrate image also succeeds when given one DSN in MYSQL_DB | `0` |
-| `migrate.version` | the schema version after migrating and whether it is dirty | `"84:0"` |
+| `migrate.version` | the schema version after migrating and whether it is dirty | `"86:0"` |
 | `migrate.rerun.exit` | a second run of the migrate image against a migrated schema succeeds | `0` |
 | `migrate.rerun.says_no_change` | and says it changed nothing | `true` |
 | `migrate.table_collations` | every table collation the migrations create | `["utf8mb4_0900_ai_ci"]` |
@@ -191,7 +191,7 @@ Start to `/ping` 200 took about one second.
 | `migrate.tables` | the tables the migrations create | `["account_aliases", "account_delivery_backoffs", "account_moves", "account_topics", "accounts", "blocks", "bluesky_integration_account_handles", "discovery_feeds", "domain_blocks", "feeds", "follows", "ghost_ap_post_mappings", "key_value", "likes", "mentions", "notifications", "outboxes", "posts", "reposts", "schema_migrations", "sites", "topics", "users"]` |
 | `migrate.privilege_necessity` | taking any one privilege away makes the migrate image fail | `{"ALTER": "required", "CREATE": "required", "CREATE TEMPORARY TABLES": "required", "DELETE": "required", "DROP": "required", "INDEX": "required", "INSERT": "required", "REFERENCES": "required", "SELECT": "required", "UPDATE": "required"}` |
 | `db.mysql-8.4.13.migrate_exit` | the migrate image succeeds on MySQL 8.4 | `0` |
-| `db.mysql-8.4.13.migration_version` | to the same schema version | `"84:0"` |
+| `db.mysql-8.4.13.migration_version` | to the same schema version | `"86:0"` |
 | `db.mysql-8.4.13.table_count` | with the same number of tables | `23` |
 | `db.mysql-8.4.13.service_ping` | the service starts on it | `true` |
 | `db.mysql-8.4.13.service_reaches_database` | and reaches its database (403 means the site lookup ran) | `403` |

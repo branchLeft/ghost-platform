@@ -258,7 +258,7 @@ test('the migrate source build pins the six flagged modules and never runs go ge
   assert.doesNotMatch(tool, /go get\s+(-\S+\s+)*-u\b/, 'go get -u upgrades unflagged modules');
   assert.doesNotMatch(tool, /go get[^\n]*\s-u(\s|$)/, 'go get -u upgrades unflagged modules');
   for (const pin of [
-    'golang.org/x/net@v0.63.0',
+    'golang.org/x/net@v0.64.0',
     'golang.org/x/text@v0.44.0',
     'golang.org/x/crypto@v0.59.0',
     'google.golang.org/grpc@v1.85.0',

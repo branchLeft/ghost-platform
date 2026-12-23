@@ -8,7 +8,7 @@
 # so the licence and apk upgrade still apply. Keeps the upstream entrypoint, command,
 # port and user unchanged.
 ARG UPSTREAM_IMAGE
-ARG GO_IMAGE=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+ARG GO_IMAGE=golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
 
 FROM ${GO_IMAGE} AS build
 
@@ -24,11 +24,12 @@ RUN wget -qO migrate.tar.gz "${MIGRATE_SOURCE_URL}" \
     && tar xzf migrate.tar.gz --strip-components=1 \
     && rm migrate.tar.gz
 
-# Only the six modules the scan flags, each pinned to the exact version CI run
-# 46148853836 resolved. No -u: every other module keeps the version golang-migrate
-# pins, so the only changes to go.mod are these six and the requirements they need.
+# Only the six modules the scan flags, each pinned to an exact version: the ones
+# CI run 46148853836 resolved, except golang.org/x/net, which is at v0.64.0. No -u:
+# every other module keeps the version golang-migrate pins, so the only changes to
+# go.mod are these six and the requirements they need.
 RUN go get \
-        golang.org/x/net@v0.63.0 \
+        golang.org/x/net@v0.64.0 \
         golang.org/x/text@v0.44.0 \
         golang.org/x/crypto@v0.59.0 \
         google.golang.org/grpc@v1.85.0 \
