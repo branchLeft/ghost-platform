@@ -332,7 +332,8 @@ is (`test/unit/routeCarried.test.ts`).
 ### header From scope
 
 A documented control of the collector: **a message is submitted only if its
-header From names exactly one mailbox, in its host's sending domain.** Stalwart
+header From names exactly one mailbox, in its host's sending domain** (for a host
+that holds many sites, in the one site that signed the message in). Stalwart
 checks the envelope sender for the scoped credential on mx1; the collector
 checks the header, before any target is chosen, so the one check covers mx1,
 Sweego and the fall-back from one to the other (`headerFromScope.ts`, called
@@ -342,15 +343,34 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   descriptor. A demo descriptor carries no domain, so a demo's is
   `COLLECTOR_DEMO_MAIL_DOMAIN` (the platform's shared demo mail domain). The
   target carries it as `sendingDomain`; there is no second source.
+- **Many sites on one host.** A tenant host that holds several sites behind one
+  spool names its parent instead: `mail.identity` is exactly
+  `{ "kind": "sites", "parent": "<domain>" }`, where the parent is a plain
+  hostname with at least one dot (`hosts.example`, say). The target carries it
+  as `sitesParent` and no `sendingDomain`. For such a host the scope of each
+  message is the sending name the spool signed the site in as, taken from the
+  message's `domain` field (the name the authenticated credential belongs to, set
+  by the spool and never by the sender), and only when that name is exactly one
+  label directly under the parent (`site-a.hosts.example`). Anything else (the
+  parent itself, two or more labels under it, a look-alike such as
+  `x.hosts.example.evil.example`, an empty or missing name) has no scope, so the
+  message is held. A From in another site's domain is `from-out-of-scope` and is
+  refused, as it would be for any other domain.
+- **What the sites check does not cover.** Whoever controls the whole host can
+  make its spool sign any site in as any name under the parent, so the check
+  limits a sender to the names under the parent, not to the one site that owns
+  the mail. The parent is the bound; the check does not go further than that.
 - **A tenant with no sending domain is refused, not held.** A tenant descriptor
-  whose `mail.identity` is missing, is not `kind: "tenant"`, or names a domain
-  that is not a plain hostname is not a drain target: the store logs an error
+  whose `mail.identity` is missing, is not `kind: "tenant"`, or names neither a
+  domain that is a plain hostname nor a valid `sites` parent is not a drain
+  target: the store logs an error
   `descriptor_tenant_identity_missing` (file and slug, each refresh) and the
   host's mail waits at its spool, never offered and never held one message at a
   time. Whatever writes the descriptor on the collector host must therefore
   write `mail.identity` for every tenant; the collector has no second lookup.
   An expired descriptor is skipped before this check, and a demo is not subject
-  to it.
+  to it. A demo whose `mail.identity` says `sites` gets no domain and no parent,
+  as any wrong kind does.
 - **Match.** Exact equality of the domain, after lower-casing, dropping trailing
   dots and converting an internationalised domain to its punycode form (the
   form the SMTP clients send). Never a subdomain or a suffix. The address is read
@@ -375,7 +395,8 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   The log line (`header_from_refused`) carries the reason and the message id only:
   no host, recipient, subject, domain or address.
 - **No scope** (`from-scope-unknown`): a host whose descriptor names no sending
-  domain, or a demo with no demo mail domain configured (logged once at start-up
+  domain, a message on a sites host whose sending name is not one label under
+  the parent (see above), or a demo with no demo mail domain configured (logged once at start-up
   as `demo_mail_domain_not_set`), has its mail held: left unacked, so the spool
   offers it again once the descriptor or the setting is fixed. Nothing is lost
   and nothing is sent.

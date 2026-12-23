@@ -168,6 +168,36 @@ function foldHeaderKey(name: string): string {
 }
 
 /**
+ * The domain a message's header From must be in, for a target. A host that
+ * holds many sites (`sitesParent`) scopes each message to the site that signed
+ * in for it: the message's own sending name, normalised, and only when it is
+ * exactly one label directly under the parent. Anything else is undefined,
+ * which holds the message. Any other host scopes to its `sendingDomain`, as
+ * before.
+ */
+export function scopeOf(
+  target: { readonly sendingDomain?: string; readonly sitesParent?: string },
+  message: { readonly domain?: unknown }
+): string | undefined {
+  if (target.sitesParent === undefined) {
+    return target.sendingDomain;
+  }
+  if (typeof message.domain !== 'string') {
+    return undefined;
+  }
+  const site = normalizeDomain(message.domain);
+  if (site === null) {
+    return undefined;
+  }
+  const suffix = `.${target.sitesParent}`;
+  if (!site.endsWith(suffix)) {
+    return undefined;
+  }
+  const label = site.slice(0, site.length - suffix.length);
+  return label === '' || label.includes('.') ? undefined : site;
+}
+
+/**
  * Whether a drained message may be submitted for a target whose sending domain
  * is `sendingDomain`: the header From names exactly one mailbox and its domain
  * is that domain exactly (case, trailing dot and internationalised spelling

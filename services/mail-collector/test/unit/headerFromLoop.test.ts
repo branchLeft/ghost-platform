@@ -262,6 +262,86 @@ describe('the header From check in the collector loop', () => {
     });
   });
 
+  describe('a host that holds many sites under one parent', () => {
+    const PARENT = 'hosts.example';
+    const SITE_A = `site-a.${PARENT}`;
+    const SITE_B = `site-b.${PARENT}`;
+    const sitesTarget = (): DrainTarget => ({
+      id: 'app-host',
+      baseUrl: urlA,
+      route: 'mx1',
+      sitesParent: PARENT,
+    });
+    const fromSite = (id: string, from: string, domain: string) =>
+      withFrom(id, from, { domain });
+
+    // This is the test that proves the per-site check. It goes red if collectorLoop
+    // passes target.sendingDomain again (none on this host, so every message is
+    // held), and it goes red if scopeOf returns the parent instead of the site's
+    // own name (each site's From is then out of scope).
+    it('two sites on one host each send as themselves: both submitted', async () => {
+      shimA.enqueue(fromSite('a-1', `hello@${SITE_A}`, SITE_A));
+      shimA.enqueue(fromSite('b-1', `hello@${SITE_B}`, SITE_B));
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(() => ackedA().includes('a-1') && ackedA().includes('b-1'), 'both acked');
+      expect([...run.mx1.calls].sort()).toEqual(['a-1', 'b-1']);
+      expect(run.failures.counts()).toEqual({});
+    });
+
+    it("refuses site B's name in a message signed in for site A, and never submits it", async () => {
+      shimA.enqueue(fromSite('x-1', `hello@${SITE_B}`, SITE_A));
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(() => ackedA().includes('x-1'), 'acked');
+      await settle();
+      expect(run.mx1.calls).toEqual([]);
+      expect(run.failures.counts()).toEqual({ 'from-out-of-scope': 1 });
+    });
+
+    it('refuses a From that is the parent itself, or two labels below the parent', async () => {
+      shimA.enqueue(fromSite('p-1', `hello@${PARENT}`, SITE_A));
+      shimA.enqueue(fromSite('p-2', `hello@deep.${SITE_A}`, SITE_A));
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(() => ackedA().includes('p-1') && ackedA().includes('p-2'), 'both acked');
+      await settle();
+      expect(run.mx1.calls).toEqual([]);
+      expect(run.failures.counts()).toEqual({ 'from-out-of-scope': 2 });
+    });
+
+    it('delivers a From and a site name in another letter case, with a trailing dot', async () => {
+      const domain = `Site-A.${PARENT.toUpperCase()}.`;
+      shimA.enqueue(fromSite('case-1', `Hello@${SITE_A.toUpperCase()}.`, domain));
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(() => ackedA().includes('case-1'), 'acked');
+      expect(run.mx1.calls).toEqual(['case-1']);
+    });
+
+    it.each([
+      ['the parent itself', PARENT],
+      ['two labels under the parent', `a.b.${PARENT}`],
+      ['a look-alike that ends with the parent', `x${PARENT}`],
+      ['a look-alike that carries the parent in the middle', `x.${PARENT}.evil.example`],
+      ['an empty name', ''],
+    ])('holds, and never submits, a message whose sending name is %s', async (_label, domain) => {
+      shimA.enqueue(fromSite('held-1', `hello@${SITE_A}`, domain));
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(() => run.failures.counts()['from-scope-unknown'] !== undefined, 'counted');
+      await settle();
+      expect(run.mx1.calls).toEqual([]);
+      expect(ackedA()).toEqual([]);
+    });
+
+    it('holds, and never submits, a message with no sending name at all', async () => {
+      const noDomain = fromSite('held-2', `hello@${SITE_A}`, SITE_A) as Partial<QueuedMessage>;
+      delete noDomain.domain;
+      shimA.enqueue(noDomain as QueuedMessage);
+      const run = start({ targets: [sitesTarget()], withSweego: false });
+      await until(() => run.failures.counts()['from-scope-unknown'] !== undefined, 'counted');
+      await settle();
+      expect(run.mx1.calls).toEqual([]);
+      expect(ackedA()).toEqual([]);
+    });
+  });
+
   it('is not applied by a runtime built without the switch, which is how every other test double is built', async () => {
     shimA.enqueue(withFrom('off-1', `hello@${MAIN}`));
     const run = start({
