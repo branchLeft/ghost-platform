@@ -6,7 +6,9 @@ generated patterns. No key or identity is printed. See seal_matched_picture.md.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
+import hashlib
 import io
 import os
 import re
@@ -178,7 +180,7 @@ class SealRefusalTests(unittest.TestCase):
             evidence_recipient=evidence_recipient,
             directory=self.directory if directory is None else directory,
             clock=when,
-            run=Runner(),
+            run=StandInTools(),
         )
 
     def test_family_is_exact_and_matches_the_adapter_naming(self) -> None:
@@ -257,17 +259,26 @@ class SealRefusalTests(unittest.TestCase):
     def test_context_must_be_json(self) -> None:
         with self.assertRaises(em.Refusal):
             self.seal(standard_store(), context={"when": object()})
+        with self.assertRaises(em.Refusal):
+            self.seal(standard_store(), context={"score": float("nan")})
 
     def test_clock_without_zone_is_refused(self) -> None:
         with self.assertRaises(em.Refusal):
             self.seal(standard_store(), when=lambda: datetime.datetime(2026, 1, 1))
 
 
+def cover(store: FakeStore) -> None:
+    """Puts a newer version on the picture, as covering it with a blank does."""
+    for old in [v for v in store.objects if v.key == OBJECT and v.is_latest]:
+        store.objects[version(OBJECT, old.version_id, False)] = store.objects.pop(old)
+    store.objects[version(OBJECT, "blank", True)] = b"blank"
+
+
 class StandInTools:
     """Answers for age and age-keygen without encrypting: for the rules around
     the record file, not for the encryption."""
 
-    def __init__(self, on_open: BaseException | None = None) -> None:
+    def __init__(self, on_open: Callable[[str], None] | None = None) -> None:
         self.on_open = on_open
         self.sealed = b""
 
@@ -277,7 +288,7 @@ class StandInTools:
             return b"sealed:" + stdin
         if argv[1:2] == ["-d"]:
             if self.on_open is not None:
-                raise self.on_open
+                self.on_open(argv[-1])
             return self.sealed
         return b"# public key: " + FAKE_RECIPIENT.encode("ascii") + b"\n" + sm.SECRET_KEY_MARKER + b"TEST\n"
 
@@ -308,36 +319,100 @@ class RecordFileTests(unittest.TestCase):
         self.assertEqual(len(names), 1)
         self.assertTrue(names[0].endswith(sm.UNPROVEN_SUFFIX))
 
+    def test_the_record_has_no_proven_name_while_it_is_read_back(self) -> None:
+        seen: list[str] = []
+
+        def look(path: str) -> None:
+            seen.extend(os.listdir(self.directory))
+
+        proof = self.seal(standard_store(), StandInTools(on_open=look))
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(seen[0].endswith(sm.UNPROVEN_SUFFIX))
+        self.assertEqual(os.listdir(self.directory), [os.path.basename(proof.path)])
+
     def test_an_unexpected_error_in_the_read_back_leaves_no_proven_name(self) -> None:
+        def fail(path: str) -> None:
+            raise MemoryError
+
         with self.assertRaises(MemoryError):
-            self.seal(standard_store(), StandInTools(on_open=MemoryError()))
+            self.seal(standard_store(), StandInTools(on_open=fail))
         self.only_an_unproven_file_is_left()
 
-    def test_a_directory_that_cannot_be_flushed_leaves_no_proven_name(self) -> None:
-        no_flush = mock.patch.object(sm, "_fsync_directory", side_effect=em.Refusal("no flush"))
-        with no_flush, self.assertRaises(em.Refusal):
-            self.seal(standard_store(), StandInTools())
+    def test_a_file_replaced_during_the_read_back_is_not_proven(self) -> None:
+        def replace(path: str) -> None:
+            with open(path, "wb") as handle:
+                handle.write(b"another file")
+
+        with self.assertRaises(sm.RecordNotProven):
+            self.seal(standard_store(), StandInTools(on_open=replace))
         self.only_an_unproven_file_is_left()
+
+    def test_an_existing_record_is_never_replaced(self) -> None:
+        taken = os.path.join(self.directory, "taken.age")
+        with open(taken, "wb") as handle:
+            handle.write(b"first")
+        with mock.patch.object(sm, "_record_name", return_value="taken.age"), self.assertRaises(em.Refusal):
+            self.seal(standard_store(), StandInTools())
+        with open(taken, "rb") as handle:
+            self.assertEqual(handle.read(), b"first")
+
+    def test_the_proof_holds_the_digest_of_each_sealed_version(self) -> None:
+        store = standard_store()
+        proof = self.seal(store, StandInTools())
+        for item in family_of(store):
+            wanted = hashlib.sha256(store.objects[item]).hexdigest() if item.kind == "version" else None
+            self.assertEqual(proof.digests.get((item.key, item.version_id, item.kind)), wanted)
 
     def test_a_proof_cannot_be_made_by_hand(self) -> None:
         with self.assertRaises(TypeError):
-            sm.SealedProof(path="record.age", sha256="", covered=frozenset(), _token=object())
+            sm.SealedProof(path="record.age", sha256="", covered=frozenset(), digests={}, token=object())
+
+    def test_a_proof_cannot_be_widened(self) -> None:
+        proof = self.seal(standard_store(), StandInTools())
+        with self.assertRaises((TypeError, ValueError)):
+            dataclasses.replace(proof, covered=frozenset())
+
+    def refused(self, store: FakeStore, proof: sm.SealedProof, item: em.ObjectVersion) -> None:
+        with self.assertRaises(em.Refusal):
+            sm.delete_proven(store, proof, item)
+        self.assertEqual(store.deleted, [])
 
     def test_the_newest_version_is_never_deleted(self) -> None:
         store = standard_store()
         proof = self.seal(store, StandInTools())
-        newest = version(OBJECT, "v2", True)
-        self.assertTrue(proof.covers(newest))
-        with self.assertRaises(em.Refusal):
-            sm.delete_proven(store, proof, newest)
-        self.assertEqual(store.deleted, [])
+        self.refused(store, proof, version(OBJECT, "v2", True))
+
+    def test_the_store_is_asked_and_not_the_caller(self) -> None:
+        store = standard_store()
+        proof = self.seal(store, StandInTools())
+        self.refused(store, proof, version(OBJECT, "v2", False))
+
+    def test_the_newest_delete_marker_is_never_deleted(self) -> None:
+        store = standard_store()
+        store.objects[version(OBJECT, "v2", False)] = store.objects.pop(version(OBJECT, "v2", True))
+        store.objects.pop(marker(OBJECT, "m1"))
+        store.objects[em.ObjectVersion(OBJECT, "m1", "delete_marker", True)] = b""
+        proof = self.seal(store, StandInTools())
+        self.refused(store, proof, marker(OBJECT, "m1"))
+
+    def test_nothing_is_deleted_when_no_version_reads_as_the_newest(self) -> None:
+        store = standard_store()
+        proof = self.seal(store, StandInTools())
+        store.objects[version(OBJECT, "v2", False)] = store.objects.pop(version(OBJECT, "v2", True))
+        self.refused(store, proof, version(OBJECT, "v1"))
+
+    def test_a_version_the_store_no_longer_lists_is_refused(self) -> None:
+        store = standard_store()
+        proof = self.seal(store, StandInTools())
+        store.objects.pop(version(OBJECT, "v1"))
+        self.refused(store, proof, version(OBJECT, "v1"))
 
     def test_a_version_that_is_no_longer_the_newest_is_deleted(self) -> None:
         store = standard_store()
         proof = self.seal(store, StandInTools())
-        older = version(OBJECT, "v2", False)
-        sm.delete_proven(store, proof, older)
-        self.assertEqual(store.deleted, [older])
+        cover(store)
+        sm.delete_proven(store, proof, version(OBJECT, "v2", True))
+        self.assertEqual(store.deleted, [version(OBJECT, "v2", False)])
 
 
 def _require_age() -> None:

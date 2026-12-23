@@ -19,6 +19,7 @@ import secrets
 import stat
 import subprocess
 import tarfile
+import types
 from collections.abc import Callable, Mapping, Sequence
 from typing import Final
 
@@ -35,9 +36,9 @@ from erase_tenant_media import (
 )
 
 FORMAT_NUMBER: Final = 1
-# Plain bytes of the versions read for one record, all held at once in memory.
-# A picture over this is refused whole; no partial record is made.
-MAX_HELD_BYTES: Final = 512 * 1024 * 1024
+# Bounded by memory: the plain bytes and their working copies are held at once.
+MAX_HELD_BYTES: Final = 128 * 1024 * 1024
+TOOL_SECONDS: Final = 300
 # The storage adapter keeps the copies of an upload under this folder of the tenant.
 IMAGES_ROOT: Final = "content/images/"
 # age's X25519 public key: `age1` and 58 characters of its bech32 alphabet.
@@ -64,19 +65,25 @@ class RecordNotProven(Refusal):
 @dataclasses.dataclass(frozen=True)
 class SealedProof:
     """Proof that the record at `path`, with the SHA-256 `sha256`, holds every
-    version in `covered`. Made only by seal(), after the read-back."""
+    version in `covered`. Made only by seal(), after the read-back. `digests`
+    holds the SHA-256 of each sealed version's bytes; a delete marker has none."""
 
     path: str
     sha256: str
     covered: frozenset[ProofKey]
-    _token: object = dataclasses.field(repr=False, compare=False)
+    digests: Mapping[ProofKey, str] = dataclasses.field(repr=False, compare=False)
+    token: dataclasses.InitVar[object]
 
-    def __post_init__(self) -> None:
-        if self._token is not _PROOF_TOKEN:
+    def __post_init__(self, token: object) -> None:
+        if token is not _PROOF_TOKEN:
             raise TypeError("a SealedProof is made only by seal()")
 
     def covers(self, version: ObjectVersion) -> bool:
-        return (version.key, version.version_id, version.kind) in self.covered
+        return _key(version) in self.covered
+
+
+def _key(version: ObjectVersion) -> ProofKey:
+    return (version.key, version.version_id, version.kind)
 
 
 def run_command(argv: Sequence[str], stdin: bytes) -> bytes:
@@ -84,10 +91,10 @@ def run_command(argv: Sequence[str], stdin: bytes) -> bytes:
     output. Nothing of the tool's arguments or its errors is put in a refusal."""
     try:
         done = subprocess.run(
-            list(argv), input=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False
+            list(argv), input=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, timeout=TOOL_SECONDS
         )
-    except OSError:
-        raise Refusal("a tool for the record could not be started; nothing changed") from None
+    except (OSError, subprocess.TimeoutExpired):
+        raise Refusal("a tool for the record could not be started or did not end; nothing changed") from None
     if done.returncode != 0:
         raise Refusal("a tool for the record failed; nothing changed")
     return done.stdout
@@ -150,7 +157,7 @@ class _Picture:
     when: datetime.datetime
     context: Mapping[str, object]
     family: tuple[ObjectVersion, ...]
-    reads: Mapping[ObjectVersion, bytes]
+    reads: Mapping[ObjectVersion, bytes] = dataclasses.field(repr=False)
 
 
 def _check_directory(directory: str) -> None:
@@ -173,7 +180,7 @@ def _check_recipient(recipient: str) -> None:
 
 def _check_context(context: Mapping[str, object]) -> None:
     try:
-        json.dumps(context, sort_keys=True)
+        json.dumps(context, sort_keys=True, allow_nan=False)
     except (TypeError, ValueError):
         raise Refusal("the context cannot be written as JSON; nothing changed") from None
 
@@ -381,36 +388,38 @@ def _record_name(when: datetime.datetime) -> str:
     return f"{when.strftime(STAMP_FORMAT)}-{secrets.token_hex(8)}{RECORD_SUFFIX}"
 
 
-def _write_record(directory: str, name: str, data: bytes) -> str:
-    """Writes the record under its final name only once it is whole. The temporary
-    file is made exclusively, without following a link; a final name is linked,
-    so an existing file is never replaced."""
-    final = os.path.join(directory, name)
-    temp = os.path.join(directory, f".{name}.{secrets.token_hex(8)}.tmp")
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+def _write_unproven(path: str, data: bytes) -> None:
+    """Writes the record under its unproven name: made exclusively, and never
+    through a link. The file gets its final name only from _name_as_proven."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        raise Refusal("the record could not be written; nothing changed") from None
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.link(temp, final)
     except OSError:
+        _remove_quietly(path)
         raise Refusal("the record could not be written; nothing changed") from None
-    finally:
-        _remove_quietly(temp)
+
+
+def _name_as_proven(unproven: str, final: str, directory: str) -> None:
+    """Gives a record that was read back its final name, never over another file."""
     try:
-        _fsync_directory(directory)
-    except BaseException:
-        _mark_unproven(final)
-        raise
-    return final
+        os.link(unproven, final)
+        os.unlink(unproven)
+    except OSError:
+        raise Refusal("the record could not be given its final name; no proof was made") from None
+    _fsync_directory(directory)
 
 
 def _remove_quietly(path: str) -> None:
     try:
         os.unlink(path)
-    except FileNotFoundError:
-        pass
+    except OSError:
+        return
 
 
 def _fsync_directory(directory: str) -> None:
@@ -420,38 +429,29 @@ def _fsync_directory(directory: str) -> None:
         raise Refusal("the record directory could not be flushed; no proof was made") from None
     try:
         os.fsync(fd)
+    except OSError:
+        raise Refusal("the record directory could not be flushed; no proof was made") from None
     finally:
         os.close(fd)
 
 
-def _mark_unproven(path: str) -> None:
-    """Renames the record so that it cannot pass as proven. Nothing is returned
-    in any case, so a failed rename still gives no proof."""
-    unproven = path + UNPROVEN_SUFFIX
-    try:
-        os.link(path, unproven)
-        os.unlink(path)
-    except OSError:
-        return
-
-
-def _read_back(*, age: str, path: str, identity: bytes, picture: _Picture, run: Runner) -> str:
-    """Opens the record file from disk with the run's key and checks it. Returns
-    the SHA-256 of the file's bytes."""
+def _read_back(*, age: str, path: str, written: str, identity: bytes, picture: _Picture, run: Runner) -> None:
+    """Opens the record file from disk with the run's key and checks what it
+    holds, then that the file still is the one written (SHA-256 `written`)."""
     try:
         plain = run([age, "-d", "-i", "-", path], identity)
-        ciphertext = _read_file(path)
-    except (OSError, Refusal):
+    except Refusal:
         raise RecordNotProven("the record cannot be opened with the run's key") from None
-    _check_record(_read_members(plain), picture)
-    return _sha256(ciphertext)
-
-
-@dataclasses.dataclass(frozen=True)
-class _Sealing:
-    age: str
-    keygen: str
-    run: Runner
+    members = _read_members(plain)
+    del plain
+    _check_record(members, picture)
+    del members
+    try:
+        on_disk = _sha256(_read_file(path))
+    except OSError:
+        raise RecordNotProven("the record cannot be read back") from None
+    if on_disk != written:
+        raise RecordNotProven(MISMATCH)
 
 
 def seal(
@@ -482,32 +482,51 @@ def seal(
     reads = _read_family(store, family)
     picture = _Picture(bucket, folder, object_key, when, context, tuple(family), reads)
     public, identity = _run_key(age_keygen_binary, run)
-    manifest = _manifest_bytes(picture)
-    plain = _tar_bytes(_members(picture, manifest))
+    plain = _tar_bytes(_members(picture, _manifest_bytes(picture)))
     ciphertext = run([age_binary, "-r", evidence_recipient, "-r", public], plain)
-    path = _write_record(directory, _record_name(when), ciphertext)
-    try:
-        digest = _read_back(age=age_binary, path=path, identity=identity, picture=picture, run=run)
-    except BaseException:
-        _mark_unproven(path)
-        raise
-    covered = frozenset((v.key, v.version_id, v.kind) for v in family)
-    return SealedProof(path=path, sha256=digest, covered=covered, _token=_PROOF_TOKEN)
+    del plain
+    digest = _sha256(ciphertext)
+    final = os.path.join(directory, _record_name(when))
+    unproven = final + UNPROVEN_SUFFIX
+    _write_unproven(unproven, ciphertext)
+    del ciphertext
+    _read_back(age=age_binary, path=unproven, written=digest, identity=identity, picture=picture, run=run)
+    _name_as_proven(unproven, final, directory)
+    return SealedProof(
+        path=final,
+        sha256=digest,
+        covered=frozenset(_key(version) for version in family),
+        digests=types.MappingProxyType({_key(version): _sha256(data) for version, data in reads.items()}),
+        token=_PROOF_TOKEN,
+    )
+
+
+def _still_older(store: MediaStore, version: ObjectVersion) -> ObjectVersion:
+    """The version as the store lists it now, which must not be the newest of its
+    object: with the newest gone, the store serves the one before it."""
+    listed = [found for found in store.list_versions(version.key) if found.key == version.key]
+    if sum(found.is_latest for found in listed) != 1:
+        raise Refusal("the store does not say which version is the newest; nothing deleted")
+    now = [found for found in listed if _key(found) == _key(version)]
+    if len(now) != 1:
+        raise Refusal("the store does not list this version once; nothing deleted")
+    if now[0].is_latest:
+        raise Refusal("this is the newest version, and the one before it would be served; nothing deleted")
+    return now[0]
 
 
 def delete_proven(store: MediaStore, proof: SealedProof, version: ObjectVersion) -> None:
     """The only call of delete_version in this module: deletes one version the
-    proof covers, while the record is still the proven file. It refuses the
-    newest version, as a fresh listing gives it: with the newest gone, the store
-    serves the one before it. It does not decide which versions may go."""
-    if version.is_latest:
-        raise Refusal("this is the newest version, and the one before it would be served; nothing deleted")
+    proof covers, while the record is still the proven file and the store, asked
+    again, says the version is not the newest. It does not decide which versions
+    may go."""
     if not proof.covers(version):
         raise Refusal("the proof does not cover this version; nothing deleted")
+    older = _still_older(store, version)
     try:
         current = _sha256(_read_file(proof.path))
     except OSError:
         raise Refusal("the proven record is not readable; nothing deleted") from None
     if current != proof.sha256:
         raise Refusal("the proven record has changed; nothing deleted")
-    store.delete_version(version)
+    store.delete_version(older)

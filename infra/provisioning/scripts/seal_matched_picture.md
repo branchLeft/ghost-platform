@@ -16,20 +16,24 @@ encrypted record, and proves the record by reading it back from disk.
   manifest and one member per stored version (`item-0001`, ...). The tar is
   encrypted by `age` to the evidence recipient and to a key made for the run.
   The run's identity and the plain bytes stay in memory. The encrypted file is
-  written exclusively, with mode 0600, into a private directory, and linked to
-  its final name only when whole.
+  written exclusively, with mode 0600, into a private directory, under a name
+  that ends in `.unproven`.
 - The file is opened from disk with the run's key and compared with what was
   read from the store: manifest, names, version ids, kinds, latest flags, sizes,
-  SHA-256 and member bytes, and the set of items must be the whole family. A
-  difference raises `RecordNotProven` and the file is renamed with an
-  `.unproven` suffix.
-- `SealedProof` can be made only by `seal`. `delete_proven` is the only
-  function that deletes, and it deletes only a version the proof covers, while
-  the record file still has the proven SHA-256. It refuses the newest version of
-  an object, because the store would then serve the one before it: give it
-  versions from a fresh listing, taken after the picture is covered.
-- Any failure after the record has its final name renames it with `.unproven`,
-  so a file that ends in `.age` was proven, unless the program was killed.
+  SHA-256 and member bytes, and the set of items must be the whole family. Only
+  then does it get its final name, ending in `.age`. A difference raises
+  `RecordNotProven`, and any failure or crash before that point leaves the
+  `.unproven` name, so a file that ends in `.age` was proven.
+- `SealedProof` can be made only by `seal`. It holds the SHA-256 of each sealed
+  version, so a later step can ask about exactly the bytes that were sealed.
+- `delete_proven` is the only function that deletes. It deletes only a version
+  the proof covers, while the record file still has the proven SHA-256. It asks
+  the store again first and refuses the newest version of an object, whatever
+  the caller says, because the store would then serve the one before it. If the
+  store does not name exactly one newest version, nothing is deleted.
+
+A picture whose versions together are too large to hold in memory is refused
+whole, with no partial record. The caller must treat that as a failure to seal.
 
 ## What it does not do
 
