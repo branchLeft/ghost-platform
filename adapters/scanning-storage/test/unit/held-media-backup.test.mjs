@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeStorageBase } from '../helpers/fake-storage-base.mjs';
 import { makeLoadWrappedAdapterClass } from '../helpers/fake-wrapped-adapter.mjs';
 import { DirectoryBucketAdapter } from '../helpers/directory-bucket-adapter.mjs';
+import { pngBytes } from '../helpers/real-images.mjs';
 
 const require = createRequire(import.meta.url);
 const { defineScanningStorageAdapter } = require('../../src/scanning-storage.js');
@@ -31,9 +32,11 @@ const DRIVER = path.resolve(
 const TENANT = 'fixture-tenant';
 const WAIT = { timeout: 5000, interval: 10 };
 
-const CLEAN = { name: 'clean', bytes: Buffer.from('clean-media-bytes-already-live') };
-const HELD = { name: 'held', bytes: Buffer.from('held-media-bytes-awaiting-a-verdict') };
-const REFUSED = { name: 'refused', bytes: Buffer.from('refused-media-bytes-known-bad') };
+// Real pictures, one per role: the adapter refuses anything that is not an
+// image on this tier, so plain text would fail before the backup is reached.
+const CLEAN = { name: 'clean', bytes: pngBytes('clean-media-already-live') };
+const HELD = { name: 'held', bytes: pngBytes('held-media-awaiting-a-verdict') };
+const REFUSED = { name: 'refused', bytes: pngBytes('refused-media-known-bad') };
 for (const upload of [CLEAN, HELD, REFUSED]) {
   upload.digest = digestBytes(upload.bytes);
 }
