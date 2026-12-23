@@ -57,7 +57,7 @@ function serve(socket: Socket, behaviour: Behaviour, sessions: Session[]): void 
       lines.push('DSN');
     }
     lines.forEach((text, index) => {
-      reply(`${index === lines.length - 1 ? '250' : '250-'}${text}`);
+      reply(`250${index === lines.length - 1 ? ' ' : '-'}${text}`);
     });
   };
 
