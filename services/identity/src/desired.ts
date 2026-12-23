@@ -54,9 +54,10 @@ export interface DesiredGrant {
   readonly roleKeys: readonly string[];
 }
 
-/** The sign-up settings. Both are off: accounts and organisations are made by the
- * portal through the management interface, never through the sign-in service's
- * own sign-up forms. */
+/** The sign-up settings, kept together so a later change to either is one deliberate
+ * edit here. Both are off today: accounts are made for approved customers, by the
+ * step that attaches a customer to their site; the sign-in service's own sign-up
+ * forms are not used. */
 export interface DesiredSignUp {
   /** The default login policy's allowRegister: no one registers an account at
    * the sign-in pages. Organisations without a policy of their own follow it. */
