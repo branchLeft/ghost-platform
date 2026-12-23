@@ -266,6 +266,10 @@ describe('the look login', () => {
         // Every run sets each principal's password again, with a new salt, so the verifiers are masked:
         // what must not change is every role, grant and object the snapshot holds.
         expect(withoutVerifiers(await stateSnapshot()), label).toEqual(withoutVerifiers(before));
+        // The command a release runs, as the migrator alone.
+        const migrate = await migrateOnly();
+        expect(migrate.err, label).toEqual([]);
+        expect(migrate.code, label).toBe(0);
       } finally {
         await dropRole(LOOK);
       }
