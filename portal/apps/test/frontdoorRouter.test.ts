@@ -43,7 +43,7 @@ beforeAll(async () => {
       ...{ requestAccount: () => Promise.resolve() },
     },
     ...{ acceptsAccount: () => false },
-    choices: { themes: [], fonts: [], outletTypes: [] },
+    choices: { themes: [], fonts: [], outletTypes: [], platforms: [], logos: false },
     logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
   });
   const route = createRouter({
