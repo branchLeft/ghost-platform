@@ -3,9 +3,16 @@ import { access } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createAdminHandler } from './admin-listener.js';
-import { ConfigError, type GatewayConfig } from './config.js';
+import { ConfigError, type AdminConfig, type GatewayConfig } from './config.js';
 import { createAdminInterface } from './credentials/admin.js';
-import { createInMemoryNonceStore, loadPinnedCallerKeys } from './credentials/adminAuth.js';
+import {
+  createAbsentErasureCaller,
+  createInMemoryNonceStore,
+  loadPinnedCallerKeys,
+  type AbsentErasureCaller,
+  type PinnedCallerKeys,
+  type PinnedKeysOptions,
+} from './credentials/adminAuth.js';
 import { loadMasterSecret } from './credentials/masterSecret.js';
 import { createSigningSecretSource } from './credentials/secretSource.js';
 import { MIGRATIONS_FOLDER, SqliteCredentialStore } from './credentials/store.js';
@@ -18,7 +25,7 @@ import {
   type TenantLimits,
   type WriteKillSwitches,
 } from './limits/index.js';
-import { createLog, type LogSink } from './logging.js';
+import { createLog, type GatewayLog, type LogSink } from './logging.js';
 import { readOwnerOnlyFile } from './secretFile.js';
 import { createGatewayListener } from './server.js';
 import { SigV4Verifier } from './sigv4-verifier.js';
@@ -67,6 +74,8 @@ export interface RunningGateway {
   /** The write kill switches in force: the one place an operator's change reaches the running service. */
   readonly switches: WriteKillSwitches;
   readonly adminAddress?: AddressInfo;
+  /** Present when the erasure caller is absent: how many requests naming it were refused. */
+  readonly erasureRefusals?: { count(): number };
   /** Drains both listeners within the configured grace, closes the store, and reports whether it had to cut connections. */
   stop(): Promise<{ readonly forced: boolean }>;
 }
@@ -82,6 +91,38 @@ export function secretText(path: string, label: string): string {
   raw.fill(0);
   if (value === '') throw new ConfigError(`${label} file is empty`);
   return value;
+}
+
+export interface AdminCallers {
+  readonly callerKeys: PinnedCallerKeys;
+  /** Present exactly when the erasure caller is absent. */
+  readonly absentErasureCaller?: AbsentErasureCaller;
+}
+
+/**
+ * Loads the admin callers' keys from the pinned file, and when the erasure
+ * caller is absent, the counter that refuses and counts its requests. Both
+ * start paths use it, so the two services hold their admin callers alike.
+ */
+export function adminCallers(
+  admin: AdminConfig,
+  log: GatewayLog,
+  options: PinnedKeysOptions
+): AdminCallers {
+  const callerKeys = loadPinnedCallerKeys(admin.keysFile, {
+    ...options,
+    erasureCallerAbsent: admin.erasureCallerAbsent,
+  });
+  if (!admin.erasureCallerAbsent) return { callerKeys };
+  log.service({ event: 'service', message: 'no erasure caller is configured' });
+  const absentErasureCaller = createAbsentErasureCaller((total) =>
+    log.service({
+      event: 'service',
+      message: 'admin request refused: erasure caller is absent',
+      detail: String(total),
+    })
+  );
+  return { callerKeys, absentErasureCaller };
 }
 
 /** Builds the service from its configuration and starts listening. Opens nothing before the settings are checked. */
@@ -197,14 +238,21 @@ export async function startGateway(
     listeners.push(gateway);
 
     let adminListener: ManagedListener | undefined;
+    let erasureRefusals: { count(): number } | undefined;
     if (config.admin !== undefined) {
       const clock = options.adminClock ?? Date.now;
+      const callers = adminCallers(
+        config.admin,
+        log,
+        options.trustedUid === undefined ? {} : { trustedUid: options.trustedUid }
+      );
+      erasureRefusals = callers.absentErasureCaller;
       const admin = createAdminInterface({
         auth: {
-          callerKeys: loadPinnedCallerKeys(
-            config.admin.keysFile,
-            options.trustedUid === undefined ? {} : { trustedUid: options.trustedUid }
-          ),
+          callerKeys: callers.callerKeys,
+          ...(callers.absentErasureCaller === undefined
+            ? {}
+            : { absentErasureCaller: callers.absentErasureCaller }),
           replayWindowSeconds: config.admin.replayWindowSeconds,
           nonces: createInMemoryNonceStore(),
           processStartSeconds: Math.floor(clock() / 1000),
@@ -235,6 +283,7 @@ export async function startGateway(
       switches,
       address,
       ...(adminAddress === undefined ? {} : { adminAddress }),
+      ...(erasureRefusals === undefined ? {} : { erasureRefusals }),
       stop() {
         stopping ??= (async () => {
           log.service({ event: 'service', message: 'draining' });

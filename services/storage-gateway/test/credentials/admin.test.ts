@@ -13,11 +13,13 @@ import {
   CALLER_KEY_ENV,
   adminSigningPayload,
   authenticateAdmin,
+  createAbsentErasureCaller,
   createInMemoryNonceStore,
   replayWindow,
   loadCallerKeys,
   publicKeyFromRaw,
   type AdminAuthDeps,
+  type NonceStore,
 } from '../../src/credentials/adminAuth.js';
 import { deriveTenantSecret } from '../../src/credentials/derive.js';
 import { MasterSecret } from '../../src/credentials/masterSecret.js';
@@ -1104,6 +1106,94 @@ describe('newKeyId', () => {
     const ids = new Set(Array.from({ length: 200 }, () => newKeyId()));
     expect(ids.size).toBe(200);
     for (const id of ids) expect(id).toMatch(/^GW[A-Z2-7]{24}$/);
+  });
+});
+
+describe('an absent erasure caller', () => {
+  const PATH = '/credentials/GWFIRST0000000000000000000';
+  const ABSENT_REASON = 'erasure caller is absent';
+  const absentAuth = (counter: ReturnType<typeof createAbsentErasureCaller>): AdminAuthDeps => ({
+    ...authDeps(),
+    callerKeys: { 'provisioning-controller': controller.publicKey },
+    absentErasureCaller: counter,
+  });
+  const verify = (
+    request: ReturnType<typeof signed>,
+    deps: AdminAuthDeps
+  ): ReturnType<typeof authenticateAdmin> =>
+    authenticateAdmin(deps, request.method, request.path, request.headers, request.rawBody);
+
+  it('refuses every erasure-job request by name, before any key, signature or nonce, and counts each', () => {
+    const claims: string[] = [];
+    const nonces: NonceStore = {
+      claim: (nonce) => {
+        claims.push(nonce);
+        return true;
+      },
+    };
+    const counter = createAbsentErasureCaller(() => undefined);
+    const deps = { ...absentAuth(counter), nonces };
+    const good = signed('erasure-job', erasure.privateKey, 'GET', PATH);
+    const forged = {
+      ...good,
+      headers: { ...good.headers, [ADMIN_HEADERS.signature]: 'AAAA' },
+    };
+    expect(verify(good, deps)).toEqual({ ok: false, reason: ABSENT_REASON });
+    expect(verify(forged, deps)).toEqual({ ok: false, reason: ABSENT_REASON });
+    expect(counter.count()).toBe(2);
+    expect(claims).toEqual([]);
+  });
+
+  it('logs each refusal with the running total', () => {
+    const totals: number[] = [];
+    const counter = createAbsentErasureCaller((total) => totals.push(total));
+    const deps = absentAuth(counter);
+    verify(signed('erasure-job', erasure.privateKey, 'GET', PATH), deps);
+    verify(signed('erasure-job', erasure.privateKey, 'GET', PATH), deps);
+    expect(totals).toEqual([1, 2]);
+  });
+
+  it('still authenticates the controller exactly as before, and counts nothing for it', () => {
+    const counter = createAbsentErasureCaller(() => undefined);
+    const deps = absentAuth(counter);
+    expect(verify(signed('provisioning-controller', controller.privateKey, 'GET', PATH), deps)).toEqual({
+      ok: true,
+      caller: 'provisioning-controller',
+    });
+    expect(counter.count()).toBe(0);
+  });
+
+  it('answers the erasure caller with the same 401 as any other refusal, and the controller still mints', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gw-absent-'));
+    const store = SqliteCredentialStore.open(join(dir, 'credentials.sqlite'));
+    try {
+      const counter = createAbsentErasureCaller(() => undefined);
+      const absentAdmin = createAdminInterface({
+        auth: absentAuth(counter),
+        store,
+        master: MASTER,
+        logger,
+        newKeyId: () => 'GWABSENT00000000000000001',
+      });
+      const erasureAsked = absentAdmin.handle(
+        signed('erasure-job', erasure.privateKey, 'POST', `${PATH}/disable`)
+      );
+      const strangerAsked = absentAdmin.handle(
+        signed('portal', stranger.privateKey, 'POST', '/credentials', BODY)
+      );
+      expect(erasureAsked.status).toBe(401);
+      expect(erasureAsked.body).toBe(strangerAsked.body);
+      expect(counter.count()).toBe(1);
+
+      const minted = absentAdmin.handle(
+        signed('provisioning-controller', controller.privateKey, 'POST', '/credentials', BODY)
+      );
+      expect(minted.status).toBe(201);
+      expect(counter.count()).toBe(1);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -215,6 +215,8 @@ export interface Rig {
 
 export interface RigOptions {
   readonly env?: Record<string, string>;
+  /** No erasure job: the keys file holds the controller's key alone and the setting is on. */
+  readonly erasureCallerAbsent?: boolean;
   /** A gate to use in place of the one built from the settings. */
   readonly limits?: TenantLimits;
   /** How many accepted signatures the replay guard remembers; the service default when absent. */
@@ -244,10 +246,14 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
   const erasure = generateKeyPairSync('ed25519');
   const raw = (key: KeyObject): string =>
     key.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
-  const keysText = JSON.stringify({
-    'provisioning-controller': raw(controller.publicKey),
-    'erasure-job': raw(erasure.publicKey),
-  });
+  const keysText = JSON.stringify(
+    options.erasureCallerAbsent === true
+      ? { 'provisioning-controller': raw(controller.publicKey) }
+      : {
+          'provisioning-controller': raw(controller.publicKey),
+          'erasure-job': raw(erasure.publicKey),
+        }
+  );
   const keysFile = await write('admin-keys.json', keysText);
   await write('admin-keys.json.sha256', createHash('sha256').update(keysText).digest('hex'));
   await mkdir(join(dir, 'store'));
@@ -267,6 +273,9 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     STORAGE_GATEWAY_ADMIN_KEYS_FILE: keysFile,
     STORAGE_GATEWAY_ADMIN_LISTEN_PORT: '0',
     STORAGE_GATEWAY_SHUTDOWN_GRACE_MS: '5000',
+    ...(options.erasureCallerAbsent === true
+      ? { STORAGE_GATEWAY_ADMIN_ERASURE_CALLER_ABSENT: 'true' }
+      : {}),
     ...options.env,
   };
   const config = loadConfig(env);
