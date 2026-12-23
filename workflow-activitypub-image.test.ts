@@ -21,9 +21,9 @@ const LICENCE = path.join(ROOT, 'services', 'activitypub', 'LICENSE');
 const REGISTER = path.join(ROOT, 'registers', 'packages.json');
 
 const IMAGE_SCAN =
-  'branchLeft/github-workflows/.github/workflows/image-scan.yml@2a3dec60864abc9e30bf5099b3554713aa6027b2';
+  'branchLeft/github-workflows/.github/workflows/image-scan.yml@a470586af6f978a45fa43e7c518820ccd520f86b';
 const ATTEST =
-  'branchLeft/github-workflows/.github/actions/attest-and-verify-image@2a3dec60864abc9e30bf5099b3554713aa6027b2';
+  'branchLeft/github-workflows/.github/actions/attest-and-verify-image@a470586af6f978a45fa43e7c518820ccd520f86b';
 const SIGNER = 'branchLeft/ghost-platform/.github/workflows/activitypub-image.yml';
 // The upstream Dockerfile's Node base at the pinned commit, and the 26.15.1 image
 // that replaces it at build time. Both are full references, digests included.
@@ -298,7 +298,7 @@ test('the checker reports each way the workflow can drift', () => {
     ],
     [
       real.replace(
-        /uses: branchLeft\/github-workflows\/\.github\/workflows\/image-scan\.yml@\S+ # v1\.7\.0\n    with:\n      image: \$\{\{ needs\.push\.outputs\.migrate-image \}\}/,
+        /uses: branchLeft\/github-workflows\/\.github\/workflows\/image-scan\.yml@\S+ # v2\.5\.0\n    with:\n      image: \$\{\{ needs\.push\.outputs\.migrate-image \}\}/,
         'run: echo none'
       ),
       'does not scan the pushed migrate image',

@@ -146,7 +146,7 @@ a finding with no fix is added there through the exemption route, never by
 lowering the threshold. The signing
 step, and the check that it verifies and that a wrong identity is rejected, is
 that repository's `attest-and-verify-image` action; both are pinned to its
-`v1.7.0` release and no copy lives here. To verify an image yourself, name it
+`v2.5.0` release and no copy lives here. To verify an image yourself, name it
 by digest:
 
 ```sh
