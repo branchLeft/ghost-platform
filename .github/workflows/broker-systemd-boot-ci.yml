@@ -1,9 +1,13 @@
 name: Broker systemd boot CI
 
 # A real boot, in a throwaway container running a real systemd, showing
-# branchleft-broker.service starting, answering `/status`, and reaching the
-# wrapper through `sudo -n`. services/broker/systemd/README.md has the full
-# story of what this workflow found by actually booting it.
+# branchleft-broker.service starting, answering `/status`, reaching the
+# wrapper through `sudo -n` for a reset, and a signed `/reconcile` starting a
+# never-used slot (its occupancy record and unit). A sabotage in the same run
+# shows that the start fails when the occupancy directory is not writable to
+# the unit, and passes again once the override is removed. Stand-ins are only
+# the container runtime and each site's Ghost Admin API. services/broker/systemd/
+# README.md has the full story of what this workflow found by actually booting it.
 
 on:
   push:
@@ -175,11 +179,116 @@ jobs:
           grep -q 'COMMAND=/usr/local/sbin/branchleft-slot 0 reset' /tmp/broker-journal.log
           grep -q 'session opened for user root' /tmp/broker-journal.log
 
+      - name: Stand in the first start's site on its slot port
+        run: |
+          docker exec -d broker-boot-proof sh -c 'exec python3 /opt/branchleft/broker/proof/ghost-stand-in.py 9302 >/var/log/ghost-stand-in-9302.log 2>&1'
+          code=""
+          for i in $(seq 1 20); do
+            code="$(docker exec broker-boot-proof curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9302/ghost/api/admin/authentication/setup/ || true)"
+            if [ "$code" = "200" ]; then break; fi
+            sleep 1
+          done
+          test "$code" = "200"
+
+      - name: A real signed POST /reconcile starts a never-used slot through the broker unit
+        run: |
+          body="$(docker exec broker-boot-proof python3 /opt/branchleft/broker/proof/reconcile-body.py 1)"
+          docker exec broker-boot-proof /opt/branchleft/broker/node/bin/node \
+            /opt/branchleft/broker/proof/sign-request.mjs POST /reconcile "$body" \
+            /opt/branchleft/broker/proof/signing-key.bin http://127.0.0.1:8090 > /tmp/start-1.txt
+          cat /tmp/start-1.txt
+          grep -q '^HTTP 200$' /tmp/start-1.txt
+          grep -q '"phase":"running"' /tmp/start-1.txt
+
+      - name: The started slot's occupancy record is root's, mode 0600, and its unit is active
+        run: |
+          docker exec broker-boot-proof stat -c '%U:%G %a' /var/lib/branchleft/demo-occupancy/1 | tee /tmp/occupancy-1.txt
+          grep -qx 'root:root 600' /tmp/occupancy-1.txt
+          docker exec broker-boot-proof cat /var/lib/branchleft/demo-occupancy/1 > /tmp/occupancy-1-id.txt
+          grep -Eq '^[0-9A-HJKMNP-TV-Z]{26}$' /tmp/occupancy-1-id.txt
+          docker exec broker-boot-proof systemctl is-active branchleft-compose@demo-1-a.service
+          docker exec broker-boot-proof cat /var/lib/branchleft/broker-slots/slots.json | grep -q 'proof-start-1.trypublicpress.co.uk'
+
+      - name: Sabotage - with the occupancy directory not writable to the unit, a restarted broker's start of another never-used slot fails
+        run: |
+          docker exec broker-boot-proof mkdir -p /etc/systemd/system/branchleft-broker.service.d
+          docker exec broker-boot-proof cp /opt/branchleft/broker/proof/occupancy-not-writable.conf /etc/systemd/system/branchleft-broker.service.d/occupancy-not-writable.conf
+          docker exec broker-boot-proof systemctl daemon-reload
+          docker exec broker-boot-proof systemctl restart branchleft-broker.service
+          docker exec broker-boot-proof systemctl show -p ReadWritePaths branchleft-broker.service | tee /tmp/rwp-sabotage.txt
+          if grep -q 'demo-occupancy' /tmp/rwp-sabotage.txt; then
+            echo "the sabotage override still lists the occupancy directory" >&2
+            exit 1
+          fi
+          code=""
+          for i in $(seq 1 30); do
+            code="$(docker exec broker-boot-proof curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/status/0 || true)"
+            if [ "$code" = "200" ]; then break; fi
+            sleep 1
+          done
+          test "$code" = "200"
+          sleep 1.1
+          if docker exec broker-boot-proof /opt/branchleft/broker/node/bin/node \
+            /opt/branchleft/broker/proof/sign-request.mjs POST /reconcile \
+            "$(docker exec broker-boot-proof python3 /opt/branchleft/broker/proof/reconcile-body.py 2)" \
+            /opt/branchleft/broker/proof/signing-key.bin http://127.0.0.1:8090 > /tmp/sabotage-start-2.txt; then
+            echo "a start succeeded while the occupancy directory was not writable" >&2
+            exit 1
+          fi
+          cat /tmp/sabotage-start-2.txt
+          docker exec broker-boot-proof journalctl -u branchleft-broker.service --no-pager > /tmp/sabotage-journal.log
+          grep -q 'Read-only file system' /tmp/sabotage-journal.log
+          if docker exec broker-boot-proof test -e /var/lib/branchleft/demo-occupancy/2; then
+            echo "an occupancy record was written for slot 2 while the directory was not writable" >&2
+            exit 1
+          fi
+
+      - name: Remove the sabotage override and restart the broker
+        run: |
+          docker exec broker-boot-proof rm -f /etc/systemd/system/branchleft-broker.service.d/occupancy-not-writable.conf
+          docker exec broker-boot-proof rmdir /etc/systemd/system/branchleft-broker.service.d
+          docker exec broker-boot-proof systemctl daemon-reload
+          docker exec broker-boot-proof systemctl restart branchleft-broker.service
+          docker exec broker-boot-proof systemctl show -p ReadWritePaths branchleft-broker.service | tee /tmp/rwp-restored.txt
+          grep -q 'demo-occupancy' /tmp/rwp-restored.txt
+          code=""
+          for i in $(seq 1 30); do
+            code="$(docker exec broker-boot-proof curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/status/0 || true)"
+            if [ "$code" = "200" ]; then break; fi
+            sleep 1
+          done
+          test "$code" = "200"
+          sleep 1.1
+
+      - name: Stand in the restored start's site on its slot port
+        run: |
+          docker exec -d broker-boot-proof sh -c 'exec python3 /opt/branchleft/broker/proof/ghost-stand-in.py 9306 >/var/log/ghost-stand-in-9306.log 2>&1'
+          code=""
+          for i in $(seq 1 20); do
+            code="$(docker exec broker-boot-proof curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9306/ghost/api/admin/authentication/setup/ || true)"
+            if [ "$code" = "200" ]; then break; fi
+            sleep 1
+          done
+          test "$code" = "200"
+
+      - name: With the override removed, a signed POST /reconcile starts another never-used slot and its record is root's
+        run: |
+          body="$(docker exec broker-boot-proof python3 /opt/branchleft/broker/proof/reconcile-body.py 3)"
+          docker exec broker-boot-proof /opt/branchleft/broker/node/bin/node \
+            /opt/branchleft/broker/proof/sign-request.mjs POST /reconcile "$body" \
+            /opt/branchleft/broker/proof/signing-key.bin http://127.0.0.1:8090 > /tmp/start-3.txt
+          cat /tmp/start-3.txt
+          grep -q '^HTTP 200$' /tmp/start-3.txt
+          docker exec broker-boot-proof stat -c '%U:%G %a' /var/lib/branchleft/demo-occupancy/3 | tee /tmp/occupancy-3.txt
+          grep -qx 'root:root 600' /tmp/occupancy-3.txt
+          docker exec broker-boot-proof systemctl is-active branchleft-compose@demo-3-a.service
+
       - name: Dump the broker unit's status and journal when the proof failed
         if: failure()
         run: |
           docker exec broker-boot-proof systemctl status branchleft-broker.service --no-pager || true
           docker exec broker-boot-proof journalctl -u branchleft-broker.service --no-pager -n 200 || true
+          docker exec broker-boot-proof sh -c 'cat /var/log/ghost-stand-in-*.log' || true
 
       - name: Clean up the container this job created
         if: always()
