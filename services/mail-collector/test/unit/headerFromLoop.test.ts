@@ -321,7 +321,7 @@ describe('the header From check in the collector loop', () => {
       ['a look-alike that ends with the parent', `x${PARENT}`],
       ['a look-alike that carries the parent in the middle', `x.${PARENT}.evil.example`],
       ['an empty name', ''],
-    ])('refuses, and never submits, a message whose credential name is %s', async (_label, domain) => {
+    ])('refuses and never submits when the credential name is %s', async (_label, domain) => {
       shimA.enqueue(fromSite('refused-1', `hello@${SITE_A}`, domain));
       const run = start({ targets: [sitesTarget()], withSweego: false });
       await until(() => ackedA().includes('refused-1'), 'acked');
