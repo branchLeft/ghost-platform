@@ -14,7 +14,8 @@ python3 scripts/activitypub-contract/harness.py --ghost-image ghost-platform:ci
 ```
 
 The harness fetches the pinned commit, builds the service (`production` target) and the migrate
-image from it, and starts, on one throwaway Docker network:
+image from it, and puts the platform's overlay (`services/activitypub/licence.Dockerfile`) on the
+service image, as the published image has it. It then starts, on one throwaway Docker network:
 
 - a database (the platform's Percona 8.0.46 by digest; MySQL 8.4.13, the upstream project's own
   version, for the other end of the range);

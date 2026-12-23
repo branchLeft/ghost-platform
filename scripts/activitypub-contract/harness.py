@@ -59,6 +59,7 @@ MYSQL84 = DatabaseImage(
     "docker.io/library/mysql:8.4.13@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902",
     "8.4.13",
 )
+OVERLAY = Path(__file__).resolve().parents[2] / "services" / "activitypub"
 MIGRATE_USER = "ap_migrate"
 # Made fresh for every run; hex, so it is safe inside the migrate image's URL.
 MIGRATE_PASSWORD = secrets.token_hex(16)
@@ -142,7 +143,21 @@ def build_images(workdir: Path) -> tuple[str, str]:
         timeout=1800,
     )
     docker("build", "--tag", migrate, str(source / "migrate"), timeout=1800)
-    return service, migrate
+    # The published service image is upstream's with the platform's overlay on it (the
+    # licence, OS updates and fixed packages), so the facts are observed on that image.
+    published = f"apc-service:{short}"
+    docker(
+        "build",
+        "--file",
+        str(OVERLAY / "licence.Dockerfile"),
+        "--build-arg",
+        f"UPSTREAM_IMAGE={service}",
+        "--tag",
+        published,
+        str(OVERLAY),
+        timeout=1800,
+    )
+    return published, migrate
 
 
 def inspect_image(image: str, template: str) -> Json:

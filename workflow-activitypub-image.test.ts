@@ -17,6 +17,7 @@ const ROOT = import.meta.dirname;
 const WORKFLOW = path.join(ROOT, '.github', 'workflows', 'activitypub-image.yml');
 const PIN = path.join(ROOT, 'services', 'activitypub', 'UPSTREAM');
 const OVERLAY = path.join(ROOT, 'services', 'activitypub', 'licence.Dockerfile');
+const HARNESS = path.join(ROOT, 'scripts', 'activitypub-contract', 'harness.py');
 const LICENCE = path.join(ROOT, 'services', 'activitypub', 'LICENSE');
 const REGISTER = path.join(ROOT, 'registers', 'packages.json');
 
@@ -248,6 +249,25 @@ test('the upstream licence ships in each image through the overlay', () => {
   // The service never calls npm, so the overlay removes it rather than installing it.
   assert.doesNotMatch(overlay, /npm install/, 'the overlay installs no npm');
   assert.match(overlay, /rm -rf \/usr\/local\/lib\/node_modules\/npm \/usr\/local\/bin\/npm/);
+});
+
+test('the overlay moves the two flagged packages to pinned, checked releases', () => {
+  const overlay = fs.readFileSync(OVERLAY, 'utf8');
+  assert.match(
+    overlay,
+    /wget -qO \/tmp\/domutils\.tgz https:\/\/registry\.npmjs\.org\/domutils\/-\/domutils-4\.1\.1\.tgz;/
+  );
+  assert.match(overlay, /echo "[0-9a-f]{128} {2}\/tmp\/domutils\.tgz" \| sha512sum -c -;/);
+  // An old copy that is not there stops the build: the step is stale and has to go.
+  for (const old of ['domutils@3.2.2', 'domutils@4.0.2', 'es-toolkit@1.46.1']) {
+    assert.ok(overlay.includes(`test -d ${old};`), `${old} is looked for`);
+  }
+  assert.match(
+    overlay,
+    /rm -rf domutils@4\.1\.1\/node_modules\/domutils domutils@3\.2\.2 es-toolkit@1\.46\.1;/
+  );
+  const harness = fs.readFileSync(HARNESS, 'utf8');
+  assert.match(harness, /str\(OVERLAY \/ "licence\.Dockerfile"\)/, 'the contract runs on it');
 });
 
 test('the migrate source build pins the six flagged modules and never runs go get -u', () => {
