@@ -870,7 +870,7 @@ Whether an extension may be repeated is for the design revision to settle; today
 the one-per-demo rule stands.
 
 Control cases (`test/demoExtension.test.ts`): the request recorded with every
-answer and the database's time; a granted request moving the term by exactly 14
+answer and the database's time; a granted request moving the term by exactly 7
 days; a request without consent refused with no row and no lifecycle row; a
 grant with no request refused; a second request, a second grant and a grant
 outside LIVE or EXPIRING refused; the front door refused another address's demo
