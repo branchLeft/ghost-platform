@@ -242,6 +242,8 @@ const APPROVAL_RECHECK =
   'OR EXISTS (SELECT 1 FROM portal.approval AS p WHERE p.tenant_id = v_tenant)';
 const PAID_LISTED = "b.tenant_id = r.tenant_id AND b.payment_state = 'paid'";
 const PAID_RECHECK = "b.tenant_id = v_tenant AND b.payment_state = 'paid'";
+/** An invoice reference, or any payment state but unpaid: it would hold a paid sign-up back too. */
+const MONEY_HELD = "(b.billing_reference IS NOT NULL OR b.payment_state <> 'unpaid')";
 const SIGNED_UP = 'AND a.signup_key IS NOT NULL';
 const PLACED_READ = '(r.ring IS NOT NULL OR r.host IS NOT NULL';
 const PLACED_TEST = 'IF v_placed OR';
@@ -484,6 +486,7 @@ const RULES: Rule[] = [
     edits: [
       [PAID_LISTED, 'false', 1],
       [PAID_RECHECK, 'false', 1],
+      [MONEY_HELD, 'false', 1],
     ],
     harm: async () => {
       const paid = await signedUp('paid', '45 days');
@@ -613,7 +616,7 @@ const RULES: Rule[] = [
     edits: [[BILLING_DELETE, 'NULL;', 1]],
     harm: async () => {
       const unpaid = await signedUp('unpaid', '45 days');
-      await owner().setPaymentState(unpaid.tenantId, 'overdue');
+      await owner().setPaymentState(unpaid.tenantId, 'unpaid');
       await owner().expireSignups([]);
       const kept = (await rows(unpaid)).register === 1;
       if (kept) await discard(unpaid);
@@ -703,13 +706,13 @@ describe('expiry: what it does', () => {
     await discard(young);
   });
 
-  it('frees an overdue sign-up with its billing record, and keeps a paid one', async () => {
-    const overdue = await signedUp('overdue', '60 days');
-    await owner().setPaymentState(overdue.tenantId, 'overdue');
+  it('frees an unpaid sign-up with no invoice and its billing record, and keeps a paid one', async () => {
+    const unpaid = await signedUp('unpaid', '60 days');
+    await owner().setPaymentState(unpaid.tenantId, 'unpaid');
     const paid = await signedUp('settled', '60 days');
     await owner().setPaymentState(paid.tenantId, 'paid');
     expect(await owner().expireSignups([])).toEqual({ freed: 1, heldBack: 0 });
-    expect((await rows(overdue)).register).toBe(0);
+    expect((await rows(unpaid)).register).toBe(0);
     expect((await rows(paid)).register).toBe(1);
     expect((await owner().billingOf(paid.tenantId))?.paymentState).toBe('paid');
     await discard(paid);

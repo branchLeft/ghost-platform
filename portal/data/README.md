@@ -170,9 +170,9 @@ function is the owner role's alone. Never let go: a sign-up the list names, one
 with any approval the database holds (approvals are never removed, so an approved customer
 keeps the name even after leaving), one with a billing record that says paid, one not made by
 a sign-up (no key), one that has a place or a site (any placement column set: approved or
-not), one with both a request to erase and any sign of money owed, an invoice reference or a
-payment state of overdue, at any age (its billing row is the only record of it; the request
-stays on the owner's list), one
+not), one with any sign of money owed, an invoice reference or a payment state of overdue, at
+any age (its billing row is the only thing that says whose the money is; a request to erase
+stays on the owner's list; clearing the reference and the mark in the console lets it go), one
 with any other record naming it (a health reading, say) and one whose account
 already names a real identity organisation. The last four are counted as held back in the
 function's answer and left alone: a real organisation exists only in the identity service,

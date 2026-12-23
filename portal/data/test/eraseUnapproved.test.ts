@@ -237,6 +237,24 @@ describe('erasure: what is let go and what is owed', () => {
     expect(await owedFor(overdue)).toEqual([]);
   });
 
+  it('keeps a sign-up over 30 days that has an invoice reference and did not ask, with its billing record', async () => {
+    const invoiced = await signUp('60 days');
+    await setBilling(invoiced, 'unpaid', 'INV-0000045');
+    expect(await owner.expireSignups([])).toEqual({ freed: 0, heldBack: 1 });
+    expect(await registered(invoiced)).toBe(true);
+    expect((await owner.billingOf(invoiced.tenantId))?.billingReference).toBe('INV-0000045');
+  });
+
+  it('keeps a sign-up over 30 days that is overdue and did not ask, and lets it go once the mark is cleared', async () => {
+    const overdue = await signUp('60 days');
+    await owner.setPaymentState(overdue.tenantId, 'overdue');
+    expect(await owner.expireSignups([])).toEqual({ freed: 0, heldBack: 1 });
+    expect(await registered(overdue)).toBe(true);
+    await owner.setPaymentState(overdue.tenantId, 'unpaid');
+    expect(await owner.expireSignups([])).toEqual({ freed: 1, heldBack: 0 });
+    expect(await registered(overdue)).toBe(false);
+  });
+
   it('lets a sign-up that asked go when its billing row says unpaid and names no invoice', async () => {
     const who = await signUp('5 days');
     await setBilling(who, 'unpaid', null);
@@ -401,6 +419,23 @@ describe('sabotage: what is let go and what is owed, each rule cut out', () => {
     await asks(invoiced);
     await mutated(EXPIRY, [['b.billing_reference IS NOT NULL OR', 'false OR', 1]], () =>
       owner.expireSignups([])
+    );
+    expect(await registered(invoiced)).toBe(false);
+  });
+
+  it('not only on request: with the hold tied to a request again, an old sign-up with an invoice is let go', async () => {
+    const invoiced = await signUp('60 days');
+    await setBilling(invoiced, 'unpaid', 'INV-0000046');
+    await mutated(
+      EXPIRY,
+      [
+        [
+          "AND (b.billing_reference IS NOT NULL OR b.payment_state <> 'unpaid')",
+          "AND EXISTS (SELECT 1 FROM portal.tenant_erasure_request AS e WHERE e.tenant_id = v_tenant) AND (b.billing_reference IS NOT NULL OR b.payment_state <> 'unpaid')",
+          1,
+        ],
+      ],
+      () => owner.expireSignups([])
     );
     expect(await registered(invoiced)).toBe(false);
   });

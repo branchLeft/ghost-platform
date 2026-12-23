@@ -10,8 +10,8 @@
 -- null inside it) is refused before anything is read. A sign-up is a candidate when it is 30
 -- days old or has a request to erase still in state `requested`. Every other rule of 0034 is
 -- kept: the locks, approval and payment, placement, and a sign-up another record names is held
--- back and counted. A sign-up with a request and any sign of money owed, an invoice reference
--- or a payment state other than unpaid, is held back at any age.
+-- back and counted. New: a sign-up with any sign of money owed, an invoice reference or a payment
+-- state other than unpaid, is held back at any age, whether the customer asked or not.
 --
 -- `portal.accept_signup` (two arguments) and a new trigger on `portal.demo_request` refuse a
 -- key that is owed. Nothing is granted to the visitor-facing roles on the new table.
@@ -118,14 +118,12 @@ BEGIN
       held_back := held_back + 1;
       CONTINUE;
     END IF;
-    -- A request to erase and an invoice reference, or a customer marked overdue: money may be
-    -- on its way or owed, and this row is the only record of it. The two are typed on separate
-    -- forms, so either one alone is enough. Held back at any age, and the request stays.
-    IF EXISTS (SELECT 1 FROM portal.tenant_erasure_request AS e
-                WHERE e.tenant_id = v_tenant AND e.status = 'requested')
-       AND EXISTS (SELECT 1 FROM portal.tenant_billing AS b
-                    WHERE b.tenant_id = v_tenant
-                      AND (b.billing_reference IS NOT NULL OR b.payment_state <> 'unpaid')) THEN
+    -- An invoice reference, or a customer marked overdue: money may be on its way or owed, and
+    -- this row is the only thing that says whose it is. The two are typed on separate forms, so
+    -- either one alone is enough. Held back at any age, and a request to erase stays.
+    IF EXISTS (SELECT 1 FROM portal.tenant_billing AS b
+                WHERE b.tenant_id = v_tenant
+                  AND (b.billing_reference IS NOT NULL OR b.payment_state <> 'unpaid')) THEN
       held_back := held_back + 1;
       CONTINUE;
     END IF;

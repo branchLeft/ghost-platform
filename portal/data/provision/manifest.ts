@@ -1370,7 +1370,7 @@ export const FUNCTIONS: Record<
     since: ERASE_UNAPPROVED,
     definer: true,
     fingerprint:
-      'src=5a2b3ac2c7e9b15f53debb3f88644f41b5a4f1d5231c1ea1b62b282e81520539 lang=plpgsql ' +
+      'src=7aad67764553de2501fdecb37cfe36498336018ed2fc64511149147c3ddbabc1 lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.erasure_owed_settled()': {
