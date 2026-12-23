@@ -13,7 +13,7 @@
 # The Ghost base, the one line a version bump changes. Both stages below name it
 # as ${GHOST_BASE}, so a bump is one diff hunk. The release watcher rewrites this
 # ARG and nothing else (services/release-watcher).
-ARG GHOST_BASE=ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e
+ARG GHOST_BASE=ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb
 
 # The themes stage. Its one RUN runs Node, and under arm64 emulation Node dies
 # at random with "Illegal instruction" (exit 132). Everything it writes is a
