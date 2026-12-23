@@ -8,6 +8,7 @@
 import type { Slug, TenantUid } from './brand.js';
 import type {
   BreakGlassSpec,
+  CodeInjectionSpec,
   DatabaseSpec,
   LimitsSpec,
   MailSpec,
@@ -17,7 +18,7 @@ import type {
   TenantKind,
   TransportSpec,
 } from './descriptor.js';
-import { credentialDomainOf, renderSendingAddress } from './mail.js';
+import { bulkProviderOf, credentialDomainOf, renderSendingAddress } from './mail.js';
 import {
   bareHttpsOrigin,
   mediaBucketName,
@@ -461,7 +462,7 @@ function bulkMailEnvironment(
   const env: Record<string, string | number | boolean> = {
     mail__from: renderSendingAddress(mail.identity, zones),
   };
-  if (mail.enabled) {
+  if (mail.enabled && bulkProviderOf(mail) === 'ours') {
     // A descriptor that names no bulk endpoint keeps the host's own spool.
     env.bulkEmail__mailgun__baseUrl = mail.bulk?.endpoint ?? MAIL_SPOOL_BASE_URL;
     env.bulkEmail__mailgun__domain =
@@ -534,6 +535,29 @@ const THIRD_PARTY_INTEGRATION_OVERRIDES: Record<string, boolean> = {
   hostSettings__settingsOverrides__firstpromoter: false,
   hostSettings__settingsOverrides__transistor: false,
 };
+
+/** The two site-wide code-injection boxes, pinned empty through the same
+ * Ghost host override as THIRD_PARTY_INTEGRATION_OVERRIDES
+ * (`shared/settings-cache/cache-manager.js`, Ghost 6.78.0 and 6.85.1). Ghost
+ * then reads both as empty and shows them read-only in Admin, whatever the
+ * database holds. Not behind `blockThirdPartyIntegrations`: always on. See
+ * environment.md#code-injection-override. */
+const CODE_INJECTION_OVERRIDES: Record<string, string> = {
+  hostSettings__settingsOverrides__codeinjection_foot: '',
+  hostSettings__settingsOverrides__codeinjection_head: '',
+};
+
+/**
+ * The code-injection override for a site. A `managed` site carries script in
+ * its boxes, and the override would erase it, so it renders none. `blocked`
+ * and `granted` carry no script (settings.md), so both render the empty pair.
+ */
+function codeInjectionEnvironment(codeInjection: CodeInjectionSpec): Record<string, string> {
+  if (codeInjection.kind === 'managed') {
+    return {};
+  }
+  return { ...CODE_INJECTION_OVERRIDES };
+}
 
 /**
  * With `own-origin`, each widget key is `<siteUrl>/bl-assets/<file>`: the same
@@ -656,6 +680,7 @@ export function tenantEnvironment(
     | 'safety'
     | 'limits'
     | 'breakGlass'
+    | 'codeInjection'
   >,
   limits: UploadLimits,
   secretsFilePath: string,
@@ -667,6 +692,7 @@ export function tenantEnvironment(
   const env: Record<string, string | number | boolean> = {
     url: descriptor.siteUrl,
     ...widgetEnvironment(descriptor.siteUrl, widgets, blockThirdPartyIntegrations),
+    ...codeInjectionEnvironment(descriptor.codeInjection),
     ...databaseEnvironment(descriptor.slug, descriptor.database),
     ...mediaEnvironment(descriptor.slug, descriptor.media, descriptor.safety, zones.mediaOrigin),
     ...transportEnvironment(descriptor.transport, descriptor.mail, zones, descriptor.uid, mailHeld),
@@ -738,7 +764,7 @@ export function tenantEnvironment(
     // per-tenant key its Mailgun-shaped API takes, so no second secret.
     escaped.mail__options__auth__pass = required('bulkEmailApiKey', secretsFilePath);
   }
-  if (descriptor.mail.enabled) {
+  if (descriptor.mail.enabled && bulkProviderOf(descriptor.mail) === 'ours') {
     escaped.bulkEmail__mailgun__apiKey = requiredKey(
       bulkCredentialKeyOf(descriptor.mail),
       secretsFilePath

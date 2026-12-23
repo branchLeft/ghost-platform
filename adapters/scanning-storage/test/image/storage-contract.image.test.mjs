@@ -149,13 +149,23 @@ describe('the storage request contract, against the real Ghost image', () => {
     ghost = await GhostContainer.start(
       IMAGE,
       {
+        // The images store is professional here: the oEmbed and inliner cases
+        // fetch the site's favicon.ico, which only the professional tier stores
+        // (image-kind.md). The media and files stores take the filler mp4 and the
+        // PDF below, which only the professional tier stores too. What these cases
+        // prove is the storage requests, not the gate.
         ...featureEnv('images', 'content/images', double, {
           storage__images__unavailable: JSON.stringify([sha256Hex(heldPng)]),
           storage__images__resolvePath: '/var/lib/ghost/content/verdict-resolve',
           storage__images__holdRetryMs: '1000',
+          storage__images__tier: 'professional',
         }),
-        ...featureEnv('media', 'content/media', double),
-        ...featureEnv('files', 'content/files', double),
+        ...featureEnv('media', 'content/media', double, {
+          storage__media__tier: 'professional',
+        }),
+        ...featureEnv('files', 'content/files', double, {
+          storage__files__tier: 'professional',
+        }),
       },
       {
         network,

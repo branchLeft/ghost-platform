@@ -5,7 +5,7 @@
  */
 
 import type { TenantUid } from './brand.js';
-import type { MailRoute, MailSpec, SendingIdentitySpec } from './descriptor.js';
+import type { BulkProvider, MailRoute, MailSpec, SendingIdentitySpec } from './descriptor.js';
 import type { ZoneConfig } from './validate.js';
 
 /**
@@ -20,6 +20,21 @@ export const MAIL_ROUTES: readonly MailRoute[] = MAIL_ROUTE_VALUES;
 
 /** The most a tenant's `mail.route.sweegoAllowance` may be: a sanity ceiling, not a plan size. */
 export const MAX_SWEEGO_ALLOWANCE = 100_000_000;
+
+/**
+ * Whose bulk account a paying tenant's newsletters go through: `ours` is the platform's bulk path
+ * (the host spool and its three `bulkEmail__*` keys); `customer` is an account the site's owner holds,
+ * so the platform renders none of those keys. See mail.md#bulk-provider.
+ */
+export const BULK_PROVIDER_VALUES = ['ours', 'customer'] as const;
+
+/** What an absent `mail.bulkProvider` means. */
+export const DEFAULT_BULK_PROVIDER: BulkProvider = 'ours';
+
+/** The bulk provider a descriptor's mail uses: its `bulkProvider`, or `ours` when it carries none. See mail.md#bulk-provider. */
+export function bulkProviderOf(mail: Pick<MailSpec, 'bulkProvider'>): BulkProvider {
+  return mail.bulkProvider ?? DEFAULT_BULK_PROVIDER;
+}
 
 /** What an absent `mail.route` means. */
 export const DEFAULT_MAIL_ROUTE: MailRoute = 'mx1';

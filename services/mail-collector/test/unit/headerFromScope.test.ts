@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer';
 import { describe, expect, it } from 'vitest';
-import { checkHeaderFrom } from '../../src/headerFromScope.js';
+import { checkHeaderFrom, scopeOf } from '../../src/headerFromScope.js';
 
 const SCOPE = 'scope.example';
 const message = (from: unknown, headers: Record<string, string> = {}) => ({
@@ -8,7 +8,18 @@ const message = (from: unknown, headers: Record<string, string> = {}) => ({
   headers,
 });
 
-const COMPETING_NAMES = ['Sender', 'Return-Path', 'Resent-From', 'Resent-Sender'];
+const COMPETING_NAMES = [
+  'Sender',
+  'Return-Path',
+  'Resent-From',
+  'Resent-Sender',
+  'To',
+  'Cc',
+  'Bcc',
+  'Resent-To',
+  'Resent-Cc',
+  'Resent-Bcc',
+];
 
 /** Puts `insert` in the middle of `name`, so it sits inside the key, not at an end. */
 const withinKey = (name: string, insert: string) => {
@@ -128,6 +139,15 @@ describe('checkHeaderFrom: the header From must name exactly one mailbox in the 
       'return-path',
       'Resent-From',
       'Resent-Sender',
+      'To',
+      'to',
+      'Cc',
+      'CC',
+      'Bcc',
+      'bcc',
+      'Resent-To',
+      'Resent-Cc',
+      'Resent-Bcc',
     ])('a competing identity header (%s) is refused even when the From is in scope', (name) => {
       expect(
         checkHeaderFrom(message('hello@scope.example', { [name]: 'x@scope.example' }), SCOPE)
@@ -188,6 +208,55 @@ describe('checkHeaderFrom: the header From must name exactly one mailbox in the 
   it('never puts an address, a name or a domain in a verdict', () => {
     const verdict = checkHeaderFrom(message('"Secret Name" <leak@main.example>'), SCOPE);
     expect(JSON.stringify(verdict)).not.toMatch(/Secret|leak|main\.example|scope\.example/);
+  });
+});
+
+describe('scopeOf: the scope of a message on a host that holds many sites', () => {
+  const SITES = { sitesParent: 'hosts.example' };
+  const from = (domain: unknown) => ({ domain });
+
+  it("is the message's own site name, one label directly under the parent", () => {
+    expect(scopeOf(SITES, from('site-a.hosts.example'))).toEqual({
+      ok: true,
+      scope: 'site-a.hosts.example',
+    });
+  });
+
+  it('normalises the site name: letter case and a trailing dot', () => {
+    expect(scopeOf(SITES, from('Site-A.Hosts.Example.'))).toEqual({
+      ok: true,
+      scope: 'site-a.hosts.example',
+    });
+  });
+
+  it.each([
+    ['the parent itself', 'hosts.example'],
+    ['two labels under the parent', 'a.b.hosts.example'],
+    ['a name that ends with the parent but has no dot before it', 'xhosts.example'],
+    ['a look-alike that carries the parent in the middle', 'x.hosts.example.evil.example'],
+    ['a name outside the parent', 'site-a.other.example'],
+    ['an empty name', ''],
+    ['a name that is not a hostname', 'not a host'],
+    ['a missing name', undefined],
+  ])('is refused as credential-out-of-scope for %s', (_label, domain) => {
+    expect(scopeOf(SITES, from(domain))).toEqual({
+      ok: false,
+      reason: 'credential-out-of-scope',
+    });
+  });
+
+  it("is the target's sending domain when the host holds one domain, whatever the message says", () => {
+    expect(scopeOf({ sendingDomain: 'tenant-a.example' }, from('site-a.hosts.example'))).toEqual({
+      ok: true,
+      scope: 'tenant-a.example',
+    });
+  });
+
+  it('has no scope at all, and is held, when the target has neither a sending domain nor a parent', () => {
+    expect(scopeOf({}, from('tenant-a.example'))).toEqual({
+      ok: false,
+      reason: 'from-scope-unknown',
+    });
   });
 });
 

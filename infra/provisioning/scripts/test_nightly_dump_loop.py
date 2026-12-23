@@ -115,7 +115,7 @@ class TenantSourceTests(unittest.TestCase):
             with mock.patch.object(loop, "run_nightly_loop", fake_run_nightly_loop):
                 with mock.patch.dict(
                     os.environ,
-                    {"DB_DUMP_MYSQL_PWD": "x"},
+                    {"DB_DUMP_MYSQL_PWD": "x", "BACKUP_WORKER_METRICS_DIR": os.path.join(tmp, "metrics")},
                 ):
                     exit_code = loop.main(
                         [
@@ -132,6 +132,8 @@ class TenantSourceTests(unittest.TestCase):
                             "--local-test-transport",
                         ]
                     )
+            written = pathlib.Path(tmp) / "metrics" / bw.BACKUP_CONFIGURED_METRIC_FILENAME
+            self.assertTrue(written.is_file(), "the run wrote its metrics outside this test's folder")
         # blog named twice (once directly, once via the file) collapses to one.
         self.assertEqual(captured, ["blog", "cafe", "shop"])
         self.assertEqual(exit_code, 0)  # fake_run_nightly_loop returns [] -> vacuously "all ok"

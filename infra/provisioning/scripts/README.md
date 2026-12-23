@@ -72,7 +72,8 @@ including the lock-wait gauge's proxy nature under
 `RemoteMysqldumpTransport`, the real transport both callers now share.
 
 The nightly run also writes the configured-tenant gauge, once per run from its
-tenants file, before any check that can refuse the run. See
+tenants file, straight after the check that some tenant is named and before
+any other check that can refuse the run. See
 `backup_worker.md#configured-tenant-metric-file`.
 
 ## Enrolling a tenant

@@ -64,23 +64,15 @@ Nothing renders the decorator's in-process fake, which scans nothing; it is
 for a test harness's own environment. Any other value of the field, a
 different case or the fake's name included, is refused by `validate()`.
 
-The optional `safety.inbound` block names the port the safety service dials
-on the slot's verdict host end, and that the host end serves its own
-certificate over TLS (`{ "port": 8443, "tls": "pinned-private" }`). It is
-allowed only with `verdictSource: "production"`, and a demo never gets it.
-`validate()` refuses any other key, a port that is not a whole number from 1
-to 65535, a `tls` other than `"pinned-private"`, and a block without
-`verdictSource: "production"`. With it, and only with it, a paying tenant's
-environment also renders two of the host end's own setting names:
-
-- `VERDICT_HOST_INBOUND_PORT`, the port as a string.
-- `VERDICT_HOST_INBOUND_TLS=pinned-private`.
-
-Absent, the block renders nothing and the output is byte-identical to before.
-No address, and no key or certificate path, is ever rendered: the host end's
-`VERDICT_HOST_TLS_CERT_FILE` and `VERDICT_HOST_TLS_KEY_FILE` are host-local.
-The certificate's pin is made by the host end when it first starts and is
-reported by it; nothing here renders or checks it.
+The optional `safety.inbound` block names a port and a TLS mode
+(`{ "port": 8443, "tls": "pinned-private" }`). It is allowed only with
+`verdictSource: "production"`, and a demo never gets it. `validate()` refuses
+any other key, a port that is not a whole number from 1 to 65535, a `tls` other
+than `"pinned-private"`, and a block without `verdictSource: "production"`.
+With it, a paying tenant's environment renders `VERDICT_HOST_INBOUND_PORT` and
+`VERDICT_HOST_INBOUND_TLS`. The verdict host end does not read either: it serves
+only its hop socket (`compose.md#the-hop-socket`), and the listener that takes
+the safety service's TLS is a later part. Absent, the block renders nothing.
 
 Set the switch only once the slot's verdict host end runs beside it and its
 volume exists. Before then the socket has nobody listening, so every upload
@@ -148,7 +140,7 @@ per host, serving both SMTP and the Mailgun-shaped API. Rendered from
 all) still gets a bulk path pointed at the spool; the two paths share a
 spool, not a `TransportSpec` variant. Absent `mail.bulk`, the base URL is
 `spool.ts`'s `MAIL_SPOOL_BASE_URL`, the spool's own service name and port, and
-the credential is `GHOST_BULK_EMAIL_API_KEY`. A paying tenant with an SMTP
+the credential is `GHOST_BULK_EMAIL_API_KEY`. A `customer` bulk provider (mail.md#bulk-provider) renders none of the three keys. A paying tenant with an SMTP
 transport may name `mail.bulk` instead: its `endpoint` and `domain` render as
 the base URL and domain, and its `credentialRef` names the secrets-file key
 the API key reference reads. See mail.md#bulk-endpoint.
@@ -228,6 +220,29 @@ email would name a password the owner never chose. `tenantEnvironment()`
 renders `sendWelcomeEmail=false` for every kind of tenant, trial (demo)
 included, under both widget sources. A consumer gets the key when it raises its
 pin on this package.
+
+## Code-injection override
+
+With a `codeInjection` of `blocked` or `granted`, `tenantEnvironment()` renders
+`hostSettings__settingsOverrides__codeinjection_head` and
+`hostSettings__settingsOverrides__codeinjection_foot`, both set to the empty
+string. These are Ghost's site-wide code-injection boxes, and neither kind
+carries script (settings.md). The same host override the widget origin
+section describes (`hostSettings:settingsOverrides`, Ghost 6.78.0 and 6.85.1)
+pins each to `''` and makes it read-only in Admin, whatever the database holds.
+The two keys render whether or not `blockThirdPartyIntegrations` is set: it
+is not a named option.
+
+A `managed` codeInjection renders neither key. That kind carries script in
+both boxes, and the override would erase it.
+
+The empty string is written as `''` in `compose.yml`, not dropped and not
+YAML `null`: Compose would read `null` as "take the value from the host's
+environment", so the explicit quoted empty string is what holds the box empty.
+
+**This covers the two site-wide boxes only.** The code-injection boxes on a
+single post or tag are not settings, so the override does not reach them. The
+edge's script policy covers those.
 
 ## Widget origin
 

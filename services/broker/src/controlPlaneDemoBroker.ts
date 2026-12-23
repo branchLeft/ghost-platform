@@ -47,6 +47,19 @@ export type ResetReply = 'free' | 'refused' | 'locked' | 'unanswered';
 export type FreezeReply =
   'detached' | 'pending' | 'locked' | 'nothing-to-freeze' | 'refused' | 'unanswered';
 
+/** What a confirmed detach names: the held entry and its manifest digest. Nothing about the contents. */
+export interface FreezeReceipt {
+  /** `<slot>-<counter>`: the committed entry under the held root. */
+  readonly entry: string;
+  /** Lower-case hex SHA-256 over the entry's manifest. */
+  readonly sha256: string;
+}
+
+/** What `/freeze` answered. Only a `detached` answer carries a receipt. */
+export type FreezeAnswer =
+  | { readonly reply: 'detached'; readonly receipt: FreezeReceipt }
+  | { readonly reply: Exclude<FreezeReply, 'detached'> };
+
 /**
  * What `/demo-drain` said. `drained` is the sidecar's own report, not any 200.
  * `unconfirmed`: 503, the flag is set but the sidecar did not report drained in
@@ -80,7 +93,7 @@ export interface DemoBroker {
   status(slot: SlotName): Promise<SlotReading | undefined>;
   reset(slot: SlotName): Promise<ResetReply>;
   /** Moves the slot's evidence out of the slot before a reset; never resets and never destroys. */
-  freeze(slot: SlotName): Promise<FreezeReply>;
+  freeze(slot: SlotName): Promise<FreezeAnswer>;
   /** Closes a promotion-bound demo's live colour to visitors; the broker answers only once its sidecar reports drained. */
   demoDrain(slot: SlotName, hostname: string, promotionId: string): Promise<DemoDrainReply>;
   /** Reopens the demo only if the same promotion made the drain; never a reset or held demo. */
@@ -145,6 +158,14 @@ function isConflict(status: number, body: unknown, reason: string): boolean {
 /** A 409 the broker marked `locked`: the machine-readable reason, never the prose beside it. */
 function isLockedConflict(status: number, body: unknown): boolean {
   return status === 409 && isRecord(body) && body['reason'] === 'locked';
+}
+
+/** The receipt a 200 names: this slot's entry and a SHA-256 hex digest. Anything else is not a receipt. */
+function receiptOf(body: Record<string, unknown>, slot: SlotName): FreezeReceipt | undefined {
+  const { entry, sha256 } = body;
+  if (typeof entry !== 'string' || !entry.startsWith(`${slot}-`)) return undefined;
+  if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256)) return undefined;
+  return { entry, sha256 };
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -252,20 +273,24 @@ export function createTunnelBroker(options: TunnelBrokerOptions): DemoBroker {
 
     async freeze(slot) {
       const response = await signedPost('/freeze', { slot });
-      if (response === undefined) return 'unanswered';
+      if (response === undefined) return { reply: 'unanswered' };
       const body = await readJson(response);
       if (response.status === 200) {
-        // Detached is the broker's confirmed marker, not any 200.
-        return isRecord(body) && body['evidence'] === 'detached' && body['slot'] === slot
-          ? 'detached'
-          : 'refused';
+        // Detached is the broker's confirmed marker, not any 200; a detached answer must also name its receipt.
+        if (isRecord(body) && body['evidence'] === 'detached' && body['slot'] === slot) {
+          const receipt = receiptOf(body, slot);
+          if (receipt !== undefined) return { reply: 'detached', receipt };
+        }
+        return { reply: 'refused' };
       }
       if (response.status === 503) {
-        return isRecord(body) && body['evidence'] === 'frozen' ? 'pending' : 'refused';
+        return { reply: isRecord(body) && body['evidence'] === 'frozen' ? 'pending' : 'refused' };
       }
-      if (isConflict(response.status, body, 'locked')) return 'locked';
-      if (isConflict(response.status, body, 'nothing-to-freeze')) return 'nothing-to-freeze';
-      return 'refused';
+      if (isConflict(response.status, body, 'locked')) return { reply: 'locked' };
+      if (isConflict(response.status, body, 'nothing-to-freeze')) {
+        return { reply: 'nothing-to-freeze' };
+      }
+      return { reply: 'refused' };
     },
 
     async status(slot) {

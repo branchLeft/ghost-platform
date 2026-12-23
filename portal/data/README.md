@@ -651,7 +651,7 @@ unchanged.
 takes a time from its caller, and a check refuses a `PROVISIONING` row whose
 issue time is not its own record time or whose end is not seven days on. The
 end is never null from `PROVISIONING` on. A self-service extension
-(`ProvisionerDb.extend`, LIVE or EXPIRING to EXTENDED) moves the end on by 14
+(`ProvisionerDb.extend`, LIVE or EXPIRING to EXTENDED) moves the end on by 7
 days (`EXTENSION_DAYS`) and changes nothing else: the issue time, the hostname
 and every earlier row are as they were, and it appends one row. There is one
 extension per demo; any further time is the owner's, not built here, and the
@@ -854,7 +854,7 @@ No role updates or deletes a row, so consent once recorded cannot be altered.
 
 **The grant.** `ProvisionerDb.grantExtension(demoId)` refuses unless the demo
 has a request carrying consent wording, then calls `extend`: the end of the
-term moves on by 14 days and the demo goes to `EXTENDED`, under the existing
+term moves on by 7 days and the demo goes to `EXTENDED`, under the existing
 rules (only from LIVE or EXPIRING, once). A demo with no request moves
 nothing (`ExtensionRefusedError`, reason `consent`). `extend` itself is
 unchanged, so the lifecycle worker's own use of it is not gated by a request.
@@ -870,7 +870,7 @@ Whether an extension may be repeated is for the design revision to settle; today
 the one-per-demo rule stands.
 
 Control cases (`test/demoExtension.test.ts`): the request recorded with every
-answer and the database's time; a granted request moving the term by exactly 14
+answer and the database's time; a granted request moving the term by exactly 7
 days; a request without consent refused with no row and no lifecycle row; a
 grant with no request refused; a second request, a second grant and a grant
 outside LIVE or EXPIRING refused; the front door refused another address's demo
