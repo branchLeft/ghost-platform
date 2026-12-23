@@ -32,7 +32,7 @@ function steppedClock() {
 
 test('the seven gates the node names are the required set, in cheapest-first order', () => {
   assert.deepEqual(REQUIRED_GATES, [
-    'overlay-check',
+    'core-untouched',
     'smoke',
     'storage',
     'theme-scan',
@@ -152,7 +152,7 @@ test('an edited summary does not change the verdict: it is recomputed from the r
 
 test('a record without a required gate, with one repeated, or with no results is refused', async () => {
   const report = await runGateSet({ gates: allGreen(), image: IMAGE, digest: DIGEST });
-  const dropped = { ...report, results: report.results.filter((r) => r.name !== 'overlay-check') };
+  const dropped = { ...report, results: report.results.filter((r) => r.name !== 'core-untouched') };
   assert.equal(verifyReport(dropped, { digest: DIGEST }).reason, 'gate-missing');
   const repeated = { ...report, results: [...report.results, report.results[0]] };
   assert.equal(verifyReport(repeated, { digest: DIGEST }).reason, 'gate-missing');

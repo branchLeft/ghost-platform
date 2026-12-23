@@ -33,8 +33,10 @@ exclusive lock on the named slot so two reconciles cannot interleave, then
 start or stop the one systemd unit that shape names -- or for `reset`,
 stop both of a slot's colour units, purge the occupant's mail and credential,
 and wipe the slot's own state: the slot directory, the two env files, and the
-contents of the slot's Ghost data volume and content volume (see "Content volume
-emptying" below; the adapters volume is never touched). For every
+contents of the slot's Ghost data volume and content volume, unless the content
+volume's upload quarantine holds a refusal record, in which case the reset
+refuses and wipes nothing (see "Content volume emptying" below; the adapters
+volume is never touched). For every
 slot/colour/reset invocation it never touches the Docker socket directly, with
 two exceptions: `start` creates the slot's volumes (see "Start creates the slot's
 volumes" below), and `start` and `reset` run the mail spool's own CLI inside the
@@ -331,8 +333,8 @@ re-derive here from the slot literal alone.
 Colour-blind on purpose: `render-core/src/compose.ts`'s `composeDocument`
 mounts this same volume into *both* `ghost-a` and `ghost-b` -- one shared
 SQLite file per slot, not one per colour -- so a colour argument changes
-nothing about which file this opens. `reset` empties this same directory,
-see the next section.
+nothing about which file this opens. `reset` empties this same directory
+unless it refuses, see the next section.
 
 ## Start creates the slot's volumes
 
@@ -409,6 +411,8 @@ that is missing (see below), so it finishes and the next `start` creates them.
 
 `reset` empties the contents of two Docker volumes, after both colours are
 stopped and inside the per-slot lock, before it empties the slot directory.
+It first refuses, without emptying anything, if the content volume holds an
+upload the scanner refused (see "The held-evidence check" below).
 A colour unit that is not loaded (never installed, so `systemctl stop` exits
 non-zero) or already inactive counts as stopped; any other stop failure aborts
 the reset before anything is emptied:
@@ -486,6 +490,38 @@ directory is refused with a nonzero exit and nothing is removed from it. The
 data volume is emptied first: if it is refused, the slot directory and env
 files are left in place, so the reset fails closed and the lease is not
 handed over. A retry still finds `compose.yml`.
+
+### The held-evidence check
+
+The upload scanner keeps the refused bytes of an upload, and a refusal record
+beside them, in the content volume's `_data/quarantine` directory. Those bytes
+are evidence, so `reset` refuses if that directory holds any entry whose name
+contains `.refused.json`. "Contains", not "ends with": the scanner writes a
+record through a temporary file named after it, and a crash can leave only
+that file.
+
+It refuses on a `sealed-item-<n>.claim` file too. The scanner creates that
+empty file to number a sealed match just before it writes the match's record,
+so a claim with no record means a seal was cut short.
+
+- The check runs after both colour units are stopped and the content volume's
+  name is read, and before the occupant's mail is purged, the occupancy record
+  is deleted, or anything is wiped. The stops are the only change made before
+  it, so an upload refused between the check and the wipe cannot be lost.
+- Any entry counts, whatever it holds. No record is opened or parsed.
+- A missing volume, `_data` or quarantine passes: a demo that never had an
+  upload has none. A quarantine holding only the scanner's bytes and sidecars
+  (`<digest>`, `<digest>.holds.json`, `<digest>.copies.json`) passes too.
+- A link, a non-directory, or any failure to open or list the quarantine
+  refuses. An unreadable quarantine is not an empty one, and a wipe that cannot
+  see a record would destroy the evidence it was asked to keep.
+- The refusal exits non-zero with a fixed sentence that names no digest, file
+  or count. Nothing is emptied, and the slot directory and env files stay where
+  they were.
+
+For an operator: the reset fails, the slot's files stay as they were, and the
+slot is not reset for a new lease. The wrapper does not remove the record. The
+record is for someone to read, and clearing it is a decision, not a retry.
 
 ### Residual risk
 

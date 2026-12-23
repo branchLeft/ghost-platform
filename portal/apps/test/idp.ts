@@ -8,6 +8,8 @@ export const CLIENT_PORTAL = 'client-portal';
 export const CLIENT_CONSOLE = 'client-console';
 export const CLIENT_PROSPECT = 'client-prospect';
 export const OWNER_ORG = 'org-owner';
+/** The organisation the front door admits visitors from. */
+export const PROSPECT_ORG = 'org-prospects';
 export const NOW = 1_800_000_000;
 
 const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -24,7 +26,8 @@ export interface TokenSpec {
   readonly exp?: number;
   /** The `iss` claim; the shared test issuer when absent. An HTTP issuer names its own origin. */
   readonly issuer?: string;
-  /** The address claim and whether the sign-in service verified it; absent, the token carries none. */
+  /** What the service answers about the person when asked with the token; the token itself, like
+   * Zitadel's access tokens, never carries it. */
   readonly email?: string;
   readonly emailVerified?: boolean;
 }
@@ -41,16 +44,27 @@ export function mint(spec: TokenSpec): string {
       exp: spec.exp ?? NOW + 7200,
       [CLAIM_RESOURCE_OWNER]: spec.org,
       [CLAIM_PROJECT_ROLES]: { [spec.role]: { [spec.org]: 'domain' } },
-      ...(spec.email === undefined
-        ? {}
-        : { email: spec.email, email_verified: spec.emailVerified === true }),
     })
   ).toString('base64url');
   const signature = createSign('RSA-SHA256').update(`${header}.${payload}`).sign(privateKey);
-  return `${header}.${payload}.${signature.toString('base64url')}`;
+  const token = `${header}.${payload}.${signature.toString('base64url')}`;
+  people.set(token, {
+    sub: spec.subject ?? 'user-1',
+    ...(spec.email === undefined
+      ? {}
+      : { email: spec.email, email_verified: spec.emailVerified === true }),
+  });
+  return token;
 }
 
-/** The token endpoint: each code redeems once to the token it was issued for. */
+export const USERINFO_PATH = '/oidc/v1/userinfo';
+const people = new Map<string, Record<string, unknown>>();
+
+/** The service's answer to a bearer token it issued; undefined for any other. */
+export const userinfoOf = (authorization: string | null | undefined) =>
+  people.get((authorization ?? '').replace(/^Bearer /, ''));
+
+/** The token endpoint, where each code redeems once to the token it was issued for, and userinfo. */
 export class FakeIssuer {
   readonly codes = new Map<string, string>();
   mode: 'ok' | 'down' | 'empty' | 'refuse' = 'ok';
@@ -61,8 +75,12 @@ export class FakeIssuer {
     return code;
   }
 
-  readonly fetch: typeof fetch = async (_url, init) => {
+  readonly fetch: typeof fetch = async (url, init) => {
     if (this.mode === 'down') throw new Error('unreachable');
+    if (String(url).endsWith(USERINFO_PATH)) {
+      const person = userinfoOf(new Headers(init?.headers).get('authorization'));
+      return Response.json(person ?? {}, { status: person === undefined ? 401 : 200 });
+    }
     if (this.mode === 'refuse') return new Response('{}', { status: 400 });
     if (this.mode === 'empty') return Response.json({});
     const body = new URLSearchParams(String(init?.body));

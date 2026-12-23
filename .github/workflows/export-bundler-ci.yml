@@ -10,6 +10,10 @@ on:
     paths:
       - '.github/actions/setup-pnpm-node/**'
       - 'services/export-bundler/**'
+      # The bundler's type check imports these shared test helpers.
+      - 'test-support/image-harness.*'
+      - 'test-support/ghost-admin.*'
+      - 'test-support/ghost-container.*'
       - 'scripts/test-export-bundler.sh'
       - 'Dockerfile'
       - 'db/RUNBOOK-db.md'
@@ -22,6 +26,10 @@ on:
     paths:
       - '.github/actions/setup-pnpm-node/**'
       - 'services/export-bundler/**'
+      # The bundler's type check imports these shared test helpers.
+      - 'test-support/image-harness.*'
+      - 'test-support/ghost-admin.*'
+      - 'test-support/ghost-container.*'
       - 'scripts/test-export-bundler.sh'
       - 'Dockerfile'
       - 'db/RUNBOOK-db.md'
