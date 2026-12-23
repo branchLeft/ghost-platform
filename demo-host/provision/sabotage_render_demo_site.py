@@ -11,13 +11,17 @@ gate is proven), `NOT RED` and exit 1 when it still passes (the gate is not).
 from __future__ import annotations
 
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
+from sabotage_parallel import run_in_parallel, suite_passed
+
 HERE = pathlib.Path(__file__).parent
 GOLDEN = HERE.parents[1] / "render-core" / "test" / "golden" / "demo.edge.json"
+TEST_MODULE = "test_render_demo_site"
 
 # (name, old text, new text) -- each edits render_demo_site.py only.
 SABOTAGES = [
@@ -201,33 +205,101 @@ SABOTAGES = [
 ]
 
 
-def run_suite(directory: pathlib.Path) -> bool:
+# The two classes that start Docker containers (a real Caddy). Every other class
+# is pure Python and runs in well under a second.
+DOCKER_CLASSES = ("FederationCaddyTests", "AdminRefusalCaddyTests")
+
+
+def test_classes(provision: pathlib.Path) -> tuple[str, ...]:
+    text = (provision / f"{TEST_MODULE}.py").read_text(encoding="utf-8")
+    return tuple(re.findall(r"^class (\w+)\(unittest\.TestCase\):", text, flags=re.MULTILINE))
+
+
+def run_suite(directory: pathlib.Path, classes: tuple[str, ...] | None = None) -> bool:
+    """The whole suite, or only the named test classes of it."""
+    targets = [TEST_MODULE] if classes is None else [f"{TEST_MODULE}.{name}" for name in classes]
     result = subprocess.run(
-        [sys.executable, "-m", "unittest", "test_render_demo_site"],
+        [sys.executable, "-m", "unittest", *targets],
         cwd=directory, capture_output=True, text=True,
     )
-    return result.returncode == 0
+    return suite_passed(result.returncode, TEST_MODULE)
+
+
+def make_scratch(root: pathlib.Path, old: str | None, new: str) -> tuple[pathlib.Path, int]:
+    """A scratch copy of this directory with the one edit applied. The int is how
+    many times `old` occurs; the edit is applied only when it occurs exactly once.
+    With `old` None the copy is left unedited (the control) and the int is 1."""
+    scratch = root / "demo-host" / "provision"
+    shutil.copytree(HERE, scratch, ignore=shutil.ignore_patterns("__pycache__"))
+    golden = root / "render-core" / "test" / "golden"
+    golden.mkdir(parents=True)
+    shutil.copy(GOLDEN, golden / "demo.edge.json")
+    if old is None:
+        return scratch, 1
+    target = scratch / "render_demo_site.py"
+    source = target.read_text(encoding="utf-8")
+    count = source.count(old)
+    if count == 1:
+        target.write_text(source.replace(old, new), encoding="utf-8")
+    return scratch, count
+
+
+def proof_setup_error(provision: pathlib.Path) -> str | None:
+    """Why the quick phase cannot be trusted, or None when it can."""
+    classes = test_classes(provision)
+    missing = [name for name in DOCKER_CLASSES if name not in classes]
+    if missing:
+        return f"DOCKER_CLASSES not in the test file: {', '.join(missing)}"
+    if not [name for name in classes if name not in DOCKER_CLASSES]:
+        return "the test file has no Docker-free test class"
+    return None
+
+
+def quick_verdict(case: tuple[str, str, str]) -> tuple[str, bool] | None:
+    """Red on the Docker-free classes is red for the whole suite, so the case is
+    proven without a container. None means those classes stay green: the whole
+    suite must run for this case."""
+    name, old, new = case
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch, count = make_scratch(pathlib.Path(tmp), old, new)
+        if count != 1:
+            return f"BROKEN SABOTAGE (pattern found {count} times): {name}", False
+        docker_free = tuple(c for c in test_classes(HERE) if c not in DOCKER_CLASSES)
+        if run_suite(scratch, docker_free):
+            return None
+    return f"RED: {name}", True
+
+
+def full_verdict(case: tuple[str, str, str]) -> tuple[str, bool]:
+    """The whole suite on one scratch copy, run alone (it may start containers)."""
+    name, old, new = case
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch, count = make_scratch(pathlib.Path(tmp), old, new)
+        if count != 1:
+            return f"BROKEN SABOTAGE (pattern found {count} times): {name}", False
+        red = not run_suite(scratch)
+    return f"{'RED' if red else 'NOT RED'}: {name}", red
 
 
 def main() -> int:
+    problem = proof_setup_error(HERE)
+    if problem is not None:
+        print(f"CONTROL: {problem}")
+        return 1
+    docker_free = tuple(name for name in test_classes(HERE) if name not in DOCKER_CLASSES)
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch, _ = make_scratch(pathlib.Path(tmp), None, "")
+        if not run_suite(scratch, docker_free):
+            print("CONTROL: the untouched scratch copy is not green on the Docker-free classes")
+            return 1
     failures = 0
-    for name, old, new in SABOTAGES:
-        with tempfile.TemporaryDirectory() as tmp:
-            scratch = pathlib.Path(tmp) / "demo-host" / "provision"
-            shutil.copytree(HERE, scratch, ignore=shutil.ignore_patterns("__pycache__"))
-            golden = pathlib.Path(tmp) / "render-core" / "test" / "golden"
-            golden.mkdir(parents=True)
-            shutil.copy(GOLDEN, golden / "demo.edge.json")
-            target = scratch / "render_demo_site.py"
-            source = target.read_text(encoding="utf-8")
-            if source.count(old) != 1:
-                print(f"BROKEN SABOTAGE (pattern found {source.count(old)} times): {name}")
-                failures += 1
-                continue
-            target.write_text(source.replace(old, new), encoding="utf-8")
-            red = not run_suite(scratch)
-        print(f"{'RED' if red else 'NOT RED'}: {name}")
-        failures += 0 if red else 1
+    quick = list(run_in_parallel(SABOTAGES, quick_verdict))
+    for case, verdict in quick:
+        if verdict is None:
+            verdict = full_verdict(case)
+        line, proven = verdict
+        print(line)
+        failures += 0 if proven else 1
     green = run_suite(HERE)
     print(f"{'GREEN' if green else 'NOT GREEN'}: unsabotaged suite")
     return 0 if failures == 0 and green else 1
