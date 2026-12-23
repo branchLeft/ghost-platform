@@ -16,6 +16,8 @@ import subprocess
 import sys
 import tempfile
 
+from sabotage_parallel import run_in_parallel, suite_passed
+
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 PROVISION = "demo-host/provision"
@@ -122,7 +124,7 @@ def run_suite(root: pathlib.Path) -> bool:
         [sys.executable, "-m", "unittest", "test_demo_go_live"],
         cwd=root / PROVISION, capture_output=True, text=True,
     )
-    return result.returncode == 0
+    return suite_passed(result.returncode, "test_demo_go_live")
 
 
 def mirror(root: pathlib.Path) -> None:
@@ -134,23 +136,27 @@ def mirror(root: pathlib.Path) -> None:
         shutil.copy(REPO / relative, target)
 
 
+def prove_case(case: tuple[str, ...]) -> tuple[str, bool]:
+    """One sabotage on its own scratch copy: (the output line, whether it is proven)."""
+    name, old, new, *rest = case
+    relative = rest[0] if rest else GO_LIVE
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        mirror(root)
+        target = root / relative
+        source = target.read_text(encoding="utf-8")
+        if source.count(old) != 1:
+            return f"BROKEN SABOTAGE (pattern found {source.count(old)} times): {name}", False
+        target.write_text(source.replace(old, new), encoding="utf-8")
+        red = not run_suite(root)
+    return f"{'RED' if red else 'NOT RED'}: {name}", red
+
+
 def main() -> int:
     failures = 0
-    for name, old, new, *rest in SABOTAGES:
-        relative = rest[0] if rest else GO_LIVE
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            mirror(root)
-            target = root / relative
-            source = target.read_text(encoding="utf-8")
-            if source.count(old) != 1:
-                print(f"BROKEN SABOTAGE (pattern found {source.count(old)} times): {name}")
-                failures += 1
-                continue
-            target.write_text(source.replace(old, new), encoding="utf-8")
-            red = not run_suite(root)
-        print(f"{'RED' if red else 'NOT RED'}: {name}")
-        failures += 0 if red else 1
+    for _case, (line, proven) in run_in_parallel(SABOTAGES, prove_case):
+        print(line)
+        failures += 0 if proven else 1
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         mirror(root)
