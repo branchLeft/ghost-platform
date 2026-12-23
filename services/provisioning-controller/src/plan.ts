@@ -167,12 +167,13 @@ export interface StepSpec {
 export const noHostnames = (e: RegisterEntry): NotApplicableReason | undefined =>
   e.hostnames.length === 0 ? 'no-hostnames' : undefined;
 
-/** The zone's name escaped for a regular expression, so its dots match only dots. */
-const ZONE_PATTERN = SITES_DOMAIN.split('.').join('\\.');
+const ZONE_SUFFIX = `.${SITES_DOMAIN}`;
 /** One label with no dot, directly under the sites zone. Lower case only, as the register holds it. */
-const ONE_LABEL_UNDER_ZONE = new RegExp(`^[^.]+\\.${ZONE_PATTERN}$`);
-const isOwnSiteName = (name: string): boolean =>
-  name === name.toLowerCase() && ONE_LABEL_UNDER_ZONE.test(name);
+const isOwnSiteName = (name: string): boolean => {
+  if (name !== name.toLowerCase() || !name.endsWith(ZONE_SUFFIX)) return false;
+  const label = name.slice(0, -ZONE_SUFFIX.length);
+  return label !== '' && !label.includes('.');
+};
 
 /**
  * Every name is one label directly under our sites zone. Such a tenant shares the one signing key
