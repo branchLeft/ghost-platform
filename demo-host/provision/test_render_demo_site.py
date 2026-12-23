@@ -408,6 +408,12 @@ def post_matchers(text: str) -> int:
                if line.strip().startswith("method ") and "POST" in line.split()[1:])
 
 
+def expected_methods(row: rds.AdminRefusal) -> tuple[str, ...]:
+    """The methods a row must refuse. Written out here, not read from the renderer:
+    Ghost runs a GET route's handler for a HEAD."""
+    return (*row.methods, "HEAD") if "GET" in row.methods else row.methods
+
+
 def listed_addresses(path: str) -> list[str]:
     """Concrete requests for one row's path: each root (plain and versioned),
     with and without a trailing slash, in lower and upper case."""
@@ -432,7 +438,7 @@ class AdminRefusalTests(unittest.TestCase):
 
     def test_every_listed_address_with_every_listed_method_is_refused(self):
         for row in EXPECTED_ADMIN_REFUSALS:
-            for method in row.methods:
+            for method in expected_methods(row):
                 for address in listed_addresses(row.path):
                     with self.subTest(row=row.name, method=method, address=address):
                         self.assertTrue(refused(self.text, method, address, prefix=ADMIN_MATCHER))
@@ -444,6 +450,7 @@ class AdminRefusalTests(unittest.TestCase):
             ("PATCH", "/ghost/api/admin/integrations/abc"),
             ("GET", "/ghost/api/admin/webhooks/abc"),
             ("POST", "/ghost/api/admin/members/stripe_connect"),
+            ("HEAD", "/ghost/api/admin/posts/upload"),
         ):
             with self.subTest(method=method, address=address):
                 self.assertFalse(refused(self.text, method, address))
@@ -1274,7 +1281,7 @@ class AdminRefusalCaddyTests(unittest.TestCase):
 
     def test_every_listed_row_and_method_is_refused_and_never_reaches_ghost(self):
         for row in rds.DEMO_ADMIN_REFUSALS:
-            for method in row.methods:
+            for method in expected_methods(row):
                 for root in ("/ghost/api/admin", "/ghost/api/v4/admin"):
                     for tail in ("", "/"):
                         path = root + row.path.replace("*", "abc") + tail

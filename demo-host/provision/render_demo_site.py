@@ -141,13 +141,20 @@ def admin_refusal_regexp(path: str) -> str:
     return r"(?i)^/ghost/api/(?:(?:v[0-9]+|canary)/)?admin" + body + "/?$"
 
 
+def admin_refused_methods(refusal: AdminRefusal) -> tuple[str, ...]:
+    """The methods one row refuses: those it lists, and HEAD wherever it lists
+    GET, because Ghost answers a HEAD with the GET route's handler."""
+    extra = ("HEAD",) if "GET" in refusal.methods else ()
+    return refusal.methods + extra
+
+
 def render_admin_refusals() -> list[str]:
     """One matcher pair per row of DEMO_ADMIN_REFUSALS, each followed by a 403,
     indented for the slot's `route` block. A refused request is answered here,
     after forward_auth and before the slot's upstream, so Ghost never sees it."""
     lines = ["\t\t\t# Ghost Admin API addresses the demo never serves (DEMO_ADMIN_REFUSALS)."]
     for index, refusal in enumerate(DEMO_ADMIN_REFUSALS, start=1):
-        methods = " ".join(refusal.methods)
+        methods = " ".join(admin_refused_methods(refusal))
         lines += [
             f"\t\t\t# {refusal.name}",
             f"\t\t\t@adminRefusal{index}ByPath {{",

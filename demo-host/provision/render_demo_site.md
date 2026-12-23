@@ -254,7 +254,8 @@ either destroy the demo or reach outside it: whole-site export and import
 (`/db`), CSV post, routes and redirects uploads, custom integrations and their
 API keys, webhooks, Ghost fetching an outside address into the site
 (`/db/media/inline`), deleting all content, backups, exports, a test message to
-Slack, and Stripe Connect. Each row is one address with the methods it names.
+Slack, and Stripe Connect. Each row is one address with the methods it names;
+a row that names `GET` also refuses `HEAD`, which Ghost answers with the same handler.
 Some listed pairs are not routes Ghost has (for example `PUT /integrations`);
 they are refused as listed, and the test names them so that a Ghost route
 change shows up.
