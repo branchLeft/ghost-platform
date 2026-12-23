@@ -1063,7 +1063,8 @@ there and cannot be read holds the lane until it is repaired, never a reset on
 a guess; a missing file is a first run. A message already holding a place (a
 retry) takes no second one. A place is given back only when the submission
 definitely took nothing (the connection, login, sender or a recipient was
-refused before any data); anything that may have been taken stays counted.
+refused before any data, or a stop came before the send), and only by the offer
+that took it; anything that may have been taken stays counted.
 `ip2State(lane)` answers stage, sent today, cap and held for the later alert
 signals.
 
