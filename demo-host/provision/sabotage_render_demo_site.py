@@ -186,6 +186,9 @@ SABOTAGES = [
     ("gate environment: listen on every interface",
      '        f"LISTEN_HOST={rde.DEMO_EDGE_ADDR}",\n',
      '        "LISTEN_HOST=0.0.0.0",\n'),
+    ("demo upload limit: a demo's site takes the descriptor's limit, not the 10 MiB cap",
+     "    if body_limit_bytes(max_size) > body_limit_bytes(DEMO_BODY_LIMIT):\n        max_size = DEMO_BODY_LIMIT\n",
+     ""),
 ]
 
 
