@@ -23,8 +23,9 @@ FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b98
 # 1.37.0-r32. Remove this line once the pinned base carries the fixed packages.
 RUN apk upgrade --no-cache zlib libcrypto3 libssl3 busybox busybox-binsh ssl_client
 
-# pnpm is installed at the version the package.json files pin, then npm is
-# removed: the image only runs node, and npm's bundled packages carry fixable
+# pnpm is installed at the version the package.json files pin, and the RUN
+# that prunes dev dependencies removes it again with its store. npm is removed
+# here: the image only runs node, and npm's bundled packages carry fixable
 # advisories. Node 26 ships without corepack.
 RUN npm install --global pnpm@11.28.11 \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
@@ -65,8 +66,14 @@ RUN pnpm run build
 # only needed for the build and test steps -- pruning them keeps the test
 # toolchain out of the image that actually ships. The shared package ships
 # only its compiled dist/, the same as render-core in demo-gate.
+# The pnpm store is deleted in the same RUN: it holds every platform's binaries
+# of each package, which the image never runs and would otherwise ship. pnpm
+# itself is removed too: the container runs `node` only, and the global pnpm
+# bundles tar 7.5.22 (GHSA-25mm-r35j-6hgm and others, fixed in tar 8.0.0).
 RUN pnpm prune --prod && rm -rf src \
-    && cd /app/deadmans-switch && pnpm prune --prod && rm -rf src
+    && cd /app/deadmans-switch && pnpm prune --prod && rm -rf src \
+    && store="$(pnpm store path)" && rm -rf "$store" \
+    && rm -rf /usr/local/lib/node_modules/pnpm /usr/local/bin/pnpm /usr/local/bin/pnpx
 
 USER 1000
 
