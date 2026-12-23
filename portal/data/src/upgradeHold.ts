@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { uuid, text } from 'drizzle-orm/pg-core';
 import type { Tx } from './db.js';
 import { demoUpgradeHold, portal } from './schema.js';
@@ -89,7 +89,10 @@ export async function openHoldsOfTenant(
       kind: demoUpgradeHold.kind,
     })
     .from(demoUpgradeHold)
-    .where(eq(demoUpgradeHold.tenantId, tenantId));
+    .where(eq(demoUpgradeHold.tenantId, tenantId))
+    // One fixed order, the one the promotion's release uses (migration 0040): two holds are
+    // released by id, so two transactions that release them cannot wait on each other.
+    .orderBy(asc(demoUpgradeHold.holdId));
   const closed = new Set(rows.filter((r) => r.kind === 'released').map((r) => r.holdId));
   return rows
     .filter((r) => r.kind === 'held' && !closed.has(r.holdId))

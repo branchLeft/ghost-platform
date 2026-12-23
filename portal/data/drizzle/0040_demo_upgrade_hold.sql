@@ -259,6 +259,7 @@ BEGIN
 		JOIN portal.move_approval a ON a.demo_id = h.demo_id
 		WHERE a.approval_id = NEW.approval_id AND h.kind = 'held'
 		AND NOT EXISTS (SELECT 1 FROM portal.demo_upgrade_hold r WHERE r.hold_id = h.hold_id AND r.kind = 'released')
+		ORDER BY h.hold_id
 		ON CONFLICT DO NOTHING;
 	END IF;
 	RETURN NEW;

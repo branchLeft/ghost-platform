@@ -1352,7 +1352,7 @@ export const FUNCTIONS: Record<
     since: DEMO_HOLD,
     definer: true,
     fingerprint:
-      'src=ddb863263381d785c93da1d033a3bace97d25c2e9b8047cae8edcf0cdfd91b03 lang=plpgsql ' +
+      'src=f2068fcc1f8abd08a3af22517d98c663d491636203cb6cbd19b9bddfff4dee0d lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.demo_end_request_held_guard()': {

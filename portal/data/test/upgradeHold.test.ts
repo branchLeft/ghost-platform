@@ -201,6 +201,34 @@ describe('the hold ends only by a named reason', () => {
   });
 });
 
+describe('two open holds are released in one fixed order (lock order, #6006)', () => {
+  it('the customer\'s erasure releases both open holds in hold_id order, whatever order they were written in', async () => {
+    const { demoId, tenantId } = await trialWithTermStartedDaysAgo(1);
+    // Written high id first: the heap order is the opposite of the id order.
+    const high = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const low = '00000000-0000-4000-8000-000000000001';
+    for (const holdId of [high, low]) {
+      await fx.adminDb.insert(demoUpgradeHold).values({
+        holdEventId: holdId,
+        holdId,
+        demoId,
+        tenantId,
+        kind: 'held',
+        reason: null,
+      });
+    }
+    expect(await new TenantDb(fx.tenant).requestOwnErasure(bindTenant(tenantId))).toBe(true);
+    // Rows are appended in the order they are written, so the release rows' physical order is the
+    // order the erasure released them.
+    const released = await fx.admin.query(
+      `SELECT hold_id FROM portal.demo_upgrade_hold
+        WHERE tenant_id = $1 AND kind = 'released' ORDER BY ctid`,
+      [tenantId]
+    );
+    expect((released.rows as { hold_id: string }[]).map((r) => r.hold_id)).toEqual([low, high]);
+  });
+});
+
 describe('each press holds its own trial (M1, M2) and an end waits for the hold (H5)', () => {
   it('two presses write two holds, and ending one leaves the other open', async () => {
     const { demoId, tenantId } = await trialWithTermStartedDaysAgo(1);
