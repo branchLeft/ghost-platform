@@ -1,3 +1,4 @@
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -244,6 +245,59 @@ describe('collector loop stop -- against real local shim servers and a real SMTP
     expect(outcome, 'stop ends the long poll at once, not after its 10 s hold').toBe('stopped');
     expect(Date.now() - startedAt, 'stop took under 2 s').toBeLessThan(2000);
     expect(events, 'an aborted poll is not logged as a failed drain').not.toContain('drain_failed');
+  });
+
+  it('STOP-DEAD-POLL: a message claimed by a poll the stop has just aborted is offered again when its lease lapses, and sent once', async () => {
+    const leasedShim = new FakeShimServer(DRAIN_TOKEN, { leaseMs: 300 });
+    const leasedUrl = await leasedShim.listen();
+    target = { id: 'tenant-a', baseUrl: leasedUrl, route: 'mx1' };
+
+    // The order that loses the claim: the poll's request is on the wire, the
+    // stop aborts it, a message is queued, and only then does the spool read the
+    // request. fetch publishes `sendHeaders` as it writes the request, so the
+    // microtask below runs after the write and before the spool, which shares
+    // this event loop, can read it.
+    const first = buildRuntime({});
+    let stopped: Promise<void> | undefined;
+    const onSendHeaders = (event: unknown): void => {
+      const { request } = event as { request: { origin: unknown; path: string } };
+      if (stopped === undefined && request.path === '/drain' && request.origin === leasedUrl) {
+        stopped = Promise.resolve().then(() => {
+          const stopping = first.runtime.stop();
+          leasedShim.enqueue(message('m1'));
+          return stopping;
+        });
+      }
+    };
+    subscribe('undici:client:sendHeaders', onSendHeaders);
+    try {
+      first.runtime.start();
+      await until(() => stopped !== undefined, 'the first poll was written');
+      await stopped;
+    } finally {
+      unsubscribe('undici:client:sendHeaders', onSendHeaders);
+      first.deliveryClient.close();
+    }
+
+    const second = buildRuntime({});
+    try {
+      second.runtime.start();
+      await until(() => leasedShim.ackRequests.length > 0, 'the second runtime acked the message');
+      await settle();
+    } finally {
+      await second.runtime.stop();
+      second.deliveryClient.close();
+      await leasedShim.close();
+    }
+
+    expect(
+      leasedShim.ackRequests,
+      'claim 1 went to the aborted poll, claim 2 to the second runtime'
+    ).toEqual([[{ id: 'm1', drainCount: 2 }]]);
+    expect(
+      sink.messages.map((m) => m.envelopeTo[0]),
+      'the message is sent once'
+    ).toEqual(['reader-m1@example.com']);
   });
 
   it('STOP-BACKOFF: a stop ends the wait between empty polls at once', async () => {

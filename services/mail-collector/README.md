@@ -1133,6 +1133,14 @@ ack the collector never gets a chance to send (lease lapses via
 `simulateLostAck()`, which re-offers it under a new drainCount exactly as
 the real shim's `claimForDrain`/lease-lapse path does).
 
+`leaseMs` gives the double the real spool's timed lease: a claimed row is
+offered again once it lapses. A stop aborts the collector's poll, and the spool
+can read that poll's request after the abort. It then claims a row for a
+connection nobody reads, as the real spool can too
+(`services/mailgun-shim/src/routes/drain.md`, "A held request whose client has
+gone"). Without a lease the row stays held for ever and the next runtime never
+sees it. A test that queues mail around a stop sets `leaseMs`.
+
 ### collectorLoop test proactive throttle reload
 
 `throttle.ts`'s own `waitForToken()` already calls `reload()` on every
