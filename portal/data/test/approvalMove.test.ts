@@ -7,7 +7,7 @@ import type * as ApprovalChecks from '../src/approvalChecks.js';
 import type { EstateSettings } from '../src/estatePlacement.js';
 import { OwnerDb } from '../src/owner/index.js';
 import type { MoveApprovalInput } from '../src/owner/moveApproval.js';
-import { moveApproval } from '../src/schema.js';
+import { moveApproval, tenantErasureRequest } from '../src/schema.js';
 import { TenantDb, bindTenant } from '../src/tenant/index.js';
 import {
   createFixture,
@@ -114,6 +114,20 @@ describe('a customer who signed up from a trial', () => {
     const { approval, move } = approvalWithMove(tenantId, demoId);
     await owner.approveAndPlace(approval, ESTATE, move);
     expect(await movesOf(tenantId)).toHaveLength(1);
+  });
+
+  // Rule of 0040 (M2), issue #6006: "a trial whose customer has asked for erasure is no longer kept
+  // for an upgrade". The request can arrive after the readiness check, so the write checks again.
+  it('refuses a move whose customer asked for erasure after the readiness check, and records nothing', async () => {
+    const { tenantId, demoId } = await signUpFromTrial(fx, 2, 'erasure-races');
+    await owner.markPaid(tenantId, 'INV-7');
+    await new TenantDb(fx.tenant).holdForUpgrade(bindTenant(tenantId));
+    // The erasure row alone, as a request made after the check: its own hold release is not run here.
+    await fx.adminDb.insert(tenantErasureRequest).values({ tenantId });
+    const { approval, move } = approvalWithMove(tenantId, demoId);
+    const refused = await rejection(owner.approveAndPlace(approval, ESTATE, move));
+    expect(refused).toMatchObject({ refusal: 'erasure-open' });
+    await nothingRecorded(tenantId);
   });
 
   it('gets the move of an approval that was on record without one', async () => {

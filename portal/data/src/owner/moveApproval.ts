@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import type { Tx } from '../db.js';
-import { moveApproval } from '../schema.js';
-import { lockDemoHold } from '../upgradeHold.js';
+import { moveApproval, tenantErasureRequest } from '../schema.js';
+import { UpgradeHoldRefusedError, lockDemoHold } from '../upgradeHold.js';
 
 /**
  * The portal's writes of portal.move_approval, the only table the owner login writes for a
@@ -63,6 +63,14 @@ export async function recordMoveApprovalIn(tx: Tx, input: MoveApprovalInput): Pr
     .from(moveApproval)
     .where(eq(moveApproval.approvalId, input.approvalId));
   if (same !== undefined) return 0;
+  // Rule of 0040 (M2), issue #6006: "a trial whose customer has asked for erasure is no longer kept for
+  // an upgrade". Read here, under the demo's lock and in this transaction, after the check the API was
+  // asked on: a request made in between is refused, and nothing is recorded.
+  const [erasing] = await tx
+    .select({ tenantId: tenantErasureRequest.tenantId })
+    .from(tenantErasureRequest)
+    .where(and(eq(tenantErasureRequest.tenantId, input.tenantId), eq(tenantErasureRequest.status, 'requested')));
+  if (erasing !== undefined) throw new UpgradeHoldRefusedError('erasure-open');
   // The open hold on a trial is decided before the provisioning API is asked (the readiness rules
   // name `no-open-hold`). By now the API has approved the move, so it is recorded here, never refused.
   const ended = await tx

@@ -22,7 +22,7 @@ export const demoUpgradeHoldInsert = portal.table('demo_upgrade_hold', {
  * gone, so a customer's request is refused. `not-a-trial`: the tenant's
  * register does not name this demo.
  */
-export type UpgradeHoldRefusal = 'held' | 'too-late' | 'not-a-trial' | 'no-open-hold';
+export type UpgradeHoldRefusal = 'held' | 'too-late' | 'not-a-trial' | 'no-open-hold' | 'erasure-open';
 
 export class UpgradeHoldRefusedError extends Error {
   readonly refusal: UpgradeHoldRefusal;
