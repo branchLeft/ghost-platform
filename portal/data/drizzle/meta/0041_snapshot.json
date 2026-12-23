@@ -2731,6 +2731,13 @@
           "for": "SELECT",
           "to": ["portal_provisioner"],
           "using": "true"
+        },
+        "owner_read": {
+          "name": "owner_read",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["portal_owner"],
+          "using": "true"
         }
       },
       "checkConstraints": {
