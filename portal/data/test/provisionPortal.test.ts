@@ -126,6 +126,7 @@ describe('the provisioning lifecycle', () => {
       'applied migration 0030_signup_expiry',
       'applied migration 0031_controller_fact',
       'applied migration 0032_controller_fact',
+      'applied migration 0033_signup_reserved_name',
       // The post-check ran as the migrator, which cannot read everything: it
       // names, per mechanism, what it did not observe.
       expect.stringMatching(new RegExp(`^not observed as ${MIGRATOR}, M01: `)),
@@ -592,7 +593,11 @@ describe('the provisioning lifecycle', () => {
     const before = await stateSnapshot();
     const result = await run();
     expect(result.code).toBe(1);
-    expect(result.err.join('\n')).toMatch(/extra M25: migration history row 34 \(f00d\)/);
+    // The forged row sits one past the shipped migrations, so it moves when one is added.
+    const forgedRow = readMigrations().length + 1;
+    expect(result.err.join('\n')).toMatch(
+      new RegExp(`extra M25: migration history row ${forgedRow} \\(f00d\\)`)
+    );
     expect(await stateSnapshot()).toEqual(before);
   });
 

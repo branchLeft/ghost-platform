@@ -244,6 +244,8 @@ const DEMO_END = '0027_demo_end_request';
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
 const SIGNUP_EXPIRY = '0030_signup_expiry';
+/** The sign-up refuses `activitypub`, an infrastructure name on the public register. */
+const SIGNUP_RESERVED = '0033_signup_reserved_name';
 /**
  * The first move-approval tables, and the replacement that drops and remakes
  * them. A server at the first is what the replacement is applied to, so both
@@ -1247,6 +1249,14 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=f2a930953026a2a360bd86d071640e87f996b5a23da9d54d0586615d0edb3eec lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: SIGNUP_RESERVED,
+        fingerprint:
+          'src=ebb1b865251e547860062821a023d52d885366ab7a6df28cab532932c650df16 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   'portal.expire_signups()': {
     since: SIGNUP_EXPIRY,
