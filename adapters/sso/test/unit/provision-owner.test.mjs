@@ -194,6 +194,28 @@ describe('provisionOwner', () => {
     expect(script).not.toMatch(/value: '(?!')[^']+'/);
   });
 
+  it('keeps the paid path fresh-only: the re-run passes false, and the blanking and About write sit inside the fresh branch', () => {
+    const execFile = vi.fn(() => '{"created":true,"alreadySetUp":false,"linkRequested":true}');
+    provisionOwner(input, execFile);
+    const script = execFile.mock.calls[0][1].at(-1);
+    expect(script).toMatch(/return clearSeededDefaults\(knex, false, ''\)/);
+    expect(script).toMatch(/if \(removeFixturePosts\) \{/);
+    const freshBranch = script.slice(
+      script.indexOf('if (removeFixturePosts) {'),
+      script.indexOf("await knex('posts').whereRaw('feature_image")
+    );
+    expect(freshBranch).toMatch(/knex\('settings'\)\.where\('key', key\)/);
+    expect(freshBranch).toMatch(/where\('slug', ABOUT_SLUG\)\.update/);
+  });
+
+  it('a tagline the owner gave wins over the empty start on a fresh site', () => {
+    const execFile = vi.fn(() => '{"created":true,"alreadySetUp":false,"linkRequested":true}');
+    provisionOwner({ ...input, tagline: "Café news: the valley's first paper" }, execFile);
+    const script = execFile.mock.calls[0][1].at(-1);
+    expect(script).toMatch(/clearSeededDefaults\(knex, true, owner\.tagline \|\| ''\)/);
+    expect(script).toMatch(/const fresh = \{ description: tagline, twitter: '', facebook: '' \}/);
+  });
+
   it('sends the tagline on stdin, never in argv, and copies it as typed', () => {
     const execFile = vi.fn(() => '{"created":true,"alreadySetUp":false,"linkRequested":true}');
     const tagline = "Café news: the valley's first paper";
