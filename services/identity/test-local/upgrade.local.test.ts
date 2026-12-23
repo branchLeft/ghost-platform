@@ -1,7 +1,8 @@
-// The upgrade rehearsal. local/prove.sh runs this file twice on one database: with
-// PROOF_UPGRADE_PHASE=before against the previous sign-in service version, and with
-// PROOF_UPGRADE_PHASE=after once the pinned version has started on that database. Any other
-// run skips both blocks. It uses its own tenant, so the proof's tenant expectations are unchanged.
+// The upgrade rehearsal. local/prove.sh runs this file on one database. With PROOF_UPGRADE_PHASE=before it runs
+// against the previous sign-in service version; with after, once the pinned version has started on that database;
+// with probe, on the previous version started on the upgraded database, one case at a time (prove.sh names each
+// case with -t); with back, on the previous version started on the copy taken before the upgrade. Any other run
+// skips every block. It uses its own tenant, so the proof's tenant expectations are unchanged.
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,6 +19,7 @@ const phase = process.env['PROOF_UPGRADE_PHASE'];
 const stateDir = process.env['PROOF_STATE_DIR'] ?? '';
 const tokenFile = process.env['ZITADEL_TOKEN_FILE'] ?? '';
 const statePath = join(stateDir, 'upgrade.json');
+const probePath = join(stateDir, 'probe.json');
 const sinkLog = join(stateDir, 'sink.ndjson');
 const portalRedirect = 'https://portal.proof.test/auth/callback';
 
@@ -42,6 +44,8 @@ interface Saved {
   readonly projectId: string;
   readonly portalClientId: string;
   readonly user: TestUser;
+  /** Written by the after phase: the person invited after the upgrade. */
+  readonly invitedUserId?: string;
 }
 
 interface SinkEntry {
@@ -68,6 +72,58 @@ async function until(what: string, limitMs: number, probe: () => boolean): Promi
   }
 }
 
+const savedPerson = (): Saved => JSON.parse(readFileSync(statePath, 'utf8')) as Saved;
+
+/** Signs the person made before the upgrade in to the portal, on whichever version is running. */
+async function expectPersonSignsIn(saved: Saved): Promise<void> {
+  const outcome = await signIn({
+    clientId: saved.portalClientId,
+    redirectUri: portalRedirect,
+    projectId: saved.projectId,
+    user: saved.user,
+  });
+  expect(outcome.refusal).toBeUndefined();
+  expect(outcome.token).toBeDefined();
+}
+
+/** The reconciler's read-only check finds the configuration as wanted. */
+async function expectCheckFindsNothing(): Promise<void> {
+  const report = await checkReconcile(client, desiredState(config), {});
+  expect(report.problem).toBeUndefined();
+  expect(report.code).toBe(0);
+}
+
+/** A password reset for the person made before the upgrade reaches the mail sink. */
+async function expectPasswordResetMail(saved: Saved): Promise<void> {
+  const person = await client.getPerson(saved.orgId, saved.user.userId);
+  const address = person?.email ?? '';
+  expect(address).toMatch(/@proof\.test$/);
+  const already = mailTo(address).length;
+
+  // No medium in the request: Zitadel emails its default link.
+  await api(`/v2/users/${encodeURIComponent(saved.user.userId)}/password_reset`, {}, saved.orgId);
+  await until('the password reset', 45000, () => mailTo(address).length > already);
+  expect(mailTo(address)).toHaveLength(already + 1);
+}
+
+/** Makes a new invitable person and sends the invitation. The id is handed to `record` before the
+ * invitation is sent, so a later failure still leaves it on record. */
+async function inviteNewPerson(orgId: string, record: (userId: string) => void): Promise<void> {
+  const name = `inv${randomUUID().slice(0, 8)}`;
+  const address = `${name}@proof.test`;
+  const invited = await client.createInvitableUser(orgId, {
+    username: name,
+    givenName: 'TEST',
+    familyName: 'INVITEE',
+    email: address,
+  });
+  record(invited.id);
+  await client.sendInvite(invited.id);
+  await until('the invitation', 45000, () => mailTo(address).length > 0);
+  expect(mailTo(address)[0]?.body).toContain('invite');
+  expect(mailTo(address)).toHaveLength(1);
+}
+
 describe.skipIf(phase !== 'before')('the previous sign-in service version, before the upgrade', () => {
   it('reconciles the rehearsal tenant, and a person made there signs in', async () => {
     const result = await reconcile(client, desiredState(config));
@@ -80,14 +136,6 @@ describe.skipIf(phase !== 'before')('the previous sign-in service version, befor
       roleKey: ROLE_TENANT_ADMIN,
       projectGrantId: await projectGrantId(result.outputs.ownerOrgId, result.outputs.projectId, orgId),
     });
-    const outcome = await signIn({
-      clientId: result.outputs.clientIds.portal,
-      redirectUri: portalRedirect,
-      projectId: result.outputs.projectId,
-      user,
-    });
-    expect(outcome.refusal).toBeUndefined();
-    expect(outcome.token).toBeDefined();
 
     const saved: Saved = {
       orgId,
@@ -95,61 +143,58 @@ describe.skipIf(phase !== 'before')('the previous sign-in service version, befor
       portalClientId: result.outputs.clientIds.portal,
       user,
     };
+    await expectPersonSignsIn(saved);
     writeFileSync(statePath, JSON.stringify(saved), { mode: 0o600 });
   });
 });
 
 describe.skipIf(phase !== 'after')('the pinned sign-in service version, on the same database', () => {
-  const saved = (): Saved => JSON.parse(readFileSync(statePath, 'utf8')) as Saved;
-
   it('finds the configuration as wanted, and a second run changes nothing', async () => {
-    const report = await checkReconcile(client, desiredState(config), {});
-    expect(report.problem).toBeUndefined();
-    expect(report.code).toBe(0);
+    await expectCheckFindsNothing();
 
     const again = await reconcile(client, desiredState(config));
     expect(again.drift).toBe(false);
     expect(again.actions.every((action) => action.status === 'unchanged')).toBe(true);
   });
 
-  it('still signs the person made before the upgrade in', async () => {
-    const before = saved();
-    const outcome = await signIn({
-      clientId: before.portalClientId,
-      redirectUri: portalRedirect,
-      projectId: before.projectId,
-      user: before.user,
-    });
-    expect(outcome.refusal).toBeUndefined();
-    expect(outcome.token).toBeDefined();
-  });
+  it('still signs the person made before the upgrade in', () => expectPersonSignsIn(savedPerson()));
 
-  it('sends a password reset to that person', async () => {
-    const before = saved();
-    const person = await client.getPerson(before.orgId, before.user.userId);
-    const address = person?.email ?? '';
-    expect(address).toMatch(/@proof\.test$/);
-    const already = mailTo(address).length;
-
-    // No medium in the request: Zitadel emails its default link.
-    await api(`/v2/users/${encodeURIComponent(before.user.userId)}/password_reset`, {}, before.orgId);
-    await until('the password reset', 45000, () => mailTo(address).length > already);
-    expect(mailTo(address)).toHaveLength(already + 1);
-  });
+  it('sends a password reset to that person', () => expectPasswordResetMail(savedPerson()));
 
   it('creates an invitable person and sends the invitation', async () => {
-    const before = saved();
-    const name = `inv${randomUUID().slice(0, 8)}`;
-    const address = `${name}@proof.test`;
-    const invitedId = await client.createInvitableUser(before.orgId, {
-      username: name,
-      givenName: 'TEST',
-      familyName: 'INVITEE',
-      email: address,
-    });
-    await client.sendInvite(invitedId);
-    await until('the invitation', 45000, () => mailTo(address).length > 0);
-    expect(mailTo(address)[0]?.body).toContain('invite');
-    expect(mailTo(address)).toHaveLength(1);
+    const before = savedPerson();
+    await inviteNewPerson(before.orgId, (userId) =>
+      writeFileSync(statePath, JSON.stringify({ ...before, invitedUserId: userId }), { mode: 0o600 })
+    );
+  });
+});
+
+// Each case runs in its own vitest run, selected by its name, so prove.sh can record each answer.
+describe.skipIf(phase !== 'probe')('the previous sign-in service version, on the upgraded database', () => {
+  it('probe reconciler check finds nothing to change', () => expectCheckFindsNothing());
+
+  it('probe password reset email is sent', () => expectPasswordResetMail(savedPerson()));
+
+  it('probe invitation reaches a new person', async () => {
+    const orgId = savedPerson().orgId;
+    await inviteNewPerson(orgId, (userId) =>
+      writeFileSync(probePath, JSON.stringify({ orgId, userId }), { mode: 0o600 })
+    );
+  });
+});
+
+describe.skipIf(phase !== 'back')('the previous sign-in service version, on the copy taken before the upgrade', () => {
+  it('still signs the person made before the upgrade in', () => expectPersonSignsIn(savedPerson()));
+
+  it('does not hold the person invited after the upgrade', async () => {
+    const before = savedPerson();
+    if (!before.invitedUserId) throw new Error('the after phase saved no invited person');
+    expect(await client.getPerson(before.orgId, before.invitedUserId)).toBeNull();
+  });
+
+  // Skipped, not passed, when the probe saved no invitee: the probe's own line already says so.
+  it.skipIf(!existsSync(probePath))('does not hold the person invited during the probe', async () => {
+    const probe = JSON.parse(readFileSync(probePath, 'utf8')) as { orgId: string; userId: string };
+    expect(await client.getPerson(probe.orgId, probe.userId)).toBeNull();
   });
 });

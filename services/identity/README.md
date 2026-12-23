@@ -329,19 +329,36 @@ ZITADEL_SMTP_PASSWORD_FILE=/path/to/password \
 ## Proof against real containers
 
 `local/prove.sh` starts a throwaway Zitadel and PostgreSQL in Docker. It first
-rehearses an upgrade on one database: the previous Zitadel version (pinned by
-digest in `prove.sh`) makes the database and a person signs in; that version
-stops; the pinned version starts on the same database with `start-from-setup`,
-login only, as production runs it; then the reconciler's check, a sign-in, a
-password reset and an invitation are proven again (`test-local/upgrade.local.test.ts`).
-The log records how long each first start took. Then it runs the rest, on the
-pinned version: reconciles a two-tenant list and asserts the second run changed nothing and each
-tenant holds `tenant-admin` only; signs real users in through the code-and-PKCE
+rehearses an upgrade on one database. The previous Zitadel version (pinned by
+digest in `prove.sh`) makes the database and a person signs in. A copy of the
+database is taken the way production's backup takes it. That version stops; the
+pinned version starts on the same database with `start-from-setup`, login only,
+as production runs it; then the reconciler's check, a sign-in, a password reset
+and an invitation are proven again (`test-local/upgrade.local.test.ts`). The log
+records how long each start took.
+
+A probe then starts the previous version on the upgraded database, with nothing
+restored. If it becomes ready, the proof runs the reconciler's check, a password
+reset and an invitation there, one line each, and a last line that says whether
+all three were yes. Each answer is recorded; none of them fails the script.
+
+The rehearsal then goes back: it restores the copy, starts the previous version
+on it, and proves that the person made before the upgrade signs in while the
+people invited after the upgrade, and during the probe, are gone. The pinned
+version starts again on the restored copy. The rest of the proof then runs on
+the pinned version: it reconciles a two-tenant list and asserts the second run
+changed nothing and each tenant holds `tenant-admin` only; signs real users in through the code-and-PKCE
 flow; checks that Zitadel refuses organisation A's user a token for organisation
 B; and checks that a real console token is refused by the portal check and the
 reverse. Tokens are signature-verified against the instance's published keys.
 It then removes the containers and volumes. It needs Docker and creates nothing
 in any cloud. CI runs it in the `real-zitadel` job of `identity-ci.yml`.
+
+### Going back to the previous version
+
+The rehearsal goes back by restoring the copy taken before the upgrade, and
+that restore is proven in CI. The operator's own steps for going back are kept
+outside this repository.
 
 ## Known limits
 
