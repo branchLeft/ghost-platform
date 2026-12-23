@@ -101,6 +101,15 @@ the demo's host. Single use is `usedTokens.md`; the readiness proof is
 from the slot's Ghost went through writes `<slot>.mail.json`
 (`{slot, lease, provedAt}`), and it counts only for the slot's current lease.
 
+`test/image/reader-link.image.test.ts` follows a reader's emailed log-in link on a site
+behind the passphrase, before and after the passphrase has been given. Ghost mails a test
+sink there: the mail collector, which delivers a trial's mail only to the address the trial
+was claimed with, is not part of it.
+
+A newsletter's unsubscribe link is behind the passphrase as well: without a gate cookie it shows
+the passphrase page, and a mail program's one-click unsubscribe, which never carries one, gets
+`401`.
+
 `test/image/arrival.image.test.ts` runs the whole arrival against a real Ghost
 from the built image, with a sabotaged ledger and a broken mail path, and scans
 the edge access log with `demo-host/provision/scan_edge_access_log.py`
