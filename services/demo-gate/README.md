@@ -93,6 +93,7 @@ No password is shown, and no mail is sent at sign-in. This is off unless
 | `GATE_INVITE_STATE_DIR`           | with the key     | —       | Where the single-use ledger lives. Must outlive the process; refused without the key.                |
 | `GATE_MAIL_PROOF_DIR`             | with the key     | —       | Where `<slot>.mail.json` proofs are read from; refused without the key.                               |
 | `GATE_MAIL_PROOF_MAX_AGE_SECONDS` | no               | `3600`  | Bounded `1`–`86400`. A proof older than this stops counting.                                          |
+| `GATE_TRIAL_PAGE_URL`             | no               | —       | The portal's "Your trial" address. An expired or used link's notice links to it. https only, with no user name, password, query or fragment; a bad value stops the gate at start, naming this variable, not its value. Unset, both notices are as before. |
 
 A link lives at most 900 seconds (a longer claim is refused) and is bound to
 the demo's host. Single use is `usedTokens.md`; the readiness proof is
