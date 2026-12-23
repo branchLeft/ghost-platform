@@ -202,12 +202,22 @@ describe('provisionOwner', () => {
     const script = execFile.mock.calls[0][1].at(-1);
     expect(script).toMatch(/return clearSeededDefaults\(knex, false, ''\)/);
     expect(script).toMatch(/if \(removeFixturePosts\) \{/);
-    const freshBranch = script.slice(
-      script.indexOf('if (removeFixturePosts) {'),
-      script.indexOf("await knex('posts').whereRaw('feature_image")
-    );
+    // The fresh branch is the block that opens at its brace and closes at the matching one.
+    const open = script.indexOf('if (removeFixturePosts) {') + 'if (removeFixturePosts) '.length;
+    let depth = 0;
+    let close = -1;
+    for (let i = open; i < script.length && close === -1; i += 1) {
+      if (script[i] === '{') depth += 1;
+      if (script[i] === '}') {
+        depth -= 1;
+        if (depth === 0) close = i;
+      }
+    }
+    expect(close).toBeGreaterThan(open);
+    const freshBranch = script.slice(open, close + 1);
     expect(freshBranch).toMatch(/knex\('settings'\)\.where\('key', key\)/);
     expect(freshBranch).toMatch(/where\('slug', ABOUT_SLUG\)\.update/);
+    expect(script.indexOf("where('slug', ABOUT_SLUG).update")).toBeLessThan(close);
   });
 
   it('the About page words are the owner-approved ones, and the broker holds the same two strings', () => {
