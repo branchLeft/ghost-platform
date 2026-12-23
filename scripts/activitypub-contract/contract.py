@@ -16,6 +16,17 @@ type Json = str | int | float | bool | list[Json] | dict[str, Json] | None
 
 UPSTREAM_REPOSITORY = "https://github.com/TryGhost/ActivityPub.git"
 UPSTREAM_COMMIT = "c0124ca6c8a7796f65a2cae5783a79058c7a5a61"
+# Upstream's Dockerfile names its Node base in full, and the build replaces that one
+# base with upstream's own later image. The published image is built the same way:
+# test_contract.py holds this pair equal to .github/workflows/activitypub-image.yml.
+UPSTREAM_NODE_BASE = (
+    "node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5"
+)
+NODE_BASE = (
+    "docker-image://docker.io/library/node:26.15.1-alpine"
+    "@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33"
+)
+NODE_BUILD_CONTEXT = f"{UPSTREAM_NODE_BASE}={NODE_BASE}"
 
 # Every variable the platform must set on the service for it to work in
 # production with a local file store and no queue. The harness starts the
@@ -189,7 +200,7 @@ def _facts() -> list[Fact]:
             "the only variable the image sets itself (so a host that clears it gets a non-production service)",
             ["NODE_ENV"],
         ),
-        Fact("service.image.node_version", "the Node runtime in the image", "v26.13.1"),
+        Fact("service.image.node_version", "the Node runtime in the image", "v26.15.1"),
         Fact("service.image.has_healthcheck", "the image declares no HEALTHCHECK", False),
         Fact(
             "migrate.image.cmd",
