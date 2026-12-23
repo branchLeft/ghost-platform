@@ -1170,7 +1170,10 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
               });
             } else if (report.severity === 'permanent') {
               tx.update(queueRecipients)
-                .set({ status: 'failed', lastError: report.message ?? 'Permanent delivery failure' })
+                .set({
+                  status: 'failed',
+                  lastError: report.message ?? 'Permanent delivery failure',
+                })
                 .where(eq(queueRecipients.id, report.id))
                 .run();
               insertEvent(tx, {
@@ -1246,7 +1249,9 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
           const rows = tx
             .select({ batchId: queueBatches.batchId })
             .from(queueBatches)
-            .where(and(isNotNull(queueBatches.completedAt), lt(queueBatches.completedAt, olderThan)))
+            .where(
+              and(isNotNull(queueBatches.completedAt), lt(queueBatches.completedAt, olderThan))
+            )
             .all();
           for (const { batchId } of rows) {
             tx.delete(queueRecipients).where(eq(queueRecipients.batchId, batchId)).run();
