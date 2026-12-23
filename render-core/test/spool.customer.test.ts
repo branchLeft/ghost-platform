@@ -6,6 +6,7 @@ import { cleanupSabotageTmp, importSabotaged } from './helpers/sourceSabotage.js
 import type { DigestPinnedRef, Port, TenantUid } from '../src/brand.js';
 import {
   MAIL_SPOOL_DRAIN_NETWORK,
+  TENANT_MAIL_SPOOL_STACK,
   assertSpoolPosture,
   mailSpoolCustomerSubnet,
   mailSpoolDocument,
@@ -61,6 +62,30 @@ function spoolEnvironment(document: Doc): Rec {
 describe("the customers' host spool file", () => {
   it('is rendered byte for byte as the committed appt1 golden', () => {
     expect(renderMailSpoolStack(customerArgs())).toBe(readFileSync(CUSTOMER_GOLDEN, 'utf-8'));
+  });
+
+  it('is named tenant-mail-spool in its project, directory and env file, and keeps the service name', () => {
+    const text = renderMailSpoolStack(customerArgs());
+    expect(TENANT_MAIL_SPOOL_STACK).toBe('tenant-mail-spool');
+    expect(text).toContain("\nname: 'tenant-mail-spool'\n");
+    expect(text).toContain('# /opt/branchleft/tenant-mail-spool.\n');
+    expect(text).toContain('/etc/branchleft/tenant-mail-spool.env');
+    expect(text).not.toContain('/etc/branchleft/mail-spool.env');
+    expect(text).not.toContain('/opt/branchleft/mail-spool.');
+    expect(text).not.toContain("\nname: 'mail-spool'\n");
+    const document = customerDocument();
+    expect(document.name).toBe('tenant-mail-spool');
+    expect(Object.keys(document.services as Rec)).toEqual(['mail-spool']);
+    const service = (document.services as Rec)['mail-spool'] as Rec;
+    expect(service.volumes).toEqual(['branchleft-mail-spool-data:/data']);
+  });
+
+  it('still names the demo file mail-spool, in its project, directory and env file', () => {
+    const demo = readFileSync(DEMO_GOLDEN, 'utf-8');
+    expect(demo).toContain("\nname: 'mail-spool'\n");
+    expect(demo).toContain('# /opt/branchleft/mail-spool.\n');
+    expect(demo).toContain('/etc/branchleft/mail-spool.env');
+    expect(demo).not.toContain('tenant-mail-spool');
   });
 
   it('gives each slot number its own fixed /29, counting up from 10.231.204.0', () => {
@@ -237,8 +262,8 @@ describe("source-mutation sabotage of the customers' form", () => {
     const broken = await sabotaged((s) =>
       replaceOrFail(
         s,
-        '[tokenKey]: `\\${${tokenKey}:?set ${tokenKey} in ${MAIL_SPOOL_SECRETS_PATH}}`,',
-        "[tokenKey]: `\\${${tokenKey}:?set ${tokenKey} in ${MAIL_SPOOL_SECRETS_PATH}}`,\n          SHIM_DRAIN_TOKEN: 'sabotaged',"
+        '[tokenKey]: `\\${${tokenKey}:?set ${tokenKey} in ${secretsPathOf(form)}}`,',
+        "[tokenKey]: `\\${${tokenKey}:?set ${tokenKey} in ${secretsPathOf(form)}}`,\n          SHIM_DRAIN_TOKEN: 'sabotaged',"
       )
     );
     expect(() => broken.renderMailSpoolStack(customerArgs())).toThrow(

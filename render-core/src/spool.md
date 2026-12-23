@@ -5,8 +5,11 @@
 LLD-6 §03 puts exactly one mail spool on every tenant host and demo host. It
 is the queue Ghost hands mail to on both of its paths, and it never dials out.
 ops1's collector drains it and submits what it drains to mx1. This module
-renders that spool as its own Compose stack, `mail-spool`, run by the same
-`branchleft-compose@` template as every other stack on the host.
+renders that spool as its own Compose stack, run by the same
+`branchleft-compose@` template as every other stack on the host. The stack is
+`mail-spool` on the demo host and `tenant-mail-spool` on the customers' host
+(see the two host forms below). The service is `mail-spool` in both, because
+each site calls it by that name.
 
 The spool is per host, not per tenant, so `render()` (one descriptor, one
 tenant) does not emit it. `renderMailSpoolStack` takes the uid of every tenant
@@ -45,7 +48,10 @@ bytes. The demo host's file is `render-core/test/golden/mail-spool-compose.demo1
 - **`demo`** (the demo host). Each slot's network is `internal: true` and takes
   its addresses from Docker's own pools. The drain token is `SHIM_DRAIN_TOKEN`.
 - **`customer`** (the customers' host, `render-core/test/golden/mail-spool-compose.appt1.yml`).
-  The file lists every slot number from `MAIL_SPOOL_CUSTOMER_FIRST_UID` (30000)
+  Its stack is `tenant-mail-spool`: the Compose project name, the directory, the
+  `branchleft-compose@` unit and the env file all take that name, because the
+  demo role already owns the `mail-spool` paths and a path has one writer. The
+  file lists every slot number from `MAIL_SPOOL_CUSTOMER_FIRST_UID` (30000)
   to `MAIL_SPOOL_CUSTOMER_LAST_UID` (30063), each network `internal: true` with a
   fixed `/29`. The drain token is `SHIM_DRAIN_TOKEN_SHA256`: the SHA-256 of the
   token, written into the host's root-owned env file by the host's delivery.

@@ -24,6 +24,16 @@ import { toYaml } from './yaml.js';
  * its `branchleft-compose@` instance. Reserved against tenant slugs. */
 export const MAIL_SPOOL_STACK = 'mail-spool';
 
+/** The customers' host's stack name, in place of `MAIL_SPOOL_STACK` on that
+ * host: the demo role already owns the `mail-spool` paths, and a path may be
+ * written by one role only. Reserved against tenant slugs. */
+export const TENANT_MAIL_SPOOL_STACK = 'tenant-mail-spool';
+
+/** The stack name a host's form deploys as. */
+function stackNameOf(form: MailSpoolHostForm): string {
+  return form === 'customer' ? TENANT_MAIL_SPOOL_STACK : MAIL_SPOOL_STACK;
+}
+
 /** The service name, which Compose also makes its DNS name on every network
  * it joins: the one name every Ghost on the host is pointed at. */
 export const MAIL_SPOOL_SERVICE = 'mail-spool';
@@ -93,6 +103,12 @@ export const MAIL_SPOOL_DRAIN_ADDRESS = '10.231.200.2';
 /** Where the spool's one secret is read from; root-owned, 0600, written by
  * an operator alone. */
 export const MAIL_SPOOL_SECRETS_PATH = `/etc/branchleft/${MAIL_SPOOL_STACK}.env`;
+
+/** The env file a form reads its secret from: the demo's, or the customers'
+ * own, so the two hosts' paths never meet. */
+function secretsPathOf(form: MailSpoolHostForm): string {
+  return `/etc/branchleft/${stackNameOf(form)}.env`;
+}
 
 /** The one secret the spool's Compose file references, never carries. */
 export const MAIL_SPOOL_DRAIN_TOKEN_KEY = 'SHIM_DRAIN_TOKEN';
@@ -266,7 +282,7 @@ export function mailSpoolDocument(args: MailSpoolStackArgs): Record<string, Yaml
   }
 
   return {
-    name: MAIL_SPOOL_STACK,
+    name: stackNameOf(form),
     services: {
       [MAIL_SPOOL_SERVICE]: {
         image: args.image,
@@ -294,7 +310,7 @@ export function mailSpoolDocument(args: MailSpoolStackArgs): Record<string, Yaml
             : {}),
           SMTP_LISTEN_PORT: MAIL_SPOOL_SMTP_PORT,
           SHIM_DB_PATH: DB_PATH,
-          [tokenKey]: `\${${tokenKey}:?set ${tokenKey} in ${MAIL_SPOOL_SECRETS_PATH}}`,
+          [tokenKey]: `\${${tokenKey}:?set ${tokenKey} in ${secretsPathOf(form)}}`,
         },
         ports: [drainPublish(args.drainPort)],
         networks: serviceNetworks,
@@ -317,20 +333,22 @@ function tokenKeyOf(form: MailSpoolHostForm): string {
 
 function header(form: MailSpoolHostForm): string {
   const tokenKey = tokenKeyOf(form);
+  const stack = stackNameOf(form);
+  const secretsPath = secretsPathOf(form);
   const secretLines =
     form === 'customer'
       ? [
           `# \`\${${tokenKey}}\` is the SHA-256 of the drain token, written into`,
-          `# ${MAIL_SPOOL_SECRETS_PATH} by this host's delivery. The token itself`,
+          `# ${secretsPath} by this host's delivery. The token itself`,
           '# is never on this host.',
         ]
       : [
-          `# \`\${${tokenKey}}\` comes from ${MAIL_SPOOL_SECRETS_PATH},`,
+          `# \`\${${tokenKey}}\` comes from ${secretsPath},`,
           '# root-owned 0600 and written by an operator alone.',
         ];
   return [
-    `# The host's one mail spool, deployed as \`${MAIL_SPOOL_STACK}\` under`,
-    `# /opt/branchleft/${MAIL_SPOOL_STACK}.`,
+    `# The host's one mail spool, deployed as \`${stack}\` under`,
+    `# /opt/branchleft/${stack}.`,
     '#',
     '# Rendered by @branchleft/ghost-platform-render-core. Do not hand-edit on',
     '# the host: the networks and the one published port below are what keep',

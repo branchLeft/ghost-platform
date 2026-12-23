@@ -18,8 +18,8 @@ checked in CI with `--check`; never edit it by hand. A published package cannot
 read a repository file, so the copy lags the register until the next release.
 
 `RESERVED_STACK_NAMES` is the register's `infrastructure` entries, including
-`mail-spool` (the host spool's stack, rendered by this package), refused to
-every slug. `blog` is not among them: it is a `tenant` entry carrying its
+`mail-spool` (the demo host's spool stack) and `tenant-mail-spool` (the
+customers' host's), both rendered by this package, refused to every slug. `blog` is not among them: it is a `tenant` entry carrying its
 repository, tenant zero's own slug, and reserving it outright would make the
 package refuse the one tenant it exists to describe.
 
