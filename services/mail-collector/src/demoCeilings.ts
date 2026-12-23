@@ -34,6 +34,10 @@ export interface DemoCeilings {
     mailClass: MailClass,
     slotCeiling?: number
   ): 'ok' | CeilingRefusal;
+  /** Whether the message already holds a place of that class in the window. */
+  holds(slot: string, messageId: string, mailClass: MailClass): boolean;
+  /** Gives back a place taken by `reserve`, so it no longer counts. A place not held is a no-op. */
+  release(slot: string, messageId: string, mailClass: MailClass): void;
   /** Places held in the window, for tests and signals. */
   readonly size: number;
 }
@@ -202,6 +206,14 @@ export function createDemoCeilings(options: DemoCeilingsOptions): DemoCeilings {
         persist();
       }
       return verdict;
+    },
+    holds(slot, messageId, mailClass) {
+      return places.has(placeKey(slot, mailClass, messageId));
+    },
+    release(slot, messageId, mailClass) {
+      if (places.delete(placeKey(slot, mailClass, messageId))) {
+        persist();
+      }
     },
     get size(): number {
       return places.size;
