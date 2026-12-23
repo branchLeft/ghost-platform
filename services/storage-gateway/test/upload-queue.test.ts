@@ -49,12 +49,72 @@ describe('the upload queue', () => {
     expect(q.snapshot()).toEqual({ inFlight: 0, tenants: new Map(), waiting: 0 });
   });
 
-  it('refuses at once with upstream-throttled when the gateway is full, and does not queue', async () => {
+  it('a tenant with no place waits when the gateway is full, then is refused upstream-throttled', async () => {
     const q = queue(2, 2);
     granted(await q.acquire('a'));
     granted(await q.acquire('b'));
-    expect(await q.acquire('c')).toEqual({ granted: false, code: 'upstream-throttled' });
+    const c = track(q.acquire('c'));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(c.settled()).toBeUndefined();
+    expect(q.snapshot().waiting).toBe(1);
+    await vi.advanceTimersByTimeAsync(MAX_WAIT_MS);
+    expect(await c.done).toEqual({ granted: false, code: 'upstream-throttled' });
     expect(q.snapshot().waiting).toBe(0);
+  });
+
+  it('refuses upstream-throttled at once past the number bound for a tenant with no place', async () => {
+    const q = queue(1, 1);
+    granted(await q.acquire('a'));
+    const w1 = track(q.acquire('b'));
+    const w2 = track(q.acquire('b'));
+    expect(await q.acquire('b')).toEqual({ granted: false, code: 'upstream-throttled' });
+    await vi.advanceTimersByTimeAsync(MAX_WAIT_MS + 1);
+    expect(await w1.done).toEqual({ granted: false, code: 'upstream-throttled' });
+    expect(await w2.done).toEqual({ granted: false, code: 'upstream-throttled' });
+  });
+
+  it('a freed place goes to the waiter whose tenant holds fewest, ahead of an older waiter', async () => {
+    const q = queue(2, 2);
+    const a1 = granted(await q.acquire('a'));
+    const a2 = granted(await q.acquire('a'));
+    const wa = track(q.acquire('a'));
+    const wc = track(q.acquire('c'));
+    await vi.advanceTimersByTimeAsync(10);
+    a1.release();
+    // Synchronously: c, holding none, has the place; a, still holding one, waits on.
+    expect(q.snapshot()).toEqual({
+      inFlight: 2,
+      tenants: new Map([
+        ['a', 1],
+        ['c', 1],
+      ]),
+      waiting: 1,
+    });
+    expect(wa.settled()).toBeUndefined();
+    granted(await wc.done).release();
+    granted(await wa.done).release();
+    a2.release();
+    expect(q.snapshot()).toEqual({ inFlight: 0, tenants: new Map(), waiting: 0 });
+  });
+
+  it('between waiters of equal holdings, the oldest goes first', async () => {
+    const q = queue(2, 2);
+    const a1 = granted(await q.acquire('a'));
+    const b1 = granted(await q.acquire('b'));
+    const wc = track(q.acquire('c'));
+    const wd = track(q.acquire('d'));
+    await vi.advanceTimersByTimeAsync(10);
+    a1.release();
+    expect(q.snapshot().tenants).toEqual(
+      new Map([
+        ['b', 1],
+        ['c', 1],
+      ])
+    );
+    expect(q.snapshot().waiting).toBe(1);
+    b1.release();
+    granted(await wd.done).release();
+    granted(await wc.done).release();
   });
 
   it('makes a tenant at its cap wait, and grants the place to the longest waiter', async () => {

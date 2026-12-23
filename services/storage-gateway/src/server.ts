@@ -3,12 +3,13 @@ import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http
 import { PassThrough, pipeline, type Readable } from 'node:stream';
 import { admit } from './admit.js';
 import { receiveBody, resolveBodyCeiling, type ReceivedBody } from './body.js';
-import type {
-  AllowedOperation,
-  CredentialStore,
-  GatewayRequest,
-  RefusalCode,
-  SignatureVerifier,
+import {
+  credentialProfile,
+  type AllowedOperation,
+  type CredentialStore,
+  type GatewayRequest,
+  type RefusalCode,
+  type SignatureVerifier,
 } from './contracts.js';
 import type { TenantLimits } from './limits/index.js';
 import { createManagedListener, type ListenerOptions, type ManagedListener } from './listener.js';
@@ -39,6 +40,8 @@ export interface GatewayServerDeps {
    * request whose signature has verified. Never more than `maxConcurrentUploads`.
    */
   readonly maxConcurrentUploadsPerTenant: number;
+  /** Test seam: how long a waiting upload holds on for a place; the queue's default when absent. */
+  readonly uploadWaitMs?: number;
   /**
    * Remembers each accepted signature, so a captured request sent again inside
    * the clock window is refused. Required, so a caller that forgets it fails typecheck.
@@ -152,6 +155,7 @@ export function createGatewayHandler(
   const uploads = createUploadQueue({
     maxConcurrent: deps.maxConcurrentUploads,
     maxPerTenant: deps.maxConcurrentUploadsPerTenant,
+    ...(deps.uploadWaitMs === undefined ? {} : { maxWaitMs: deps.uploadWaitMs }),
   });
 
   /**
@@ -293,6 +297,14 @@ export function createGatewayHandler(
         }
         place = got;
 
+        // A request that waited is asked again now it holds its place: a
+        // credential or write switch changed while it waited is refused as
+        // if it had arrived then. The rate allowance is not spent again.
+        if (got.waited) {
+          const stillAdmitted = await admittedNow(tenant.keyId, route.operation);
+          if (stillAdmitted !== undefined) return refusedWith(stillAdmitted);
+        }
+
         // Only now is the client told to send what it holds back.
         if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
         const received = await receiveBody(guardedBody(req), {
@@ -345,6 +357,28 @@ export function createGatewayHandler(
     } finally {
       await body?.dispose().catch(() => undefined);
       place?.release();
+    }
+  }
+
+  /** The checks admit made on arrival, made again: undefined when the request still stands. */
+  async function admittedNow(
+    keyId: string,
+    operation: AllowedOperation
+  ): Promise<RefusalCode | undefined> {
+    let credential;
+    try {
+      credential = await deps.credentials.lookup(keyId);
+    } catch {
+      return 'internal-error';
+    }
+    if (credential === undefined) return 'signature-refused';
+    if (credential.state !== 'active') return 'credential-not-active';
+    if (credentialProfile(credential) !== 'media') return 'profile-not-allowed';
+    try {
+      const open = deps.limits.writesOpen({ keyId, operation });
+      return open.ok ? undefined : open.refusal.code;
+    } catch {
+      return 'internal-error';
     }
   }
 

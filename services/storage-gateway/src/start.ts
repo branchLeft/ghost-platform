@@ -64,6 +64,8 @@ export interface StartOptions {
   readonly limits?: TenantLimits;
   /** Test seam: how many accepted signatures the replay guard remembers. */
   readonly replayLimit?: number;
+  /** Test seam: how long a waiting upload holds on for a place, in milliseconds. */
+  readonly uploadWaitMs?: number;
 }
 
 export interface RunningGateway {
@@ -225,6 +227,7 @@ export async function startGateway(
         maxBodyBytes: config.maxBodyBytes,
         maxConcurrentUploads: config.maxConcurrentUploads,
         maxConcurrentUploadsPerTenant: config.maxConcurrentUploadsPerTenant,
+        ...(options.uploadWaitMs === undefined ? {} : { uploadWaitMs: options.uploadWaitMs }),
         replay,
         limits,
         readiness,

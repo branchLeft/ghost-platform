@@ -454,7 +454,7 @@ describe('limits on connections and uploads', () => {
     }
   });
 
-  it('answers 503 to an upload past the in-flight limit without reading it, and takes the next once one finishes', async () => {
+  it('a tenant below its cap waits while the gateway is full, and takes a place once one finishes', async () => {
     const rig = await startRig({ env: { STORAGE_GATEWAY_MAX_CONCURRENT_UPLOADS: '1' } });
     try {
       const tenant = await rig.mint(nextFolder(), 16);
@@ -470,16 +470,15 @@ describe('limits on connections and uploads', () => {
         body.slice(MIB)
       );
       await new Promise((r) => setTimeout(r, 150));
-      // Another tenant: the first one is also at its own cap, which answers with its own code.
+      // Another tenant, below its own cap: the gateway is full, so it waits for a place.
       const other = await rig.mint(nextFolder(), 16);
-      const second = await rig.s3(other, {
+      const second = rig.s3(other, {
         method: 'PUT',
         path: OBJECT(other.folder, 'second.bin'),
         body: 'x',
       });
-      expect(second.status).toBe(503);
-      expect(rig.lines.join('\n')).toContain('"code":"upstream-throttled"');
       expect((await slow).status).toBe(200);
+      expect((await second).status).toBe(200);
       const third = await rig.s3(tenant, {
         method: 'PUT',
         path: OBJECT(tenant.folder, 'third.bin'),

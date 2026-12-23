@@ -106,6 +106,7 @@ describe('a gate that fails', () => {
         check: () => {
           throw new Error('limit store down');
         },
+        writesOpen: () => ({ ok: true }),
       },
     });
     try {

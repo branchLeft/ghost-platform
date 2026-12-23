@@ -197,6 +197,8 @@ export interface Rig {
   readonly spoolDir: string;
   readonly port: number;
   spoolFiles(): Promise<string[]>;
+  /** Disables a credential as the erasure job does, through the admin interface. */
+  disable(keyId: string): Promise<number>;
   mint(folder: string, uploadCeilingMib: number): Promise<Minted>;
   /** Signs with the reference signer; `tamper` may alter the signed headers. Sends nothing. */
   sign(
@@ -221,6 +223,8 @@ export interface RigOptions {
   readonly limits?: TenantLimits;
   /** How many accepted signatures the replay guard remembers; the service default when absent. */
   readonly replayLimit?: number;
+  /** How long a waiting upload holds on for a place, in milliseconds; the service default when absent. */
+  readonly uploadWaitMs?: number;
 }
 
 let folderCounter = 0;
@@ -290,6 +294,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     adminClock: () => startMs + clockOffsetMs,
     ...(options.replayLimit === undefined ? {} : { replayLimit: options.replayLimit }),
     ...(options.limits === undefined ? {} : { limits: options.limits }),
+    ...(options.uploadWaitMs === undefined ? {} : { uploadWaitMs: options.uploadWaitMs }),
   });
   const port = gateway.address.port;
   const adminPort = (gateway.adminAddress as AddressInfo).port;
@@ -327,6 +332,34 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     if (result.status !== 201) throw new Error(`mint answered ${result.status}`);
     const minted = JSON.parse(result.text) as { keyId: string; secret: string };
     return { keyId: minted.keyId, secret: minted.secret, folder };
+  }
+
+  async function disable(keyId: string): Promise<number> {
+    clockOffsetMs = 10_000;
+    const path = `/credentials/${keyId}/disable`;
+    const timestamp = String(Math.floor((startMs + clockOffsetMs) / 1000));
+    const id = `nonce-${String(++nonce).padStart(12, '0')}`;
+    const payload = adminSigningPayload(
+      'erasure-job',
+      'POST',
+      path,
+      timestamp,
+      id,
+      Buffer.alloc(0)
+    );
+    const result = await call(
+      adminPort,
+      'POST',
+      path,
+      {
+        [ADMIN_HEADERS.caller]: 'erasure-job',
+        [ADMIN_HEADERS.timestamp]: timestamp,
+        [ADMIN_HEADERS.nonce]: id,
+        [ADMIN_HEADERS.signature]: cryptoSign(null, payload, erasure.privateKey).toString('base64'),
+      },
+      undefined
+    );
+    return result.status;
   }
 
   async function sign(
@@ -379,6 +412,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     spoolDir,
     port,
     spoolFiles: () => readdir(spoolDir),
+    disable,
     mint,
     sign,
     s3,

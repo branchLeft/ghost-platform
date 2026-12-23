@@ -32,6 +32,8 @@ export interface UploadQueueOptions {
 /** A held place. Releasing it is idempotent. */
 export interface Place {
   readonly granted: true;
+  /** True when the request queued for this place before it was granted. */
+  readonly waited: boolean;
   release(): void;
 }
 
@@ -63,6 +65,8 @@ export interface UploadQueue {
 
 interface Waiter {
   readonly tenant: string;
+  /** What the wait ends with when it runs out or the client goes: the tenant's cap, or the gateway's. */
+  readonly refusedAs: 'tenant-upload-limit' | 'upstream-throttled';
   readonly signal: AbortSignal | undefined;
   onAbort: (() => void) | undefined;
   timer: ReturnType<typeof setTimeout> | undefined;
@@ -80,12 +84,13 @@ export function createUploadQueue(options: UploadQueueOptions): UploadQueue {
   /** Waiters in arrival order, across every tenant. */
   const waiters: Waiter[] = [];
 
-  function take(tenant: string): Place {
+  function take(tenant: string, waited: boolean): Place {
     inFlight += 1;
     byTenant.set(tenant, (byTenant.get(tenant) ?? 0) + 1);
     let released = false;
     return {
       granted: true,
+      waited,
       release() {
         if (released) return;
         released = true;
@@ -98,21 +103,25 @@ export function createUploadQueue(options: UploadQueueOptions): UploadQueue {
     };
   }
 
-  function hasRoom(tenant: string): boolean {
-    return inFlight < maxConcurrent && (byTenant.get(tenant) ?? 0) < maxPerTenant;
-  }
-
-  /** Grants freed places to the longest waiters that can take one. Synchronous. */
+  /**
+   * Grants each freed place to the waiter whose tenant holds the fewest places
+   * among those that can take one; between equals, the longest waiter. Synchronous.
+   */
   function drain(): void {
-    for (let i = 0; i < waiters.length;) {
-      const waiter = waiters[i] as Waiter;
-      if (hasRoom(waiter.tenant)) {
-        waiters.splice(i, 1);
-        detach(waiter);
-        waiter.settle(take(waiter.tenant));
-      } else {
-        i += 1;
-      }
+    while (inFlight < maxConcurrent) {
+      let best = -1;
+      let bestHeld = Number.POSITIVE_INFINITY;
+      waiters.forEach((waiter, i) => {
+        const held = byTenant.get(waiter.tenant) ?? 0;
+        if (held < maxPerTenant && held < bestHeld) {
+          best = i;
+          bestHeld = held;
+        }
+      });
+      if (best === -1) return;
+      const [waiter] = waiters.splice(best, 1) as [Waiter];
+      detach(waiter);
+      waiter.settle(take(waiter.tenant, true));
     }
   }
 
@@ -138,20 +147,19 @@ export function createUploadQueue(options: UploadQueueOptions): UploadQueue {
   return {
     acquire(tenant, signal) {
       // Checked and taken with no await between, or two uploads could both pass.
-      if ((byTenant.get(tenant) ?? 0) < maxPerTenant) {
-        if (inFlight >= maxConcurrent) {
-          return Promise.resolve({ granted: false, code: 'upstream-throttled' });
-        }
-        return Promise.resolve(take(tenant));
-      }
+      const capped = (byTenant.get(tenant) ?? 0) >= maxPerTenant;
+      if (!capped && inFlight < maxConcurrent) return Promise.resolve(take(tenant, false));
+      // Either the tenant is at its cap or the gateway is full: both wait, in the same bounds.
+      const refusedAs = capped ? 'tenant-upload-limit' : 'upstream-throttled';
       if (waitingFor(tenant) >= maxWaiting) {
-        return Promise.resolve({ granted: false, code: 'tenant-upload-limit' });
+        return Promise.resolve({ granted: false, code: refusedAs });
       }
       if (signal?.aborted) return Promise.resolve({ granted: false, code: 'abandoned' });
 
       return new Promise<Place | Refused>((resolve) => {
         const waiter: Waiter = {
           tenant,
+          refusedAs,
           signal,
           onAbort: undefined,
           timer: undefined,
@@ -161,7 +169,7 @@ export function createUploadQueue(options: UploadQueueOptions): UploadQueue {
           removeWaiter(waiter);
           resolve({ granted: false, code });
         };
-        waiter.timer = setTimeout(() => finish('tenant-upload-limit'), maxWaitMs);
+        waiter.timer = setTimeout(() => finish(waiter.refusedAs), maxWaitMs);
         if (signal !== undefined) {
           const onAbort = (): void => finish('abandoned');
           waiter.onAbort = onAbort;

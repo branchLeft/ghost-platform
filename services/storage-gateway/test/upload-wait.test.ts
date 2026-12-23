@@ -1,6 +1,6 @@
 import { request as httpRequest } from 'node:http';
 import { describe, expect, it } from 'vitest';
-import { MAX_WAIT_MS, MAX_WAITING_PER_TENANT } from '../src/upload-queue.js';
+import { MAX_WAITING_PER_TENANT } from '../src/upload-queue.js';
 import {
   BUCKET,
   call,
@@ -15,6 +15,8 @@ import {
 // A tenant at its per-tenant cap waits for a place rather than being refused
 // at once. The wait is bounded in time and in the number waiting per tenant.
 
+// The wait is injected short so the time-bound test does not sleep the service default.
+const WAIT_MS = 1_000;
 const OBJECT = (folder: string, name: string): string => `/${BUCKET}/${folder}/${name}`;
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const ENV = {
@@ -80,7 +82,7 @@ function settledFlag<T>(promise: Promise<T>): () => boolean {
 
 describe('a tenant at its cap waits for a place', () => {
   it('a third upload waits, then succeeds once one of the tenant’s uploads finishes', async () => {
-    const rig = await startRig({ env: ENV });
+    const rig = await startRig({ env: ENV, uploadWaitMs: WAIT_MS });
     try {
       const a = await rig.mint(nextFolder(), 16);
       const held = [
@@ -104,7 +106,7 @@ describe('a tenant at its cap waits for a place', () => {
   });
 
   it('a waiter past the number bound is refused at once, as before', async () => {
-    const rig = await startRig({ env: ENV });
+    const rig = await startRig({ env: ENV, uploadWaitMs: WAIT_MS });
     try {
       const a = await rig.mint(nextFolder(), 16);
       const held = [
@@ -135,7 +137,7 @@ describe('a tenant at its cap waits for a place', () => {
   }, 30_000);
 
   it('a waiter past the time bound is refused as before, after about the bound', async () => {
-    const rig = await startRig({ env: ENV });
+    const rig = await startRig({ env: ENV, uploadWaitMs: WAIT_MS });
     try {
       const a = await rig.mint(nextFolder(), 16);
       const held = [
@@ -149,8 +151,8 @@ describe('a tenant at its cap waits for a place', () => {
       const elapsed = Date.now() - started;
       expect(late.status).toBe(503);
       expect(late.text).toContain('<Code>SlowDown</Code>');
-      expect(elapsed).toBeGreaterThanOrEqual(MAX_WAIT_MS - 100);
-      expect(elapsed).toBeLessThan(MAX_WAIT_MS + 3000);
+      expect(elapsed).toBeGreaterThanOrEqual(WAIT_MS - 100);
+      expect(elapsed).toBeLessThan(WAIT_MS + 3000);
 
       for (const h of held) expect(await h.finish()).toBe(200);
     } finally {
@@ -159,7 +161,7 @@ describe('a tenant at its cap waits for a place', () => {
   }, 30_000);
 
   it('another tenant is not delayed by this tenant’s waiter', async () => {
-    const rig = await startRig({ env: ENV });
+    const rig = await startRig({ env: ENV, uploadWaitMs: WAIT_MS });
     try {
       const a = await rig.mint(nextFolder(), 16);
       const b = await rig.mint(nextFolder(), 16);
@@ -183,7 +185,7 @@ describe('a tenant at its cap waits for a place', () => {
   });
 
   it('a client that disconnects while waiting leaves no place taken', async () => {
-    const rig = await startRig({ env: ENV });
+    const rig = await startRig({ env: ENV, uploadWaitMs: WAIT_MS });
     try {
       const a = await rig.mint(nextFolder(), 16);
       const held = [
@@ -224,7 +226,7 @@ describe('a tenant at its cap waits for a place', () => {
   });
 
   it('sends 100 Continue only once the waiting upload holds a place', async () => {
-    const rig = await startRig({ env: ENV });
+    const rig = await startRig({ env: ENV, uploadWaitMs: WAIT_MS });
     try {
       const a = await rig.mint(nextFolder(), 16);
       const held = [
