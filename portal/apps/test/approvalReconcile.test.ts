@@ -142,11 +142,23 @@ describe('an approval the database write lost reaches the table', () => {
       { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
       writer.write
     );
-    expect(await reconciler.run()).toEqual({ seen: 1, recorded: 1, failed: 0, missing: 0 });
+    expect(await reconciler.run()).toEqual({
+      seen: 1,
+      recorded: 1,
+      failed: 0,
+      missing: 0,
+      tenants: [TENANT_TWO],
+    });
     expect(await rows()).toHaveLength(1);
     const callsAfterFirst = writer.calls();
     // The second pass asks the table nothing: the approval is known to be written.
-    expect(await reconciler.run()).toEqual({ seen: 1, recorded: 0, failed: 0, missing: 0 });
+    expect(await reconciler.run()).toEqual({
+      seen: 1,
+      recorded: 0,
+      failed: 0,
+      missing: 0,
+      tenants: [TENANT_TWO],
+    });
     expect(writer.calls()).toBe(callsAfterFirst);
     expect(await rows()).toHaveLength(1);
   });

@@ -4,6 +4,7 @@ import { TenantNotPaidError, type ApprovalReadiness } from 'ghost-platform-porta
 import { createApprovalReconciler } from '../src/console/approvalReconcile.js';
 import { createOwnerConsole } from '../src/console/app.js';
 import { approvalRecorder, createRequestsScreen } from '../src/console/requestsScreen.js';
+import { createSignupLock, type SignupLock } from '../src/console/signupLock.js';
 import {
   OWNER_CREDENTIAL,
   READY,
@@ -63,7 +64,8 @@ async function drive(
   path: string,
   fields: Record<string, string>,
   org = OWNER_ORG,
-  record?: () => Promise<unknown>
+  record?: () => Promise<unknown>,
+  lock?: SignupLock
 ): Promise<Drive> {
   rig = await startRig();
   rig.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
@@ -74,7 +76,7 @@ async function drive(
     () => Promise.resolve('someone@example.test'),
     record,
     undefined,
-    undefined,
+    lock,
     {
       readinessOf: () => Promise.resolve(readiness),
       markPaid: () => {
@@ -209,6 +211,43 @@ describe('sabotage: the one click pays only when nothing else stands in the way'
       await drive(createRequestsScreen, UNPAID, '/requests/pay-and-approve', fields, TENANT_ORG)
     ).toEqual({ outcome: 'ProvisioningError:not-owner', approved: 0, paid: 0 });
   });
+
+  it('RED: outside the lock, paying and approving goes on while the expiry decides; GREEN: it waits', async () => {
+    const copy = await broken(
+      'requests-pay-outside-lock',
+      "return exclusive(() => approve(form.get('request_id') ?? '', reference));",
+      "return approve(form.get('request_id') ?? '', reference);"
+    );
+    /** What the click had done while the expiry's tick still held the lock. */
+    const whileHeld = async (make: typeof createRequestsScreen): Promise<Drive['paid']> => {
+      const lock = createSignupLock();
+      let release!: () => void;
+      const tick = lock.exclusive(() => new Promise<void>((resolve) => (release = resolve)));
+      let finished = 0;
+      const clicked = drive(
+        make,
+        UNPAID,
+        '/requests/pay-and-approve',
+        { reference: 'INV-2026-0042' },
+        OWNER_ORG,
+        undefined,
+        lock
+      ).then((result) => {
+        finished = result.paid;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const before = finished;
+      release();
+      await tick;
+      await clicked;
+      expect(finished).toBe(1);
+      return before;
+    };
+    expect(await whileHeld(copy.createRequestsScreen)).toBe(1);
+    await rig?.close();
+    rig = undefined;
+    expect(await whileHeld(createRequestsScreen)).toBe(0);
+  });
 });
 
 describe('sabotage: Approve is off when a rule stands in the way', () => {
@@ -307,6 +346,7 @@ describe('sabotage: an approval the database holds back is waiting, not failed',
       recorded: 0,
       failed: 0,
       missing: 0,
+      tenants: [TENANT_ONE],
       waiting: { 'not-paid': 1 },
     });
   });

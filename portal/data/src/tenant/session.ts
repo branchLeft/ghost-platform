@@ -47,7 +47,7 @@ import {
   isIssuedProof,
   type DomainProof,
 } from '../domainCheck.js';
-import { UNIQUE_VIOLATION, readDatabaseError } from '../databaseError.js';
+import { FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION, readDatabaseError } from '../databaseError.js';
 import {
   InvalidQueueItemError,
   deriveQueueItem,
@@ -246,17 +246,26 @@ export class TenantDb {
    * Records the bound tenant's own request to erase its whole site: its own
    * row, with the database's clock and no text. A tenant has one such row for
    * all time, so a second request records nothing and returns false. The row
-   * opens nothing and destroys nothing; it is a request the owner acts on.
+   * opens nothing and destroys nothing; it is a request that is acted on later.
+   * A sign-up that lapsed in the same moment has no register row left to ask
+   * for: `TenantNotRegisteredError`, and nothing is recorded.
    */
   async requestOwnErasure(scope: TenantScope): Promise<boolean> {
-    const inserted = await this.run(scope, (tx) =>
-      tx
-        .insert(tenantErasureRequest)
-        .values({ tenantId: scope.tenantId })
-        .onConflictDoNothing()
-        .returning({ tenantId: tenantErasureRequest.tenantId })
-    );
-    return inserted.length > 0;
+    try {
+      const inserted = await this.run(scope, (tx) =>
+        tx
+          .insert(tenantErasureRequest)
+          .values({ tenantId: scope.tenantId })
+          .onConflictDoNothing()
+          .returning({ tenantId: tenantErasureRequest.tenantId })
+      );
+      return inserted.length > 0;
+    } catch (error) {
+      if (readDatabaseError(error)?.code === FOREIGN_KEY_VIOLATION) {
+        throw new TenantNotRegisteredError();
+      }
+      throw error;
+    }
   }
 
   /**

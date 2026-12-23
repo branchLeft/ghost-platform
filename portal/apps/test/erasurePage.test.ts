@@ -88,9 +88,31 @@ describe('the erasure page', () => {
     expect(page.status).toBe(200);
     expect(page.body).toContain('ERASURE_SCOPE_WHOLE_SITE');
     expect(page.body).toContain('ERASURE_NOT_A_MEMBER_REQUEST');
-    expect(page.body).toContain('action="/erasure/request"');
+    expect(page.body).toContain('action="/erasure/confirm"');
+    expect(page.body).not.toContain('/erasure/request');
     expect(page.body).not.toContain('RESIDUAL');
     expect(page.body).not.toContain('<input');
+  });
+
+  it('the first press shows what follows and writes nothing; the button there is the one that records', async () => {
+    const browser = await signedIn(ORG_A);
+    const page = await browser.request('/erasure/confirm');
+    expect(page.status).toBe(200);
+    expect(page.body).toContain('ERASURE_CONFIRM_NO_SIGN_IN_AFTERWARDS');
+    expect(page.body).toContain('<form method="post" action="/erasure/request">');
+    expect(page.body).not.toContain('<input');
+    expect(await rows()).toHaveLength(0);
+    // Not even a post to the second page records anything.
+    await post(browser, '/erasure/confirm');
+    expect(await rows()).toHaveLength(0);
+  });
+
+  it('with a request already made there is nothing to confirm', async () => {
+    const browser = await signedIn(ORG_A);
+    await post(browser, '/erasure/request');
+    const page = await browser.request('/erasure/confirm');
+    expect(page.body).toContain('ERASURE_STATUS_REQUESTED');
+    expect(page.body).not.toContain('ERASURE_CONFIRM_BUTTON');
   });
 
   it('a request files one row for the signed-in tenant, then says requested and nothing erased', async () => {
@@ -128,7 +150,8 @@ describe('the erasure page', () => {
   it("shows tenant B nothing of tenant A's request", async () => {
     await post(await signedIn(ORG_A), '/erasure/request');
     const page = await (await signedIn(ORG_B)).request('/erasure');
-    expect(page.body).toContain('action="/erasure/request"');
+    expect(page.body).toContain('action="/erasure/confirm"');
+    expect(page.body).not.toContain('/erasure/request');
     expect(page.body).not.toContain('ERASURE_STATUS_REQUESTED');
     expect(page.body).not.toContain(TENANT_A);
   });

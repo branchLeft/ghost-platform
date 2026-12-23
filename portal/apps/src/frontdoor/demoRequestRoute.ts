@@ -1,4 +1,5 @@
 import {
+  DemoRequestErasureOwedError,
   DemoRequestExistsError,
   InvalidDemoRequestError,
   type DemoRequestInput,
@@ -11,19 +12,22 @@ import {
   DEMO_FIELDS,
   parseDemoRequestForm,
   renderDemoRequestForm,
+  stepRefusing,
   type DemoRequestChoices,
 } from './demoRequestPage.js';
 
 /**
- * The front door's demo request route: `GET` shows the form and `POST` records
- * the request for the signed-in address. The record is written only after the
+ * The front door's demo request route: `GET` shows the form's first step, and
+ * `POST` shows the step asked for or, from the last one, records the request
+ * for the signed-in address. The record is written only after the
  * logo, when one is posted, has been checked by the safety service; a refused
  * logo is answered 422 before the port is called, so it leaves no row. The
  * port is the data layer's `ProspectDb.submit`, which holds the table's rules
  * and the database's clock: this module takes no time from a caller.
  *
  * Signed out is 401 before anything is read. The session supplies the verified
- * subject and address; the form's fields never supply them.
+ * subject and address; the form's fields never supply them. The consent wording
+ * is recorded only for a ticked box; a request without it is as good as any.
  */
 export interface DemoRequestPorts {
   submit(input: DemoRequestInput): Promise<{ demoId: string }>;
@@ -52,9 +56,13 @@ export interface DemoRequestDeps {
 }
 
 const SIGN_IN_REQUIRED =
-  '<h1>SIGN_IN_REQUIRED_HEADING</h1><p>SIGN_IN_REQUIRED_BODY</p>' + SIGNED_OUT_LINKS;
-const REQUEST_RECEIVED = '<h1>DEMO_REQUEST_RECEIVED_HEADING</h1><p>DEMO_REQUEST_RECEIVED_BODY</p>';
-const REQUEST_EXISTS = '<h1>DEMO_REQUEST_EXISTS_HEADING</h1><p>DEMO_REQUEST_EXISTS_BODY</p>';
+  "<h1>Log in first.</h1><p>You need a PublicPress log-in to see this page. If you don't have one yet, you can make one.</p>" +
+  SIGNED_OUT_LINKS;
+const REQUEST_RECEIVED = "<h1>Thank you. We're on it.</h1><p>DEMO_REQUEST_RECEIVED_BODY</p>";
+const REQUEST_EXISTS =
+  '<h1>You already have a trial.</h1><p>It is one trial at a time for each email address, and yours is running or on its way.</p>';
+const ERASURE_OWED =
+  '<h1>DEMO_REQUEST_ERASURE_OWED_HEADING</h1><p>DEMO_REQUEST_ERASURE_OWED_BODY</p>';
 
 export async function handleDemoRequest(
   request: DemoRequestRequest,
@@ -69,11 +77,12 @@ export async function handleDemoRequest(
   }
   if (request.method !== 'POST') return { status: 405, body: '' };
 
-  const parsed = parseDemoRequestForm(request.fields);
-  if (!parsed.ok) {
-    return { status: 422, body: renderDemoRequestForm(deps.choices, parsed.field) };
+  const parsed = parseDemoRequestForm(request.fields, deps.choices);
+  if (!parsed.send) {
+    const status = parsed.refused.length === 0 ? 200 : 422;
+    return { status, body: renderDemoRequestForm(deps.choices, parsed) };
   }
-  const { answers } = parsed;
+  const { answers, text } = parsed;
   // The logo is refused before any row is written: a refusal here never reaches the port.
   let logoHash: string | undefined;
   if (answers.logo !== undefined) {
@@ -81,7 +90,9 @@ export async function handleDemoRequest(
       logoHash = await checkLogo(answers.logo, deps.logo);
     } catch (error) {
       if (error instanceof LogoRefusedError) {
-        return { status: 422, body: renderDemoRequestForm(deps.choices, DEMO_FIELDS.logo) };
+        // A refused logo is not carried on: the page that comes back does not hold it.
+        const page = stepRefusing(DEMO_FIELDS.logo, { ...text, logo: '' });
+        return { status: 422, body: renderDemoRequestForm(deps.choices, page) };
       }
       throw error;
     }
@@ -98,22 +109,19 @@ export async function handleDemoRequest(
       newToGhost: answers.newToGhost,
       importSource: answers.importSource,
       outletType: answers.outletType,
+      outletTypeOther: answers.outletTypeOther,
       ...(logoHash === undefined ? {} : { logoHash }),
-      consentWording: DEMO_CONSENT_WORDING,
+      ...(answers.consent ? { consentWording: DEMO_CONSENT_WORDING } : {}),
       explainerWording: DEMO_EXPLAINER_WORDING,
     });
   } catch (error) {
     if (error instanceof InvalidDemoRequestError) {
-      const known = (Object.values(DEMO_FIELDS) as string[]).includes(error.field);
-      return {
-        status: 422,
-        body: renderDemoRequestForm(
-          deps.choices,
-          known ? error.field : DEMO_FIELDS.publicationName
-        ),
-      };
+      const page = stepRefusing(error.field, text);
+      return { status: 422, body: renderDemoRequestForm(deps.choices, page) };
     }
     if (error instanceof DemoRequestExistsError) return { status: 409, body: REQUEST_EXISTS };
+    // They asked for their records to be erased and that is not finished: no new trial until then.
+    if (error instanceof DemoRequestErasureOwedError) return { status: 409, body: ERASURE_OWED };
     throw error;
   }
   return { status: 200, body: REQUEST_RECEIVED };

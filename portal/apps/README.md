@@ -237,7 +237,9 @@ the register already places on that slot. It has no other write.
 `/erasure` is the tenant's own request to erase its whole site, and it is not a
 member's data request: a member's request goes to the tenant, who is the
 controller, and is actioned in Ghost, never here. The page says so beside the
-one button. `POST /erasure/request` files the signed-in tenant's request: the
+one button. That button opens `/erasure/confirm` and records nothing: the second
+page says that the person will no longer be able to sign in, and carries the
+button that records. `POST /erasure/request` files the signed-in tenant's request: the
 handler reads no form field, so no tenant id and no text can travel with it,
 and it destroys nothing. Nothing under `portal/` can reach a host, so the key
 is destroyed where it lives, on the control host, by
@@ -287,7 +289,16 @@ The run log has one line: the slug and the outcome, never any of the text. A
 test reads the command's own source to hold the proof text to it, so a reworded
 command stops the recorder recording rather than recording on a line it no
 longer means. The owner console lists every erasure request, waiting ones first,
-with the recorded moment; it carries no button for it.
+with the recorded moment; it carries no button for it. Above the list it says how
+many erasures are still to be carried out and since when (`OwnerDb.erasuresWaiting`):
+the requests still waiting, and what is owed to customers who were never approved,
+whose sign-up is already gone (`portal/data/README.md`, "Expiry"). The count reads the
+records themselves, so an expiry run that was skipped or failed cannot hide one.
+
+`docker exec <console> node dist/erasure/waitingMain.js` prints the same two numbers for
+the control host's monitoring, as one line of JSON: `waiting`, and `oldest_requested_at`
+in seconds, which is left out when nothing waits. A failed read prints no line and
+exits 1.
 
 All wording is `ALL_CAPS` placeholder until the owner supplies it.
 

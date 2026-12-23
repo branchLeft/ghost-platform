@@ -158,17 +158,21 @@ The reserved names are read by a test from `infra/hosts/projects.ts`, the placem
 rings, the tiers and the products, which fails when one is not reserved.
 
 **Expiry.** A sign-up the owner has not approved and whose invoice is not recorded as paid
-is let go 30 days after it was made: `portal.expire_signups()` (migration 0030, replaced by 0034)
+is let go 30 days after it was made, or as soon as the customer asks for it to be erased:
+`portal.expire_signups(uuid[])` (migration 0039, which replaces the one of 0034)
 removes its register row, history, unpaid billing record and account, and what the customer
 wrote in the portal while they waited (documents accepted, moderation settings, a request for
 support access, an enquiry), so the name and the identity are
 free again and its place among the 500 comes back. The 30 days is one named constant inside
-the function, which takes no argument. It is the owner role's alone. Never let go: a sign-up
+the function. Its argument lists the tenants the approval API names: it can only keep a
+sign-up, a null list or a null in it is refused, and nothing in it shortens the term. The
+function is the owner role's alone. Never let go: a sign-up the list names, one
 with any approval the database holds (approvals are never removed, so an approved customer
 keeps the name even after leaving), one with a billing record that says paid, one not made by
 a sign-up (no key), one that has a place or a site (any placement column set: approved or
-not), one with a request to erase, which stays on the owner's list (nothing completes one yet for a customer who was never
-approved, so it keeps the name and the place), one
+not), one with any sign of money owed, an invoice reference or a payment state of overdue, at
+any age (its billing row is the only thing that says whose the money is; a request to erase
+stays on the owner's list; clearing the reference and the mark in the console lets it go), one
 with any other record naming it (a health reading, say) and one whose account
 already names a real identity organisation. The last four are counted as held back in the
 function's answer and left alone: a real organisation exists only in the identity service,
@@ -179,14 +183,29 @@ through its foreign key), and decides from rows read after the locks are won, so
 an approval already in flight is committed first and wins; one that arrives after the row is
 gone is refused by its own foreign key.
 
+**What is owed after a request to erase.** When a sign-up that asked is let go, the same
+transaction writes one row in `portal.erasure_owed`: the sign-up key (the hash of the
+identity, which is personal data too), the moment they asked, and two moments that start
+empty, for the log-in account removed and the trial records erased. A trigger deletes the
+row once both are set. While it exists that person can start neither a new sign-up
+(`signup_erasure_owed`) nor a new trial (`demo_request_erasure_owed`), because removing the
+log-in account later would take the new one's only way in. Only the function writes it, and
+only the owner role can read it. Nothing sets the two moments yet, so a row stays.
+
+A request to erase that arrives while the function is letting the same sign-up go by age finds
+no register row: it is refused by name (`TenantNotRegisteredError`), the customer reads that it
+was refused, the portal logs the action's failure, and nothing is owed for it.
+
 The function sees only approvals in this database, and the approval API (the provisioning
 API) can hold one this database does not: a write that was lost, or an approval given on the
 last day. So the console never calls it on its own. Its timer (every 15 minutes and at start,
 only where the API is configured) runs one tick: it takes the console's in-process sign-up
 lock, reads the API's approvals afresh and writes every one into this table (the reconcile),
-and only if that read and every write succeeded does it call the function. An unreadable API
-or one unwritten approval frees nothing that tick, and the log says why. The Approve action
-takes the same lock, so no approval is sent while a tick decides, and it first asks the
+and only if the read succeeded and no write failed does it call the function, with every
+tenant those approvals name. An unreadable API or a failed write frees nothing that tick, and
+the log says why. An approval the database holds back for now (unpaid, say) keeps its own
+sign-up and nobody else's. The two approving
+actions take the same lock, so no approval is sent while a tick decides, and each first asks the
 register whether the sign-up still exists: a freed one is never offered in the queue and an
 approval for it is refused at once, by a named page, before the API is asked. This holds for
 one console process, the only sender of approvals. If an approval for a freed sign-up
@@ -202,8 +221,11 @@ What remains of a freed sign-up, and where: database backups keep its rows until
 expires; the approval API keeps its own request and approval records (it has no delete), which
 is why a late approval can still be listed there; the owner's invoicing tool keeps any
 invoice raised there, which this database never held; and the identity service keeps a real
-organisation if one was made, which is held back here, not removed. Nothing about a freed
-sign-up stays in this database's live tables.
+organisation if one was made, which is held back here, not removed. The provisioning API also
+keeps the support messages and enquiries the customer sent while they waited, each with the
+address they typed, as tickets under the tenant's id: nothing deletes those yet, and
+`erasure_owed` does not track them. In this database's live tables only the `erasure_owed` row
+stays, for a sign-up that asked.
 
 `portal.accept_signup` is executable by `portal_prospect` alone, and by no other role: the
 manifest's entry for it gives that one EXECUTE grant. The grant sits in the entry for
@@ -757,8 +779,12 @@ allocations; and the provisioner's `UPDATE` and `DELETE` refused with `42501`.
 
 A prospect who has signed in through the identity service submits one request
 at the front door: the answers to the onboarding form, the address the identity
-service verified, the exact wording of the consent and of the sign-in
-limitation explainer as it was shown, and the database's own time. The
+service verified, the exact wording of the sign-in limitation explainer as it
+was shown, and the database's own time. The exact wording of the consent to be
+contacted is recorded only when the prospect ticked it: a null there means they
+did not agree, and nobody may contact them on the strength of the request.
+Requests from before the form had a box to tick were set to null by the
+migration that allows it. The
 lifecycle design (`ghost-platform-docs/19-try-it-now-design/12-demo-lifecycle.html`,
 sections 05 to 07) owns the design; this is the owner side's record of it.
 `portal.demo_request` holds it, one row per request, keyed on the opaque demo id
@@ -826,6 +852,10 @@ characters. `src/demoRequest.ts` holds each pattern once and parses a
 submission to a typed `InvalidDemoRequestError` that names the field and never
 the value. The lists the slugs belong to (the curated themes, the font subset,
 the outlet types) are the application's; the table fixes only their shape.
+`outlet_type_other` is the kind of publication in the prospect's own words, up to
+100 characters, kept only with the outlet type `other`. `import_source` holds the
+slug of a platform on the form's list, or, for one that is not on it, the
+prospect's own words. Both are part of the one row, so they live and go with it.
 The logo itself is not stored here: the hash is of an image the safety service
 has passed.
 

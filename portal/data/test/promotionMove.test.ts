@@ -187,7 +187,7 @@ async function signedUpDemo(
     verifiedAddress: `move-${randomUUID().slice(0, 8)}@example.invalid`,
     publicationName: 'PUBLICATION_NAME',
     newToGhost: false,
-    outletType: 'outlet-type',
+    outletType: 'local-news',
     consentWording: 'CONSENT_CONTACT_WORDING',
     explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
   });

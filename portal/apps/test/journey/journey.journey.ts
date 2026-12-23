@@ -22,6 +22,7 @@ import {
 } from './steps/index.js';
 import { targetFromEnv } from './target.js';
 import { StepFailure, walk, type JourneyContext, type JourneyStep } from './walk.js';
+import words from '../fixtures/approvedFormWords.json' with { type: 'json' };
 
 // The portal's journey in a real browser: the tenant portal and the owner
 // console as their own processes (from `dist/`, or from the image named by
@@ -309,7 +310,7 @@ describe(`the portal journey in a browser (${target.kind === 'image' ? target.re
 });
 
 describe('the front door in a browser', () => {
-  it('a signed-out provisioning request is refused; a prospect signs in, submits the form and a record exists; a logo is refused with no record', async () => {
+  it('a signed-out provisioning request is refused; a prospect signs in, submits the form and a record exists; the form asks for no logo', async () => {
     const context = await journeyContext();
     const results = await walk(FRONTDOOR_WALK, context, `${OUT}/front-door`);
     expect(results.map((r) => r.id)).toEqual(FRONTDOOR_WALK.map((s) => s.id));
@@ -341,14 +342,14 @@ describe('the front door in a browser', () => {
   );
 
   it.skipIf(target.kind !== 'dist')(
-    'control: with the logo check removed, a logo is recorded: the logo step is red and the walk stops there',
+    'control: with the form asking for a logo it cannot check, the logo step is red and the walk stops there',
     async () => {
       await started?.close();
       started = await startRig(target, {
         frontdoorSabotage: {
-          file: 'demoRequestRoute.js',
-          from: 'await checkLogo(answers.logo, deps.logo)',
-          to: "'f'.repeat(64)",
+          file: 'demoRequestPage.js',
+          from: "name !== 'logo' || choices.logos",
+          to: 'true',
         },
       });
       const context = await journeyContext();
@@ -356,8 +357,8 @@ describe('the front door in a browser', () => {
         (e: unknown) => e
       );
       expect(failure).toBeInstanceOf(StepFailure);
-      expect((failure as StepFailure).stepId).toBe('frontdoor-logo-refused');
-      expect((failure as StepFailure).problems).toContain('missing DEMO_REQUEST_REFUSED_BODY');
+      expect((failure as StepFailure).stepId).toBe('frontdoor-no-logo');
+      expect((failure as StepFailure).problems).toContain(`shows ${words['form-logo.1']}`);
     }
   );
 });

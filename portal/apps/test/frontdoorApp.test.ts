@@ -17,7 +17,7 @@ type AppModule = typeof app;
 const SOURCE = 'frontdoor/app.ts';
 const ORIGIN_CHECK = "if (method === 'POST' && request.headers.origin !== options.publicOrigin) {";
 const SIGNED_IN = { subject: 'subject-prospect', address: 'prospect@example.test' };
-const FORM = 'publicationName=PUBLICATION_NAME&outletType=outlet-type&newToGhost=yes';
+const FORM = `go=send&publicationName=PUBLICATION_NAME&description=${'D'.repeat(100)}&outletType=local-news&newToGhost=yes`;
 
 interface Reply {
   readonly status: number;
@@ -67,7 +67,9 @@ function options(
     choices: {
       themes: [],
       fonts: [],
-      outletTypes: [{ slug: 'outlet-type', label: 'OUTLET_TYPE_LABEL' }],
+      outletTypes: [{ slug: 'local-news', label: 'OUTLET_TYPE_LABEL' }],
+      platforms: [],
+      logos: true,
     },
     logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
     ...overrides,
@@ -367,12 +369,12 @@ describe('the stylesheet path', () => {
 });
 
 describe('the sign-out button on a front door page', () => {
-  it('carries a label, the same placeholder word the sign-in shell uses', async () => {
+  it('carries the approved label', async () => {
     session = () => Promise.resolve(undefined);
     try {
       const reply = await send('GET', '/signup');
       expect(reply.body).toContain('<form method="post" action="/logout">');
-      expect(reply.body).toContain('<button type="submit">SIGN_OUT</button>');
+      expect(reply.body).toContain('<button type="submit">Log out</button>');
     } finally {
       session = () => Promise.resolve(SIGNED_IN);
     }

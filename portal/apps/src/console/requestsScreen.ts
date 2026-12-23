@@ -467,7 +467,8 @@ export function createRequestsScreen(
     // Without the database's rules in this process there is nothing to mark paid in.
     if (checks === undefined) return NOT_APPROVABLE_PATH;
     if (reference === '' || !referenceIsAcceptable(reference)) return REFERENCE_REFUSED_PATH;
-    return approve(form.get('request_id') ?? '', reference);
+    // One thing at a time with the expiry tick, as for Approve.
+    return exclusive(() => approve(form.get('request_id') ?? '', reference));
   };
 
   return {

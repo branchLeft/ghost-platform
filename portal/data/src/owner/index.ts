@@ -130,6 +130,8 @@ import {
   type TenantSettingsView,
 } from '../tenantSettings.js';
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export {
   COLOUR_STATES,
   MalformedScrapeError,
@@ -1335,6 +1337,30 @@ export class OwnerDb {
   }
 
   /**
+   * How many erasures are still to be carried out, and the oldest moment one was
+   * asked for: the requests still waiting, and what is owed to customers who were
+   * never approved. A count and a moment, never whose. It reads the records
+   * themselves, so no job that failed or never ran can hide one.
+   */
+  async erasuresWaiting(): Promise<{ readonly count: number; readonly oldest: Date | null }> {
+    return this.run(async (tx) => {
+      const result = await tx.execute(sql`
+        SELECT count(*)::integer AS waiting,
+               (extract(epoch FROM min(w.requested_at)) * 1000)::text AS oldest_ms
+          FROM (SELECT e.requested_at FROM portal.tenant_erasure_request AS e
+                 WHERE e.status = 'requested'
+                UNION ALL
+                SELECT o.requested_at FROM portal.erasure_owed AS o) AS w`);
+      const row = result.rows[0] as { waiting: number; oldest_ms: string | null } | undefined;
+      if (row === undefined) throw new Error('the count of waiting erasures returned no row');
+      return {
+        count: Number(row.waiting),
+        oldest: row.oldest_ms === null ? null : new Date(Math.floor(Number(row.oldest_ms))),
+      };
+    });
+  }
+
+  /**
    * Records that a tenant's backup key has been destroyed, at the database's
    * clock. It moves a `requested` row and nothing else: a tenant that never
    * asked, and a request already recorded, change nothing and return false, so
@@ -1363,15 +1389,27 @@ export class OwnerDb {
   }
 
   /**
-   * Frees the sign-ups nobody approved or paid for in 30 days, so their names and places can be
-   * taken again (`portal.expire_signups`, migration 0030). The term is set once, inside the
-   * function, and this method passes nothing, so it cannot be shortened from here. `freed` is
-   * how many sign-ups were removed; `heldBack` how many were old enough and kept, because
-   * another record names them or their account already names a real identity organisation.
+   * Frees the sign-ups nobody approved or paid for in 30 days, or that asked to be erased, so their
+   * names and places can be taken again (`portal.expire_signups`). `approved` lists every tenant the
+   * owner has approved: those are kept, and the list can only keep a sign-up, never let one go. The
+   * 30-day term is set once, inside the function. `freed` is how many sign-ups were removed;
+   * `heldBack` how many were old enough and kept, because another record names them, their account
+   * already names a real identity organisation, or an invoice reference or an overdue mark says that
+   * money may be owed.
    */
-  async expireSignups(): Promise<{ readonly freed: number; readonly heldBack: number }> {
+  async expireSignups(
+    approved: readonly string[]
+  ): Promise<{ readonly freed: number; readonly heldBack: number }> {
+    for (const id of approved) {
+      if (!UUID_PATTERN.test(id))
+        throw new TypeError('expireSignups: an approved id is not a UUID');
+    }
+    // One bound value, read as a uuid array: drizzle would otherwise split an array into parameters.
+    const list = `{${approved.join(',')}}`;
     return this.run(async (tx) => {
-      const result = await tx.execute(sql`SELECT freed, held_back FROM portal.expire_signups()`);
+      const result = await tx.execute(
+        sql`SELECT freed, held_back FROM portal.expire_signups(${list}::uuid[])`
+      );
       const row = result.rows[0] as { freed: number; held_back: number } | undefined;
       if (row === undefined) throw new Error('portal.expire_signups returned no row');
       return { freed: Number(row.freed), heldBack: Number(row.held_back) };

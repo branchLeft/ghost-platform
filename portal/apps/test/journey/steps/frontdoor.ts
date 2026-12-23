@@ -1,4 +1,6 @@
+import type { Page } from 'playwright';
 import { demoRequest } from '../../../../data/src/schema.js';
+import words from '../../fixtures/approvedFormWords.json' with { type: 'json' };
 import { PROSPECT_ADDRESS } from '../rig.js';
 import type { JourneyContext, JourneyStep } from '../walk.js';
 
@@ -10,8 +12,6 @@ import type { JourneyContext, JourneyStep } from '../walk.js';
 
 /** The publication name the walk submits; the record must carry it. */
 export const FRONTDOOR_PUBLICATION = 'JOURNEY_PROSPECT_PUBLICATION';
-/** The publication name of the refused logo; no record may carry it. */
-export const FRONTDOOR_REFUSED_PUBLICATION = 'JOURNEY_LOGO_PUBLICATION';
 
 /** The record rows the prospect's address holds for one publication name. */
 async function recordsFor(context: JourneyContext, publicationName: string) {
@@ -46,7 +46,22 @@ export const frontDoorSignIn: JourneyStep = {
   expect: ['TEST_IDP_SIGN_IN', 'SIGN_IN_AS_PROSPECT'],
 };
 
-/** Screen 3: the demo request form, behind the signed-in session. */
+/** Presses a button of the form and waits for the page the post is answered with: each has the same address. */
+async function press(page: Page, name: string): Promise<void> {
+  const loaded = page.waitForEvent('load');
+  await page.getByRole('button', { name, exact: true }).click();
+  await loaded;
+}
+
+/** The first step of the form, answered in full. */
+async function answerPublication(page: Page, name: string): Promise<void> {
+  await page.getByLabel(words['form-about.1']).fill(name);
+  await page.getByLabel(words['form-about.2']).fill('JOURNEY_DESCRIPTION '.repeat(6));
+  await page.getByLabel(words['form-kind.2'], { exact: true }).check();
+  await press(page, words['form-send.1']);
+}
+
+/** Screen 3: the demo request form's first step, behind the signed-in session. */
 export const frontDoorForm: JourneyStep = {
   id: 'frontdoor-form',
   actor: 'prospect',
@@ -54,11 +69,11 @@ export const frontDoorForm: JourneyStep = {
     await pages.prospect.getByRole('button', { name: 'SIGN_IN_AS_PROSPECT', exact: true }).click();
     await pages.prospect.waitForURL(`${frontdoorOrigin}/`);
   },
-  expect: ['DEMO_REQUEST_HEADING', 'ONBOARDING_NEW_TO_GHOST_QUESTION', 'SUBMIT_LABEL'],
+  expect: [words['form-head.1'], words['form-head.3'], words['form-send.1']],
 };
 
 /**
- * Screen 4: the form submitted with the two onboarding answers, and the
+ * Screen 4: the form's four steps, submitted with the two onboarding answers, and the
  * confirmation. The record must exist for the prospect's address, with the
  * answers and a timestamp the database set.
  */
@@ -67,47 +82,54 @@ export const frontDoorSubmitted: JourneyStep = {
   actor: 'prospect',
   go: async ({ pages, frontdoorOrigin }) => {
     const page = pages.prospect;
-    await page.getByLabel('PUBLICATION_NAME_LABEL').fill(FRONTDOOR_PUBLICATION);
-    await page.getByLabel('YES_LABEL', { exact: true }).check();
-    await page.getByLabel('OUTLET_TYPE_LABEL').selectOption({ index: 0 });
-    await page.getByRole('button', { name: 'SUBMIT_LABEL' }).click();
+    // The box for their own words is there only while the choice that asks for them is made.
+    const kind = page.getByLabel(words['form-kind-other.1']);
+    await kind.waitFor({ state: 'hidden' });
+    await page.getByLabel(words['form-kind.3'], { exact: true }).check();
+    await kind.fill('JOURNEY_KIND');
+    await answerPublication(page, FRONTDOOR_PUBLICATION);
+    const platform = page.getByLabel(words['form-platforms.12']);
+    await platform.waitFor({ state: 'hidden' });
+    await page.getByLabel(words['form-ghost.4']).selectOption('other');
+    await platform.fill('JOURNEY_PLATFORM');
+    await page.getByLabel(words['form-ghost.2'], { exact: true }).check();
+    await press(page, words['form-send.1']);
+    await press(page, words['form-send.1']);
+    await press(page, words['form-send.3']);
     await page.waitForURL(`${frontdoorOrigin}/request`);
   },
-  expect: ['DEMO_REQUEST_RECEIVED_HEADING', 'DEMO_REQUEST_RECEIVED_BODY'],
+  expect: [words['sent-thanks.1'], 'DEMO_REQUEST_RECEIVED_BODY'],
   verify: async (context) => {
     const rows = await recordsFor(context, FRONTDOOR_PUBLICATION);
     if (rows.length !== 1) return [`expected one demo request record, found ${rows.length}`];
     const [row] = rows;
-    return row?.newToGhost === true && row.submittedAt instanceof Date
+    // They went back to local news, so the kind they had typed is not recorded.
+    return row?.newToGhost === true &&
+      row.importSource === 'JOURNEY_PLATFORM' &&
+      row.outletTypeOther === null &&
+      row.submittedAt instanceof Date
       ? []
-      : ['the demo request record lacks its answer or its timestamp'];
+      : ['the demo request record lacks an answer or its timestamp, or holds one not asked for'];
   },
 };
 
 /**
- * Screen 5: a logo on the form is refused before any record is written. The
- * front door has no safety-service client on main, so every logo is refused as
- * unavailable: the walk proves the refusal and the empty record, not a
- * test-list match.
+ * Screen 5: the form asks for no logo. The front door has no safety-service client,
+ * so a logo could only be refused, and one that cannot be sent is not asked for. That
+ * a logo is refused where it is asked for and cannot be checked is the route's own test.
  */
-export const frontDoorLogoRefused: JourneyStep = {
-  id: 'frontdoor-logo-refused',
+export const frontDoorAsksForNoLogo: JourneyStep = {
+  id: 'frontdoor-no-logo',
   actor: 'prospect',
   go: async ({ pages, frontdoorOrigin }) => {
     const page = pages.prospect;
     await page.goto(`${frontdoorOrigin}/`);
-    await page.getByLabel('PUBLICATION_NAME_LABEL').fill(FRONTDOOR_REFUSED_PUBLICATION);
-    await page.getByLabel('NO_LABEL', { exact: true }).check();
-    await page.getByLabel('OUTLET_TYPE_LABEL').selectOption({ index: 0 });
-    await page.getByLabel('LOGO_LABEL').fill(Buffer.from('JOURNEY_LOGO').toString('base64'));
-    await page.getByRole('button', { name: 'SUBMIT_LABEL' }).click();
-    await page.waitForURL(`${frontdoorOrigin}/request`);
+    await answerPublication(page, FRONTDOOR_PUBLICATION);
+    await page.getByLabel(words['form-ghost.3'], { exact: true }).check();
+    await press(page, words['form-send.1']);
   },
-  expect: ['DEMO_REQUEST_REFUSED_BODY'],
-  verify: async (context) => {
-    const rows = await recordsFor(context, FRONTDOOR_REFUSED_PUBLICATION);
-    return rows.length === 0 ? [] : ['a refused logo left a demo request record'];
-  },
+  expect: [words['look.1'], words['form-look.2']],
+  forbid: [words['form-logo.1']],
 };
 
 /** The front door's walk, in order: a refused provisioning request, then the sign-in and the form to a record. */
@@ -116,5 +138,5 @@ export const FRONTDOOR_WALK: readonly JourneyStep[] = [
   frontDoorSignIn,
   frontDoorForm,
   frontDoorSubmitted,
-  frontDoorLogoRefused,
+  frontDoorAsksForNoLogo,
 ];

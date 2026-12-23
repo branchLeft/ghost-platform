@@ -185,6 +185,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
         listSupportRequests: () => Promise.resolve([]),
         countProfessionalEnquiries: () => Promise.resolve(0),
         listErasureRequests: () => Promise.resolve([]),
+        erasuresWaiting: () => Promise.resolve({ count: 0, oldest: null }),
         waitingCount: () => Promise.resolve(0),
         registeredAmong:
           options.registeredAmong ??
