@@ -92,3 +92,37 @@ describe('--mails is refused when it cannot be trusted', () => {
     assert.match(result.stderr, /JSON array/);
   });
 });
+
+const customerGolden = readFileSync(
+  join(here, '..', 'render-core', 'test', 'golden', 'mail-spool-compose.appt1.yml'),
+  'utf-8'
+);
+const CUSTOMER_UIDS = Array.from({ length: 64 }, (_, i) => String(30000 + i));
+
+function runCustomer(uids, extra = ['--form', 'customer']) {
+  return spawnSync(process.execPath, [script, ...extra, image, '8095', ...uids], {
+    encoding: 'utf-8',
+  });
+}
+
+describe('--form customer', () => {
+  it('prints the customers\' golden byte for byte, for all 64 slot numbers', () => {
+    const result = runCustomer(CUSTOMER_UIDS);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, customerGolden);
+  });
+
+  it('refuses a slot number outside 30000 to 30063, and prints nothing', () => {
+    const uids = [...CUSTOMER_UIDS.slice(0, 63), '30064'];
+    const result = runCustomer(uids);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /from 30000 to 30063/);
+    assert.equal(result.stdout, '');
+  });
+
+  it('refuses a form it does not know', () => {
+    const result = runCustomer(CUSTOMER_UIDS, ['--form', 'appt']);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /--form must be one of demo, customer/);
+  });
+});

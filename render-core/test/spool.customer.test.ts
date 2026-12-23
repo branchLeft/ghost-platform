@@ -1,0 +1,182 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import type { DigestPinnedRef, Port, TenantUid } from '../src/brand.js';
+import {
+  MAIL_SPOOL_DRAIN_NETWORK,
+  assertSpoolPosture,
+  mailSpoolCustomerSubnet,
+  mailSpoolDocument,
+  renderMailSpoolStack,
+  type MailSpoolStackArgs,
+} from '../src/spool.js';
+import type { YamlValue } from '../src/yaml.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const DEMO_GOLDEN = join(here, 'golden', 'mail-spool-compose.demo1.yml');
+const CUSTOMER_GOLDEN = join(here, 'golden', 'mail-spool-compose.appt1.yml');
+
+const DRAIN_PORT = 8095 as Port;
+const ALL_UIDS = Array.from({ length: 64 }, (_, i) => (30000 + i) as TenantUid);
+
+type Doc = Record<string, YamlValue>;
+type Rec = Record<string, YamlValue>;
+
+/** The image the demo golden pins: the customers' file takes the same one. */
+function goldenImage(): DigestPinnedRef {
+  const match = /^ {4}image: '([^']+)'$/m.exec(readFileSync(DEMO_GOLDEN, 'utf-8'));
+  if (!match) throw new Error('the demo golden has no image line');
+  return match[1] as DigestPinnedRef;
+}
+
+function customerArgs(overrides: Partial<MailSpoolStackArgs> = {}): MailSpoolStackArgs {
+  return {
+    image: goldenImage(),
+    uids: ALL_UIDS,
+    drainPort: DRAIN_PORT,
+    form: 'customer',
+    ...overrides,
+  };
+}
+
+function customerDocument(): Doc {
+  return structuredClone(mailSpoolDocument(customerArgs())) as Doc;
+}
+
+function networkOf(document: Doc, uid: number): Rec {
+  return (document.networks as Rec)[`branchleft-mail-${uid}`] as Rec;
+}
+
+function spoolEnvironment(document: Doc): Rec {
+  return ((document.services as Rec)['mail-spool'] as Rec).environment as Rec;
+}
+
+describe('the customers\' host spool file', () => {
+  it('is rendered byte for byte as the committed appt1 golden', () => {
+    expect(renderMailSpoolStack(customerArgs())).toBe(readFileSync(CUSTOMER_GOLDEN, 'utf-8'));
+  });
+
+  it('gives each slot number its own fixed /29, counting up from 10.231.204.0', () => {
+    expect(mailSpoolCustomerSubnet(30000)).toBe('10.231.204.0/29');
+    expect(mailSpoolCustomerSubnet(30001)).toBe('10.231.204.8/29');
+    expect(mailSpoolCustomerSubnet(30031)).toBe('10.231.204.248/29');
+    expect(mailSpoolCustomerSubnet(30032)).toBe('10.231.205.0/29');
+    expect(mailSpoolCustomerSubnet(30063)).toBe('10.231.205.248/29');
+  });
+
+  it('declares every slot network internal, with exactly its own range', () => {
+    const document = customerDocument();
+    for (const uid of ALL_UIDS) {
+      const network = networkOf(document, uid);
+      expect(network.internal).toBe(true);
+      expect(network.ipam).toEqual({ config: [{ subnet: mailSpoolCustomerSubnet(uid) }] });
+    }
+  });
+
+  it('carries the drain token as a hash and never as the token itself', () => {
+    const environment = spoolEnvironment(customerDocument());
+    expect(environment.SHIM_DRAIN_TOKEN_SHA256).toMatch(/^\$\{SHIM_DRAIN_TOKEN_SHA256:\?/);
+    expect(environment.SHIM_DRAIN_TOKEN).toBeUndefined();
+  });
+
+  it('refuses a slot number outside 30000 to 30063, in this form', () => {
+    expect(() => mailSpoolCustomerSubnet(29999)).toThrow(/from 30000 to 30063/);
+    expect(() => mailSpoolCustomerSubnet(30064)).toThrow(/from 30000 to 30063/);
+    expect(() =>
+      renderMailSpoolStack(customerArgs({ uids: [...ALL_UIDS.slice(0, 63), 30064 as TenantUid] }))
+    ).toThrow(/from 30000 to 30063/);
+  });
+
+  it('refuses a list that gives a slot number twice, or leaves one out', () => {
+    expect(() =>
+      renderMailSpoolStack(customerArgs({ uids: [...ALL_UIDS.slice(0, 63), 30000 as TenantUid] }))
+    ).toThrow(/must not be listed twice/);
+    expect(() => renderMailSpoolStack(customerArgs({ uids: ALL_UIDS.slice(0, 63) }))).toThrow(
+      /got 63/
+    );
+  });
+
+  it('refuses an unknown form', () => {
+    expect(() =>
+      renderMailSpoolStack(customerArgs({ form: 'appt' as unknown as 'demo' }))
+    ).toThrow(/"demo" or "customer"/);
+  });
+});
+
+describe('the posture check on the customers\' form', () => {
+  function refuse(document: Doc, pattern: RegExp): void {
+    expect(() => assertSpoolPosture(document, DRAIN_PORT, undefined, 'customer')).toThrow(pattern);
+  }
+
+  it('accepts the rendered document', () => {
+    expect(() =>
+      assertSpoolPosture(customerDocument(), DRAIN_PORT, undefined, 'customer')
+    ).not.toThrow();
+  });
+
+  it('refuses a slot network with no range', () => {
+    const document = customerDocument();
+    delete networkOf(document, 30005).ipam;
+    refuse(document, /branchleft-mail-30005": has no fixed range/);
+  });
+
+  it('refuses a range that is not the one its slot number gives', () => {
+    const document = customerDocument();
+    networkOf(document, 30005).ipam = { config: [{ subnet: '10.231.204.16/29' }] };
+    refuse(document, /has range 10\.231\.204\.16\/29, but its slot number gives 10\.231\.204\.40\/29/);
+  });
+
+  it('refuses two ranges that share an address', () => {
+    const document = customerDocument();
+    networkOf(document, 30001).ipam = { config: [{ subnet: '10.231.204.0/29' }] };
+    refuse(document, /range 10\.231\.204\.0\/29 overlaps/);
+  });
+
+  it('refuses a range outside 10.231.204.0/23', () => {
+    const document = customerDocument();
+    networkOf(document, 30005).ipam = { config: [{ subnet: '10.231.210.40/29' }] };
+    refuse(document, /lies outside 10\.231\.204\.0\/23/);
+  });
+
+  it('refuses a slot network that is not internal', () => {
+    const document = customerDocument();
+    delete networkOf(document, 30002).internal;
+    refuse(document, /which is not `internal: true`/);
+  });
+
+  it('refuses a slot number with no network declared', () => {
+    const document = customerDocument();
+    delete (document.networks as Rec)['branchleft-mail-30010'];
+    refuse(document, /no network is declared for slot number 30010/);
+  });
+
+  it('refuses the drain token in both forms', () => {
+    const document = customerDocument();
+    spoolEnvironment(document).SHIM_DRAIN_TOKEN = '${SHIM_DRAIN_TOKEN:?set SHIM_DRAIN_TOKEN}';
+    refuse(document, /must not carry SHIM_DRAIN_TOKEN:/);
+  });
+
+  it('refuses a file with no drain token in either form', () => {
+    const document = customerDocument();
+    delete spoolEnvironment(document).SHIM_DRAIN_TOKEN_SHA256;
+    refuse(document, /must carry SHIM_DRAIN_TOKEN_SHA256 as/);
+  });
+
+  it('refuses the hash form on the demo host, which did not ask for it', () => {
+    const document = structuredClone(
+      mailSpoolDocument({ image: goldenImage(), uids: ALL_UIDS.slice(0, 7), drainPort: DRAIN_PORT })
+    ) as Doc;
+    const environment = spoolEnvironment(document);
+    environment.SHIM_DRAIN_TOKEN_SHA256 = '${SHIM_DRAIN_TOKEN_SHA256:?set SHIM_DRAIN_TOKEN_SHA256}';
+    delete environment.SHIM_DRAIN_TOKEN;
+    expect(() => assertSpoolPosture(document, DRAIN_PORT)).toThrow(
+      /must carry SHIM_DRAIN_TOKEN as/
+    );
+  });
+
+  it('keeps the drain network as it was', () => {
+    const document = customerDocument();
+    expect((document.networks as Rec)[MAIL_SPOOL_DRAIN_NETWORK]).toBeDefined();
+  });
+});
