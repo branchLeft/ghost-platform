@@ -99,6 +99,7 @@ import {
 import { mintMediaFolder } from '../mediaFolder.js';
 import { deriveApproval, recordApprovalIn } from '../approvalWrite.js';
 import { endMoveApprovalIn, recordMoveApprovalIn, type MoveApprovalInput } from './moveApproval.js';
+import { openHoldId } from '../upgradeHold.js';
 import {
   EntryRefusedError,
   type RegisterAndPlaceOutcome,
@@ -297,6 +298,8 @@ export type ApprovalBlocker =
   | 'no-trial'
   /** The request names a trial that is not the one the tenant came from. */
   | 'other-trial'
+  /** The trial's upgrade hold is not open: the move cannot be approved. */
+  | 'no-open-hold'
   | 'not-paid'
   | 'sign-in-not-ready'
   | 'name-missing'
@@ -900,7 +903,13 @@ export class OwnerDb {
       if (settings !== undefined && (await hasLeft(tx, row))) {
         return { ...base, place: 'placed', blockers: ['returned'] };
       }
-      const blockers: ApprovalBlocker[] = failedChecks(checked, payment).map((failure) =>
+      // A move is approved only while the trial's upgrade hold is open. Read here, before the
+      // provisioning API is asked; the approval itself does not refuse it again.
+      let holdOpen = true;
+      if (demoId !== undefined && row.demoId !== null && demoId === row.demoId) {
+        holdOpen = (await openHoldId(tx, demoId)) !== undefined;
+      }
+      const blockers: ApprovalBlocker[] = failedChecks(checked, payment, holdOpen).map((failure) =>
         blockerOf(failure, checked)
       );
       // With no estate settings nothing is allocated, so there is no capacity to read.

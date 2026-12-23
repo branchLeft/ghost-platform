@@ -182,6 +182,7 @@ describe('the rules run before the provisioning API is asked', () => {
     ['sign-in-not-ready', { ...READY, signIn: 'refused', blockers: ['sign-in-not-ready'] }],
     ['no-free-place', { ...READY, place: 'full', blockers: ['no-free-place'] }],
     ['returned', { ...READY, blockers: ['returned'] }],
+    ['no-open-hold', { ...READY, blockers: ['no-open-hold'] }],
   ] as const)('%s: nothing is sent and nothing is recorded', async (blocker, readiness) => {
     const r = await start(readiness);
     const browser = await r.ownerBrowser();

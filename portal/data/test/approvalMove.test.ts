@@ -87,6 +87,8 @@ describe('a customer who signed up from a trial', () => {
     expect(await tenant.ownKind(bindTenant(tenantId))).toBe('REAL');
     expect(await tenant.ownTrial(bindTenant(tenantId))).toBe(demoId);
     await owner.markPaid(tenantId, 'INV-1');
+    // The customer's press holds the trial before the upgrade is asked for; the move needs that hold.
+    await new TenantDb(fx.tenant).holdForUpgrade(bindTenant(tenantId));
     expect(await owner.approvalReadinessOf(tenantId, ESTATE, demoId)).toMatchObject({
       blockers: [],
     });
@@ -100,6 +102,17 @@ describe('a customer who signed up from a trial', () => {
     ]);
     // The same click again changes nothing.
     expect(await owner.approveAndPlace(approval, ESTATE, move)).toEqual(result);
+    expect(await movesOf(tenantId)).toHaveLength(1);
+  });
+
+  it('with no open hold the readiness names it before the API is asked, and an approval the API made is still recorded', async () => {
+    const { tenantId, demoId } = await signUpFromTrial(fx, 1, 'no-hold-open');
+    await owner.markPaid(tenantId, 'INV-6');
+    expect(await owner.approvalReadinessOf(tenantId, ESTATE, demoId)).toMatchObject({
+      blockers: ['no-open-hold'],
+    });
+    const { approval, move } = approvalWithMove(tenantId, demoId);
+    await owner.approveAndPlace(approval, ESTATE, move);
     expect(await movesOf(tenantId)).toHaveLength(1);
   });
 
