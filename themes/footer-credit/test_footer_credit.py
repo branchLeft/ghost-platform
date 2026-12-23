@@ -1,6 +1,6 @@
 """The platform's footer credit patches (themes/footer-credit/README.md), checked
 without a build: the patch set covers exactly the bundled themes, each patch puts the
-platform's credit where Ghost's own credit was, so "Published with Ghost" shows once,
+platform's credit where Ghost's own credit was, so the footer credit shows once,
 and the partial carries the segments render-core names. The patches applied to the real
 themes, and the credit rendered, are proved by themes/image/themes.image.test.mjs
 against the built image.
