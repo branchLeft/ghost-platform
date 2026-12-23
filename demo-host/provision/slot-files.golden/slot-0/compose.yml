@@ -61,13 +61,10 @@ services:
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
-      BRANCHLEFT_DEMO_SLUG: 'slot-0'
       theme__uploadLimits__compressedBytes: 33554432
       theme__uploadLimits__entryUncompressedBytes: 33554432
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
-      privacy__useGravatar: false
-      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
     volumes:
       - 'ghost-slot-0-content:/var/lib/ghost/content'
@@ -136,13 +133,10 @@ services:
       security__allowWebhookInternalIPs: false
       hostSettings__limits__limitSocialWeb__disabled: true
       hostSettings__limits__limitStripeConnect__disabled: true
-      BRANCHLEFT_DEMO_SLUG: 'slot-0'
       theme__uploadLimits__compressedBytes: 33554432
       theme__uploadLimits__entryUncompressedBytes: 33554432
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
-      privacy__useGravatar: false
-      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
     volumes:
       - 'ghost-slot-0-content:/var/lib/ghost/content'
