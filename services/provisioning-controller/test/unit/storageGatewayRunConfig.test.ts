@@ -24,7 +24,7 @@ const gateway = (): Record<string, unknown> => ({
   adminUrl: 'https://gateway.example.invalid:8444',
   caFile: '/etc/controller/gateway-ca.pem',
   keyFile: '/etc/controller/controller-ed25519.pem',
-  uploadCeilingMib: 512,
+  uploadCeilingMib: 128,
 });
 
 const WHOLE = {
@@ -56,7 +56,7 @@ describe('parseRunConfig: the storageGateway section', () => {
       adminUrl: 'https://gateway.example.invalid:8444',
       caFile: '/etc/controller/gateway-ca.pem',
       keyFile: '/etc/controller/controller-ed25519.pem',
-      uploadCeilingMib: 512,
+      uploadCeilingMib: 128,
     });
   });
 
