@@ -570,6 +570,15 @@ describe('the statements the command writes', () => {
     );
   });
 
+  it('the catch-up grants nothing on a function a later migration dropped', () => {
+    const fn = manifest(14, 'portal').find((o) => o.identity === 'portal.expire_signups()')!;
+    const owner = new Set<Principal>(['ownerRole']);
+    expect(catchUpGrantStatements(fn, [fn.since], owner, names)).toEqual([
+      'GRANT EXECUTE ON FUNCTION portal.expire_signups() TO "portal_owner"',
+    ]);
+    expect(catchUpGrantStatements(fn, [fn.since, fn.until!], owner, names)).toEqual([]);
+  });
+
   it('the catch-up never emits ALL, WITH GRANT OPTION or PUBLIC, for any object or tag', () => {
     const everyTag = [...new Set(manifest(14, 'portal').map((o) => o.since))];
     const everyone = new Set(Object.keys(names) as Principal[]);
@@ -752,12 +761,28 @@ describe('the statements the command writes', () => {
     ]);
     const texts = (count: number): string =>
       `portal.x(${Array<string>(count).fill('pg_catalog.text').join(',')})`;
-    for (const identity of ['portal.x; DROP', texts(3), texts(5), 'portal.x(pg_catalog.int4)']) {
+    for (const identity of [
+      'portal.x; DROP',
+      texts(3),
+      texts(5),
+      'portal.x(pg_catalog.int4)',
+      'portal.x(pg_catalog.text[])',
+      'portal.x(pg_catalog.uuid[][])',
+      'portal.x(pg_catalog.uuid[1])',
+      'portal.x[]',
+    ]) {
       expect(() => grantStatements({ ...table, identity }, names, 14)).toThrow(
         'not a plain manifest identity'
       );
     }
-    for (const identity of ['portal.x()', texts(1), texts(2), texts(4)]) {
+    for (const identity of [
+      'portal.x()',
+      texts(1),
+      texts(2),
+      texts(4),
+      'portal.x(pg_catalog.uuid)',
+      'portal.x(pg_catalog.uuid[])',
+    ]) {
       expect(() => grantStatements({ ...table, identity }, names, 14)).not.toThrow();
     }
     expect(() => ident('Upper')).toThrow('not a plain identifier');

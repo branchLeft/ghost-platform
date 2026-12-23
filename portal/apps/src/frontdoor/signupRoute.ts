@@ -5,6 +5,7 @@ import {
   PUBLICATION_NAME_MAX,
   SignupAlreadyOpenError,
   SignupCapacityError,
+  SignupErasureOwedError,
   TAGLINE_MAX,
   TenantNameLookalikeError,
   TenantNameReservedError,
@@ -76,6 +77,7 @@ const PUBLICATION_NAME_INVALID = '<p>SIGNUP_PUBLICATION_NAME_INVALID</p>' + FORM
 const TAGLINE_INVALID = '<p>SIGNUP_TAGLINE_INVALID</p>' + FORM;
 const NAME_UNAVAILABLE = '<p>SIGNUP_NAME_UNAVAILABLE</p>' + FORM;
 const ALREADY_OPEN = '<h1>SIGNUP_OPEN_HEADING</h1><p>SIGNUP_OPEN_BODY</p>';
+const ERASURE_OWED = '<h1>SIGNUP_ERASURE_OWED_HEADING</h1><p>SIGNUP_ERASURE_OWED_BODY</p>';
 const BUSY = '<h1>SIGNUP_BUSY_HEADING</h1><p>SIGNUP_BUSY_BODY</p>';
 const RECEIVED = '<h1>SIGNUP_RECEIVED_HEADING</h1><p>SIGNUP_RECEIVED_BODY</p>';
 
@@ -113,6 +115,8 @@ export async function handleSignup(
       return { status: 409, body: NAME_UNAVAILABLE };
     }
     if (error instanceof SignupAlreadyOpenError) return { status: 409, body: ALREADY_OPEN };
+    // They asked for their records to be erased and that is not finished: no new sign-up until then.
+    if (error instanceof SignupErasureOwedError) return { status: 409, body: ERASURE_OWED };
     // The register is full of waiting sign-ups: not the visitor's fault, and not a name to try again.
     if (error instanceof SignupCapacityError) return { status: 503, body: BUSY };
     // An identity the data layer cannot use is a fault in the session, not the visitor's form.

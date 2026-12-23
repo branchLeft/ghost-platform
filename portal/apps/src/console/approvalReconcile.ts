@@ -66,6 +66,11 @@ export interface ReconcileOutcome {
    * no row there is nothing for the expiry to free, so they do not hold it back.
    */
   readonly missing: number;
+  /**
+   * Every tenant an approval the API lists names, each once, whatever became of the approval on
+   * this pass. The expiry hands it to the database, which keeps each of them.
+   */
+  readonly tenants: readonly string[];
 }
 
 export interface ApprovalReconciler {
@@ -163,6 +168,7 @@ export function createApprovalReconciler(
       recorded,
       failed,
       missing,
+      tenants: [...new Set(all.map(({ approval }) => approval.tenant_id))],
       ...(Object.keys(waiting).length > 0 ? { waiting } : {}),
       ...(refusedIds.size > 0 ? { refused: refusedIds.size } : {}),
     };

@@ -1,4 +1,5 @@
 import {
+  DemoRequestErasureOwedError,
   DemoRequestExistsError,
   InvalidDemoRequestError,
   type DemoRequestInput,
@@ -60,6 +61,8 @@ const SIGN_IN_REQUIRED =
 const REQUEST_RECEIVED = "<h1>Thank you. We're on it.</h1><p>DEMO_REQUEST_RECEIVED_BODY</p>";
 const REQUEST_EXISTS =
   '<h1>You already have a trial.</h1><p>It is one trial at a time for each email address, and yours is running or on its way.</p>';
+const ERASURE_OWED =
+  '<h1>DEMO_REQUEST_ERASURE_OWED_HEADING</h1><p>DEMO_REQUEST_ERASURE_OWED_BODY</p>';
 
 export async function handleDemoRequest(
   request: DemoRequestRequest,
@@ -117,6 +120,8 @@ export async function handleDemoRequest(
       return { status: 422, body: renderDemoRequestForm(deps.choices, page) };
     }
     if (error instanceof DemoRequestExistsError) return { status: 409, body: REQUEST_EXISTS };
+    // They asked for their records to be erased and that is not finished: no new trial until then.
+    if (error instanceof DemoRequestErasureOwedError) return { status: 409, body: ERASURE_OWED };
     throw error;
   }
   return { status: 200, body: REQUEST_RECEIVED };

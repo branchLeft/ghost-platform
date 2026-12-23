@@ -5,6 +5,7 @@ import {
   InvalidTenantNameError,
   SignupAlreadyOpenError,
   SignupCapacityError,
+  SignupErasureOwedError,
   TenantNameLookalikeError,
   TenantNameReservedError,
   TenantNameTakenError,
@@ -199,6 +200,16 @@ describe('the sign-up route', () => {
     );
     expect(response.status).toBe(409);
     expect(response.body).toContain('SIGNUP_OPEN_BODY');
+  });
+
+  it('answers someone who asked to be erased with 409 and a page of its own, and says nothing of the name', async () => {
+    const response = await handleSignup(
+      { method: 'POST', ...SIGNED_IN, fields: { name: 'nice-name' } },
+      deps(new SignupErasureOwedError())
+    );
+    expect(response.status).toBe(409);
+    expect(response.body).toContain('SIGNUP_ERASURE_OWED_BODY');
+    expect(response.body).not.toContain('nice-name');
   });
 
   it('answers 503 when too many sign-ups are waiting, and says nothing of the name', async () => {

@@ -10,7 +10,7 @@ import {
 } from 'ghost-platform-portal-data/tenant';
 import { renderDocuments } from '../shell/documentsHtml.js';
 import { renderHealth } from '../shell/healthHtml.js';
-import { renderErasure } from '../shell/erasureHtml.js';
+import { CONFIRM_PATH, renderErasure, renderErasureConfirm } from '../shell/erasureHtml.js';
 import { escapeHtml } from '../shell/html.js';
 import { renderSupportAccess } from '../shell/supportAccessHtml.js';
 import { createShell } from '../shell/app.js';
@@ -219,6 +219,8 @@ export function createTenantPortal(options: TenantPortalOptions) {
         return renderSupportAccess(access, request);
       },
       '/erasure': async (scope) => renderErasure(await options.db.ownErasure(scope)),
+      // What the first press opens. Only the button on it records a request.
+      [CONFIRM_PATH]: async (scope) => renderErasureConfirm(await options.db.ownErasure(scope)),
       '/documents': async (scope) => {
         const at = now();
         const [documents, pending, accepted, upcoming] = await Promise.all([

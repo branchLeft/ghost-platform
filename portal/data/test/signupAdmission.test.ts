@@ -51,7 +51,7 @@ describe('the tenant a person signed up', () => {
     const lapsing = '99999999-9999-4999-8999-999999999998';
     await makeLapsedSignup(fx, lapsing, '45 days');
     expect((await db.scopeForSignup(`lapsed-${lapsing}`))?.tenantId).toBe(lapsing);
-    await new OwnerDb(fx.owner).expireSignups();
+    await new OwnerDb(fx.owner).expireSignups([]);
     expect(await db.scopeForSignup(`lapsed-${lapsing}`)).toBeNull();
   });
 

@@ -256,6 +256,8 @@ const SIGNUP_RUNNING_TRIAL = '0035_signup_running_trial';
 const ACCOUNT_REQUEST = '0037_account_request';
 /** A trial request holds the consent wording only when the prospect ticked it, and the kind in their words. */
 const FORM_ANSWERS = '0038_demo_request_form_answers';
+/** An erasure asked by a sign-up never approved: the sign-up may go, and what is owed is kept. */
+const ERASE_UNAPPROVED = '0039_erase_unapproved';
 /**
  * The first move-approval tables, and the replacement that drops and remakes
  * them. A server at the first is what the replacement is applied to, so both
@@ -463,7 +465,29 @@ export function manifest(major: number, database: string): readonly ManifestObje
       kind: 'function',
       identity: 'portal.expire_signups()',
       since: SIGNUP_EXPIRY,
+      until: ERASE_UNAPPROVED,
       grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
+    },
+    // Frees the sign-ups nobody approved or paid for in 30 days, or that asked to be erased, and
+    // keeps every tenant the owner approved. Only the owner role's console timer calls it.
+    {
+      kind: 'function',
+      identity: 'portal.expire_signups(pg_catalog.uuid[])',
+      since: ERASE_UNAPPROVED,
+      grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
+    },
+    // The erasure's two trigger functions: nobody may call them, PUBLIC's default is revoked.
+    {
+      kind: 'function',
+      identity: 'portal.erasure_owed_settled()',
+      since: ERASE_UNAPPROVED,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.demo_request_erasure_owed()',
+      since: ERASE_UNAPPROVED,
+      grants: [],
     },
     {
       kind: 'schema',
@@ -1133,6 +1157,14 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: ACCOUNT_REQUEST,
       grants: [{ grantee: 'prospectRole', privileges: ['INSERT'] }],
     },
+    // What is still owed to a customer who asked to erase their records. No visitor-facing
+    // role holds anything on it; the owner role reads it, and only the definer functions write.
+    {
+      kind: 'table',
+      identity: 'portal.erasure_owed',
+      since: ERASE_UNAPPROVED,
+      grants: [{ grantee: 'ownerRole', privileges: ['SELECT'] }],
+    },
   ];
 }
 
@@ -1178,6 +1210,7 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.demo_end_request': { enabled: true, forced: false },
   // One role may insert and none may read: there is no row to keep from anyone.
   'portal.account_request': { enabled: false, forced: false },
+  'portal.erasure_owed': { enabled: false, forced: false },
   'drizzle.__drizzle_migrations': { enabled: false, forced: false },
 };
 
@@ -1318,6 +1351,12 @@ export const FUNCTIONS: Record<
           'src=ebb1b865251e547860062821a023d52d885366ab7a6df28cab532932c650df16 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
+      {
+        since: ERASE_UNAPPROVED,
+        fingerprint:
+          'src=89dafffde88fd4bafc6f2ce47d43914097b5641dd25805953cc4aa9dcb4a1b6f lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
     ],
   },
   [ACCEPT_SIGNUP_WITH_WORDS]: {
@@ -1327,8 +1366,30 @@ export const FUNCTIONS: Record<
       'src=3f79a23ed62b70e4935116c93bdf800daae9027bdb07d1cfba55714cb99a838b lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
+  'portal.expire_signups(pg_catalog.uuid[])': {
+    since: ERASE_UNAPPROVED,
+    definer: true,
+    fingerprint:
+      'src=5a2b3ac2c7e9b15f53debb3f88644f41b5a4f1d5231c1ea1b62b282e81520539 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.erasure_owed_settled()': {
+    since: ERASE_UNAPPROVED,
+    definer: true,
+    fingerprint:
+      'src=7680c510341cf6dd6721dbdf0eb47f8d46490fb33e6713dc2c14fbaafe6700d2 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.demo_request_erasure_owed()': {
+    since: ERASE_UNAPPROVED,
+    definer: true,
+    fingerprint:
+      'src=72dce724de594c30165f1613490a1134056a1b31762cb12c77da908347ba5d1e lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
   'portal.expire_signups()': {
     since: SIGNUP_EXPIRY,
+    until: ERASE_UNAPPROVED,
     definer: true,
     fingerprint:
       'src=48d2cfdf4903b5ae26296fe812f4f9705655888b49d1c78b80b3f73d21fb5bb1 lang=plpgsql volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
@@ -1388,6 +1449,8 @@ export const NAMED_INDEXES: readonly NamedIndex[] = [
  * manifest table is an extra (M25, and M21 pins its definition line by line).
  */
 export const NAMED_TRIGGERS: readonly NamedIndex[] = [
+  { identity: 'portal.erasure_owed:erasure_owed_settled', since: ERASE_UNAPPROVED },
+  { identity: 'portal.demo_request:demo_request_erasure_owed', since: ERASE_UNAPPROVED },
   // Writes every settings and placement change to the history, in the same transaction.
   { identity: 'portal.tenant_register:tenant_register_history', since: HISTORY_TRIGGER },
   // Refuse every UPDATE, DELETE and TRUNCATE of a recorded approval, to the table's owner too.
@@ -2634,6 +2697,13 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
             '((char_length(outlet_type_other) >= 1) AND (char_length(outlet_type_other) <= 100))))',
         ],
       },
+      {
+        since: ERASE_UNAPPROVED,
+        lines: [
+          'trigger demo_request_erasure_owed CREATE TRIGGER demo_request_erasure_owed BEFORE INSERT ON ' +
+            'portal.demo_request FOR EACH ROW EXECUTE FUNCTION portal.demo_request_erasure_owed()',
+        ],
+      },
     ],
   },
   'portal.demo_extension_request': {
@@ -2689,6 +2759,21 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_end_request_pkey PRIMARY KEY (demo_id)',
       'index portal.demo_end_request_pkey CREATE UNIQUE INDEX demo_end_request_pkey ON ' +
         'portal.demo_end_request USING btree (demo_id)',
+    ],
+  },
+  'portal.erasure_owed': {
+    since: ERASE_UNAPPROVED,
+    lines: [
+      `column account_removed_at timestamp with time zone notnull=false ${PLAIN}`,
+      `column requested_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column signup_key text notnull=true ${PLAIN}`,
+      `column trials_erased_at timestamp with time zone notnull=false ${PLAIN}`,
+      'constraint erasure_owed_pkey PRIMARY KEY (signup_key)',
+      "constraint erasure_owed_signup_key_shape CHECK ((signup_key ~ '^[0-9a-f]{64}$'::text))",
+      'index portal.erasure_owed_pkey CREATE UNIQUE INDEX erasure_owed_pkey ON ' +
+        'portal.erasure_owed USING btree (signup_key)',
+      'trigger erasure_owed_settled CREATE TRIGGER erasure_owed_settled AFTER INSERT OR UPDATE ON ' +
+        'portal.erasure_owed FOR EACH ROW EXECUTE FUNCTION portal.erasure_owed_settled()',
     ],
   },
   'portal.account_request': {

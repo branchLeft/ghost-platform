@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
+  DemoRequestErasureOwedError,
   DemoRequestExistsError,
   InvalidDemoRequestError,
   type DemoRequestInput,
@@ -263,6 +264,13 @@ describe('the demo request route', () => {
     expect(refused.body).toContain('data-field="publicationName"');
     const exists = setup({ submit: () => Promise.reject(new DemoRequestExistsError()) });
     expect((await handleDemoRequest(exists.signedIn(FORM), exists.deps)).status).toBe(409);
+  });
+
+  it('answers someone who asked to be erased with 409 and a page of its own', async () => {
+    const owed = setup({ submit: () => Promise.reject(new DemoRequestErasureOwedError()) });
+    const response = await handleDemoRequest(owed.signedIn(FORM), owed.deps);
+    expect(response.status).toBe(409);
+    expect(response.body).toContain('DEMO_REQUEST_ERASURE_OWED_BODY');
   });
 
   it('answers 405 to a method the form does not take', async () => {

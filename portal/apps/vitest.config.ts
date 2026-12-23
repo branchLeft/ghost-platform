@@ -20,6 +20,7 @@ export default defineConfig({
         'src/collector/healthTargetsMain.ts',
         'src/placement/recordMain.ts',
         'src/erasure/main.ts',
+        'src/erasure/waitingMain.ts',
         'src/frontdoor/main.ts',
         'src/register/registerMain.ts',
         'src/lifecycle/main.ts',

@@ -1374,6 +1374,27 @@ export const accountRequest = portal.table(
   ]
 );
 
+/**
+ * What is still owed to a customer who was never approved and asked to erase their records. Keyed
+ * on the sign-up's key (the hash of the identity), never on a name, an address or a trial. A row
+ * is taken away once both moments are set.
+ */
+export const erasureOwed = portal.table(
+  'erasure_owed',
+  {
+    signupKey: text('signup_key').primaryKey(),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull(),
+    accountRemovedAt: timestamp('account_removed_at', { withTimezone: true }),
+    trialsErasedAt: timestamp('trials_erased_at', { withTimezone: true }),
+  },
+  (table) => [
+    check(
+      'erasure_owed_signup_key_shape',
+      sql`${table.signupKey} ~ ${sql.raw(`'^[0-9a-f]{64}$'`)}`
+    ),
+  ]
+);
+
 /** What a queue item is about; the content itself is never stored. */
 export const SUBJECT_KINDS = ['comment', 'post'] as const;
 export type SubjectKind = (typeof SUBJECT_KINDS)[number];

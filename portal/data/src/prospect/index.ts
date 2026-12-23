@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import { bind, connect, enterRole, type PortalDb, type Tx } from '../db.js';
 import { UNIQUE_VIOLATION, readDatabaseError } from '../databaseError.js';
 import {
+  DemoRequestErasureOwedError,
   DemoRequestExistsError,
   DemoRequestIdTakenError,
   deriveOwnRequestView,
@@ -30,6 +31,7 @@ import type { NewAccountRequest } from '../accountRequest.js';
 import { accountRequest, demoEndRequest, demoExtensionRequest, demoRequest } from '../schema.js';
 
 export {
+  DemoRequestErasureOwedError,
   DemoRequestExistsError,
   DemoRequestIdTakenError,
   InvalidDemoRequestError,
@@ -64,6 +66,7 @@ export {
   InvalidTenantNameError,
   TenantNameTakenError,
   SignupAlreadyOpenError,
+  SignupErasureOwedError,
   SignupCapacityError,
   TenantNameLookalikeError,
   TenantNameReservedError,
@@ -126,6 +129,8 @@ export class ProspectDb {
         await tx.insert(demoRequest).values({ ...row, demoId });
       } catch (error) {
         const found = readDatabaseError(error);
+        if (found?.constraint === 'demo_request_erasure_owed')
+          throw new DemoRequestErasureOwedError();
         if (found?.code === UNIQUE_VIOLATION) {
           if (found.constraint === 'demo_request_pkey') throw new DemoRequestIdTakenError();
           throw new DemoRequestExistsError();

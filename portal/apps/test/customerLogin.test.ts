@@ -249,7 +249,7 @@ describe('who a sign-up does not let in', () => {
     const lapsing = '99999999-9999-4999-8999-999999999999';
     await makeLapsedSignup(fixture, lapsing, '45 days');
     expect((await signIn(customer(`lapsed-${lapsing}`))).status).toBe(302);
-    await new OwnerDb(fixture.owner).expireSignups();
+    await new OwnerDb(fixture.owner).expireSignups([]);
     await refused(customer(`lapsed-${lapsing}`));
   });
 

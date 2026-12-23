@@ -223,6 +223,7 @@ describe('--migrate-only on a real server', () => {
       'applied migration 0036_signup_site_words',
       'applied migration 0037_account_request',
       'applied migration 0038_demo_request_form_answers',
+      'applied migration 0039_erase_unapproved',
       ...NOT_OBSERVED,
       'post-check passed: the server matches the manifest',
       'portal database migrated',

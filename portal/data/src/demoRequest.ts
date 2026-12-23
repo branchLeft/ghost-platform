@@ -151,6 +151,14 @@ export class DemoRequestExistsError extends Error {
   }
 }
 
+/** This identity has asked for its records to be erased, so it may not start a trial. Carries nothing of the request. */
+export class DemoRequestErasureOwedError extends Error {
+  constructor() {
+    super('this identity has asked for its records to be erased');
+    this.name = 'DemoRequestErasureOwedError';
+  }
+}
+
 /** The demo id is already taken by another request. */
 export class DemoRequestIdTakenError extends Error {
   constructor() {
