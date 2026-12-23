@@ -75,7 +75,8 @@ summary 1 as-wanted, 1 would-create, 1 differs
 
 Exit status: 0 every object is as wanted; 3 something would be created or differs
 (on an instance nobody has set up, every object would be created except the two
-sign-up settings, which differ, so the first check exits 3); 4 the instance could
+sign-up settings: the login policy differs, and the restriction is as wanted when
+4.23.2 made the instance; so the first check exits 3); 4 the instance could
 not be read (stderr says the status or that there was no answer, never a path); 2
 the command line or configuration is
 unusable. It runs the reconciler itself against a client that reads the instance
