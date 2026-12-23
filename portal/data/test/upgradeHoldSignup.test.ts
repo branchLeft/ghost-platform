@@ -1,23 +1,16 @@
-import { readFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { OwnerDb } from '../src/owner/index.js';
 import { TenantDb } from '../src/tenant/session.js';
 import { bindTenant } from '../src/tenant/scope.js';
 import { createFixture, signUpFromTrial, type Fixture } from './helpers.js';
+import { functionText } from './sqlSabotage.js';
 
 // A sign-up that once asked for an upgrade (migration 0040). Its hold rows name its register row, so
 // the sweep of unapproved sign-ups must delete them before the row. The login's delete is refused by
 // the frozen trigger's one exception, which names the sweep's own definer; the second test cuts that
 // clause out of the committed text and shows the login could then delete a hold.
 
-const MIGRATION = readFileSync(
-  new URL('../drizzle/0040_demo_upgrade_hold.sql', import.meta.url),
-  'utf8'
-);
-const FROZEN =
-  /CREATE OR REPLACE FUNCTION "portal"\."demo_upgrade_hold_frozen"[\s\S]*?\n\$\$;/.exec(
-    MIGRATION
-  )?.[0];
+const FROZEN = 'portal.demo_upgrade_hold_frozen()';
 
 let fx: Fixture;
 let owner: OwnerDb;
@@ -161,9 +154,9 @@ describe('a login cannot delete a hold row', () => {
   });
 
   it('with the owner check cut out of the committed text, the login deletes the hold (the harm)', async () => {
-    if (FROZEN === undefined) throw new Error('the migration holds no frozen function');
-    const cut = FROZEN.replace(/\s+AND current_user = \([\s\S]*?\) THEN/, ' THEN');
-    if (cut === FROZEN) throw new Error('the owner check is not in the frozen function');
+    const committed = await functionText(fx.admin, FROZEN);
+    const cut = committed.replace(/\s+AND current_user = \([\s\S]*?\) THEN/, ' THEN');
+    if (cut === committed) throw new Error('the owner check is not in the frozen function');
     const tenantId = await signedUp('1 day');
     const hold = await new TenantDb(fx.tenant).holdForUpgrade(bindTenant(tenantId));
     await fx.admin.query('GRANT DELETE ON portal.demo_upgrade_hold TO portal_tenant');
@@ -172,7 +165,7 @@ describe('a login cannot delete a hold row', () => {
       // The committed clause is what keeps the hold: without it the login's delete goes through.
       expect(await loginDeletesHold(tenantId, hold.holdId)).toBe(1);
     } finally {
-      await fx.admin.query(FROZEN);
+      await fx.admin.query(committed);
       await fx.admin.query('REVOKE DELETE ON portal.demo_upgrade_hold FROM portal_tenant');
     }
   });

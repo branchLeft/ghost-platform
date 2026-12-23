@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { OpenHold } from 'ghost-platform-portal-data/owner';
 import { createHoldsScreen, HOLDS_PATH } from '../src/console/holdsScreen.js';
 
-// The owner's read-only list of open upgrade holds (issue #6006): every open hold, with its customer,
+// The owner's read-only list of open upgrade holds: every open hold, with its customer,
 // slot and time, and no button. The rows come oldest first from the data layer.
 
 const NOW = new Date('2027-01-10T00:00:00Z');
@@ -30,7 +30,7 @@ const beta: OpenHold = {
   askedAt: new Date('2027-01-08T12:00:00Z'),
 };
 
-describe('the owner sees every open hold, read-only (issue #6006)', () => {
+describe('the owner sees every open hold, read-only', () => {
   it('lists each hold with its customer, slot, time and days open, in the order given', async () => {
     const body = await pageWith([alpha, beta]);
     expect(body.indexOf('held-alpha')).toBeLessThan(body.indexOf('held-beta'));

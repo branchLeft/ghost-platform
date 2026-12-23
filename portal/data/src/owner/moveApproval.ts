@@ -63,7 +63,7 @@ export async function recordMoveApprovalIn(tx: Tx, input: MoveApprovalInput): Pr
     .from(moveApproval)
     .where(eq(moveApproval.approvalId, input.approvalId));
   if (same !== undefined) return 0;
-  // Rule of 0040 (M2), issue #6006: "a trial whose customer has asked for erasure is no longer kept for
+  // Rule of 0040 (M2): "a trial whose customer has asked for erasure is no longer kept for
   // an upgrade". Read here, under the demo's lock and in this transaction, after the check the API was
   // asked on: a request made in between is refused, and nothing is recorded.
   const [erasing] = await tx

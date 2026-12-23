@@ -202,7 +202,7 @@ describe('the hold ends only by a named reason', () => {
   });
 });
 
-describe('the owner lists every open hold, oldest first (issue #6006)', () => {
+describe('the owner lists every open hold, oldest first', () => {
   it('lists each open hold with its customer, slot and time, oldest first, and leaves out a released one', async () => {
     const owner = new OwnerDb(fx.owner);
     const first = await trialWithTermStartedDaysAgo(1);
@@ -245,7 +245,7 @@ describe('the owner lists every open hold, oldest first (issue #6006)', () => {
   });
 });
 
-describe('two open holds are released in one fixed order (lock order, #6006)', () => {
+describe('two open holds are released in one fixed order (lock order)', () => {
   it("the customer's erasure releases both open holds in hold_id order, whatever order they were written in", async () => {
     const { demoId, tenantId } = await trialWithTermStartedDaysAgo(1);
     // Written high id first: the heap order is the opposite of the id order.

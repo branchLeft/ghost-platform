@@ -293,7 +293,7 @@ export interface ApprovedAndPlaced {
   readonly facts: ProvisioningFacts | null;
 }
 
-/** One open upgrade hold, as the owner's list shows it (issue #6006). */
+/** One open upgrade hold, as the owner's list shows it. */
 export interface OpenHold {
   readonly holdId: string;
   readonly demoId: string;
@@ -1341,13 +1341,8 @@ export class OwnerDb {
   }
 
   /**
-   * Every tenant erasure request: those still waiting for their key to be
-   * destroyed first, then the rest, each group oldest first. The console's
-   * read; it has no paging.
-   */
-  /**
    * Every open upgrade hold, oldest first, with its customer's name, the trial's slot and the time it was
-   * asked for (issue #6006). Read only: the owner sees a hold and cannot change one.
+   * asked for. Read only: the owner sees a hold and cannot change one.
    */
   async openHolds(): Promise<OpenHold[]> {
     return this.run(async (tx) => {
@@ -1394,6 +1389,11 @@ export class OwnerDb {
     });
   }
 
+  /**
+   * Every tenant erasure request: those still waiting for their key to be
+   * destroyed first, then the rest, each group oldest first. The console's
+   * read; it has no paging.
+   */
   async listErasureRequests(): Promise<ErasureRequestView[]> {
     return this.run(async (tx) => {
       const rows = await tx

@@ -282,7 +282,7 @@ GRANT SELECT ("hold_id", "demo_id", "kind") ON "portal"."demo_upgrade_hold" TO p
 GRANT SELECT ("hold_id", "demo_id", "tenant_id", "kind", "recorded_at") ON "portal"."demo_upgrade_hold" TO portal_owner;--> statement-breakpoint
 DROP POLICY IF EXISTS "owner_read" ON "portal"."demo_upgrade_hold";--> statement-breakpoint
 CREATE POLICY "owner_read" ON "portal"."demo_upgrade_hold" AS PERMISSIVE FOR SELECT TO portal_owner USING (true);
--- The owner's list of open holds (issue #6006) shows each held trial's slot. The owner has no read of the
+-- The owner's list of open holds shows each held trial's slot. The owner has no read of the
 -- slot table (its boundary is pinned by controllerFact), so this definer function returns the slot of the
 -- demos it is given and nothing else; the owner reads through it, never the table.
 CREATE OR REPLACE FUNCTION "portal"."held_demo_slots"(p_demo_ids uuid[]) RETURNS TABLE (demo_id uuid, slot integer) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$

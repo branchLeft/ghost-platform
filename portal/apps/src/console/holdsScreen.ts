@@ -13,7 +13,7 @@ export const HOLDS_PATH = '/holds';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The owner's read-only list of open upgrade holds (issue #6006): each trial whose customer has asked
+ * The owner's read-only list of open upgrade holds: each trial whose customer has asked
  * for the paid plan and has not been answered, with the customer's name, the slot, the time asked and
  * how many days it has been open. The data layer gives the rows oldest first. The page only reads.
  * Every label is an ALL_CAPS placeholder until the owner approves the words.

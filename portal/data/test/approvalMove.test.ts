@@ -116,7 +116,7 @@ describe('a customer who signed up from a trial', () => {
     expect(await movesOf(tenantId)).toHaveLength(1);
   });
 
-  // Rule of 0040 (M2), issue #6006: "a trial whose customer has asked for erasure is no longer kept
+  // Rule of 0040 (M2): "a trial whose customer has asked for erasure is no longer kept
   // for an upgrade". The request can arrive after the readiness check, so the write checks again.
   it('refuses a move whose customer asked for erasure after the readiness check, and records nothing', async () => {
     const { tenantId, demoId } = await signUpFromTrial(fx, 2, 'erasure-races');
