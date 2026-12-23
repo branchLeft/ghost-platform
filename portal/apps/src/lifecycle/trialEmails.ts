@@ -182,7 +182,7 @@ function reminderHtml(site: string, portal: string, date: string, totalDays: num
 
 /**
  * The email that tells the owner a trial site is ready, with its passphrase.
- * The passphrase is in this email only.
+ * This email carries the passphrase; the reminder does not.
  *
  * @throws TrialEmailError when a link is not https or the date is not a date
  */
