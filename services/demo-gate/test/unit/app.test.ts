@@ -368,9 +368,7 @@ describe('login', () => {
     expect(reply.status).toBe(401);
     expect(reply.headers['set-cookie']).toBeUndefined();
     expect(reply.body).toContain('That passphrase did not open this site. Check it and try again.');
-    expect(reply.headers['content-security-policy']).toBe(
-      PAGE_HEADERS['Content-Security-Policy']
-    );
+    expect(reply.headers['content-security-policy']).toBe(PAGE_HEADERS['Content-Security-Policy']);
   });
 
   it('refuses the right passphrase on a slot with no current lease', async () => {
