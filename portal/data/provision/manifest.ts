@@ -1499,7 +1499,7 @@ export const FUNCTIONS: Record<
       {
         since: DEMO_HOLD,
         fingerprint:
-          'src=6cc8ced8fda104e461c18a1a2b268a64f942d47fba857a2a852f55bf857cb4d6 lang=plpgsql ' +
+          'src=42045505ba7ba416c754b3f3c265f3cce7f1e11aef529271d69c4b4184046623 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
     ],

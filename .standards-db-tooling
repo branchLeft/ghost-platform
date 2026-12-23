@@ -195,6 +195,16 @@ portal/data/test/prospectRole.test.ts
 # its test goes red. Every statement is the thing being proven, never the ORM.
 portal/data/test/eraseUnapproved.test.ts
 
+# Test of the clean-up of a sign-up that once asked for an upgrade: as an administrator it dates and
+# reads sign-ups with raw statements, gives the customer's login a delete it must not have, and puts
+# a changed copy of the trigger in place, to prove that only the clean-up can remove a hold.
+portal/data/test/upgradeHoldSignup.test.ts
+
+# Test of the number of sign-ups that wait for approval: as an administrator it seeds sign-ups and
+# approvals with raw statements and puts an older copy of the sign-up function in place, to prove
+# that the limit and the monitoring read the same number.
+portal/data/test/signupsWaiting.test.ts
+
 # Test of the console's count of unfinished erasures: as an administrator it puts erasure
 # requests and owed rows in the database with raw statements, takes them out again, and
 # compares what the console counts. The raw statements are the fixture, never the ORM.

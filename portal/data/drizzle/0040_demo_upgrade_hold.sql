@@ -165,14 +165,12 @@ BEGIN
       held_back := held_back + 1;
       CONTINUE;
     END IF;
-    -- A request to erase and an invoice reference, or a customer marked overdue: money may be
-    -- on its way or owed, and this row is the only record of it. The two are typed on separate
-    -- forms, so either one alone is enough. Held back at any age, and the request stays.
-    IF EXISTS (SELECT 1 FROM portal.tenant_erasure_request AS e
-                WHERE e.tenant_id = v_tenant AND e.status = 'requested')
-       AND EXISTS (SELECT 1 FROM portal.tenant_billing AS b
-                    WHERE b.tenant_id = v_tenant
-                      AND (b.billing_reference IS NOT NULL OR b.payment_state <> 'unpaid')) THEN
+    -- An invoice reference, or a customer marked overdue: money may be on its way or owed, and
+    -- this row is the only thing that says whose it is. The two are typed on separate forms, so
+    -- either one alone is enough. Held back at any age, and a request to erase stays.
+    IF EXISTS (SELECT 1 FROM portal.tenant_billing AS b
+                WHERE b.tenant_id = v_tenant
+                  AND (b.billing_reference IS NOT NULL OR b.payment_state <> 'unpaid')) THEN
       held_back := held_back + 1;
       CONTINUE;
     END IF;

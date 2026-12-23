@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ProspectDb } from '../src/prospect/index.js';
 import { TenantDb } from '../src/tenant/session.js';
@@ -321,12 +321,12 @@ describe('two open holds are released in one fixed order (lock order)', () => {
     expect(await new TenantDb(fx.tenant).requestOwnErasure(bindTenant(tenantId))).toBe(true);
     // Rows are appended in the order they are written, so the release rows' physical order is the
     // order the erasure released them.
-    const released = await fx.admin.query(
-      `SELECT hold_id FROM portal.demo_upgrade_hold
-        WHERE tenant_id = $1 AND kind = 'released' ORDER BY ctid`,
-      [tenantId]
-    );
-    expect((released.rows as { hold_id: string }[]).map((r) => r.hold_id)).toEqual([low, high]);
+    const released = await fx.adminDb
+      .select({ holdId: demoUpgradeHold.holdId })
+      .from(demoUpgradeHold)
+      .where(and(eq(demoUpgradeHold.tenantId, tenantId), eq(demoUpgradeHold.kind, 'released')))
+      .orderBy(sql`ctid`);
+    expect(released.map((r) => r.holdId)).toEqual([low, high]);
   });
 });
 
