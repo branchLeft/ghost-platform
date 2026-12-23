@@ -1394,7 +1394,8 @@ export class OwnerDb {
    * owner has approved: those are kept, and the list can only keep a sign-up, never let one go. The
    * 30-day term is set once, inside the function. `freed` is how many sign-ups were removed;
    * `heldBack` how many were old enough and kept, because another record names them, their account
-   * already names a real identity organisation, or they asked to be erased and may owe money.
+   * already names a real identity organisation, or an invoice reference or an overdue mark says that
+   * money may be owed.
    */
   async expireSignups(
     approved: readonly string[]
