@@ -9,6 +9,7 @@ import {
   type PlannedStep,
   type StepSpec,
 } from './plan.js';
+import type { RegisterEntry } from './ports.js';
 
 /**
  * The residual-window marker the last step carries. The window itself (its length and why it has
