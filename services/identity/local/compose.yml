@@ -77,6 +77,9 @@ services:
       # directly; no login UI is served, so the base URI is only a label.
       ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: 'true'
       ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: http://localhost:3000/ui/v2/login
+      # The pinned version restricts this by default on a new instance. The proof starts without
+      # it, so that it still sees the reconciler set it, as an instance made earlier needs.
+      ZITADEL_DEFAULTINSTANCE_RESTRICTIONS_DISALLOWPUBLICORGREGISTRATION: 'false'
 
   # Stands in for the mail host. It shares Zitadel's network namespace so that
   # Zitadel reaches it as `localhost`: Go's mail client sends a password only

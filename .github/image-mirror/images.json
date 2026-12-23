@@ -251,7 +251,7 @@
     {
       "name": "zitadel",
       "source": "ghcr.io/zitadel/zitadel",
-      "digest": "sha256:4faf6b9c782592d2292f608baa730b9f93d24bba0104d0eb77475e7f6be95323",
+      "digest": "sha256:90a3045b80a2b5b395e1e770302076906af3a5911225af7c464b4f3bd00d0a1b",
       "upstreamTags": ["pinned-digest-only"],
       "licence": "AGPL-3.0",
       "redistribution": "conditioned",
