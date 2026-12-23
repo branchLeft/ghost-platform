@@ -149,20 +149,6 @@ RUN set -eux; \
     chown -R node:node /opt/branchleft; \
     cd /; rm -rf /tmp/esbuild /tmp/verdict-host-build
 
-# The theme gate (adapters/scanning-storage/ghost-core-overlay/README.md).
-# Ghost writes an uploaded theme with a ThemeStorage it constructs itself, so
-# no storage__* setting can put the decorator in front of it. Guard first,
-# then move the upstream file aside and put a subclass that scans the whole
-# tree through the images decorator in its place: if the upstream file has
-# changed (a Ghost version bump) the build fails rather than wrapping a
-# different class, and re-deriving the pin is a deliberate step.
-COPY adapters/scanning-storage/ghost-core-overlay/theme-storage.upstream.sha256 /tmp/theme-storage.upstream.sha256
-RUN cd /var/lib/ghost/current/core/server/services/themes \
-    && sha256sum -c /tmp/theme-storage.upstream.sha256 \
-    && mv theme-storage.js theme-storage.upstream.js \
-    || (echo "ERROR: upstream Ghost core file theme-storage.js no longer matches the theme gate's pinned hash -- re-derive adapters/scanning-storage/ghost-core-overlay/ (see its README) before rebuilding" >&2 && exit 1)
-COPY --chown=node:node adapters/scanning-storage/ghost-core-overlay/theme-storage.js /var/lib/ghost/current/core/server/services/themes/theme-storage.js
-
 # The export colour's no-op scheduler (services/export-bundler/README.md). Ghost
 # has no setting that stops its scheduler; this adapter is the off switch, and
 # it is inert until a colour's config sets
@@ -225,8 +211,6 @@ COPY --from=themes /var/lib/ghost/bundled-theme-pins.txt /var/lib/ghost/bundled-
 #   behaviour, and the base's own entrypoint still finds it as `gosu`.
 # - pnpm's content store: a build-time download cache (about 560 MB). The
 #   running tree under versions/ does not read it.
-# - TypeScript's native compiler: a Go binary in a peer dependency tree that
-#   nothing loads at runtime (Ghost ships its core compiled).
 # - npm: the Node image's own package manager, with its own bundled
 #   dependency tree. Nothing in this image runs it: Ghost starts with
 #   `node current/index.js`, and the entrypoint never calls npm or npx.
@@ -237,7 +221,6 @@ COPY --from=themes /var/lib/ghost/bundled-theme-pins.txt /var/lib/ghost/bundled-
 RUN apk add --no-cache 'zlib>=1.4' su-exec \
     && ln -sf /sbin/su-exec /usr/local/bin/gosu \
     && rm -rf /var/lib/ghost/.pnpm-store \
-    && find /var/lib/ghost/versions -type d -path '*/node_modules/.pnpm/@typescript+typescript-*' -prune -exec rm -rf '{}' + \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
     && rm -rf /usr/local/lib/ghost-cli /usr/local/bin/ghost
 
