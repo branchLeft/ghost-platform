@@ -43,7 +43,10 @@ public.bound_tenant()`. A policy of `true`, another column or function, an
 - `TenantDb.scopeForOrganisation` resolves a Zitadel organisation to a scope. It
   binds the organisation (`portal.organisation_id`) instead of a tenant, and a
   second policy lets that binding read the one register row for that
-  organisation, nothing else.
+  organisation, nothing else. `TenantDb.scopeForSignup` does the same for a customer who
+  signed up: it is given the verified subject and binds the mark that person's own
+  sign-up left (see "Sign-up"). An id holding a colon is a mark, never an
+  organisation, and `scopeForOrganisation` refuses it.
 
 What the binding check cannot see, stated plainly: it reads the state the work
 leaves behind. Work that rebinds, reads, and rebinds back before it returns
@@ -111,19 +114,30 @@ database decides: `ProspectDb.signUp(subject, name)` calls `portal.accept_signup
 and the register row. The front door's role is given no table: the function takes the
 session's subject and the visitor's name and nothing else, so a place, a tier, a
 limit or an identity organisation cannot be sent. The row is a `REAL` tenant with the
-name, no place and no tier. Its identity organisation is the placeholder `pending:`
+name, no place and no tier. Where an identity organisation would be, it holds the sign-up's own mark: `pending:`
 and the SHA-256 of the subject (64 lower-case hex characters), which no
-identity-provider organisation can equal. The same digest is kept as
+identity-provider organisation can equal. The mark stays: the customer keeps the one
+login they signed up with, and the tenant portal finds their tenant by it, before
+and after approval. The same digest is kept as
 `account.signup_key` (unique, null for an account no sign-up made). The key, not the
-placeholder, makes the same sign-up again one row (`repeat`) and holds each identity to
-one open sign-up (`SignupAlreadyOpenError`), so that still holds after a later job
-replaces the placeholder with the real organisation id. `signupKeyFor`,
+mark, makes the same sign-up again one row (`repeat`) and holds each identity to
+one open sign-up (`SignupAlreadyOpenError`), so that holds whatever the row's
+organisation says. `signupKeyFor`,
 `pendingOrganisationFor` and `isPendingOrganisation` (exported from `prospect` and
-`owner`) build and recognise the placeholder for a program that recomputes it; a test
+`owner`) build and recognise the mark; a test
 pins its exact format. The record keeps no address and no plain subject, only that
 one-way key. Tenant erasure (`erase_tenant_history`, run by `recordKeyDestroyed`) nulls
-the key and overwrites a `pending:` placeholder, unless another tenant of the account has
+the key and overwrites a `pending:` mark, which ends the login's way in, unless another tenant of the account has
 not yet been erased.
+
+The visitor also gives the words for their site: the publication's name and, if they
+like, a tagline (`src/siteWords.ts`, columns `publication_name` and `tagline`, migration
+`0036_signup_site_words`). `signUp` passes them to a four-argument `accept_signup`, which
+calls the two-argument one and adds the words to the row it made, in one transaction. Each
+is kept as typed but for outer space: one line, in any script, with no first hyphen, up to
+100 characters for the name and 200 for the tagline (`InvalidSiteWordsError`). The table's
+checks hold the same rule. A repeat writes nothing, so the first words stay. The controller
+titles the site with them. Tenant erasure empties both.
 
 The function refuses, leaving no row and naming no name, a name that is not the stored
 shape (`signup_name_shape`; plain ASCII only, so a letter from another script or the
@@ -144,19 +158,22 @@ The reserved names are read by a test from `infra/hosts/projects.ts`, the placem
 rings, the tiers and the products, which fails when one is not reserved.
 
 **Expiry.** A sign-up the owner has not approved and whose invoice is not recorded as paid
-is let go 30 days after it was made: `portal.expire_signups()` (migration 0030) removes its
-register row, history, unpaid billing record and account, so the name and the identity are
+is let go 30 days after it was made: `portal.expire_signups()` (migration 0030, replaced by 0034)
+removes its register row, history, unpaid billing record and account, and what the customer
+wrote in the portal while they waited (documents accepted, moderation settings, a request for
+support access, an enquiry), so the name and the identity are
 free again and its place among the 500 comes back. The 30 days is one named constant inside
 the function, which takes no argument. It is the owner role's alone. Never let go: a sign-up
 with any approval the database holds (approvals are never removed, so an approved customer
 keeps the name even after leaving), one with a billing record that says paid, one not made by
 a sign-up (no key), one that has a place or a site (any placement column set: approved or
-not), one with any other record naming it (an erasure request, say) and one whose account
-already names a real identity organisation. The last three are counted as held back in the
+not), one with a request to erase, which stays on the owner's list (nothing completes one yet for a customer who was never
+approved, so it keeps the name and the place), one
+with any other record naming it (a health reading, say) and one whose account
+already names a real identity organisation. The last four are counted as held back in the
 function's answer and left alone: a real organisation exists only in the identity service,
-and removing it needs the identity command, which does not do that yet. An organisation is
-made only after approval, so in practice an expired sign-up still holds its `pending:`
-placeholder. The function takes the lock `accept_signup` takes, then each sign-up's register
+and nothing here removes one. A sign-up never makes one, so in practice an expired
+sign-up still holds its `pending:` mark. The function takes the lock `accept_signup` takes, then each sign-up's register
 row and billing row `FOR UPDATE` (a payment or an approval needs the same rows, an approval
 through its foreign key), and decides from rows read after the locks are won, so a payment or
 an approval already in flight is committed first and wins; one that arrives after the row is
@@ -194,8 +211,7 @@ manifest's entry for it gives that one EXECUTE grant. The grant sits in the entr
 login created later gets it by catch-up only once that migration is applied. Before the
 migration the function does not exist and nothing is granted, so the principals step and
 the migration run in either order without a refusal (`signupGrant.test.ts`). The
-organisation is attached, and the place allocated, by later steps; nothing here creates
-either.
+place is allocated by a later step; nothing here creates it.
 
 ### Raw SQL
 
@@ -450,7 +466,8 @@ authority. It uses only the owner role's existing grants.
 
 **The approval promotes the customer's trial.** An approval is always the promotion
 of the trial the tenant came from, `tenant_register.demo_id`, which the database
-links at sign-up. A tenant with none, and a demo slot the operator registered, are
+links at sign-up: the one trial the same verified person has running (`LIVE`,
+`REBUILDING`, `EXTENDED` or `EXPIRING`), and none if there are two. A tenant with none, and a demo slot the operator registered, are
 refused (`TenantTrialError`, `no-trial`) before the other rules, and so is a request
 that names another trial (`other-trial`). The console hands `approveAndPlace` the
 move the approval starts (the request, the trial, the consent and the window), and
@@ -464,16 +481,16 @@ approval for a real tenant, `approveAndPlace` holds three rules (`approvalChecks
 the one place that decides them), with or without estate settings: the settings
 decide only whether a place is allocated. The tenant has paid: no billing record means
 unpaid, and `unpaid` and `overdue` are refused (`TenantNotPaidError`). Its identity
-organisation is a real id (no colon) or a well-formed `pending:` placeholder (the
-`pending:` mark and 64 lower-case hex digits, `isPendingOrganisation`) whose
-account holds the same digits as its `signup_key`, since the sign-in job finds the
-sign-up by that key and a placeholder without it can never be given an organisation;
+organisation is a real id (no colon) or a well-formed sign-up's mark (`pending:`
+and 64 lower-case hex digits, `isPendingOrganisation`) whose
+account holds the same digits as its `signup_key`, since a sign-up writes the two
+together and a mark without its key was not made by one;
 `none:` and anything else is refused
 (`TenantSignInNotReadyError`), except the estate's own demo-tenant at slot 0 under
 `none:demo-tenant`, which needs neither. A real tenant has a name
 (`TenantNameMissingError`). Payment is named first, then the name, then sign-in.
-A refusal records nothing and places nothing, and a tenant that pays or is given an
-organisation later is approved by the same approval. A replay of an approval already
+A refusal records nothing and places nothing, and a tenant that pays or is given a way
+to sign in later is approved by the same approval. A replay of an approval already
 recorded for a placed tenant is never refused, so a tenant that went overdue afterwards
 keeps its approval. A departure is checked for neither.
 `OwnerDb.approvalReadinessOf(tenant, estate, demoId)` reads the same rules, and whether a
@@ -483,8 +500,8 @@ in one statement, so it is safe to repeat and never leaves one without the other
 
 **The controller role.** `portal_controller` is a fifth role with one login. It
 holds `SELECT` and nothing else: every row of the register but only the columns
-the controller's plan takes, the tenant's slug (`tenant_name`) among them, and
-not the account or the identity-provider organisation; the approvals, and the connected domains' names
+the controller's plan and steps take, the tenant's slug (`tenant_name`) and the
+customer's words for their site among them, and not the account or the identity-provider organisation; the approvals, and the connected domains' names
 and tenant ids. A `controller_read` policy lets it past row security on those
 three tables, where every other role stays confined to its own tenant. No other
 login can assume the role, and the controller login can assume no other. The
@@ -651,7 +668,7 @@ unchanged.
 takes a time from its caller, and a check refuses a `PROVISIONING` row whose
 issue time is not its own record time or whose end is not seven days on. The
 end is never null from `PROVISIONING` on. A self-service extension
-(`ProvisionerDb.extend`, LIVE or EXPIRING to EXTENDED) moves the end on by 14
+(`ProvisionerDb.extend`, LIVE or EXPIRING to EXTENDED) moves the end on by 7
 days (`EXTENSION_DAYS`) and changes nothing else: the issue time, the hostname
 and every earlier row are as they were, and it appends one row. There is one
 extension per demo; any further time is the owner's, not built here, and the
@@ -854,7 +871,7 @@ No role updates or deletes a row, so consent once recorded cannot be altered.
 
 **The grant.** `ProvisionerDb.grantExtension(demoId)` refuses unless the demo
 has a request carrying consent wording, then calls `extend`: the end of the
-term moves on by 14 days and the demo goes to `EXTENDED`, under the existing
+term moves on by 7 days and the demo goes to `EXTENDED`, under the existing
 rules (only from LIVE or EXPIRING, once). A demo with no request moves
 nothing (`ExtensionRefusedError`, reason `consent`). `extend` itself is
 unchanged, so the lifecycle worker's own use of it is not gated by a request.
@@ -870,12 +887,33 @@ Whether an extension may be repeated is for the design revision to settle; today
 the one-per-demo rule stands.
 
 Control cases (`test/demoExtension.test.ts`): the request recorded with every
-answer and the database's time; a granted request moving the term by exactly 14
+answer and the database's time; a granted request moving the term by exactly 7
 days; a request without consent refused with no row and no lifecycle row; a
 grant with no request refused; a second request, a second grant and a grant
 outside LIVE or EXPIRING refused; the front door refused another address's demo
 and an unbound insert; the front door's read, update and delete and the
 worker's update and delete refused with `42501`.
+
+## The account request
+
+Someone with no account asks for one on the front door's page. The request is
+`portal.account_request` (migration `0037_account_request`): the address they
+typed, their given and family names, and the database's time. Nobody has proved
+the address is theirs. It is keyed on the address, so a second request while the
+first waits changes nothing.
+
+**Who writes and reads it.** `portal_prospect` can `INSERT`
+(`ProspectDb.requestAccount`) and nothing else, so the front door cannot be made
+to say who has asked. No other role holds anything on it yet: the program that
+makes the account, and deletes the row, brings its own role. Until it does,
+`FRONTDOOR_ACCOUNTS` stays unset and the front door stores nothing.
+
+`requestAccount` is also called with nothing to store, for an address the setting
+does not accept: it still goes to the database, so an outage answers both alike.
+
+Control cases (`test/accountRequest.test.ts`): the row as stored; a second request
+keeping the first row; nothing stored for nothing; the front door's read, update
+and delete refused with `42501`; each check refused by the table on its own.
 
 ## The demo end request
 

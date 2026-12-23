@@ -40,8 +40,8 @@ serves nothing until one arrives. It does **not** build:
   polls for that). `Policy.decide` can still return `'flag'`, for the
   advisory/text route, and the adapter fails loudly rather than guessing
   a behaviour if it ever sees one. The host's end of that channel, a
-  local socket, a durable queue and an inbound end the safety service dials,
-  is built in `verdict-host/` (`verdict-host/verdict-host.md`), with the
+  local socket, a durable queue and an inbound end on a unix socket that the
+  machine's listener reaches, is built in `verdict-host/` (`verdict-host/verdict-host.md`), with the
   decorator's transport in `src/socket-verdict-transport.js`
   (`src/verdict-socket.md`), which the entry file passes for `production`.
   Under `production` it asks about the picture's PDQ perceptual hash
@@ -60,13 +60,16 @@ The decorator wraps all three storage features (`storage:images`,
 is from its bytes, never from its file name or declared type, and applies
 the same rule on every feature and through both `save()` and `saveRaw()`.
 `src/media-kind.js` recognises video and audio by container signature
-(`src/media-kind.md` lists the families and what is not recognised). One
-fact about the tier decides the rest: `storage__<feature>__tier`.
+(`src/media-kind.md` lists the families and what is not recognised).
+`src/image-kind.js` recognises the pictures the existing check decodes (JPEG,
+PNG, GIF, WebP, TIFF and the AVIF and HEIF brands) by signature
+(`src/image-kind.md` lists them and what is refused). One fact about the tier
+decides the rest: `storage__<feature>__tier`.
 
 | Upload | Demo | Essentials (entry) | Professional | Tier unknown or malformed |
 |---|---|---|---|---|
-| Image | existing check | existing check | existing check | existing check |
-| Non-video media (a video's poster image), arbitrary files, bytes the detector does not recognise | existing check | existing check | existing check | existing check |
+| Image of an accepted kind, including a video's poster image | existing check | existing check | existing check | existing check |
+| File that is not an image: PDF, SVG, ICO, archive, text, unrecognised bytes | refused, 415 | refused, 415 | accepted, stored, not scanned | refused, 415 |
 | Video or audio, recognised by container signature | refused, 415 | refused, 415 | accepted, stored, not scanned | refused, 415 |
 
 - **The existing check** is the blocking check, refusal records, policy and
@@ -91,71 +94,40 @@ fact about the tier decides the rest: `storage__<feature>__tier`.
   mistake can only fail closed. `hobbyist` is the retired name for the entry
   tier, kept in this list so an old value still fails closed. It is read from
   boot config only.
+- **A refused file that is not an image** is declined before anything is
+  hashed, looked up, checked, quarantined, held or written, and is counted as
+  `scanning_storage_uploads_refused_total{reason="not-image"}`. The image check
+  gives a non-image no hash: with a real verdict source
+  (`verdictSource=production`) such a file is held and the upload answers
+  success; a site with no verdict source (the default, and every demo) answers
+  every upload with a 503.
+  SVG is the case to watch: Ghost lets a site owner upload an SVG logo or icon,
+  and on a demo or Essentials site that upload is refused with a 415. Ghost's
+  zip import stops on that 415; see `image-kind.md`. On Professional an SVG is
+  stored unchecked, and `content-type.js`
+  deliberately does not type SVG, so it is served as `application/octet-stream`.
 - **Not yet reachable.** render-core renders no `tier` key for any tenant or
-  demo, so every rendered configuration refuses video and audio on all three
-  features today. Accepting them on a Professional tenant needs a tier field
-  on the tenant descriptor and render-core rendering the key from it.
+  demo, so every rendered configuration refuses video, audio and files that are
+  not images on all three features today. Accepting them on a Professional
+  tenant needs a tier field on the tenant descriptor and render-core rendering
+  the key from it.
 - **What this does not cover.** A video in a container the detector does not
-  recognise is not refused: it is checked as bytes by the existing check
-  like any other file, which is not a video check. Arbitrary non-video files
-  have no tier policy of their own beyond the existing check. Theme files
-  are screened by `screenTree()` as before and are not treated as media
-  uploads.
+  recognise is not recognised as video, and it is not an image either, so it
+  is refused as a file that is not an image on demo and Essentials, and stored
+  unchecked on Professional. Video is not checked by content on any tier. Theme trees are not treated as media uploads, so
+  the gate does not apply to them. Scanning non-image files for content is not done on any tier.
 
 ## Theme uploads
 
-Ghost's theme upload (and its install from GitHub) never resolves a
-`storage:*` adapter: `services/themes/storage.js` builds its own
-`ThemeStorage`, which copies the extracted zip's whole tree into the themes
-directory, and the active theme's files are then served from the site root
-(everything but `.hbs`, `.md`, `.json`, `.lock` and `.log`). A theme zip can
-therefore carry image bytes no `save()` or `saveRaw()` ever sees, and no
-`storage__*` setting can change that.
+Ghost's own theme upload is refused at the edge, so a theme zip never reaches
+Ghost. Today that refusal is the only theme control: the image does not replace
+Ghost's theme storage, and no core file is changed for this.
 
-So the gate is placed where Ghost writes: `ghost-core-overlay/` replaces
-`theme-storage.js` in the image with a subclass (`src/theme-gate.js`) whose
-`save()` first asks the `storage:images` decorator Ghost already built to
-`screenTree()` the extracted directory, then lets Ghost copy it. The theme
-meets the same verdict source, refusal records and policy as an editor upload:
-
-| State | A theme upload |
-|---|---|
-| No verdict source | Typed 503, the same error and log line as an upload; nothing read. |
-| A file matches | Typed 415, that file sealed in quarantine exactly as an upload's is. |
-| A verdict is `unavailable` | Typed 503, nothing kept. A tree cannot be accepted and held: its files are served from where they land. |
-| A link, device or socket in the tree | Typed 415: a copy would follow it, so the checks cannot vouch for it. |
-| More than `treeMaxEntries` files and directories | Typed 415, before anything is read or asked. |
-| The verdicts take longer than `treeDeadlineMs` in all | Typed 503, nothing kept. |
-| `storage:images` is not this decorator | Typed 503: unchecked is declined. |
-| Every file is clean | Saved by Ghost as before. |
-
-Every file in the tree is checked, not only those named like images: the
-served directory returns almost any extension, so the name proves nothing.
-`saveRaw()` on the theme storage is declined outright; no Ghost code calls it.
-
-**A refused re-upload leaves the installed theme alone, and that is Ghost's
-flow, which the gate relies on.** Ghost's `setFromZip` copies the extracted
-tree in under a staging name with `save()` first; only after that succeeds does
-it move the installed theme aside to a backup directory and move the staging
-copy into place, awaiting its own restore if a step fails. The gate screens
-inside that first `save()`, so a refusal happens before anything has moved and
-there is nothing to restore. Any other `rename` or `delete` passes straight
-through. (Older Ghost moved the installed theme aside before calling `save()`,
-and the gate held that move; re-read `setFromZip` before trusting this on a
-Ghost upgrade, see the overlay README.)
-
-This holds for one upload of a theme name at a time. Ghost does not serialise
-uploads of one name, so two overlapping uploads of the same name can still
-lose the installed theme or land one of them under a suffixed name (`<name>-1`).
-A first upload of a name that fails part way leaves its partial directory, as
-Ghost does.
-
-What is still outside the gate: themes already on a tenant's disk before this
-landed, which keep being served as stored; and the bundled default themes
-shipped in the image. Text files Ghost parses and does not serve
-(`routes.yaml`, redirects) are not media and are not scanned. Reads, theme
-download and delete are untouched. With `BRANCHLEFT_ALLOW_LOCAL_STORAGE`
-leaving the images feature unwrapped, theme upload is declined too.
+`screenTree()` is kept for the portal's theme screening, which is not built
+yet. Nothing in this repository calls it: the image no longer wraps Ghost's
+theme storage, so its tree screen has no caller. Its unit tests are in
+`test/unit/screen-tree.test.mjs`. When the portal's theme install is built, it
+will be the call that screens a theme tree before install.
 
 ## Replacing a same-name thumbnail
 
@@ -265,8 +237,8 @@ container, one block per storage feature (`images`, `media`, `files`):
 | `storage__images__holdMaxFailures` | How many consecutive retries may *fail* (a throw from the filesystem or the wrapped adapter, not a verdict that is still pending) before the hold is stuck. Defaults to 8. |
 | `storage__images__holdOrphanMinAgeMs` | How old quarantined bytes with no sidecar and no refusal record must be before they are logged and removed (see "The hold branch"). Defaults to 10 minutes; zero, negative or non-numeric values use the default. |
 | `storage__images__holdOrphanSweepIntervalMs` | How often that sweep runs after start-up. Defaults to 5 minutes. |
-| `storage__images__treeMaxEntries` | The most files and directories a theme tree may hold before it is declined unread (see "Theme uploads"). Read from the images feature only. Defaults to 5000. |
-| `storage__images__treeDeadlineMs` | How long a theme tree's verdicts may take in all before the tree is declined. Checked between files, so it overruns by at most one verdict timeout. Read from the images feature only. Defaults to 30000. |
+| `storage__images__treeMaxEntries` | The most files and directories a screened tree may hold before it is declined unread. Read from the images feature only. Defaults to 5000. |
+| `storage__images__treeDeadlineMs` | How long a screened tree's verdicts may take in all before the tree is declined. Checked between files, so it overruns by at most one verdict timeout. Read from the images feature only. Defaults to 30000. |
 
 The same keys apply under `storage__media__*` and `storage__files__*`.
 
@@ -595,8 +567,9 @@ same-name overwrite, and after a held upload is promoted. Why this and not the
 other two ways out:
 
 - **Size URLs through Ghost** needs Ghost core patched in both places (the
-  serializer and `blog-icon.js`), each pinned by hash like the other overlays,
-  and re-derived on every Ghost bump. The adapter API is the stable seam.
+  serializer and `blog-icon.js`). The build's core-untouched check refuses
+  any change to Ghost's core, so this is not an option. The adapter API is the
+  stable seam.
 - **Resize hooks** do not exist: `handle-image-sizes.js` calls `exists`,
   `read` and `saveRaw` on the adapter and nothing else, and it only runs for
   requests that reach Ghost.

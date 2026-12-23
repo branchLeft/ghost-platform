@@ -89,6 +89,24 @@ export function arrivalPage(token: string): string {
 </form>`);
 }
 
-export function arrivalNoticePage(notice: ArrivalNotice): string {
-  return arrivalShell(`<p role="alert">${notice}</p>`);
+/** The words on the link to the portal's "Your trial" page; the owner writes them. */
+export const TRIAL_LINK_WORDS = 'DEMO_TRIAL_LINK_TEXT';
+
+/** The two notices a trial page can fix: an expired link and a used one. */
+const TRIAL_NOTICES: ReadonlySet<ArrivalNotice> = new Set<ArrivalNotice>([
+  'DEMO_ARRIVAL_LINK_EXPIRED',
+  'DEMO_ARRIVAL_LINK_USED',
+]);
+
+/**
+ * The notice page. With no `trialPageUrl` it is exactly the bare notice, as
+ * before the link existed. With one, the expired and used notices gain a link
+ * to it; the other notices never do.
+ */
+export function arrivalNoticePage(notice: ArrivalNotice, trialPageUrl?: string): string {
+  const link =
+    trialPageUrl !== undefined && TRIAL_NOTICES.has(notice)
+      ? `\n<p><a href="${escapeHtml(trialPageUrl)}">${TRIAL_LINK_WORDS}</a></p>`
+      : '';
+  return arrivalShell(`<p role="alert">${notice}</p>${link}`);
 }

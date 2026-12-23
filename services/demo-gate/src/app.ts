@@ -92,6 +92,11 @@ export interface GateDeps {
   readonly trafficCounter?: TrafficCounterStore;
   /** Absent: `/__gate/enter` answers 404, and the passphrase form is the only way in. */
   readonly arrival?: ArrivalDeps;
+  /**
+   * The portal's "Your trial" address, from configuration and never from a
+   * request. Absent: the arrival notices render as they always have.
+   */
+  readonly trialPageUrl?: string;
 }
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
@@ -390,7 +395,7 @@ function refuseArrival(
     }
   }
   const headers = refusal.status === 503 ? { ...PAGE_HEADERS, 'Retry-After': '30' } : PAGE_HEADERS;
-  send(res, refusal.status, arrivalNoticePage(refusal.notice), headers);
+  send(res, refusal.status, arrivalNoticePage(refusal.notice, deps.trialPageUrl), headers);
 }
 
 async function enter(
@@ -428,7 +433,12 @@ async function enter(
   const nowSeconds = Math.floor(deps.nowMs() / 1000);
   if (!(await arrival.ledger.consume(verdict.claims.jti, verdict.claims.exp, nowSeconds))) {
     deps.log('arrival refused: used');
-    return send(res, 410, arrivalNoticePage('DEMO_ARRIVAL_LINK_USED'), PAGE_HEADERS);
+    return send(
+      res,
+      410,
+      arrivalNoticePage('DEMO_ARRIVAL_LINK_USED', deps.trialPageUrl),
+      PAGE_HEADERS
+    );
   }
   const cookie = signCookie(deps.signingKey, {
     slot: verdict.gated.slot,

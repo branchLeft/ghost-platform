@@ -232,6 +232,41 @@
       "when": 1797300000000,
       "tag": "0032_controller_fact",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797970692345,
+      "tag": "0033_signup_reserved_name",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797984463991,
+      "tag": "0034_signup_expiry_own_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797984464991,
+      "tag": "0035_signup_running_trial",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797984564991,
+      "tag": "0036_signup_site_words",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797984664991,
+      "tag": "0037_account_request",
+      "breakpoints": true
     }
   ]
 }

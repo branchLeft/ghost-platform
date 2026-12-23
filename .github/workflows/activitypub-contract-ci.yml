@@ -12,11 +12,15 @@ on:
     paths:
       - 'scripts/activitypub-contract/**'
       - '.github/workflows/activitypub-contract-ci.yml'
+      # The contract holds this workflow's Node base equal to its own.
+      - '.github/workflows/activitypub-image.yml'
   pull_request:
     branches: [main]
     paths:
       - 'scripts/activitypub-contract/**'
       - '.github/workflows/activitypub-contract-ci.yml'
+      # The contract holds this workflow's Node base equal to its own.
+      - '.github/workflows/activitypub-image.yml'
   workflow_dispatch:
 
 permissions:

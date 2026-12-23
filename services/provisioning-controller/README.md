@@ -21,7 +21,10 @@ executes nothing and writes nothing.
 - **Steps that do not apply.** A step the register makes empty is planned in its place with a typed
   `notApplicable` reason, which is also one of its `inputs`, so its `inputDigest` is its own. The
   register's facts are: no hostnames (`publish-mail-dns` and `publish-hostnames` are
-  `no-hostnames`); `mail: false` (`publish-mail-dns` is `mail-off`); `mediaMode: "s3"` (the
+  `no-hostnames`); `mail: false` (`publish-mail-dns` is `mail-off`); every name one label under the
+  sites zone, `<name>.sites.publicpress.co.uk`, with no other name (`publish-mail-dns` and
+  `withdraw-mail-dns` are `shared-mail-key`, since those tenants share one mail key and have no
+  mail records of their own); `mediaMode: "s3"` (the
   storage-gateway media mint is `s3-media`, and it names the placeholder secrets it stands
   in for in `inputs.placeholders`, never a value); `backups: false` (`enrol-backups` is
   `backups-off`). `mail`, `mediaMode` and `backups` default to the applicable choice when absent, so
@@ -702,10 +705,11 @@ colour? }`, read only by the owner step, and the site address it sends is the st
   `s3` and `gateway` row sets its folder as `tenantPrefix`, since the one bucket is shared. The
   stack's database name and user are `ghost_` and the slot with
   hyphens as underscores, the name the db host creates. The site address is `https://` and the
-  row's one host name, and the owner is colour `a`, named by the row's slug (the publication's own
-  name is not yet in the register). The stack file's `stack` and `owner` are not read then. An
-  error names the path, the slot and the field, never
-  anything the file held, and not the parser's message.
+  row's one host name, and the owner is colour `a`, named by the row's slug. The site's title is
+  the publication name the customer gave at sign-up, or the slug when the row holds none, and
+  their tagline is sent when the row holds one. Neither is a plan input or in a log line. The
+  stack file's `stack` and `owner` are not read then. An error names the path, the slot and the
+  field, never anything the file held, and not the parser's message.
 - **Trusted files** (`src/trustedFile.ts`): the configuration, the approvals
   file (`{ "approvals": [...] }`) and the register file (`{ "entries": [...] }`)
   are refused unless they are regular files, not links, owned by the user the

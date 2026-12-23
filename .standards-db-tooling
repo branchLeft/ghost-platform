@@ -188,11 +188,21 @@ portal/data/test/signupCap.test.ts
 portal/data/test/signupKey.test.ts
 portal/data/test/signupSabotage.test.ts
 portal/data/test/prospectRole.test.ts
+# Test of the sign-up's own words: it calls the four-argument accept_signup past the code's
+# checks to prove the table refuses, reads the roles' privileges from the catalog, signs up as
+# the release in service does, and replaces erase_tenant_history with a copy that has one step
+# cut, then puts it back. The statements are the thing being proven, never the ORM.
+portal/data/test/signupSiteWords.test.ts
 # Test of the prospect's own-row read: as an administrator it rewrites the
 # request table's row policy, adds one and turns row security off, each inside
 # a rolled-back transaction, to prove the read then widens, and reads the
 # table's grants and policies back from the catalog.
 portal/data/test/prospectStatusRead.test.ts
+
+# Test of the look login's boundary: as an administrator it creates the look role,
+# grants it and alters it inside a rolled-back or dropped role, to prove the provisioning
+# check refuses each extra membership and attribute, and reads the result back.
+portal/data/test/lookLogin.test.ts
 # The rollback proof: reads the column catalogue of a throwaway MySQL that a
 # candidate image has migrated, to compare it with the old image's schema.
 rollback-proof/live-schema.mjs

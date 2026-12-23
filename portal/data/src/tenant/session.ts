@@ -83,7 +83,7 @@ import { parseTenantId } from '../tenantId.js';
 import { parseChangedBy } from '../tenantSettings.js';
 import { assertBindingIntact } from './binding.js';
 import { parseTenantKind, type TenantKind } from '../tenantKind.js';
-import { isNoSignInOrganisation } from './noSignIn.js';
+import { pendingOrganisationFor } from '../signup.js';
 import { bindTenant, type TenantScope } from './scope.js';
 import { FederationNotAvailableError } from './federation.js';
 
@@ -757,12 +757,29 @@ export class TenantDb {
    *
    * It is also what the tenant portal asks to admit a sign-in, so the answer is
    * read from the register each time: null means no tenant may sign in as this
-   * organisation, whether it has no row, or its row carries the mark of a row no
-   * sign-in can reach (`NO_SIGN_IN_ORG_PREFIX`). A database failure rejects; it
-   * is never read as an admission.
+   * organisation, whether it has no row, or its row carries a mark in place of an
+   * organisation: the one no sign-in can reach (`NO_SIGN_IN_ORG_PREFIX`), or a
+   * sign-up's own, which only `scopeForSignup` may look up. A database failure
+   * rejects; it is never read as an admission.
    */
   async scopeForOrganisation(zitadelOrgId: string): Promise<TenantScope | null> {
-    if (isNoSignInOrganisation(zitadelOrgId)) return null;
+    // Every mark holds a colon and no identity-provider organisation id does.
+    if (zitadelOrgId.includes(':')) return null;
+    return this.scopeOfRowNaming(zitadelOrgId);
+  }
+
+  /**
+   * Turns the signed-in person into the tenant they signed up, found by the mark
+   * their own sign-up left on the register row (`pendingOrganisationFor`). It is
+   * there from the sign-up on, whether or not the owner has approved; null once the
+   * sign-up has lapsed or the tenant has been erased, and for anyone who never
+   * signed up. A database failure rejects, as above.
+   */
+  async scopeForSignup(verifiedSubject: string): Promise<TenantScope | null> {
+    return this.scopeOfRowNaming(pendingOrganisationFor(verifiedSubject));
+  }
+
+  private async scopeOfRowNaming(zitadelOrgId: string): Promise<TenantScope | null> {
     const rows = await this.db.transaction(async (tx) => {
       await enterRole(tx, 'portal_tenant');
       await bind(tx, 'portal.organisation_id', zitadelOrgId);

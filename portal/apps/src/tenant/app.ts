@@ -1,9 +1,5 @@
 import type { BlockList } from 'node:net';
-import {
-  CALLBACK_PATH,
-  createTokenVerifier,
-  ROLE_TENANT_ADMIN,
-} from 'ghost-platform-identity/dist/index.js';
+import { CALLBACK_PATH } from 'ghost-platform-identity/dist/index.js';
 import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js';
 import {
   TenantDb,
@@ -18,6 +14,7 @@ import { renderErasure } from '../shell/erasureHtml.js';
 import { escapeHtml } from '../shell/html.js';
 import { renderSupportAccess } from '../shell/supportAccessHtml.js';
 import { createShell } from '../shell/app.js';
+import { createAdmission } from './admission.js';
 import {
   explainerLinks,
   payingOnlyBody,
@@ -41,6 +38,8 @@ export interface TenantPortalOptions {
   /** The portal's own client id; the console's is never given to this application. */
   readonly clientId: string;
   readonly projectId: string;
+  /** The organisation customers sign up into; absent, no customer is admitted by their sign-up. */
+  readonly prospectOrgId?: string;
   readonly publicOrigin: string;
   readonly db: TenantDb;
   readonly secureCookies: boolean;
@@ -78,26 +77,23 @@ export interface TenantPortalOptions {
 }
 
 /**
- * The tenant portal. The tenant comes from the signed-in session's
- * organisation and from nothing else: it is resolved once, at sign-in, into a
- * bound scope kept with the session, and the landing page is rendered from that
- * scope with no access to the request. The tenant's kind (a real tenant or a
+ * The tenant portal. The tenant comes from the signed-in session's identity
+ * and from nothing else (`admission.ts`): it is resolved at sign-in, and again from the
+ * same identity at each request, into a bound scope, and the landing page is rendered
+ * from that scope with no access to the request. The tenant's kind (a real tenant or a
  * demo slot) comes from the same place, its own register row, and is supplied
  * here from `options.db`, so it is not an option a caller can leave out. This
  * module imports only the tenant entry point of the data layer.
  */
 export function createTenantPortal(options: TenantPortalOptions) {
-  const verifier = createTokenVerifier({
+  const admission = createAdmission(options.db, {
     issuer: options.issuer,
     clientId: options.clientId,
-    requiredRole: ROLE_TENANT_ADMIN,
-    // The register decides, at each sign-in: an organisation with no row, or a row
-    // that cannot be signed in to, is refused, and a database failure rejects, which
-    // the verifier turns into a refusal. Nothing is read once at start.
-    allowedOrgIds: async (orgId) => (await options.db.scopeForOrganisation(orgId)) !== null,
+    prospectOrgId: options.prospectOrgId,
     leewaySeconds: 30,
     clock: options.clock,
     fetchKeys: options.fetchKeys,
+    fetch: options.fetch,
   });
   const now = (): Date =>
     new Date((options.clock ?? (() => Math.floor(Date.now() / 1000)))() * 1000);
@@ -153,7 +149,7 @@ export function createTenantPortal(options: TenantPortalOptions) {
     redirectUri: `${options.publicOrigin}${CALLBACK_PATH}`,
     publicOrigin: options.publicOrigin,
     cookiePrefix: 'portal',
-    verifier,
+    verifier: admission.verifier,
     secureCookies: options.secureCookies,
     title: 'TENANT_PORTAL',
     nav: [
@@ -176,7 +172,10 @@ export function createTenantPortal(options: TenantPortalOptions) {
     ...(options.trustedProxies === undefined
       ? {}
       : { clientLimit: { trustedProxies: options.trustedProxies } }),
-    bind: ({ orgId }) => options.db.scopeForOrganisation(orgId),
+    bind: admission.bind,
+    rebindEachRequest: true,
+    // Without this scope the sign-in service gives no address, and no customer is admitted.
+    extraScopes: ['email'],
     landing: async (scope) => {
       const own = await options.db.ownRegistration(scope);
       const id = own ? escapeHtml(own.tenantId) : 'NO_TENANT';

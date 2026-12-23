@@ -93,12 +93,22 @@ No password is shown, and no mail is sent at sign-in. This is off unless
 | `GATE_INVITE_STATE_DIR`           | with the key     | —       | Where the single-use ledger lives. Must outlive the process; refused without the key.                |
 | `GATE_MAIL_PROOF_DIR`             | with the key     | —       | Where `<slot>.mail.json` proofs are read from; refused without the key.                               |
 | `GATE_MAIL_PROOF_MAX_AGE_SECONDS` | no               | `3600`  | Bounded `1`–`86400`. A proof older than this stops counting.                                          |
+| `GATE_TRIAL_PAGE_URL`             | no               | —       | The portal's "Your trial" address. An expired or used link's notice links to it. https only, with no user name, password, query or fragment; a bad value stops the gate at start, naming this variable, not its value. Unset, both notices are as before. |
 
 A link lives at most 900 seconds (a longer claim is refused) and is bound to
 the demo's host. Single use is `usedTokens.md`; the readiness proof is
 `mailProof.md`. The gate only reads the proof: whatever proves that a message
 from the slot's Ghost went through writes `<slot>.mail.json`
 (`{slot, lease, provedAt}`), and it counts only for the slot's current lease.
+
+`test/image/reader-link.image.test.ts` follows a reader's emailed log-in link on a site
+behind the passphrase, before and after the passphrase has been given. Ghost mails a test
+sink there: the mail collector, which delivers a trial's mail only to the address the trial
+was claimed with, is not part of it.
+
+A newsletter's unsubscribe link is behind the passphrase as well: without a gate cookie it shows
+the passphrase page, and a mail program's one-click unsubscribe, which never carries one, gets
+`401`.
 
 `test/image/arrival.image.test.ts` runs the whole arrival against a real Ghost
 from the built image, with a sabotaged ledger and a broken mail path, and scans

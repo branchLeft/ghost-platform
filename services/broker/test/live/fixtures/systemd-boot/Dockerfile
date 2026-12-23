@@ -101,6 +101,7 @@ RUN mkdir -p /etc/branchleft /var/lib/branchleft/broker-slots /var/lib/docker/vo
  && chmod 0640 /etc/branchleft/broker-verify-key.bin \
  && printf '{"slots": [{"host": "proof-leased.demo.trypublicpress.co.uk", "slot": "0", "gate": {"kind": "passphrase", "argon2idHash": "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA"}}]}' > /var/lib/branchleft/broker-slots/slots.json \
  && chown root:root /var/lib/branchleft && chmod 0755 /var/lib/branchleft \
+ && install -d -o root -g root -m 0700 /var/lib/branchleft/demo-occupancy \
  && chown -R broker:broker /var/lib/branchleft/broker-slots \
  && mkdir -p /var/lib/branchleft/demo-gate \
  && install -d -o 1000 -g 1000 -m 0755 /var/lib/branchleft/demo-gate/traffic

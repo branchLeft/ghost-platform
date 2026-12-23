@@ -39,6 +39,7 @@ const handler = createGateHandler({
       }
     : undefined,
   slots,
+  trialPageUrl: config.trialPageUrl,
   leaseOf: createLeaseReader(config.leaseDir),
   signingKey: config.signingKey,
   trafficCounter: config.trafficCounterDir

@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
 import { CALLBACK_PATH } from 'ghost-platform-identity/dist/index.js';
 import {
   ProspectDb,
@@ -10,6 +10,7 @@ import { createPortalPool } from '../shell/pool.js';
 import { createFrontDoor, type FrontDoorSession } from './app.js';
 import { loadFrontDoorConfig } from './config.js';
 import { createFrontDoorSignIn } from './signIn.js';
+import { createRouter } from './router.js';
 import type { LogoVerdictSource } from './logoCheck.js';
 
 const writeLine = (line: string): void => void process.stderr.write(`${line}\n`);
@@ -39,17 +40,18 @@ const frontDoor = createFrontDoor({
   publicOrigin: config.publicOrigin,
   session,
   demo: prospect,
+  acceptsAccount: config.acceptsAccount,
   choices: { themes: CURATED_THEMES, fonts: CURATED_FONTS, outletTypes: CURATED_OUTLET_TYPES },
   logo: { verdicts: noVerdicts },
   onError: writeLine,
 });
 
-/** Sign-in and sign-out belong to the shell; every other path is the front door's. */
-const route = (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-  const path = new URL(request.url ?? '/', config.publicOrigin).pathname;
-  return path === '/login' || path === '/logout' || path === CALLBACK_PATH
-    ? signIn(request, response)
-    : frontDoor(request, response);
-};
+const route = createRouter({
+  publicOrigin: config.publicOrigin,
+  callbackPath: CALLBACK_PATH,
+  signIn,
+  frontDoor,
+  onError: writeLine,
+});
 
 createServer((request, response) => void route(request, response)).listen(config.port);

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import http.client
 import io
 import ipaddress
 import json
@@ -154,13 +155,16 @@ class WildcardSiteTests(unittest.TestCase):
         for slot in ("0", "1"):
             section = "\n".join(slot_section(text, slot))
             with self.subTest(slot=slot):
-                # Three POST matchers: the members import (two) and the theme refusal.
-                self.assertEqual(section.count("method POST"), 3)
+                # Three POST matchers for the members import (two) and the theme refusal,
+                # plus two for each admin row that refuses POST.
+                admin_post_rows = sum("POST" in row.methods for row in rds.DEMO_ADMIN_REFUSALS)
+                self.assertEqual(post_matchers(section), 3 + 2 * admin_post_rows)
                 self.assertIn("respond @membersImportByPath 403", section)
                 self.assertIn("respond @membersImportByPattern 403", section)
                 self.assertIn('>X-Robots-Tag "noindex, nofollow"', section)
                 self.assertIn(f'>Content-Security-Policy-Report-Only "{EDGE["contentSecurityPolicy"]}"', section)
-                self.assertIn("max_size 64MiB", section)
+                self.assertIn("max_size 10MiB", section)
+                self.assertNotIn("max_size 64MiB", section)
                 self.assertIn("uri /__gate/verify", section)
 
     def test_the_only_tls_directive_in_the_output_is_the_wildcard_block(self):
@@ -217,7 +221,8 @@ class MembersUploadTests(unittest.TestCase):
 
     def test_post_is_refused_by_both_matchers(self):
         text = block()
-        self.assertEqual(text.count("method POST"), 3)
+        admin_post_rows = sum("POST" in row.methods for row in rds.DEMO_ADMIN_REFUSALS)
+        self.assertEqual(post_matchers(text), 3 + 2 * admin_post_rows)
         self.assertIn("respond @membersImportByPath 403", text)
         self.assertIn("respond @membersImportByPattern 403", text)
 
@@ -250,9 +255,13 @@ class MembersUploadTests(unittest.TestCase):
     def test_get_is_not_matched(self):
         # The start page is the one route that matches GET and HEAD; the upload
         # refusal's own matchers must not.
-        text = block().replace("method GET HEAD", "")
-        self.assertNotIn("method GET", text)
-        self.assertNotIn("method HEAD", text)
+        text = block()
+        for name in ("@membersImportByPath {", "@membersImportByPattern {"):
+            with self.subTest(matcher=name):
+                body = text.split(name)[1].split("}")[0]
+                self.assertIn("method POST", body)
+                self.assertNotIn("GET", body)
+                self.assertNotIn("HEAD", body)
 
 
 class ThemeInstallTests(unittest.TestCase):
@@ -307,6 +316,224 @@ class ThemeInstallTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertNotIn(path, self.TENANT_EDGE_GLOBS)
+
+
+A = rds.AdminRefusal
+# The listed rows, in order. A row removed from DEMO_ADMIN_REFUSALS turns
+# test_the_rows_are_the_listed_addresses red.
+EXPECTED_ADMIN_REFUSALS = (
+    A("db-content", ("GET", "POST"), "/db"),
+    A("posts-csv-import", ("POST",), "/posts/upload"),
+    A("routes-file-upload", ("POST",), "/settings/routes/yaml"),
+    A("redirects-file-upload", ("POST",), "/redirects/upload"),
+    A("integrations", ("POST", "PUT", "DELETE"), "/integrations"),
+    A("integration", ("POST", "PUT", "DELETE"), "/integrations/*"),
+    A("integration-api-key-refresh", ("POST",), "/integrations/*/api_key/*/refresh"),
+    A("webhooks", ("POST", "PUT", "DELETE"), "/webhooks"),
+    A("webhook", ("POST", "PUT", "DELETE"), "/webhooks/*"),
+    A("db-media-inline", ("POST",), "/db/media/inline"),
+    A("db-delete-all", ("DELETE",), "/db"),
+    A("db-backup", ("POST",), "/db/backup"),
+    A("exports", ("POST", "GET"), "/exports"),
+    A("exports-download", ("POST", "GET"), "/exports/download"),
+    A("slack-test", ("POST",), "/slack/test"),
+    A("members-stripe-connect", ("GET",), "/members/stripe_connect"),
+)
+ROUTE_FIXTURE = pathlib.Path(__file__).parent / "ghost-admin-routes-v6.78.0.txt"
+# Method and address pairs the listed rows name that Ghost does not route.
+# They are refused as listed; this set keeps the fixture test honest about them.
+NOT_GHOST_ROUTES = {
+    ("PUT", "/integrations"), ("DELETE", "/integrations"), ("POST", "/integrations/*"),
+    ("PUT", "/webhooks"), ("DELETE", "/webhooks"), ("POST", "/webhooks/*"),
+    ("GET", "/exports"), ("POST", "/exports/download"),
+}
+ADMIN_MATCHER = "@adminRefusal"
+ADMIN_ROOTS = ("/ghost/api/admin", "/ghost/api/v4/admin", "/ghost/api/canary/admin")
+
+
+def ghost_routes() -> set[tuple[str, str]]:
+    """(method, path) pairs from the committed Ghost v6.78.0 route fixture, with
+    Express's :name segments written as *."""
+    routes: set[tuple[str, str]] = set()
+    for line in ROUTE_FIXTURE.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        method, path = line.split(" ", 1)
+        routes.add((method, re.sub(r":[A-Za-z_]+", "*", path)))
+    return routes
+
+
+def respond_matchers(text: str) -> dict[str, tuple[list[str] | None, list[str], list[str]]]:
+    """Each named matcher that is followed by a 403, as (methods, globs, regexps).
+    Methods None means every method."""
+    found: dict[str, list[Any]] = {}
+    current: str | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if current is None:
+            if line.startswith("@") and line.endswith("{"):
+                current = line.split()[0]
+                found[current] = [None, [], []]
+            continue
+        if line == "}":
+            current = None
+        elif line.startswith("method "):
+            found[current][0] = line.split()[1:]
+        elif line.startswith("path_regexp "):
+            found[current][2].append(line[len("path_regexp "):])
+        elif line.startswith("path "):
+            found[current][1].extend(line.split()[1:])
+    return {name: (v[0], v[1], v[2]) for name, v in found.items() if f"respond {name} 403" in text}
+
+
+def refused(text: str, method: str, path: str, prefix: str = "@") -> bool:
+    """Whether a 403 matcher with this prefix answers the request. Caddy's `path`
+    is a case-insensitive whole-path match where `*` spans any text; regexps are
+    searched as written."""
+    for name, (methods, globs, regexps) in respond_matchers(text).items():
+        if not name.startswith(prefix):
+            continue
+        if methods is not None and method not in methods:
+            continue
+        if any(re.fullmatch(".*".join(re.escape(p) for p in g.split("*")), path, re.IGNORECASE)
+               for g in globs):
+            return True
+        if any(re.search(p, path) for p in regexps):
+            return True
+    return False
+
+
+def post_matchers(text: str) -> int:
+    """How many matcher lines list POST among their methods, wherever it sits in the list."""
+    return sum(1 for line in text.splitlines()
+               if line.strip().startswith("method ") and "POST" in line.split()[1:])
+
+
+def expected_methods(row: rds.AdminRefusal) -> tuple[str, ...]:
+    """The methods a row must refuse. Written out here, not read from the renderer:
+    Ghost runs a GET route's handler for a HEAD."""
+    return (*row.methods, "HEAD") if "GET" in row.methods else row.methods
+
+
+def listed_addresses(path: str) -> list[str]:
+    """Concrete requests for one row's path: each root (plain and versioned),
+    with and without a trailing slash, in lower and upper case."""
+    concrete = path.replace("*", "abc")
+    out = []
+    for root in ADMIN_ROOTS:
+        for tail in ("", "/"):
+            address = root + concrete + tail
+            out += [address, address.upper()]
+    return out
+
+
+class AdminRefusalTests(unittest.TestCase):
+    """The Ghost Admin API addresses refused on every demo site.
+    Asserted on the rendered text, as the members and theme refusals are."""
+
+    def setUp(self):
+        self.text = caddyfile()
+
+    def test_the_rows_are_the_listed_addresses(self):
+        self.assertEqual(rds.DEMO_ADMIN_REFUSALS, EXPECTED_ADMIN_REFUSALS)
+
+    def test_every_listed_address_with_every_listed_method_is_refused(self):
+        for row in EXPECTED_ADMIN_REFUSALS:
+            for method in expected_methods(row):
+                for address in listed_addresses(row.path):
+                    with self.subTest(row=row.name, method=method, address=address):
+                        self.assertTrue(refused(self.text, method, address, prefix=ADMIN_MATCHER))
+
+    def test_the_pattern_alone_covers_every_listed_address(self):
+        # The globs cover the same addresses, so the test above stays green with a
+        # broken pattern. The pattern reads the path as received, the globs do not.
+        patterns = {name: regexps for name, (_methods, _globs, regexps)
+                    in respond_matchers(self.text).items()
+                    if name.startswith(ADMIN_MATCHER) and name.endswith("ByPattern")}
+        self.assertEqual(len(patterns), len(EXPECTED_ADMIN_REFUSALS))
+        for index, row in enumerate(EXPECTED_ADMIN_REFUSALS, start=1):
+            (pattern,) = patterns[f"{ADMIN_MATCHER}{index}ByPattern"]
+            for address in listed_addresses(row.path):
+                with self.subTest(row=row.name, address=address):
+                    self.assertRegex(address, pattern)
+
+    def test_an_unlisted_method_on_a_listed_path_passes(self):
+        for method, address in (
+            ("GET", "/ghost/api/admin/posts/upload"),
+            ("PUT", "/ghost/api/admin/db/"),
+            ("PATCH", "/ghost/api/admin/integrations/abc"),
+            ("GET", "/ghost/api/admin/webhooks/abc"),
+            ("POST", "/ghost/api/admin/members/stripe_connect"),
+            ("HEAD", "/ghost/api/admin/posts/upload"),
+        ):
+            with self.subTest(method=method, address=address):
+                self.assertFalse(refused(self.text, method, address))
+
+    def test_kept_open_addresses_pass(self):
+        for method, address in (
+            ("GET", "/ghost/api/admin/integrations/"),
+            ("GET", "/ghost/api/admin/integrations/abc"),
+            ("GET", "/ghost/api/admin/webhooks"),
+            ("GET", "/ghost/api/admin/posts/export/"),
+            ("GET", "/ghost/api/admin/members/upload/"),
+            ("GET", "/ghost/api/admin/settings/"),
+            ("GET", "/ghost/api/admin/settings/routes/yaml"),
+            ("GET", "/ghost/api/admin/oembed"),
+        ):
+            with self.subTest(method=method, address=address):
+                self.assertFalse(refused(self.text, method, address))
+
+    def test_ordinary_admin_work_passes(self):
+        for method, address in (
+            ("POST", "/ghost/api/admin/posts/"),
+            ("POST", "/ghost/api/admin/images/upload/"),
+            ("POST", "/ghost/api/admin/session/"),
+            ("GET", "/ghost/api/admin/settings/"),
+        ):
+            with self.subTest(method=method, address=address):
+                self.assertFalse(refused(self.text, method, address))
+
+    def test_a_path_must_match_whole(self):
+        for method, address in (
+            ("POST", "/ghost/api/admin/integrations-foo"),
+            ("POST", "/ghost/api/admin/posts/uploads"),
+            ("POST", "/ghost/api/admin/webhooks2"),
+            ("POST", "/ghost/api/admin/db/media/inlinex"),
+            ("DELETE", "/ghost/api/admin/db/backups"),
+            ("GET", "/ghost/api/admin/exports/downloadx"),
+        ):
+            with self.subTest(method=method, address=address):
+                self.assertFalse(refused(self.text, method, address))
+
+    def test_the_refusals_sit_after_forward_auth_and_before_the_upstream(self):
+        lines = [line.strip() for line in slot_section(caddyfile(), "0")]
+        refusal_lines = [
+            i for i, line in enumerate(lines) if line.startswith(f"respond {ADMIN_MATCHER}")
+        ]
+        self.assertEqual(len(refusal_lines), 2 * len(EXPECTED_ADMIN_REFUSALS))
+        auth = next(i for i, line in enumerate(lines) if line.startswith("forward_auth"))
+        upstream = lines.index("import slot0-upstream")
+        self.assertLess(auth, min(refusal_lines))
+        self.assertLess(max(refusal_lines), upstream)
+
+    def test_the_fixture_has_every_listed_address(self):
+        paths = {path for _method, path in ghost_routes()}
+        for row in EXPECTED_ADMIN_REFUSALS:
+            with self.subTest(row=row.name):
+                self.assertIn(row.path, paths)
+
+    def test_each_listed_method_is_a_ghost_route_or_named_as_not_one(self):
+        routes = ghost_routes()
+        for row in EXPECTED_ADMIN_REFUSALS:
+            for method in row.methods:
+                with self.subTest(row=row.name, method=method):
+                    pair = (method, row.path)
+                    self.assertTrue(pair in routes or pair in NOT_GHOST_ROUTES)
+        for pair in NOT_GHOST_ROUTES:
+            with self.subTest(pair=pair):
+                self.assertNotIn(pair, routes)
+
+
 
 
 class UploadGuardTests(unittest.TestCase):
@@ -447,8 +674,33 @@ class HeaderTests(unittest.TestCase):
         with self.assertRaises(rds.InvalidEdgeBlock):
             block(contentSecurityPolicy='default-src "x"')
 
-    def test_body_limit_is_carried(self):
-        self.assertIn("max_size 64MiB", block())
+    def test_a_demo_body_limit_of_64_mib_is_capped_at_10_mib(self):
+        self.assertEqual(EDGE["requestBodyMaxSize"], "64MiB")
+        self.assertIn("\t\tmax_size 10MiB\n", block())
+        self.assertNotIn("64MiB", block())
+
+    def test_a_smaller_body_limit_is_kept_as_the_descriptor_gave_it(self):
+        self.assertIn("\t\tmax_size 5MiB\n", block(requestBodyMaxSize="5MiB"))
+        self.assertIn("\t\tmax_size 9MB\n", block(requestBodyMaxSize="9MB"))
+
+    def test_a_decimal_limit_of_ten_mb_is_below_ten_mib_and_kept(self):
+        self.assertIn("\t\tmax_size 10MB\n", block(requestBodyMaxSize="10MB"))
+
+    def test_an_unreadable_body_limit_is_refused(self):
+        for bad in ("64 MiB", "big", "", None, 10485760):
+            with self.subTest(bad=bad):
+                with self.assertRaises(rds.InvalidEdgeBlock):
+                    block(requestBodyMaxSize=bad)
+
+    def test_a_body_limit_of_zero_is_refused(self):
+        for bad in ("0", "0MiB", "000KB"):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(rds.InvalidEdgeBlock, "no limit"):
+                    block(requestBodyMaxSize=bad)
+
+    def test_the_demo_limit_is_ten_mib(self):
+        self.assertEqual(rds.DEMO_BODY_LIMIT, "10MiB")
+        self.assertEqual(rds.body_limit_bytes(rds.DEMO_BODY_LIMIT), 10 * 1024 * 1024)
 
 
 class HealthTests(unittest.TestCase):
@@ -933,6 +1185,180 @@ class FederationCaddyTests(unittest.TestCase):
             except OSError:
                 time.sleep(0.5)
         raise AssertionError("the Caddy did not start listening")
+
+
+def _dial_addresses(node: Any) -> set[str]:
+    """Every `dial` address in an adapted config, at any depth."""
+    found: set[str] = set()
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "dial" and isinstance(value, str):
+                found.add(value)
+            else:
+                found |= _dial_addresses(value)
+    elif isinstance(node, list):
+        for item in node:
+            found |= _dial_addresses(item)
+    return found
+
+
+def _health_addresses(node: Any) -> set[str]:
+    """Every address an active health check in an adapted config asks: the host of
+    each upstream with the check's own `port`, which no `dial` names."""
+    found: set[str] = set()
+    if isinstance(node, dict):
+        port = node.get("health_checks", {}).get("active", {}).get("port")
+        if port:
+            for upstream in node.get("upstreams", []):
+                found.add(f"{upstream['dial'].rpartition(':')[0]}:{port}")
+        for value in node.values():
+            found |= _health_addresses(value)
+    elif isinstance(node, list):
+        for item in node:
+            found |= _health_addresses(item)
+    return found
+
+
+def _body_limits(node: Any) -> list[int]:
+    """The byte count of every request-body limit in an adapted config."""
+    if isinstance(node, list):
+        return [limit for item in node for limit in _body_limits(item)]
+    if not isinstance(node, dict):
+        return []
+    own = [node.get("max_size", 0)] if node.get("handler") == "request_body" else []
+    return own + [limit for value in node.values() for limit in _body_limits(value)]
+
+
+def _stub_server(listen: str, body: str) -> dict[str, Any]:
+    """A server that answers 200 with `body` to every request. It stands in for the
+    gate's verify address or the Ghost upstream, in the same container as Caddy."""
+    return {
+        "listen": [listen],
+        "automatic_https": {"disable": True},
+        "routes": [{"handle": [{"handler": "static_response", "status_code": "200", "body": body}]}],
+    }
+
+
+class AdminRefusalCaddyTests(unittest.TestCase):
+    """The Admin API refusals on a running Caddy. The gate and the Ghost upstream
+    are answered by stubs in the same Caddy config: the gate with GATE-OK, the
+    upstream with REACHED-GHOST. A refused request is answered 403 and its body is
+    never REACHED-GHOST. Requests go out raw (http.client), so nothing is tidied
+    before Caddy sees it. Needs CADDY_BIN or Docker with the Caddy image; it fails
+    rather than skips."""
+
+    REACHED = "REACHED-GHOST"
+    SPELLINGS = (
+        ("DELETE", "/GHOST/API/ADMIN/DB/", "upper case"),
+        ("DELETE", "/ghost/api/admin//db/", "doubled slash"),
+        ("DELETE", "//ghost/api/admin/db/", "doubled slash before the prefix"),
+        ("DELETE", "/ghost/api/admin/%64b/", "percent-encoded letter"),
+        ("DELETE", "/ghost/api/admin/x/../db/", "dot segment"),
+        ("POST", "/GHOST/API/ADMIN/INTEGRATIONS/", "upper case"),
+        ("POST", "/ghost/api/admin//integrations/", "doubled slash"),
+        ("POST", "//ghost/api/admin/integrations/", "doubled slash before the prefix"),
+        ("POST", "/ghost/api/admin/%69ntegrations/", "percent-encoded letter"),
+        ("POST", "/ghost/api/admin/x/../integrations/", "dot segment"),
+    )
+    PASSED_ON = (
+        ("GET", "/ghost/api/admin/integrations/"),
+        ("GET", "/ghost/api/admin/integrations/abc"),
+        ("GET", "/ghost/api/admin/webhooks"),
+        ("GET", "/ghost/api/admin/posts/export/"),
+        ("GET", "/ghost/api/admin/members/upload/"),
+        ("GET", "/ghost/api/admin/settings/"),
+        ("GET", "/ghost/api/admin/oembed"),
+        ("POST", "/ghost/api/admin/posts/"),
+        ("POST", "/ghost/api/admin/images/upload/"),
+        ("POST", "/ghost/api/admin/session/"),
+        ("PUT", "/ghost/api/admin/db/"),
+        ("GET", "/ghost/api/admin/posts/upload"),
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.host = rds._slot_host(EDGE, BASE)
+        config = copy.deepcopy(caddy_adapt(caddyfile()))
+        cls.body_limits = _body_limits(config)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            cls.port = sock.getsockname()[1]
+        listen = f":{cls.port}" if CADDY_BIN else f":{CONTAINER_PORT}"
+        servers = config["apps"]["http"]["servers"]
+        for server in servers.values():
+            server["listen"] = [listen]
+            server["automatic_https"] = {"disable": True}
+        for index, address in enumerate(sorted(_dial_addresses(config))):
+            body = "GATE-OK" if address == rds.GATE_UPSTREAM else cls.REACHED
+            servers[f"stub{index}"] = _stub_server(address, body)
+        # Without an answer here Caddy takes the slot for down and answers 503.
+        for index, address in enumerate(sorted(_health_addresses(config))):
+            servers[f"health{index}"] = _stub_server(address, "HEALTHY")
+        cls._serving = contextlib.ExitStack()
+        cls._serving.enter_context(caddy_serving(config, cls.port))
+        cls._wait_until_forwarding()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._serving.close()
+
+    @classmethod
+    def _wait_until_forwarding(cls) -> None:
+        """Until an ordinary request reaches the stub, so past the first health check."""
+        deadline = time.monotonic() + 30
+        last: object = None
+        while time.monotonic() < deadline:
+            try:
+                last = cls._send("GET", "/ghost/api/admin/settings/")
+                if last == (200, cls.REACHED):
+                    return
+            except OSError as error:
+                last = error
+            time.sleep(0.5)
+        raise AssertionError(f"the Caddy did not start forwarding: {last}")
+
+    @classmethod
+    def _send(cls, method: str, raw_path: str) -> tuple[int, str]:
+        connection = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=10)
+        try:
+            connection.putrequest(method, raw_path, skip_host=True, skip_accept_encoding=True)
+            connection.putheader("Host", cls.host)
+            connection.endheaders()
+            response = connection.getresponse()
+            return response.status, response.read().decode("utf-8", "replace")
+        finally:
+            connection.close()
+
+    def test_caddy_reads_every_body_limit_as_ten_mebibytes_or_less(self):
+        self.assertIn(10 * 1024 * 1024, self.body_limits)
+        for limit in self.body_limits:
+            self.assertGreater(limit, 0)
+            self.assertLessEqual(limit, 10 * 1024 * 1024)
+
+    def test_every_listed_row_and_method_is_refused_and_never_reaches_ghost(self):
+        for row in rds.DEMO_ADMIN_REFUSALS:
+            for method in expected_methods(row):
+                for root in ("/ghost/api/admin", "/ghost/api/v4/admin"):
+                    for tail in ("", "/"):
+                        path = root + row.path.replace("*", "abc") + tail
+                        with self.subTest(row=row.name, method=method, path=path):
+                            status, body = self._send(method, path)
+                            self.assertEqual(status, 403)
+                            self.assertNotIn(self.REACHED, body)
+
+    def test_spellings_of_the_db_and_integrations_addresses_are_refused(self):
+        for method, path, reason in self.SPELLINGS:
+            with self.subTest(spelling=reason, method=method, path=path):
+                status, body = self._send(method, path)
+                self.assertEqual(status, 403)
+                self.assertNotIn(self.REACHED, body)
+
+    def test_kept_open_and_ordinary_admin_work_reaches_ghost(self):
+        for method, path in self.PASSED_ON:
+            with self.subTest(method=method, path=path):
+                status, body = self._send(method, path)
+                self.assertEqual(status, 200)
+                self.assertEqual(body, self.REACHED)
 
 
 if __name__ == "__main__":

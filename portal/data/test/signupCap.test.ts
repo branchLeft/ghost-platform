@@ -9,10 +9,12 @@ import { createFixture, type Fixture } from './helpers.js';
 
 const CAP = 500;
 const MIGRATION = readFileSync(
-  new URL('../drizzle/0029_tenant_signup.sql', import.meta.url),
+  new URL('../drizzle/0033_signup_reserved_name.sql', import.meta.url),
   'utf8'
 );
-const FUNCTION_TEXT = /CREATE FUNCTION portal\.accept_signup[\s\S]*?\n\$\$;/.exec(MIGRATION)?.[0];
+const FUNCTION_TEXT = /CREATE (?:OR REPLACE )?FUNCTION portal\.accept_signup[\s\S]*?\n\$\$;/.exec(
+  MIGRATION
+)?.[0];
 const CAP_CHECK = 'IF v_unapproved >= signup_cap THEN';
 const LOCK = "PERFORM pg_advisory_xact_lock(hashtextextended('portal.accept_signup', 0));";
 
