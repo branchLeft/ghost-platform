@@ -59,6 +59,8 @@ import {
   tenantHistory,
   tenantRegister,
   approval,
+  demoSlotBinding,
+  demoUpgradeHold,
 } from '../schema.js';
 import { InvalidApprovalError, parseApproval, type RecordedApproval } from '../approvals.js';
 import {
@@ -290,6 +292,19 @@ export interface ApprovedAndPlaced {
   readonly approval: RecordedApproval;
   readonly placement: TenantPlacement | null;
   readonly facts: ProvisioningFacts | null;
+}
+
+/** One open upgrade hold, as the owner's list shows it (issue #6006). */
+export interface OpenHold {
+  readonly holdId: string;
+  readonly demoId: string;
+  readonly tenantId: string;
+  /** The tenant's name, or null where it has none yet. */
+  readonly customer: string | null;
+  /** The trial's slot, or null where none is bound. */
+  readonly slot: number | null;
+  /** When the customer asked. */
+  readonly askedAt: Date;
 }
 
 /** One reason the owner's approval cannot go through yet. */
@@ -1331,6 +1346,53 @@ export class OwnerDb {
    * destroyed first, then the rest, each group oldest first. The console's
    * read; it has no paging.
    */
+  /**
+   * Every open upgrade hold, oldest first, with its customer's name, the trial's slot and the time it was
+   * asked for (issue #6006). Read only: the owner sees a hold and cannot change one.
+   */
+  async openHolds(): Promise<OpenHold[]> {
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({
+          holdId: demoUpgradeHold.holdId,
+          demoId: demoUpgradeHold.demoId,
+          tenantId: demoUpgradeHold.tenantId,
+          kind: demoUpgradeHold.kind,
+          recordedAt: demoUpgradeHold.recordedAt,
+        })
+        .from(demoUpgradeHold);
+      const released = new Set(rows.filter((r) => r.kind === 'released').map((r) => r.holdId));
+      const open = rows
+        .filter((r) => r.kind === 'held' && !released.has(r.holdId))
+        .sort(
+          (a, b) =>
+            a.recordedAt.getTime() - b.recordedAt.getTime() ||
+            (a.holdId < b.holdId ? -1 : a.holdId > b.holdId ? 1 : 0)
+        );
+      if (open.length === 0) return [];
+      const tenantIds = open.map((r) => r.tenantId);
+      const demoIds = open.map((r) => r.demoId);
+      const names = await tx
+        .select({ tenantId: tenantRegister.tenantId, tenantName: tenantRegister.tenantName })
+        .from(tenantRegister)
+        .where(inArray(tenantRegister.tenantId, tenantIds));
+      const slots = await tx
+        .select({ demoId: demoSlotBinding.demoId, slot: demoSlotBinding.slot })
+        .from(demoSlotBinding)
+        .where(inArray(demoSlotBinding.demoId, demoIds));
+      const nameOf = new Map(names.map((n) => [n.tenantId, n.tenantName]));
+      const slotOf = new Map(slots.map((s) => [s.demoId, s.slot]));
+      return open.map((r) => ({
+        holdId: r.holdId,
+        demoId: r.demoId,
+        tenantId: r.tenantId,
+        customer: nameOf.get(r.tenantId) ?? null,
+        slot: slotOf.get(r.demoId) ?? null,
+        askedAt: r.recordedAt,
+      }));
+    });
+  }
+
   async listErasureRequests(): Promise<ErasureRequestView[]> {
     return this.run(async (tx) => {
       const rows = await tx

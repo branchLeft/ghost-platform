@@ -16,6 +16,7 @@ import { createDeparturesScreen, DEPARTURES_PATH } from './departuresScreen.js';
 import { createBillingScreen } from './billingScreen.js';
 import { createDocumentsScreen } from './documentsScreen.js';
 import { createSettingsScreen } from './settingsScreen.js';
+import { createHoldsScreen } from './holdsScreen.js';
 import {
   approvalRecorder,
   createRequestsScreen,
@@ -118,6 +119,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
   const billing = createBillingScreen(options.db, options.ownerOrgId, options.onError);
   const settings = createSettingsScreen(options.db, options.ownerOrgId, options.onError);
+  const holds = createHoldsScreen(options.db);
   // An approval the API accepted but the database write lost is written again when the owner
   // opens either list (and on the timer in main.ts): see approvalReconcile.ts.
   const reconciler =
@@ -167,6 +169,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...departures.nav,
       ...documents.nav,
       ...billing.nav,
+      ...holds.nav,
       ...settings.nav,
     ],
     pages: {
@@ -175,6 +178,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       ...reconciling(departures.pages, [DEPARTURES_PATH]),
       ...documents.pages,
       ...billing.pages,
+      ...holds.pages,
       ...settings.pages,
     },
     formLimits: documents.formLimits,

@@ -282,3 +282,5 @@ GRANT SELECT ("hold_id", "demo_id", "kind") ON "portal"."demo_upgrade_hold" TO p
 GRANT SELECT ("hold_id", "demo_id", "tenant_id", "kind", "recorded_at") ON "portal"."demo_upgrade_hold" TO portal_owner;--> statement-breakpoint
 DROP POLICY IF EXISTS "owner_read" ON "portal"."demo_upgrade_hold";--> statement-breakpoint
 CREATE POLICY "owner_read" ON "portal"."demo_upgrade_hold" AS PERMISSIVE FOR SELECT TO portal_owner USING (true);
+-- The owner's list of open holds (issue #6006) shows each trial's slot: the owner reads the slot and the demo only.
+GRANT SELECT ("demo_id", "slot") ON "portal"."demo_slot_binding" TO portal_owner;

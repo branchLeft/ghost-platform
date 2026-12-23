@@ -5,7 +5,13 @@ import { ProspectDb } from '../src/prospect/index.js';
 import { TenantDb } from '../src/tenant/session.js';
 import { bindTenant } from '../src/tenant/scope.js';
 import { ProvisionerDb } from '../src/provisioner/index.js';
-import { demoStateEvent, demoUpgradeHold, tenantRegister } from '../src/schema.js';
+import {
+  demoSlotBinding,
+  demoStateEvent,
+  demoUpgradeHold,
+  tenantRegister,
+} from '../src/schema.js';
+import { OwnerDb } from '../src/owner/index.js';
 import { UpgradeHoldRefusedError } from '../src/upgradeHold.js';
 import { DemoEndHeldError } from '../src/demoEnd.js';
 import { newAccount, createFixture, type Fixture } from './helpers.js';
@@ -198,6 +204,43 @@ describe('the hold ends only by a named reason', () => {
         'promotion-recorded' as 'controller-not-recorded'
       )
     ).rejects.toThrow();
+  });
+});
+
+describe('the owner lists every open hold, oldest first (issue #6006)', () => {
+  it('lists each open hold with its customer, slot and time, oldest first, and leaves out a released one', async () => {
+    const owner = new OwnerDb(fx.owner);
+    const first = await trialWithTermStartedDaysAgo(1);
+    const second = await trialWithTermStartedDaysAgo(1);
+    const third = await trialWithTermStartedDaysAgo(1);
+    await fx.adminDb.update(tenantRegister).set({ tenantName: 'held-alpha' }).where(eq(tenantRegister.tenantId, first.tenantId));
+    await fx.adminDb.update(tenantRegister).set({ tenantName: 'held-beta' }).where(eq(tenantRegister.tenantId, second.tenantId));
+    await fx.adminDb.insert(demoSlotBinding).values({ demoId: first.demoId, slot: 3 });
+    // A pause between the presses: the time is kept to the millisecond, so two in one millisecond would tie.
+    const firstHold = await holdOf(first.demoId, first.tenantId);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const secondHold = await holdOf(second.demoId, second.tenantId);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const thirdHold = await holdOf(third.demoId, third.tenantId);
+    await fx.adminDb.insert(demoUpgradeHold).values({
+      holdEventId: randomUUID(),
+      holdId: thirdHold,
+      demoId: third.demoId,
+      tenantId: third.tenantId,
+      kind: 'released',
+      reason: 'controller-not-recorded',
+    });
+    // Earlier tests in this file leave their own open holds: the list is checked for this test's rows,
+    // and for its order over the whole list.
+    const list = await owner.openHolds();
+    const mine = new Set([firstHold, secondHold, thirdHold]);
+    const ours = list.filter((h) => mine.has(h.holdId));
+    expect(ours.map((h) => h.holdId)).toEqual([firstHold, secondHold]);
+    expect(ours[0]).toMatchObject({ customer: 'held-alpha', slot: 3, demoId: first.demoId });
+    expect(ours[0]?.askedAt).toBeInstanceOf(Date);
+    expect(ours[1]).toMatchObject({ customer: 'held-beta', slot: null });
+    const times = list.map((h) => h.askedAt.getTime());
+    expect([...times].sort((a, b) => a - b)).toEqual(times);
   });
 });
 

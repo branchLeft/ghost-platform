@@ -1147,6 +1147,10 @@ export function manifest(major: number, database: string): readonly ManifestObje
             },
           ],
         },
+        {
+          since: DEMO_HOLD,
+          grants: [{ grantee: 'ownerRole', privileges: ['SELECT'], columns: ['demo_id', 'slot'] }],
+        },
       ],
     },
     // ProspectDb.submit inserts. ProspectDb.ownRequest reads once the status
