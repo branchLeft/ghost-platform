@@ -30,7 +30,12 @@ const fixtures = [
 ] as const;
 
 const MANAGED: CodeInjectionSpec = { kind: 'managed', head: '<script>1</script>', foot: 'x' };
-const GRANTED: CodeInjectionSpec = { kind: 'granted', by: 'support', reason: 'ticket', until: null };
+const GRANTED: CodeInjectionSpec = {
+  kind: 'granted',
+  by: 'support',
+  reason: 'ticket',
+  until: null,
+};
 
 function environmentWith(
   base: TenantDescriptor,
@@ -79,13 +84,16 @@ describe('code-injection override — tenantEnvironment()', () => {
 });
 
 describe('code-injection override — render()', () => {
-  it.each(fixtures)('writes both keys as quoted empty strings into compose.yml for a %s', (_l, fx) => {
-    const descriptor = validate(fx(), TEST_ZONES);
-    const compose = render(descriptor, TEST_ZONES).find((a) => a.path === 'compose.yml');
-    expect(compose).toBeDefined();
-    // Two colours, each block carries both keys as ''. Never null, never bare.
-    expect(compose!.content.match(new RegExp(`      ${HEAD}: ''\n`, 'g'))).toHaveLength(2);
-    expect(compose!.content.match(new RegExp(`      ${FOOT}: ''\n`, 'g'))).toHaveLength(2);
-    expect(compose!.content).not.toMatch(new RegExp(`${HEAD}: (null|~|$)`, 'm'));
-  });
+  it.each(fixtures)(
+    'writes both keys as quoted empty strings into compose.yml for a %s',
+    (_l, fx) => {
+      const descriptor = validate(fx(), TEST_ZONES);
+      const compose = render(descriptor, TEST_ZONES).find((a) => a.path === 'compose.yml');
+      expect(compose).toBeDefined();
+      // Two colours, each block carries both keys as ''. Never null, never bare.
+      expect(compose!.content.match(new RegExp(`      ${HEAD}: ''\n`, 'g'))).toHaveLength(2);
+      expect(compose!.content.match(new RegExp(`      ${FOOT}: ''\n`, 'g'))).toHaveLength(2);
+      expect(compose!.content).not.toMatch(new RegExp(`${HEAD}: (null|~|$)`, 'm'));
+    }
+  );
 });
