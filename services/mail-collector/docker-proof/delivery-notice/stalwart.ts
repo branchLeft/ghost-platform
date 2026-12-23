@@ -132,6 +132,17 @@ export const STDOUT_TRACER: Args = {
   eventsPolicy: 'exclude',
 };
 
+/**
+ * Offers DSN on the submission port to every client, logged in or not. Stalwart's
+ * own default offers it only after login, and the collector's SMTP library reads
+ * the offer from the greeting before it logs in, so under the default it leaves
+ * the NOTIFY request out and no success report is ever written.
+ */
+export const DSN_ON_SUBMISSION: Args = {
+  match: { '0': { if: 'local_port == 587', then: 'true' } },
+  else: 'false',
+};
+
 /** The STARTTLS submission listener, as configure_stalwart.py creates it. */
 export const SUBMISSION_LISTENER: Args = {
   name: 'submission',
