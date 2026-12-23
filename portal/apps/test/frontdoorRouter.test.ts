@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect, type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createFrontDoor } from '../src/frontdoor/app.js';
+import { refusalPage } from '../src/frontdoor/refusalPage.js';
 import { createRouter } from '../src/frontdoor/router.js';
 
 const PUBLIC_ORIGIN = 'https://front.example.test';
@@ -11,8 +12,8 @@ let server: Server;
 let port: number;
 const errors: string[] = [];
 
-/** Sends raw bytes over a plain socket and returns the status line's code and the body text. */
-function exchange(payload: string): Promise<{ status: number; body: string }> {
+/** Sends raw bytes over a plain socket and returns the status line's code, the headers and the body. */
+function exchange(payload: string): Promise<{ status: number; head: string; body: string }> {
   return new Promise((resolve, reject) => {
     const socket = connect(port, '127.0.0.1');
     let data = '';
@@ -24,8 +25,8 @@ function exchange(payload: string): Promise<{ status: number; body: string }> {
     socket.on('error', reject);
     socket.on('close', () => {
       const split = data.indexOf('\r\n\r\n');
-      const status = Number(data.slice(0, split).split(' ')[1]);
-      resolve({ status, body: data.slice(split + 4) });
+      const head = data.slice(0, split);
+      resolve({ status: Number(head.split(' ')[1]), head, body: data.slice(split + 4) });
     });
     socket.write(payload);
   });
@@ -45,11 +46,13 @@ beforeAll(async () => {
     ...{ acceptsAccount: () => false },
     choices: { themes: [], fonts: [], outletTypes: [], platforms: [], logos: false },
     logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
+    limits: { account: () => 'store', signup: () => ({ giveBack: () => undefined }) },
   });
   const route = createRouter({
     publicOrigin: PUBLIC_ORIGIN,
     callbackPath: CALLBACK_PATH,
-    signIn: (_request: IncomingMessage, response: ServerResponse) => {
+    signIn: (request: IncomingMessage, response: ServerResponse) => {
+      if (request.url === '/logout') return Promise.reject(new TypeError('NOT_FOR_THE_LOG'));
       response.writeHead(200, { 'content-type': 'text/plain' });
       response.end('SIGN_IN');
       return Promise.resolve();
@@ -70,7 +73,8 @@ describe('front door routing survives a malformed request address', () => {
   it('answers the raw line GET //[ with 400, then still answers GET /healthz with 200', async () => {
     const bad = await exchange('GET //[ HTTP/1.1\r\nHost: front\r\nConnection: close\r\n\r\n');
     expect(bad.status).toBe(400);
-    expect(bad.body).toContain('BAD_REQUEST');
+    expect(bad.body).toContain(refusalPage('BAD_REQUEST'));
+    expect(bad.head).toMatch(/content-security-policy: /i);
 
     const healthy = await exchange(
       'GET /healthz HTTP/1.1\r\nHost: front\r\nConnection: close\r\n\r\n'
@@ -84,5 +88,14 @@ describe('front door routing survives a malformed request address', () => {
     expect(login.status).toBe(200);
     expect(login.body).toContain('SIGN_IN');
     expect(errors).toEqual([]);
+  });
+
+  it('answers a failure with the page, and logs only the name of the error', async () => {
+    const failed = await exchange(
+      'GET /logout HTTP/1.1\r\nHost: front\r\nConnection: close\r\n\r\n'
+    );
+    expect(failed.status).toBe(500);
+    expect(failed.body).toContain(refusalPage('FAILED'));
+    expect(errors).toEqual(['frontdoor.route TypeError']);
   });
 });

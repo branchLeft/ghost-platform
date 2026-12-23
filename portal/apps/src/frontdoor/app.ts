@@ -66,7 +66,8 @@ function send(
   response.end(body);
 }
 
-const refuse = (response: ServerResponse, status: number, code: string): void =>
+/** The one way the front door refuses: the page and its headers. The router uses it too. */
+export const refuse = (response: ServerResponse, status: number, code: string): void =>
   send(response, status, refusalPage(code));
 
 async function readForm(
