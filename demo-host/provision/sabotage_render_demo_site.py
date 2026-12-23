@@ -225,20 +225,34 @@ def run_suite(directory: pathlib.Path, classes: tuple[str, ...] | None = None) -
     return suite_passed(result.returncode, TEST_MODULE)
 
 
-def make_scratch(root: pathlib.Path, old: str, new: str) -> tuple[pathlib.Path, int]:
+def make_scratch(root: pathlib.Path, old: str | None, new: str) -> tuple[pathlib.Path, int]:
     """A scratch copy of this directory with the one edit applied. The int is how
-    many times `old` occurs; the edit is applied only when it occurs exactly once."""
+    many times `old` occurs; the edit is applied only when it occurs exactly once.
+    With `old` None the copy is left unedited (the control) and the int is 1."""
     scratch = root / "demo-host" / "provision"
     shutil.copytree(HERE, scratch, ignore=shutil.ignore_patterns("__pycache__"))
     golden = root / "render-core" / "test" / "golden"
     golden.mkdir(parents=True)
     shutil.copy(GOLDEN, golden / "demo.edge.json")
+    if old is None:
+        return scratch, 1
     target = scratch / "render_demo_site.py"
     source = target.read_text(encoding="utf-8")
     count = source.count(old)
     if count == 1:
         target.write_text(source.replace(old, new), encoding="utf-8")
     return scratch, count
+
+
+def proof_setup_error(provision: pathlib.Path) -> str | None:
+    """Why the quick phase cannot be trusted, or None when it can."""
+    classes = test_classes(provision)
+    missing = [name for name in DOCKER_CLASSES if name not in classes]
+    if missing:
+        return f"DOCKER_CLASSES not in the test file: {', '.join(missing)}"
+    if not [name for name in classes if name not in DOCKER_CLASSES]:
+        return "the test file has no Docker-free test class"
+    return None
 
 
 def quick_verdict(case: tuple[str, str, str]) -> tuple[str, bool] | None:
@@ -268,6 +282,16 @@ def full_verdict(case: tuple[str, str, str]) -> tuple[str, bool]:
 
 
 def main() -> int:
+    problem = proof_setup_error(HERE)
+    if problem is not None:
+        print(f"CONTROL: {problem}")
+        return 1
+    docker_free = tuple(name for name in test_classes(HERE) if name not in DOCKER_CLASSES)
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch, _ = make_scratch(pathlib.Path(tmp), None, "")
+        if not run_suite(scratch, docker_free):
+            print("CONTROL: the untouched scratch copy is not green on the Docker-free classes")
+            return 1
     failures = 0
     quick = list(run_in_parallel(SABOTAGES, quick_verdict))
     for case, verdict in quick:
