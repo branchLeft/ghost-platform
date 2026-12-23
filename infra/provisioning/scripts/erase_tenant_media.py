@@ -13,6 +13,7 @@ import argparse
 import base64
 import contextlib
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -59,6 +60,15 @@ ENV_SECRET_KEY = "ERASE_MEDIA_SECRET_ACCESS_KEY"
 
 ADMIN_CALLER = "erasure-job"
 
+# The SHA-256 of the blank picture: a fixed 1 by 1 white PNG. The bytes are
+# written out, with their base64, in the mode's document. The job deletes
+# older copies only when the newest version has exactly these bytes.
+BLANK_PICTURE_SHA256 = "9853e99cb7e9817f7ee8b6fb9ade7c8e023d2520647034a098f7f85ed81e9cb0"
+
+# Characters a literal object name may not hold: the pattern characters, and
+# control characters.
+PATTERN_CHARACTERS = frozenset("*?[]")
+
 
 class Refusal(Exception):
     """Raised before anything is changed."""
@@ -86,6 +96,7 @@ class ObjectVersion:
     key: str
     version_id: str
     kind: str  # "version" or "delete_marker"
+    is_latest: bool = False  # the listing's IsLatest flag
 
 
 class StoreError(Exception):
@@ -104,6 +115,13 @@ class MediaStore(Protocol):
     def list_versions(self, prefix: str) -> list[ObjectVersion]: ...
 
     def delete_version(self, version: ObjectVersion) -> None: ...
+
+
+class VersionedStore(MediaStore, Protocol):
+    """The store the older-copies mode uses. It adds one read: the bytes of a
+    single version, to compare the newest version with the blank picture."""
+
+    def read_version(self, version: ObjectVersion) -> bytes: ...
 
 
 @dataclasses.dataclass(frozen=True)
@@ -297,6 +315,10 @@ class PacedStore:
         self._counts = counts
         self._sleep = sleep
 
+    def call[T](self, action: Callable[[], T]) -> T:
+        """Runs one store call under the pace and the retry."""
+        return self._call(action)
+
     def _call[T](self, action: Callable[[], T]) -> T:
         delay = BACKOFF_START_SECONDS
         for attempt in range(MAX_ATTEMPTS):
@@ -407,7 +429,8 @@ class S3MediaStore:
                     if not fields.get("Key"):
                         raise StoreError("a version entry has no key")
                     kind = "delete_marker" if name == "DeleteMarker" else "version"
-                    found.append(ObjectVersion(fields["Key"], fields.get("VersionId", ""), kind))
+                    is_latest = fields.get("IsLatest", "").strip().lower() == "true"
+                    found.append(ObjectVersion(fields["Key"], fields.get("VersionId", ""), kind, is_latest))
                 elif name == "IsTruncated":
                     truncated = (child.text or "").strip().lower() == "true"
                 elif name == "NextKeyMarker":
@@ -427,6 +450,16 @@ class S3MediaStore:
         status, _ = self._request("DELETE", {"versionId": version.version_id}, key=version.key)
         if status != 404 and not 200 <= status < 300:
             raise StoreError(f"deleting a version failed: HTTP {status}", status)
+
+    def read_version(self, version: ObjectVersion) -> bytes:
+        """The bytes of one version, by version id. Used only to compare the
+        newest version of one object with the blank picture."""
+        if not version.version_id:
+            raise StoreError("a version without a version id cannot be read by id")
+        status, body = self._request("GET", {"versionId": version.version_id}, key=version.key)
+        if not 200 <= status < 300:
+            raise StoreError(f"reading a version failed: HTTP {status}", status)
+        return body
 
 
 # ---------------------------------------------------------------------------
@@ -702,6 +735,164 @@ def erase_media(
 
 
 # ---------------------------------------------------------------------------
+# Older copies of one object (a separate mode; the gateway is not touched)
+# ---------------------------------------------------------------------------
+
+
+@dataclasses.dataclass
+class OlderCopiesReport:
+    versions: int  # older versions to delete, counted from the first listing
+    markers: int  # older delete markers to delete, counted from the first listing
+    executed: bool = False
+    deleted: int = 0
+    requests: int = 0
+    slowdowns: int = 0
+
+
+def check_object_name(folder: str, object_key: str) -> None:
+    """The object the mode may touch: one literal name inside the folder, with
+    no pattern character, no control character and no dot path segment."""
+    prefix = folder_prefix(folder)
+    if not object_key.startswith(prefix) or len(object_key) == len(prefix):
+        raise Refusal("the object is not inside the folder; nothing changed")
+    if any(ch in PATTERN_CHARACTERS or ord(ch) < 32 or ord(ch) == 127 for ch in object_key):
+        raise Refusal("the object is a pattern or has a control character; nothing changed")
+    if any(part in (".", "..") for part in object_key.split("/")):
+        raise Refusal("the object has a dot path segment; nothing changed")
+
+
+def newest_of(listed: Sequence[ObjectVersion], object_key: str) -> ObjectVersion:
+    """The one newest version of exactly `object_key`. Refuses when there is
+    no version of it, when two versions claim to be newest, or when the newest
+    is a delete marker. Keys that only start with `object_key` are not its."""
+    exact = [version for version in listed if version.key == object_key]
+    if not exact:
+        raise Refusal("the object has no versions in the listing")
+    latest = [version for version in exact if version.is_latest]
+    if len(latest) != 1:
+        raise Refusal(f"{len(latest)} versions of the object claim to be the newest")
+    newest = latest[0]
+    if newest.kind != "version":
+        raise Refusal("the newest version of the object is a delete marker")
+    if not newest.version_id:
+        raise Refusal("the newest version of the object has no version id")
+    return newest
+
+
+def _remaining_older(store: PacedStore, prefix: str, object_key: str, newest_id: str) -> int | None:
+    """How many older versions of the object are still listed, or None when the
+    listing cannot be read."""
+    try:
+        listed = store.list_versions(prefix)
+    except StoreError:
+        return None
+    return sum(1 for version in listed if version.key == object_key and version.version_id != newest_id)
+
+
+def erase_older_copies(
+    *,
+    folder: str,
+    bucket: str,
+    object_key: str,
+    register: Sequence[RegisteredTenant],
+    store: VersionedStore,
+    execute: bool,
+    max_rps: float = DEFAULT_MAX_RPS,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> OlderCopiesReport:
+    """Deletes every older version and delete marker of one object, keeping the
+    newest. Nothing is deleted unless the newest version is the blank picture.
+    A dry run (`execute` false) lists and reads, and deletes nothing. Refuses
+    before any delete when a check fails; once a delete has begun, a failed
+    check or call raises RedCheck with the count still to delete."""
+    resolve_tenant(register, folder, bucket)
+    check_object_name(folder, object_key)
+    prefix = folder_prefix(folder)
+    counts = RunCounts()
+    paced = PacedStore(store, Pacer(max_rps, clock=clock, sleep=sleep), counts, sleep=sleep)
+
+    try:
+        listed = paced.list_versions(prefix)
+        newest = newest_of(listed, object_key)
+        picture = paced.call(lambda: store.read_version(newest))
+    except Refusal as exc:
+        raise Refusal(f"{exc}; nothing changed") from None
+    except StoreError as exc:
+        raise Refusal(f"the store could not be read ({exc.status or 'no response'}); nothing changed") from None
+    if hashlib.sha256(picture).hexdigest() != BLANK_PICTURE_SHA256:
+        raise Refusal("the newest version is not the blank picture; nothing changed")
+
+    older = [version for version in listed if version.key == object_key and version.version_id != newest.version_id]
+    report = OlderCopiesReport(
+        versions=sum(1 for version in older if version.kind == "version"),
+        markers=sum(1 for version in older if version.kind == "delete_marker"),
+    )
+    if not execute:
+        report.requests = counts.requests
+        report.slowdowns = counts.slowdowns
+        return report
+    if any(not version.version_id for version in older):
+        raise Refusal("an older version has no version id; nothing changed")
+
+    total = len(older)
+    for victim in older:
+        # The newest is checked again before every delete, so a version written
+        # after the first check stops the run before anything else goes.
+        try:
+            current = newest_of(paced.list_versions(prefix), object_key)
+        except (Refusal, StoreError) as exc:
+            if report.deleted == 0:
+                raise Refusal(f"{exc}; nothing deleted") from None
+            raise RedCheck(
+                f"stopped before the next delete: {report.deleted} of {total} older copies deleted, "
+                f"{total - report.deleted} remain; run it again"
+            ) from None
+        if current.version_id != newest.version_id:
+            if report.deleted == 0:
+                raise Refusal("the newest version changed after the check; nothing deleted")
+            raise RedCheck(
+                f"the newest version changed: {report.deleted} of {total} older copies deleted, "
+                f"{total - report.deleted} remain; run it again"
+            )
+        try:
+            paced.delete_version(victim)
+        except StoreError:
+            remaining = _remaining_older(paced, prefix, object_key, newest.version_id)
+            left = "the count could not be read" if remaining is None else f"{remaining} remain"
+            raise RedCheck(
+                f"a delete failed: {report.deleted} of {total} older copies deleted, {left}; run it again"
+            ) from None
+        report.deleted += 1
+
+    try:
+        final = paced.list_versions(prefix)
+        current = newest_of(final, object_key)
+    except (Refusal, StoreError) as exc:
+        raise RedCheck(f"the final listing is not shown clean ({type(exc).__name__}); run it again") from None
+    left = [version for version in final if version.key == object_key and version.version_id != current.version_id]
+    if current.version_id != newest.version_id or left:
+        raise RedCheck(f"the final listing is not clean: {len(left)} older copies remain; run it again")
+    report.executed = True
+    report.requests = counts.requests
+    report.slowdowns = counts.slowdowns
+    return report
+
+
+def older_summary(report: OlderCopiesReport) -> str:
+    """Counts only: no object name, version id or hash."""
+    if not report.executed:
+        return (
+            f"dry run: {report.versions} older version(s) and {report.markers} older delete marker(s) would be "
+            "deleted; the newest version is the blank picture; nothing deleted. Run with --execute to delete."
+        )
+    return (
+        f"deleted {report.deleted} older version(s) and delete marker(s); the newest version is the blank "
+        f"picture and is the only version left; {report.requests} request(s), {report.slowdowns} slowdown retr(ies)"
+    )
+
+
+# ---------------------------------------------------------------------------
 # The adapters the command line wires
 # ---------------------------------------------------------------------------
 
@@ -742,12 +933,32 @@ def main(argv: Sequence[str] | None = None, *, env: Mapping[str, str] | None = N
     parser.add_argument("--endpoint", required=True, help="the shard's object storage host")
     parser.add_argument("--region", required=True)
     parser.add_argument("--register", required=True, help="the tenant register file")
-    parser.add_argument("--ledger", required=True, help="a copy of the gateway's write ledger file")
-    parser.add_argument("--gateway-admin-url", required=True)
-    parser.add_argument("--admin-key-file", required=True, help="the erasure job's Ed25519 private key (PEM)")
-    parser.add_argument("--journal-dir", required=True, help="where the run keeps the names it has seen")
+    parser.add_argument("--ledger", help="a copy of the gateway's write ledger file (whole-tenant erasure)")
+    parser.add_argument("--gateway-admin-url", help="whole-tenant erasure only")
+    parser.add_argument("--admin-key-file", help="the erasure job's Ed25519 private key (PEM); whole-tenant erasure only")
+    parser.add_argument("--journal-dir", help="where the run keeps the names it has seen; whole-tenant erasure only")
+    parser.add_argument(
+        "--object",
+        help="older-copies mode: the one object whose versions other than the newest are deleted",
+    )
+    parser.add_argument("--execute", action="store_true", help="older-copies mode: delete; without it nothing is deleted")
     parser.add_argument("--max-rps", type=float, default=DEFAULT_MAX_RPS)
     args = parser.parse_args(argv)
+    if args.object is None:
+        missing = [
+            flag
+            for flag, value in (
+                ("--ledger", args.ledger),
+                ("--gateway-admin-url", args.gateway_admin_url),
+                ("--admin-key-file", args.admin_key_file),
+                ("--journal-dir", args.journal_dir),
+            )
+            if value is None
+        ]
+        if missing:
+            parser.error(f"{', '.join(missing)} required for whole-tenant erasure")
+        if args.execute:
+            parser.error("--execute is for the older-copies mode (--object) only")
     environment = os.environ if env is None else env
     try:
         access = ShardAccess(
@@ -757,6 +968,18 @@ def main(argv: Sequence[str] | None = None, *, env: Mapping[str, str] | None = N
             access_key=_secret_from_environment(environment, ENV_ACCESS_KEY),
             secret_key=_secret_from_environment(environment, ENV_SECRET_KEY),
         )
+        if args.object is not None:
+            older = erase_older_copies(
+                folder=args.folder,
+                bucket=args.bucket,
+                object_key=args.object,
+                register=read_register(args.register),
+                store=S3MediaStore(access),
+                execute=args.execute,
+                max_rps=args.max_rps,
+            )
+            _say(older_summary(older))
+            return EXIT_OK
         report = erase_media(
             folder=args.folder,
             bucket=args.bucket,
