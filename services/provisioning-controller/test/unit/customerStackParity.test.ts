@@ -291,6 +291,21 @@ describe('customer stack parity: the same customer, built by render-core and by 
   });
 
   it.each(['s3', 'gateway'] as const)(
+    '%s media, mail on, our bulk provider named: the same block as a row that names none',
+    (mediaMode) => {
+      const named = stackFromRow(row(mediaMode, true, 'ours'), FACTS);
+      expect(named.ok).toBe(true);
+      expect(named).toEqual(stackFromRow(row(mediaMode, true), FACTS));
+      checkMix(
+        mediaMode,
+        true,
+        { ...NOT_BUILT, ...DIFFERENT, ...(mediaMode === 's3' ? BUILDER_ONLY_FOLDER_PREFIX : {}) },
+        'ours'
+      );
+    }
+  );
+
+  it.each(['s3', 'gateway'] as const)(
     '%s media, mail on, customer bulk provider: no bulkEmail__ key on either side, and every key agrees',
     (mediaMode) => {
       checkMix(

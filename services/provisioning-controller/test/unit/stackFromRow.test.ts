@@ -137,6 +137,18 @@ describe('stackFromRow', () => {
     if (!result.ok) expect(result.refusals.map((r) => r.field)).toContain('mail');
   });
 
+  it.each(['Ours', '', 'mailgun', true])(
+    'refuses and names a bulk provider that is neither ours nor customer: %j',
+    (bulkProvider) => {
+      const result = stackFromRow(
+        { ...demoRow, bulkProvider } as unknown as RegisterEntry,
+        demoFacts
+      );
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.refusals.map((r) => r.field)).toEqual(['bulkProvider']);
+    }
+  );
+
   it('refuses and names each fact the caller leaves out', () => {
     const result = stackFromRow(demoRow, {
       ...demoFacts,

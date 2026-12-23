@@ -52,6 +52,9 @@ export interface StorageKeyNames {
 
 const SIZES: readonly StackSize[] = ['small', 'standard', 'large'];
 
+/** Whose bulk account a site may name. Any other value is refused: read as "not ours", it would stop a site's newsletters. */
+const BULK_PROVIDERS: readonly unknown[] = ['ours', 'customer'];
+
 /** render-core's prefix for a bucket named for one tenant: a gateway shard never carries it. */
 const PER_TENANT_BUCKET_PREFIX = 'branchleft-media-';
 
@@ -168,6 +171,9 @@ export function stackFromRow(row: RegisterEntry, facts: StackFacts): StackFromRo
 
   // Scope: s3 or gateway media, and at most the site's own host name. Anything else is named, not built.
   if (row.mail === undefined) refuse('mail', 'the register row holds no mail switch');
+  if (row.bulkProvider !== undefined && !BULK_PROVIDERS.includes(row.bulkProvider)) {
+    refuse('bulkProvider', 'the bulk provider is neither ours nor customer');
+  }
   if (row.mediaMode === undefined) refuse('mediaMode', 'the register row holds no media mode');
   else if (keyNamesOf(row.mediaMode) === undefined) {
     refuse('mediaMode', `media mode "${row.mediaMode}" is not built yet (s3 and gateway are)`);
