@@ -19,7 +19,6 @@ import { sha256Hex } from './support/reference-signer.js';
 // service behind it and tenants minted through the real admin interface.
 
 const OBJECT = (folder: string, name: string): string => `/${BUCKET}/${folder}/${name}`;
-const PART = 5 * MIB;
 
 describe('the gateway service', () => {
   let rig: Rig;
@@ -75,40 +74,27 @@ describe('the gateway service', () => {
     expect(head.headers.etag).toBe('"abc"');
   });
 
-  it('completes a 12 MiB multipart upload in parts, spooling each and leaving no spool file', async () => {
+  it('refuses every multipart call with multipart-not-allowed, sending nothing upstream', async () => {
     const before = rig.upstream.seen.length;
     const path = OBJECT(tenant.folder, 'video.bin');
-    const created = await rig.s3(tenant, { method: 'POST', path, query: { uploads: '' } });
-    expect(created.status).toBe(200);
-    const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(created.text)?.[1] ?? '';
-    expect(uploadId).not.toBe('');
-
-    const sizes = [PART, PART, 2 * MIB];
-    const parts: string[] = [];
-    for (const [index, size] of sizes.entries()) {
-      const number = index + 1;
-      const part = await rig.s3(tenant, {
-        method: 'PUT',
+    const calls = [
+      { method: 'POST', path, query: { uploads: '' }, body: undefined },
+      { method: 'PUT', path, query: { partNumber: '1', uploadId: 'U1' }, body: 'x' },
+      {
+        method: 'POST',
         path,
-        query: { partNumber: String(number), uploadId },
-        body: String.fromCharCode(97 + index).repeat(size),
-      });
-      expect(part.status).toBe(200);
-      parts.push(`<Part><PartNumber>${number}</PartNumber><ETag>"abc"</ETag></Part>`);
+        query: { uploadId: 'U1' },
+        headers: { 'content-type': 'application/xml' },
+        body: '<CompleteMultipartUpload></CompleteMultipartUpload>',
+      },
+      { method: 'DELETE', path, query: { uploadId: 'U1' }, body: undefined },
+    ] as const;
+    for (const call of calls) {
+      const answer = await rig.s3(tenant, call);
+      expect(answer.status).toBe(403);
+      expect(answer.text).toContain('Multipart uploads are not allowed');
     }
-    const done = await rig.s3(tenant, {
-      method: 'POST',
-      path,
-      query: { uploadId },
-      headers: { 'content-type': 'application/xml' },
-      body: `<CompleteMultipartUpload>${parts.join('')}</CompleteMultipartUpload>`,
-    });
-    expect(done.status).toBe(200);
-    expect(done.text).toContain('CompleteMultipartUploadResult');
-
-    const seen = rig.upstream.seen.slice(before);
-    expect(seen.map((s) => s.method)).toEqual(['POST', 'PUT', 'PUT', 'PUT', 'POST']);
-    expect(seen.slice(1, 4).reduce((sum, s) => sum + s.bytes, 0)).toBe(12 * MIB);
+    expect(rig.upstream.seen.length).toBe(before);
     expect(await rig.spoolFiles()).toEqual([]);
   });
 

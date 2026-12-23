@@ -217,7 +217,6 @@ export async function startGateway(
         verifier,
         credentials: store,
         upstream,
-        uploads,
         log,
         spoolDir: config.spoolDir,
         ...(config.spoolThresholdBytes === undefined

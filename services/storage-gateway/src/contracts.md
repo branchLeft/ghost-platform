@@ -16,7 +16,7 @@ name is never reused for another meaning.
 | `target-malformed` | The request target is malformed or uses an encoding trick. |
 | `bucket-not-allowed` | The request names a bucket other than the tenant's assigned bucket. |
 | `key-outside-folder` | The object key is outside the tenant's folder. |
-| `upload-not-bound` | The upload id was not issued to this tenant for this object, or is unknown to the gateway. |
+| `multipart-not-allowed` | The request is a multipart call (create, part, complete or abort). Refused before the body is read; not retryable as sent, so the object must be sent in one request. |
 | `rate-limited` | The tenant is over its request rate. Retryable: the SDK retries a SlowDown. |
 | `writes-disabled` | Writes are switched off for this tenant or for every tenant. Reads still work. |
 | `upstream-timeout` | The storage service did not answer inside the gateway's deadline. Retryable. |

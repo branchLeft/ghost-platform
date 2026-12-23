@@ -29,7 +29,7 @@ import {
 } from './media.js';
 import { MAIL_SPOOL_BASE_URL, MAIL_SPOOL_SERVICE, MAIL_SPOOL_SMTP_PORT } from './spool.js';
 import { databaseAndUserName, validateDatabaseIdentity } from './naming.js';
-import type { UploadLimits } from './runtime.js';
+import { DEFAULT_UPLOAD_CEILING_MIB, type UploadLimits } from './runtime.js';
 import type { ZoneConfig } from './validate.js';
 
 /** The keys of `/etc/branchleft/<slug>.env`. Every key but `ownerEmail` is a
@@ -53,6 +53,10 @@ export const SECRET_ENV_KEYS = {
 
 const MULTIPART_UPLOAD_THRESHOLD_BYTES = 10485760; // 10 MiB
 const MULTIPART_CHUNK_SIZE_BYTES = 5242880; // S3Storage's own floor
+// A gateway tenant's threshold is its upload ceiling, so Ghost never splits an
+// upload: the gateway refuses every multipart call. S3Storage splits at
+// size >= threshold, so a body of exactly the ceiling is split as well.
+const GATEWAY_MULTIPART_THRESHOLD_BYTES = DEFAULT_UPLOAD_CEILING_MIB * 1024 * 1024;
 
 // Ghost sends transactional mail inside the reader's own request, so a silent
 // spool must fail that request in seconds, not the library's minutes.
@@ -378,7 +382,7 @@ function gatewayMediaEnvironment(
     env[`${prefix}tenantPrefix`] = media.folder;
     env[`${prefix}staticFileURLPrefix`] = STATIC_FILE_URL_PREFIX[feature];
     env[`${prefix}cdnUrl`] = cdnUrl;
-    env[`${prefix}multipartUploadThresholdBytes`] = MULTIPART_UPLOAD_THRESHOLD_BYTES;
+    env[`${prefix}multipartUploadThresholdBytes`] = GATEWAY_MULTIPART_THRESHOLD_BYTES;
     env[`${prefix}multipartChunkSizeBytes`] = MULTIPART_CHUNK_SIZE_BYTES;
   }
   if (scanningRequired) {

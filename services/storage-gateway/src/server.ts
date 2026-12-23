@@ -16,15 +16,12 @@ import { requestContext, type GatewayLog } from './logging.js';
 import { refusal, refusalBody } from './refusal.js';
 import type { ReplayGuard } from './replay.js';
 import { requestIdentity } from './sigv4-verifier.js';
-import type { UploadBindings } from './uploads.js';
 import type { Upstream, UpstreamAnswer } from './upstream.js';
 
 export interface GatewayServerDeps {
   readonly verifier: SignatureVerifier;
   readonly credentials: CredentialStore;
   readonly upstream: Upstream;
-  /** The same table the upstream binds to: admission and the forwarder must share it. */
-  readonly uploads: UploadBindings;
   readonly log: GatewayLog;
   readonly spoolDir: string;
   readonly spoolThresholdBytes?: number;
@@ -203,7 +200,6 @@ export function createGatewayHandler(
         verifier: deps.verifier,
         credentials: deps.credentials,
         logger: deps.log,
-        uploads: deps.uploads,
       });
       // A refused request's body is never read, so the connection cannot be reused.
       if (!admitted.ok) return refuse(admitted.refusal.code, { closeAfter: expectsBody });

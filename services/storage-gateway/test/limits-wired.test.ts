@@ -159,7 +159,7 @@ describe('the write kill switches', () => {
           path: OBJECT(who.folder, 'm.bin'),
           query: { uploads: '' },
         });
-        expect(create.status).toBe(503);
+        expect(create.status).toBe(403);
         expect((await get(rig, who, 'r.png')).status).toBe(200);
       }
       expect(rig.upstream.seen.every((s) => s.method === 'GET')).toBe(true);

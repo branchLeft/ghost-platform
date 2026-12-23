@@ -52,7 +52,7 @@ export type RefusalCode =
   | 'target-malformed'
   | 'bucket-not-allowed'
   | 'key-outside-folder'
-  | 'upload-not-bound'
+  | 'multipart-not-allowed'
   | 'rate-limited'
   | 'writes-disabled'
   | 'upstream-timeout'
@@ -151,10 +151,11 @@ export interface CredentialStore {
 }
 
 /**
- * The seven request shapes Ghost 6.55 sends, and the only ones the gateway
- * forwards. `AbortMultipartUpload` is one of the four multipart calls and is
- * an HTTP `DELETE` that removes only an unfinished upload; a `DELETE` of an
- * object is not on this list.
+ * The seven request shapes Ghost 6.55 sends. The four multipart calls are
+ * routed so they can be named, then refused by admission with
+ * `multipart-not-allowed`: Ghost is given a threshold no upload reaches, so
+ * the gateway forwards only the three single-request shapes. `AbortMultipartUpload`
+ * is an HTTP `DELETE`; a `DELETE` of an object is not on this list.
  */
 export const ALLOWED_OPERATIONS = [
   'PutObject',

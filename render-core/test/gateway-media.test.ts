@@ -17,7 +17,7 @@ import type { validateMediaFolder as ValidateMediaFolderFn } from '../src/media.
 import { MEDIA_BUCKET_PREFIX, validateMediaFolder } from '../src/media.js';
 import { secretsEnvPath } from '../src/naming.js';
 import { render, renderIdentity } from '../src/render.js';
-import { uploadLimits } from '../src/runtime.js';
+import { DEFAULT_UPLOAD_CEILING_MIB, uploadLimits } from '../src/runtime.js';
 import {
   InvariantViolationError,
   TierMismatchError,
@@ -76,6 +76,15 @@ describe('gateway media — what Ghost is given', () => {
       '${GHOST_STORAGE_GATEWAY_SECRET:?set GHOST_STORAGE_GATEWAY_SECRET in /etc/branchleft/gw-co.env}'
     );
   });
+
+  it.each(FEATURES)(
+    '%s: the multipart threshold is the upload ceiling, so Ghost never splits',
+    (feature) => {
+      expect(env[`storage__${feature}__wrappedConfig__multipartUploadThresholdBytes`]).toBe(
+        DEFAULT_UPLOAD_CEILING_MIB * 1024 * 1024
+      );
+    }
+  );
 
   it('the tenantPrefix never contains the slug', () => {
     for (const feature of FEATURES) {
