@@ -258,6 +258,19 @@ export interface RecordOutcomesResult {
  * Storage seam for tenant keys, delivery events, suppressions and the durable
  * send queue: one SQLite file, single-instance by design. See store.md.
  */
+/** What `registerTenantKeyed` did: wrote the row, found it already holding this credential, or found a different one and left it. */
+export type KeyedRegistration = 'written' | 'unchanged' | 'different';
+
+export interface KeyedRegistrationInput {
+  domain: string;
+  apiKey: string;
+  senderDomain: string;
+  senderLocalPart: string | null;
+  /** Omitted: the lease is not compared, and a write keeps the stored one. Given: it must match. */
+  leaseId?: string;
+  rotate: boolean;
+}
+
 export interface ShimStore {
   /**
    * `senderDomain` is required, never defaulted from `domain`; `null` only
@@ -278,6 +291,14 @@ export interface ShimStore {
     senderLocalPart?: string | null,
     leaseId?: string | null
   ): void;
+  /**
+   * The `register --key-stdin` path. The check and the write run in one IMMEDIATE
+   * transaction. Without `rotate`, a row that already holds this key, sender domain,
+   * sender local part and (when given) lease is left alone and reports `unchanged`;
+   * any other existing row reports `different` and is not touched. With `rotate`, or
+   * for a new row, it writes like `registerTenant`. See store.md#keyed-registration.
+   */
+  registerTenantKeyed(input: KeyedRegistrationInput): KeyedRegistration;
   /** Resolves null for an unknown domain and for a wrong key alike: both are the same 401. */
   verifyTenant(domain: string, apiKey: string): Promise<Tenant | null>;
   tenantExists(domain: string): boolean;
@@ -624,6 +645,44 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
             .values({ domain, ...row })
             .onConflictDoUpdate({ target: tenants.domain, set: row })
             .run();
+        },
+        { behavior: 'immediate' }
+      );
+    },
+
+    registerTenantKeyed(input) {
+      const { domain, apiKey, rotate, leaseId } = input;
+      const claim = normaliseClaim(input.senderDomain, input.senderLocalPart);
+      if (leaseId !== undefined) assertLeaseId(leaseId);
+      return db.transaction(
+        (tx): KeyedRegistration => {
+          const row = tx.select().from(tenants).where(eq(tenants.domain, domain)).get();
+          if (row !== undefined && !rotate) {
+            const stored = normaliseClaim(row.senderDomain, row.senderLocalPart);
+            const same =
+              keyMatchesSync(apiKey, { salt: row.apiKeySalt, hash: row.apiKeyHash }) &&
+              stored.senderDomain === claim.senderDomain &&
+              stored.senderLocalPart === claim.senderLocalPart &&
+              (leaseId === undefined || leaseId === row.leaseId);
+            return same ? 'unchanged' : 'different';
+          }
+          const holder = otherHolderOf(tx, domain, apiKey, new Map());
+          if (holder !== undefined) {
+            throw new TenantRegistrationRefused('key-bound-to-another-credential', holder);
+          }
+          assertNoNewOverlap(tx, domain, claim);
+          const { salt, hash } = hashApiKey(apiKey);
+          const values = {
+            apiKeySalt: salt,
+            apiKeyHash: hash,
+            ...claim,
+            ...(leaseId === undefined ? {} : { leaseId }),
+          };
+          tx.insert(tenants)
+            .values({ domain, ...values })
+            .onConflictDoUpdate({ target: tenants.domain, set: values })
+            .run();
+          return 'written';
         },
         { behavior: 'immediate' }
       );
