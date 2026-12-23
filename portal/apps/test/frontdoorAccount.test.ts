@@ -196,7 +196,7 @@ describe('sabotage: each control taken out', () => {
   it('without the pause, the answer comes as soon as the database is done', async () => {
     const mutant = await importSabotaged<typeof route>(
       'account-no-pause',
-      '(deps.wait ?? sleep)(ANSWER_MS),',
+      ', (deps.wait ?? sleep)(ANSWER_MS)',
       '',
       ROUTE
     );
