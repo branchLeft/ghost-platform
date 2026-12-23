@@ -97,7 +97,7 @@ describe('the sign-up route', () => {
       d
     );
     expect(response.status).toBe(200);
-    expect(response.body).toContain('SIGNUP_RECEIVED_BODY');
+    expect(response.body).toContain(words['paid-thanks.2']);
     expect(d.asked).toEqual([{ subject: SUBJECT, name: 'Nice-Name', site }]);
     expect(response.body).not.toContain('PLACEHOLDER');
   });
