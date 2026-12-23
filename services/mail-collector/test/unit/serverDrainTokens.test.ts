@@ -85,6 +85,10 @@ function closeServer(server: Server): Promise<void> {
   return new Promise((resolve) => server.close(() => resolve()));
 }
 
+function hasEnded(program: ChildProcessByStdio<null, Readable, Readable>): boolean {
+  return program.exitCode !== null || program.signalCode !== null;
+}
+
 /** A label for a seen Authorization: the host is named by the test, the token only by its kind. */
 function label(authorization: string): string {
   if (authorization === `Bearer ${SHARED}`) {
@@ -106,6 +110,7 @@ describe('dist/server.js -- each host gets its own drain token', () => {
   let seen: Received[];
   let child: ChildProcessByStdio<null, Readable, Readable> | undefined;
   let logs: string[];
+  let errors: string[];
   let holdPolls: boolean;
 
   beforeEach(async () => {
@@ -115,6 +120,7 @@ describe('dist/server.js -- each host gets its own drain token', () => {
     mkdirSync(descriptorDir);
     mkdirSync(tokenDir);
     logs = [];
+    errors = [];
     holdPolls = false;
     sink = await startSmtpSink('collector', 'sink-secret');
     seen = [];
@@ -154,12 +160,13 @@ describe('dist/server.js -- each host gets its own drain token', () => {
   });
 
   afterEach(async () => {
-    if (child) {
+    // A program that has already ended sends no second exit event to wait for.
+    if (child && !hasEnded(child)) {
       const exited = new Promise<void>((resolve) => child!.on('exit', () => resolve()));
       child.kill('SIGKILL');
       await exited;
-      child = undefined;
     }
+    child = undefined;
     for (const spool of spools) {
       await closeServer(spool);
     }
@@ -188,7 +195,24 @@ describe('dist/server.js -- each host gets its own drain token', () => {
     });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => logs.push(chunk));
-    child.stderr.resume();
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => errors.push(chunk));
+  }
+
+  /** `until`, but a program that ended by itself fails the wait at once, with what it last said. */
+  async function untilRunning(condition: () => boolean, what: string): Promise<void> {
+    const running = child!;
+    await until(
+      () => {
+        if (hasEnded(running)) {
+          const said = errors.join('').replaceAll(SHARED, '[shared]').replaceAll(OWN, '[own]');
+          throw new Error(`the program ended before: ${what}\n${said.slice(0, 2000)}`);
+        }
+        return condition();
+      },
+      what,
+      10_000
+    );
   }
 
   /** The labels of the tokens one host's requests carried; the host is found by its Host header. */
@@ -209,10 +233,9 @@ describe('dist/server.js -- each host gets its own drain token', () => {
   it('a stop signal during a held long poll ends the program at once, with exit code 0', async () => {
     holdPolls = true;
     await start();
-    await until(
+    await untilRunning(
       () => requestsFrom(`127.0.0.1:${port}`).length > 0,
-      'a poll that the spool holds open',
-      15_000
+      'a poll that the spool holds open'
     );
     const running = child!;
     const exited = new Promise<number | null>((resolve) =>
@@ -228,17 +251,16 @@ describe('dist/server.js -- each host gets its own drain token', () => {
     }
     expect(outcome).toBe(0);
     expect(logs.join('')).toContain('shutdown_complete');
-  }, 30_000);
+  });
 
   it('a demo host gets the shared token, a sites host its own, and a sites host with no file is never called', async () => {
     await start();
-    await until(
+    await untilRunning(
       () =>
         labelsFor(`127.0.0.1:${port}`).length > 0 &&
         labelsFor(`localhost:${port}`).length > 0 &&
         (heldHosts().includes('sites-no-file') || requestsFrom(`[::1]:${port}`).length > 0),
-      'two hosts polled, and the third either held or called',
-      15_000
+      'two hosts polled, and the third either held or called'
     );
     await settle();
     expect({ host: 'demo-a', labels: labelsFor(`127.0.0.1:${port}`) }).toEqual({
