@@ -1,0 +1,8 @@
+# The version before the pinned one, for the upgrade rehearsal alone. An overlay on
+# compose.yml: it changes the image and nothing else. When compose.yml moves to a
+# new version, this moves to the version production still runs.
+services:
+  # The service itself, with its read-only root, dropped capabilities and limits, is in compose.yml.
+  # standards-allow-next-line CON-5 overlay; standards-allow-next-line CON-6 overlay; standards-allow-next-line CON-10 overlay
+  zitadel:
+    image: ghcr.io/zitadel/zitadel:v4.19.4@sha256:90a3045b80a2b5b395e1e770302076906af3a5911225af7c464b4f3bd00d0a1b

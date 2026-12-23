@@ -4,6 +4,8 @@
 # administrator's credential. prove.sh uses it for the first start of each run,
 # and for the previous version's first start in the upgrade rehearsal.
 services:
+  # The service itself, with its read-only root, dropped capabilities and limits, is in compose.yml.
+  # standards-allow-next-line CON-5 overlay; standards-allow-next-line CON-6 overlay; standards-allow-next-line CON-10 overlay
   zitadel:
     command: start-from-init --masterkeyFromEnv --tlsMode disabled
     environment:

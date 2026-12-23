@@ -18,9 +18,6 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 service="$(dirname "$here")"
 
-# The version before the pinned one, by digest. Only the upgrade rehearsal starts it.
-PREVIOUS_ZITADEL_IMAGE="ghcr.io/zitadel/zitadel:v4.19.4@sha256:90a3045b80a2b5b395e1e770302076906af3a5911225af7c464b4f3bd00d0a1b"
-
 PROOF_DB_PASSWORD="$(openssl rand -hex 16)"
 PROOF_ZITADEL_DB_PASSWORD="$(openssl rand -hex 16)"
 PROOF_MASTERKEY="$(openssl rand -hex 16)"
@@ -36,7 +33,9 @@ export PROOF_DB_PASSWORD PROOF_ZITADEL_DB_PASSWORD PROOF_MASTERKEY PROOF_ZITADEL
 export PROOF_SMTP_USER PROOF_SMTP_PASSWORD PROOF_SINK_PORT
 
 compose=(docker compose -f "$here/compose.yml")
-first_start=(docker compose -f "$here/compose.yml" -f "$here/compose.init.yml")
+# The version before the pinned one. Only the upgrade rehearsal starts it.
+previous=("${compose[@]}" -f "$here/compose.previous.yml")
+first_start=("${previous[@]}" -f "$here/compose.init.yml")
 cleanup() {
   "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$PROOF_STATE_DIR"
@@ -107,7 +106,7 @@ probe_previous_on_upgraded() {
   PROBE_OK=yes
   # A failed start is an answer too: it is read like a service that never became ready. Inside an
   # `if` condition set -e does not end the script, so both failures reach the branch below.
-  if ! PROOF_ZITADEL_IMAGE="$PREVIOUS_ZITADEL_IMAGE" "${compose[@]}" up --detach || ! ready_within 120; then
+  if ! "${previous[@]}" up --detach || ! ready_within 120; then
     echo "probe: the previous version on the upgraded database: did not become ready"
     "${compose[@]}" logs --tail 20 zitadel || true
     echo "probe: the previous version runs correctly on the upgraded database: no"
@@ -135,7 +134,7 @@ restore_copy() {
 # The previous version starts on the restored copy. The person made before the upgrade signs in, the
 # person invited after the upgrade is gone, and so is the person invited during the probe.
 go_back_on_copy() {
-  PROOF_ZITADEL_IMAGE="$PREVIOUS_ZITADEL_IMAGE" "${compose[@]}" up --detach
+  "${previous[@]}" up --detach
   wait_ready "previous version on the restored copy" 90
   PROOF_UPGRADE_PHASE=back pnpm exec vitest run --config vitest.local.config.ts test-local/upgrade.local.test.ts
 }
@@ -143,7 +142,6 @@ go_back_on_copy() {
 # The pinned version starts on the restored copy, so the rest of the proof runs on it again.
 start_pinned_on_copy() {
   "${compose[@]}" stop zitadel
-  unset PROOF_ZITADEL_IMAGE
   "${compose[@]}" up --detach
   wait_ready "pinned version on the restored copy" 90
 }
@@ -153,16 +151,13 @@ export ZITADEL_TOKEN_FILE="$PROOF_STATE_DIR/reconciler.pat"
 cd "$service"
 
 # 1. The previous version makes the database: its first start, with the init phase.
-export PROOF_ZITADEL_IMAGE="$PREVIOUS_ZITADEL_IMAGE"
 "${first_start[@]}" up --detach
 wait_ready "previous version, first start"
 PROOF_UPGRADE_PHASE=before pnpm exec vitest run --config vitest.local.config.ts test-local/upgrade.local.test.ts
 copy_database
 
-# 2. The pinned version starts on that database, login only, with start-from-setup. The
-# compose file's default image is the pinned one, so unsetting the override selects it.
+# 2. The pinned version starts on that database, login only, with start-from-setup.
 "${first_start[@]}" stop zitadel
-unset PROOF_ZITADEL_IMAGE
 "${compose[@]}" up --detach
 wait_ready "pinned version, start-from-setup"
 
