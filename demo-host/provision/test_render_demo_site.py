@@ -679,6 +679,12 @@ class HeaderTests(unittest.TestCase):
                 with self.assertRaises(rds.InvalidEdgeBlock):
                     block(requestBodyMaxSize=bad)
 
+    def test_a_body_limit_of_zero_is_refused(self):
+        for bad in ("0", "0MiB", "000KB"):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(rds.InvalidEdgeBlock, "no limit"):
+                    block(requestBodyMaxSize=bad)
+
     def test_the_demo_limit_is_ten_mib(self):
         self.assertEqual(rds.DEMO_BODY_LIMIT, "10MiB")
         self.assertEqual(rds.body_limit_bytes(rds.DEMO_BODY_LIMIT), 10 * 1024 * 1024)
@@ -1200,6 +1206,16 @@ def _health_addresses(node: Any) -> set[str]:
     return found
 
 
+def _body_limits(node: Any) -> list[int]:
+    """The byte count of every request-body limit in an adapted config."""
+    if isinstance(node, list):
+        return [limit for item in node for limit in _body_limits(item)]
+    if not isinstance(node, dict):
+        return []
+    own = [node.get("max_size", 0)] if node.get("handler") == "request_body" else []
+    return own + [limit for value in node.values() for limit in _body_limits(value)]
+
+
 def _stub_server(listen: str, body: str) -> dict[str, Any]:
     """A server that answers 200 with `body` to every request. It stands in for the
     gate's verify address or the Ghost upstream, in the same container as Caddy."""
@@ -1250,6 +1266,7 @@ class AdminRefusalCaddyTests(unittest.TestCase):
     def setUpClass(cls):
         cls.host = rds._slot_host(EDGE, BASE)
         config = copy.deepcopy(caddy_adapt(caddyfile()))
+        cls.body_limits = _body_limits(config)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             cls.port = sock.getsockname()[1]
@@ -1298,6 +1315,12 @@ class AdminRefusalCaddyTests(unittest.TestCase):
             return response.status, response.read().decode("utf-8", "replace")
         finally:
             connection.close()
+
+    def test_caddy_reads_every_body_limit_as_ten_mebibytes_or_less(self):
+        self.assertIn(10 * 1024 * 1024, self.body_limits)
+        for limit in self.body_limits:
+            self.assertGreater(limit, 0)
+            self.assertLessEqual(limit, 10 * 1024 * 1024)
 
     def test_every_listed_row_and_method_is_refused_and_never_reaches_ghost(self):
         for row in rds.DEMO_ADMIN_REFUSALS:
