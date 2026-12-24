@@ -1,12 +1,14 @@
 import { parseTenantKind } from 'ghost-platform-portal-data/tenant';
 import { escapeHtml } from '../shell/html.js';
 import { entryFor, type SupportScreen } from './supportScreens.js';
+import { renderTrialGuide } from './trialGuide.js';
 
 /**
  * The explainer and the FAQ in the tenant portal. Structure and routing only:
  * every word a reader sees is an ALL_CAPS placeholder naming what the owner's
- * copy must cover. Both pages are for a REAL tenant; a DEMO slot is given a
- * placeholder notice and nothing of the content.
+ * copy must cover. The explainer is for a REAL tenant; a DEMO slot reads its
+ * own trial guide (trialGuide.ts) at the same path. The FAQ gives a DEMO slot
+ * a placeholder notice and nothing of the content.
  */
 
 export interface ExplainerSection {
@@ -90,6 +92,18 @@ export async function payingOnlyBody<S>(
 ): Promise<string> {
   const kind = parseTenantKind(await kindOf(scope));
   return kind === 'REAL' ? render() : renderDemoNotice();
+}
+
+/**
+ * The guide page for the bound tenant's kind: the explainer for a REAL tenant,
+ * the trial's own guide for a DEMO slot. A kind that is not recognised throws.
+ */
+export async function guideBody<S>(
+  scope: S,
+  kindOf: (scope: S) => Promise<unknown>
+): Promise<string> {
+  const kind = parseTenantKind(await kindOf(scope));
+  return kind === 'DEMO' ? renderTrialGuide() : renderExplainerPage();
 }
 
 /** The landing links to the explainer and the FAQ, for a REAL tenant only. */
