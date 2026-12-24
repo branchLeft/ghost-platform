@@ -12,8 +12,8 @@ import {
   signer,
 } from './helpers/releaseFixtures.js';
 import {
-  ENV_PUBLIC_KEY_FILE,
   ENV_READER_KEY_FILE,
+  ENV_RELEASE_PUBLIC_KEY_FILE,
   ReleaseSourceConfigError,
   createReadRelease,
 } from '../../src/releaseSource.js';
@@ -113,7 +113,7 @@ describe('release source reads signed records from storage', () => {
     const object = r.signed.object(recordOf());
     r.store.objects.set(object.name, object.bytes);
     // The listing shows the name, the read finds nothing: remove the body but keep the name listed.
-    const fetchMissing = (async (input: string | URL | Request, init?: RequestInit) => {
+    const fetchMissing = (async (input: string | URL | Request) => {
       const url = new URL(String(input));
       if (url.searchParams.get('list-type') === '2') {
         return new Response(
@@ -171,7 +171,7 @@ describe('release source reads signed records from storage', () => {
     try {
       createReadRelease({ endpoint: ENDPOINT, readerKeyFile: '/r.key', publicKeyFile: '' });
     } catch (error) {
-      expect((error as ReleaseSourceConfigError).setting).toBe(ENV_PUBLIC_KEY_FILE);
+      expect((error as ReleaseSourceConfigError).setting).toBe(ENV_RELEASE_PUBLIC_KEY_FILE);
       return;
     }
     throw new Error('expected a refusal');

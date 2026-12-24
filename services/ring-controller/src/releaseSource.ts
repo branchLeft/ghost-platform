@@ -33,7 +33,7 @@ export const RELEASE_RECORDS_BUCKET = 'branchleft-release-records';
 /** The read-only key file. Required; refused by name when unset. */
 export const ENV_READER_KEY_FILE = 'RING_CONTROLLER_RELEASE_READER_KEY_FILE';
 /** The committed public key the records are verified with. Required; refused by name when unset. */
-export const ENV_PUBLIC_KEY_FILE = 'RING_CONTROLLER_RELEASE_PUBLIC_KEY_FILE';
+export const ENV_RELEASE_PUBLIC_KEY_FILE = 'RING_CONTROLLER_RELEASE_PUBLIC_KEY_FILE';
 /** A record's object name: `v<version>-<64 hex digest>.json`, under the folder. */
 const RECORD_NAME = /^v[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{64}\.json$/;
 const LISTED_KEY = /<Key>([^<]*)<\/Key>/g;
@@ -118,7 +118,7 @@ async function readBodyCapped(response: Response, limit: number): Promise<Buffer
  */
 export function createReadRelease(config: ReleaseSourceConfig): () => Promise<ReleaseReading> {
   if (config.readerKeyFile === '') throw new ReleaseSourceConfigError(ENV_READER_KEY_FILE);
-  if (config.publicKeyFile === '') throw new ReleaseSourceConfigError(ENV_PUBLIC_KEY_FILE);
+  if (config.publicKeyFile === '') throw new ReleaseSourceConfigError(ENV_RELEASE_PUBLIC_KEY_FILE);
   if (!isLedgerEndpoint(config.endpoint)) throw new ReleaseSourceConfigError('endpoint');
 
   const bucket = config.bucket ?? RELEASE_RECORDS_BUCKET;

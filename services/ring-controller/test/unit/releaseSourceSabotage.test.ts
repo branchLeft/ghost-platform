@@ -50,7 +50,7 @@ describe('release source sabotage pairs', () => {
         "if (!verify(null, signedBytes(payload), trusted, signature)) {",
         'if (false) {'
       ),
-    });
+    ]);
     expect(await changedByteIsRefused(sabotaged)).toBe(false);
     expect(await changedByteIsRefused(real)).toBe(true);
   });

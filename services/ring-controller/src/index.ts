@@ -179,8 +179,8 @@ export type {
   HoldItem,
 } from './holdFiler.js';
 export {
-  ENV_PUBLIC_KEY_FILE,
   ENV_READER_KEY_FILE,
+  ENV_RELEASE_PUBLIC_KEY_FILE,
   MAX_LISTED_RECORDS,
   RELEASE_RECORDS_BUCKET,
   ReleaseSourceConfigError,
