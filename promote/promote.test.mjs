@@ -475,10 +475,7 @@ function controlWith(sabotageOut) {
 
 test('verify: gh 2.106.0 refusing the wrong signer for its identity passes the control', () => {
   // Without a TTY gh prints the issuer error on stderr and nothing on stdout.
-  assert.equal(
-    controlWith({ stdout: '', stderr: `${GH_IDENTITY_ERR}\n` }).ok,
-    true
-  );
+  assert.equal(controlWith({ stdout: '', stderr: `${GH_IDENTITY_ERR}\n` }).ok, true);
 });
 
 test('verify: a control refused for a fault that gh 2.106.0 prints elsewhere still fails', () => {
