@@ -24,7 +24,9 @@ import {
   fakeClient,
   settle,
   until,
-  type FakeClient, fastSweegoWaits } from '../helpers/loopHarness.js';
+  type FakeClient,
+  fastSweegoWaits,
+} from '../helpers/loopHarness.js';
 
 /**
  * Reservations are durable and a message that already holds a place does not
