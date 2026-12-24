@@ -30,6 +30,10 @@ export interface WaitSnapshot {
   oldestAgeMs: number;
   /** Messages that ended as failed after their longest wait, since start-up. */
   expired: number;
+  /** Newsletters (bulk mail) of Sweego customers waiting now. */
+  newsletters: number;
+  /** Age of the oldest waiting newsletter, in milliseconds; 0 when none waits. */
+  newsletterOldestAgeMs: number;
 }
 
 export interface SweegoWaits {
@@ -38,7 +42,7 @@ export interface SweegoWaits {
   /** True once the message has waited its longest time for its mail class. */
   isExpired(id: string, nowMs: number, mailClass: MailClass): boolean;
   /** Records that the message was left waiting at this offer; the next pause starts now. */
-  waited(id: string, nowMs: number): void;
+  waited(id: string, nowMs: number, mailClass: MailClass): void;
   /** The message reached an end (accepted, dropped or refused): it no longer waits. */
   done(id: string): void;
   /** The message ended as failed after its longest wait: it no longer waits, and it is counted. */
@@ -63,6 +67,7 @@ interface WaitEntry {
   since: number;
   attempts: number;
   nextAt: number;
+  mailClass: MailClass;
 }
 
 export function createSweegoWaits(options: SweegoWaitOptions): SweegoWaits {
@@ -89,8 +94,8 @@ export function createSweegoWaits(options: SweegoWaitOptions): SweegoWaits {
       const longest = mailClass === 'transactional' ? options.maxSingleWaitMs : options.maxWaitMs;
       return entry !== undefined && nowMs - entry.since >= longest;
     },
-    waited(id, nowMs) {
-      const entry = waiting.get(id) ?? { since: nowMs, attempts: 0, nextAt: nowMs };
+    waited(id, nowMs, mailClass) {
+      const entry = waiting.get(id) ?? { since: nowMs, attempts: 0, nextAt: nowMs, mailClass };
       entry.attempts += 1;
       entry.nextAt = nowMs + pauseAfter(entry.attempts, options);
       waiting.set(id, entry);
@@ -105,10 +110,23 @@ export function createSweegoWaits(options: SweegoWaitOptions): SweegoWaits {
     },
     snapshot(nowMs) {
       let oldest = 0;
+      let newsletters = 0;
+      let newsletterOldest = 0;
       for (const entry of waiting.values()) {
-        oldest = Math.max(oldest, nowMs - entry.since);
+        const age = nowMs - entry.since;
+        oldest = Math.max(oldest, age);
+        if (entry.mailClass === 'bulk') {
+          newsletters += 1;
+          newsletterOldest = Math.max(newsletterOldest, age);
+        }
       }
-      return { count: waiting.size, oldestAgeMs: oldest, expired: expiredTotal };
+      return {
+        count: waiting.size,
+        oldestAgeMs: oldest,
+        expired: expiredTotal,
+        newsletters,
+        newsletterOldestAgeMs: newsletterOldest,
+      };
     },
   };
 }

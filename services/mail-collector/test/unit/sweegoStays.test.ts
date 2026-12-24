@@ -322,7 +322,13 @@ describe('sweego customers: mail waits, never goes through our own server', () =
           detail: { severity: 'temporary', message: 'SWEEGO_WAIT_EXPIRED_TEXT_PLACEHOLDER' },
         },
       ]);
-      expect(waits.snapshot(Date.now())).toEqual({ count: 0, oldestAgeMs: 0, expired: 1 });
+      expect(waits.snapshot(Date.now())).toEqual({
+        count: 0,
+        oldestAgeMs: 0,
+        expired: 1,
+        newsletters: 0,
+        newsletterOldestAgeMs: 0,
+      });
       const sentBefore = sweego.calls.length;
       shim.simulateLostAck();
       await settle();
@@ -360,6 +366,8 @@ describe('sweego customers: mail waits, never goes through our own server', () =
       count: 1,
       oldestAgeMs: expect.any(Number),
       expired: 1,
+      newsletters: 1,
+      newsletterOldestAgeMs: expect.any(Number),
     });
     // Expired once: the log-in is never tried at Sweego again, even when offered again.
     const loginTries = sweego.calls.filter((id) => id === 'login-1').length;
