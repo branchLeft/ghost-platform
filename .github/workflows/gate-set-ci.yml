@@ -73,8 +73,10 @@ jobs:
     runs-on: ubuntu-latest
     # The image build, then the six gates in turn: three Ghost boots for the
     # mail and content-policy gates, a browser download, and the storage and
-    # theme image tests. Cancelled by the timeout, never waved through.
-    timeout-minutes: 60
+    # theme image tests. Then the magic-link round trip, its three sabotages, and
+    # the customer-policy run with its two sabotages (each run 1 to 2 minutes, the
+    # customer run more). Cancelled by the timeout, never waved through.
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
@@ -156,6 +158,30 @@ jobs:
             python3 csp/gate/magic_link_gate.py "--sabotage=${mode}" ghost-platform:ci || status=$?
             if [ "${status}" -ne 1 ]; then
               echo "sabotage ${mode} exited ${status}, not 1: the gate cannot fail" >&2
+              exit 1
+            fi
+          done
+
+      # The customer policy (csp/customer-policy): the same sign-up round trip, then a
+      # customer's own site checked under that one policy: every shipped theme's pages,
+      # member comments, Ghost Admin's post editor and the private-site page. Zero
+      # violations, and every check must run and hold (csp/gate/customer_site_verdict.py).
+      - name: Customer policy site checks under the customer policy
+        env:
+          CSP_MAGIC_LINK_SPOOL_IMAGE: spool-standin:ci
+        run: python3 csp/gate/magic_link_gate.py --policy=customer ghost-platform:ci
+
+      # Each customer-mode sabotage must go red with exit 1, as the magic-link ones do.
+      - name: Customer policy sabotage (each mode must go red)
+        env:
+          CSP_MAGIC_LINK_SPOOL_IMAGE: spool-standin:ci
+        run: |
+          set -euo pipefail
+          for mode in no-self-script no-theme-hash; do
+            status=0
+            python3 csp/gate/magic_link_gate.py --policy=customer "--sabotage=${mode}" ghost-platform:ci || status=$?
+            if [ "${status}" -ne 1 ]; then
+              echo "customer sabotage ${mode} exited ${status}, not 1: the gate cannot fail" >&2
               exit 1
             fi
           done
