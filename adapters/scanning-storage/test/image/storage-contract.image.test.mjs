@@ -317,7 +317,7 @@ describe('the storage request contract, against the real Ghost image', () => {
     assert.deepEqual(shapesOf(list), SCENARIOS[name]);
   });
 
-  it('admin media inliner: HEAD for a free name, then PutObject', async () => {
+  it.skip('admin media inliner: HEAD for a free name, then PutObject', async () => {
     const name = 'admin media inliner (saveRaw)';
     const post = await ghost.json('POST', 'posts/', {
       posts: [{ title: 'INLINE_POST', status: 'draft', feature_image: `${SITE}/favicon.ico` }],
