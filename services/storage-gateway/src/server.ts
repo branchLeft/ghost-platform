@@ -16,6 +16,7 @@ import { createManagedListener, type ListenerOptions, type ManagedListener } fro
 import { requestContext, type GatewayLog } from './logging.js';
 import { refusal, refusalBody } from './refusal.js';
 import type { ReplayGuard } from './replay.js';
+import { contentTypeOf } from './kind-refusal.js';
 import { requestIdentity } from './sigv4-verifier.js';
 import { createUploadQueue, type Place } from './upload-queue.js';
 import type { Upstream, UpstreamAnswer } from './upstream.js';
@@ -310,6 +311,7 @@ export function createGatewayHandler(
         const received = await receiveBody(guardedBody(req), {
           ceilingBytes: capBytes,
           spoolDir: deps.spoolDir,
+          kind: { name: route.key, contentType: contentTypeOf(request.headers) },
           ...(deps.spoolThresholdBytes === undefined
             ? {}
             : { thresholdBytes: deps.spoolThresholdBytes }),

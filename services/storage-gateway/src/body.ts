@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { GatewayLogger } from './admit.js';
 import type { AllowedOperation, CredentialRecord, Refusal, RefusalCode } from './contracts.js';
+import { KIND_SNIFF_BYTES, kindRefusal, type KindClaims } from './kind-refusal.js';
 import { refusal } from './refusal.js';
 import type { UpstreamBody } from './upstream.js';
 
@@ -71,6 +72,8 @@ export interface ReceiveBodyOptions {
   readonly thresholdBytes?: number;
   /** The length the client declared, already parsed. A body that differs from it is incomplete. */
   readonly declaredLength?: number;
+  /** The object name and declared type, judged with the bytes by the kind gate. Absent: bytes alone. */
+  readonly kind?: KindClaims;
   /** Aborts the read when the client goes away. */
   readonly signal?: AbortSignal;
   readonly logger?: GatewayLogger;
@@ -128,6 +131,10 @@ export class ReceivedBody implements UpstreamBody {
   }
 }
 
+function toChunk(piece: unknown): Buffer {
+  return Buffer.isBuffer(piece) ? piece : Buffer.from(piece as Uint8Array | string);
+}
+
 async function unlinkQuietly(path: string): Promise<void> {
   try {
     await unlink(path);
@@ -157,7 +164,7 @@ export async function receiveBody(
 ): Promise<ReceiveBodyResult> {
   const threshold = opts.thresholdBytes ?? SPOOL_THRESHOLD_BYTES;
   const openSpool = opts.openSpool ?? openSpoolFile;
-  const fail = (code: RefusalCode): ReceiveBodyResult => {
+  const fail = (code: RefusalCode, reason?: string): ReceiveBodyResult => {
     const r = refusal(code);
     try {
       opts.logger?.refusal({
@@ -165,6 +172,7 @@ export async function receiveBody(
         code: r.code,
         status: r.status,
         method: opts.log.method,
+        ...(reason === undefined ? {} : { reason }),
         ...(opts.log.keyId === undefined ? {} : { keyId: opts.log.keyId }),
         ...(opts.log.folder === undefined ? {} : { folder: opts.log.folder }),
         ...(opts.log.operation === undefined ? {} : { operation: opts.log.operation }),
@@ -217,9 +225,37 @@ export async function receiveBody(
   let refused: RefusalCode | undefined;
   let received: ReceivedBody | undefined;
 
+  const pieces = source[Symbol.asyncIterator]();
+  const head: Buffer[] = [];
+  let headBytes = 0;
+  let sourceEnded = false;
   try {
-    for await (const piece of source) {
-      const chunk = Buffer.isBuffer(piece) ? piece : Buffer.from(piece as Uint8Array | string);
+    // The kind gate reads the first bytes and decides them before any byte is hashed,
+    // held in memory or spooled to disk. A body shorter than the bound is decided whole.
+    while (headBytes < KIND_SNIFF_BYTES) {
+      const next = await pieces.next();
+      if (next.done === true) {
+        sourceEnded = true;
+        break;
+      }
+      const piece = toChunk(next.value);
+      head.push(piece);
+      headBytes += piece.length;
+    }
+    const kind = await kindRefusal(Buffer.concat(head), sourceEnded, opts.kind ?? {});
+    if (kind !== undefined) return fail('file-kind-refused', kind);
+
+    const replayed = (async function* (): AsyncGenerator<unknown> {
+      yield* head;
+      if (sourceEnded) return;
+      for (;;) {
+        const next = await pieces.next();
+        if (next.done === true) return;
+        yield next.value;
+      }
+    })();
+    for await (const piece of replayed) {
+      const chunk = toChunk(piece);
       if (declared !== undefined && total + chunk.length > declared) {
         refused = 'body-incomplete';
         break;

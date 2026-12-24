@@ -91,6 +91,11 @@ const REFUSALS: Readonly<Record<RefusalCode, Refusal>> = {
     message: 'The upload ended before all of it arrived.',
     status: 400,
   },
+  'file-kind-refused': {
+    code: 'file-kind-refused',
+    message: 'This kind of file cannot be stored. SVG and icon files are not accepted.',
+    status: 403,
+  },
 };
 
 /** The one refusal for a code. Messages never echo the bucket, key or folder. */
