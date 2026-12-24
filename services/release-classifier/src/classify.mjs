@@ -6,6 +6,7 @@
 
 import { compileFunction } from 'node:vm';
 import { checkGrammar, FLAG_KEY, parseModule } from './grammar.mjs';
+import { stripTypes, UNSUPPORTED } from './typescript.mjs';
 
 export { KNOWN_CALLS } from './allowlist.mjs';
 
@@ -92,9 +93,27 @@ const keyOf = (p) => {
 // third argument of createAddColumnMigration(table, column, definition, options); the
 // options object is not read.
 const DEFINITION_ARG = 2;
-function addsRequiredColumn(call) {
-  const def = call.arguments[DEFINITION_ARG];
-  if (def?.type !== 'ObjectExpression') return false;
+// The definition is read through parentheses, type assertions and a `const` of this file.
+// Anything that is not then a plain object literal is refused, never passed.
+const TYPE_WRAPPERS = new Set([
+  'ParenthesizedExpression',
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSNonNullExpression',
+]);
+function resolveDefinition(node, consts) {
+  let n = node;
+  for (let hops = 0; hops < 16 && n; hops += 1) {
+    if (TYPE_WRAPPERS.has(n.type)) n = n.expression;
+    else if (n.type === 'Identifier' && consts.has(n.name)) n = consts.get(n.name);
+    else break;
+  }
+  return n;
+}
+
+function addsRequiredColumn(call, consts) {
+  const def = resolveDefinition(call.arguments[DEFINITION_ARG], consts);
+  if (def?.type !== 'ObjectExpression') return true;
   let nullable;
   let hasDefault = false;
   for (const p of def.properties) {
@@ -202,7 +221,57 @@ function downFunction(n) {
 
 // Class hits and the no-op rollback, read from the tree. Comments are never
 // nodes, and a string is read only as raw SQL or as the path of a `require`.
+// Top-level `const name = init`, by name, for the definition read above.
+function constInits(program) {
+  const consts = new Map();
+  for (const s of program.body) {
+    if (s.type !== 'VariableDeclaration' || s.kind !== 'const') continue;
+    for (const d of s.declarations) {
+      if (d.id.type === 'Identifier' && d.init) consts.set(d.id.name, d.init);
+    }
+  }
+  return consts;
+}
+
+// Top-level local names that stand for an exported helper: a renamed import
+// (`import { createAddColumnMigration as add }`), a renamed require pattern, and a
+// `const add = createAddColumnMigration` alias. Maps local name to the exported name.
+function helperAliases(program) {
+  const aliases = new Map();
+  const resolve = (name) => aliases.get(name) ?? name;
+  for (const s of program.body) {
+    if (s.type === 'ImportDeclaration') {
+      for (const sp of s.specifiers) {
+        if (sp.type === 'ImportSpecifier') {
+          const imported = sp.imported.type === 'Identifier' ? sp.imported.name : sp.imported.value;
+          aliases.set(sp.local.name, imported);
+        }
+      }
+    } else if (s.type === 'VariableDeclaration') {
+      for (const d of s.declarations) {
+        if (d.id.type === 'ObjectPattern') {
+          for (const p of d.id.properties) {
+            if (
+              p.type === 'Property' &&
+              !p.computed &&
+              p.key.type === 'Identifier' &&
+              p.value.type === 'Identifier'
+            ) {
+              aliases.set(p.value.name, p.key.name);
+            }
+          }
+        } else if (d.id.type === 'Identifier' && d.init?.type === 'Identifier') {
+          aliases.set(d.id.name, resolve(d.init.name));
+        }
+      }
+    }
+  }
+  return aliases;
+}
+
 function scan(program, source) {
+  const consts = constInits(program);
+  const aliases = helperAliases(program);
   const found = {
     irreversible: new Set(),
     destructive: new Set(),
@@ -264,7 +333,12 @@ function scan(program, source) {
         const c = n.callee;
         const prop = c.type === 'MemberExpression' && !c.computed ? c.property : c;
         if (destructiveName(prop)) destructiveCall = true;
-        if (n.type === 'CallExpression' && isNamed(prop, ADD_COLUMN) && addsRequiredColumn(n)) {
+        const exported = prop.type === 'Identifier' ? (aliases.get(prop.name) ?? prop.name) : null;
+        if (
+          n.type === 'CallExpression' &&
+          exported === ADD_COLUMN &&
+          addsRequiredColumn(n, consts)
+        ) {
           found.schemaChange.add('add-required-column');
         }
         if (
@@ -315,7 +389,7 @@ function compiles(source) {
 
 // Classifies one migration source and never executes it. Returns the rule names
 // hit per class, and the reasons the fast-path grammar refused it.
-export function classifySource(source) {
+export function classifySource(source, kind = 'js') {
   const out = {
     irreversible: [],
     destructive: [],
@@ -324,18 +398,30 @@ export function classifySource(source) {
     schemaChange: [],
     unclassified: [],
   };
-  const text = String(source);
+  let text = String(source);
   if (text.length > MAX_SOURCE) {
     out.unclassified.push('too-large');
     return out;
   }
+  // A .ts file is read as the text Node's stripper leaves: the same length, so every
+  // offset the rules read is the file's own. Its module form is parsed as a module
+  // and has no CommonJS compile check (the grammar accepts only its import/export forms).
+  if (kind === 'ts') {
+    try {
+      text = stripTypes(text);
+    } catch (err) {
+      out.unclassified.push(err.code === UNSUPPORTED ? 'ts-unsupported' : 'syntax');
+      return out;
+    }
+  }
+  const isTs = kind === 'ts';
   let program;
   try {
-    program = parseModule(text);
+    program = isTs ? parseModule(text, { module: true }) : parseModule(text);
   } catch (err) {
     if (err instanceof RangeError) out.unclassified.push('nesting');
     else if (err instanceof SyntaxError)
-      out.unclassified.push(compiles(text) ? 'unparsable' : 'syntax');
+      out.unclassified.push(!isTs && compiles(text) ? 'unparsable' : 'syntax');
     else throw err;
     return out;
   }
@@ -362,7 +448,7 @@ export function classifySource(source) {
   }
   if (result.noopRollback) out.destructive.push('noop-rollback');
 
-  if (!compiles(text)) {
+  if (!isTs && !compiles(text)) {
     out.unclassified.push('syntax');
     return out;
   }
@@ -404,7 +490,7 @@ export function classifyRange({ from, to, migrations, folders }) {
     const line = parseFolder(m.folder);
     if (!inRange(line, f, t)) continue;
     filesInRange += 1;
-    const file = classifySource(m.source);
+    const file = classifySource(m.source, m.kind ?? 'js');
     collect(out, 'irreversible', m.path, file.irreversible);
     collect(out, 'destructive', m.path, file.destructive);
     collect(out, 'contracting', m.path, file.contracting);

@@ -214,16 +214,6 @@ export class GhostContainer {
     return `${out.stdout}${out.stderr}`;
   }
 
-  ghostVersion() {
-    return docker(
-      'exec',
-      this.name,
-      'node',
-      '-p',
-      "require('/var/lib/ghost/current/package.json').version"
-    ).trim();
-  }
-
   async setupOwner() {
     const res = await fetch(`${this.base}/ghost/api/admin/authentication/setup/`, {
       method: 'POST',
