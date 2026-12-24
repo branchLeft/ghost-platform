@@ -179,10 +179,7 @@ export function recordObjectKey(record: ReleaseRecord): string {
  * envelope shape, format, key, encoding, signature, then the record inside, its canonical
  * spelling and its object key. The record is returned only after the signature verifies.
  */
-export function readReleaseRecord(
-  input: Uint8Array,
-  options: RecordReadOptions
-): RecordReadResult {
+export function readReleaseRecord(input: Uint8Array, options: RecordReadOptions): RecordReadResult {
   const bytes = Buffer.from(input);
   if (bytes.length > MAX_ENVELOPE_BYTES) return { ok: false, reason: 'too-large' };
 

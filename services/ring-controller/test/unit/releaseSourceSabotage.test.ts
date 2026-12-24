@@ -25,8 +25,12 @@ async function changedByteIsRefused(mod: Module): Promise<boolean> {
   const signed = signer();
   const store = fakeStore();
   const record = recordOf();
-  const tampered = canonicalPayload(record).toString('utf8').replace('notes.example.test', 'notes.example.tesu');
-  const parsed = JSON.parse(envelopeFor(canonicalPayload(record), signed.keys.privateKey, signed.keys.publicKey));
+  const tampered = canonicalPayload(record)
+    .toString('utf8')
+    .replace('notes.example.test', 'notes.example.tesu');
+  const parsed = JSON.parse(
+    envelopeFor(canonicalPayload(record), signed.keys.privateKey, signed.keys.publicKey)
+  );
   parsed.payload = Buffer.from(tampered).toString('base64');
   store.objects.set(recordObjectKey(record), Buffer.from(JSON.stringify(parsed)));
   const paths = await keyPaths(signed.keys.publicKey);
@@ -47,7 +51,7 @@ describe('release source sabotage pairs', () => {
     const sabotaged = await importSabotaged<Module>('releaseSource.ts', [
       mutate(
         'releaseRecord.ts',
-        "if (!verify(null, signedBytes(payload), trusted, signature)) {",
+        'if (!verify(null, signedBytes(payload), trusted, signature)) {',
         'if (false) {'
       ),
     ]);

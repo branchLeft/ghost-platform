@@ -235,7 +235,9 @@ export function createReadRelease(config: ReleaseSourceConfig): () => Promise<Re
       records.push(checked.record);
     }
 
-    records.sort((a, b) => (a.acceptedAt < b.acceptedAt ? 1 : a.acceptedAt > b.acceptedAt ? -1 : 0));
+    records.sort((a, b) =>
+      a.acceptedAt < b.acceptedAt ? 1 : a.acceptedAt > b.acceptedAt ? -1 : 0
+    );
     const newest = records[0] as ReleaseRecord;
     if (records[1]?.acceptedAt === newest.acceptedAt) {
       return refused('newest-ambiguous', 'two records were accepted at the same time');

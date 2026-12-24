@@ -30,7 +30,8 @@ export const recordOf = (overrides: Partial<ReleaseRecord> = {}): ReleaseRecord 
 /** The canonical payload, spelled as the writer spells it: fixed key order, images sorted. */
 export function canonicalPayload(record: ReleaseRecord): Buffer {
   const images: Record<string, string> = {};
-  for (const name of Object.keys(record.images).sort()) images[name] = record.images[name] as string;
+  for (const name of Object.keys(record.images).sort())
+    images[name] = record.images[name] as string;
   return Buffer.from(
     JSON.stringify({
       schema: record.schema,
