@@ -11,6 +11,8 @@ const MYSQL = 'mysql:pinned';
 // bulk send, and the column a later release renames out from under it.
 const oldSchema = {
   posts: { id: { nullable: false }, title: { nullable: false } },
+  users: { id: { nullable: false } },
+  settings: { id: { nullable: false } },
   email_batches: { id: { nullable: false }, provider_id: { nullable: true } },
 };
 const renamed = (tables) => {

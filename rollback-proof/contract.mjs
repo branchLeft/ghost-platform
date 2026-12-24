@@ -9,16 +9,70 @@
 /** What the old image prints just before the schema JSON; Ghost's own log lines may come first. */
 export const SCHEMA_MARKER = '\n@@OLD-IMAGE-SCHEMA@@';
 
-/** The `{ tables, inDevelopment }` the old image printed, after any log lines before the marker. */
+/** Tables every Ghost release has. A schema without them was read from the wrong place. */
+export const CORE_TABLES = Object.freeze(['posts', 'users', 'settings']);
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * The table object from Ghost's schema module. Ghost 6.78 exports the tables
+ * straight from `module.exports`; Ghost 6.85 is compiled from TypeScript
+ * (`export default schema`), so its tables sit under `default` and the top level
+ * holds nothing else. Both are read. A module with neither shape is refused.
+ */
+export function schemaTablesOf(mod) {
+  if (!isObject(mod)) throw new Error('the old image schema module is not an object');
+  const tables = Object.hasOwn(mod, 'posts') ? mod : mod.default;
+  if (!isObject(tables)) {
+    throw new Error('the old image schema module holds no tables, neither at the top nor under default');
+  }
+  return tables;
+}
+
+/**
+ * Ghost's in-development table list, from the image's in-development module.
+ * `mod` is null when the image has no such module (an older image): then the
+ * list is empty and nothing is excused. When the module exists, the list must be
+ * there, as a named export or under `default`, and must not be empty: 6.78 and
+ * 6.85 both list at least one table, so an empty read means the read is wrong.
+ */
+export function inDevelopmentOf(mod) {
+  if (mod === null) return [];
+  if (!isObject(mod)) throw new Error('the old image in-development module is not an object');
+  const list = Array.isArray(mod.IN_DEVELOPMENT_TABLES)
+    ? mod.IN_DEVELOPMENT_TABLES
+    : isObject(mod.default) && Array.isArray(mod.default.IN_DEVELOPMENT_TABLES)
+      ? mod.default.IN_DEVELOPMENT_TABLES
+      : undefined;
+  if (list === undefined) {
+    throw new Error('the in-development module exists but holds no IN_DEVELOPMENT_TABLES list');
+  }
+  if (list.length === 0) {
+    throw new Error('the in-development module holds an empty IN_DEVELOPMENT_TABLES list: the read is wrong');
+  }
+  if (!list.every((name) => typeof name === 'string')) {
+    throw new Error('the in-development list holds something that is not a table name');
+  }
+  return list;
+}
+
+/**
+ * The `{ tables, inDevelopment }` the old image printed, after any log lines before
+ * the marker. The image prints its raw schema module and in-development module;
+ * the shapes are read here, so a wrong read is an error and not a silent empty list.
+ */
 export function parseOldSchemaOutput(out) {
   const at = out.lastIndexOf(SCHEMA_MARKER);
   if (at === -1)
     throw new Error('the old image printed no schema; output starts: ' + out.slice(0, 200));
   const parsed = JSON.parse(out.slice(at + SCHEMA_MARKER.length));
-  if (parsed === null || typeof parsed !== 'object' || !Array.isArray(parsed.inDevelopment)) {
-    throw new Error('the old image schema output lacks an inDevelopment list');
+  if (!isObject(parsed) || !('schema' in parsed) || !('inDevelopmentModule' in parsed)) {
+    throw new Error('the old image printed no schema module or no in-development module');
   }
-  return parsed;
+  return {
+    tables: schemaTablesOf(parsed.schema),
+    inDevelopment: inDevelopmentOf(parsed.inDevelopmentModule),
+  };
 }
 
 /** Ghost's schema keys that are table metadata, not columns. */
@@ -38,6 +92,11 @@ const byName = ([a], [b]) => a.localeCompare(b);
 export function expectedColumns(tables, inDevelopment = []) {
   if (tables === null || typeof tables !== 'object' || Array.isArray(tables)) {
     throw new Error('the old image schema is not an object of tables');
+  }
+  for (const core of CORE_TABLES) {
+    if (!Object.hasOwn(tables, core)) {
+      throw new Error(`the old image schema lacks ${core}, a table every Ghost has: it was read from the wrong place`);
+    }
   }
   if (!Array.isArray(inDevelopment)) {
     throw new Error('the old image in-development table list is not an array');
