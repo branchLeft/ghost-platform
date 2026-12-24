@@ -40,6 +40,8 @@ from pure import (
     blank_payload,
     build_role_config,
     classify_column,
+    is_error_line,
+    log_message,
     parse_hits,
     redact,
     result_line,
@@ -119,8 +121,6 @@ EVENT_TABLE = "eventstore.events2"
 
 # Extra permissions tried one at a time in A6, only when A1 or A2 is refused.
 A6_CANDIDATES = ["org.read", "user.global.read", "session.read"]
-
-LOG_ERROR = ('"level":"error"', '"level": "error"', "level=error", " ERROR ")
 
 
 class Broke(Exception):
@@ -1284,15 +1284,10 @@ class Trial:
             "logs", "--no-color", "--since", since, "zitadel", check=False
         )
         lines = proc.stdout.decode("utf-8", "replace").splitlines()
-        errors = [line for line in lines if any(marker in line for marker in LOG_ERROR)]
+        errors = [line for line in lines if is_error_line(line)]
         messages: list[str] = []
         for line in errors:
-            message = line
-            try:
-                parsed = json.loads(line[line.index("{") :]) if "{" in line else {}
-                message = str(parsed.get("msg") or parsed.get("message") or line)
-            except (ValueError, json.JSONDecodeError):
-                message = line
+            message = log_message(line)
             clean = redact(message, [subject[1], *self.secrets_seen])[:160]
             if clean not in messages:
                 messages.append(clean)
@@ -1476,7 +1471,7 @@ class Trial:
         errors = [
             line
             for line in proc.stdout.decode("utf-8", "replace").splitlines()
-            if any(m in line for m in LOG_ERROR)
+            if is_error_line(line)
         ]
         return str(len(errors))
 
@@ -1588,6 +1583,13 @@ class Trial:
             f"columns: {columns} (a checksum or signature over a row would need one)",
         )
 
+    def config_was_read(self) -> None:
+        """The service starts without a config file it cannot read, so ask."""
+        proc = self.stack.compose("logs", "--no-color", "zitadel", check=False)
+        logs = proc.stdout.decode("utf-8", "replace")
+        if "unable to read config file" in logs:
+            raise Broke("the service could not read its config file")
+
     def last_logs(self) -> None:
         """What the service logged last, for a run that broke. Not an answer."""
         proc = self.stack.compose(
@@ -1622,6 +1624,9 @@ def main() -> int:
         tempfile.mkdtemp(prefix="idtrial-scratch-", dir=os.environ.get("RUNNER_TEMP"))
     )
     state_dir.chmod(0o777)
+    # The service runs as another user: a folder only the runner can open leaves
+    # it on its built-in roles, with no more than a warning in its log.
+    config_dir.chmod(0o755)
     if SUMMARY:
         with open(SUMMARY, "a", encoding="utf-8") as handle:
             handle.write("## Identity erasure trial (draft, never merged)\n\n```\n")
@@ -1641,6 +1646,7 @@ def main() -> int:
             if pat.exists() and pat.stat().st_size > 0:
                 break
             time.sleep(2)
+        trial.config_was_read()
         trial.setup()
     except Exception as error:  # noqa: BLE001 - a broken part must not stop the rest
         broke = True

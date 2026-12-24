@@ -6,6 +6,7 @@ itself (trial.py) runs only in GitHub's CI.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Sequence
 from typing import NamedTuple
 
@@ -224,6 +225,27 @@ def build_role_config(
     if roles_after != roles_before + 1:
         raise ValueError("the role count did not grow by one")
     return RoleConfig(text=text, roles_before=roles_before, roles_after=roles_after)
+
+
+_ERROR_LEVEL = re.compile(
+    r"""\blevel"?\s*[=:]\s*"?(error|fatal|panic)\b""", re.IGNORECASE
+)
+_LOG_FIELD = re.compile(
+    r"""(?:^|[\s,{])"?(msg|message|error|err\.message)"?\s*[=:]\s*("(?:[^"\\]|\\.)*"|\S+)"""
+)
+
+
+def is_error_line(line: str) -> bool:
+    """True for a log line at level error or worse, in either of the service's
+    two log forms and whatever the case (`level=ERROR`, `level=error`)."""
+    return _ERROR_LEVEL.search(line) is not None
+
+
+def log_message(line: str) -> str:
+    """The message and error of a log line, without its time and request ids,
+    so the same error twice reads the same. The whole line when it has neither."""
+    found = [value.strip('"') for _, value in _LOG_FIELD.findall(line)]
+    return ": ".join(dict.fromkeys(found)) or line
 
 
 def redact(text: str, secrets_to_hide: Iterable[str]) -> str:

@@ -14,6 +14,8 @@ from pure import (
     blank_payload,
     build_role_config,
     classify_column,
+    is_error_line,
+    log_message,
     parse_hits,
     redact,
     result_line,
@@ -212,6 +214,25 @@ class ResultLineTest(unittest.TestCase):
 
     def test_empty_secret_is_ignored(self) -> None:
         self.assertEqual(redact("plain", [""]), "plain")
+
+
+class LogLines(unittest.TestCase):
+    NEW = 'zitadel-1  | time=2026-12-24T12:28:49.171Z level=ERROR msg="push failed" request.id=ab err.message="no such row"'
+    OLD = 'zitadel-1  | time="2026-12-24T12:28:49Z" level=error msg="push failed" caller="/a/b.go:1" error="no such row"'
+
+    def test_an_error_is_seen_in_both_forms(self) -> None:
+        self.assertTrue(is_error_line(self.NEW))
+        self.assertTrue(is_error_line(self.OLD))
+        self.assertTrue(is_error_line('{"level":"error","msg":"x"}'))
+
+    def test_a_line_that_only_talks_of_an_error_is_not_one(self) -> None:
+        self.assertFalse(is_error_line('level=INFO msg="error count 0"'))
+        self.assertFalse(is_error_line('level=WARN msg="x" err.kind=Internal'))
+
+    def test_the_message_has_no_time_or_request_id(self) -> None:
+        self.assertEqual(log_message(self.NEW), "push failed: no such row")
+        self.assertEqual(log_message(self.OLD), "push failed: no such row")
+        self.assertEqual(log_message("nothing to see"), "nothing to see")
 
 
 if __name__ == "__main__":
