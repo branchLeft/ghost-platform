@@ -354,8 +354,13 @@ const ask = {
   fromVersion: 'v6.65.0',
 };
 
-const statement = (predicate, over = {}) => ({
+// The certificate's SAN gh reads from the signer's OIDC token, as sigstore-go
+// writes it: `https://github.com/<signer workflow>@<ref>`.
+const SAN = `https://github.com/${SIGNER}@refs/heads/main`;
+
+const statement = (predicate, over = {}, san = SAN) => ({
   verificationResult: {
+    signature: { certificate: { subjectAlternativeName: san } },
     statement: {
       predicateType: PREDICATE_TYPE,
       subject: [{ name: 'ghcr.io/branchleft/ghost-tenant', digest: { sha256: 'a'.repeat(64) } }],
@@ -527,6 +532,60 @@ test('verify CLI: 0 verified, 2 refused, 1 usage', () => {
   assert.equal(
     verifyMain(flags.slice(2), () => {}, fakeGh(p).run),
     1
+  );
+});
+
+// ---- the certificate's SAN: the good reads must name this workflow on main ----
+// gh's JSON carries the signer's certificate in verificationResult.signature.
+// Its subjectAlternativeName is the field gh 2.106.0 reads from sigstore-go's
+// certificate.Summary (pkg/fulcio/certificate/summarize.go, json "subjectAlternativeName").
+
+const SAN_OTHER_WORKFLOW = `https://github.com/${REPO}/.github/workflows/other.yml@refs/heads/main`;
+const SAN_OTHER_REF = `https://github.com/${SIGNER}@refs/heads/feature`;
+
+test('verify: a good read whose certificate names another workflow or another ref is refused', () => {
+  const p = buildPredicate(base);
+  for (const san of [SAN_OTHER_WORKFLOW, SAN_OTHER_REF]) {
+    const { run } = fakeGh(p, { rows: [statement(p, {}, san)] });
+    assert.equal(verifyPromotion(ask, run).reason, 'san-mismatch', san);
+  }
+});
+
+test('verify: a good read with no certificate, or with no SAN in it, is refused', () => {
+  const p = buildPredicate(base);
+  const noCertificate = statement(p);
+  delete noCertificate.verificationResult.signature;
+  const noSan = statement(p);
+  delete noSan.verificationResult.signature.certificate.subjectAlternativeName;
+  for (const row of [noCertificate, noSan]) {
+    const { run } = fakeGh(p, { rows: [row] });
+    assert.equal(verifyPromotion(ask, run).reason, 'certificate-missing');
+  }
+});
+
+test('verify: every statement row is checked, so one bad certificate refuses the read', () => {
+  const p = buildPredicate(base);
+  const { run } = fakeGh(p, { rows: [statement(p), statement(p, {}, SAN_OTHER_REF)] });
+  assert.equal(verifyPromotion(ask, run).reason, 'san-mismatch');
+});
+
+test('verify: the registry read is checked for its certificate as well', () => {
+  const p = buildPredicate(base);
+  const { run } = fakeGh(p);
+  const viaRegistry = (args) => {
+    const got = run(args);
+    if (!args.includes('--bundle-from-oci') || got.status !== 0) return got;
+    return { ...got, stdout: JSON.stringify([statement(p, {}, SAN_OTHER_WORKFLOW)]) };
+  };
+  assert.equal(verifyPromotion(ask, viaRegistry).reason, 'san-mismatch');
+});
+
+test('verify: a certificate refusal is a content refusal and is never retried', () => {
+  const p = buildPredicate(base);
+  const { run } = fakeGh(p, { rows: [statement(p, {}, SAN_OTHER_REF)] });
+  assert.equal(
+    verifyWithRetry(ask, run, () => assert.fail('no wait')).reason,
+    'san-mismatch'
   );
 });
 

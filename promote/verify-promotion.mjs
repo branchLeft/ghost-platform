@@ -53,12 +53,32 @@ function ghArgs(ref, repo, signer, viaRegistry) {
   ];
 }
 
+// The certificate gh verified for each row must name the signer workflow on main:
+// its subjectAlternativeName is `https://github.com/<signer workflow>@refs/heads/main`
+// (gh 2.106.0 pkg/cmd/attestation/verify: the verificationResult.signature.certificate
+// object, a sigstore-go certificate.Summary; its JSON field is subjectAlternativeName).
+// Checked on every row, so one bad row refuses the read.
+export function certificateRefusal(row, expectedSan) {
+  const got = row?.verificationResult?.signature?.certificate?.subjectAlternativeName;
+  if (typeof got !== 'string' || got === '') {
+    return {
+      ok: false,
+      reason: 'certificate-missing',
+      detail: 'a verified statement carries no certificate SAN',
+    };
+  }
+  if (got !== expectedSan) {
+    return { ok: false, reason: 'san-mismatch', detail: `the certificate names ${got}` };
+  }
+  return null;
+}
+
 /**
  * The statements gh verified, each only if its predicate type, subject digest
  * and predicate all agree with what was asked for. Returns the predicate of the
  * first one that does, or a refusal.
  */
-export function readVerified(stdout, { digest, version, fromVersion }) {
+export function readVerified(stdout, { digest, version, fromVersion, signerWorkflow }) {
   let rows;
   try {
     rows = JSON.parse(stdout);
@@ -67,6 +87,11 @@ export function readVerified(stdout, { digest, version, fromVersion }) {
   }
   if (!Array.isArray(rows) || rows.length === 0) {
     return { ok: false, reason: 'no-verified-statement', detail: 'gh verified no statement' };
+  }
+  const expectedSan = `https://github.com/${signerWorkflow}@refs/heads/main`;
+  for (const row of rows) {
+    const refusal = certificateRefusal(row, expectedSan);
+    if (refusal) return refusal;
   }
   let last = { ok: false, reason: 'no-verified-statement', detail: 'no statement matched' };
   for (const row of rows) {
@@ -116,7 +141,7 @@ export function verifyPromotion(
         detail: got.stderr.slice(-400),
       };
     }
-    const read = readVerified(got.stdout, { digest, version, fromVersion });
+    const read = readVerified(got.stdout, { digest, version, fromVersion, signerWorkflow });
     if (!read.ok) return read;
     predicate = read.predicate;
   }
