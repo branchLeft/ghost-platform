@@ -49,7 +49,7 @@ function options(
 describe('receiveBody refuses svg and icon bodies before any byte is stored', () => {
   it('refuses an svg by bytes alone, in memory, and stores nothing', async () => {
     const logged: RefusalLogEntry[] = [];
-    const result = await receiveBody(sourceOf(SVG), options({}, logged));
+    const result = await receiveBody(sourceOf(SVG), options({ kind: {} }, logged));
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.refusal.code).toBe('file-kind-refused');
     expect(await readdir(spoolDir)).toEqual([]);
@@ -76,7 +76,10 @@ describe('receiveBody refuses svg and icon bodies before any byte is stored', ()
       throw new Error('must not be called');
     });
     const big = Buffer.concat([SVG, Buffer.alloc(2 * MIB, 32)]);
-    const result = await receiveBody(sourceOf(big), options({ thresholdBytes: 1024, openSpool }));
+    const result = await receiveBody(
+      sourceOf(big),
+      options({ kind: {}, thresholdBytes: 1024, openSpool })
+    );
     expect(result.ok).toBe(false);
     expect(openSpool).not.toHaveBeenCalled();
     expect(await readdir(spoolDir)).toEqual([]);
@@ -131,5 +134,13 @@ describe('receiveBody still stores a PNG and a JPEG', () => {
       expect(result.body.size).toBe(PNG.length);
       await result.body.dispose();
     }
+  });
+});
+
+describe('receiveBody with no kind claims reads an svg as main does', () => {
+  it('stores an svg body when the picture check is off', async () => {
+    const logged: unknown[] = [];
+    const result = await receiveBody(sourceOf(SVG), options({}, logged));
+    expect(result.ok).toBe(true);
   });
 });

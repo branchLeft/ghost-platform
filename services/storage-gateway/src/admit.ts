@@ -32,6 +32,13 @@ export interface GatewayLogger {
   refusal(entry: RefusalLogEntry): void;
 }
 
+/** The declared Content-Encoding other than identity, or undefined. A repeated header yields its first value. */
+function contentEncodingOf(headers: GatewayRequest['headers']): string | undefined {
+  const raw = headers['content-encoding'];
+  const value = (Array.isArray(raw) ? raw[0] : raw)?.trim().toLowerCase();
+  return value === undefined || value === '' || value === 'identity' ? undefined : value;
+}
+
 export interface AdmitDependencies {
   readonly verifier: SignatureVerifier;
   readonly credentials: CredentialStore;
@@ -42,6 +49,11 @@ export interface AdmitDependencies {
    * never spends a tenant's allowance.
    */
   readonly limits?: TenantLimits;
+  /**
+   * True only with the picture check on. Off, admission judges no kind of
+   * file and no content encoding, exactly as before the picture check existed.
+   */
+  readonly kindGate?: boolean;
 }
 
 export type AdmitResult =
@@ -139,8 +151,18 @@ export async function admit(
     return refuse(denied.code, { keyId, folder, operation: routed.route.operation });
   }
 
-  // An SVG or icon upload is refused by its name or declared type before any body is read.
-  if (routed.route.operation === 'PutObject') {
+  // With the picture check on, an SVG or icon upload is refused by its name or
+  // declared type, and a content-encoded upload by its header, before any body is read.
+  if (deps.kindGate === true && routed.route.operation === 'PutObject') {
+    const encoding = contentEncodingOf(request.headers);
+    if (encoding !== undefined) {
+      return refuse('file-kind-refused', {
+        keyId,
+        folder,
+        operation: routed.route.operation,
+        reason: 'content-encoding',
+      });
+    }
     const kindReason = nameOrTypeKindReason({
       name: routed.route.key,
       contentType: contentTypeOf(request.headers),

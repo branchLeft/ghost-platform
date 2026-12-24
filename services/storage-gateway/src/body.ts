@@ -249,7 +249,8 @@ export async function receiveBody(
     // ceiling or the bound, before any byte is hashed, held in memory or spooled.
     const limit = Math.min(KIND_SNIFF_BYTES, opts.ceilingBytes);
     let probedAt = -1;
-    let verdict: KindVerdict = { settled: false };
+    // Without kind claims no kind is judged, so the body is read as main reads it.
+    let verdict: KindVerdict = { settled: opts.kind === undefined };
     while (!verdict.settled) {
       const stop = sourceEnded || headBytes >= limit;
       const due =

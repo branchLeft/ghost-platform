@@ -241,6 +241,7 @@ export function createGatewayHandler(
         verifier: deps.verifier,
         credentials: deps.credentials,
         logger: deps.log,
+        kindGate: deps.pictureCheck === true,
       });
       // A refused request's body is never read, so the connection cannot be reused.
       if (!admitted.ok) return refuse(admitted.refusal.code, { closeAfter: expectsBody });
@@ -346,7 +347,9 @@ export function createGatewayHandler(
         const received = await receiveBody(guardedBody(req), {
           ceilingBytes: capBytes,
           spoolDir: deps.spoolDir,
-          kind: { name: route.key, contentType: contentTypeOf(request.headers) },
+          ...(deps.pictureCheck === true
+            ? { kind: { name: route.key, contentType: contentTypeOf(request.headers) } }
+            : {}),
           ...(deps.spoolThresholdBytes === undefined
             ? {}
             : { thresholdBytes: deps.spoolThresholdBytes }),
