@@ -60,7 +60,37 @@ The driver is loaded when the first message needs it, so a missing driver refuse
 `recipient_count`, `recipient_not_ascii`, `recipient_malformed`, `recipient_not_staff`, `message_unparseable`, `from_missing`,
 `shape_unknown`, `setting_missing` (the reply names the setting), `setting_invalid` (names it too), `database_unreadable`,
 `budget_exceeded`, `spool_refused`, `spool_deferred`, `spool_unreachable`, `key_rejected`, `domain_not_found`,
-`mailgun_server`, `rate_limited`, `timeout`, `network`, `redirect`, `unexpected_answer`, `internal_error`.
+`mailgun_server`, `rate_limited`, `timeout`, `network`, `redirect`, `unexpected_answer`, `internal_error`, `structure_refused`,
+`database_connect_failed`, `database_query_failed`.
+
+## Pre-key rules and their sources
+
+A message passes before a key only if its raw shape, its subject, its HTML and its text part all match Ghost's own mail.
+Ghost 6.85.0 sources, read at tag `v6.85.0`:
+
+| Piece                                                                            | Source                                                                                                                                                                             |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Set-password subject `Reset Password` (English; translated subjects are refused) | `ghost/core/server/auth/passwordreset.ts` lines 22 and 230                                                                                                                         |
+| Set-password HTML (`src/templates.ts`, `RESET_PASSWORD_HTML`)                    | `ghost/core/server/lib/mail/templates/reset-password.html` lines 1 to 156; variables at lines 125, 130, 131, 141                                                                   |
+| Set-password text part (words compared, not the converter's layout)              | `ghost/core/server/lib/mail/email-content-generator.js` lines 46 to 49; `ghost/core/server/auth/passwordreset.ts` line 232                                                         |
+| Set-password link `<site>/ghost/reset/<token>/`                                  | `ghost/core/server/auth/passwordreset.ts` lines 212 to 214                                                                                                                         |
+| Sign-in code subject `<6 digits> is your Ghost sign in verification code`        | `ghost/core/server/auth/emails/sign-in-code.ts` line 91                                                                                                                            |
+| Sign-in code HTML, with and without the new-device sentence (`src/templates.ts`) | `ghost/core/server/auth/emails/signin.ts` lines 32 to 198; the sentence is at line 154                                                                                             |
+| Sign-in code is HTML only, with no text part                                     | `ghost/core/server/auth/emails/sign-in-code.ts` lines 89 to 93                                                                                                                     |
+| Reset token encoding                                                             | `ghost/core/server/auth/passwordreset.ts` lines 213 to 214, calling `@tryghost/security`, which is not in the Ghost tree; its alphabet `[A-Za-z0-9_-]` is assumed and not verified |
+
+The two `src/templates.ts` constants were rendered from these files by a one-off script; the sign-in HTML was produced by
+Ghost's own TypeScript with sentinel values, so the stored template is exactly what Ghost emits, with each variable as `{{name}}`.
+A message passes only if its whole HTML matches the template, each variable within its own limit: site title 1 to 200 characters
+with no `<`, `>`, `"`, `&` or control character; device and location 0 to 100 characters with the same exclusions;
+the reset link exactly `<site origin>/ghost/reset/<1 to 512 of A-Z a-z 0-9 _ ->/`; the recipient address as the envelope
+recipient in lower case. Nothing else fits.
+
+Before any of that, the raw message is checked (`src/structure.ts`): headers may be only From, To, Subject, Date, Message-ID,
+MIME-Version, Content-Type and Content-Transfer-Encoding; From and To name one address each; each appears once; no Cc, Bcc or
+Reply-To. The body is either one `text/html` part or one `text/html` part with one `text/plain` part, in that order or not;
+no attachment, no disposition, no nested multipart, no other type. The text part, when there is one, must carry the same words
+as the HTML.
 
 ## Mailgun
 

@@ -5,7 +5,8 @@
 import { SMTPServer, type SMTPServerSession } from 'smtp-server';
 import nodemailer from 'nodemailer';
 import { simpleParser, type AddressObject } from 'mailparser';
-import { checkRecipient, classifyShape, type ShapeParts } from './classify.js';
+import { checkRecipient, classifyShape } from './classify.js';
+import { checkStructure } from './structure.js';
 import { parseBaseUrl, sendViaMailgun, type MailgunOutcome } from './mailgun.js';
 import {
   DatabaseUnavailable,
@@ -250,12 +251,18 @@ async function sendViaSpool(
   parsed: Awaited<ReturnType<typeof simpleParser>>,
   to: string
 ): Promise<Result> {
-  const parts: ShapeParts = {
-    subject: parsed.subject ?? '',
-    text: parsed.text ?? '',
-    html: typeof parsed.html === 'string' ? parsed.html : '',
-  };
-  const shape = classifyShape(parts, deps.siteUrl);
+  const structure = checkStructure(inc.raw);
+  if (!structure.ok)
+    return refused(structure.reason, 'This message is not sent by this mail path', 'spool');
+  const shape = classifyShape(
+    {
+      subject: parsed.subject ?? '',
+      html: typeof parsed.html === 'string' ? parsed.html : undefined,
+      text: structure.hasTextPart && typeof parsed.text === 'string' ? parsed.text : undefined,
+      recipient: to,
+    },
+    deps.siteUrl
+  );
   if (!shape.ok)
     return refused(shape.reason, 'This message is not sent by this mail path', 'spool');
 
