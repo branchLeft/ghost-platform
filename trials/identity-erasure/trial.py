@@ -29,6 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -340,6 +341,7 @@ class Trial:
         self.payload_column = "payload"
         self.results: list[str] = []
         self.secrets_seen: list[str] = []
+        self.broken = False
         self.remover = ("", "")
         self.manager = ("", "")
 
@@ -942,7 +944,6 @@ class Trial:
             time.sleep(SETTLE_SECONDS)
             after = self.snapshot(target, target_pw, outsider)
             changed = before != after
-            note = " (path not found: not an answer)" if reply.status == 404 else ""
             extra = ""
             if label == "list people of other" and reply.status == 200:
                 extra = f"; {len(items(reply.data))} people listed"
@@ -950,7 +951,7 @@ class Trial:
                 extra = f"; {len(items(reply.data))} organisations listed"
             self.answer(
                 f"{prefix}.{number}",
-                f"{label}: HTTP {reply.status}{extra}; nothing changed: {'no' if changed else 'yes'}{note}",
+                f"{label}: {reply.why}{extra}; nothing changed: {'no' if changed else 'yes'}",
             )
 
     def part_a6(self, customers: str, token: str) -> None:
@@ -1367,18 +1368,40 @@ class Trial:
         self.answer("B5", "zitadel restarted (same image, same config)")
         self.service_check("after-B5", self.base, subject, since, control)
 
-        self.rebuild_projections()
-        self.service_check("after-B6", self.base, subject, since, control)
+        def rebuild() -> None:
+            self.rebuild_projections()
+            self.service_check("after-B6", self.base, subject, since, control)
 
-        self.upgrade_control(dump_path, subject, since, control)
-        self.upgrade(subject, since, control)
-        self.same_address_again(subject[1])
+        def upgraded() -> None:
+            self.upgrade(subject, since, control)
+            self.same_address_again(subject[1])
 
-        self.restore_older(dump_path)
-        self.search_all("restored", values)
-        self.blank_from_ids(subject_addr, values)
+        def restored() -> None:
+            self.restore_older(dump_path)
+            self.search_all("restored", values)
+            self.blank_from_ids(subject_addr, values)
+            since_restore = datetime.now(UTC).isoformat(timespec="seconds")
+            self.service_check("after-B8", self.base, subject, since_restore, control)
 
-        self.schema_facts()
+        self.step("B6", rebuild)
+        self.step(
+            "B7.control",
+            lambda: self.upgrade_control(dump_path, subject, since, control),
+        )
+        self.step("B7", upgraded)
+        self.step("B8", restored)
+        self.step("B9", self.schema_facts)
+
+    def step(self, name: str, run: Callable[[], None]) -> None:
+        """One step whose failure is an answer and does not stop the next one."""
+        try:
+            run()
+        except Exception as error:  # noqa: BLE001 - see above
+            self.broken = True
+            self.answer(
+                f"TRIAL.{name}", f"trial broke ({type(error).__name__}): {error}"
+            )
+            self.last_logs()
 
     def name_of(self, user_id: str, key: str) -> str:
         text = self.stack.psql(
@@ -1413,7 +1436,9 @@ class Trial:
         count = self.stack.psql(
             "SELECT count(*) FROM pg_tables WHERE schemaname = 'projections';"
         ).strip()
-        self.stack.psql(f"TRUNCATE {names};")
+        # Some tables carry a trigger that keeps a count and refuses a TRUNCATE.
+        # Its counts are emptied here too, so it is left out for this session.
+        self.stack.psql(f"SET session_replication_role = replica;\nTRUNCATE {names};")
         self.stack.start(IMAGE_OLD)
         wait_ready(self.base)
         self.answer(
@@ -1669,7 +1694,7 @@ def main() -> int:
         trial.finish()
         stack.compose("down", "--volumes", "--remove-orphans", check=False)
         shutil.rmtree(state_dir, ignore_errors=True)
-    return 1 if broke else 0
+    return 1 if broke or trial.broken else 0
 
 
 if __name__ == "__main__":
