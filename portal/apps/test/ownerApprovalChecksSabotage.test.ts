@@ -79,6 +79,7 @@ async function drive(
     lock,
     {
       readinessOf: () => Promise.resolve(readiness),
+      recordReference: () => Promise.resolve({}),
       markPaid: () => {
         paid += 1;
         return Promise.resolve({});
@@ -173,8 +174,8 @@ describe('sabotage: the one click pays only when nothing else stands in the way'
   it('RED: a card-like reference is written as paid; GREEN: it is refused and nothing is written', async () => {
     const copy = await broken(
       'requests-no-reference-check',
-      "    if (reference === '' || !referenceIsAcceptable(reference)) return REFERENCE_REFUSED_PATH;\n",
-      ''
+      "    // Without the database's rules in this process there is nothing to mark paid in.\n    if (checks === undefined) return NOT_APPROVABLE_PATH;\n    if (reference === '' || !referenceIsAcceptable(reference)) return REFERENCE_REFUSED_PATH;\n",
+      "    // Without the database's rules in this process there is nothing to mark paid in.\n    if (checks === undefined) return NOT_APPROVABLE_PATH;\n"
     );
     const fields = { reference: '4242 4242 4242 4242' };
     const red = await drive(copy.createRequestsScreen, UNPAID, '/requests/pay-and-approve', fields);
@@ -261,7 +262,11 @@ describe('sabotage: Approve is off when a rule stands in the way', () => {
       undefined,
       undefined,
       undefined,
-      { readinessOf: () => Promise.resolve(UNPAID), markPaid: () => Promise.resolve({}) }
+      {
+        readinessOf: () => Promise.resolve(UNPAID),
+        recordReference: () => Promise.resolve({}),
+        markPaid: () => Promise.resolve({}),
+      }
     );
     return (await screen.pages['/requests']?.(true, { subject: 'user-1', orgId: OWNER_ORG })) ?? '';
   };

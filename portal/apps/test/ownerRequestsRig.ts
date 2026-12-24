@@ -81,6 +81,10 @@ export interface RigOptions {
   readonly documents?: DocumentsGate;
   /** Replaces the console's own check of which tenants the register holds, e.g. with the real owner role's. */
   readonly registeredAmong?: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
+  /** The names each tenant chose; left out, no tenant has a name held. */
+  readonly namesOf?: (
+    ids: readonly string[]
+  ) => Promise<ReadonlyMap<string, { siteName: string | null; publicationName: string | null }>>;
   /** The lock the console shares with the expiry tick; left out, the console keeps its own. */
   readonly signupLock?: SignupLock;
   /** Tenants whose register row has gone (a sign-up that lapsed): the register no longer holds them. */
@@ -194,6 +198,12 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
           options.registeredAmong ??
           ((ids: readonly string[]) =>
             Promise.resolve(new Set(ids.filter((id) => !(options.lapsed ?? []).includes(id))))),
+        setBillingReference: (tenantId: string, reference: string) => {
+          references.push({ tenantId, reference });
+          return Promise.resolve({});
+        },
+        namesOf:
+          options.namesOf ??((): Promise<ReadonlyMap<string, { siteName: string | null; publicationName: string | null }>> => Promise.resolve(new Map())),
         // Every approval goes through the checked write; with no estate it only records.
         approveAndPlace: (
           approval: Rig['recorded'][number],
