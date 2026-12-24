@@ -149,7 +149,7 @@ export interface CollectorConfig {
      * and every message goes through mx1.
      */
     accountCap?: number;
-    /** Messages per UTC month at which every tenant's newsletters move to mx1 while sign-in links stay. Strictly below `accountCap`. Unset, there is no separate threshold. */
+    /** Messages per UTC month at which every tenant's newsletters wait while sign-in links stay on Sweego. Strictly below `accountCap`. Unset, there is no separate threshold. */
     newsletterCap?: number;
     /** File the monthly counters are kept in, on a volume that outlives the process. Unset, Sweego is treated as not configured too. */
     usageStatePath?: string;

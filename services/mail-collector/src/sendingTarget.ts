@@ -48,11 +48,12 @@ export function mailClassOf(emailId: string | null | undefined): MailClass {
 
 /**
  * The only edges that exist: after a failure at the key, the targets that may
- * be tried next. There is no edge out of mx1, and nothing in the route
- * configuration can add one. See ../README.md#sendingtarget-resolvesendingtarget.
+ * be tried next. None. A Sweego customer's mail never moves to mx1 once it has
+ * failed at Sweego: it waits and is tried at Sweego again. There is no edge out
+ * of mx1 either. See ../README.md#sendingtarget-resolvesendingtarget.
  */
 export const FALLBACK_EDGES: Readonly<Record<SendingTarget, readonly SendingTarget[]>> = {
-  sweego: ['mx1'],
+  sweego: [],
   mx1: [],
 };
 
@@ -82,11 +83,11 @@ export interface SendingContext {
   demo: boolean;
   /** False while the process holds no Sweego delivery client. */
   sweegoConfigured: boolean;
-  /** The tenant's Sweego allowance for the period is used up: its sign-in links and its newsletters both move. */
+  /** The tenant's Sweego allowance for the period is used up. Counted for the invoice only: it never routes a message. */
   allowanceReached: boolean;
-  /** The account-wide Sweego cap is reached. */
+  /** The account-wide Sweego cap is reached: newsletters wait, log-in mail is still sent through Sweego and counted. */
   accountCapReached: boolean;
-  /** The account total reached the newsletter threshold: every tenant's newsletters move, sign-in links stay. Unset: not reached. */
+  /** The account total reached the newsletter threshold: newsletters wait, sign-in links stay on Sweego. Unset: not reached. */
   newsletterThresholdReached?: boolean;
   /** Sweego is latched off. Unset: not suspended. */
   suspended?: boolean;
@@ -116,6 +117,7 @@ export function assertNoSweegoAfterMx1(reachedMx1: boolean, decision: SendingDec
   }
 }
 
+/** After a failure at `failed.target`: the edge in FALLBACK_EDGES, or hold. None exists today, so every failure holds. */
 function afterFailure(
   mailClass: MailClass,
   failed: { target: SendingTarget; kind: SubmissionFailureKind }
@@ -132,32 +134,38 @@ function decide(route: MailRoute, ctx: SendingContext): SendingDecision {
     return afterFailure(ctx.mailClass, ctx.failed);
   }
   // Anything that is not exactly 'sweego' is mx1: the conservative reading.
-  if (route !== 'sweego' || ctx.demo || ctx.reachedMx1) {
+  // A demo is always mx1.
+  if (route !== 'sweego' || ctx.demo) {
     return 'mx1';
   }
-  if (!ctx.sweegoConfigured || ctx.suspended === true || ctx.accountCapReached) {
-    return 'mx1';
+  // A Sweego customer's mail never goes to mx1. Once an attempt reached mx1 the
+  // message is held, not re-routed: its first attempt may have been taken.
+  if (ctx.reachedMx1) {
+    return 'hold';
   }
+  // Sweego off or suspended: the mail waits.
+  if (!ctx.sweegoConfigured || ctx.suspended === true) {
+    return 'hold';
+  }
+  // The account cap and the newsletter threshold hold newsletters only. Log-in
+  // mail is sent through Sweego past both, and is counted.
   if (
     ctx.mailClass === 'bulk' &&
-    (ctx.allowanceReached || ctx.newsletterThresholdReached === true)
+    (ctx.accountCapReached || ctx.newsletterThresholdReached === true)
   ) {
-    return 'mx1';
+    return 'hold';
   }
-  if (ctx.mailClass === 'transactional' && ctx.allowanceReached) {
-    return 'mx1';
-  }
+  // The allowance is not checked here: it is only counted (for the invoice).
   return 'sweego';
 }
 
 /**
- * Pure. Which target the message goes to, or `hold`. Hard rules, in order:
- * after a failure, only the one edge in FALLBACK_EDGES, taken by transactional
- * mail after a definite non-acceptance and by nothing else; mx1 for an mx1
- * route and for a demo; never Sweego once mx1 was reached; mx1 when Sweego is
- * unset, suspended or at the account cap, for every class; a newsletter goes
- * to mx1 when its tenant is latched or the newsletter threshold is reached; a
- * sign-in link goes to mx1 when its tenant is latched; otherwise Sweego.
+ * Pure. Which target the message goes to, or `hold` (it waits, and is tried
+ * at Sweego again). Hard rules, in order: after a failure, hold, whatever the
+ * class; mx1 for an mx1 route and for a demo; for a Sweego customer, hold once
+ * mx1 was reached, when Sweego is unset or suspended, and for a newsletter at
+ * the account cap or the newsletter threshold; otherwise Sweego. A Sweego
+ * customer's mail is never sent to mx1.
  */
 export function resolveSendingTarget(route: MailRoute, ctx: SendingContext): SendingDecision {
   const decision = decide(route, ctx);

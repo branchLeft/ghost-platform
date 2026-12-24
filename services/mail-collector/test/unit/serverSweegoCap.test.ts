@@ -15,7 +15,8 @@ import { until } from '../helpers/loopHarness.js';
  * Starts the real compiled dist/server.js and watches where a newsletter for
  * a Sweego tenant actually goes. The account-wide cap has no default: with it
  * (or the counter file) unset, Sweego is treated as not configured and the
- * message goes through mx1. See ../../README.md#sweegousage-createsweegousage.
+ * message waits: it never goes through mx1. This test spawns the compiled
+ * dist/server.js, so run `pnpm run build` first. See ../../README.md#sweegousage-createsweegousage.
  */
 
 const projectRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -128,10 +129,10 @@ describe('dist/server.js -- the Sweego account cap and counter file are required
 
   // The entrypoint's Sweego client insists on TLS, which the plain local
   // relay does not offer, so a newsletter that is routed to Sweego is tried,
-  // fails and is held (bulk is never sent to mx1 on a Sweego failure). That
-  // is the positive control: it shows the Sweego path is taken when the cap
-  // and counter file are set, and not taken when either is missing.
-  it('tries sweego, and holds the newsletter off mx1, when the cap and the counter file are set', async () => {
+  // fails and waits (a Sweego customer is never sent to mx1). That is the
+  // positive control: it shows the Sweego path is taken when the cap and
+  // counter file are set, and not taken when either is missing.
+  it('tries sweego, and holds the newsletter with nothing sent by mx1, when the cap and the counter file are set', async () => {
     await start({
       COLLECTOR_SWEEGO_ACCOUNT_CAP: '1000',
       COLLECTOR_SWEEGO_USAGE_STATE_PATH: join(dir, 'usage.json'),
@@ -146,19 +147,23 @@ describe('dist/server.js -- the Sweego account cap and counter file are required
     expect(logs.join('')).not.toContain('sweego_not_configured');
   });
 
-  it('sends it through mx1 and never tries sweego when the account cap is unset', async () => {
+  it('holds the message and never sends it through mx1 when the account cap is unset', async () => {
     await start({ COLLECTOR_SWEEGO_USAGE_STATE_PATH: join(dir, 'usage.json') });
-    await sink.waitForCount(1, 10_000);
-    expect(logs.join('')).toContain('sweego_not_configured');
-    expect(logs.join('')).not.toContain('sweego_submission_failed');
+    await until(() => logs.join('').includes('sweego_not_configured'), 'not configured', 10_000);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(sink.messages).toEqual([]);
+    expect(shim.ackRequests.flat()).toEqual([]);
+    expect(logs.join('')).not.toContain('submitted');
     expect(relay.accepted).toEqual([]);
   });
 
-  it('sends it through mx1 and never tries sweego when the counter file is unset', async () => {
+  it('holds the message and never sends it through mx1 when the counter file is unset', async () => {
     await start({ COLLECTOR_SWEEGO_ACCOUNT_CAP: '1000' });
-    await sink.waitForCount(1, 10_000);
-    expect(logs.join('')).toContain('sweego_not_configured');
-    expect(logs.join('')).not.toContain('sweego_submission_failed');
+    await until(() => logs.join('').includes('sweego_not_configured'), 'not configured', 10_000);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(sink.messages).toEqual([]);
+    expect(shim.ackRequests.flat()).toEqual([]);
+    expect(logs.join('')).not.toContain('submitted');
     expect(relay.accepted).toEqual([]);
   });
 });

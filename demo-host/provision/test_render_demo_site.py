@@ -326,7 +326,7 @@ A = rds.AdminRefusal
 # test_the_rows_are_the_listed_addresses red.
 EXPECTED_ADMIN_REFUSALS = (
     A("db-content", ("GET", "POST"), "/db"),
-    A("posts-csv-import", ("POST",), "/posts/upload"),
+    A("posts-csv-upload", ("POST",), "/posts/upload"),
     A("routes-file-upload", ("POST",), "/settings/routes/yaml"),
     A("redirects-file-upload", ("POST",), "/redirects/upload"),
     A("integrations", ("POST", "PUT", "DELETE"), "/integrations"),
@@ -1859,6 +1859,49 @@ class FrontDoorEmptyCaddyTests(_LiveFrontDoor, unittest.TestCase):
         self.assertEqual(status, 200)
         status, _ = self._visit("error", path="/.well-known/webfinger")
         self.assertEqual(status, 404)
+
+
+class JudgedWordTests(unittest.TestCase):
+    """The rendered text, read as the server's judge reads raw text. A comment
+    holds no word the judge looks for: its refusal names the whole file, and a
+    comment is the one place a row's name is written."""
+
+    # The judge's word rules (judge_caddy_config.py, judge_text). Kept out of the
+    # comments because the judge reads the raw text, comments included.
+    COMMENT_WORDS = (
+        r"\{\$",
+        r"\{env\.",
+        r"\{file\.",
+        r"ph\s*\(",
+        r"(?<![\w.-])(?:expression|file_server|templates|root)(?![\w.-])",
+    )
+    IMPORT_LINE = re.compile(r"import[ \t]+([A-Za-z0-9_-]+)[ \t]*(?:\r?\n|\Z)")
+
+    def rendered(self):
+        # Each text is a whole file: an import names a snippet the file defines, and the
+        # judge reads the file, never a single block.
+        return {
+            "occupied slot": caddyfile(),
+            "free slot": rds.render_caddyfile(BASE, [], tls=LOCAL_TLS),
+            "whole file": two_slots(),
+        }
+
+    def test_import_appears_only_as_a_defined_snippet_import(self):
+        for label, text in self.rendered().items():
+            with self.subTest(text=label):
+                for found in re.finditer(r"\bimport\b", text):
+                    line = self.IMPORT_LINE.match(text, found.start())
+                    self.assertIsNotNone(line, "a bare import word, not an import line")
+                    defined = rf"^[ \t]*\({re.escape(line.group(1))}\)[ \t]*\{{"
+                    self.assertIsNotNone(re.search(defined, text, re.MULTILINE))
+
+    def test_no_judged_word_is_in_a_comment(self):
+        for label, text in self.rendered().items():
+            with self.subTest(text=label):
+                comments = [line for line in text.splitlines() if line.lstrip().startswith("#")]
+                for word in self.COMMENT_WORDS:
+                    for line in comments:
+                        self.assertIsNone(re.search(word, line), f"{word!r} in {line!r}")
 
 
 if __name__ == "__main__":
