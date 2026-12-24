@@ -37,7 +37,7 @@ export interface ReaderSettings {
 }
 
 /** The reader's settings from its environment. Throws when a key is present or the socket path is not absolute. */
-export function readerSettings(env: NodeJS.ProcessEnv): ReaderSettings {
+export function readerSettings(env: Readonly<Record<string, string | undefined>>): ReaderSettings {
   const held = Object.keys(env).filter(
     (name) => KEY_ENVIRONMENT_NAMES.includes(name) || name.startsWith(GATEWAY_PREFIX)
   );

@@ -11,7 +11,7 @@ export const READER_WAITING = 4;
 interface Job {
   readonly req: IncomingMessage;
   readonly res: ServerResponse;
-  timer?: NodeJS.Timeout;
+  timer?: ReturnType<typeof setTimeout>;
   done: boolean;
 }
 

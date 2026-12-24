@@ -19,6 +19,7 @@
  * compiled first when it needs its siblings) and compiled to dist/ for the image.
  * It reads its shared PDQ copy through createRequire, the same either way.
  */
+import type { Readable, Writable } from 'node:stream';
 import { createRequire } from 'node:module';
 import {
   fingerprintEveryPicture,
@@ -149,7 +150,7 @@ function loadSharp(): SharpFactory | undefined {
 }
 
 /** Reads one file from the standard input, answers it on the standard output, and ends. */
-export function serve(input: NodeJS.ReadableStream, output: NodeJS.WritableStream): void {
+export function serve(input: Readable, output: Writable): void {
   // Chunks are kept apart until the whole frame is in: joining on every chunk copies the file over and over.
   let chunks: Buffer[] = [];
   let held = 0;

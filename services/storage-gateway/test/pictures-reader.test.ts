@@ -224,7 +224,9 @@ describe('the safety questions', () => {
     expect(safety.questions).toEqual([MAX_FRAMES]);
     // A match moves one counter, not-taken, as any other picture the gateway does not take.
     expect(counts.snapshot()['not-taken']).toBe(1);
-    expect(Object.entries(counts.snapshot()).filter(([k, n]) => k !== 'not-taken' && n !== 0)).toEqual([]);
+    expect(
+      Object.entries(counts.snapshot()).filter(([k, n]) => k !== 'not-taken' && n !== 0)
+    ).toEqual([]);
     expect(noAnswer.value()).toBe(0);
   });
 
