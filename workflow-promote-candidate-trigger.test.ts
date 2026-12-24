@@ -70,19 +70,16 @@ test('the digest read and the dispatch run only when the pin changed', () => {
   }
 });
 
-test('a pin equal to the last processed one starts nothing', () => {
-  assert.match(text, /if \[ "\$head_pin" = "\$last_pin" \]; then\n/);
-});
-
-test('with no earlier successful run, head is recorded as the baseline and nothing starts', () => {
-  assert.match(text, /if \[ -z "\$last_sha" \]; then\n/);
-});
-
-test('the last successful run is looked up on main only', () => {
+// The from-version is the last promoted release, read from successful Release record runs on main
+// and decided by scripts/promote_baseline.py (tested in test_promote_baseline.py). A trigger run
+// must never take its baseline from its own earlier runs, which is the bug this guards against.
+test('the decision is made by the promote_baseline script over successful Release record runs', () => {
   assert.match(
     text,
-    /gh run list --workflow promote-candidate-trigger\.yml --branch main --status success/
+    /gh run list --workflow release-record\.yml --branch main --status success --limit 5/
   );
+  assert.match(text, /python3 scripts\/promote_baseline\.py --pin-line "\$head_pin"/);
+  assert.doesNotMatch(text, /promote-candidate-trigger\.yml --branch main --status success/);
 });
 
 test('the pin regex matches the Dockerfile on main today', () => {

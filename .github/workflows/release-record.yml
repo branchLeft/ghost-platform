@@ -1,5 +1,10 @@
 name: Release record
 
+# The run is titled with the release it wrote, "Release record vX.Y.Z": the
+# promotion trigger reads the last promoted release from the newest successful
+# run's title (scripts/promote_baseline.py), so the title must stay this form.
+run-name: Release record ${{ inputs.ghost-version }}
+
 # Writes one signed release record per accepted release to a folder in our
 # object storage, and stops there: GitHub's part of a release ends at this
 # write, and the ring controller on our own servers reads the record and nothing

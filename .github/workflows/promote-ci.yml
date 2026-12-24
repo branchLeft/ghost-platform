@@ -14,6 +14,9 @@ on:
       - services/release-classifier/**
       - .github/workflows/promote-ci.yml
       - .github/workflows/promote-candidate-trigger.yml
+      - .github/workflows/release-record.yml
+      - scripts/promote_baseline.py
+      - scripts/test_promote_baseline.py
       - .github/workflows/promote-candidate.yml
       - workflow-promote-candidate-trigger.test.ts
       - workflow-promote-candidate.test.js
@@ -27,6 +30,9 @@ on:
       - services/release-classifier/**
       - .github/workflows/promote-ci.yml
       - .github/workflows/promote-candidate-trigger.yml
+      - .github/workflows/release-record.yml
+      - scripts/promote_baseline.py
+      - scripts/test_promote_baseline.py
       - .github/workflows/promote-candidate.yml
       - workflow-promote-candidate-trigger.test.ts
       - workflow-promote-candidate.test.js
@@ -67,6 +73,9 @@ jobs:
 
       - name: Test
         run: node --test promote/*.test.mjs
+
+      - name: Test the from-version decision
+        run: python3 -m unittest discover -s scripts -p 'test_promote_baseline.py'
 
       - name: Test the trigger workflow text
         run: node --test workflow-promote-candidate-trigger.test.ts
