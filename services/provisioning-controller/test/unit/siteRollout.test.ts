@@ -18,7 +18,12 @@ const OTHER = `sha256:${'d'.repeat(64)}`;
 const T0 = Date.parse('2026-12-24T09:00:00Z');
 const GO_BACK = 100;
 const SETTINGS: RolloutSettings = { enabled: true, goBackAfterMs: GO_BACK };
-const RELEASE: TableRelease = { digest: F1, version: '6.85.1', releasedAt: T0 - 5000 };
+const RELEASE: TableRelease = {
+  digest: F1,
+  version: '6.85.1',
+  releasedAt: T0 - 5000,
+  goesBackTo: [F0],
+};
 const SITES: RolloutSite[] = [
   { slug: 'site-a', tenantId: 'tenant-a', status: 'ready', firstDigest: F0 },
   { slug: 'site-b', tenantId: 'tenant-b', status: 'ready', firstDigest: F0 },
@@ -35,6 +40,8 @@ class World implements RolloutHost {
   readonly deploys: string[] = [];
   readonly prepares: string[] = [];
   badRelease = false;
+  /** The digests this release may be gone back to: the list the release record carries. */
+  goesBackTo: string[] = [F0];
   keepOnDeploy = false;
   /** The go-back's image (F0) is sick after it is put back. */
   backSick = false;
@@ -116,7 +123,8 @@ function passAt(
       host: world,
       state: store,
       now: () => new Date(now).toISOString(),
-      newestRelease: async () => release,
+      newestRelease: async () =>
+        release === null ? null : { ...release, goesBackTo: world.goesBackTo },
       writerProblem: async () => undefined,
     }
   );
@@ -228,6 +236,21 @@ describe('runRolloutPass: the rollout in the fake world', () => {
     expect(world.deploys).toEqual([]);
   });
 
+  it('a site whose digest is not on the list is not moved, and the rollout says waiting', async () => {
+    const world = new World();
+    world.goesBackTo = [];
+    const store = new Store();
+    firstDeploys(store);
+    const result = await passAt(world, store, T0);
+    expect(result).toMatchObject({ state: 'waiting', reason: 'no-way-back', moved: 0 });
+    expect(result.skipped).toEqual([
+      { slug: 'site-a', reason: 'no-way-back' },
+      { slug: 'site-b', reason: 'no-way-back' },
+    ]);
+    expect(world.deploys).toEqual([]);
+    expect(store.records.filter((r) => r.event === 'image-move')).toEqual([]);
+  });
+
   it('a state file that is shared stops the rollout before anything is read or written', async () => {
     const world = new World();
     const store = new Store();
@@ -272,9 +295,20 @@ const SCENARIOS: {
   setup: (w: World) => void;
   runsA: string;
   runsB: string;
+  state: string;
   reason: string | null;
 }[] = [
-  { name: 'a good release', setup: () => {}, runsA: F1, runsB: F1, reason: null },
+  { name: 'a good release', setup: () => {}, runsA: F1, runsB: F1, state: 'idle', reason: null },
+  {
+    name: 'a release with no list of digests it may go back to',
+    setup: (w) => {
+      w.goesBackTo = [];
+    },
+    runsA: F0,
+    runsB: F0,
+    state: 'waiting',
+    reason: 'no-way-back',
+  },
   {
     name: 'a bad release',
     setup: (w) => {
@@ -282,6 +316,7 @@ const SCENARIOS: {
     },
     runsA: F0,
     runsB: F0,
+    state: 'stopped',
     reason: 'release-refused',
   },
   {
@@ -292,6 +327,7 @@ const SCENARIOS: {
     },
     runsA: F0,
     runsB: F0,
+    state: 'stopped',
     reason: 'sent-back-sick',
   },
   {
@@ -301,6 +337,7 @@ const SCENARIOS: {
     },
     runsA: OTHER,
     runsB: F0,
+    state: 'stopped',
     reason: 'unexpected-image',
   },
 ];
@@ -338,10 +375,7 @@ describe('a controller killed after every write of the step file, and after ever
             sc.runsA,
             sc.runsB,
           ]);
-          expect(last, end).toMatchObject({
-            state: sc.reason === null ? 'idle' : 'stopped',
-            reason: sc.reason,
-          });
+          expect(last, end).toMatchObject({ state: sc.state, reason: sc.reason });
           if (!hit) break;
         }
       });

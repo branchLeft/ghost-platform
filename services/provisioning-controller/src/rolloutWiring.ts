@@ -119,6 +119,7 @@ export function newestReleaseFrom(
     const reading = await readNewestRelease({ store, trustedKeys, now: new Date(now()) });
     if (reading.kind !== 'offer') return null;
     return {
+      goesBackTo: reading.release.goesBackTo,
       digest: reading.release.digest,
       version: reading.release.ghostVersion,
       releasedAt: Date.parse(reading.release.acceptedAt),

@@ -134,3 +134,53 @@ describe('readReleaseRecord', () => {
     });
   });
 });
+
+describe('readReleaseRecord: goesBackTo, the digests a release may be gone back to', () => {
+  const signer = makeSigner();
+  const D0 = `sha256:${'0'.repeat(64)}`;
+  const D1 = `sha256:${'1'.repeat(64)}`;
+  const base = recordFor('v6.85.0', GOOD_AT);
+  const read = (input: Buffer | string, objectKey: string) =>
+    readReleaseRecord(Buffer.from(input), { trustedKeys: [signer.publicKey], objectKey, now: NOW });
+
+  it('a record with no goesBackTo is read without one: no way back is named', () => {
+    const { key, bytes } = signedRecord(signer, base);
+    const result = read(bytes, key);
+    expect(result).toEqual({ ok: true, record: base });
+    expect(result.ok && result.record.goesBackTo).toBeUndefined();
+  });
+
+  it('an empty goesBackTo is read as an empty list', () => {
+    const record = { ...base, goesBackTo: [] };
+    const { key, bytes } = signedRecord(signer, record);
+    expect(read(bytes, key)).toEqual({ ok: true, record });
+  });
+
+  it('a goesBackTo list of proven digests is read as given', () => {
+    const record = { ...base, goesBackTo: [D0, D1] };
+    const { key, bytes } = signedRecord(signer, record);
+    expect(read(bytes, key)).toEqual({ ok: true, record });
+  });
+
+  it('a malformed goesBackTo refuses the record with bad-record', () => {
+    for (const bad of ['sha256:nope', 'D0', { 0: D0 }, [D0, 7], [`sha256:${'A'.repeat(64)}`]]) {
+      const payload = Buffer.from(JSON.stringify({ ...base, goesBackTo: bad }), 'utf8');
+      const { key } = signedRecord(signer, base);
+      expect(read(envelopeOf(signer, payload), key), JSON.stringify(bad)).toEqual({
+        ok: false,
+        reason: 'bad-record',
+      });
+    }
+  });
+
+  it('the signature covers goesBackTo: a list changed under the old signature is refused', () => {
+    const record = { ...base, goesBackTo: [D0] };
+    const { key, bytes } = signedRecord(signer, record);
+    const envelope = JSON.parse(bytes.toString('utf8')) as { payload: string; signature: string };
+    const changed = Buffer.from(envelope.payload, 'base64').toString('utf8').replace(D0, D1);
+    const tampered = envelopeOf(signer, Buffer.from(changed, 'utf8'), {
+      signature: Buffer.from(envelope.signature, 'base64'),
+    });
+    expect(read(tampered, key)).toEqual({ ok: false, reason: 'bad-signature' });
+  });
+});

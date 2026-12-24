@@ -27,6 +27,8 @@ export const FUTURE_TOLERANCE_MS = 10 * 60 * 1000;
 const SIGNATURE_BYTES = 64;
 const ENVELOPE_KEYS = ['format', 'keyId', 'payload', 'signature'];
 const RECORD_KEYS = ['acceptedAt', 'ghostVersion', 'images', 'releaseNotesUrl', 'schema'];
+/** The keys a v1 record may carry besides `RECORD_KEYS`: `goesBackTo`, which may be absent. */
+const OPTIONAL_KEYS = ['goesBackTo'];
 const VERSION = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const ACCEPTED_AT = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
@@ -38,6 +40,13 @@ export interface ReleaseRecord {
   readonly images: Readonly<Record<string, string>>;
   readonly releaseNotesUrl: string;
   readonly acceptedAt: string;
+  /**
+   * The image digests proven, in CI, to start and work on a database this release has migrated.
+   * Absent is no list; an empty list is an empty one. Either way no site may go back to a digest
+   * that is not on it. The signature covers it: it is inside the signed payload (`verify` in
+   * `readReleaseRecord`, over `signedBytes(payload)`).
+   */
+  readonly goesBackTo?: readonly string[];
 }
 
 /** Each refusal is one fixed word; the reader names it and nothing else about the bytes. */
@@ -114,9 +123,21 @@ function isHttpsUrl(value: unknown): value is string {
  */
 export function checkRecord(value: unknown): Checked<ReleaseRecord> {
   if (!isPlainObject(value)) return { ok: false, reason: 'bad-record' };
-  const keys = Object.keys(value).sort();
-  if (keys.length !== RECORD_KEYS.length || keys.some((key, i) => key !== RECORD_KEYS[i])) {
+  const keys = Object.keys(value);
+  const allowed = [...RECORD_KEYS, ...OPTIONAL_KEYS];
+  if (
+    keys.some((key) => !allowed.includes(key)) ||
+    RECORD_KEYS.some((key) => !keys.includes(key))
+  ) {
     return { ok: false, reason: 'bad-record' };
+  }
+  let goesBackTo: string[] | undefined;
+  if (keys.includes('goesBackTo')) {
+    const list = value['goesBackTo'];
+    if (!Array.isArray(list) || !list.every((d) => typeof d === 'string' && DIGEST.test(d))) {
+      return { ok: false, reason: 'bad-record' };
+    }
+    goesBackTo = [...(list as string[])];
   }
   if (value['schema'] !== RECORD_SCHEMA) return { ok: false, reason: 'bad-record' };
   const version = value['ghostVersion'];
@@ -148,6 +169,7 @@ export function checkRecord(value: unknown): Checked<ReleaseRecord> {
       images: { [TENANT_IMAGE]: digest },
       releaseNotesUrl: value['releaseNotesUrl'],
       acceptedAt,
+      ...(goesBackTo !== undefined && { goesBackTo }),
     },
   };
 }
@@ -165,6 +187,7 @@ export function encodePayload(record: ReleaseRecord): Buffer {
       images,
       releaseNotesUrl: record.releaseNotesUrl,
       acceptedAt: record.acceptedAt,
+      ...(record.goesBackTo !== undefined && { goesBackTo: record.goesBackTo }),
     }),
     'utf8'
   );

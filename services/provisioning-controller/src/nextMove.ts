@@ -54,6 +54,11 @@ export interface TableRelease {
   readonly digest: string;
   readonly version: string;
   readonly releasedAt: number;
+  /**
+   * The digests proven to start and work on a database this release migrated. A site moves by
+   * itself only from one of these. Empty: no site moves by itself.
+   */
+  readonly goesBackTo: readonly string[];
 }
 
 export interface TableSettings {
@@ -78,6 +83,7 @@ export type SkipReason =
   | 'sick-or-unknown'
   | 'sick'
   | 'unknown-image'
+  | 'no-way-back'
   | 'proof-unavailable';
 
 export type StopReason =
@@ -104,6 +110,8 @@ export interface Decision {
   /** Moves closed this pass, each written first: healthy, or sent-back. */
   readonly closes: readonly { readonly slug: string; readonly result: 'healthy' | 'sent-back' }[];
   readonly skipped: readonly { readonly slug: string; readonly reason: SkipReason }[];
+  /** True when no site may move by itself and each that could was skipped for `no-way-back`. */
+  readonly waiting: boolean;
   /** The site whose open step gets its `deployedAt` written now (the deploy ended before the controller stopped), or null. */
   readonly stamp: string | null;
 }
@@ -114,6 +122,7 @@ const NOTHING: Decision = {
   closes: [],
   skipped: [],
   stamp: null,
+  waiting: false,
 };
 
 /** The decision for one pass. The table's rows, in the order a site is read. */
@@ -135,6 +144,7 @@ export function decide(input: DecideInput): Decision {
   let waitSite: string | null = null;
   let firstCandidate: { slug: string; running: string } | null = null;
   let firstOpen: string | null = null;
+  let noWayBack = false;
 
   if (sites.some((s) => s.refused.includes(target))) setStop('release-refused', null);
 
@@ -156,6 +166,10 @@ export function decide(input: DecideInput): Decision {
         skipped.push({ slug: site.slug, reason: 'newer-release' });
       } else if (site.health !== 'healthy') {
         skipped.push({ slug: site.slug, reason: 'sick-or-unknown' });
+      } else if (!release.goesBackTo.includes(site.running)) {
+        // Not proven to work on the migrated database: never moved by itself.
+        skipped.push({ slug: site.slug, reason: 'no-way-back' });
+        noWayBack = true;
       } else if (firstCandidate === null) {
         firstCandidate = { slug: site.slug, running: site.running };
       }
@@ -256,5 +270,11 @@ export function decide(input: DecideInput): Decision {
       digest: target,
     };
   }
-  return { stop, action, closes, skipped, stamp };
+  const waiting =
+    noWayBack &&
+    firstCandidate === null &&
+    stop === null &&
+    action.kind === 'nothing' &&
+    !anyOpenLeft;
+  return { stop, action, closes, skipped, stamp, waiting };
 }

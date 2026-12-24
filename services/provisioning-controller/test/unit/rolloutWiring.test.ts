@@ -25,7 +25,12 @@ const F0 = `sha256:${'0'.repeat(64)}`;
 const F1 = `sha256:${'1'.repeat(64)}`;
 const T0 = Date.parse('2026-12-24T09:00:00Z');
 const SETTINGS: RolloutSettings = { enabled: true, goBackAfterMs: 100 };
-const RELEASE: TableRelease = { digest: F1, version: '6.85.1', releasedAt: T0 - 5000 };
+const RELEASE: TableRelease = {
+  digest: F1,
+  version: '6.85.1',
+  releasedAt: T0 - 5000,
+  goesBackTo: [F0],
+};
 const SITES: RolloutSite[] = [
   { slug: 'site-a', tenantId: 'tenant-a', status: 'ready', firstDigest: F0 },
   { slug: 'site-b', tenantId: 'tenant-b', status: 'ready', firstDigest: F0 },

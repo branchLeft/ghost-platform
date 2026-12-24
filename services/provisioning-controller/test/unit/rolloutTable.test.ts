@@ -18,7 +18,12 @@ const NEW = `sha256:${'b'.repeat(64)}`;
 const OTHER = `sha256:${'d'.repeat(64)}`;
 const OLDER_REFUSED = `sha256:${'c'.repeat(64)}`;
 const NOW = 1000;
-const RELEASE: TableRelease = { digest: NEW, version: '6.90.0', releasedAt: 100 };
+const RELEASE: TableRelease = {
+  digest: NEW,
+  version: '6.90.0',
+  releasedAt: 100,
+  goesBackTo: [OLD],
+};
 const SETTINGS: TableSettings = { enabled: true, goBackAfterMs: 100 };
 
 function site(slug: string, over: Partial<TableSite> = {}): TableSite {
@@ -323,6 +328,46 @@ const ROWS: Row[] = [
     },
   },
   {
+    row: 'older, healthy, digest not on the list of "to": skipped no-way-back, waiting, nothing moves',
+    decision: () =>
+      decide({
+        now: NOW,
+        release: { ...RELEASE, goesBackTo: [] },
+        sites: [site('a'), site('b')],
+        settings: SETTINGS,
+      }),
+    expected: {
+      stop: null,
+      waiting: true,
+      action: { kind: 'nothing' },
+      skipped: [
+        { slug: 'a', reason: 'no-way-back' },
+        { slug: 'b', reason: 'no-way-back' },
+      ],
+    },
+  },
+  {
+    row: 'a site not on the list is skipped no-way-back, and the next that is on it moves',
+    decision: () => pass([site('a', { running: OTHER, runningReleasedAt: 50 }), site('b')]),
+    expected: {
+      stop: null,
+      waiting: false,
+      skipped: [{ slug: 'a', reason: 'no-way-back' }],
+      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
+    },
+  },
+  {
+    row: 'a list naming only another digest: no site moves by itself, waiting',
+    decision: () =>
+      decide({
+        now: NOW,
+        release: { ...RELEASE, goesBackTo: [OTHER] },
+        sites: [site('a')],
+        settings: SETTINGS,
+      }),
+    expected: { stop: null, waiting: true, action: { kind: 'nothing' } },
+  },
+  {
     row: 'the switch is off: nothing, whatever the sites say',
     decision: () => pass([site('a')], { ...SETTINGS, enabled: false }),
     expected: { stop: null, action: { kind: 'nothing' } },
@@ -345,6 +390,11 @@ describe('the decided table: rows that need the whole decision', () => {
     const d = pass([onNew('a', { health: 'unhealthy', open: null }), site('b')]);
     expect(d.action.kind).not.toBe('back');
     expect(d.stop).toBeNull();
+  });
+
+  it('a go-back is the image only: the action names the digest and nothing else', () => {
+    const d = pass([onNew('a', { health: 'unhealthy', open: move({ at: 800 }) })]);
+    expect(Object.keys(d.action).sort()).toEqual(['digest', 'from', 'kind', 'record', 'site']);
   });
 
   it('is deterministic: the same input gives the same decision', () => {

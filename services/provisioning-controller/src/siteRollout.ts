@@ -70,7 +70,7 @@ export interface RolloutInput {
   readonly settings: RolloutSettings;
 }
 
-export type RolloutState = 'idle' | 'moving' | 'stopped';
+export type RolloutState = 'idle' | 'moving' | 'waiting' | 'stopped';
 
 /** One pass's outcome: the state, the reason when stopped, and the counts the host line prints. */
 export interface RolloutResult {
@@ -420,12 +420,14 @@ export async function runRolloutPass(
   const state: RolloutState =
     stopped !== null
       ? 'stopped'
-      : moved > 0 || action.kind === 'back' || action.kind === 'wait' || openLeft
-        ? 'moving'
-        : 'idle';
+      : decision.waiting
+        ? 'waiting'
+        : moved > 0 || action.kind === 'back' || action.kind === 'wait' || openLeft
+          ? 'moving'
+          : 'idle';
   return {
     state,
-    reason: stopped?.reason ?? null,
+    reason: stopped?.reason ?? (decision.waiting ? 'no-way-back' : null),
     site: stopped?.site ?? (action.kind === 'nothing' ? null : action.site),
     moved,
     skipped,

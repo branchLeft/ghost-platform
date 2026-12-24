@@ -37,6 +37,8 @@ export interface OfferedRelease {
   readonly acceptedAt: string;
   readonly releaseNotesUrl: string;
   readonly objectKey: string;
+  /** The digests this release may be gone back to (empty when the record names none). */
+  readonly goesBackTo: readonly string[];
 }
 
 /** Why nothing is offered. `offer` means a release is offered. */
@@ -148,6 +150,7 @@ export async function readNewestRelease(options: NewestReadOptions): Promise<New
       acceptedAt: newest.acceptedAt,
       releaseNotesUrl: newest.releaseNotesUrl,
       objectKey: newestKey,
+      goesBackTo: newest.goesBackTo ?? [],
     },
     refused,
   };
