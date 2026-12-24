@@ -43,12 +43,27 @@ async function readCapped(req: IncomingMessage): Promise<Buffer | undefined> {
  * own: the interface checks the caller's signature before it routes, so this
  * only bounds the body and hands the request over.
  */
-export function createAdminHandler(admin: AdminHandler): RequestListener {
+/** The picture refusal counters, read-only: counts only, no picture, name, folder or key. */
+export const PICTURE_COUNTERS_PATH = '/v1/picture-counters';
+
+export function createAdminHandler(
+  admin: AdminHandler,
+  pictureCounters?: () => { status: number; body: string }
+): RequestListener {
   return (req, res) => {
     void (async () => {
       const target = req.url ?? '';
       if (!target.startsWith('/') || target.includes('?')) {
         reply(res, 400, '{"error":"the request target is not valid"}');
+        return;
+      }
+      if (target === PICTURE_COUNTERS_PATH && req.method === 'GET') {
+        if (pictureCounters === undefined) {
+          reply(res, 404, '{"error":"the picture check is off"}');
+          return;
+        }
+        const answer = pictureCounters();
+        reply(res, answer.status, answer.body);
         return;
       }
       let rawBody: Buffer | undefined;

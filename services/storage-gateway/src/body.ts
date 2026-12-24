@@ -5,10 +5,15 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { GatewayLogger } from './admit.js';
 import type { AllowedOperation, CredentialRecord, Refusal, RefusalCode } from './contracts.js';
+import { KIND_SNIFF_BYTES, kindProbe, type KindClaims, type KindVerdict } from './kind-refusal.js';
 import { refusal } from './refusal.js';
+import { fileSource, memorySource, type ByteSource } from './pictures/source.js';
 import type { UpstreamBody } from './upstream.js';
 
 const MIB = 1024 * 1024;
+/** The kind gate first judges the bytes once this many have arrived, then again every step. */
+const KIND_PROBE_FIRST = 16;
+const KIND_PROBE_STEP = 4096;
 
 /** A body this size or smaller stays in memory; past it the body is spooled to disk. */
 export const SPOOL_THRESHOLD_BYTES = 4 * MIB;
@@ -71,6 +76,8 @@ export interface ReceiveBodyOptions {
   readonly thresholdBytes?: number;
   /** The length the client declared, already parsed. A body that differs from it is incomplete. */
   readonly declaredLength?: number;
+  /** The object name and declared type, judged with the bytes by the kind gate. Absent: bytes alone. */
+  readonly kind?: KindClaims;
   /** Aborts the read when the client goes away. */
   readonly signal?: AbortSignal;
   readonly logger?: GatewayLogger;
@@ -119,6 +126,17 @@ export class ReceivedBody implements UpstreamBody {
     return Readable.from([this.#memory ?? Buffer.alloc(0)], { objectMode: false });
   }
 
+  /**
+   * Read access to the whole body, by offset, for the picture check. The
+   * caller closes it when done; a spooled body is read from its file, so the
+   * check holds a window of it at a time and never the whole body.
+   */
+  async openSource(): Promise<{ readonly source: ByteSource; close(): Promise<void> }> {
+    if (this.#disposed) throw new Error('the body was disposed');
+    if (this.#path !== undefined) return fileSource(this.#path, this.size);
+    return { source: memorySource(this.#memory ?? Buffer.alloc(0)), close: async () => undefined };
+  }
+
   /** Frees the body and deletes its spool file. Safe to call more than once. */
   async dispose(): Promise<void> {
     if (this.#disposed) return;
@@ -126,6 +144,10 @@ export class ReceivedBody implements UpstreamBody {
     this.#memory = undefined;
     this.#disposed = true;
   }
+}
+
+function toChunk(piece: unknown): Buffer {
+  return Buffer.isBuffer(piece) ? piece : Buffer.from(piece as Uint8Array | string);
 }
 
 async function unlinkQuietly(path: string): Promise<void> {
@@ -157,7 +179,7 @@ export async function receiveBody(
 ): Promise<ReceiveBodyResult> {
   const threshold = opts.thresholdBytes ?? SPOOL_THRESHOLD_BYTES;
   const openSpool = opts.openSpool ?? openSpoolFile;
-  const fail = (code: RefusalCode): ReceiveBodyResult => {
+  const fail = (code: RefusalCode, reason?: string): ReceiveBodyResult => {
     const r = refusal(code);
     try {
       opts.logger?.refusal({
@@ -165,6 +187,7 @@ export async function receiveBody(
         code: r.code,
         status: r.status,
         method: opts.log.method,
+        ...(reason === undefined ? {} : { reason }),
         ...(opts.log.keyId === undefined ? {} : { keyId: opts.log.keyId }),
         ...(opts.log.folder === undefined ? {} : { folder: opts.log.folder }),
         ...(opts.log.operation === undefined ? {} : { operation: opts.log.operation }),
@@ -217,9 +240,51 @@ export async function receiveBody(
   let refused: RefusalCode | undefined;
   let received: ReceivedBody | undefined;
 
+  const pieces = source[Symbol.asyncIterator]();
+  const head: Buffer[] = [];
+  let headBytes = 0;
+  let sourceEnded = false;
   try {
-    for await (const piece of source) {
-      const chunk = Buffer.isBuffer(piece) ? piece : Buffer.from(piece as Uint8Array | string);
+    // The kind gate reads only until the bytes settle the kind, and never past the
+    // ceiling or the bound, before any byte is hashed, held in memory or spooled.
+    const limit = Math.min(KIND_SNIFF_BYTES, opts.ceilingBytes);
+    let probedAt = -1;
+    // Without kind claims no kind is judged, so the body is read as main reads it.
+    let verdict: KindVerdict = { settled: opts.kind === undefined };
+    while (!verdict.settled) {
+      const stop = sourceEnded || headBytes >= limit;
+      const due =
+        headBytes >= KIND_PROBE_FIRST && (probedAt < 0 || headBytes - probedAt >= KIND_PROBE_STEP);
+      if (stop || due) {
+        probedAt = headBytes;
+        verdict = await kindProbe(Buffer.concat(head), opts.kind ?? {}, {
+          ended: sourceEnded,
+          limit,
+        });
+        continue;
+      }
+      const next = await pieces.next();
+      if (next.done === true) {
+        sourceEnded = true;
+        continue;
+      }
+      const piece = toChunk(next.value);
+      head.push(piece);
+      headBytes += piece.length;
+    }
+    if (verdict.reason !== undefined) return fail('file-kind-refused', verdict.reason);
+
+    const replayed = (async function* (): AsyncGenerator<unknown> {
+      yield* head;
+      if (sourceEnded) return;
+      for (;;) {
+        const next = await pieces.next();
+        if (next.done === true) return;
+        yield next.value;
+      }
+    })();
+    for await (const piece of replayed) {
+      const chunk = toChunk(piece);
       if (declared !== undefined && total + chunk.length > declared) {
         refused = 'body-incomplete';
         break;

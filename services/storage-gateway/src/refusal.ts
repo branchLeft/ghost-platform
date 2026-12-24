@@ -91,6 +91,16 @@ const REFUSALS: Readonly<Record<RefusalCode, Refusal>> = {
     message: 'The upload ended before all of it arrived.',
     status: 400,
   },
+  'file-kind-refused': {
+    code: 'file-kind-refused',
+    message: 'Refused by the upload rule.',
+    status: 403,
+  },
+  'picture-refused': {
+    code: 'picture-refused',
+    message: 'Refused by the upload rule.',
+    status: 415,
+  },
 };
 
 /** The one refusal for a code. Messages never echo the bucket, key or folder. */
@@ -114,6 +124,7 @@ function s3CodeFor(r: Refusal): string {
   if (r.code === 'upstream-timeout') return 'RequestTimeout';
   if (r.code === 'body-too-large') return 'EntityTooLarge';
   if (r.code === 'body-incomplete') return 'IncompleteBody';
+  if (r.code === 'picture-refused') return 'InvalidRequest';
   if (r.status >= 500) return 'ServiceUnavailable';
   return r.status === 400 ? 'InvalidURI' : 'AccessDenied';
 }
