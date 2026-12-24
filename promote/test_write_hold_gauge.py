@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from write_hold_gauge import HELD_METRIC, main, read_hold, render
+from write_hold_gauge import HELD_METRIC, TIMESTAMP_METRIC, main, read_hold, render
 
 
 def consent_predicate(**overrides: Any) -> dict[str, Any]:
@@ -74,6 +74,44 @@ class HoldGaugeTest(unittest.TestCase):
             predicate_path.write_text(json.dumps(consent_predicate(route="fast-path", refusals=[])), encoding="utf-8")
             self.assertEqual(main(["--predicate", str(predicate_path), "--out", str(out_path), "--now", "6"]), 0)
             self.assertNotIn(HELD_METRIC + "{", out_path.read_text(encoding="utf-8"))
+
+    def _held_once(self, tmp: Path, version: str, now: str, previous: Path | None) -> Path:
+        predicate_path = tmp / "predicate.json"
+        out_path = tmp / "release-held.prom"
+        predicate_path.write_text(json.dumps(consent_predicate(version=version)), encoding="utf-8")
+        args = ["--predicate", str(predicate_path), "--out", str(out_path), "--now", now]
+        if previous is not None:
+            args += ["--previous", str(previous)]
+        self.assertEqual(main(args), 0)
+        return out_path
+
+    def test_nightly_rerun_of_same_held_version_keeps_first_held_time(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            first = self._held_once(base, "v6.85.0", "100", None)
+            (base / "rerun").mkdir()
+            rerun = self._held_once(base / "rerun", "v6.85.0", "900", first)
+            self.assertIn(f"{TIMESTAMP_METRIC}{{version=\"v6.85.0\"}} 100", rerun.read_text(encoding="utf-8"))
+
+    def test_new_held_version_gets_its_own_time(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            first = self._held_once(base, "v6.85.0", "100", None)
+            (base / "next").mkdir()
+            newer = self._held_once(base / "next", "v6.86.0", "900", first)
+            self.assertIn(f"{TIMESTAMP_METRIC}{{version=\"v6.86.0\"}} 900", newer.read_text(encoding="utf-8"))
+
+    def test_hold_after_release_restarts_the_clock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            first = self._held_once(base, "v6.85.0", "100", None)
+            cleared = base / "cleared.prom"
+            cleared.write_text(render(None, now=200), encoding="utf-8")
+            (base / "predicate.json").write_text(json.dumps(consent_predicate(version="v6.85.0")), encoding="utf-8")
+            _ = first
+            later = base / "later.prom"
+            self.assertEqual(main(["--predicate", str(base / "predicate.json"), "--out", str(later), "--now", "700", "--previous", str(cleared)]), 0)
+            self.assertIn(f"{TIMESTAMP_METRIC}{{version=\"v6.85.0\"}} 700", later.read_text(encoding="utf-8"))
 
     def test_main_fails_on_unreadable_predicate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

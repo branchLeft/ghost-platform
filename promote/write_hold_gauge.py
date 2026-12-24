@@ -75,12 +75,32 @@ def read_hold(predicate: dict[str, Any]) -> Hold | None:
     return Hold(version=version, from_version=from_version, refusals=tuple(refusals))
 
 
+def read_first_held(path: Path, version: str) -> int | None:
+    """Return when this version was first recorded held, from the file the last run wrote.
+
+    A nightly rerun of the same held version must keep the first time, so the
+    alert that pages for the first 45 minutes fires once, not on every rerun.
+    Returns None when the file is missing or names no timestamp for the version.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    pattern = re.compile(rf'^{re.escape(TIMESTAMP_METRIC)}\{{version="{re.escape(version)}"\}} (\d+)$', re.M)
+    match = pattern.search(text)
+    return int(match.group(1)) if match else None
+
+
 def _is_release_tag(value: str) -> bool:
     return re.match(VERSION_RE, value) is not None
 
 
-def render(hold: Hold | None, now: int) -> str:
-    """Render the textfile. No series at all when nothing is held."""
+def render(hold: Hold | None, now: int, first_held: int | None = None) -> str:
+    """Render the textfile. No series at all when nothing is held.
+
+    The timestamp is first_held when the previous run already recorded this
+    version as held, otherwise now.
+    """
     lines = [
         f"# HELP {HELD_METRIC} A Ghost release the release check refused; 1 while it is held.",
         f"# TYPE {HELD_METRIC} gauge",
@@ -100,7 +120,8 @@ def render(hold: Hold | None, now: int) -> str:
                 ]
             )
             lines.append(f"{HELD_METRIC}{{{labels}}} 1")
-        timestamp_lines.append(f'{TIMESTAMP_METRIC}{{version="{escape_label(hold.version)}"}} {now}')
+        held_since = first_held if first_held is not None else now
+        timestamp_lines.append(f'{TIMESTAMP_METRIC}{{version="{escape_label(hold.version)}"}} {held_since}')
     return "\n".join(lines + timestamp_lines) + "\n"
 
 
@@ -109,6 +130,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--predicate", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--now", type=int, default=None, help="Unix time; defaults to the clock.")
+    parser.add_argument(
+        "--previous",
+        type=Path,
+        default=None,
+        help="The gauge the state branch holds now; keeps the first-held time of a rerun.",
+    )
     args = parser.parse_args(argv)
     try:
         predicate = json.loads(args.predicate.read_text(encoding="utf-8"))
@@ -119,7 +146,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::cannot read the promotion predicate: {error}", file=sys.stderr)
         return 1
     now = args.now if args.now is not None else int(time.time())
-    args.out.write_text(render(hold, now), encoding="utf-8")
+    first_held = None
+    if hold is not None and args.previous is not None:
+        first_held = read_first_held(args.previous, hold.version)
+    args.out.write_text(render(hold, now, first_held), encoding="utf-8")
     state = "held" if hold is not None else "clear"
     print(f"HOLD {state} {hold.version if hold else '-'}")
     return 0

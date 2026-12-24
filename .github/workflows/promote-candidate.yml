@@ -383,7 +383,8 @@ jobs:
         env:
           PREDICATE: ${{ runner.temp }}/promotion/predicate.json
           GAUGE: ${{ steps.state.outputs.gauge }}
-        run: python3 promote/write_hold_gauge.py --predicate "$PREDICATE" --out "$GAUGE"
+        # --previous is the gauge the state branch holds now, so a nightly rerun of the same held version keeps its first-held time.
+        run: python3 promote/write_hold_gauge.py --predicate "$PREDICATE" --out "$GAUGE" --previous "$GAUGE"
 
       - name: Commit the gauge to the state branch
         working-directory: ${{ runner.temp }}/release-held-state
