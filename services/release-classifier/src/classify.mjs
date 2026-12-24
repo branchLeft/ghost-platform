@@ -93,9 +93,27 @@ const keyOf = (p) => {
 // third argument of createAddColumnMigration(table, column, definition, options); the
 // options object is not read.
 const DEFINITION_ARG = 2;
-function addsRequiredColumn(call) {
-  const def = call.arguments[DEFINITION_ARG];
-  if (def?.type !== 'ObjectExpression') return false;
+// The definition is read through parentheses, type assertions and a `const` of this file.
+// Anything that is not then a plain object literal is refused, never passed.
+const TYPE_WRAPPERS = new Set([
+  'ParenthesizedExpression',
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSNonNullExpression',
+]);
+function resolveDefinition(node, consts) {
+  let n = node;
+  for (let hops = 0; hops < 16 && n; hops += 1) {
+    if (TYPE_WRAPPERS.has(n.type)) n = n.expression;
+    else if (n.type === 'Identifier' && consts.has(n.name)) n = consts.get(n.name);
+    else break;
+  }
+  return n;
+}
+
+function addsRequiredColumn(call, consts) {
+  const def = resolveDefinition(call.arguments[DEFINITION_ARG], consts);
+  if (def?.type !== 'ObjectExpression') return true;
   let nullable;
   let hasDefault = false;
   for (const p of def.properties) {
@@ -203,7 +221,57 @@ function downFunction(n) {
 
 // Class hits and the no-op rollback, read from the tree. Comments are never
 // nodes, and a string is read only as raw SQL or as the path of a `require`.
+// Top-level `const name = init`, by name, for the definition read above.
+function constInits(program) {
+  const consts = new Map();
+  for (const s of program.body) {
+    if (s.type !== 'VariableDeclaration' || s.kind !== 'const') continue;
+    for (const d of s.declarations) {
+      if (d.id.type === 'Identifier' && d.init) consts.set(d.id.name, d.init);
+    }
+  }
+  return consts;
+}
+
+// Top-level local names that stand for an exported helper: a renamed import
+// (`import { createAddColumnMigration as add }`), a renamed require pattern, and a
+// `const add = createAddColumnMigration` alias. Maps local name to the exported name.
+function helperAliases(program) {
+  const aliases = new Map();
+  const resolve = (name) => aliases.get(name) ?? name;
+  for (const s of program.body) {
+    if (s.type === 'ImportDeclaration') {
+      for (const sp of s.specifiers) {
+        if (sp.type === 'ImportSpecifier') {
+          const imported = sp.imported.type === 'Identifier' ? sp.imported.name : sp.imported.value;
+          aliases.set(sp.local.name, imported);
+        }
+      }
+    } else if (s.type === 'VariableDeclaration') {
+      for (const d of s.declarations) {
+        if (d.id.type === 'ObjectPattern') {
+          for (const p of d.id.properties) {
+            if (
+              p.type === 'Property' &&
+              !p.computed &&
+              p.key.type === 'Identifier' &&
+              p.value.type === 'Identifier'
+            ) {
+              aliases.set(p.value.name, p.key.name);
+            }
+          }
+        } else if (d.id.type === 'Identifier' && d.init?.type === 'Identifier') {
+          aliases.set(d.id.name, resolve(d.init.name));
+        }
+      }
+    }
+  }
+  return aliases;
+}
+
 function scan(program, source) {
+  const consts = constInits(program);
+  const aliases = helperAliases(program);
   const found = {
     irreversible: new Set(),
     destructive: new Set(),
@@ -265,7 +333,12 @@ function scan(program, source) {
         const c = n.callee;
         const prop = c.type === 'MemberExpression' && !c.computed ? c.property : c;
         if (destructiveName(prop)) destructiveCall = true;
-        if (n.type === 'CallExpression' && isNamed(prop, ADD_COLUMN) && addsRequiredColumn(n)) {
+        const exported = prop.type === 'Identifier' ? (aliases.get(prop.name) ?? prop.name) : null;
+        if (
+          n.type === 'CallExpression' &&
+          exported === ADD_COLUMN &&
+          addsRequiredColumn(n, consts)
+        ) {
           found.schemaChange.add('add-required-column');
         }
         if (

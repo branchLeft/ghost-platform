@@ -67,6 +67,13 @@ is what the grammar reads.
 A `.ts` that differs from its `.js` only in its names, its types and the module forms
 above is the same migration. See Release steps.
 
+An import that binds no name (`import 'm'`, `import {} from 'm'`, or `import {type A} from
+'m'`, whose only specifier is type-only and is blanked by the stripper, leaving the module
+import) runs its module for the effect. It is never equal to anything across a kind change,
+so the file is new and read; and in a new file an import of a module outside
+`KNOWN_MODULES` is refused. `import type { A } from 'm'` as a whole statement is erased by
+the stripper and is ignored.
+
 The check on the tree is the same whatever the reader: the class hits are read from
 identifier nodes, the no-op rollback check from the `down` function's body, and the
 fast-path grammar from every node it visits, refusing the first node it does not
@@ -265,16 +272,16 @@ passed for two tags): nothing is classified.
 A caller must treat any non-zero exit as not reversible.
 
 What a step class does not say: a new column that is required and has no default breaks
-the previous image. That is read when its definition is an object literal in the call
-(`add-required-column`); a definition held in a variable is not read, and the live check
-that boots the previous image on migrated data is the cover for it. A column whose type
-changed is not read here, and the live check is its cover too.
-
-Not read by `add-required-column`: a call through an alias (`const add = createAddColumnMigration`),
-and a definition held in a variable or passed in from a helper. Only the third argument
-(the definition) is read; the fourth (the options object) is not. The rule is a fail-closed
-reading of the definition: a spread, or a `nullable` that is not literally `true`, with no
-`defaultTo`, is a hit.
+the previous image. `add-required-column` reads the call to `createAddColumnMigration`,
+however the helper is named in this file: a renamed import (`import { createAddColumnMigration
+as add }`), a renamed require pattern, or a `const add = createAddColumnMigration` alias.
+The definition, the third argument, is resolved through parentheses, type assertions
+(`as`, `satisfies`, `!`) and a `const` of this same file. After that resolution anything
+that is not a plain object literal is a hit: the reader does not pass what it cannot
+read. A spread, or a `nullable` that is not literally `true`, with no `defaultTo`, is a
+hit too. The fourth argument (the options object) is not read. A definition passed in
+from another file or a helper is not resolved, so it is a hit. A column whose type
+changed is not read here, and the live check is its cover.
 
 Equal content in two different directories is not refused: a step between two tags whose
 trees hold the same migrations (a patch, or a minor bump that adds nothing) is read as it is,

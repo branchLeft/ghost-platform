@@ -133,12 +133,18 @@ export function programOf(source, kind) {
 // Two files of different kinds (a .js in one release, a .ts in the next) hold the
 // same migration when their trees are equal once types, positions and text are
 // removed. Anything that does not parse is not the same.
+// An import that binds no name (`import 'm'`, `import {} from 'm'`, or an import whose
+// only specifiers were type-only and are now blank) runs the module for its effect. The
+// canonical form keeps no such entry, so it is never equal to anything: the file is new.
+const bindsNoName = (program) =>
+  program.body.some((s) => s.type === 'ImportDeclaration' && s.specifiers.length === 0);
+
 export function sameMeaning(prev, next) {
   try {
-    return (
-      canonicalTree(programOf(prev.source, prev.kind)) ===
-      canonicalTree(programOf(next.source, next.kind))
-    );
+    const a = programOf(prev.source, prev.kind);
+    const b = programOf(next.source, next.kind);
+    if (bindsNoName(a) || bindsNoName(b)) return false;
+    return canonicalTree(a) === canonicalTree(b);
   } catch {
     return false;
   }
