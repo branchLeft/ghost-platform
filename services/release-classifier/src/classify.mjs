@@ -282,86 +282,65 @@ const isExportsDown = (l) =>
   !l.computed &&
   isNamed(l.property, 'down') &&
   (isNamed(l.object, 'exports') || isModuleExports(l.object));
-const isNamedDownFunction = (n) =>
-  (n?.type === 'FunctionExpression' || n?.type === 'FunctionDeclaration') && isNamed(n.id, 'down');
 
-// The undo expressions of a module's export value: a `down` property of an object, or a
-// `down` argument (a named function, or a name) of the call that builds the migration.
-// Each is added to `dead`. Anything else is not an undo and is read.
-function undoOfExport(value, dead) {
+// A name as a call argument or export value: the identifier, or a function of that name.
+const namedAs = (n, name) =>
+  isNamed(n, name) ||
+  ((n?.type === 'FunctionExpression' || n?.type === 'FunctionDeclaration') && isNamed(n.id, name));
+const isUndoValue = (n) =>
+  n?.type === 'Identifier' ||
+  n?.type === 'FunctionExpression' ||
+  n?.type === 'ArrowFunctionExpression';
+
+// The undo of a module's export value, added to `undo`. The property key that spells it is
+// added to `keep`, which the mention check does not read. Only these forms are an undo:
+//   module.exports = { up, down }         a `down` property holding a plain value
+//   module.exports = build(up, down)      a `down` argument after an `up` argument
+//   module.exports = build({ up, down })  the same, inside an object argument
+// Anything else is read.
+function undoOfExport(value, undo, keep) {
   if (value?.type === 'ObjectExpression') {
     for (const p of value.properties) {
-      if (p.type === 'Property' && keyOf(p) === 'down') dead.add(p.value);
+      if (p.type === 'Property' && !p.computed && keyOf(p) === 'down' && isUndoValue(p.value)) {
+        undo.add(p.value);
+        keep.add(p.key);
+      }
     }
   } else if (value?.type === 'CallExpression') {
-    for (const a of value.arguments) {
-      if (isNamed(a, 'down') || isNamedDownFunction(a)) dead.add(a);
-      else if (a.type === 'ObjectExpression') undoOfExport(a, dead);
-    }
+    const args = value.arguments;
+    const upAt = args.findIndex((a) => namedAs(a, 'up'));
+    args.forEach((a, i) => {
+      if (a.type === 'ObjectExpression') undoOfExport(a, undo, keep);
+      else if (upAt >= 0 && i > upAt && namedAs(a, 'down')) undo.add(a);
+    });
   }
 }
 
-// The nodes that are not read as live code: the undo, and each top-level function that no
-// live code names. A top-level function runs only when named, so a helper that only the
-// undo names is not read; one that `up`, or any live code, names is read as before.
-// Only top-level forms are an undo, so a `down` nested in `up`, or a property named down
-// that is not the migration's export, is live.
-function deadRoots(program) {
-  const dead = new Set();
-  const bindings = new Map();
-  const bind = (name, node) => bindings.set(name, [...(bindings.get(name) ?? []), node]);
-  for (const s0 of program.body) {
-    const s = s0.type === 'ExportNamedDeclaration' && s0.declaration ? s0.declaration : s0;
-    if (s.type === 'FunctionDeclaration' && s.id) {
-      bind(s.id.name, s);
-      dead.add(s);
-    } else if (s.type === 'VariableDeclaration') {
-      for (const d of s.declarations) {
-        if (d.id.type === 'Identifier' && isFunction(d.init)) {
-          bind(d.id.name, d);
-          dead.add(d);
-        }
-      }
-    }
-    if (s0.type === 'ExportDefaultDeclaration') {
-      undoOfExport(s0.declaration, dead);
-    } else if (
-      s.type === 'ExpressionStatement' &&
-      s.expression.type === 'AssignmentExpression' &&
-      s.expression.operator === '='
-    ) {
-      const { left, right } = s.expression;
-      if (isExportsDown(left)) dead.add(right);
-      else if (isModuleExports(left)) undoOfExport(right, dead);
-    }
-  }
-  // Names read by live code, then by each function reached from one. A function is
-  // reached once; reaching it adds the names it reads.
-  const names = new Set();
-  liveNames(program, dead, names);
-  const seen = new Set(names);
-  const queue = [...names];
-  while (queue.length > 0) {
-    for (const node of bindings.get(queue.pop()) ?? []) {
-      if (!dead.has(node)) continue;
-      dead.delete(node);
-      const found = new Set();
-      liveNames(node, dead, found);
-      for (const f of found) {
-        if (!seen.has(f)) {
-          seen.add(f);
-          queue.push(f);
-        }
+// Whether `down` is spelled anywhere outside the undo and `keep`: as an identifier, or as a
+// string. Then the undo cannot be told apart from code that uses it, so nothing is undone.
+function spellsDown(node, undo, keep) {
+  if (undo.has(node) || keep.has(node)) return false;
+  if (node.type === 'Identifier' && node.name === 'down') return true;
+  if (node.type === 'Literal' && node.value === 'down') return true;
+  for (const value of Object.values(node)) {
+    for (const child of Array.isArray(value) ? value : [value]) {
+      if (
+        child !== null &&
+        typeof child === 'object' &&
+        typeof child.type === 'string' &&
+        spellsDown(child, undo, keep)
+      ) {
+        return true;
       }
     }
   }
-  return dead;
+  return false;
 }
 
-// Identifiers that live code reads. A non-computed member name and a property key that is
-// not a shorthand are not reads. Dead nodes are not descended.
-function liveNames(node, dead, out) {
-  if (dead.has(node)) return;
+// Identifiers that code reads: not a non-computed member name, nor a property key that is
+// not a shorthand. A dead node is not read unless `force` names it as the root to read.
+function liveNames(node, dead, out, force = false) {
+  if (!force && dead.has(node)) return;
   if (node.type === 'Identifier') {
     out.add(node.name);
     return;
@@ -377,6 +356,84 @@ function liveNames(node, dead, out) {
       }
     }
   }
+}
+
+// The top-level functions that the names reach, each one's names read in turn. A function
+// is reached once; `dead` holds nodes that are never read as a root's children.
+function reached(seeds, bindings, dead) {
+  const names = new Set(seeds);
+  const queue = [...seeds];
+  const nodes = new Set();
+  while (queue.length > 0) {
+    for (const node of bindings.get(queue.pop()) ?? []) {
+      if (nodes.has(node)) continue;
+      nodes.add(node);
+      const found = new Set();
+      liveNames(node, dead, found, true);
+      for (const f of found) {
+        if (!names.has(f)) {
+          names.add(f);
+          queue.push(f);
+        }
+      }
+    }
+  }
+  return nodes;
+}
+
+// The nodes not read as live code, and only these: the undo, and each top-level non-exported
+// function that the undo names and no other code names. A removal under any other node is
+// read. An undo that `down` is spelled outside of is not an undo: nothing is skipped.
+function deadRoots(program) {
+  const undo = new Set();
+  const keep = new Set();
+  const bindings = new Map();
+  const bind = (name, node) => bindings.set(name, [...(bindings.get(name) ?? []), node]);
+  for (const s of program.body) {
+    if (s.type === 'ExportDefaultDeclaration') {
+      undoOfExport(s.declaration, undo, keep);
+      continue;
+    }
+    // An exported declaration is read: the module exports it, so it is live.
+    if (s.type === 'ExportNamedDeclaration') continue;
+    // A binding's own name is a declaration, not a use: `keep` holds it for the mention check.
+    if (s.type === 'FunctionDeclaration' && s.id) {
+      bind(s.id.name, s);
+      keep.add(s.id);
+    } else if (s.type === 'VariableDeclaration') {
+      for (const d of s.declarations) {
+        if (d.id.type === 'Identifier' && isFunction(d.init)) {
+          bind(d.id.name, d);
+          keep.add(d.id);
+        }
+      }
+    }
+    if (
+      s.type === 'ExpressionStatement' &&
+      s.expression.type === 'AssignmentExpression' &&
+      s.expression.operator === '='
+    ) {
+      const { left, right } = s.expression;
+      if (isExportsDown(left) && isUndoValue(right)) {
+        undo.add(right);
+        keep.add(left.property);
+      } else if (isModuleExports(left)) {
+        undoOfExport(right, undo, keep);
+      }
+    }
+  }
+  if (undo.size === 0 || spellsDown(program, undo, keep)) return new Set();
+  const bodies = new Set([...bindings.values()].flat());
+  const live = new Set([...undo, ...bodies]);
+  const liveRefs = new Set();
+  liveNames(program, live, liveRefs);
+  const liveReached = reached(liveRefs, bindings, live);
+  const undoRefs = new Set();
+  for (const u of undo) liveNames(u, new Set(), undoRefs, true);
+  const undoReached = reached(undoRefs, bindings, live);
+  const dead = new Set(undo);
+  for (const n of undoReached) if (!liveReached.has(n)) dead.add(n);
+  return dead;
 }
 
 function scan(program, source) {

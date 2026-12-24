@@ -948,3 +948,40 @@ test('undo: a contracting drop-column only in down is not read; a constraint dro
   assert.deepEqual(f.contracting, []);
   assert.deepEqual(f.constraint, []);
 });
+
+// Undo step, the other way round: a removal is skipped only when it sits in a positively
+// identified undo and nothing else reaches it. Anything in doubt counts.
+const DEL = "await knex('t').del();";
+test('doubt: a removal in an exported up (export const) counts', () => {
+  const src = `export const up = async function up(knex) { ${DEL} };
+export const down = async function down(knex) { await knex('t'); };`;
+  assert.deepEqual(classifySource(src, 'ts').contracting, ['data-delete']);
+});
+test('doubt: a removal in an exported up (export function) counts', () => {
+  const src = `export async function up(knex) { ${DEL} }
+export async function down(knex) { await knex('t'); }`;
+  assert.deepEqual(classifySource(src, 'ts').contracting, ['data-delete']);
+});
+test('doubt: exports.up = exports.down counts the removal in down', () => {
+  const src = `exports.down = async function down(knex) { ${DEL} };
+exports.up = exports.down;`;
+  assert.deepEqual(classifySource(src).contracting, ['data-delete']);
+});
+test('doubt: this.down() inside up counts the removal in down', () => {
+  const src = `module.exports = createNonTransactionalMigration(
+  async function up(knex) { await this.down(knex); },
+  async function down(knex) { ${DEL} },
+);`;
+  assert.deepEqual(classifySource(src).contracting, ['data-delete']);
+});
+test('doubt: a chained assignment, exports.down = exports.up = fn, counts the removal', () => {
+  const src = `exports.down = exports.up = async function f(knex) { ${DEL} };`;
+  assert.deepEqual(classifySource(src).contracting, ['data-delete']);
+});
+test('doubt: down passed where up is, before up, counts the removal', () => {
+  const src = `module.exports = createNonTransactionalMigration(
+  async function down(knex) { ${DEL} },
+  async function up(knex) { await knex('t'); },
+);`;
+  assert.deepEqual(classifySource(src).contracting, ['data-delete']);
+});
