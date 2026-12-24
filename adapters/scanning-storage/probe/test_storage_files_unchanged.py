@@ -21,9 +21,13 @@ NEW_VERSION = "6.90.0"
 NEW_REF = "ghost:6.90.0-alpine@sha256:" + "f" * 64
 OTHER_DIGEST_REF = "ghost:6.85.0-alpine@sha256:" + "e" * 64
 
+STORAGE_BASE = (
+    "node_modules/.pnpm/x+storage-base@1.0.0/node_modules/@acme/storage-base/index.js"
+)
 AWS_LICENSE = "node_modules/.pnpm/@aws-sdk+client-s3@3.1.2/node_modules/@aws-sdk/client-s3/LICENSE"
 AWS_INDEX = "node_modules/.pnpm/@aws-sdk+client-s3@3.1.2/node_modules/@aws-sdk/client-s3/dist/index.js"
 S3 = "core/server/adapters/storage/S3Storage.js"
+REDIRECTS = "core/server/adapters/redirects/S3RedirectsStore.js"
 LOCAL_BASE = "core/server/adapters/storage/LocalStorageBase.js"
 
 
@@ -49,6 +53,7 @@ def base_files() -> dict[str, Content]:
         "core/server/uses-local.js": b"localStorage.getItem('k');\n",
         "core/server/readme.md": b"storage docs\n",
         "core/server/link.js": Sym("S3Storage.js"),
+        REDIRECTS: b"const { S3Client } = require('@aws-sdk/client-s3');\n",
         "core/built/admin/storage.js": b"storage\n",
         "core/frontend/public/storage.js": b"storage\n",
         AWS_INDEX: b"exports.a = 1;\n",
@@ -183,11 +188,17 @@ class MainCase(unittest.TestCase):
         code, out, err = self.run_main(dockerfile_text(ref), fake)
         return code, out, err, fake
 
-    def usage(self, text: str, fake: FakeDocker) -> FakeDocker:
+    def expect_usage(self, text: str, fake: FakeDocker, message: str) -> FakeDocker:
         code, out, err = self.run_main(text, fake)
         self.assertEqual(code, m.EXIT_USAGE, out + err)
         self.assertIn("unusable input", err)
+        self.assertIn(message, err)
         return fake
+
+
+def pair(new_tar: bytes) -> dict[str, bytes]:
+    """Both images: the new one as given, and the newest listed base, which is always read after it."""
+    return {NEW_REF: new_tar, OLD_REF: make_tar(OLD_VERSION, base_files())}
 
 
 class PassAndFailTest(MainCase):
@@ -274,6 +285,26 @@ class PassAndFailTest(MainCase):
             lines,
         )
 
+    def test_one_changed_byte_in_a_core_file_that_only_requires_the_aws_sdk_fails(
+        self,
+    ) -> None:
+        files = base_files()
+        files[REDIRECTS] = b"const { S3Client } = require('@aws-sdk/client-s3');\n\n"
+        code, out, _, _ = self.check(files)
+        self.assertEqual(code, m.EXIT_PROBLEM)
+        self.assertIn(f"changed: {REDIRECTS}", out.splitlines())
+
+    def test_a_new_core_file_that_only_requires_the_aws_sdk_fails(self) -> None:
+        files = base_files()
+        files["core/server/adapters/route-settings/Other.js"] = (
+            b"require('@smithy/middleware');\n"
+        )
+        code, out, _, _ = self.check(files)
+        self.assertEqual(code, m.EXIT_PROBLEM)
+        self.assertIn(
+            "added: core/server/adapters/route-settings/Other.js", out.splitlines()
+        )
+
     def test_a_listed_base_reads_one_image_and_passes(self) -> None:
         fake = FakeDocker({LISTED_REF: make_tar("6.78.0", base_files())})
         code, out, _ = self.run_main(dockerfile_text(LISTED_REF), fake)
@@ -295,64 +326,84 @@ class PassAndFailTest(MainCase):
 
 class UnusableInputTest(MainCase):
     def test_no_base_line_is_unusable(self) -> None:
-        self.usage("FROM scratch\n", FakeDocker({}))
+        self.expect_usage(
+            "FROM scratch\n", FakeDocker({}), "has no `ARG GHOST_BASE=<image>` line"
+        )
 
     def test_two_base_lines_are_unusable(self) -> None:
         text = dockerfile_text(NEW_REF) + dockerfile_text(OLD_REF)
-        self.usage(text, FakeDocker({}))
+        self.expect_usage(text, FakeDocker({}), "has 2 `ARG GHOST_BASE=` lines")
 
     def test_a_base_line_without_a_digest_is_unusable(self) -> None:
-        self.usage("ARG GHOST_BASE=ghost:6.90.0-alpine\n", FakeDocker({}))
+        self.expect_usage(
+            "ARG GHOST_BASE=ghost:6.90.0-alpine\n", FakeDocker({}), "no digest"
+        )
 
     def test_a_tag_without_a_version_is_unusable(self) -> None:
         ref = "ghost:latest@sha256:" + "f" * 64
-        self.usage(dockerfile_text(ref), FakeDocker({ref: b""}))
+        self.expect_usage(
+            dockerfile_text(ref), FakeDocker({ref: b""}), "no x.y.z version"
+        )
 
     def test_a_failed_create_is_unusable_and_runs_no_cp(self) -> None:
-        fake = self.usage(
-            dockerfile_text(NEW_REF),
-            FakeDocker({OLD_REF: make_tar(OLD_VERSION, base_files())}),
-        )
+        fake = FakeDocker({OLD_REF: make_tar(OLD_VERSION, base_files())})
+        self.expect_usage(dockerfile_text(NEW_REF), fake, "docker create failed")
         self.assertNotIn("cp", fake.verbs())
 
     def test_a_create_id_that_is_not_64_hex_is_unusable(self) -> None:
         fake = FakeDocker(
-            {NEW_REF: make_tar(NEW_VERSION, base_files())}, create_stdout="not-an-id\n"
+            pair(make_tar(NEW_VERSION, base_files())), create_stdout="not-an-id\n"
         )
-        self.usage(dockerfile_text(NEW_REF), fake)
+        self.expect_usage(
+            dockerfile_text(NEW_REF), fake, "did not print a 64-hex container id"
+        )
         self.assertNotIn("cp", fake.verbs())
 
     def test_a_failed_cp_is_unusable_and_the_container_is_removed(self) -> None:
-        fake = FakeDocker({NEW_REF: make_tar(NEW_VERSION, base_files())}, cp_code=1)
-        self.usage(dockerfile_text(NEW_REF), fake)
+        fake = FakeDocker(pair(make_tar(NEW_VERSION, base_files())), cp_code=1)
+        self.expect_usage(dockerfile_text(NEW_REF), fake, "docker cp failed (exit 1)")
         self.assertIn("rm", fake.verbs())
 
     def test_a_truncated_tar_is_unusable_and_the_container_is_removed(self) -> None:
         tar = make_tar(NEW_VERSION, base_files())
-        fake = FakeDocker({NEW_REF: tar[: len(tar) // 3]})
-        self.usage(dockerfile_text(NEW_REF), fake)
+        fake = FakeDocker(pair(tar[: len(tar) // 3]))
+        self.expect_usage(
+            dockerfile_text(NEW_REF), fake, "unreadable or truncated tar stream"
+        )
+        self.assertIn("rm", fake.verbs())
+
+    def test_a_stream_that_is_not_a_tar_is_unusable(self) -> None:
+        fake = FakeDocker(pair(b"this is not a tar archive\n" * 200))
+        self.expect_usage(
+            dockerfile_text(NEW_REF), fake, "unreadable or truncated tar stream"
+        )
         self.assertIn("rm", fake.verbs())
 
     def test_a_tar_with_no_regular_files_is_unusable(self) -> None:
-        fake = FakeDocker({NEW_REF: make_tar(NEW_VERSION, {})})
-        self.usage(dockerfile_text(NEW_REF), fake)
+        fake = FakeDocker(pair(make_tar(NEW_VERSION, {})))
+        self.expect_usage(dockerfile_text(NEW_REF), fake, "has no regular files")
 
     def test_two_version_directories_are_unusable(self) -> None:
         tar = make_tar(NEW_VERSION, base_files(), extra_dirs=["versions/6.91.0"])
-        self.usage(dockerfile_text(NEW_REF), FakeDocker({NEW_REF: tar}))
+        self.expect_usage(
+            dockerfile_text(NEW_REF),
+            FakeDocker(pair(tar)),
+            "exactly one version directory",
+        )
 
     def test_a_version_that_differs_from_the_tag_is_unusable(self) -> None:
-        self.usage(
-            dockerfile_text(NEW_REF),
-            FakeDocker({NEW_REF: make_tar("6.91.0", base_files())}),
+        fake = FakeDocker(pair(make_tar("6.91.0", base_files())))
+        self.expect_usage(
+            dockerfile_text(NEW_REF), fake, "holds version 6.91.0, its tag says 6.90.0"
         )
 
     def test_a_hard_link_to_nothing_is_unusable(self) -> None:
         files = base_files()
         files["node_modules/.pnpm/x/copy.js"] = Hard("core/server/nowhere.js")
-        self.usage(
+        self.expect_usage(
             dockerfile_text(NEW_REF),
-            FakeDocker({NEW_REF: make_tar(NEW_VERSION, files)}),
+            FakeDocker(pair(make_tar(NEW_VERSION, files))),
+            "names no regular file read before it",
         )
 
     def test_each_proof_file_must_be_seen(self) -> None:
@@ -360,10 +411,7 @@ class UnusableInputTest(MainCase):
             (S3, "S3Storage.js"),
             (LOCAL_BASE, "LocalStorageBase.js"),
             (AWS_LICENSE, "@aws-sdk/client-s3"),
-            (
-                "node_modules/.pnpm/x+storage-base@1.0.0/node_modules/@acme/storage-base/index.js",
-                "storage-base",
-            ),
+            (STORAGE_BASE, "storage-base"),
         ]
         for gone, named in cases:
             with self.subTest(gone=gone):
@@ -373,15 +421,10 @@ class UnusableInputTest(MainCase):
                         gone == AWS_LICENSE and "@aws-sdk/client-s3" in path
                     ):
                         del files[path]
-                if (
-                    gone
-                    == "node_modules/.pnpm/x+storage-base@1.0.0/node_modules/@acme/storage-base/index.js"
-                ):
+                if gone == STORAGE_BASE:
                     files = {k: v for k, v in files.items() if "storage-base" not in k}
-                fake = FakeDocker({NEW_REF: make_tar(NEW_VERSION, files)})
-                code, out, err = self.run_main(dockerfile_text(NEW_REF), fake)
-                self.assertEqual(code, m.EXIT_USAGE, out + err)
-                self.assertIn(named, err)
+                fake = FakeDocker(pair(make_tar(NEW_VERSION, files)))
+                self.expect_usage(dockerfile_text(NEW_REF), fake, named)
                 self.assertIn("rm", fake.verbs())
 
 
@@ -396,6 +439,10 @@ class RuleTest(unittest.TestCase):
         self.assertTrue(m.counts("node_modules/@tryghost/x/a.js", b"Storage"))
         self.assertFalse(m.counts("node_modules/@tryghost/x/a.png", b"storage"))
         self.assertFalse(m.counts("node_modules/@other/x/a.js", b"storage"))
+        self.assertTrue(m.counts("core/server/x.js", b"require('@aws-sdk/client-s3')"))
+        self.assertTrue(m.counts("core/server/x.mjs", b"from '@smithy/types'"))
+        self.assertFalse(m.counts("core/server/x.ts", b"@aws-sdk/client-s3"))
+        self.assertFalse(m.counts("core/server/x.js", b"no store here"))
 
 
 if __name__ == "__main__":

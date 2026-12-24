@@ -767,16 +767,21 @@ gateway that allows only these seven shapes therefore fits.
 A new Ghost base image is checked by `probe/storage_files_unchanged.py`, which
 runs after the shape tests in `test:image`. The check streams the image's
 versions folder out of a container and keeps only the files that can send a
-storage request: the server and shared code under `core/` that mention
-`storage` (not `localStorage` or `sessionStorage`, and not the browser admin or
-public assets), every file of the AWS and Smithy SDK packages and of any
-`storage-base` package, and the source files of `@tryghost/` packages that
-mention `storage`. Symbolic links in those places are compared by their target
-text; a hard link is compared by the bytes it shares. A base image whose
-selected files match a base already read passes by itself; any added, removed
-or changed file fails and is named, and the shape tests' result on the new
-image decides whether that base is added to the check's list. Bases already
-read are listed in the same script, and the check fails if the reader cannot
-see the files a storage request must come from. It does not see a store request
-changed by a file that never says `storage` and sits in none of those packages;
-the shape tests cover that, which is why they still run on every version.
+store request: the server and shared code under `core/` that either say
+`storage` (not `localStorage` or `sessionStorage`) or name an AWS or Smithy SDK
+package (`@aws-sdk/`, `@smithy/`, `@aws-crypto/` or `@aws/`), outside the
+browser admin and public assets; every file of those SDK packages and of any
+`storage-base` package; and the same kind of source file in `@tryghost/`
+packages. Symbolic links in those places are compared by their target text; a
+hard link is compared by the bytes it shares. A base image whose selected files
+match a base already read passes by itself. Any added, removed or changed file
+fails and is named, and the shape tests' result on the new image decides
+whether that base is added to the check's list. The check exits 2, not a pass,
+when the reader cannot see the files a store request must come from, or when
+the tar is truncated or malformed.
+
+What the check does not see: a core file that sends a store request while
+neither saying `storage` nor naming one of those SDK packages, and a change in
+any other package. The shape tests exercise only the image, media and file
+uploads they drive, so such a change is caught only if one of those uploads
+reaches it.

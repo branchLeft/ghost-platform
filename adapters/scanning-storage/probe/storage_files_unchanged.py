@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import re
 import subprocess
 import sys
@@ -35,6 +36,7 @@ READ_BASES: tuple[str, ...] = (
     "ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e",
     "ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb",
 )
+END_OF_ARCHIVE = 1024  # a tar ends with two 512-byte zero blocks
 DEFAULT_DOCKERFILE = Path(__file__).resolve().parents[3] / "Dockerfile"
 VERSIONS_ROOT = "/var/lib/ghost/versions"
 BASE_LINE = re.compile(r"^ARG GHOST_BASE=.*$", re.MULTILINE)
@@ -43,8 +45,13 @@ TAG_VERSION = re.compile(
     r"^[^:@\s]+:(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.]+)?@sha256:[0-9a-f]{64}$"
 )
 CONTAINER_ID = re.compile(r"^[0-9a-f]{64}$")
-# A storage word, any letter case, unless it is the tail of localStorage or sessionStorage.
-STORAGE_WORD = re.compile(rb"(?<!local)(?<!session)storage", re.IGNORECASE)
+# A file that can name a store request: the word storage (any letter case, unless it is
+# the tail of localStorage or sessionStorage), or the name of an AWS or Smithy SDK package
+# it imports (such a file calls the store without saying storage).
+STORE_HINT = re.compile(
+    rb"(?<!local)(?<!session)storage|@aws-sdk/|@smithy/|@aws-crypto/|@aws/",
+    re.IGNORECASE,
+)
 SOURCE_SUFFIXES = (".js", ".cjs", ".mjs", ".json")
 # Packages whose every file is compared, whatever its type or words.
 PACKAGE_PREFIXES = ("@aws-sdk/", "@smithy/", "@aws-crypto/", "@aws/")
@@ -81,10 +88,10 @@ Runner = Callable[[Sequence[str]], Child]
 
 @dataclass(frozen=True)
 class Member:
-    """One archive entry: a SHA-256 of its bytes (or of its link target text), and whether its bytes hold the word."""
+    """One archive entry: a SHA-256 of its bytes (or of its link target text), and whether its bytes name a store request (STORE_HINT)."""
 
     digest: str
-    text_hit: bool
+    names_store: bool
     link: bool
 
 
@@ -159,8 +166,29 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def read_archive(stream: IO[bytes]) -> tuple[dict[str, Member], set[str]]:
-    """Every entry of the tar, by its full archive path, and the names of the version directories seen."""
+class Recorder(io.BufferedIOBase):
+    """A read-only pass-through that counts the bytes it hands on and keeps the last few."""
+
+    def __init__(self, inner: IO[bytes]) -> None:
+        super().__init__()
+        self._inner = inner
+        self.length = 0
+        self.tail = b""
+
+    def readable(self) -> bool:
+        return True
+
+    def read(self, size: int | None = -1) -> bytes:
+        data = (
+            self._inner.read() if size is None or size < 0 else self._inner.read(size)
+        )
+        self.length += len(data)
+        self.tail = (self.tail + data)[-2 * END_OF_ARCHIVE :]
+        return data
+
+
+def read_archive(stream: io.BufferedIOBase) -> tuple[dict[str, Member], set[str], int]:
+    """Every entry of the tar, by its full archive path; the version directories seen; and where the last entry ends."""
     members: dict[str, Member] = {}
     versions: set[str] = set()
     with tarfile.open(fileobj=stream, mode="r|") as tar:
@@ -177,12 +205,12 @@ def read_archive(stream: IO[bytes]) -> tuple[dict[str, Member], set[str]]:
                 data = handle.read()
                 if len(data) != info.size:
                     raise UsageError(f"truncated content for {info.name}")
-                hit = STORAGE_WORD.search(data) is not None
-                members[info.name] = Member(sha256_hex(data), hit, link=False)
+                names = STORE_HINT.search(data) is not None
+                members[info.name] = Member(sha256_hex(data), names, link=False)
             elif info.issym():
                 target = info.linkname.encode("utf-8", errors="surrogateescape")
                 members[info.name] = Member(
-                    sha256_hex(target), text_hit=False, link=True
+                    sha256_hex(target), names_store=False, link=True
                 )
             elif info.islnk():
                 source = members.get(info.linkname)
@@ -190,10 +218,12 @@ def read_archive(stream: IO[bytes]) -> tuple[dict[str, Member], set[str]]:
                     raise UsageError(
                         f"hard link {info.name} names no regular file read before it"
                     )
-                members[info.name] = Member(source.digest, source.text_hit, link=False)
+                members[info.name] = Member(
+                    source.digest, source.names_store, link=False
+                )
             else:
                 raise UsageError(f"unexpected tar entry type for {info.name}")
-    return members, versions
+    return members, versions, tar.offset
 
 
 def read_stream(child: Child) -> tuple[dict[str, Member], set[str]]:
@@ -204,10 +234,19 @@ def read_stream(child: Child) -> tuple[dict[str, Member], set[str]]:
     failure: UsageError | None = None
     members: dict[str, Member] = {}
     versions: set[str] = set()
+    recorder = Recorder(stdout)
     try:
-        members, versions = read_archive(stdout)
-        while stdout.read(1 << 16):
+        members, versions, entries_end = read_archive(recorder)
+        while recorder.read(1 << 16):
             pass
+        # A cut at an entry boundary reads as a clean end to tarfile; the archive's
+        # two zero blocks after the last entry are what say it finished.
+        if recorder.length < entries_end + END_OF_ARCHIVE or recorder.tail[
+            -END_OF_ARCHIVE:
+        ] != bytes(END_OF_ARCHIVE):
+            raise UsageError(
+                "unreadable or truncated tar stream: no end-of-archive block"
+            )
     except UsageError as error:
         failure = error
     except (tarfile.TarError, EOFError, OSError) as error:
@@ -249,24 +288,24 @@ def in_core_scope(path: str) -> bool:
     return path.startswith("core/") and not path.startswith(CORE_LEFT_OUT)
 
 
-def counts_by_hit(path: str, text_hit: bool) -> bool:
-    """`counts` with the bytes already judged: whether their storage word was found."""
+def counts_by_hit(path: str, names_store: bool) -> bool:
+    """`counts` with the bytes already judged: whether they name a store request (see STORE_HINT)."""
     package = package_of(path)
     # Every file of an AWS, Smithy or storage-base package, whatever its type.
     if is_compared_package(package):
         return True
-    if not text_hit or not path.endswith(SOURCE_SUFFIXES):
+    if not names_store or not path.endswith(SOURCE_SUFFIXES):
         return False
-    # Ghost's own packages, by content, for the same source types as core.
+    # Ghost's own packages, by content (a name hint), for the same source types as core.
     if package is not None and package.startswith(TRYGHOST_PREFIX):
         return True
-    # Ghost's server and shared code, by content; not the browser admin or public assets.
+    # Ghost's server and shared code, by content (a name hint); not the browser admin or public assets.
     return in_core_scope(path)
 
 
 def counts(path: str, data: bytes) -> bool:
-    """Whether a regular file at PATH (relative to the version folder) can send a storage request, given its bytes."""
-    return counts_by_hit(path, STORAGE_WORD.search(data) is not None)
+    """Whether a regular file at PATH (relative to the version folder) is compared, given its bytes."""
+    return counts_by_hit(path, STORE_HINT.search(data) is not None)
 
 
 def link_counts(path: str) -> bool:
@@ -285,7 +324,7 @@ def select(members: Mapping[str, Member], version: str) -> dict[str, str]:
         if member.link:
             if link_counts(path):
                 chosen[path] = member.digest
-        elif counts_by_hit(path, member.text_hit):
+        elif counts_by_hit(path, member.names_store):
             chosen[path] = member.digest
     return chosen
 
