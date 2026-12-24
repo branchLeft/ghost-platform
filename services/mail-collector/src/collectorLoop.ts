@@ -32,6 +32,7 @@ import type { Throttle } from './throttle.js';
 import {
   DEFAULT_PAUSE_INITIAL_MS,
   DEFAULT_PAUSE_MAX_MS,
+  DEFAULT_SINGLE_WAIT_MAX_MS,
   DEFAULT_WAIT_MAX_MS,
   createSweegoWaits,
   type SweegoWaits,
@@ -207,6 +208,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
       initialPauseMs: DEFAULT_PAUSE_INITIAL_MS,
       maxPauseMs: DEFAULT_PAUSE_MAX_MS,
       maxWaitMs: DEFAULT_WAIT_MAX_MS,
+      maxSingleWaitMs: DEFAULT_SINGLE_WAIT_MAX_MS,
     });
   const quota = deps.sweegoQuota ?? QUOTA_UNKNOWN;
   // Pinned messages the last offer left held at the account cap. Their pins are
@@ -261,7 +263,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
       return submitOnce(inbound, target);
     }
     const now = Date.now();
-    if (waits.isExpired(inbound.id, now)) {
+    if (waits.isExpired(inbound.id, now, mailClassOf(inbound.emailId))) {
       waits.expire(inbound.id);
       // Marked, so a lost ack is only re-acked on the next offer and never sent again.
       deps.dedupe.markSubmitted(inbound.id, true);

@@ -102,4 +102,9 @@ export const settle = (): Promise<void> => new Promise((resolve) => setTimeout(r
  * and sweegoStays.test.ts.
  */
 export const fastSweegoWaits = () =>
-  createSweegoWaits({ initialPauseMs: 5, maxPauseMs: 5, maxWaitMs: 60_000 });
+  createSweegoWaits({
+    initialPauseMs: 5,
+    maxPauseMs: 5,
+    maxWaitMs: 60_000,
+    maxSingleWaitMs: 60_000,
+  });

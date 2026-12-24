@@ -504,11 +504,17 @@ placeholder that must outlast the shim's longest retry horizon.
 A waiting Sweego customer's message is left unacked and tried at Sweego again
 after a pause that doubles from 30 seconds up to 15 minutes
 (`pauseAfter`). Between tries it is not offered to Sweego at all, so the
-shim's 30-second re-offer does not cause an attempt. After 35 days from its
-first wait (`DEFAULT_WAIT_MAX_MS`, the pin TTL) it ends as failed: it is acked,
-counted (`expired`), and the spool is told it failed, with the text
+shim's re-offer does not cause an attempt. A single email (a log-in link, no email
+id) ends as failed one hour after its first wait (`DEFAULT_SINGLE_WAIT_MAX_MS`): a
+log-in link is of no use after that. A newsletter ends after 35 days from its first
+wait (`DEFAULT_WAIT_MAX_MS`, the pin TTL). The message is then acked, counted
+(`expired`), and the spool is told it failed, with the text
 `SWEEGO_WAIT_EXPIRED_TEXT_PLACEHOLDER` until the owner approves the words. It is
-never re-routed.
+never re-routed. The check runs at each offer, so a single email ends at the first
+offer after its hour: at most about one hour and five minutes after its first wait,
+the spool's longest hold for a single email (`holdSecondsAfter` in the shim's `store.ts`).
+The wire message carries no creation time, so the hour is counted from the first wait
+here, and a restart starts it again.
 
 The gauge is `/healthz`'s `sweegoWaiting`: `count` (Sweego customers' messages
 waiting now), `oldestAgeSeconds` and `expired` (since start-up). Counts and
@@ -522,9 +528,11 @@ newsletter reserved before the cap was reached and settled after it. The instant
 state file, so a restart keeps it; a state file from before it was kept takes the restart as
 the instant.
 
-The queue is memory-only. A restart forgets the pauses and the ages, so a
-message that waited across a restart may wait longer than its 35 days. Keeping it
-across restarts needs a state file beside the pins; not built.
+The queue is memory-only. A restart forgets the pauses, the ages and the `expired`
+count; unacked mail stays in the spool. So a message that waited across a restart
+starts its wait again, and may wait longer than its one hour or 35 days. Keeping it
+across restarts needs a state file beside the pins, or a creation time on the wire;
+neither is built.
 
 ### sweegoDeliveryClient createSweegoDeliveryClient
 

@@ -24,7 +24,7 @@ import {
 } from '../helpers/loopHarness.js';
 
 /** Short pauses, so a retry is seen within a test; the defaults are tested in sweegoStays.test.ts. */
-const FAST_WAITS = { initialPauseMs: 5, maxPauseMs: 5, maxWaitMs: 60_000 };
+const FAST_WAITS = { initialPauseMs: 5, maxPauseMs: 5, maxWaitMs: 60_000, maxSingleWaitMs: 60_000 };
 
 describe('collector loop with two sending targets', () => {
   let shim: FakeShimServer;

@@ -28,6 +28,7 @@ import {
   createSweegoWaits,
   DEFAULT_PAUSE_INITIAL_MS,
   DEFAULT_PAUSE_MAX_MS,
+  DEFAULT_SINGLE_WAIT_MAX_MS,
   DEFAULT_WAIT_MAX_MS,
 } from './sweegoWaits.js';
 import { createThrottle } from './throttle.js';
@@ -217,6 +218,7 @@ const sweegoWaits = createSweegoWaits({
   initialPauseMs: DEFAULT_PAUSE_INITIAL_MS,
   maxPauseMs: DEFAULT_PAUSE_MAX_MS,
   maxWaitMs: DEFAULT_WAIT_MAX_MS,
+  maxSingleWaitMs: DEFAULT_SINGLE_WAIT_MAX_MS,
 });
 
 const health = createHealthState();

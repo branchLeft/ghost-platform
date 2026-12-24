@@ -1,3 +1,4 @@
+import type { MailClass } from './sendingTarget.js';
 import { DEFAULT_PIN_TTL_MS } from './sweegoUsage.js';
 
 /**
@@ -16,8 +17,10 @@ export interface SweegoWaitOptions {
   initialPauseMs: number;
   /** The longest pause between two tries. */
   maxPauseMs: number;
-  /** The longest a message may wait, counted from its first wait, before it ends as failed. */
+  /** The longest a newsletter may wait, counted from its first wait, before it ends as failed. */
   maxWaitMs: number;
+  /** The longest a single email (a log-in link) may wait, from its first wait here. */
+  maxSingleWaitMs: number;
 }
 
 export interface WaitSnapshot {
@@ -32,8 +35,8 @@ export interface WaitSnapshot {
 export interface SweegoWaits {
   /** True while the message is waiting out its pause: it is not tried yet. */
   isPaused(id: string, nowMs: number): boolean;
-  /** True once the message has waited its longest time. */
-  isExpired(id: string, nowMs: number): boolean;
+  /** True once the message has waited its longest time for its mail class. */
+  isExpired(id: string, nowMs: number, mailClass: MailClass): boolean;
   /** Records that the message was left waiting at this offer; the next pause starts now. */
   waited(id: string, nowMs: number): void;
   /** The message reached an end (accepted, dropped or refused): it no longer waits. */
@@ -47,6 +50,8 @@ export const DEFAULT_PAUSE_INITIAL_MS = 30_000;
 export const DEFAULT_PAUSE_MAX_MS = 15 * 60 * 1000;
 /** Equal to the pin TTL: a message held at the account cap for a whole month is never expired by it. */
 export const DEFAULT_WAIT_MAX_MS = DEFAULT_PIN_TTL_MS;
+/** A log-in link is of no use after an hour: a single email waits at most this long at Sweego. */
+export const DEFAULT_SINGLE_WAIT_MAX_MS = 60 * 60 * 1000;
 
 /** The pause after the `attempts`-th wait: doubles from the first pause, never above the longest. */
 export function pauseAfter(attempts: number, options: SweegoWaitOptions): number {
@@ -64,7 +69,8 @@ export function createSweegoWaits(options: SweegoWaitOptions): SweegoWaits {
   if (
     !(options.initialPauseMs > 0) ||
     !(options.maxPauseMs >= options.initialPauseMs) ||
-    !(options.maxWaitMs > 0)
+    !(options.maxWaitMs > 0) ||
+    !(options.maxSingleWaitMs > 0)
   ) {
     throw new Error(
       'sweego waits: pauses and the longest wait must be positive, and the longest pause at least the first'
@@ -78,9 +84,10 @@ export function createSweegoWaits(options: SweegoWaitOptions): SweegoWaits {
       const entry = waiting.get(id);
       return entry !== undefined && nowMs < entry.nextAt;
     },
-    isExpired(id, nowMs) {
+    isExpired(id, nowMs, mailClass) {
       const entry = waiting.get(id);
-      return entry !== undefined && nowMs - entry.since >= options.maxWaitMs;
+      const longest = mailClass === 'transactional' ? options.maxSingleWaitMs : options.maxWaitMs;
+      return entry !== undefined && nowMs - entry.since >= longest;
     },
     waited(id, nowMs) {
       const entry = waiting.get(id) ?? { since: nowMs, attempts: 0, nextAt: nowMs };

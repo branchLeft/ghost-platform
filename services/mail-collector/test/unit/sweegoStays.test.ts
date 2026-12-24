@@ -39,7 +39,12 @@ import {
  * The loop is driven here with its own pauses, short enough to see the retries.
  */
 
-const FAST_WAITS: SweegoWaitOptions = { initialPauseMs: 5, maxPauseMs: 5, maxWaitMs: 60_000 };
+const FAST_WAITS: SweegoWaitOptions = {
+  initialPauseMs: 5,
+  maxPauseMs: 5,
+  maxWaitMs: 60_000,
+  maxSingleWaitMs: 60_000,
+};
 
 interface Quota extends SweegoQuota, SweegoUseCounter {
   allowance: boolean;
@@ -254,6 +259,7 @@ describe('sweego customers: mail waits, never goes through our own server', () =
           initialPauseMs: 60_000,
           maxPauseMs: 60_000,
           maxWaitMs: 600_000,
+          maxSingleWaitMs: 600_000,
         }),
       });
       await until(() => sweego.calls.length >= 1, 'first sweego try');
@@ -266,16 +272,23 @@ describe('sweego customers: mail waits, never goes through our own server', () =
     });
 
     it('grows the pause after each wait, up to the longest pause', () => {
-      const options = { initialPauseMs: 30_000, maxPauseMs: 120_000, maxWaitMs: 1 } as const;
+      const options = {
+        initialPauseMs: 30_000,
+        maxPauseMs: 120_000,
+        maxWaitMs: 1,
+        maxSingleWaitMs: 1,
+      } as const;
       expect([1, 2, 3, 4, 5].map((n) => pauseAfter(n, options))).toEqual([
         30_000, 60_000, 120_000, 120_000, 120_000,
       ]);
     });
 
     it('refuses pauses that are not positive or whose longest is below the first', () => {
-      expect(() => createSweegoWaits({ initialPauseMs: 0, maxPauseMs: 1, maxWaitMs: 1 })).toThrow();
       expect(() =>
-        createSweegoWaits({ initialPauseMs: 10, maxPauseMs: 5, maxWaitMs: 1 })
+        createSweegoWaits({ initialPauseMs: 0, maxPauseMs: 1, maxWaitMs: 1, maxSingleWaitMs: 1 })
+      ).toThrow();
+      expect(() =>
+        createSweegoWaits({ initialPauseMs: 10, maxPauseMs: 5, maxWaitMs: 1, maxSingleWaitMs: 1 })
       ).toThrow();
     });
   });
@@ -286,7 +299,12 @@ describe('sweego customers: mail waits, never goes through our own server', () =
       const sweego = fakeClient();
       sweego.behaviour = () => new TargetSubmissionError('refused', 'not-accepted');
       const dropped = dropRecorder();
-      const waits = createSweegoWaits({ initialPauseMs: 1, maxPauseMs: 1, maxWaitMs: 40 });
+      const waits = createSweegoWaits({
+        initialPauseMs: 1,
+        maxPauseMs: 1,
+        maxWaitMs: 40,
+        maxSingleWaitMs: 40,
+      });
       shim.enqueue(LOGIN('login-1'));
       start({ mx1, sweego, quota: liveQuota(), waits, dropped });
       await until(() => sweego.calls.length >= 1, 'first sweego try');
@@ -311,6 +329,44 @@ describe('sweego customers: mail waits, never goes through our own server', () =
       expect(sweego.calls.length).toBe(sentBefore);
       expect(mx1.calls).toEqual([]);
     });
+  });
+
+  it('ends a single email after its one-hour wait, once, while a newsletter keeps waiting', async () => {
+    const mx1 = fakeClient();
+    const sweego = fakeClient();
+    sweego.behaviour = () => new TargetSubmissionError('refused', 'not-accepted');
+    const dropped = dropRecorder();
+    const waits = createSweegoWaits({
+      initialPauseMs: 1,
+      maxPauseMs: 1,
+      maxWaitMs: 60_000,
+      maxSingleWaitMs: 40,
+    });
+    shim.enqueue(LOGIN('login-1'));
+    shim.enqueue(NEWSLETTER('news-1'));
+    start({ mx1, sweego, quota: liveQuota(), waits, dropped });
+    await until(
+      () => {
+        shim.simulateLostAck();
+        return acked().includes('login-1');
+      },
+      'log-in expired and acked',
+      5000
+    );
+    await settle();
+    expect(dropped.details.map((d) => d.id)).toEqual(['login-1']);
+    expect(acked()).not.toContain('news-1');
+    expect(waits.snapshot(Date.now())).toEqual({
+      count: 1,
+      oldestAgeMs: expect.any(Number),
+      expired: 1,
+    });
+    // Expired once: the log-in is never tried at Sweego again, even when offered again.
+    const loginTries = sweego.calls.filter((id) => id === 'login-1').length;
+    shim.simulateLostAck();
+    await settle();
+    expect(sweego.calls.filter((id) => id === 'login-1')).toHaveLength(loginTries);
+    expect(mx1.calls).toEqual([]);
   });
 
   describe('a log-in email is tried before a newsletter', () => {
@@ -386,6 +442,7 @@ describe('sweego customers: mail waits, never goes through our own server', () =
         initialPauseMs: 60_000,
         maxPauseMs: 60_000,
         maxWaitMs: 600_000,
+        maxSingleWaitMs: 600_000,
       });
       const mx1 = fakeClient();
       const sweego = fakeClient();
