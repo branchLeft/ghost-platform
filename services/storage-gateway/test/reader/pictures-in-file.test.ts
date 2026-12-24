@@ -183,3 +183,76 @@ describe('the MPF index', () => {
     expect(mpfListedOffsets(broken)).toEqual([]);
   });
 });
+
+// Every start of an accepted format after the first picture is looked for, at every byte, not only
+// where the picture before it ends (review 0964a841, High 1). Each start that opens as a picture is
+// fingerprinted; a start that does not open is no picture and is passed over.
+describe('every start of a picture after the first is found, wherever the gap is', () => {
+  const gap = (n: number): Buffer => Buffer.alloc(n, 0x00);
+
+  it.each([
+    ['one zero byte', 1],
+    ['two bytes', 2],
+    ['4,096 bytes', 4096],
+  ])('fingerprints a JPEG, %s, and a second JPEG', async (_name, n) => {
+    const first = bytes.jpeg();
+    const second = bytes.jpeg();
+    const result = await walk(Buffer.concat([first, gap(n), second]));
+    expect(seen).toEqual([first.length, second.length]);
+    expect(result.ok).toBe(true);
+  });
+
+  it('finds a GIF behind a JPEG, with a gap', async () => {
+    const first = bytes.jpeg();
+    const gif = bytes.gif(1);
+    const result = await walk(Buffer.concat([first, gap(7), gif]));
+    expect(seen).toEqual([first.length, gif.length]);
+    expect(result.ok).toBe(true);
+  });
+
+  it('finds a third picture behind a second start that does not open', async () => {
+    const first = bytes.jpeg();
+    const broken = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x41, 0x42, 0x43]);
+    const third = bytes.png();
+    const result = await walk(Buffer.concat([first, gap(3), broken, third]));
+    expect(result).toEqual({
+      ok: true,
+      prints: [
+        { hash: `H${first.length}`, quality: 1 },
+        { hash: `H${third.length}`, quality: 1 },
+      ],
+    });
+  });
+
+  it('finds a third picture behind a second start the reader refuses as unreadable', async () => {
+    const first = bytes.jpeg();
+    const second = bytes.jpeg();
+    const third = bytes.png();
+    const refuseSecond = async (picture: Buffer): Promise<PictureAnswer> =>
+      picture.length === second.length
+        ? { ok: false, reason: 'unreadable' }
+        : { ok: true, prints: [{ hash: `H${picture.length}`, quality: 1 }] };
+    const result = await fingerprintEveryPicture(
+      Buffer.concat([first, second, third]),
+      refuseSecond
+    );
+    expect(result).toEqual({
+      ok: true,
+      prints: [
+        { hash: `H${first.length}`, quality: 1 },
+        { hash: `H${third.length}`, quality: 1 },
+      ],
+    });
+  });
+
+  it('fingerprints the thumbnail a JPEG carries in its metadata, as a picture of its own', async () => {
+    const thumb = bytes.jpeg();
+    const body = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), thumb]);
+    const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0, body.length + 2]), body]);
+    const photo = bytes.jpeg();
+    const outer = Buffer.concat([photo.subarray(0, 2), app1, photo.subarray(2)]);
+    const result = await walk(outer);
+    expect(seen).toEqual([outer.length, thumb.length]);
+    expect(result.ok).toBe(true);
+  });
+});
