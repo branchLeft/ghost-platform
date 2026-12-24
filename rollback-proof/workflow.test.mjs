@@ -24,8 +24,16 @@ describe('the live matrix', () => {
       [
         ['accepted', String(EXIT.accepted), 'accepted'],
         ['warned', String(EXIT.warned), 'warned'],
+        ['warned-6.78-to-6.85', String(EXIT.warned), 'warned'],
       ]
     );
+  });
+
+  it('runs the 6.78 to 6.85 pair with the new side on the image the Dockerfile pins', () => {
+    const pinned = dockerfile.match(/^ARG GHOST_BASE=(ghost:\S+-alpine@sha256:[0-9a-f]{64})$/m)?.[1];
+    const pair = matrix.find((m) => m.case === 'warned-6.78-to-6.85');
+    assert.equal(pair?.old.split('@')[0], 'ghost:6.78.0-alpine');
+    assert.equal(pair?.new, pinned, 'the new side is the image the tenants are built from');
   });
 
   it('runs the accepted case on the image the Dockerfile pins today', () => {

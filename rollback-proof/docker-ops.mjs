@@ -115,6 +115,8 @@ class Colour extends GhostContainer {
       // `marker` is the proof's own note of what to look for, not a Ghost field.
       createPost: ({ slug, title, html }) => admin.createPost({ slug, title, html }),
       createMember: (member) => admin.createMember(member),
+      uploadPicture: (picture) => admin.uploadPicture(picture),
+      createIntegration: (integration) => admin.createIntegration(integration),
       listPosts: () => admin.listPosts(),
       me: async () => (await admin.call('GET', '/users/me/')).status,
     };
