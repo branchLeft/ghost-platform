@@ -52,7 +52,11 @@ import type { PromotionConfig } from './promotionConfig.js';
 import { PromotionStoreError } from './promotionStores.js';
 import { BrokerAddressError } from './brokerDrainClient.js';
 import type { RolloutConfig } from './rolloutConfig.js';
-import { loadTrustedKeys, TrustedKeysError } from './releaseSource.js';
+import {
+  loadTrustedKeys,
+  releaseRecordStartupProblems,
+  TrustedKeysError,
+} from './releaseSource.js';
 import { AwsCliProofStore } from './offlineProof.js';
 import {
   SshEntryTransport,
@@ -66,6 +70,7 @@ import {
   rolloutSettings,
   RolloutSettingsProblem,
   runLoggedRolloutPass,
+  runRolloutOnly,
   STOPPED_SETTINGS,
   sshRolloutHost,
   stateLine,
@@ -133,14 +138,21 @@ async function rolloutRunFor(
     sites,
     settings: rolloutSettings(),
     ports: {
-      host: sshRolloutHost(new SshEntryTransport(ssh, env), keys, proofs),
+      host: sshRolloutHost(
+        new SshEntryTransport(ssh, env),
+        keys,
+        proofs,
+        ssh.offlineAttestation !== undefined
+      ),
       state,
       now,
       newestRelease: async () => {
-        if (trustedKeys === undefined) throw new RolloutSettingsProblem('trusted-keys-unreadable');
+        if (trustedKeys === undefined) throw new RolloutSettingsProblem('rollout-settings');
         return newest();
       },
       writerProblem: () => stateFileWriterProblem(config.stateFile, rollout.controllerUid),
+      keysProblem: async () =>
+        (await releaseRecordStartupProblems(releaseRecord.trustedKeysFile))[0],
     },
   };
 }
@@ -316,6 +328,50 @@ function transportsOf(config: RunConfig, io: CliIo): PromotionTransports {
     : sshPromotionTransports(config.sshEntry, config.promotion, io.env);
 }
 
+/**
+ * `--config <file> --rollout`: the site rollout's pass alone, with no approval. It prints the one
+ * `rollout state=` line and exits 0 for every state the pass can end in. With the switch off it is
+ * refused (exit 2) and nothing is run. A configuration it cannot use is a usage error, so no line
+ * is printed for it.
+ */
+async function rolloutOnly(configPath: string, io: CliIo): Promise<number> {
+  let database: OpenedPool | undefined;
+  try {
+    const config = parseRunConfig(await readTrustedJson(configPath));
+    if (config.rollout === undefined) {
+      io.stderr(JSON.stringify({ error: 'RolloutOff', message: 'the rollout switch is off' }));
+      return EXIT.refused;
+    }
+    let listable: ListableRegister;
+    if (config.database !== undefined) {
+      database = await (io.openDatabase ?? openPortalPool)(config.database);
+      listable = new DbRegisterReader(new PortalDbReader(database.pool));
+    } else {
+      listable = new FileRegisterReader(config.registerFile as string);
+    }
+    const state = new FileStateStore(config.stateFile);
+    let run: RolloutRun;
+    try {
+      run = await rolloutRunFor(config, config.rollout, listable, state, childEnvironment(io.env));
+    } catch {
+      io.stderr(stateLine(STOPPED_SETTINGS));
+      return EXIT.complete;
+    }
+    await runRolloutOnly(
+      { now: Date.now(), sites: run.sites, settings: run.settings },
+      run.ports,
+      io.stderr
+    );
+    return EXIT.complete;
+  } catch (e) {
+    const bad = e instanceof RunConfigError || e instanceof TrustedFileError;
+    io.stderr(JSON.stringify({ error: bad ? (e as Error).name : 'Error', message: describe(e) }));
+    return bad ? EXIT.usage : EXIT.failed;
+  } finally {
+    await database?.close().catch(() => undefined);
+  }
+}
+
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
   let configPath: string;
   let approvalId: string;
@@ -327,12 +383,24 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         'approval-id': { type: 'string' },
         'report-placement': { type: 'boolean' },
         plan: { type: 'boolean' },
+        rollout: { type: 'boolean' },
       },
       strict: true,
       allowPositionals: false,
     });
     const config = values['config'];
     const approval = values['approval-id'];
+    if (values['rollout'] === true) {
+      if (
+        config === undefined ||
+        approval !== undefined ||
+        values['plan'] === true ||
+        values['report-placement'] === true
+      ) {
+        throw new Error('--rollout takes --config and nothing else');
+      }
+      return await rolloutOnly(config, io);
+    }
     if (values['report-placement'] === true) {
       if (config === undefined || approval !== undefined || values['plan'] === true) {
         throw new Error('--report-placement takes --config and nothing else');

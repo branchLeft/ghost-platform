@@ -40,6 +40,18 @@ export interface RolloutSite {
   readonly firstDigest?: string;
 }
 
+/**
+ * The host's offline proof is switched off, so no move can be checked before its first write. The
+ * pass stops with this word: a move that is due cannot be made, and the line must not say idle.
+ */
+export class OfflineProofOff extends Error {
+  readonly reason = 'offline-proof-off';
+  constructor() {
+    super('the offline proof is switched off on the host');
+    this.name = 'OfflineProofOff';
+  }
+}
+
 /** The host's answers. `status` rejects when the host does not answer; `deploy` rejects when it does not take the image. */
 export interface RolloutHost {
   status(slug: string): Promise<string>;
@@ -57,6 +69,8 @@ export interface RolloutPorts {
   readonly newestRelease: () => Promise<TableRelease | null>;
   /** Why this controller may not be the state file's only writer, or undefined when it may. */
   readonly writerProblem: () => Promise<string | undefined>;
+  /** Why the release key file is missing, unreadable or empty, or undefined when it is usable. Checked at the pass's start. */
+  readonly keysProblem: () => Promise<string | undefined>;
 }
 
 export interface RolloutSettings {
@@ -122,7 +136,9 @@ function moveShape(value: unknown): ImageMove | undefined {
     result !== 'deployed' &&
     result !== 'healthy' &&
     result !== 'going-back' &&
-    result !== 'sent-back'
+    result !== 'sent-back' &&
+    result !== 'erased' &&
+    result !== 'abandoned'
   ) {
     return undefined;
   }
@@ -222,6 +238,10 @@ export function foldHistory(records: readonly StateRecord[], sites: readonly Rol
         history.refused.push(move.from);
         history.open = null;
         break;
+      case 'erased':
+      case 'abandoned':
+        history.open = null;
+        break;
     }
   }
   return { ok: true, sites: out };
@@ -267,6 +287,21 @@ export async function stateFileWriterProblem(
   }
 }
 
+/**
+ * A site is busy while the controller's own step file holds an unfinished step for it: the latest
+ * record of one of its steps (`<tenantId>/<step>`, plan.ts) is not `complete` or `not-applicable`.
+ * Read on every pass, because an approval run writes its steps after the sites were resolved.
+ */
+export function busyFromSteps(records: readonly StateRecord[], tenantId: string): boolean {
+  if (tenantId === '') return false;
+  const latest = new Map<string, string>();
+  for (const r of records) {
+    if (r.key === undefined || !r.key.startsWith(`${tenantId}/`)) continue;
+    latest.set(r.key, r.event);
+  }
+  return [...latest.values()].some((event) => event !== 'complete' && event !== 'not-applicable');
+}
+
 /** One rollout pass: the table's decision, written in order, then at most one deploy. */
 export async function runRolloutPass(
   input: RolloutInput,
@@ -291,6 +326,7 @@ export async function runRolloutPass(
 
   const problem = await ports.writerProblem();
   if (problem !== undefined) return stopWith('state-file-shared', null);
+  if ((await ports.keysProblem()) !== undefined) return stopWith('rollout-settings', null);
 
   let records: readonly StateRecord[];
   try {
@@ -310,8 +346,10 @@ export async function runRolloutPass(
   for (const site of sites) {
     const history = fold.sites.get(site.slug);
     if (history === undefined) return stopWith('bad-move-record', site.slug);
+    const status: TableStatus =
+      site.status === 'ready' && busyFromSteps(records, site.tenantId) ? 'busy' : site.status;
     let answer: SiteAnswer = { health: 'unknown', running: null };
-    if (site.status === 'ready') {
+    if (status === 'ready') {
       try {
         answer = parseSiteStatus(await ports.host.status(site.slug));
       } catch {
@@ -320,7 +358,7 @@ export async function runRolloutPass(
     }
     tableSites.push({
       slug: site.slug,
-      status: site.status,
+      status,
       running: answer.running,
       health: answer.health,
       runningReleasedAt:
@@ -347,7 +385,8 @@ export async function runRolloutPass(
   if (action.kind === 'move' || action.kind === 'back') {
     try {
       await ports.host.prepare(action.site, action.digest);
-    } catch {
+    } catch (e) {
+      if (e instanceof OfflineProofOff) return stopWith(e.reason, action.site);
       skipped.push({ slug: action.site, reason: 'proof-unavailable' });
       action = { kind: 'nothing' };
     }
@@ -355,10 +394,12 @@ export async function runRolloutPass(
 
   for (const close of decision.closes) {
     const open = byslug(close.slug).open as OpenMove;
+    // A sent-back move is written in its going-back direction; healthy and erased in the move's own.
+    const back = close.result === 'sent-back';
     await record({
       slug: close.slug,
-      from: close.result === 'healthy' ? open.from : open.to,
-      to: close.result === 'healthy' ? open.to : open.from,
+      from: back ? open.to : stepFrom(open),
+      to: back ? open.from : stepTo(open),
       releasedAt: open.releasedAt,
       result: close.result,
     });

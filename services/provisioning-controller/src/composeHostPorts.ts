@@ -13,7 +13,6 @@ import { storageGatewayHostFor } from './storageGatewayHost.js';
 import type { OwnerAddresses } from './ownerAddresses.js';
 import { AwsCliProofStore } from './offlineProof.js';
 import { SlotDeployHost } from './slotDeployHost.js';
-import { releaseRecordStartupProblems } from './releaseSource.js';
 import type { SlotKeys } from './slotKeys.js';
 import { DB_ENTRY_VERBS, SshEntryTransport, hopConfigProblems } from './sshEntryTransport.js';
 import { StatusClaims, TenantEntryHost, type TenantEntryInputs } from './tenantEntryHost.js';
@@ -92,10 +91,9 @@ export async function composeHostPorts(
   const ssh = config.sshEntry;
   if (ssh === undefined) return withGateway(commands, undefined);
 
+  // The release key file is not checked here: the site rollout checks it at the start of its own
+  // pass, so an unusable file stops that pass alone and never the controller.
   const problems = await hopConfigProblems(ssh, env);
-  if (ssh.releaseRecord !== undefined) {
-    problems.push(...(await releaseRecordStartupProblems(ssh.releaseRecord.trustedKeysFile)));
-  }
   const db = config.dbEntry;
   const handOver = db === undefined ? undefined : new FileDatabaseHandOver(db.handOverDir);
   if (db === undefined || handOver === undefined) {

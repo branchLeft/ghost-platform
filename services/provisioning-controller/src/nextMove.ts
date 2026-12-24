@@ -107,8 +107,11 @@ export type TableAction =
 export interface Decision {
   readonly stop: { readonly reason: StopReason; readonly site: string | null } | null;
   readonly action: TableAction;
-  /** Moves closed this pass, each written first: healthy, or sent-back. */
-  readonly closes: readonly { readonly slug: string; readonly result: 'healthy' | 'sent-back' }[];
+  /** Moves closed this pass, each written first: healthy, sent-back, or erased (the site was erased while its move was open). */
+  readonly closes: readonly {
+    readonly slug: string;
+    readonly result: 'healthy' | 'sent-back' | 'erased' | 'abandoned';
+  }[];
   readonly skipped: readonly { readonly slug: string; readonly reason: SkipReason }[];
   /** True when no site may move by itself and each that could was skipped for `no-way-back`. */
   readonly waiting: boolean;
@@ -132,7 +135,7 @@ export function decide(input: DecideInput): Decision {
   const target = release.digest;
   const limit = settings.goBackAfterMs;
 
-  const closes: { slug: string; result: 'healthy' | 'sent-back' }[] = [];
+  const closes: { slug: string; result: 'healthy' | 'sent-back' | 'erased' | 'abandoned' }[] = [];
   const skipped: { slug: string; reason: SkipReason }[] = [];
   let stop = null as Decision['stop'];
   const setStop = (reason: StopReason, site: string | null): void => {
@@ -150,28 +153,51 @@ export function decide(input: DecideInput): Decision {
 
   for (const site of sites) {
     if (site.status !== 'ready') {
+      // An erased site's open move is closed for good; the others go on.
+      if (site.status === 'erased' && site.open !== null)
+        closes.push({ slug: site.slug, result: 'erased' });
       skipped.push({ slug: site.slug, reason: site.status === 'busy' ? 'busy' : 'erased' });
       continue;
     }
-    const open = site.open;
+    let open = site.open;
+    if (
+      open !== null &&
+      open.kind === 'move' &&
+      open.starts >= DEPLOY_ATTEMPTS &&
+      site.running === open.from &&
+      release.digest !== open.to &&
+      release.releasedAt > open.releasedAt
+    ) {
+      // Deployed out of attempts, and a newer release is there: the old move is abandoned and the
+      // site is an ordinary candidate for the newer one, instead of a stop for ever.
+      closes.push({ slug: site.slug, result: 'abandoned' });
+      open = null;
+    }
     if (open === null) {
       if (site.running === null) {
         skipped.push({ slug: site.slug, reason: 'sick-or-unknown' });
       } else if (site.running === target) {
         // Runs the release. Healthy: nothing to do. Sick: skipped; a sickness later is never a go-back.
         if (site.health !== 'healthy') skipped.push({ slug: site.slug, reason: 'sick' });
+      } else if (release.goesBackTo.includes(site.running)) {
+        // Proven by the signed list: an older one, whatever its date. The dates play no part here.
+        if (site.health !== 'healthy') {
+          skipped.push({ slug: site.slug, reason: 'sick-or-unknown' });
+        } else if (firstCandidate === null) {
+          firstCandidate = { slug: site.slug, running: site.running };
+        }
       } else if (site.runningReleasedAt === null) {
+        // Not on the list and no record of its own: the word says so; it never moves.
         skipped.push({ slug: site.slug, reason: 'unknown-image' });
       } else if (site.runningReleasedAt > release.releasedAt) {
+        // Not on the list, but a signed record of its own is newer: skipped, and not waiting.
         skipped.push({ slug: site.slug, reason: 'newer-release' });
       } else if (site.health !== 'healthy') {
         skipped.push({ slug: site.slug, reason: 'sick-or-unknown' });
-      } else if (!release.goesBackTo.includes(site.running)) {
+      } else {
         // Not proven to work on the migrated database: never moved by itself.
         skipped.push({ slug: site.slug, reason: 'no-way-back' });
         noWayBack = true;
-      } else if (firstCandidate === null) {
-        firstCandidate = { slug: site.slug, running: site.running };
       }
       continue;
     }

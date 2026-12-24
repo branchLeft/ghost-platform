@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { StateRecord, StateStore } from '../../src/executePorts.js';
 import type { TableRelease } from '../../src/nextMove.js';
 import {
+  OfflineProofOff,
   parseSiteStatus,
   runRolloutPass,
   soleWriterProblem,
@@ -52,6 +53,8 @@ class World implements RolloutHost {
   killAfterDeploy: number | null = null;
   killed = false;
   prepareFails = false;
+  /** The host's offline proof is switched off: no move can be checked. */
+  offlineOff = false;
   silent = new Set<string>();
 
   async status(slug: string): Promise<string> {
@@ -61,6 +64,7 @@ class World implements RolloutHost {
 
   async prepare(slug: string, digest: string): Promise<void> {
     this.prepares.push(`${slug}:${digest === F1 ? 'new' : 'old'}`);
+    if (this.offlineOff) throw new OfflineProofOff();
     if (this.prepareFails) throw new Error('the offline proof was not confirmed');
   }
 
@@ -110,6 +114,9 @@ function firstDeploys(store: Store): void {
   }
 }
 
+/** The release key file's problem at the pass's start, or undefined when it is usable. */
+let keysProblem: string | undefined;
+
 function passAt(
   world: World,
   store: Store,
@@ -126,6 +133,7 @@ function passAt(
       newestRelease: async () =>
         release === null ? null : { ...release, goesBackTo: world.goesBackTo },
       writerProblem: async () => undefined,
+      keysProblem: async () => keysProblem,
     }
   );
 }
@@ -263,6 +271,7 @@ describe('runRolloutPass: the rollout in the fake world', () => {
         now: () => new Date(T0).toISOString(),
         newestRelease: async () => RELEASE,
         writerProblem: async () => 'the state file is writable by group or others',
+        keysProblem: async () => undefined,
       }
     );
     expect(result).toMatchObject({ state: 'stopped', reason: 'state-file-shared' });
@@ -416,5 +425,93 @@ describe('soleWriterProblem', () => {
     expect(soleWriterProblem({ uid: 990, mode: 0o600 }, 990)).toBeUndefined();
     expect(soleWriterProblem({ uid: 0, mode: 0o600 }, 990)).toContain('not owned');
     expect(soleWriterProblem({ uid: 990, mode: 0o620 }, 990)).toContain('writable');
+  });
+});
+
+describe('a site erased while its move is open, in the pass (change 3)', () => {
+  it('writes the move as erased, and the other site moves on the same pass', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    store.records.push({
+      at: new Date(T0 - 1000).toISOString(),
+      approvalId: 'site-rollout',
+      event: 'image-move',
+      imageMove: {
+        slug: 'site-a',
+        from: F0,
+        to: F1,
+        releasedAt: RELEASE.releasedAt,
+        result: 'started',
+      },
+    });
+    const world = new World();
+    const erasedA: RolloutSite[] = [{ ...SITES[0]!, status: 'erased' }, SITES[1]!];
+    const result = await passAt(world, store, T0, erasedA);
+    expect(result.state).not.toBe('stopped');
+    expect(
+      store.records.some((r) => r.imageMove?.slug === 'site-a' && r.imageMove.result === 'erased')
+    ).toBe(true);
+    expect(world.deploys).toEqual(['site-b:new']);
+  });
+});
+
+describe('the release key file is checked at the pass start (change 5)', () => {
+  it('a missing or empty key file stops the rollout as rollout-settings, before anything is read or moved', async () => {
+    keysProblem = 'the trusted release keys file is not usable (unreadable)';
+    try {
+      const store = new Store();
+      firstDeploys(store);
+      const world = new World();
+      const result = await passAt(world, store, T0);
+      expect(result).toMatchObject({ state: 'stopped', reason: 'rollout-settings', moved: 0 });
+      expect(world.deploys).toEqual([]);
+      expect(world.prepares).toEqual([]);
+      expect(store.appends).toBe(0);
+    } finally {
+      keysProblem = undefined;
+    }
+  });
+});
+
+describe('busy is read from the step file, not left unset (change 6)', () => {
+  const step = (key: string, event: 'started' | 'complete'): StateRecord => ({
+    at: new Date(T0 - 2000).toISOString(),
+    approvalId: 'a',
+    event,
+    key,
+    inputDigest: 'x',
+  });
+
+  it('a site with a started step that never ended is busy: skipped, and the next site moves', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    store.records.push(step('tenant-a/erase-media', 'started'));
+    const world = new World();
+    const result = await passAt(world, store, T0);
+    expect(result.skipped).toContainEqual({ slug: 'site-a', reason: 'busy' });
+    expect(world.deploys).toEqual(['site-b:new']);
+  });
+
+  it('a step that started and then completed does not make the site busy', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    store.records.push(step('tenant-a/erase-media', 'started'));
+    store.records.push(step('tenant-a/erase-media', 'complete'));
+    const world = new World();
+    await passAt(world, store, T0);
+    expect(world.deploys).toEqual(['site-a:new']);
+  });
+});
+
+describe('the offline proof switched off on the host (change 7)', () => {
+  it('a move that is due stops the pass as offline-proof-off, writes nothing and deploys nothing', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    const world = new World();
+    world.offlineOff = true;
+    const result = await passAt(world, store, T0);
+    expect(result).toMatchObject({ state: 'stopped', reason: 'offline-proof-off', moved: 0 });
+    expect(world.deploys).toEqual([]);
+    expect(store.appends).toBe(0);
   });
 });

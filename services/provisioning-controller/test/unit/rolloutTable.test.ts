@@ -88,8 +88,8 @@ const ROWS: Row[] = [
     },
   },
   {
-    row: 'runs a release newer than this one: skipped, the others go on',
-    decision: () => pass([site('a', { runningReleasedAt: 200 }), site('b')]),
+    row: 'runs a newer release with a record of its own, not on the list: skipped newer-release, the others go on',
+    decision: () => pass([site('a', { running: OTHER, runningReleasedAt: 200 }), site('b')]),
     expected: {
       stop: null,
       skipped: [{ slug: 'a', reason: 'newer-release' }],
@@ -382,6 +382,65 @@ const ROWS: Row[] = [
 describe('the decided table: one case per row', () => {
   it.each(ROWS.map((r) => [r.row, r] as const))('%s', (_name, r) => {
     expect(r.decision()).toMatchObject(r.expected);
+  });
+});
+
+describe('the dates choose only the word (change 2)', () => {
+  it('a site first deployed after the release was signed still moves, when its digest is on the list', () => {
+    const d = pass([site('a', { runningReleasedAt: 200 }), site('b')]);
+    expect(d.stop).toBeNull();
+    expect(d.skipped).toEqual([]);
+    expect(d.action).toEqual({ kind: 'move', site: 'a', from: OLD, digest: NEW });
+  });
+
+  it('a newer record on a digest not on the list is newer-release, and is not waiting', () => {
+    const d = pass([site('a', { running: OTHER, runningReleasedAt: 200 })]);
+    expect(d.skipped).toEqual([{ slug: 'a', reason: 'newer-release' }]);
+    expect(d.waiting).toBe(false);
+    expect(d.action.kind).toBe('nothing');
+  });
+
+  it('a digest not on the list with no record is unknown-image, and never a move', () => {
+    const d = pass([site('a', { running: OTHER, runningReleasedAt: null })]);
+    expect(d.skipped).toEqual([{ slug: 'a', reason: 'unknown-image' }]);
+    expect(d.action.kind).toBe('nothing');
+  });
+
+  it('a digest not on the list with an older record is no-way-back, and waiting', () => {
+    const d = pass([site('a', { running: OTHER, runningReleasedAt: 50 })]);
+    expect(d.skipped).toEqual([{ slug: 'a', reason: 'no-way-back' }]);
+    expect(d.waiting).toBe(true);
+  });
+});
+
+describe('deploy-failed is not for ever (change 4)', () => {
+  const NEWER = `sha256:${'e'.repeat(64)}`;
+  it('a newer release than the open move to: the old move is abandoned, and the site is a candidate for the newer', () => {
+    const newer: TableRelease = { ...RELEASE, digest: NEWER, releasedAt: 300, goesBackTo: [OLD] };
+    const d = decide({
+      now: NOW,
+      release: newer,
+      sites: [site('a', { open: move({ starts: 3, at: 900, deployedAt: null }) }), site('b')],
+      settings: SETTINGS,
+    });
+    expect(d.stop).toBeNull();
+    expect(d.closes).toEqual([{ slug: 'a', result: 'abandoned' }]);
+    expect(d.action).toEqual({ kind: 'move', site: 'a', from: OLD, digest: NEWER });
+  });
+
+  it('the same release again, after three starts: still stopped deploy-failed', () => {
+    const d = pass([site('a', { open: move({ starts: 3, at: 900, deployedAt: null }) })]);
+    expect(d.stop).toEqual({ reason: 'deploy-failed', site: 'a' });
+  });
+});
+
+describe('a site erased while its move is open (change 3)', () => {
+  it('its open move is closed with result erased, and the next site moves', () => {
+    const d = pass([site('a', { status: 'erased', open: move({ at: 900 }) }), site('b')]);
+    expect(d.stop).toBeNull();
+    expect(d.closes).toEqual([{ slug: 'a', result: 'erased' }]);
+    expect(d.skipped).toEqual([{ slug: 'a', reason: 'erased' }]);
+    expect(d.action).toEqual({ kind: 'move', site: 'b', from: OLD, digest: NEW });
   });
 });
 

@@ -8,6 +8,7 @@ import { DEPLOY_ACCOUNT, TENANT_IMAGE } from './slotDeployHost.js';
 import type { SlotKeys } from './slotKeys.js';
 import type { SshEntryReply } from './sshEntryTransport.js';
 import {
+  OfflineProofOff,
   runRolloutPass,
   type RolloutHost,
   type RolloutPorts,
@@ -82,11 +83,13 @@ export const STOPPED_SETTINGS: RolloutResult = {
 export function sshRolloutHost(
   transport: RolloutTransport,
   keys: Pick<SlotKeys, 'privateKeyPath'>,
-  proofs: ProofObjectStore
+  proofs: ProofObjectStore,
+  offlineProofOn: boolean
 ): RolloutHost {
   return {
     async prepare(slug: string, digest: string): Promise<void> {
       if (!DIGEST.test(digest)) throw new Error('the digest is not sha256 with 64 hex digits');
+      if (!offlineProofOn) throw new OfflineProofOff();
       const proof = await readOfflineProof(proofs, digest);
       const reply = await transport.prefetchWithProof(slug, `${TENANT_IMAGE}@${digest}`, proof);
       const lines = reply.stdout.split('\n').map((line) => line.replace(/\r$/, ''));
@@ -196,6 +199,31 @@ export async function runLoggedRolloutPass(
   return result;
 }
 
+/**
+ * `--rollout`: the pass alone, with no approval. Prints the one `rollout state=` line and nothing
+ * else. A pass that throws is a stop for its own word (`pass-error`, or the settings word), never an
+ * unhandled error.
+ */
+export async function runRolloutOnly(
+  input: {
+    readonly now: number;
+    readonly sites: readonly RolloutSite[];
+    readonly settings: RolloutSettings;
+  },
+  ports: RolloutPorts,
+  write: (line: string) => void
+): Promise<RolloutResult> {
+  let result: RolloutResult;
+  try {
+    result = await runRolloutPass(input, ports);
+  } catch (e) {
+    const reason = e instanceof RolloutSettingsProblem ? e.reason : 'pass-error';
+    result = { state: 'stopped', reason, site: null, moved: 0, skipped: [], release: null };
+  }
+  write(stateLine(result));
+  return result;
+}
+
 /** The state the pass writes to, for the rollout's own ports. */
 export function rolloutPorts(input: {
   readonly host: RolloutHost;
@@ -203,6 +231,7 @@ export function rolloutPorts(input: {
   readonly now: () => string;
   readonly newestRelease: () => Promise<TableRelease | null>;
   readonly stateFileProblem: () => Promise<string | undefined>;
+  readonly keysProblem: () => Promise<string | undefined>;
 }): RolloutPorts {
   return {
     host: input.host,
@@ -210,6 +239,7 @@ export function rolloutPorts(input: {
     now: input.now,
     newestRelease: input.newestRelease,
     writerProblem: input.stateFileProblem,
+    keysProblem: input.keysProblem,
   };
 }
 

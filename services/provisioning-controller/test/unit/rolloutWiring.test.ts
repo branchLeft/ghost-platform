@@ -6,6 +6,7 @@ import {
   emptyCounts,
   resolveRolloutSites,
   runLoggedRolloutPass,
+  runRolloutOnly,
   sshRolloutHost,
   stateLine,
   type ListableRegister,
@@ -67,6 +68,7 @@ function passAt(world: World, store: Store, now: number, settings: RolloutSettin
     now: () => new Date(now).toISOString(),
     newestRelease: async () => RELEASE,
     writerProblem: async () => undefined,
+    keysProblem: async () => undefined,
   };
   return runLoggedRolloutPass({ now, sites: SITES, settings }, ports, (l) => lines.push(l)).then(
     (result) => ({ result, lines })
@@ -108,6 +110,7 @@ describe('the rollout in the fake world, through the logging wrapper', () => {
         now: () => new Date(T0).toISOString(),
         newestRelease: async () => RELEASE,
         writerProblem: async () => undefined,
+        keysProblem: async () => undefined,
       },
       (l) => lines.push(l)
     );
@@ -228,7 +231,8 @@ describe('sshRolloutHost', () => {
     const host = sshRolloutHost(
       transport,
       { privateKeyPath: async (slot) => `/keys/${slot}` },
-      emptyProofs
+      emptyProofs,
+      true
     );
     expect(await host.status('site-a')).toContain('health=healthy');
     await host.deploy('site-a', F1);
@@ -248,8 +252,64 @@ describe('sshRolloutHost', () => {
         return { code: 0, stdout: 'prefetch=done\n', stderr: '' };
       },
     };
-    const host = sshRolloutHost(transport, { privateKeyPath: async () => '/k' }, emptyProofs);
+    const host = sshRolloutHost(transport, { privateKeyPath: async () => '/k' }, emptyProofs, true);
     await expect(host.prepare('site-a', F1)).rejects.toThrow();
     expect(sent).toEqual([]);
+  });
+  it('with the offline proof switched off on the host, prepare stops with offline-proof-off and asks the host nothing (change 7)', async () => {
+    const sent: string[] = [];
+    const transport: RolloutTransport = {
+      send: async () => ({ code: 0, stdout: '', stderr: '' }),
+      deploy: async () => 0,
+      prefetchWithProof: async () => {
+        sent.push('prefetch');
+        return {
+          code: 0,
+          stdout: 'prefetch=done\nattestation=pass digest=' + F1 + '\n',
+          stderr: '',
+        };
+      },
+    };
+    const host = sshRolloutHost(
+      transport,
+      { privateKeyPath: async () => '/k' },
+      emptyProofs,
+      false
+    );
+    await expect(host.prepare('site-a', F1)).rejects.toMatchObject({ reason: 'offline-proof-off' });
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('runRolloutOnly: the pass alone, one line on stderr', () => {
+  function onlyPass(world: World, store: Store, newest: () => Promise<TableRelease | null>) {
+    const lines: string[] = [];
+    const ports: RolloutPorts = {
+      host: world,
+      state: store,
+      now: () => new Date(T0).toISOString(),
+      newestRelease: newest,
+      writerProblem: async () => undefined,
+      keysProblem: async () => undefined,
+    };
+    return runRolloutOnly({ now: T0, sites: SITES, settings: SETTINGS }, ports, (l) =>
+      lines.push(l)
+    ).then((result) => ({ result, lines }));
+  }
+
+  it('prints exactly the state line and no counts, and moves site A', async () => {
+    const { result, lines } = await onlyPass(new World(), new Store(), async () => RELEASE);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toBe(stateLine(result));
+    expect(lines[0]?.startsWith('rollout state=moving reason=- moved=1')).toBe(true);
+  });
+
+  it('prints one stopped line when the pass throws, with its word', async () => {
+    const { result, lines } = await onlyPass(new World(), new Store(), async () => {
+      throw new Error('boom');
+    });
+    expect(result.state).toBe('stopped');
+    expect(lines).toEqual([stateLine(result)]);
+    expect(lines[0]).toContain('rollout state=stopped reason=pass-error');
   });
 });
