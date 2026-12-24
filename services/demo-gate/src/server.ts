@@ -15,7 +15,7 @@ import { createTrafficCounterStore } from './trafficCounter.js';
 import { createFileLedger } from './usedTokens.js';
 
 const config = loadConfig(process.env);
-const slots = createSlotsSource(config.slotsPath);
+const slots = createSlotsSource(config.slotsPath, (line) => console.error(line));
 // Parsed once here so a malformed slots file stops the process at start
 // rather than at the first visitor.
 await slots();
