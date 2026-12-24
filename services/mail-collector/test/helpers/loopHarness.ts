@@ -3,6 +3,7 @@ import type { DeliveryClient } from '../../src/deliveryClient.js';
 import type { SweegoQuota } from '../../src/sendingTarget.js';
 import type { Throttle } from '../../src/throttle.js';
 import type { WireMessage } from '../../src/drainClient.js';
+import { createSweegoWaits } from '../../src/sweegoWaits.js';
 import type { QueuedMessage } from './fakeShimServer.js';
 
 export const DRAIN_TOKEN = 'estate-drain-token';
@@ -94,3 +95,11 @@ export async function until(
 
 /** A short, fixed settle so a "nothing happens" assertion has had several poll cycles to be wrong in. */
 export const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 250));
+
+/**
+ * Short pauses for a Sweego customer's waiting mail, so a retry is seen within a
+ * test. The production defaults (30 seconds, doubling) are tested in sweegoWaits.test.ts
+ * and sweegoStays.test.ts.
+ */
+export const fastSweegoWaits = () =>
+  createSweegoWaits({ initialPauseMs: 5, maxPauseMs: 5, maxWaitMs: 60_000 });

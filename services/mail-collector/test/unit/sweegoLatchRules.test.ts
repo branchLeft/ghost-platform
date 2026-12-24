@@ -22,6 +22,7 @@ import {
   settle,
   until,
   type FakeClient,
+  fastSweegoWaits,
 } from '../helpers/loopHarness.js';
 
 /**
@@ -89,6 +90,7 @@ describe('the latch rules in the collector loop', () => {
     sweegoPins?: ReturnType<typeof createSubmittedTracker>;
   }): void {
     const runtime = createCollectorRuntime({
+      sweegoWaits: fastSweegoWaits(),
       store: createFakeTargetStore(options.targets),
       drainClient: createDrainClient({ drainToken: DRAIN_TOKEN, drainTimeoutMs: 5000 }),
       deliveryClient: options.mx1,
@@ -123,7 +125,7 @@ describe('the latch rules in the collector loop', () => {
   };
 
   describe('the newsletter threshold', () => {
-    it('moves newsletters to mx1 and keeps sign-in links on sweego', async () => {
+    it('holds newsletters at the threshold and keeps sign-in links on sweego', async () => {
       const usage = usageFor({ accountCap: 100, newsletterCap: 2 });
       send(usage, 2);
       const mx1 = fakeClient();
@@ -131,24 +133,27 @@ describe('the latch rules in the collector loop', () => {
       shim.enqueue(LOGIN('login-1'));
       shim.enqueue(NEWSLETTER('news-1'));
       run({ targets: [tenant()], usage, mx1, sweego });
-      await until(() => acked().length === 2, 'both acked');
+      await until(() => acked().includes('login-1'), 'log-in acked');
+      await settle();
       expect(sweego.calls).toEqual(['login-1']);
-      expect(mx1.calls).toEqual(['news-1']);
+      expect(mx1.calls).toEqual([]);
+      expect(acked()).toEqual(['login-1']);
     });
 
-    it('moves the newsletters of every sweego tenant, not only the one that sent', async () => {
+    it('holds the newsletters of every sweego tenant, not only the one that sent', async () => {
       const usage = usageFor({ accountCap: 100, newsletterCap: 2 });
       send(usage, 2);
       const mx1 = fakeClient();
       const sweego = fakeClient();
       shim.enqueue(NEWSLETTER('news-b'));
       run({ targets: [tenant('tenant-b')], usage, mx1, sweego });
-      await until(() => acked().length === 1, 'acked');
-      expect(mx1.calls).toEqual(['news-b']);
+      await settle();
+      expect(mx1.calls).toEqual([]);
       expect(sweego.calls).toEqual([]);
+      expect(acked()).toEqual([]);
     });
 
-    it('lets the newsletter that reaches the threshold take sweego, and the next go to mx1', async () => {
+    it('lets the newsletter that reaches the threshold take sweego, and holds the next', async () => {
       const usage = usageFor({ accountCap: 100, newsletterCap: 2 });
       send(usage, 1);
       const mx1 = fakeClient();
@@ -157,14 +162,15 @@ describe('the latch rules in the collector loop', () => {
       run({ targets: [tenant()], usage, mx1, sweego });
       await until(() => acked().length === 1, 'first acked');
       shim.enqueue(NEWSLETTER('news-2'));
-      await until(() => acked().length === 2, 'second acked');
+      await settle();
       expect(sweego.calls).toEqual(['news-1']);
-      expect(mx1.calls).toEqual(['news-2']);
+      expect(mx1.calls).toEqual([]);
+      expect(acked()).toEqual(['news-1']);
     });
   });
 
   describe('the account ceiling', () => {
-    it('moves both classes to mx1', async () => {
+    it('holds both classes at the account ceiling: nothing goes to mx1', async () => {
       const usage = usageFor({ accountCap: 3, newsletterCap: 2 });
       send(usage, 3);
       const mx1 = fakeClient();
@@ -172,9 +178,10 @@ describe('the latch rules in the collector loop', () => {
       shim.enqueue(LOGIN('login-1'));
       shim.enqueue(NEWSLETTER('news-1'));
       run({ targets: [tenant()], usage, mx1, sweego });
-      await until(() => acked().length === 2, 'both acked');
+      await settle();
       expect(sweego.calls).toEqual([]);
-      expect(mx1.calls.sort()).toEqual(['login-1', 'news-1']);
+      expect(mx1.calls).toEqual([]);
+      expect(acked()).toEqual([]);
     });
   });
 
@@ -217,7 +224,7 @@ describe('the latch rules in the collector loop', () => {
       await afterRollBothGoToSweego(usage);
     });
 
-    it('does not clear the suspension latch', async () => {
+    it('does not clear the suspension latch: both classes wait through the roll, and nothing goes to mx1', async () => {
       const suspension = suspensionFor();
       suspension.recordRefusal('auth');
       clock += 30 * MINUTE;
@@ -230,9 +237,13 @@ describe('the latch rules in the collector loop', () => {
       shim.enqueue(LOGIN('login-1'));
       shim.enqueue(NEWSLETTER('news-1'));
       run({ targets: [tenant()], usage, suspension, mx1, sweego });
-      await until(() => acked().length === 2, 'both acked');
+      await settle();
+      shim.simulateLostAck();
+      await settle();
+      expect(suspension.suspended()).toBe(true);
       expect(sweego.calls).toEqual([]);
-      expect(mx1.calls.sort()).toEqual(['login-1', 'news-1']);
+      expect(mx1.calls).toEqual([]);
+      expect(acked()).toEqual([]);
     });
   });
 
@@ -282,7 +293,7 @@ describe('the latch rules in the collector loop', () => {
   });
 
   describe('suspension', () => {
-    it('sends both classes to mx1 while the owner file exists', async () => {
+    it('holds both classes while the owner file exists: nothing goes to sweego or mx1', async () => {
       writeFileSync(ownerFile(), '');
       const suspension = suspensionFor();
       const usage = usageFor({ suspension });
@@ -291,9 +302,10 @@ describe('the latch rules in the collector loop', () => {
       shim.enqueue(LOGIN('login-1'));
       shim.enqueue(NEWSLETTER('news-1'));
       run({ targets: [tenant()], usage, suspension, mx1, sweego });
-      await until(() => acked().length === 2, 'both acked');
+      await settle();
       expect(sweego.calls).toEqual([]);
-      expect(mx1.calls.sort()).toEqual(['login-1', 'news-1']);
+      expect(mx1.calls).toEqual([]);
+      expect(acked()).toEqual([]);
       expect(usage.accountState().suspended).toBe(true);
     });
 
@@ -303,26 +315,29 @@ describe('the latch rules in the collector loop', () => {
       return sweego;
     }
 
-    it('latches after 30 minutes of authentication refusals, then sends everything to mx1 without trying sweego', async () => {
+    it('latches after 30 minutes of authentication refusals, then holds everything without trying sweego again', async () => {
       const suspension = suspensionFor();
       const usage = usageFor({ suspension });
       const mx1 = fakeClient();
       const sweego = refusing('auth');
       shim.enqueue(LOGIN('login-1'));
       run({ targets: [tenant()], usage, suspension, mx1, sweego });
-      await until(() => acked().length === 1, 'first acked');
-      expect(sweego.calls).toEqual(['login-1']);
+      await until(() => sweego.calls.length >= 1, 'first try');
       expect(suspension.suspended()).toBe(false);
       clock += 30 * MINUTE;
-      shim.enqueue(LOGIN('login-2'));
-      await until(() => acked().length === 2, 'second acked');
-      expect(suspension.suspended()).toBe(true);
-      expect(mx1.calls).toEqual(['login-1', 'login-2']);
+      await until(() => {
+        shim.simulateLostAck();
+        return suspension.suspended();
+      }, 'latched after 30 minutes');
+      const tries = sweego.calls.length;
       shim.enqueue(LOGIN('login-3'));
       shim.enqueue(NEWSLETTER('news-3'));
-      await until(() => acked().length === 4, 'rest acked');
-      expect(sweego.calls).toEqual(['login-1', 'login-2']);
-      expect(mx1.calls.sort()).toEqual(['login-1', 'login-2', 'login-3', 'news-3']);
+      await settle();
+      shim.simulateLostAck();
+      await settle();
+      expect(sweego.calls.length).toBe(tries);
+      expect(mx1.calls).toEqual([]);
+      expect(acked()).toEqual([]);
       expect(usage.accountState().suspended).toBe(true);
     });
 
@@ -332,14 +347,14 @@ describe('the latch rules in the collector loop', () => {
       const sweego = refusing('credential');
       shim.enqueue(LOGIN('login-1'));
       run({ targets: [tenant()], usage, suspension, mx1: fakeClient(), sweego });
-      await until(() => acked().length === 1, 'first acked');
+      await until(() => sweego.calls.length >= 1, 'first try');
       clock += 29 * MINUTE;
       shim.enqueue(LOGIN('login-2'));
-      await until(() => acked().length === 2, 'second acked');
-      shim.enqueue(LOGIN('login-3'));
-      await until(() => acked().length === 3, 'third acked');
+      await until(() => {
+        shim.simulateLostAck();
+        return sweego.calls.includes('login-2');
+      }, 'second message tried at sweego');
       expect(suspension.suspended()).toBe(false);
-      expect(sweego.calls).toEqual(['login-1', 'login-2', 'login-3']);
     });
 
     it('is reset by one acceptance between the refusals', async () => {
@@ -350,15 +365,20 @@ describe('the latch rules in the collector loop', () => {
         message.id === 'login-2' ? undefined : new SweegoSubmissionError('auth');
       shim.enqueue(LOGIN('login-1'));
       run({ targets: [tenant()], usage, suspension, mx1: fakeClient(), sweego });
-      await until(() => acked().length === 1, 'first acked');
+      await until(() => sweego.calls.length >= 1, 'first try');
       clock += 20 * MINUTE;
       shim.enqueue(LOGIN('login-2'));
-      await until(() => acked().length === 2, 'accepted one acked');
+      await until(() => {
+        shim.simulateLostAck();
+        return acked().includes('login-2');
+      }, 'accepted one acked');
       clock += 20 * MINUTE;
       shim.enqueue(LOGIN('login-3'));
-      await until(() => acked().length === 3, 'third acked');
+      await until(() => {
+        shim.simulateLostAck();
+        return sweego.calls.includes('login-3');
+      }, 'third message tried at sweego');
       expect(suspension.suspended()).toBe(false);
-      expect(suspension.state().runStart).toBe(clock);
     });
 
     it('is not started by refusals that are neither authentication nor credential', async () => {
@@ -367,10 +387,13 @@ describe('the latch rules in the collector loop', () => {
       const sweego = refusing('unreachable');
       shim.enqueue(LOGIN('login-1'));
       run({ targets: [tenant()], usage, suspension, mx1: fakeClient(), sweego });
-      await until(() => acked().length === 1, 'first acked');
+      await until(() => sweego.calls.length >= 1, 'first try');
       clock += 60 * MINUTE;
       shim.enqueue(LOGIN('login-2'));
-      await until(() => acked().length === 2, 'second acked');
+      await until(() => {
+        shim.simulateLostAck();
+        return sweego.calls.includes('login-2');
+      }, 'second message tried at sweego');
       expect(suspension.suspended()).toBe(false);
       expect(suspension.state().runStart).toBeUndefined();
     });

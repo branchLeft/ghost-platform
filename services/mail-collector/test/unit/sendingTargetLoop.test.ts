@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createCollectorRuntime } from '../../src/collectorLoop.js';
+import { createSweegoWaits } from '../../src/sweegoWaits.js';
 import { createSubmittedTracker } from '../../src/dedupe.js';
 import type { DrainTarget } from '../../src/descriptorTargets.js';
 import { createDrainClient } from '../../src/drainClient.js';
@@ -21,6 +22,9 @@ import {
   until,
   type FakeClient,
 } from '../helpers/loopHarness.js';
+
+/** Short pauses, so a retry is seen within a test; the defaults are tested in sweegoStays.test.ts. */
+const FAST_WAITS = { initialPauseMs: 5, maxPauseMs: 5, maxWaitMs: 60_000 };
 
 describe('collector loop with two sending targets', () => {
   let shim: FakeShimServer;
@@ -67,6 +71,7 @@ describe('collector loop with two sending targets', () => {
       sweegoDeliveryClient: options.sweego,
       sweegoThrottle,
       sweegoQuota: options.quota,
+      sweegoWaits: createSweegoWaits(FAST_WAITS),
       demoContainment: ADMIT_ALL_DEMO_MAIL,
       throttle,
       dedupe: createSubmittedTracker(60_000),
@@ -96,44 +101,57 @@ describe('collector loop with two sending targets', () => {
     expect(sweegoThrottle.taken).toBe(2);
   });
 
-  it('serves a sweego route by mx1 when no sweego client exists, both classes, at the estate throttle', async () => {
+  it('holds both classes, and never calls mx1, when no sweego client exists', async () => {
     const mx1 = fakeClient();
     shim.enqueue(LOGIN('login-1'));
     shim.enqueue(NEWSLETTER('news-1'));
-    const { tokens } = start({ mx1, quota: QUOTA_FREE });
-    await until(() => acked().length === 2, 'both acked');
-    expect(mx1.calls.sort()).toEqual(['login-1', 'news-1']);
-    expect(tokens.taken).toBe(2);
+    start({ mx1, quota: QUOTA_FREE });
+    await settle();
+    shim.simulateLostAck();
+    await settle();
+    expect(mx1.calls).toEqual([]);
+    expect(acked()).toEqual([]);
   });
 
-  it('serves a sweego route by mx1 when the quota is unknown, even with a sweego client', async () => {
+  it('holds both classes, and never calls mx1, when the quota is unknown, even with a sweego client', async () => {
     const mx1 = fakeClient();
     const sweego = fakeClient();
     shim.enqueue(LOGIN('login-1'));
     shim.enqueue(NEWSLETTER('news-1'));
     start({ mx1, sweego });
-    await until(() => acked().length === 2, 'both acked');
-    expect(mx1.calls.sort()).toEqual(['login-1', 'news-1']);
+    await settle();
+    shim.simulateLostAck();
+    await settle();
+    expect(mx1.calls).toEqual([]);
     expect(sweego.calls).toEqual([]);
+    expect(acked()).toEqual([]);
   });
 
-  it('moves both classes to mx1 once the account cap is reached', async () => {
+  it('holds both classes at the account cap, and sends them to sweego once the cap lifts', async () => {
     const mx1 = fakeClient();
     const sweego = fakeClient();
+    let cap = true;
     shim.enqueue(LOGIN('login-1'));
     shim.enqueue(NEWSLETTER('news-1'));
     const { tokens } = start({
       mx1,
       sweego,
-      quota: { allowanceReached: () => false, accountCapReached: () => true },
+      quota: { allowanceReached: () => false, accountCapReached: () => cap },
     });
-    await until(() => acked().length === 2, 'both acked');
-    expect(mx1.calls).toHaveLength(2);
+    await settle();
+    expect(mx1.calls).toEqual([]);
     expect(sweego.calls).toEqual([]);
-    expect(tokens.taken).toBe(2);
+    expect(tokens.taken).toBe(0);
+    cap = false;
+    await until(() => {
+      shim.simulateLostAck();
+      return acked().includes('login-1') && acked().includes('news-1');
+    }, 'both acked once the cap lifts');
+    expect(mx1.calls).toEqual([]);
+    expect(sweego.calls.sort()).toEqual(['login-1', 'news-1']);
   });
 
-  it('moves both classes to mx1 once the tenant allowance is reached: a sign-in link follows its tenant latch', async () => {
+  it('sends both classes to sweego once the tenant allowance is used up: the allowance is only counted', async () => {
     const mx1 = fakeClient();
     const sweego = fakeClient();
     shim.enqueue(LOGIN('login-1'));
@@ -143,12 +161,11 @@ describe('collector loop with two sending targets', () => {
       sweego,
       quota: { allowanceReached: () => true, accountCapReached: () => false },
     });
-    await until(() => acked().length === 2, 'both acked');
-    expect(sweego.calls).toEqual([]);
-    expect(mx1.calls.sort()).toEqual(['login-1', 'news-1']);
-    // Both went through the estate throttle; neither spent a Sweego token.
-    expect(tokens.taken).toBe(2);
-    expect(sweegoThrottle.taken).toBe(0);
+    await until(() => acked().length === 2, 'both acked through sweego');
+    expect(sweego.calls.sort()).toEqual(['login-1', 'news-1']);
+    expect(mx1.calls).toEqual([]);
+    expect(tokens.taken).toBe(0);
+    expect(sweegoThrottle.taken).toBe(2);
   });
 
   it('sends a demo to mx1 even if its target names sweego', async () => {
@@ -163,16 +180,25 @@ describe('collector loop with two sending targets', () => {
   });
 
   describe('when sweego does not accept', () => {
-    it('falls login mail back to mx1, once, through the throttle, and does not count it against mx1 health', async () => {
+    it('holds login mail, never falls back to mx1, and sends it through sweego once it accepts', async () => {
       const mx1 = fakeClient();
       const sweego = fakeClient();
       sweego.behaviour = () => new TargetSubmissionError('connection refused', 'not-accepted');
       shim.enqueue(LOGIN('login-1'));
-      const { health, tokens } = start({ mx1, sweego, quota: QUOTA_FREE });
-      await until(() => acked().length === 1, 'login acked');
-      expect(sweego.calls).toEqual(['login-1']);
-      expect(mx1.calls).toEqual(['login-1']);
-      expect(tokens.taken).toBe(1);
+      const { health } = start({ mx1, sweego, quota: QUOTA_FREE });
+      await until(() => {
+        shim.simulateLostAck();
+        return sweego.calls.length >= 2;
+      }, 'a retry at sweego');
+      expect(mx1.calls).toEqual([]);
+      expect(acked()).toEqual([]);
+      sweego.behaviour = () => undefined;
+      await until(() => {
+        shim.simulateLostAck();
+        return acked().length === 1;
+      }, 'login acked through sweego');
+      expect(sweego.calls.at(-1)).toBe('login-1');
+      expect(mx1.calls).toEqual([]);
       expect(health.consecutiveFailures).toBe(0);
     });
 
@@ -197,12 +223,16 @@ describe('collector loop with two sending targets', () => {
     it('does not let a held newsletter block a login message behind it in the same batch', async () => {
       const mx1 = fakeClient();
       const sweego = fakeClient();
-      sweego.behaviour = () => new TargetSubmissionError('connection refused', 'not-accepted');
+      sweego.behaviour = (message) =>
+        message.emailId === null
+          ? undefined
+          : new TargetSubmissionError('connection refused', 'not-accepted');
       shim.enqueue(NEWSLETTER('news-first'));
       shim.enqueue(LOGIN('login-behind'));
       start({ mx1, sweego, quota: QUOTA_FREE });
       await until(() => acked().includes('login-behind'), 'login acked');
-      expect(mx1.calls).toEqual(['login-behind']);
+      expect(sweego.calls[0]).toBe('login-behind');
+      expect(mx1.calls).toEqual([]);
       expect(acked()).toEqual(['login-behind']);
     });
 
@@ -237,7 +267,7 @@ describe('collector loop with two sending targets', () => {
     });
   });
 
-  describe('hard rule: never mx1 to sweego, for any mail type', () => {
+  describe('hard rule: a failing mx1 never hands mail to sweego, for any mail type', () => {
     const MX1_FAILURES: Array<[string, () => Error]> = [
       ['a 4xx at MAIL', () => Object.assign(new Error('451 try later'), { responseCode: 451 })],
       ['a 5xx', () => Object.assign(new Error('554 refused'), { responseCode: 554 })],
@@ -269,36 +299,7 @@ describe('collector loop with two sending targets', () => {
       }
     );
 
-    it.each([
-      ['login', LOGIN],
-      ['bulk', NEWSLETTER],
-    ])(
-      'a %s message that reached mx1 on a sweego route is never offered to sweego again',
-      async (_label, build) => {
-        const mx1 = fakeClient();
-        const sweego = fakeClient();
-        // At the account cap: the message goes to mx1, which fails. Then the quota frees up.
-        let quota: SweegoQuota = { allowanceReached: () => false, accountCapReached: () => true };
-        const liveQuota: SweegoQuota = {
-          allowanceReached: (id) => quota.allowanceReached(id),
-          accountCapReached: () => quota.accountCapReached(),
-        };
-        mx1.behaviour = () => new TargetSubmissionError('mx1 refused', 'not-accepted');
-        shim.enqueue(build('m-1'));
-        start({ mx1, sweego, quota: liveQuota });
-        await until(() => mx1.calls.length >= 1, 'first mx1 try');
-        quota = QUOTA_FREE;
-        mx1.behaviour = () => new TargetSubmissionError('mx1 refused', 'not-accepted');
-        shim.simulateLostAck();
-        await until(() => mx1.calls.length >= 2, 'second mx1 try');
-        mx1.behaviour = () => undefined;
-        shim.simulateLostAck();
-        await until(() => acked().length === 1, 'acked through mx1');
-        expect(sweego.calls).toEqual([]);
-      }
-    );
-
-    it('a tenant switched from mx1 to sweego mid-flight cannot send a deferred message through sweego', async () => {
+    it('a tenant switched from mx1 to sweego mid-flight: a message that reached mx1 is never sent again', async () => {
       const mx1 = fakeClient();
       const sweego = fakeClient();
       mx1.behaviour = () => new TargetSubmissionError('deferred', 'not-accepted');
@@ -307,30 +308,13 @@ describe('collector loop with two sending targets', () => {
       await until(() => mx1.calls.length >= 1, 'first mx1 try');
       store.setTargets([{ id: 'tenant-a', baseUrl, route: 'sweego' }]);
       mx1.behaviour = () => undefined;
-      shim.simulateLostAck();
-      await until(() => acked().length === 1, 'acked through mx1');
-      expect(sweego.calls).toEqual([]);
-    });
-
-    it('login mail that fell back to mx1 and failed there stays on mx1 for every later offer', async () => {
-      const mx1 = fakeClient();
-      const sweego = fakeClient();
-      sweego.behaviour = () => new TargetSubmissionError('refused', 'not-accepted');
-      mx1.behaviour = () => new TargetSubmissionError('mx1 down', 'not-accepted');
-      shim.enqueue(LOGIN('login-1'));
-      start({ mx1, sweego, quota: QUOTA_FREE });
-      await until(() => mx1.calls.length >= 1, 'fallback reached mx1');
-      expect(sweego.calls).toEqual(['login-1']);
-      // Sweego recovers; mx1 stays down for two more offers, then recovers.
-      sweego.behaviour = () => undefined;
-      for (let offer = 2; offer <= 3; offer += 1) {
+      for (let i = 0; i < 4; i += 1) {
         shim.simulateLostAck();
-        await until(() => mx1.calls.length >= offer, `mx1 offer ${offer}`);
+        await settle();
       }
-      mx1.behaviour = () => undefined;
-      shim.simulateLostAck();
-      await until(() => acked().length === 1, 'acked through mx1');
-      expect(sweego.calls).toEqual(['login-1']);
+      expect(mx1.calls).toEqual(['login-1']);
+      expect(sweego.calls).toEqual([]);
+      expect(acked()).toEqual([]);
     });
   });
 });

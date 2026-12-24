@@ -15,7 +15,7 @@ export type UsageReason =
   | 'tenant-latched'
   /** The messages sent by every tenant together reached the account-wide cap. */
   | 'account-cap-reached'
-  /** The messages sent by every tenant together reached the newsletter threshold: newsletters move to mx1, sign-in links stay. */
+  /** The messages sent by every tenant together reached the newsletter threshold: newsletters wait, sign-in links stay on Sweego. */
   | 'newsletter-threshold-reached'
   /** The UTC calendar month changed and every counter started again from zero. */
   | 'month-rolled'
@@ -23,7 +23,7 @@ export type UsageReason =
   | 'state-corrupt'
   /** The state file exists but could not be read: treated as `state-corrupt`. */
   | 'state-unreadable'
-  /** The state file is missing though it was written before: counters are unknown, and every send goes to mx1 until the owner deletes the marker. */
+  /** The state file is missing though it was written before: counters are unknown, and every send waits until the owner deletes the marker. */
   | 'state-vanished'
   /** The state file's witness on the other mount disagrees with the volume (the volume was replaced, or the witness is gone): treated as `state-vanished`. */
   | 'witness-mismatch'
@@ -87,9 +87,9 @@ export interface AccountState {
   capReached: boolean;
   /** The newsletter threshold, or undefined when none is set. */
   newsletterCap: number | undefined;
-  /** The total reached the newsletter threshold (or usage is unknown): every tenant's newsletters go to mx1. */
+  /** The total reached the newsletter threshold (or usage is unknown): every tenant's newsletters wait. */
   newsletterThresholdReached: boolean;
-  /** Sweego is latched off: every class goes to mx1 until the owner clears it. */
+  /** Sweego is latched off: every class waits until the owner clears it. */
   suspended: boolean;
   /** Usage was unknown at load: everything is latched until the month changes. */
   degraded: boolean;
@@ -113,7 +113,7 @@ export interface SweegoUsageOptions {
   /** Messages per UTC month across every tenant together. A positive integer, set from the Sweego plan. */
   accountCap: number;
   /**
-   * Messages per UTC month at which every tenant's newsletters move to mx1 and
+   * Messages per UTC month at which every tenant's newsletters wait and
    * sign-in links stay. A positive integer strictly below `accountCap`; unset,
    * there is no separate threshold.
    */
