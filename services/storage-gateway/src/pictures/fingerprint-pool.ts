@@ -41,6 +41,9 @@ const DEFAULTS = {
   memoryPollMs: 50,
 } as const;
 
+/** Most pictures the pool holds at once: the children's and the waiting line's places. */
+export const POOL_HOLD_LIMIT = DEFAULTS.size + DEFAULTS.queueLimit;
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HASH = /^[A-Za-z0-9+/]{43}=$/;
 const FRAME_LIMIT_BYTES = 64 * 1024 * 1024;
@@ -166,6 +169,11 @@ export function createFingerprintPool(options: PoolOptions = {}): FingerprintPoo
     slot.served += 1;
     const childPid = child.pid;
     if (slot.served >= maxServed) endChild(slot);
+    if (!answer.ok && answer.reason === 'decoder-unavailable') {
+      // The child cannot load its decoder: no child can serve, so this is a service fault, not a bad picture.
+      finishCurrent(slot, 'no-child');
+      return;
+    }
     if (!answer.ok) {
       finishCurrent(slot, undefined, {
         ok: false,

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createConnection } from 'node:net';
 import type { ServiceLogEntry } from '../logging.js';
+import type { RefusalCounters, RefusalKind } from './refusals.js';
 
 /**
  * Asks the safety service on this server whether a picture's fingerprints are
@@ -65,6 +66,8 @@ export interface AskOptions {
   /** Time from sending the question to the answer. Past it, the answer is no answer. Keep a little over the service's own deadline. */
   readonly timeoutMs: number;
   readonly counter: NoAnswerCounter;
+  /** Every refusal is counted in its own kind here: listed, cannot-answer, timeout or service-error. */
+  readonly counts?: RefusalCounters;
   /** Writes the same line for every outcome: it names no request, hash, count or reason. */
   readonly log: { service(entry: ServiceLogEntry): void };
 }
@@ -92,11 +95,16 @@ interface Reply {
   readonly verdict: 'clean' | 'refused';
   /** True only when no answer to this question arrived at all. */
   readonly noAnswer: boolean;
+  /** The refusal's kind, for the counters. Absent for clean. */
+  readonly kind?: RefusalKind;
 }
 
 const CLEAN: Reply = { verdict: 'clean', noAnswer: false };
-const REFUSED: Reply = { verdict: 'refused', noAnswer: false };
-const NO_ANSWER: Reply = { verdict: 'refused', noAnswer: true };
+const LISTED: Reply = { verdict: 'refused', noAnswer: false, kind: 'listed' };
+const CANNOT_ANSWER: Reply = { verdict: 'refused', noAnswer: false, kind: 'cannot-answer' };
+const TIMED_OUT: Reply = { verdict: 'refused', noAnswer: true, kind: 'timeout' };
+const SERVICE_ERROR: Reply = { verdict: 'refused', noAnswer: true, kind: 'service-error' };
+const UNREADABLE: Reply = { verdict: 'refused', noAnswer: false, kind: 'unreadable' };
 
 /** Builds the check the upload path calls. Never rejects: every failure is a `refused`. */
 export function askSafetyService(options: AskOptions): PictureSafetyCheck {
@@ -105,10 +113,11 @@ export function askSafetyService(options: AskOptions): PictureSafetyCheck {
     try {
       reply = await ask(options, prints);
     } catch {
-      reply = NO_ANSWER;
+      reply = SERVICE_ERROR;
     }
     options.log.service({ event: 'service', message: 'picture safety check ran' });
     if (reply.noAnswer) options.counter.increment();
+    if (reply.kind !== undefined) options.counts?.count(reply.kind);
     return reply.verdict;
   };
 }
@@ -116,7 +125,7 @@ export function askSafetyService(options: AskOptions): PictureSafetyCheck {
 function ask(options: AskOptions, prints: readonly FramePrint[]): Promise<Reply> {
   const question = buildQuestion(prints);
   // A question the contract would refuse is not sent. It is refused here, and it is not a service fault.
-  if (question === undefined) return Promise.resolve(REFUSED);
+  if (question === undefined) return Promise.resolve(UNREADABLE);
   return new Promise<Reply>((resolve) => {
     let settled = false;
     let buffered = Buffer.alloc(0);
@@ -128,8 +137,8 @@ function ask(options: AskOptions, prints: readonly FramePrint[]): Promise<Reply>
       socket.destroy();
       resolve(reply);
     };
-    const noAnswer = (): void => finish(NO_ANSWER);
-    const timer = setTimeout(noAnswer, options.timeoutMs);
+    const noAnswer = (): void => finish(SERVICE_ERROR);
+    const timer = setTimeout(() => finish(TIMED_OUT), options.timeoutMs);
     socket.on('connect', () => socket.write(question.text));
     socket.on('error', noAnswer);
     socket.on('close', noAnswer);
@@ -177,30 +186,32 @@ function readAnswer(line: string, request: string): Reply {
   try {
     payload = JSON.parse(line);
   } catch {
-    return NO_ANSWER;
+    return SERVICE_ERROR;
   }
-  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return NO_ANSWER;
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload))
+    return SERVICE_ERROR;
   const fields = payload as Record<string, unknown>;
   const keys = Object.keys(fields);
-  if (fields.v !== VERSION || !keys.every((key) => ANSWER_KEYS.has(key))) return NO_ANSWER;
+  if (fields.v !== VERSION || !keys.every((key) => ANSWER_KEYS.has(key))) return SERVICE_ERROR;
 
   if (fields.answer === 'clean' || fields.answer === 'listed') {
-    if (keys.includes('reason')) return NO_ANSWER;
+    if (keys.includes('reason')) return SERVICE_ERROR;
   } else if (fields.answer === 'cannot-answer') {
-    if (typeof fields.reason !== 'string' || !REASONS.has(fields.reason)) return NO_ANSWER;
+    if (typeof fields.reason !== 'string' || !REASONS.has(fields.reason)) return SERVICE_ERROR;
   } else {
-    return NO_ANSWER;
+    return SERVICE_ERROR;
   }
 
   if (keys.includes('request')) {
-    if (fields.request !== request) return NO_ANSWER;
+    if (fields.request !== request) return SERVICE_ERROR;
   } else if (
     fields.answer !== 'cannot-answer' ||
     (fields.reason !== 'busy' && fields.reason !== 'refused')
   ) {
     // Only a busy or refused answer may leave out the request number, as the contract says.
-    return NO_ANSWER;
+    return SERVICE_ERROR;
   }
 
-  return fields.answer === 'clean' ? CLEAN : REFUSED;
+  if (fields.answer === 'clean') return CLEAN;
+  return fields.answer === 'listed' ? LISTED : CANNOT_ANSWER;
 }

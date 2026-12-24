@@ -17,6 +17,8 @@ import { requestContext, type GatewayLog } from './logging.js';
 import { admitPicture } from './pictures/admit-picture.js';
 import { judgePrints, type Fingerprinter } from './pictures/judge-prints.js';
 import type { PrintsCheck } from './pictures/prints.js';
+import type { RefusalCounters } from './pictures/refusals.js';
+import type { ReadGate } from './pictures/judge-prints.js';
 import { refusal, refusalBody } from './refusal.js';
 import type { ReplayGuard } from './replay.js';
 import { contentTypeOf } from './kind-refusal.js';
@@ -48,10 +50,14 @@ export interface GatewayServerDeps {
    */
   readonly fingerprint?: Fingerprinter;
   /**
-   * Decides on a fingerprinted picture's prints (filled by #6096). Used only
-   * when pictureCheck is on; absent while it is on, every picture is refused.
+   * Decides on a fingerprinted picture's prints (the safety service's answer, in
+   * start.ts). Used only when pictureCheck is on; absent while it is on, every picture is refused.
    */
   readonly printsCheck?: PrintsCheck;
+  /** Every picture refusal is counted here in its own kind. Read by the owner's page; holds no picture detail. */
+  readonly pictureCounts?: RefusalCounters;
+  /** Caps the pictures held in memory for judgement at once; past it a picture is refused as queue-full. */
+  readonly pictureGate?: ReadGate;
   /** Most authenticated body-bearing requests at once; the next waits, then is answered 503 unread. */
   readonly maxConcurrentUploads: number;
   /**
@@ -374,12 +380,20 @@ export function createGatewayHandler(
               key: route.key,
               contentType: req.headers['content-type'] ?? '',
             });
+            if (!admitted) deps.pictureCounts?.count('unreadable');
+            // Judged while the source is still open: the fingerprint and the check read it here.
+            if (admitted) {
+              admitted =
+                (await judgePrints(
+                  opened.source,
+                  deps.fingerprint,
+                  deps.printsCheck,
+                  deps.pictureCounts,
+                  deps.pictureGate
+                )) === 'clean';
+            }
           } finally {
             await opened.close();
-          }
-          if (admitted) {
-            admitted =
-              (await judgePrints(opened.source, deps.fingerprint, deps.printsCheck)) === 'clean';
           }
           if (!admitted) {
             deps.log.refusal({

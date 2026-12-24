@@ -27,9 +27,11 @@ import {
 import { createLog, type GatewayLog, type LogSink } from './logging.js';
 import { readOwnerOnlyFile } from './secretFile.js';
 import { createGatewayListener } from './server.js';
-import { createFingerprintPool } from './pictures/fingerprint-pool.js';
-import type { Fingerprinter } from './pictures/judge-prints.js';
+import { createFingerprintPool, POOL_HOLD_LIMIT } from './pictures/fingerprint-pool.js';
+import { createReadGate, type Fingerprinter } from './pictures/judge-prints.js';
 import type { PrintsCheck } from './pictures/prints.js';
+import { askSafetyService, createNoAnswerCounter, type NoAnswerCounter } from './pictures/ask.js';
+import { createRefusalCounters, type RefusalCounters } from './pictures/refusals.js';
 import { SigV4Verifier } from './sigv4-verifier.js';
 import { createInMemoryReplayGuard } from './replay.js';
 import { createInMemoryUploadBindings } from './uploads.js';
@@ -69,7 +71,7 @@ export interface StartOptions {
   readonly replayLimit?: number;
   /**
    * Test seam: the fingerprinter and the prints check to use in place of the
-   * pool and of the check, which is not filled yet (#6096) so is absent by default.
+   * pool and of the safety service's answer (built from the socket setting when absent).
    */
   readonly fingerprint?: Fingerprinter;
   readonly printsCheck?: PrintsCheck;
@@ -86,6 +88,11 @@ export interface RunningGateway {
   readonly adminAddress?: AddressInfo;
   /** Present when the erasure caller is absent: how many requests naming it were refused. */
   readonly erasureRefusals?: { count(): number };
+  /** Present when the picture check is on: the refusals by kind, and the questions to the safety service that got no answer. */
+  readonly pictureChecks?: {
+    readonly refusals: RefusalCounters;
+    readonly noAnswer: NoAnswerCounter;
+  };
   /** Drains both listeners within the configured grace, closes the store, and reports whether it had to cut connections. */
   stop(): Promise<{ readonly forced: boolean }>;
 }
@@ -223,12 +230,30 @@ export async function startGateway(
       return undefined;
     };
 
-    // Off unless STORAGE_GATEWAY_PICTURE_CHECK is on: then pictures are fingerprinted in locked children.
+    // Everything below is built only when STORAGE_GATEWAY_PICTURE_CHECK is on; off, the request path is unchanged.
+    // A picture is fingerprinted in a locked child, then asked of the safety service over its socket.
+    // With the check on and no socket, nothing asks: the check then refuses every picture.
     const pictures =
       config.pictureCheck && options.fingerprint === undefined
         ? createFingerprintPool()
         : undefined;
     const fingerprint = options.fingerprint ?? pictures?.fingerprint;
+    // At most the pool's places are held at once: a picture past them is refused before it is read into memory.
+    const pictureGate = config.pictureCheck ? createReadGate(POOL_HOLD_LIMIT) : undefined;
+    const pictureChecks = config.pictureCheck
+      ? { refusals: createRefusalCounters(), noAnswer: createNoAnswerCounter() }
+      : undefined;
+    const printsCheck =
+      options.printsCheck ??
+      (config.pictureCheck && config.localAnswer !== undefined && pictureChecks !== undefined
+        ? askSafetyService({
+            socketPath: config.localAnswer.socketPath,
+            timeoutMs: config.localAnswer.timeoutMs,
+            counter: pictureChecks.noAnswer,
+            counts: pictureChecks.refusals,
+            log,
+          })
+        : undefined);
     const gateway = createGatewayListener(
       {
         verifier,
@@ -242,7 +267,9 @@ export async function startGateway(
         maxBodyBytes: config.maxBodyBytes,
         pictureCheck: config.pictureCheck,
         ...(fingerprint === undefined ? {} : { fingerprint }),
-        ...(options.printsCheck === undefined ? {} : { printsCheck: options.printsCheck }),
+        ...(printsCheck === undefined ? {} : { printsCheck }),
+        ...(pictureChecks === undefined ? {} : { pictureCounts: pictureChecks.refusals }),
+        ...(pictureGate === undefined ? {} : { pictureGate }),
         maxConcurrentUploads: config.maxConcurrentUploads,
         maxConcurrentUploadsPerTenant: config.maxConcurrentUploadsPerTenant,
         ...(options.uploadWaitMs === undefined ? {} : { uploadWaitMs: options.uploadWaitMs }),
@@ -303,6 +330,7 @@ export async function startGateway(
       address,
       ...(adminAddress === undefined ? {} : { adminAddress }),
       ...(erasureRefusals === undefined ? {} : { erasureRefusals }),
+      ...(pictureChecks === undefined ? {} : { pictureChecks }),
       stop() {
         stopping ??= (async () => {
           log.service({ event: 'service', message: 'draining' });

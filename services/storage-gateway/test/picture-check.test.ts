@@ -8,7 +8,11 @@ import { BUCKET, nextFolder, startRig, type HttpResult, type Rig } from './suppo
 // judged from its bytes before it is sent on, and a refused one never reaches
 // storage. With the switch off the request path is today's.
 
-const ON = { STORAGE_GATEWAY_PICTURE_CHECK: 'true' };
+// With the check on, a socket path is required; nothing listens on it here, so a question gets no answer.
+const ON = {
+  STORAGE_GATEWAY_PICTURE_CHECK: 'true',
+  STORAGE_GATEWAY_LOCAL_ANSWER_SOCKET: '/nonexistent-safety-socket/answer.sock',
+};
 const FIXED = refusal('picture-refused').message;
 
 let rig: Rig | undefined;
@@ -142,11 +146,18 @@ describe("with the picture check off, the request path is today's", () => {
 
 describe('the picture check setting', () => {
   it('reads true as on and refuses any other value', () => {
-    expect(loadConfig({ ...base(), STORAGE_GATEWAY_PICTURE_CHECK: 'true' }).pictureCheck).toBe(
+    const withSocket = { ...base(), STORAGE_GATEWAY_LOCAL_ANSWER_SOCKET: '/run/answer.sock' };
+    expect(loadConfig({ ...withSocket, STORAGE_GATEWAY_PICTURE_CHECK: 'true' }).pictureCheck).toBe(
       true
     );
-    expect(() => loadConfig({ ...base(), STORAGE_GATEWAY_PICTURE_CHECK: 'yes' })).toThrow(
+    expect(() => loadConfig({ ...withSocket, STORAGE_GATEWAY_PICTURE_CHECK: 'yes' })).toThrow(
       ConfigError
+    );
+  });
+
+  it('refuses to start with the check on and no safety socket path', () => {
+    expect(() => loadConfig({ ...base(), STORAGE_GATEWAY_PICTURE_CHECK: 'true' })).toThrow(
+      /LOCAL_ANSWER_SOCKET/
     );
   });
 

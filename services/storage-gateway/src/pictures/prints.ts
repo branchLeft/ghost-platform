@@ -1,7 +1,7 @@
 /**
  * The types the picture check shares: one print per frame, what a fingerprint
- * answers, and the check that decides on the prints. The check is filled by
- * another agent (#6096); until one is handed in, the gateway refuses every
+ * answers, and the check that decides on the prints. The check is the safety
+ * service's answer (ask.ts); until one is handed in, the gateway refuses every
  * picture when STORAGE_GATEWAY_PICTURE_CHECK is on.
  */
 
