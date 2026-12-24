@@ -83,9 +83,46 @@ export async function admitPicture(source: ByteSource, claim: PictureClaim): Pro
   }
   if (kind !== null) return false;
   if (isBitmap(head)) return false;
+  if (isOtherPicture(head)) return false;
   if (await isIcon(source, head)) return false;
   if (await containsSvg(source, head)) return false;
   return !claimsPicture(claim);
+}
+
+/**
+ * Pictures a browser or a phone could show that the gateway cannot open, by their bytes (see the
+ * README's list): JPEG XL (codestream and container), JPEG 2000 (codestream and JP2 file), BigTIFF,
+ * and the ISO base media picture brands (AVIF, HEIF and the miaf brand, in the major or the
+ * compatible brands). Video brands are not here: a video is not refused as a picture.
+ */
+const OTHER_PICTURE_BRANDS: ReadonlySet<string> = new Set([
+  'avif',
+  'avis',
+  'miaf',
+  'mif1',
+  'msf1',
+  'heic',
+  'heix',
+  'heim',
+  'heis',
+]);
+function isOtherPicture(head: Buffer): boolean {
+  const at = (offset: number, text: string): boolean =>
+    head.length >= offset + text.length &&
+    head.toString('latin1', offset, offset + text.length) === text;
+  if (head.length >= 2 && head[0] === 0xff && head[1] === 0x0a) return true; // JPEG XL codestream
+  if (at(0, '\x00\x00\x00\x0cJXL \r\n\x87\n')) return true; // JPEG XL container
+  if (at(0, '\x00\x00\x00\x0cjP  \r\n\x87\n')) return true; // JPEG 2000 file
+  if (at(0, '\xff\x4f\xff\x51')) return true; // JPEG 2000 codestream
+  if (at(0, 'II+\x00') || at(0, 'MM\x00+')) return true; // BigTIFF
+  if (at(4, 'ftyp') && head.length >= 16) {
+    const size = Math.min(head.readUInt32BE(0), head.length);
+    for (let i = 8; i + 4 <= size; i += 4) {
+      if (i === 12) continue; // the minor version, not a brand
+      if (OTHER_PICTURE_BRANDS.has(head.toString('latin1', i, i + 4))) return true;
+    }
+  }
+  return false;
 }
 
 /**

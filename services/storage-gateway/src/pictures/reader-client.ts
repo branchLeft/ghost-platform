@@ -32,9 +32,9 @@ const BUSY: ReaderOutcome = { kind: 'busy' };
 const REFUSALS: ReadonlySet<string> = new Set(['unreadable', 'too-large', 'too-many']);
 const HASH = /^[A-Za-z0-9+/]{43}=$/;
 const PDQ_BYTES = 32;
-/** An answer lists one print per frame of every picture in a file: far below this for any real file. */
-const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
-const MAX_PRINTS = 1_000_000;
+/** Most prints one file may have (the contract's 300 pictures) and the most bytes those can need: about 90 each, with room. */
+const MAX_PRINTS = 300;
+const MAX_ANSWER_BYTES = 64 * 1024;
 
 export function createReaderClient(options: { readonly socketPath: string }): ReaderCall {
   return (bytes, signal) =>
@@ -62,6 +62,12 @@ export function createReaderClient(options: { readonly socketPath: string }): Re
           },
         },
         (res) => {
+          // Only a complete 200 or a busy 503 is an answer. Anything else settles now, and its socket is closed.
+          if (res.statusCode !== 200 && res.statusCode !== 503) {
+            req.destroy();
+            done(NO_ANSWER);
+            return;
+          }
           const chunks: Buffer[] = [];
           let total = 0;
           res.on('data', (chunk: Buffer) => {
@@ -83,6 +89,12 @@ export function createReaderClient(options: { readonly socketPath: string }): Re
         }
       );
       req.on('error', () => done(NO_ANSWER));
+      // A 101 or any other protocol switch has no response to read: it settles at once.
+      req.on('upgrade', (_res, socket) => {
+        socket.destroy();
+        req.destroy();
+        done(NO_ANSWER);
+      });
       req.end(bytes);
     });
 }
