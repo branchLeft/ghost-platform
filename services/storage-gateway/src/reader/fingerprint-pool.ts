@@ -12,10 +12,11 @@
  * child that grows past the container's limit is killed by the kernel and reports
  * as `crashed`. The lock below (`lockedExecArgv`) is a second fence, not the first.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Print } from '../pictures/prints.js';
+import { clearUid, procClearDeps, type ClearDeps } from './child-users.js';
 
 /** Why the pool could not give a file its prints. Each is a file's refusal or a no-answer, decided by the caller (server.ts). */
 export type FingerprintFailure =
@@ -29,7 +30,8 @@ export type FingerprintFailure =
   | 'bad-answer'
   | 'closed'
   | 'refused-by-child'
-  | 'abandoned';
+  | 'abandoned'
+  | 'not-cleared';
 
 /** One file's answer from the pool: every print of its pictures, or the reason it has none. */
 export type FingerprintOutcome =
@@ -49,7 +51,22 @@ export interface PoolOptions {
   readonly childExecArgv?: readonly string[];
   /** Arguments after the entry (test fixtures only). */
   readonly childArgs?: readonly string[];
+  /**
+   * The users the children run as, one per place (gid = uid); the places are these numbers, not `size`. Absent:
+   * the children run as the reader's own user. See config.ts for when this is required.
+   */
+  readonly childUids?: readonly number[];
+  /** Clears a child user after each file (child-users.ts). Default: /proc and SIGKILL. */
+  readonly clearDeps?: ClearDeps;
+  /** Starts a child. Default: child_process.spawn. A seam for tests only. */
+  readonly spawnChild?: SpawnChild;
 }
+
+export type SpawnChild = (
+  command: string,
+  args: readonly string[],
+  options: SpawnOptions
+) => ChildProcess;
 
 const DEFAULTS = { size: 2, queueLimit: 4, timeoutMs: 45_000 } as const;
 
@@ -91,48 +108,88 @@ export interface FingerprintPool {
 }
 
 export function createFingerprintPool(options: PoolOptions = {}): FingerprintPool {
-  const size = options.size ?? DEFAULTS.size;
+  const uids = options.childUids;
+  // One place per child user when the users are given: a place is never a user shared by two children.
+  const size = uids === undefined ? (options.size ?? DEFAULTS.size) : uids.length;
   const queueLimit = options.queueLimit ?? DEFAULTS.queueLimit;
   const timeoutMs = options.timeoutMs ?? DEFAULTS.timeoutMs;
   const entry = options.childEntry ?? defaultChildEntry();
   const execArgv = options.childExecArgv ?? lockedExecArgv(resolve(HERE, '..', '..'));
   const childArgs = options.childArgs ?? [];
+  const clearDeps = options.clearDeps ?? procClearDeps();
+  const spawnChild: SpawnChild =
+    options.spawnChild ??
+    ((command, args, spawnOptions) => spawn(command, [...args], spawnOptions));
   const queue: Job[] = [];
   const live = new Set<ChildProcess>();
+  // The users free for the next file. A user that could not be cleared is retired: never free again.
+  const freeUids: number[] = [...(uids ?? [])];
+  let retired = 0;
   let running = 0;
   let closed = false;
 
+  /** The places that still have a user: all of them, less any retired user. */
+  function places(): number {
+    return uids === undefined ? size : size - retired;
+  }
+
   function hasPlace(): boolean {
-    return !closed && running + queue.length < size + queueLimit;
+    return !closed && places() > 0 && running + queue.length < places() + queueLimit;
   }
 
   function dispatch(): void {
-    while (running < size && queue.length > 0) {
+    if (uids !== undefined && size - retired === 0) {
+      // No user is left to read with: every file waiting now is refused, and none waits for ever.
+      for (const job of queue.splice(0)) job.resolve(failure('no-child'));
+      return;
+    }
+    while (running < size && queue.length > 0 && (uids === undefined || freeUids.length > 0)) {
       const job = queue.shift();
       if (job === undefined) return;
+      const uid = uids === undefined ? undefined : freeUids.shift();
       running += 1;
-      void runOne(job).then(() => {
+      void runOne(job, uid).then(() => {
         running -= 1;
         dispatch();
       });
     }
   }
 
-  /** Reads one file in a fresh child. Resolves once the job has its outcome and the child is gone. */
-  function runOne(job: Job): Promise<void> {
+  /**
+   * Reads one file in a fresh child, as `uid` when the users are given. The child is ended, and then its user is
+   * cleared, before the job has its outcome and before the place is free again. A user that will not clear is
+   * retired and the file is refused as not-cleared.
+   */
+  function runOne(job: Job, uid: number | undefined): Promise<void> {
     return new Promise<void>((done) => {
       let settled = false;
       let text = '';
+      const finish = (outcome: FingerprintOutcome): void => {
+        if (uid === undefined) {
+          job.resolve(outcome);
+          return done();
+        }
+        void clearUid(uid, clearDeps).then((cleared) => {
+          if (cleared) {
+            freeUids.push(uid);
+            job.resolve(outcome);
+          } else {
+            retired += 1;
+            job.resolve(failure('not-cleared'));
+          }
+          done();
+        });
+      };
       let child: ChildProcess;
       try {
-        child = spawn(process.execPath, [...execArgv, entry, ...childArgs], {
+        child = spawnChild(process.execPath, [...execArgv, entry, ...childArgs], {
           env: {},
           cwd: dirname(entry),
           stdio: ['pipe', 'pipe', 'ignore'],
+          ...(uid === undefined ? {} : { uid, gid: uid }),
         });
       } catch {
-        job.resolve({ ok: false, reason: 'no-child' });
-        return done();
+        return finish(failure('no-child'));
       }
       live.add(child);
 
@@ -143,8 +200,7 @@ export function createFingerprintPool(options: PoolOptions = {}): FingerprintPoo
         job.signal?.removeEventListener('abort', onAbort);
         live.delete(child);
         if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-        job.resolve(outcome);
-        done();
+        finish(outcome);
       };
       const timer = setTimeout(() => settle(failure('timeout')), timeoutMs);
       const onAbort = (): void => settle(failure('abandoned'));
@@ -181,6 +237,7 @@ export function createFingerprintPool(options: PoolOptions = {}): FingerprintPoo
         if (signal?.aborted) return resolve(failure('abandoned'));
         if (bytes.length === 0) return resolve({ ok: false, reason: 'empty' });
         if (bytes.length > FRAME_LIMIT_BYTES) return resolve({ ok: false, reason: 'too-large' });
+        if (uids !== undefined && size - retired === 0) return resolve(failure('no-child'));
         if (!hasPlace()) return resolve(failure('queue-full'));
         queue.push(job);
         // A file waiting for a place whose sender goes leaves the line at once.

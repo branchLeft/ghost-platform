@@ -52,10 +52,30 @@ carries in its metadata and the picture an MPF index lists.
   (a header cut short by the end of the file still counts). Compressed data can
   hold `FF D8 FF` by chance; without a parsing header it is not a picture.
 - More than 300 pictures in one file is refused `too-many`.
+- `FF D8 FF 00` at the start of a file is refused by its bytes: a JPEG marker must follow `FF D8 FF`, and `00` is none, so the picture does not open (`test/reader/ff-d8-ff-00.test.ts`). The same bytes after a whole picture are passed over, as in the next item.
 - Known, deliberate: a second JPEG with a stray byte between its header segments still gives one print. The marker chain does not parse past the stray byte, so the second picture is passed over, as bytes with no readable header are. Only deliberate tampering does this (found by the reviewer); a camera's file has no such byte.
 - False alarms: over the ordinary pictures in the test set (thumbnails in EXIF
   included) none is refused (`test/reader/pictures-false-alarms.test.ts`), and
   none of 40 MiB of compressed-looking bytes behind a picture is refused.
+
+### Two users inside the reader
+
+The reader's parent runs as user 0 inside its container, with only the capabilities it needs to
+give its children other users. Each child reads one file as one of two users, named by
+`PICTURE_READER_CHILD_UIDS` (two numbers with a comma, gid = uid). These are the rules, in
+`src/reader/config.ts`, `src/reader/child-users.ts` and `src/reader/fingerprint-pool.ts`:
+
+- The setting is required when the reader runs as user 0, and refused when it is malformed, holds 0,
+  holds the same number twice, or runs without user 0 (only user 0 can give a child another user).
+  The reader cannot see the gateway's own number; the host's role checks it against these numbers.
+- Without the setting and not as user 0 (a run on a Mac or in CI), the children run as the reader's own
+  user, as before. Tests tell the two apart by `process.getuid()`, not by the environment.
+- The groups of the reader are dropped before its first child starts, so a child has none.
+- Each child is started with its user and its group, and its pipes are the only thing it has.
+- After every file, whatever happened to its child, every process that runs as that user is found in
+  `/proc` and killed (SIGKILL, up to five rounds) before the user is used again. A user that cannot be
+  cleared is retired for the rest of the reader's life, and the file that found it is refused.
+  With both users retired, a file is refused `no-child`.
 
 ### Places, and whose they are
 

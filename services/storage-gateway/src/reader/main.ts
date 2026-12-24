@@ -1,8 +1,9 @@
 /**
  * The picture reader: the second program of the gateway's image, started with
  * `node dist/reader/main.js`. It serves the picture contract (server.ts) over a
- * unix socket, and reads each file in a child of its own (fingerprint-pool.ts).
- * It holds no key; readerSettings refuses to start beside one.
+ * unix socket, and reads each file in a child of its own (fingerprint-pool.ts), each child as one of the two
+ * users the setting names, cleared after every file (child-users.ts). It holds no key; readerSettings refuses
+ * to start beside one.
  */
 import { lstatSync, unlinkSync } from 'node:fs';
 import { createFingerprintPool } from './fingerprint-pool.js';
@@ -26,6 +27,19 @@ function main(): void {
     throw error;
   }
 
+  // The children run with no group of the reader's: dropped here, before the first child starts, so they inherit none.
+  if (settings.childUids !== undefined) {
+    try {
+      const setgroups = process.setgroups;
+      if (setgroups === undefined) throw new Error('this platform cannot set groups');
+      setgroups([]);
+    } catch (error) {
+      process.stderr.write(`the picture reader cannot drop its groups: ${String(error)}\n`);
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   // A socket left by an earlier run is replaced; anything else at the path is not ours to remove.
   try {
     if (lstatSync(settings.socketPath).isSocket()) unlinkSync(settings.socketPath);
@@ -33,7 +47,7 @@ function main(): void {
     // no earlier socket
   }
 
-  const pool = createFingerprintPool();
+  const pool = createFingerprintPool({ childUids: settings.childUids });
   const server = createReaderServer({
     pool,
     maxBytes: MAX_PICTURE_BYTES,
