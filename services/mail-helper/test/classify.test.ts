@@ -5,11 +5,17 @@ import { KINDS, SITE } from './fixtures.js';
 describe('classifyShape: the two kinds that pass before a key', () => {
   it('passes a staff set-password (reset) mail, whatever its subject language', () => {
     expect(classifyShape(KINDS.staffReset, SITE)).toEqual({ ok: true, kind: 'staff_reset' });
-    expect(classifyShape(KINDS.staffResetTranslated, SITE)).toEqual({ ok: true, kind: 'staff_reset' });
+    expect(classifyShape(KINDS.staffResetTranslated, SITE)).toEqual({
+      ok: true,
+      kind: 'staff_reset',
+    });
   });
 
   it('passes a staff device verification code: six digits, English subject, no members link', () => {
-    expect(classifyShape(KINDS.staffDeviceCode, SITE)).toEqual({ ok: true, kind: 'staff_device_code' });
+    expect(classifyShape(KINDS.staffDeviceCode, SITE)).toEqual({
+      ok: true,
+      kind: 'staff_device_code',
+    });
   });
 });
 
@@ -30,7 +36,10 @@ describe('classifyShape: every other kind is refused', () => {
 
   it('refuses a device-looking subject with extra words', () => {
     expect(
-      classifyShape({ subject: '482913 is your Ghost sign in verification code (copy)', html: '' }, SITE).ok,
+      classifyShape(
+        { subject: '482913 is your Ghost sign in verification code (copy)', html: '' },
+        SITE
+      ).ok
     ).toBe(false);
   });
 
@@ -40,7 +49,9 @@ describe('classifyShape: every other kind is refused', () => {
   });
 
   it('refuses a reset link without the trailing slash Ghost always writes', () => {
-    expect(classifyShape({ subject: 'Reset Password', html: `${SITE}/ghost/reset/AAA` }, SITE).ok).toBe(false);
+    expect(
+      classifyShape({ subject: 'Reset Password', html: `${SITE}/ghost/reset/AAA` }, SITE).ok
+    ).toBe(false);
   });
 });
 
@@ -57,7 +68,10 @@ describe('extractLinks', () => {
 
 describe('checkRecipient', () => {
   it('lower-cases an upper-case staff address', () => {
-    expect(checkRecipient('Staff.One@Site-Owner.TEST')).toEqual({ ok: true, address: 'staff.one@site-owner.test' });
+    expect(checkRecipient('Staff.One@Site-Owner.TEST')).toEqual({
+      ok: true,
+      address: 'staff.one@site-owner.test',
+    });
   });
 
   it('refuses a non-ASCII address', () => {

@@ -4,6 +4,9 @@ import { ConfigError, loadConfig } from '../src/config.js';
 const good = {
   SITE_URL: 'https://site.test',
   SPOOL_HOST: 'mail-spool',
+  DB_HOST: 'db.internal.test',
+  DB_NAME: 'ghost_site',
+  DB_USER: 'ghost_site',
 };
 
 describe('loadConfig', () => {
@@ -22,9 +25,16 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...good, SITE_URL: 'https://site.test/blog' })).toThrow(/SITE_URL/);
   });
 
-  it('refuses a send budget at or above Ghost\'s own 5 s connection and greeting time-outs', () => {
+  it("refuses a send budget at or above Ghost's own 5 s connection and greeting time-outs", () => {
     expect(() => loadConfig({ ...good, SEND_BUDGET_MS: '5000' })).toThrow(/SEND_BUDGET_MS/);
     expect(() => loadConfig({ ...good, SEND_BUDGET_MS: '4999' })).not.toThrow();
+  });
+
+  it('requires the database host, name and user; port defaults to 3306', () => {
+    expect(() => loadConfig({ ...good, DB_HOST: '' })).toThrow(/DB_HOST/);
+    expect(() => loadConfig({ ...good, DB_NAME: undefined })).toThrow(/DB_NAME/);
+    expect(() => loadConfig({ ...good, DB_USER: undefined })).toThrow(/DB_USER/);
+    expect(loadConfig(good).db.port).toBe(3306);
   });
 
   it('requires the spool host', () => {

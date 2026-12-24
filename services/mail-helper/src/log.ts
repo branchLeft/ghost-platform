@@ -10,5 +10,7 @@ export interface VerdictLine {
 }
 
 export function consoleLog(line: VerdictLine): void {
-  process.stdout.write(`${JSON.stringify({ ts: new Date().toISOString(), component: 'mail-helper', ...line })}\n`);
+  process.stdout.write(
+    `${JSON.stringify({ ts: new Date().toISOString(), component: 'mail-helper', ...line })}\n`
+  );
 }

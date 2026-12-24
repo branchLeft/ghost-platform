@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { DatabaseUnavailable, STAFF_SQL, SETTINGS_SQL, isStaffAddress, readMailSettings } from '../src/store.js';
+import {
+  DatabaseUnavailable,
+  STAFF_SQL,
+  SETTINGS_SQL,
+  isStaffAddress,
+  readMailSettings,
+} from '../src/store.js';
 import { FakeDb } from './harness.js';
 
 describe('readMailSettings', () => {
   it('reads the three Mailgun settings, and null for any that is absent or empty', async () => {
-    const db = new FakeDb({ settings: { mailgun_api_key: 'key-TEST-ONLY', mailgun_domain: 'mg.example.test' } });
+    const db = new FakeDb({
+      settings: { mailgun_api_key: 'key-TEST-ONLY', mailgun_domain: 'mg.example.test' },
+    });
     expect(await readMailSettings(db)).toEqual({
       apiKey: 'key-TEST-ONLY',
       domain: 'mg.example.test',

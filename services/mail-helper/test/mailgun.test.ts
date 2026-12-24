@@ -6,21 +6,19 @@ const base = parseBaseUrl('https://api.mailgun.net')!;
 function request(fetchImpl: typeof fetch, budgetMs = 2000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), budgetMs);
-  return sendViaMailgun(
-    {
-      base,
-      domain: 'mg.example.test',
-      apiKey: 'key-TEST-ONLY',
-      from: '"Caller Person" <noreply@mg.example.test>',
-      to: 'reader@example.test',
-      replyTo: 'caller.private@example.test',
-      subject: 'Hi',
-      text: 'Body',
-      html: '<p>Body</p>',
-      signal: controller.signal,
-      fetchImpl,
-    },
-  ).finally(() => clearTimeout(timer));
+  return sendViaMailgun({
+    base,
+    domain: 'mg.example.test',
+    apiKey: 'key-TEST-ONLY',
+    from: '"Caller Person" <noreply@mg.example.test>',
+    to: 'reader@example.test',
+    replyTo: 'caller.private@example.test',
+    subject: 'Hi',
+    text: 'Body',
+    html: '<p>Body</p>',
+    signal: controller.signal,
+    fetchImpl,
+  }).finally(() => clearTimeout(timer));
 }
 
 function answer(status: number, headers: Record<string, string> = {}) {
@@ -63,7 +61,9 @@ describe('sendViaMailgun', () => {
   it('reports a temporary timeout when Mailgun stays silent past the budget', async () => {
     const fetchImpl = ((_url: string | URL, init?: RequestInit) =>
       new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('aborted', 'AbortError'))
+        );
       })) as unknown as typeof fetch;
     expect(await request(fetchImpl, 50)).toEqual({ kind: 'temporary', errorClass: 'timeout' });
   });

@@ -33,7 +33,10 @@ describe('logs carry a verdict, an error class and counts, never private data', 
     await send(KINDS.memberCode, MEMBER);
     await send(KINDS.staffNoticeSixDigits, STAFF);
     await send(KINDS.resetToOtherSite, STAFF);
-    h.db.settings = { mailgun_api_key: 'key-SECRET-LOGTEST', mailgun_domain: 'secret-domain.example.test' };
+    h.db.settings = {
+      mailgun_api_key: 'key-SECRET-LOGTEST',
+      mailgun_domain: 'secret-domain.example.test',
+    };
     await send(KINDS.staffReset, STAFF);
     h.db.down = true;
     await send(KINDS.staffReset, STAFF);

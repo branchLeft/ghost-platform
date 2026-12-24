@@ -7,7 +7,13 @@ import nodemailer from 'nodemailer';
 import { simpleParser, type AddressObject } from 'mailparser';
 import { checkRecipient, classifyShape, type ShapeParts } from './classify.js';
 import { parseBaseUrl, sendViaMailgun, type MailgunOutcome } from './mailgun.js';
-import { isStaffAddress, readMailSettings, type Db, type MailSettings } from './store.js';
+import {
+  DatabaseUnavailable,
+  isStaffAddress,
+  readMailSettings,
+  type MailSettings,
+  type SendDb,
+} from './store.js';
 import type { Verdict, VerdictLine } from './log.js';
 
 export interface Counters {
@@ -37,7 +43,10 @@ export function createSpoolSender(o: {
     port: o.port,
     secure: false,
     ignoreTLS: true,
-    auth: o.user !== undefined && o.password !== undefined ? { user: o.user, pass: o.password } : undefined,
+    auth:
+      o.user !== undefined && o.password !== undefined
+        ? { user: o.user, pass: o.password }
+        : undefined,
     connectionTimeout: 5000,
     greetingTimeout: 5000,
     socketTimeout: 10000,
@@ -50,8 +59,10 @@ export function createSpoolSender(o: {
         return { kind: 'accepted' };
       } catch (err) {
         const code = (err as { responseCode?: number }).responseCode;
-        if (code !== undefined && code >= 500 && code < 600) return { kind: 'permanent', errorClass: 'spool_refused' };
-        if (code !== undefined && code >= 400 && code < 500) return { kind: 'temporary', errorClass: 'spool_deferred' };
+        if (code !== undefined && code >= 500 && code < 600)
+          return { kind: 'permanent', errorClass: 'spool_refused' };
+        if (code !== undefined && code >= 400 && code < 500)
+          return { kind: 'temporary', errorClass: 'spool_deferred' };
         return { kind: 'temporary', errorClass: 'spool_unreachable' };
       }
     },
@@ -63,7 +74,7 @@ export interface HelperDeps {
   budgetMs: number;
   maxMessageBytes: number;
   maxSessions: number;
-  db: Db;
+  openDb: () => SendDb;
   spool: SpoolSender;
   fetch: typeof fetch;
   log: (line: VerdictLine) => void;
@@ -89,11 +100,22 @@ interface Result {
 const DEFERRED_TEXT = '4.7.1 Temporary failure, try again later';
 
 function refused(reason: string, text: string, mode?: VerdictLine['mode']): Result {
-  return { reply: { code: 550, text: `5.7.1 ${text}` }, line: { verdict: 'refused', class: reason, ...(mode ? { mode } : {}) } };
+  return {
+    reply: { code: 550, text: `5.7.1 ${text}` },
+    line: { verdict: 'refused', class: reason, ...(mode ? { mode } : {}) },
+  };
 }
 
 function deferred(reason: string, mode?: VerdictLine['mode']): Result {
-  return { reply: { code: 451, text: DEFERRED_TEXT }, line: { verdict: 'deferred', class: reason, ...(mode ? { mode } : {}) } };
+  return {
+    reply: { code: 451, text: DEFERRED_TEXT },
+    line: { verdict: 'deferred', class: reason, ...(mode ? { mode } : {}) },
+  };
+}
+
+/** The class name a database failure carries into the verdict; never the driver's text. */
+function classOf(err: unknown): string {
+  return err instanceof DatabaseUnavailable ? err.errorClass : 'database_query_failed';
 }
 
 function asOne(addresses: AddressObject | AddressObject[] | undefined): number {
@@ -117,7 +139,12 @@ function safeName(name: string | undefined): string {
     .slice(0, 78);
 }
 
-async function decide(inc: Incoming, deps: HelperDeps, signal: AbortSignal): Promise<Result> {
+async function decide(
+  inc: Incoming,
+  deps: HelperDeps,
+  signal: AbortSignal,
+  db: SendDb
+): Promise<Result> {
   if (inc.rcpts.length !== 1) return refused('recipient_count', 'Only one recipient per message');
   const rc = checkRecipient(inc.rcpts[0]!);
   if (!rc.ok) return refused(rc.reason, 'Recipient is not one plain address');
@@ -128,13 +155,14 @@ async function decide(inc: Incoming, deps: HelperDeps, signal: AbortSignal): Pro
   } catch {
     return refused('message_unparseable', 'Message could not be read');
   }
-  if (asOne(parsed.to) > 1 || parsed.cc !== undefined) return refused('recipient_count', 'Only one recipient per message');
+  if (asOne(parsed.to) > 1 || parsed.cc !== undefined)
+    return refused('recipient_count', 'Only one recipient per message');
 
   let settings: MailSettings;
   try {
-    settings = await readMailSettings(deps.db);
-  } catch {
-    return deferred('database_unreadable');
+    settings = await readMailSettings(db);
+  } catch (err) {
+    return deferred(classOf(err));
   }
 
   const hasKey = settings.apiKey !== null;
@@ -146,9 +174,17 @@ async function decide(inc: Incoming, deps: HelperDeps, signal: AbortSignal): Pro
   }
 
   if (settings.apiKey !== null && settings.domain !== null) {
-    return sendViaCustomer(deps, signal, settings.apiKey, settings.domain, settings.baseUrl, parsed, rc.address);
+    return sendViaCustomer(
+      deps,
+      signal,
+      settings.apiKey,
+      settings.domain,
+      settings.baseUrl,
+      parsed,
+      rc.address
+    );
   }
-  return sendViaSpool(inc, deps, parsed, rc.address);
+  return sendViaSpool(inc, deps, db, parsed, rc.address);
 }
 
 async function sendViaCustomer(
@@ -158,7 +194,7 @@ async function sendViaCustomer(
   domainRaw: string,
   baseRaw: string | null,
   parsed: Awaited<ReturnType<typeof simpleParser>>,
-  to: string,
+  to: string
 ): Promise<Result> {
   const domain = domainRaw.toLowerCase();
   if (domain.length > 253 || !DOMAIN.test(domain)) {
@@ -166,7 +202,11 @@ async function sendViaCustomer(
   }
   const base = parseBaseUrl(baseRaw);
   if (base === null) {
-    return refused('setting_invalid', 'Mail is not set up: mailgun_base_url is not an allowed Mailgun address', 'mailgun');
+    return refused(
+      'setting_invalid',
+      'Mail is not set up: mailgun_base_url is not an allowed Mailgun address',
+      'mailgun'
+    );
   }
   const fromAddress = parsed.from?.value[0]?.address;
   if (!fromAddress) return refused('from_missing', 'Message has no sender', 'mailgun');
@@ -188,9 +228,17 @@ async function sendViaCustomer(
     signal,
     fetchImpl: deps.fetch,
   });
-  if (outcome.kind === 'accepted') return { reply: { code: 250, text: '2.0.0 Accepted' }, line: { verdict: 'sent', mode: 'mailgun' } };
+  if (outcome.kind === 'accepted')
+    return {
+      reply: { code: 250, text: '2.0.0 Accepted' },
+      line: { verdict: 'sent', mode: 'mailgun' },
+    };
   if (outcome.kind === 'permanent') {
-    return refused(outcome.errorClass, 'Mail could not be sent by the configured provider', 'mailgun');
+    return refused(
+      outcome.errorClass,
+      'Mail could not be sent by the configured provider',
+      'mailgun'
+    );
   }
   return deferred(outcome.errorClass, 'mailgun');
 }
@@ -198,8 +246,9 @@ async function sendViaCustomer(
 async function sendViaSpool(
   inc: Incoming,
   deps: HelperDeps,
+  db: SendDb,
   parsed: Awaited<ReturnType<typeof simpleParser>>,
-  to: string,
+  to: string
 ): Promise<Result> {
   const parts: ShapeParts = {
     subject: parsed.subject ?? '',
@@ -207,19 +256,25 @@ async function sendViaSpool(
     html: typeof parsed.html === 'string' ? parsed.html : '',
   };
   const shape = classifyShape(parts, deps.siteUrl);
-  if (!shape.ok) return refused(shape.reason, 'This message is not sent by this mail path', 'spool');
+  if (!shape.ok)
+    return refused(shape.reason, 'This message is not sent by this mail path', 'spool');
 
   let staff: boolean;
   try {
-    staff = await isStaffAddress(deps.db, to);
-  } catch {
-    return deferred('database_unreadable', 'spool');
+    staff = await isStaffAddress(db, to);
+  } catch (err) {
+    return deferred(classOf(err), 'spool');
   }
   if (!staff) return refused('recipient_not_staff', 'Recipient is not a staff account', 'spool');
 
   const outcome = await deps.spool.send({ from: inc.envelopeFrom ?? '', to }, inc.raw);
-  if (outcome.kind === 'accepted') return { reply: { code: 250, text: '2.0.0 Accepted' }, line: { verdict: 'forwarded', mode: 'spool' } };
-  if (outcome.kind === 'permanent') return refused(outcome.errorClass, 'The spool refused this message', 'spool');
+  if (outcome.kind === 'accepted')
+    return {
+      reply: { code: 250, text: '2.0.0 Accepted' },
+      line: { verdict: 'forwarded', mode: 'spool' },
+    };
+  if (outcome.kind === 'permanent')
+    return refused(outcome.errorClass, 'The spool refused this message', 'spool');
   return deferred(outcome.errorClass, 'spool');
 }
 
@@ -229,19 +284,22 @@ async function sendViaSpool(
  */
 export async function handleMessage(inc: Incoming, deps: HelperDeps): Promise<Reply> {
   const controller = new AbortController();
+  const db = deps.openDb();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<Result>((resolve) => {
     timer = setTimeout(() => {
       controller.abort();
+      db.abort();
       resolve(deferred('budget_exceeded'));
     }, deps.budgetMs);
   });
-  const attempt = decide(inc, deps, controller.signal).catch(() => deferred('internal_error'));
+  const attempt = decide(inc, deps, controller.signal, db).catch(() => deferred('internal_error'));
   let result: Result;
   try {
     result = await Promise.race([attempt, limit]);
   } finally {
     clearTimeout(timer);
+    await db.close();
   }
   const verdict: Verdict = result.line.verdict;
   if (verdict === 'forwarded') deps.counters.forwarded++;
@@ -295,7 +353,7 @@ export function createMailServer(deps: HelperDeps): SMTPServer {
             if (reply.code === 250) callback(null, 'Accepted');
             else callback(withCode(new Error(reply.text), reply.code));
           },
-          () => callback(withCode(new Error(DEFERRED_TEXT), 451)),
+          () => callback(withCode(new Error(DEFERRED_TEXT), 451))
         );
       });
     },

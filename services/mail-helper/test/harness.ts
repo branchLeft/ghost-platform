@@ -21,7 +21,14 @@ export class FakeDb implements Db {
     this.down = o.down ?? false;
   }
 
-  async query(sql: string, params: readonly unknown[]): Promise<ReadonlyArray<Record<string, unknown>>> {
+  async close(): Promise<void> {}
+
+  abort(): void {}
+
+  async query(
+    sql: string,
+    params: readonly unknown[]
+  ): Promise<ReadonlyArray<Record<string, unknown>>> {
     this.seen.push(sql);
     if (this.down) throw new Error('connect ECONNREFUSED 10.0.0.1:3306');
     if (sql === SETTINGS_SQL) {
@@ -50,7 +57,11 @@ export class FakeMailgun {
     if (body instanceof FormData) {
       for (const [k, v] of body.entries()) form[k] = String(v);
     }
-    this.calls.push({ url: String(url), auth: new Headers(init?.headers).get('authorization'), form });
+    this.calls.push({
+      url: String(url),
+      auth: new Headers(init?.headers).get('authorization'),
+      form,
+    });
     switch (this.mode) {
       case 'ok':
         return new Response('{"id":"<x@mg.example.test>"}', { status: 200 });
@@ -59,10 +70,15 @@ export class FakeMailgun {
       case 'down':
         return new Response('SECRETBODY busy', { status: 503 });
       case 'redirect':
-        return new Response(null, { status: 302, headers: { location: 'https://evil.example.test/' } });
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://evil.example.test/' },
+        });
       case 'silence':
         return new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError'))
+          );
         });
     }
   }) as typeof fetch;
@@ -165,7 +181,7 @@ export async function startHelper(o: HelperOptions = {}): Promise<Helper> {
     budgetMs: o.budgetMs ?? 4000,
     maxMessageBytes: o.maxMessageBytes ?? 262144,
     maxSessions: o.maxSessions ?? 16,
-    db,
+    openDb: () => db,
     spool: createSpoolSender({ host: '127.0.0.1', port: spoolPort }),
     fetch: mailgun.fetch,
     log,

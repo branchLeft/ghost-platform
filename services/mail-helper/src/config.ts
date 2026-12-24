@@ -18,6 +18,13 @@ export interface Config {
   budgetMs: number;
   maxMessageBytes: number;
   maxSessions: number;
+  db: {
+    host: string;
+    port: number;
+    name: string;
+    user: string;
+    password: string;
+  };
 }
 
 type Env = Record<string, string | undefined>;
@@ -31,6 +38,12 @@ function integer(env: Env, name: string, fallback: number, min: number, max: num
   return n;
 }
 
+function required(env: Env, name: string): string {
+  const v = env[name] ?? '';
+  if (v === '') throw new ConfigError(name, 'is required');
+  return v;
+}
+
 export function loadConfig(env: Env): Config {
   const siteRaw = env.SITE_URL ?? '';
   let site: URL;
@@ -39,7 +52,12 @@ export function loadConfig(env: Env): Config {
   } catch {
     throw new ConfigError('SITE_URL', 'must be an https origin');
   }
-  if (site.protocol !== 'https:' || (site.pathname !== '/' && site.pathname !== '') || site.search || site.hash) {
+  if (
+    site.protocol !== 'https:' ||
+    (site.pathname !== '/' && site.pathname !== '') ||
+    site.search ||
+    site.hash
+  ) {
     throw new ConfigError('SITE_URL', 'must be an https origin with no path');
   }
   const spoolHost = env.SPOOL_HOST ?? '';
@@ -58,5 +76,12 @@ export function loadConfig(env: Env): Config {
     budgetMs: integer(env, 'SEND_BUDGET_MS', 4000, 1, 4999),
     maxMessageBytes: integer(env, 'MAX_MESSAGE_BYTES', 262144, 1024, 10485760),
     maxSessions: integer(env, 'MAX_SESSIONS', 16, 1, 64),
+    db: {
+      host: required(env, 'DB_HOST'),
+      port: integer(env, 'DB_PORT', 3306, 1, 65535),
+      name: required(env, 'DB_NAME'),
+      user: required(env, 'DB_USER'),
+      password: env.DB_PASSWORD ?? '',
+    },
   };
 }

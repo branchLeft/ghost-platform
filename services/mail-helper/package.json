@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "mailparser": "^3.9.38",
+    "mysql2": "3.26.7",
     "nodemailer": "^10.1.4",
     "smtp-server": "^3.19.21"
   },

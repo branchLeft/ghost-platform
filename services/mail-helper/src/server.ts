@@ -1,12 +1,12 @@
 // The process entry point: reads the environment, starts the SMTP front door and /healthz.
-// No MySQL driver is in this repository's lockfiles yet, so the database is `unavailableDb`: every
-// message is refused with a 4xx until a driver is wired in here. That is the fail-closed default.
+// The database is opened once per message (MysqlSendDb). If the driver is missing or the database is down,
+// every message is refused with a 4xx, which is the fail-closed default.
 
 import { loadConfig } from './config.js';
 import { consoleLog } from './log.js';
 import { createHealthServer } from './health.js';
 import { createMailServer, createSpoolSender, newCounters } from './smtp.js';
-import { unavailableDb } from './store.js';
+import { MysqlSendDb, connectMysql } from './store.js';
 
 const config = loadConfig(process.env);
 const counters = newCounters();
@@ -16,7 +16,18 @@ const smtp = createMailServer({
   budgetMs: config.budgetMs,
   maxMessageBytes: config.maxMessageBytes,
   maxSessions: config.maxSessions,
-  db: unavailableDb,
+  openDb: () =>
+    new MysqlSendDb(
+      {
+        host: config.db.host,
+        port: config.db.port,
+        user: config.db.user,
+        password: config.db.password,
+        database: config.db.name,
+        connectTimeout: config.budgetMs,
+      },
+      connectMysql
+    ),
   spool: createSpoolSender({
     host: config.spoolHost,
     port: config.spoolPort,

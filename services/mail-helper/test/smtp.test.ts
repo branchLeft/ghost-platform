@@ -9,8 +9,11 @@ afterEach(async () => {
   h = undefined;
 });
 
-const raw = (part: Parameters<typeof mime>[0]['part'], to = STAFF, extra: Partial<Parameters<typeof mime>[0]> = {}) =>
-  mime({ to, part, ...extra });
+const raw = (
+  part: Parameters<typeof mime>[0]['part'],
+  to = STAFF,
+  extra: Partial<Parameters<typeof mime>[0]> = {}
+) => mime({ to, part, ...extra });
 
 describe('before a key: the two staff kinds pass to the spool, everything else is refused', () => {
   it('passes a staff set-password mail: 250 only after the spool accepted it', async () => {
@@ -137,7 +140,11 @@ describe("after a key: every message goes to the customer's Mailgun and nothing 
     h = await startHelper({ mailgun: 'ok' });
     h.db.settings = { ...KEY };
     h.db.users.push(STAFF);
-    const r = await h.send(CALLER, [STAFF], raw(KINDS.staffReset, STAFF, { fromName: CALLER_NAME }));
+    const r = await h.send(
+      CALLER,
+      [STAFF],
+      raw(KINDS.staffReset, STAFF, { fromName: CALLER_NAME })
+    );
     expect(r.accepted).toBe(true);
     expect(h.spool.records).toHaveLength(0);
     expect(h.mailgun.calls).toHaveLength(1);
@@ -159,7 +166,11 @@ describe("after a key: every message goes to the customer's Mailgun and nothing 
   it('keeps a Reply-To the message already has', async () => {
     h = await startHelper({ mailgun: 'ok' });
     h.db.settings = { ...KEY };
-    await h.send(CALLER, [STAFF], raw(KINDS.staffReset, STAFF, { replyTo: 'support@example.test' }));
+    await h.send(
+      CALLER,
+      [STAFF],
+      raw(KINDS.staffReset, STAFF, { replyTo: 'support@example.test' })
+    );
     expect(h.mailgun.calls[0]!.form['h:Reply-To']).toBe('support@example.test');
   });
 

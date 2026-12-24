@@ -20,17 +20,17 @@ returns `{status, counts}` with the four counters only. A test checks this over 
 
 ## Ports, environment and the database
 
-| Name | Default | Meaning |
-|---|---|---|
-| `SITE_URL` | none (required) | The site's https origin, e.g. `https://<site>`. The reset-link shape is built from it. |
-| `SPOOL_HOST` | none (required) | The spool's SMTP host name. |
-| `SPOOL_PORT` | 25 | The spool's SMTP port. |
-| `SPOOL_USER`, `SPOOL_PASSWORD` | unset | Optional spool SMTP login. The password is never logged. |
-| `SMTP_PORT` | 25 | Listen port for Ghost. Not published outside the site's network. |
-| `HEALTH_PORT` | 8080 | `/healthz`, listened on 127.0.0.1 only. |
-| `SEND_BUDGET_MS` | 4000 | One time limit per message, 1 to 4999. |
-| `MAX_MESSAGE_BYTES` | 262144 | Message size cap; larger messages get a 5xx. |
-| `MAX_SESSIONS` | 16 | Simultaneous SMTP sessions, 1 to 64. |
+| Name                           | Default         | Meaning                                                                                |
+| ------------------------------ | --------------- | -------------------------------------------------------------------------------------- |
+| `SITE_URL`                     | none (required) | The site's https origin, e.g. `https://<site>`. The reset-link shape is built from it. |
+| `SPOOL_HOST`                   | none (required) | The spool's SMTP host name.                                                            |
+| `SPOOL_PORT`                   | 25              | The spool's SMTP port.                                                                 |
+| `SPOOL_USER`, `SPOOL_PASSWORD` | unset           | Optional spool SMTP login. The password is never logged.                               |
+| `SMTP_PORT`                    | 25              | Listen port for Ghost. Not published outside the site's network.                       |
+| `HEALTH_PORT`                  | 8080            | `/healthz`, listened on 127.0.0.1 only.                                                |
+| `SEND_BUDGET_MS`               | 4000            | One time limit per message, 1 to 4999.                                                 |
+| `MAX_MESSAGE_BYTES`            | 262144          | Message size cap; larger messages get a 5xx.                                           |
+| `MAX_SESSIONS`                 | 16              | Simultaneous SMTP sessions, 1 to 64.                                                   |
 
 Ghost's side (not this service's): `mail__options__host=<this service>`, port `SMTP_PORT`, the same timeouts render-core renders.
 
@@ -42,9 +42,18 @@ Database: the service reads two things and nothing else. The two statements are 
 Needed from the database login (a narrower login is the owner's call; column grants on `settings`: `key, value`; on `users`: `email`):
 `SELECT` on those two tables only.
 
-**Not yet wired:** no MySQL driver is in any lockfile in this repository (only `pg` for the portal). `src/server.ts` uses
-`unavailableDb`, so until a driver is added the service refuses every message with a 4xx. Adding one is the owner's
-lockfile decision; the wiring point is the `db:` field in `src/server.ts`.
+Database environment (names only): `DB_HOST` (required), `DB_PORT` (3306), `DB_NAME` (required; Ghost's database name), `DB_USER`
+(required; Ghost's login name), `DB_PASSWORD` (empty by default; never logged).
+
+Driver: `mysql2` pinned to exactly `3.26.7`, the version Ghost 6.85.0 pins in its `ghost/package.json`. One connection is opened
+per message on first use and ended when the message ends; the time limit destroys it. TLS is on with `rejectUnauthorized: false`,
+the same as Ghost's own connection (render-core renders `database__connection__ssl__rejectUnauthorized: false`). Multiple
+statements are off. Any driver error becomes a class name, `database_connect_failed` or `database_query_failed`, with a 4xx.
+The driver is loaded when the first message needs it, so a missing driver refuses messages instead of stopping the process.
+
+**The lockfile is not committed.** `pnpm-lock.yaml` for this package must come from the CI lockfile job
+(`generate-lockfile.yml`, dispatched with `package_dir=services/mail-helper`) before the Docker build or the CI job can run
+`pnpm install --frozen-lockfile`.
 
 ## Ways it refuses (verdict class)
 
