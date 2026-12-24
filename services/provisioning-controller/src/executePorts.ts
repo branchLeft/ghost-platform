@@ -42,7 +42,7 @@ export const STEP_EVENTS = [
   'step-failed',
   'digest-mismatch',
 ] as const;
-export const RUN_EVENTS = ['run-halted', 'run-complete'] as const;
+export const RUN_EVENTS = ['run-halted', 'run-complete', 'image-move'] as const;
 export type StateEvent = (typeof STEP_EVENTS)[number] | (typeof RUN_EVENTS)[number];
 
 /** One line of the append-only history. Step events carry `key` and `inputDigest`. */
@@ -54,6 +54,22 @@ export interface StateRecord {
   readonly inputDigest?: string;
   readonly attempt?: number;
   readonly reason?: string;
+  /** Only on an `image-move` record: one step of a site's image rollout (see siteRollout.ts). */
+  readonly imageMove?: ImageMove;
+}
+
+/**
+ * One step of a rollout that moves a site to a new Ghost image. `started` is written and synced
+ * before the deploy call; `healthy` once the new image is seen healthy; `sent-back` when the
+ * site runs `to` again and `from` is refused for it. Digests are `sha256:` plus 64 hex digits.
+ */
+export interface ImageMove {
+  readonly slug: string;
+  readonly from: string;
+  readonly to: string;
+  /** When the release of `to` was released (epoch ms). */
+  readonly releasedAt: number;
+  readonly result: 'started' | 'healthy' | 'sent-back';
 }
 
 /**
