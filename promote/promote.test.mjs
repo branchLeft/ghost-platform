@@ -458,9 +458,8 @@ test('verify: a control that is accepted, or refused for a fault, fails the chec
 });
 
 // What gh 2.106.0 prints when the wrong signer is refused (attestation/verification
-// sigstore.go and verify/attestation.go at v2.106.0): gh's own log line on the
-// Sigstore step and the wrapped error. The sigstore-go identity text is discarded.
-const GH_IDENTITY_LOG = '✗ Sigstore verification failed';
+// sigstore.go and verify/attestation.go at v2.106.0), without a TTY: only the wrapped
+// issuer error on stderr; nothing on stdout. The sigstore-go identity text is discarded.
 const GH_IDENTITY_ERR = 'Error: verifying with issuer "sigstore.dev"';
 
 function controlWith(sabotageOut) {
@@ -475,16 +474,16 @@ function controlWith(sabotageOut) {
 }
 
 test('verify: gh 2.106.0 refusing the wrong signer for its identity passes the control', () => {
-  // gh logs the Sigstore step on stdout and its error on stderr.
+  // Without a TTY gh prints the issuer error on stderr and nothing on stdout.
   assert.equal(
-    controlWith({ stdout: `${GH_IDENTITY_LOG}\n`, stderr: `${GH_IDENTITY_ERR}\n` }).ok,
+    controlWith({ stdout: '', stderr: `${GH_IDENTITY_ERR}\n` }).ok,
     true
   );
 });
 
 test('verify: a control refused for a fault that gh 2.106.0 prints elsewhere still fails', () => {
   // A missing attestation, an unreadable bundle, a trust-root or transport fault:
-  // none prints the Sigstore step line or the issuer error, so none may pass.
+  // none prints the issuer error, so none may pass.
   const faults = [
     { stdout: '', stderr: '✗ No attestations found for subject sha256:abc\nError: no attestations found' },
     { stdout: '', stderr: 'Error: failed to get bundle issuer: unsupported' },
