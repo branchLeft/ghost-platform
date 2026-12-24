@@ -15,6 +15,8 @@ export const REQUIRED_CHECKS = Object.freeze([
   'old-reads-data',
   'publish',
   'member-create',
+  'upload-picture',
+  'integration-create',
 ]);
 
 /**
@@ -35,7 +37,17 @@ export const ROLLBACK_CHECKS = Object.freeze(
 /** The only rollback route for a candidate whose way back is red. */
 export const RESTORE_ROUTE = 'restore-from-backup';
 
-const REPORT_VERSION = 2;
+const REPORT_VERSION = 3;
+// A 1x1 PNG: the picture a site must still accept an upload of on the old image.
+const PICTURE = Object.freeze({
+  filename: 'rollback-proof.png',
+  contentType: 'image/png',
+  bytes: Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+    'base64'
+  ),
+});
+const INTEGRATION = Object.freeze({ name: 'ROLLBACK_PROOF_INTEGRATION' });
 const OWNER = Object.freeze({
   email: 'owner-rollback-proof@example.test',
   password: 'Xk9-rollback-proof-owner-1234',
@@ -260,6 +272,21 @@ async function rollBack({ session, oldImage, seeded, check, record, clock, log }
       if (cookie === undefined) throw new Error('no sign-in, so no member can be created');
       await colour.admin(cookie).createMember(MEMBER);
       return 'a member can be created';
+    });
+    await check('upload-picture', async () => {
+      if (cookie === undefined) throw new Error('no sign-in, so no picture can be uploaded');
+      const url = await colour.admin(cookie).uploadPicture(PICTURE);
+      const page = await colour.page(new URL(url, 'http://proof.invalid').pathname);
+      if (page.status !== 200) {
+        throw new Error(`an uploaded picture does not serve (HTTP ${page.status})`);
+      }
+      return 'a picture uploaded on the old image is served';
+    });
+    await check('integration-create', async () => {
+      if (cookie === undefined) throw new Error('no sign-in, so no integration can be created');
+      const id = await colour.admin(cookie).createIntegration(INTEGRATION);
+      if (typeof id !== 'string' || id === '') throw new Error('no integration id came back');
+      return 'an integration can be created';
     });
     log('smoke set finished');
   } finally {
