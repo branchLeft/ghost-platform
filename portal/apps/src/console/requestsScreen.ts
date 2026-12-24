@@ -48,6 +48,11 @@ export type SignupAddressOf = (demoId: string) => Promise<string | undefined>;
 /** Which of these tenant ids the register still holds: a sign-up that lapsed is no longer there. */
 export type RegisteredAmong = (tenantIds: readonly string[]) => Promise<ReadonlySet<string>>;
 
+/** The names each registered tenant chose, keyed by tenant id; a tenant not held is absent. */
+export type NamesOf = (
+  tenantIds: readonly string[]
+) => Promise<ReadonlyMap<string, { siteName: string | null; publicationName: string | null }>>;
+
 /**
  * Where an approval the API answered with is written to the portal database,
  * for the controller to read there. The write is idempotent on the approval's
@@ -288,7 +293,8 @@ export function createRequestsScreen(
   recordApproval?: RecordApproval,
   registeredAmong?: RegisteredAmong,
   lock?: SignupLock,
-  checks?: ApprovalChecks
+  checks?: ApprovalChecks,
+  namesOf?: NamesOf
 ): RequestsScreen {
   if (provisioning === undefined) return NONE;
   const exclusive = <T>(work: () => Promise<T>): Promise<T> =>
@@ -410,6 +416,13 @@ export function createRequestsScreen(
       listed.length > pending.length
         ? `<p>REQUESTS_LAPSED ${listed.length - pending.length}</p>`
         : '';
+    const names =
+      namesOf === undefined
+        ? new Map<string, { siteName: string | null; publicationName: string | null }>()
+        : await namesOf([
+            ...pending.map((request) => request.tenant_id),
+            ...approved.map((request) => request.tenant_id),
+          ]);
     const readiness = await Promise.all(
       pending.map((request) =>
         checks === undefined || request.tier !== 'essentials'
@@ -421,12 +434,17 @@ export function createRequestsScreen(
       checks === undefined
         ? ''
         : '<th>REQUEST_PAYMENT</th><th>REQUEST_SIGN_IN</th><th>REQUEST_PLACE</th>';
+    const nameColumn = namesOf === undefined ? '' : '<th>REQUEST_NAMES</th>';
     const waiting =
       pending.length === 0
         ? '<p>REQUESTS_EMPTY</p>'
-        : `<table><thead><tr><th>REQUEST_ID</th><th>REQUEST_TIER</th><th>REQUEST_MADE_AT</th>${columns}<th></th></tr></thead><tbody>${pending
+        : `<table><thead><tr><th>REQUEST_ID</th>${nameColumn}<th>REQUEST_TIER</th><th>REQUEST_MADE_AT</th>${columns}<th></th></tr></thead><tbody>${pending
             .map((request, index) =>
-              pendingRow(request, checks === undefined ? undefined : (readiness[index] ?? null))
+              pendingRow(
+                request,
+                checks === undefined ? undefined : (readiness[index] ?? null),
+                namesOf === undefined ? undefined : `<td>${namesHtml(names.get(request.tenant_id))}</td>`
+              )
             )
             .join('')}</tbody></table>`;
     const done =
@@ -435,7 +453,7 @@ export function createRequestsScreen(
         : `<h2>REQUESTS_APPROVED_HEADING</h2><ul>${approved
             .slice(-APPROVED_SHOWN)
             .reverse()
-            .map(approvedItem)
+            .map((request) => approvedItem(request, names.get(request.tenant_id)))
             .join('')}</ul>`;
     return `<h1>REQUESTS_HEADING</h1>${waiting}${lapsed}${done}`;
   };
@@ -553,12 +571,27 @@ function waitingLine(step: WaitingStep): string {
   }
 }
 
+/** The names a waiting or approved row shows, each escaped; a name not given says so. */
+function namesHtml(
+  names: { siteName: string | null; publicationName: string | null } | undefined
+): string {
+  const line = (label: string, value: string | null | undefined) => {
+    const shown = value === undefined || value === null || value === '' ? 'REQUEST_NAME_NOT_GIVEN' : escapeHtml(value);
+    return `<span>${label} ${shown}</span>`;
+  };
+  return `${line('REQUEST_PUBLICATION_NAME', names?.publicationName)} ${line('REQUEST_SITE_NAME', names?.siteName)}`;
+}
+
 /**
  * One waiting request. `readiness` is undefined when the console has no rules to show; null when
  * the tenant is not registered. A professional enquiry is recorded and listed, but the contract
  * refuses to approve one, so it carries no button.
  */
-function pendingRow(request: PromotionRequest, readiness?: ApprovalReadiness | null): string {
+function pendingRow(
+  request: PromotionRequest,
+  readiness?: ApprovalReadiness | null,
+  names?: string
+): string {
   const id = escapeHtml(request.request_id);
   const approveForm = (action: string, extra: string, button: string, disabled: boolean) =>
     `<form method="post" action="${action}"><input type="hidden" name="request_id" value="${id}">${extra}<button type="submit"${disabled ? ' disabled' : ''}>${button}</button></form>`;
@@ -593,10 +626,14 @@ function pendingRow(request: PromotionRequest, readiness?: ApprovalReadiness | n
   } else if (readiness !== undefined) {
     cells = '<td></td><td></td><td></td>';
   }
-  return `<tr><td><code>${id}</code></td><td>${TIER_LABEL[request.tier]}</td><td>${escapeHtml(request.requested_at)}</td>${cells}<td>${action}</td></tr>`;
+  return `<tr><td><code>${id}</code></td>${names ?? ''}<td>${TIER_LABEL[request.tier]}</td><td>${escapeHtml(request.requested_at)}</td>${cells}<td>${action}</td></tr>`;
 }
 
-function approvedItem(request: PromotionRequest): string {
+function approvedItem(
+  request: PromotionRequest,
+  names?: { siteName: string | null; publicationName: string | null }
+): string {
   const at = request.approval === null ? '' : escapeHtml(request.approval.approved_at);
-  return `<li><code>${escapeHtml(request.request_id)}</code> ${TIER_LABEL[request.tier]} REQUEST_APPROVED_AT ${at}</li>`;
+  const who = names === undefined ? '' : ` ${namesHtml(names)}`;
+  return `<li><code>${escapeHtml(request.request_id)}</code>${who} ${TIER_LABEL[request.tier]} REQUEST_APPROVED_AT ${at}</li>`;
 }

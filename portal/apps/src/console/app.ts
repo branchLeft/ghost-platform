@@ -106,7 +106,8 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     recorder,
     (tenantIds) => options.db.registeredAmong(tenantIds),
     signupLock,
-    checks
+    checks,
+    (tenantIds) => options.db.namesOf(tenantIds)
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(
