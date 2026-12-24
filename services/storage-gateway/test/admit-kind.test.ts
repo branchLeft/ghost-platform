@@ -66,9 +66,9 @@ describe('admit with the picture check off is what main does: no kind refusal at
 
   it('admits an icon favicon by name and by type', async () => {
     expect((await run(put('favicon.ico'), false)).result.ok).toBe(true);
-    expect(
-      (await run(put('x.bin', { 'content-type': ['image/x-icon'] }), false)).result.ok
-    ).toBe(true);
+    expect((await run(put('x.bin', { 'content-type': ['image/x-icon'] }), false)).result.ok).toBe(
+      true
+    );
   });
 
   it('admits a gzip-encoded upload, which main also admits', async () => {
@@ -86,7 +86,9 @@ describe('admit refuses an upload that declares a content encoding, with the che
   });
 
   it('admits an upload with identity or no content encoding', async () => {
-    expect((await run(put('photo.jpg', { 'content-encoding': ['identity'] }))).result.ok).toBe(true);
+    expect((await run(put('photo.jpg', { 'content-encoding': ['identity'] }))).result.ok).toBe(
+      true
+    );
     expect((await run(put('photo.jpg'))).result.ok).toBe(true);
   });
 });

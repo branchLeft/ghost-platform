@@ -57,8 +57,15 @@ const cases: [string, Buffer][] = [
 ];
 
 /** An ftyp box whose size field says `size32` and, when it is 1, carries a 64-bit size after the type. */
-function ftypBox(size32: number, largesize: bigint | undefined, major: string, compat: string[]): Buffer {
-  const brands = [major, '\0\0\0\0', ...compat].map((b) => Buffer.from(b.padEnd(4, '\0'), 'latin1'));
+function ftypBox(
+  size32: number,
+  largesize: bigint | undefined,
+  major: string,
+  compat: string[]
+): Buffer {
+  const brands = [major, '\0\0\0\0', ...compat].map((b) =>
+    Buffer.from(b.padEnd(4, '\0'), 'latin1')
+  );
   const body = Buffer.concat([Buffer.from('ftyp', 'latin1'), ...brands]);
   if (largesize === undefined) {
     const size = Buffer.alloc(4);
