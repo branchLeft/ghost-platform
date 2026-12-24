@@ -115,11 +115,7 @@ async function guard(name: string, check: () => Promise<CheckResult>): Promise<C
   }
 }
 
-async function themeCheck(
-  name: string,
-  page: Page,
-  violations: Violation[]
-): Promise<CheckResult> {
+async function themeCheck(name: string, page: Page, violations: Violation[]): Promise<CheckResult> {
   const mark = violations.length;
   const activation = await adminCall('PUT', `/ghost/api/admin/themes/${name}/activate/`);
   const home = await page.goto(`${ORIGIN}/`, { waitUntil: 'load', timeout: PAGE_TIMEOUT });
