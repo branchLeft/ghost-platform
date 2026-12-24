@@ -38,6 +38,38 @@ function storedPuts(r: Rig): number {
   return r.upstream.seen.filter((s) => s.method === 'PUT').length;
 }
 
+// Stand-ins for the fingerprint and the prints check: a picture that the check calls clean is stored.
+const CLEAN_PRINT = 'LEsRNAAAggBVSyxLETSCABE0LEsRNFVLETQsS14BETQ=';
+const CHECKED = {
+  fingerprint: async () => ({ ok: true as const, prints: [{ hash: CLEAN_PRINT, quality: 1 }] }),
+  printsCheck: async () => 'clean' as const,
+};
+
+describe('with the picture check on, a picture needs prints and a clean check', () => {
+  it('refuses a picture when no check is handed in', async () => {
+    rig = await startRig({ env: ON, ...{ fingerprint: CHECKED.fingerprint } });
+    const { status } = await put(rig, 'a.png', bytes.png(), 'image/png');
+    expect(status).toBe(415);
+    expect(storedPuts(rig)).toBe(0);
+  });
+
+  it('refuses a picture whose check says refused', async () => {
+    rig = await startRig({ env: ON, ...CHECKED, printsCheck: async () => 'refused' });
+    expect((await put(rig, 'a.png', bytes.png(), 'image/png')).status).toBe(415);
+    expect(storedPuts(rig)).toBe(0);
+  });
+
+  it('refuses a picture the fingerprint could not answer', async () => {
+    rig = await startRig({
+      env: ON,
+      fingerprint: async () => ({ ok: false as const, reason: 'timeout' as const }),
+      printsCheck: CHECKED.printsCheck,
+    });
+    expect((await put(rig, 'a.png', bytes.png(), 'image/png')).status).toBe(415);
+    expect(storedPuts(rig)).toBe(0);
+  });
+});
+
 describe('with the picture check on', () => {
   it.each([
     ['jpeg', bytes.jpeg(), 'a.jpg', 'image/jpeg'],
@@ -47,7 +79,7 @@ describe('with the picture check on', () => {
     ['animated gif', bytes.gif(3), 'a.gif', 'image/gif'],
     ['animated webp', bytes.animatedWebp(), 'a.webp', 'image/webp'],
   ])('stores a %s', async (_name, body, key, type) => {
-    rig = await startRig({ env: ON });
+    rig = await startRig({ env: ON, ...CHECKED });
     const { status } = await put(rig, key, body, type);
     expect(status).toBe(200);
     expect(storedPuts(rig)).toBe(1);
@@ -61,7 +93,7 @@ describe('with the picture check on', () => {
     ['compressed svg', bytes.svgz(), 'a.svgz', 'image/svg+xml'],
     ['icon named .ico', bytes.ico(), 'a.ico', 'image/x-icon'],
   ])('refuses %s with the kind gate and stores nothing', async (_name, body, key, type) => {
-    rig = await startRig({ env: ON });
+    rig = await startRig({ env: ON, ...CHECKED });
     const { status } = await put(rig, key, body, type);
     expect(status).toBe(403);
     expect(storedPuts(rig)).toBe(0);
@@ -71,7 +103,7 @@ describe('with the picture check on', () => {
     ['truncated jpeg', bytes.jpeg().subarray(0, bytes.jpeg().length - 2), 'a.jpg', 'image/jpeg'],
     ['html named .jpg', bytes.html(), 'page.jpg', 'image/jpeg'],
   ])('refuses %s with the picture check and stores nothing', async (_name, body, key, type) => {
-    rig = await startRig({ env: ON });
+    rig = await startRig({ env: ON, ...CHECKED });
     const { status, result } = await put(rig, key, body, type);
     expect(status).toBe(415);
     expect(result.text).toContain('<Code>InvalidRequest</Code>');
@@ -80,7 +112,7 @@ describe('with the picture check on', () => {
   });
 
   it('answers the one fixed message for every picture it refuses', async () => {
-    rig = await startRig({ env: ON });
+    rig = await startRig({ env: ON, ...CHECKED });
     const truncated = await put(rig, 'a.jpg', bytes.jpeg().subarray(0, 40), 'image/jpeg');
     const html = await put(rig, 'page.jpg', bytes.html(), 'image/jpeg');
     expect(truncated.result.text).toBe(html.result.text);
@@ -88,7 +120,7 @@ describe('with the picture check on', () => {
   });
 
   it('lets a video or a PDF pass unchanged, as today', async () => {
-    rig = await startRig({ env: ON });
+    rig = await startRig({ env: ON, ...CHECKED });
     expect((await put(rig, 'clip.mp4', bytes.mp4(), 'video/mp4')).status).toBe(200);
     expect((await put(rig, 'doc.pdf', bytes.pdf(), 'application/pdf')).status).toBe(200);
     expect(storedPuts(rig)).toBe(2);

@@ -15,6 +15,8 @@ import type { TenantLimits } from './limits/index.js';
 import { createManagedListener, type ListenerOptions, type ManagedListener } from './listener.js';
 import { requestContext, type GatewayLog } from './logging.js';
 import { admitPicture } from './pictures/admit-picture.js';
+import { judgePrints, type Fingerprinter } from './pictures/judge-prints.js';
+import type { PrintsCheck } from './pictures/prints.js';
 import { refusal, refusalBody } from './refusal.js';
 import type { ReplayGuard } from './replay.js';
 import { contentTypeOf } from './kind-refusal.js';
@@ -40,6 +42,16 @@ export interface GatewayServerDeps {
    * never reaches storage. Off when absent, so the request path is unchanged.
    */
   readonly pictureCheck?: boolean;
+  /**
+   * Fingerprints a picture's bytes (the pool in pictures/fingerprint-pool.ts).
+   * Used only when pictureCheck is on; absent while it is on, every picture is refused.
+   */
+  readonly fingerprint?: Fingerprinter;
+  /**
+   * Decides on a fingerprinted picture's prints (filled by #6096). Used only
+   * when pictureCheck is on; absent while it is on, every picture is refused.
+   */
+  readonly printsCheck?: PrintsCheck;
   /** Most authenticated body-bearing requests at once; the next waits, then is answered 503 unread. */
   readonly maxConcurrentUploads: number;
   /**
@@ -364,6 +376,10 @@ export function createGatewayHandler(
             });
           } finally {
             await opened.close();
+          }
+          if (admitted) {
+            admitted =
+              (await judgePrints(opened.source, deps.fingerprint, deps.printsCheck)) === 'clean';
           }
           if (!admitted) {
             deps.log.refusal({

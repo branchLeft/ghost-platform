@@ -27,6 +27,9 @@ import {
 import { createLog, type GatewayLog, type LogSink } from './logging.js';
 import { readOwnerOnlyFile } from './secretFile.js';
 import { createGatewayListener } from './server.js';
+import { createFingerprintPool } from './pictures/fingerprint-pool.js';
+import type { Fingerprinter } from './pictures/judge-prints.js';
+import type { PrintsCheck } from './pictures/prints.js';
 import { SigV4Verifier } from './sigv4-verifier.js';
 import { createInMemoryReplayGuard } from './replay.js';
 import { createInMemoryUploadBindings } from './uploads.js';
@@ -64,6 +67,12 @@ export interface StartOptions {
   readonly limits?: TenantLimits;
   /** Test seam: how many accepted signatures the replay guard remembers. */
   readonly replayLimit?: number;
+  /**
+   * Test seam: the fingerprinter and the prints check to use in place of the
+   * pool and of the check, which is not filled yet (#6096) so is absent by default.
+   */
+  readonly fingerprint?: Fingerprinter;
+  readonly printsCheck?: PrintsCheck;
   /** Test seam: how long a waiting upload holds on for a place, in milliseconds. */
   readonly uploadWaitMs?: number;
 }
@@ -214,6 +223,12 @@ export async function startGateway(
       return undefined;
     };
 
+    // Off unless STORAGE_GATEWAY_PICTURE_CHECK is on: then pictures are fingerprinted in locked children.
+    const pictures =
+      config.pictureCheck && options.fingerprint === undefined
+        ? createFingerprintPool()
+        : undefined;
+    const fingerprint = options.fingerprint ?? pictures?.fingerprint;
     const gateway = createGatewayListener(
       {
         verifier,
@@ -226,6 +241,8 @@ export async function startGateway(
           : { spoolThresholdBytes: config.spoolThresholdBytes }),
         maxBodyBytes: config.maxBodyBytes,
         pictureCheck: config.pictureCheck,
+        ...(fingerprint === undefined ? {} : { fingerprint }),
+        ...(options.printsCheck === undefined ? {} : { printsCheck: options.printsCheck }),
         maxConcurrentUploads: config.maxConcurrentUploads,
         maxConcurrentUploadsPerTenant: config.maxConcurrentUploadsPerTenant,
         ...(options.uploadWaitMs === undefined ? {} : { uploadWaitMs: options.uploadWaitMs }),
@@ -290,6 +307,7 @@ export async function startGateway(
         stopping ??= (async () => {
           log.service({ event: 'service', message: 'draining' });
           const results = await Promise.all(listeners.map((l) => l.stop(config.shutdownGraceMs)));
+          pictures?.close();
           store.close();
           const forced = results.some((r) => r.forced);
           log.service({

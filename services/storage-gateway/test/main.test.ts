@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { copyFile, cp, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,14 +26,10 @@ beforeAll(async () => {
     { cwd: pkg, encoding: 'utf8' }
   );
   if (compile.status !== 0) throw new Error(`build failed: ${compile.stdout}`);
-  // The build's own step copies the picture readers (package.json "build"); tsc does not emit them.
-  await mkdir(join(built, 'dist/pictures/shared'), { recursive: true });
-  for (const name of ['image-kind.cjs', 'media-kind.cjs', 'content-type.cjs']) {
-    await copyFile(
-      join(pkg, 'src/pictures/shared', name),
-      join(built, 'dist/pictures/shared', name)
-    );
-  }
+  // The build script copies the shared picture readers beside dist; so does this.
+  await cp(join(pkg, 'src/pictures/shared'), join(built, 'dist/pictures/shared'), {
+    recursive: true,
+  });
   // The layout the image has: dist, drizzle and node_modules beside package.json.
   await copyFile(join(pkg, 'package.json'), join(built, 'package.json'));
   await symlink(join(pkg, 'drizzle'), join(built, 'drizzle'));
