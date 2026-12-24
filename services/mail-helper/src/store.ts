@@ -1,4 +1,8 @@
+import { inArray, sql } from 'drizzle-orm';
+import { QueryBuilder, mysqlTable, text as columnText, varchar } from 'drizzle-orm/mysql-core';
+
 // The two reads this service makes of Ghost's database: the three Mailgun settings and the staff rows.
+// Both are built with Drizzle's MySQL query builder (DB-1), so the SQL text is generated, never written here.
 //
 // One connection is opened per send, on first use, and closed when the send ends (or destroyed when the
 // send's time limit fires). Only the two statements below can be run. Every failure becomes a
@@ -27,12 +31,47 @@ export class DatabaseUnavailable extends Error {
   }
 }
 
-/** Statement 1 of 2. Reads only the three keys this service uses. */
-export const SETTINGS_SQL =
-  "SELECT `key`, `value` FROM `settings` WHERE `key` IN ('mailgun_api_key', 'mailgun_domain', 'mailgun_base_url')";
+const settings = mysqlTable('settings', {
+  key: varchar('key', { length: 191 }).notNull(),
+  value: columnText('value'),
+});
 
-/** Statement 2 of 2. Any row is a staff member; the address is compared in lower case. */
-export const STAFF_SQL = 'SELECT `email` FROM `users` WHERE LOWER(`email`) = ? LIMIT 1';
+const users = mysqlTable('users', {
+  email: varchar('email', { length: 191 }),
+});
+
+const MAIL_SETTING_KEYS: readonly string[] = [
+  'mailgun_api_key',
+  'mailgun_domain',
+  'mailgun_base_url',
+];
+
+const builder = new QueryBuilder();
+
+/** Statement 1 of 2. Reads only the three keys this service uses; the keys are bound parameters. */
+const settingsQuery = builder
+  .select({ key: settings.key, value: settings.value })
+  .from(settings)
+  .where(inArray(settings.key, [...MAIL_SETTING_KEYS]))
+  .toSQL();
+export const SETTINGS_SQL: string = settingsQuery.sql;
+const SETTINGS_PARAMS: readonly unknown[] = settingsQuery.params;
+
+/** Statement 2 of 2, built per address. Any row is a staff member; the address is compared in lower case. */
+export function staffQuery(address: string): {
+  sql: string;
+  params: unknown[];
+} {
+  return builder
+    .select({ email: users.email })
+    .from(users)
+    .where(sql`LOWER(${users.email}) = ${address}`)
+    .limit(1)
+    .toSQL();
+}
+
+/** The statement text alone, with the address left out: the address is always a bound parameter. */
+export const STAFF_SQL: string = staffQuery('').sql;
 
 const ALLOWED_SQL = new Set<string>([SETTINGS_SQL, STAFF_SQL]);
 
@@ -164,7 +203,7 @@ export interface MailSettings {
 export async function readMailSettings(db: Db): Promise<MailSettings> {
   let rows: ReadonlyArray<Record<string, unknown>>;
   try {
-    rows = await db.query(SETTINGS_SQL, []);
+    rows = await db.query(SETTINGS_SQL, SETTINGS_PARAMS);
   } catch (err) {
     throw asUnavailable(err);
   }
@@ -181,7 +220,8 @@ export async function readMailSettings(db: Db): Promise<MailSettings> {
 export async function isStaffAddress(db: Db, address: string): Promise<boolean> {
   let rows: ReadonlyArray<Record<string, unknown>>;
   try {
-    rows = await db.query(STAFF_SQL, [address]);
+    const staff = staffQuery(address);
+    rows = await db.query(staff.sql, staff.params);
   } catch (err) {
     throw asUnavailable(err);
   }

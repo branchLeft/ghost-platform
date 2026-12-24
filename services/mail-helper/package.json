@@ -14,6 +14,7 @@
     "start": "node dist/server.js"
   },
   "dependencies": {
+    "drizzle-orm": "^0.45.3",
     "mailparser": "^3.9.38",
     "mysql2": "3.26.7",
     "nodemailer": "^10.1.4",
