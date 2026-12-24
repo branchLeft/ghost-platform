@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { startHelper, type Helper } from './harness.js';
-import { CALLER, CALLER_NAME, KINDS, MEMBER, STAFF, mime } from './fixtures.js';
+import {
+  CALLER,
+  CALLER_NAME,
+  MEMBER,
+  STAFF,
+  build,
+  codeMail,
+  memberCodeMail,
+  resetMail,
+  staffNoticeMail,
+} from './fixtures.js';
 
 let h: Helper | undefined;
 afterEach(async () => {
@@ -17,6 +27,7 @@ const SECRETS = [
   'staff.one@',
   '482913',
   'Qk1x_9-abcD',
+  'Tom & Jerry',
   'Reset Password',
   'Caller Person',
   'other.example.test',
@@ -26,20 +37,21 @@ describe('logs carry a verdict, an error class and counts, never private data', 
   it('writes no secret, address, subject, code, key, domain or Mailgun answer to a log line', async () => {
     h = await startHelper({ mailgun: 'unauthorized' });
     h.db.users.push(STAFF);
-    const send = (part: Parameters<typeof mime>[0]['part'], to: string) =>
-      h!.send(CALLER, [to], mime({ to, part, fromName: CALLER_NAME }));
+    const send = async (m: Parameters<typeof build>[0], to: string) =>
+      h!.send(CALLER, [to], await build({ ...m, from: `"${CALLER_NAME}" <${CALLER}>`, to }));
 
-    await send(KINDS.staffReset, STAFF);
-    await send(KINDS.memberCode, MEMBER);
-    await send(KINDS.staffNoticeSixDigits, STAFF);
-    await send(KINDS.resetToOtherSite, STAFF);
+    await send(resetMail(), STAFF);
+    await send(memberCodeMail(), MEMBER);
+    await send(staffNoticeMail(), STAFF);
+    await send(resetMail([`https://other.example.test/ghost/reset/ZZZ/`]), STAFF);
     h.db.settings = {
       mailgun_api_key: 'key-SECRET-LOGTEST',
       mailgun_domain: 'secret-domain.example.test',
     };
-    await send(KINDS.staffReset, STAFF);
+    await send(resetMail(), STAFF);
+    await send(codeMail(), STAFF);
     h.db.down = true;
-    await send(KINDS.staffReset, STAFF);
+    await send(resetMail(), STAFF);
 
     const everything = h.logs.join('\n');
     expect(h.logs.length).toBeGreaterThan(0);

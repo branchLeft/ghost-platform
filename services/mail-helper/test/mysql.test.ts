@@ -9,7 +9,7 @@ import {
 } from '../src/store.js';
 import { handleMessage, newCounters, type HelperDeps } from '../src/smtp.js';
 import type { VerdictLine } from '../src/log.js';
-import { CALLER, KINDS, SITE, STAFF, mime } from './fixtures.js';
+import { CALLER, SITE, STAFF, build, resetMail } from './fixtures.js';
 
 // A stand-in for a mysql2 connection: it records every statement and answers as told. No driver, no network.
 class StandIn implements ConnectionLike {
@@ -137,10 +137,10 @@ function deps(openDb: () => MysqlSendDb, budgetMs = 4000): { d: HelperDeps; line
   return { d, lines };
 }
 
-const staffReset = () => ({
+const staffReset = async () => ({
   envelopeFrom: CALLER,
   rcpts: [STAFF],
-  raw: Buffer.from(mime({ to: STAFF, part: KINDS.staffReset })),
+  raw: Buffer.from(await build(resetMail())),
 });
 
 describe('handleMessage with the real per-send database seam', () => {
@@ -151,7 +151,7 @@ describe('handleMessage with the real per-send database seam', () => {
           throw new Error('connect ETIMEDOUT 10.0.0.1:3306');
         })
     );
-    const reply = await handleMessage(staffReset(), d);
+    const reply = await handleMessage(await staffReset(), d);
     expect(reply.code).toBe(451);
     expect(lines).toEqual([{ verdict: 'deferred', class: 'database_connect_failed' }]);
   });
@@ -162,7 +162,7 @@ describe('handleMessage with the real per-send database seam', () => {
       200
     );
     const started = Date.now();
-    const reply = await handleMessage(staffReset(), d);
+    const reply = await handleMessage(await staffReset(), d);
     expect(reply.code).toBe(451);
     expect(Date.now() - started).toBeLessThan(1500);
     expect(lines).toEqual([{ verdict: 'deferred', class: 'budget_exceeded' }]);
@@ -179,7 +179,7 @@ describe('handleMessage with the real per-send database seam', () => {
         })
     );
     // The settings read returns no rows (no key set), so the pre-key path runs and reads the staff row.
-    const reply = await handleMessage(staffReset(), d);
+    const reply = await handleMessage(await staffReset(), d);
     expect(reply.code).toBe(250);
     expect(connects).toBe(1);
     expect(conn.queries.map((q) => q.sql)).toEqual([SETTINGS_SQL, STAFF_SQL]);
