@@ -1,29 +1,25 @@
-import type { FingerprintFailure } from './prints.js';
-
 /**
  * Why a picture was refused, one kind each. A refusal counts in exactly one
  * kind's counter, and the kinds name no picture, name, folder or hash.
  *
- * A match is never counted, by design: no metric may change because of one,
- * since the safety service's own sealed record is where a match is known.
+ * A match is never counted, by design: no metric may change because of one.
+ * A no-answer (reader or safety service) is counted on its own no-answer
+ * counter (ask.ts, reader-client.ts), not here.
  *
  *   cannot-answer   the safety service said it could not answer
- *   timeout         the safety service, or a fingerprint child, took too long
- *   service-error   no socket, a cut or malformed answer, a child that could not start
- *   queue-full      every child busy and the waiting line full
- *   crashed         a fingerprint child exited while it held a picture
- *   memory          a fingerprint child went over its memory limit
- *   unreadable      a picture the gateway cannot read or will not take: a bad or truncated
- *                   file, too many frames or pixels, empty, SVG, an icon, TIFF, HEIF, animated PNG
+ *   service-error   the gateway's picture check is not wired (no reader or no check)
+ *   queue-full      the reader had no place free for the whole time limit, or the gateway's gate was full
+ *   unreadable      the reader could not read the file (its own fault), or the gateway will not take it
+ *   too-large       a file over the picture limit, or the reader's own too-large refusal
+ *   too-many        the reader's refusal: more than 300 pictures in one file
  */
 export const REFUSAL_KINDS = [
   'cannot-answer',
-  'timeout',
   'service-error',
   'queue-full',
-  'crashed',
-  'memory',
   'unreadable',
+  'too-large',
+  'too-many',
 ] as const;
 
 export type RefusalKind = (typeof REFUSAL_KINDS)[number];
@@ -52,26 +48,4 @@ export function createRefusalCounters(): RefusalCounters {
       return { ...totals };
     },
   };
-}
-
-/** The kind of a fingerprint that did not answer. Every failure is a refusal; this only names it. */
-export function kindOfFingerprintFailure(reason: FingerprintFailure): RefusalKind {
-  switch (reason) {
-    case 'empty':
-    case 'too-large':
-    case 'refused-by-child':
-      return 'unreadable';
-    case 'queue-full':
-      return 'queue-full';
-    case 'timeout':
-      return 'timeout';
-    case 'crashed':
-      return 'crashed';
-    case 'memory':
-      return 'memory';
-    case 'no-child':
-    case 'bad-answer':
-    case 'closed':
-      return 'service-error';
-  }
 }

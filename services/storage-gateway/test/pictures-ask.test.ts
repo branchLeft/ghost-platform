@@ -11,7 +11,6 @@ import {
   type FramePrint,
   type NoAnswerCounter,
 } from '../src/pictures/ask.js';
-import type { ServiceLogEntry } from '../src/logging.js';
 
 // The asking half of the picture check: the gateway asks the safety service on
 // this server over its Unix socket. Each case runs against a stub service on a
@@ -77,20 +76,13 @@ const answerWith = (body: Record<string, unknown>) => (q: Question, socket: Sock
 
 interface Run {
   readonly counter: NoAnswerCounter;
-  readonly logged: ServiceLogEntry[];
   ask(prints: readonly FramePrint[]): Promise<'clean' | 'refused'>;
 }
 
 function runner(socketPath: string, timeoutMs = 1000): Run {
   const counter = createNoAnswerCounter();
-  const logged: ServiceLogEntry[] = [];
-  const check = askSafetyService({
-    socketPath,
-    timeoutMs,
-    counter,
-    log: { service: (entry) => logged.push(entry) },
-  });
-  return { counter, logged, ask: (prints) => check(prints) };
+  const check = askSafetyService({ socketPath, timeoutMs, counter });
+  return { counter, ask: (prints) => check(prints, new AbortController().signal) };
 }
 
 describe('asking the safety service: answers', () => {
@@ -248,28 +240,18 @@ describe('asking the safety service: no retry, no cache, no leak', () => {
     expect(await run.ask([FRAME_A])).toBe('refused');
   });
 
-  it('gives a listed picture and a no-answer picture the same verdict and the same log line', async () => {
+  it('gives a listed picture and a no-answer picture the same verdict; only the no-answer is counted', async () => {
     const listed = await stub(answerWith({ answer: 'listed' }));
     const cut = await stub((_q, socket) => socket.destroy());
     const listedRun = runner(listed.path);
     const cutRun = runner(cut.path);
     expect(await listedRun.ask([FRAME_A])).toBe(await cutRun.ask([FRAME_A]));
-    expect(listedRun.logged).toEqual(cutRun.logged);
-    expect(listedRun.logged).toEqual([{ event: 'service', message: 'picture safety check ran' }]);
     expect(listedRun.counter.value()).toBe(0);
     expect(cutRun.counter.value()).toBe(1);
   });
 
-  it('logs no hash, request number or reason', async () => {
-    const service = await stub(answerWith({ answer: 'listed' }));
-    const run = runner(service.path);
-    await run.ask([FRAME_A]);
-    expect(JSON.stringify(run.logged)).not.toContain(HASH_A);
-    expect(JSON.stringify(run.logged)).not.toMatch(/request|listed|clean|reason/);
-  });
-
   it('names its counter without any picture detail', () => {
-    expect(NO_ANSWER_METRIC).toBe('picture_safety_no_answer_total');
+    expect(NO_ANSWER_METRIC).toBe('safety_no_answer');
   });
 });
 
@@ -313,8 +295,11 @@ describe('the picture check refuses to start without a socket', () => {
       ...GOOD,
       [ENV.pictureCheck]: 'true',
       [ENV.localAnswerSocket]: '/run/gw/answer.sock',
+      [ENV.pictureReaderSocket]: '/run/picture-reader/reader.sock',
     });
     expect(config.localAnswer).toEqual({ socketPath: '/run/gw/answer.sock', timeoutMs: 2000 });
+    expect(config.pictureReader).toEqual({ socketPath: '/run/picture-reader/reader.sock' });
+    expect(config.pictureDeadlineMs).toBe(15000);
   });
 
   it('refuses a socket path that is not absolute', () => {

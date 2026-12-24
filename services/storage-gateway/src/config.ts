@@ -53,6 +53,8 @@ export const ENV = {
   pictureCheck: 'STORAGE_GATEWAY_PICTURE_CHECK',
   localAnswerSocket: 'STORAGE_GATEWAY_LOCAL_ANSWER_SOCKET',
   localAnswerTimeoutMs: 'STORAGE_GATEWAY_LOCAL_ANSWER_TIMEOUT_MS',
+  pictureReaderSocket: 'STORAGE_GATEWAY_PICTURE_READER_SOCKET',
+  pictureDeadlineMs: 'STORAGE_GATEWAY_PICTURE_DEADLINE_MS',
 } as const;
 
 /**
@@ -153,6 +155,9 @@ export interface GatewayConfig {
    * whenever the picture check is on: the check refuses to start without it.
    */
   readonly localAnswer?: { readonly socketPath: string; readonly timeoutMs: number };
+  /** The picture reader's socket, and one picture's whole check time limit in ms. Present only with the picture check on. */
+  readonly pictureReader?: { readonly socketPath: string };
+  readonly pictureDeadlineMs: number;
   /** Absent: the admin interface is not served at all. */
   readonly admin?: AdminConfig;
 }
@@ -367,6 +372,21 @@ export function loadConfig(env: Env): GatewayConfig {
             max: 60_000,
           }),
         };
+  const pictureReaderSocket = text(env, ENV.pictureReaderSocket);
+  if (pictureCheck && pictureReaderSocket === undefined) {
+    throw new ConfigError(
+      `${ENV.pictureCheck}=${TRUE} needs ${ENV.pictureReaderSocket}: the picture reader's socket path`
+    );
+  }
+  const pictureReader =
+    pictureCheck && pictureReaderSocket !== undefined
+      ? { socketPath: absolutePath(env, ENV.pictureReaderSocket) }
+      : undefined;
+  const pictureDeadlineMs = whole(env, ENV.pictureDeadlineMs, {
+    fallback: 15_000,
+    min: 1000,
+    max: 120_000,
+  });
   const writeSwitchesFile =
     text(env, ENV.writeSwitchesFile) === undefined
       ? undefined
@@ -421,6 +441,8 @@ export function loadConfig(env: Env): GatewayConfig {
     }),
     pictureCheck,
     ...(localAnswer === undefined ? {} : { localAnswer }),
+    ...(pictureReader === undefined ? {} : { pictureReader }),
+    pictureDeadlineMs,
     ...(admin === undefined ? {} : { admin }),
   };
 }

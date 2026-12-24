@@ -1,55 +1,67 @@
 # Storage gateway
 
-## Picture fingerprints (STORAGE_GATEWAY_PICTURE_CHECK, off by default)
+## Picture check (STORAGE_GATEWAY_PICTURE_CHECK, off by default)
 
-With the switch on, a raster picture (JPEG, PNG, GIF, WebP) is read from its
-own bytes, given a PDQ fingerprint per frame, and stored only when a check
-(`PrintsCheck`, `src/pictures/prints.ts`, filled by #6096) says `clean`. A
-missing check refuses every picture. Any failure refuses: a timeout, a crash,
-a child over its memory limit, a full queue, a missing child, an answer that
-does not parse, a frame the decoder cannot read, more than 100 frames.
+With the switch on, an upload that the gateway judges as a raster picture (JPEG,
+PNG, GIF, WebP, by its bytes) is stored only when:
 
-The fingerprint is made by the picture reader, the second program of this
-image (`src/reader/`, started with `node dist/reader/main.js`). It serves
-`POST /v1/fingerprints` over a unix socket (`PICTURE_READER_SOCKET`, default
-`/run/picture-reader/reader.sock`) and answers one print for every picture in
-a file: every frame, every page, and every further picture behind the first
-(a JPEG then a JPEG, a PNG then a JPEG, a phone photo's MPF-listed second
-picture). A part of a file that begins like a picture and cannot be read
-refuses the whole file. The reader reads one file in one child process
-(`src/reader/fingerprint-child.ts`), ends that child after its answer, runs two
-at once with four waiting, and answers `busy` beyond that. It holds no key and
-refuses to start with one set (`src/reader/config.ts`). Memory is held by the
-container's limit; the reader does not measure it.
+1. the picture reader reads it and answers its prints, one per frame of every
+   picture in the file (`src/pictures/reader-client.ts`, the contract in
+   workspace#6095 "Gateway"), and
+2. the safety service says `clean` for every print, asked in questions of at
+   most 32 prints each (`src/pictures/ask.ts`). The first refusal ends the check.
 
-The gateway still runs its own pool (`src/reader/fingerprint-pool.ts`) until
-its side asks the reader over the socket.
+Any other outcome refuses the upload: a reader refusal (`unreadable`,
+`too-large`, `too-many`), a busy reader that stays busy to the time limit, no
+answer from either program, a late or half answer, an answer to nothing, or a
+match. The gateway does not decode pictures itself: it never opens a picture's
+pixels, and it runs no decoder child. The reader is a separate program in the
+same image (`src/reader/`), with no network, no keys and one socket.
 
-### What the lock gives, as tested here (Node 24.22.3, macOS)
+A file's kind comes from its bytes, not its name or declared type. A bitmap is
+refused under every name. Structure checks (`src/pictures/readable.ts`) still
+run in the gateway for the raster kinds; they read the file's structure, not its
+pixels.
 
-- The child starts with an empty environment. The test
-  `test/reader/fingerprint-pool.test.ts` reports `env=0`, not counting the
-  `__CF_USER_TEXT_ENCODING` variable macOS adds to every process.
-- With `--permission` and `--allow-fs-read=<package>/*`, a read of `/etc/hosts`
-  is denied (`ERR_ACCESS_DENIED`) and starting a child process is denied.
-- `--allow-addons` is needed for sharp's native module; without it the child
-  cannot load the decoder.
-- Memory: the lock adds `--max-old-space-size=256`, which caps only the V8
-  heap. Decoded pixels live in native memory and are held by the container's
-  limit (the pool does not sample it: `ps` does not run in the image).
-- The lock is a second fence inside the container, which is the real boundary.
+### Limits
 
-### What the lock does not give
+- One picture's whole check (reader, busy retries and every safety question)
+  may take at most `STORAGE_GATEWAY_PICTURE_DEADLINE_MS` (default 15 000 ms,
+  range 1 000 to 120 000). Past it the upload is refused. A busy reader is tried
+  again every 200 ms inside that time.
+- Each reader request and each safety question has the remaining time of that
+  deadline; an upload given up by its client ends the check at once, with
+  nothing stored.
+- The gateway holds at most 8 pictures whole in memory at once
+  (`READ_GATE_LIMIT` in `src/start.ts`), each up to 64 MiB. A picture past that
+  is refused as `queue-full` before it is read.
 
-- **No network restriction.** The Node permission model does not cover
-  sockets. A test on this Mac connected a child to a local TCP server and
-  succeeded (`netLocal: connected` in a probe run). Keeping the child off the
-  network needs the operating system or the container (for example
-  `--network none` on the image), which this code does not set.
-- **The Node version of the image is not tested.** The image runs Node 26.15.1;
-  the flags above were tested on Node 24.22.3 only. Node 26's permission
-  surface is not checked here.
-- **No CPU limit** beyond the 15-second time limit per picture.
-- **The decoder needs sharp.** Without it every child answers
-  `decoder-unavailable` and the reader gives no answer. The real-decode tests in
-  `test/reader/compiled-reader.test.ts` skip where sharp does not resolve.
+### Settings
+
+- `STORAGE_GATEWAY_PICTURE_CHECK=true` turns the check on. Off, neither socket is
+  ever opened and the request path is unchanged.
+- `STORAGE_GATEWAY_PICTURE_READER_SOCKET`: the reader's Unix socket (absolute
+  path, normally `/run/picture-reader/reader.sock`). Required with the check on.
+- `STORAGE_GATEWAY_LOCAL_ANSWER_SOCKET`: the safety service's socket. Required
+  with the check on.
+- `STORAGE_GATEWAY_LOCAL_ANSWER_TIMEOUT_MS`: time for one safety question.
+
+### Counters and logs
+
+- `reader_no_answer`: reader requests that got no answer.
+- `safety_no_answer`: safety questions that got no answer.
+- Refusal kinds: `cannot-answer`, `service-error`, `queue-full`, `unreadable`,
+  `too-large`, `too-many` (`src/pictures/refusals.ts`).
+
+A match is counted nowhere and writes no log line. A picture refusal writes no
+log line at all: the counters are the record. No counter or line holds a name,
+folder, hash or request number.
+
+### Not covered here
+
+- The reader's own sandbox (no network, memory limit, child per file) is the
+  reader's and is tested with it. The gateway's tests use stand-ins on real
+  Unix sockets (`test/support/stand-ins.ts`).
+- `test/picture-real-safety.test.ts` runs the real reader and the real safety
+  service in CI only, with `STORAGE_GATEWAY_REAL_SAFETY_IMAGE` and
+  `STORAGE_GATEWAY_READER_ENTRY` set.

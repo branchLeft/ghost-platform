@@ -15,8 +15,8 @@ import { loadConfig, type GatewayConfig } from '../../src/config.js';
 import { ADMIN_HEADERS, adminSigningPayload } from '../../src/credentials/adminAuth.js';
 import { MASTER_SECRET_FILE_ENV } from '../../src/credentials/masterSecret.js';
 import { startGateway, type RunningGateway } from '../../src/start.js';
-import type { Fingerprinter } from '../../src/pictures/judge-prints.js';
 import type { PrintsCheck } from '../../src/pictures/prints.js';
+import type { ReaderCall } from '../../src/pictures/reader-client.js';
 import { referenceSign, sha256Hex, type SignSpec } from './reference-signer.js';
 
 export const REGION = 'nbg1';
@@ -227,8 +227,8 @@ export interface RigOptions {
   readonly replayLimit?: number;
   /** How long a waiting upload holds on for a place, in milliseconds; the service default when absent. */
   readonly uploadWaitMs?: number;
-  /** Test seams for the picture check: the fingerprinter and the prints check; absent by default. */
-  readonly fingerprint?: Fingerprinter;
+  /** Test seams for the picture check: the picture reader and the prints check; absent by default. */
+  readonly reader?: ReaderCall;
   readonly printsCheck?: PrintsCheck;
 }
 
@@ -300,7 +300,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     ...(options.replayLimit === undefined ? {} : { replayLimit: options.replayLimit }),
     ...(options.limits === undefined ? {} : { limits: options.limits }),
     ...(options.uploadWaitMs === undefined ? {} : { uploadWaitMs: options.uploadWaitMs }),
-    ...(options.fingerprint === undefined ? {} : { fingerprint: options.fingerprint }),
+    ...(options.reader === undefined ? {} : { reader: options.reader }),
     ...(options.printsCheck === undefined ? {} : { printsCheck: options.printsCheck }),
   });
   const port = gateway.address.port;

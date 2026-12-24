@@ -82,9 +82,21 @@ export async function admitPicture(source: ByteSource, claim: PictureClaim): Pro
     return isReadableRaster(kind, source);
   }
   if (kind !== null) return false;
+  if (isBitmap(head)) return false;
   if (await isIcon(source, head)) return false;
   if (await containsSvg(source, head)) return false;
   return !claimsPicture(claim);
+}
+
+/**
+ * A Windows bitmap, by its bytes: 'BM' and a known BITMAPINFOHEADER size at
+ * offset 14. A bitmap is refused under every name, as a kind the gateway does
+ * not store, so it can never pass as a file of another kind.
+ */
+const BITMAP_HEADER_SIZES: ReadonlySet<number> = new Set([12, 16, 40, 52, 56, 64, 108, 124]);
+function isBitmap(head: Buffer): boolean {
+  if (head.length < 18 || head.toString('latin1', 0, 2) !== 'BM') return false;
+  return BITMAP_HEADER_SIZES.has(head.readUInt32LE(14));
 }
 
 async function isIcon(source: ByteSource, head: Buffer): Promise<boolean> {

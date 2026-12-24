@@ -27,9 +27,9 @@ import {
 import { createLog, type GatewayLog, type LogSink } from './logging.js';
 import { readOwnerOnlyFile } from './secretFile.js';
 import { createGatewayListener } from './server.js';
-import { createFingerprintPool, POOL_HOLD_LIMIT } from './reader/fingerprint-pool.js';
-import { createReadGate, type Fingerprinter } from './pictures/judge-prints.js';
+import { createReadGate } from './pictures/judge-prints.js';
 import type { PrintsCheck } from './pictures/prints.js';
+import { createReaderClient, type ReaderCall } from './pictures/reader-client.js';
 import { askSafetyService, createNoAnswerCounter, type NoAnswerCounter } from './pictures/ask.js';
 import { createRefusalCounters, type RefusalCounters } from './pictures/refusals.js';
 import { SigV4Verifier } from './sigv4-verifier.js';
@@ -38,6 +38,9 @@ import { createInMemoryUploadBindings } from './uploads.js';
 import { UpstreamCredentials, createUpstream } from './upstream.js';
 
 /** The largest key id or secret the storage service issues, with room to spare. */
+/** Pictures held in memory at once by the picture check; each is read whole before the reader is asked. */
+const READ_GATE_LIMIT = 8;
+
 export const UPSTREAM_SECRET_FILE_MAX_BYTES = 512;
 export const TLS_KEY_FILE_MAX_BYTES = 16 * 1024;
 /** A key id that no credential holds: the readiness check asks the store about it. */
@@ -70,10 +73,10 @@ export interface StartOptions {
   /** Test seam: how many accepted signatures the replay guard remembers. */
   readonly replayLimit?: number;
   /**
-   * Test seam: the fingerprinter and the prints check to use in place of the
+   * Test seam: the picture reader and the prints check to use in place of the
    * pool and of the safety service's answer (built from the socket setting when absent).
    */
-  readonly fingerprint?: Fingerprinter;
+  readonly reader?: ReaderCall;
   readonly printsCheck?: PrintsCheck;
   /** Test seam: how long a waiting upload holds on for a place, in milliseconds. */
   readonly uploadWaitMs?: number;
@@ -88,10 +91,11 @@ export interface RunningGateway {
   readonly adminAddress?: AddressInfo;
   /** Present when the erasure caller is absent: how many requests naming it were refused. */
   readonly erasureRefusals?: { count(): number };
-  /** Present when the picture check is on: the refusals by kind, and the questions to the safety service that got no answer. */
+  /** Present when the picture check is on: the refusals by kind, and the no-answers of the safety service and the reader. */
   readonly pictureChecks?: {
     readonly refusals: RefusalCounters;
     readonly noAnswer: NoAnswerCounter;
+    readonly readerNoAnswer: NoAnswerCounter;
   };
   /** Drains both listeners within the configured grace, closes the store, and reports whether it had to cut connections. */
   stop(): Promise<{ readonly forced: boolean }>;
@@ -230,19 +234,23 @@ export async function startGateway(
       return undefined;
     };
 
-    // Everything below is built only when STORAGE_GATEWAY_PICTURE_CHECK is on; off, the request path is unchanged.
-    // A picture is fingerprinted in a locked child, then asked of the safety service over its socket.
+    // Everything below is built only when STORAGE_GATEWAY_PICTURE_CHECK is on; off, neither socket is ever opened.
+    // A picture is read by the picture reader (its own program, over its socket), then asked of the safety service.
     // With the check on and no socket, nothing asks: the check then refuses every picture.
-    const pictures =
-      config.pictureCheck && options.fingerprint === undefined
-        ? createFingerprintPool()
-        : undefined;
-    const fingerprint = options.fingerprint ?? pictures?.fingerprint;
-    // At most the pool's places are held at once: a picture past them is refused before it is read into memory.
-    const pictureGate = config.pictureCheck ? createReadGate(POOL_HOLD_LIMIT) : undefined;
     const pictureChecks = config.pictureCheck
-      ? { refusals: createRefusalCounters(), noAnswer: createNoAnswerCounter() }
+      ? {
+          refusals: createRefusalCounters(),
+          noAnswer: createNoAnswerCounter(),
+          readerNoAnswer: createNoAnswerCounter(),
+        }
       : undefined;
+    const reader =
+      options.reader ??
+      (config.pictureCheck && config.pictureReader !== undefined
+        ? createReaderClient({ socketPath: config.pictureReader.socketPath })
+        : undefined);
+    // At most this many pictures are held in memory at once; a picture past it is refused before it is read.
+    const pictureGate = config.pictureCheck ? createReadGate(READ_GATE_LIMIT) : undefined;
     const printsCheck =
       options.printsCheck ??
       (config.pictureCheck && config.localAnswer !== undefined && pictureChecks !== undefined
@@ -251,7 +259,6 @@ export async function startGateway(
             timeoutMs: config.localAnswer.timeoutMs,
             counter: pictureChecks.noAnswer,
             counts: pictureChecks.refusals,
-            log,
           })
         : undefined);
     const gateway = createGatewayListener(
@@ -266,9 +273,15 @@ export async function startGateway(
           : { spoolThresholdBytes: config.spoolThresholdBytes }),
         maxBodyBytes: config.maxBodyBytes,
         pictureCheck: config.pictureCheck,
-        ...(fingerprint === undefined ? {} : { fingerprint }),
+        ...(reader === undefined ? {} : { reader }),
         ...(printsCheck === undefined ? {} : { printsCheck }),
-        ...(pictureChecks === undefined ? {} : { pictureCounts: pictureChecks.refusals }),
+        pictureDeadlineMs: config.pictureDeadlineMs,
+        ...(pictureChecks === undefined
+          ? {}
+          : {
+              pictureCounts: pictureChecks.refusals,
+              readerNoAnswer: pictureChecks.readerNoAnswer,
+            }),
         ...(pictureGate === undefined ? {} : { pictureGate }),
         maxConcurrentUploads: config.maxConcurrentUploads,
         maxConcurrentUploadsPerTenant: config.maxConcurrentUploadsPerTenant,
@@ -335,7 +348,6 @@ export async function startGateway(
         stopping ??= (async () => {
           log.service({ event: 'service', message: 'draining' });
           const results = await Promise.all(listeners.map((l) => l.stop(config.shutdownGraceMs)));
-          pictures?.close();
           store.close();
           const forced = results.some((r) => r.forced);
           log.service({

@@ -6,31 +6,62 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { deflateSync, crc32 } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { askSafetyService, createNoAnswerCounter } from '../src/pictures/ask.js';
-import { createFingerprintPool } from '../src/reader/fingerprint-pool.js';
-import type { Print } from '../src/pictures/prints.js';
+import { judgePrints } from '../src/pictures/judge-prints.js';
+import { createReaderClient } from '../src/pictures/reader-client.js';
 import { createRefusalCounters } from '../src/pictures/refusals.js';
-import * as bytes from './support/picture-bytes.js';
+import { memorySource } from '../src/pictures/source.js';
 
-// The real safety service, from its container image, with harmless pictures and
-// a made-up list. Runs only in CI, where STORAGE_GATEWAY_REAL_SAFETY_IMAGE holds
-// the image's digest-qualified reference. Everything else here is made up:
-// the lookup service is a fake on loopback, and the two users and the signing
-// key are random files in a temporary directory.
+// The real picture reader and the real safety service, each from its own
+// program or container, with generated pictures and a made-up list. Runs only
+// in CI: STORAGE_GATEWAY_REAL_SAFETY_IMAGE holds the safety service image's
+// digest-qualified reference, and STORAGE_GATEWAY_READER_ENTRY the built reader
+// program (its entry file). Everything else here is made up: the lookup service
+// is a fake on loopback, and the users and the signing key are random files.
 
 const IMAGE = process.env.STORAGE_GATEWAY_REAL_SAFETY_IMAGE;
+const READER_ENTRY = process.env.STORAGE_GATEWAY_READER_ENTRY;
 const CONTAINER = `gw-real-safety-${process.pid}`;
-const LOG = { service(): void {} };
 
-const describeReal = IMAGE === undefined ? describe.skip : describe;
+const describeReal = IMAGE === undefined || READER_ENTRY === undefined ? describe.skip : describe;
 
-describeReal('the real safety service answers the gateway over its socket', () => {
+/** A PNG of width x height pixels, every pixel the same colour for this seed: harmless, and read as a real picture. */
+function solidPng(width: number, height: number, seed: number): Buffer {
+  const be32 = (n: number): Buffer => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32BE(n, 0);
+    return b;
+  };
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    return Buffer.concat([be32(data.length), body, be32(crc32(body))]);
+  };
+  const row = Buffer.alloc(1 + width * 3);
+  for (let x = 0; x < width; x += 1) {
+    row[1 + x * 3] = (seed * 37 + x) & 0xff;
+    row[2 + x * 3] = (seed * 91) & 0xff;
+    row[3 + x * 3] = (x * 3 + seed) & 0xff;
+  }
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  const ihdr = Buffer.concat([be32(width), be32(height), Buffer.from([8, 2, 0, 0, 0])]);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+describeReal('the real reader and the real safety service decide a picture', () => {
   let dir = '';
   let lookup: Server;
   let lookupPort = 0;
   let container: ChildProcess | undefined;
-  let socketPath = '';
+  let reader: ChildProcess | undefined;
+  let readerSocket = '';
+  let safetySocket = '';
   const listed = new Set<string>();
 
   beforeAll(async () => {
@@ -38,9 +69,10 @@ describeReal('the real safety service answers the gateway over its socket', () =
     await chmod(dir, 0o777);
     await mkdir(join(dir, 'audit'), { mode: 0o777 });
     await chmod(join(dir, 'audit'), 0o777);
-    socketPath = join(dir, 'answer.sock');
+    safetySocket = join(dir, 'answer.sock');
+    readerSocket = join(dir, 'reader.sock');
 
-    // The made-up list: a lookup that answers 'test' (a control match) for the hashes listed, and no-known-match for all else.
+    // The made-up list: a lookup that answers 'test' for the hashes listed, and no-known-match for all else.
     lookup = createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on('data', (c: Buffer) => chunks.push(c));
@@ -122,64 +154,73 @@ describeReal('the real safety service answers the gateway over its socket', () =
       ],
       { stdio: 'ignore' }
     );
-    for (let i = 0; i < 300 && !existsSync(socketPath); i += 1) {
+    // The real reader: its own program, with only its socket's path in its environment.
+    reader = spawn(process.execPath, [READER_ENTRY as string], {
+      env: { STORAGE_GATEWAY_PICTURE_READER_SOCKET: readerSocket, PATH: process.env.PATH ?? '' },
+      stdio: 'ignore',
+    });
+    for (let i = 0; i < 300 && !(existsSync(safetySocket) && existsSync(readerSocket)); i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
-    expect(existsSync(socketPath)).toBe(true);
+    expect(existsSync(safetySocket)).toBe(true);
+    expect(existsSync(readerSocket)).toBe(true);
   }, 90_000);
 
   afterAll(async () => {
     spawnSync('docker', ['stop', CONTAINER], { stdio: 'ignore' });
     container?.kill();
+    reader?.kill();
     await new Promise<void>((resolve) => lookup?.close(() => resolve()) ?? resolve());
     if (dir !== '') await rm(dir, { recursive: true, force: true });
   });
 
-  // Fingerprints a harmless picture with the gateway's own pool (the locked child).
-  async function printsOf(picture: Buffer): Promise<Print[]> {
-    const pool = createFingerprintPool();
-    try {
-      const outcome = await pool.fingerprint(picture);
-      if (!outcome.ok) throw new Error(`fingerprint failed: ${outcome.reason}`);
-      return [...outcome.prints];
-    } finally {
-      pool.close();
-    }
-  }
+  it('refuses a listed picture, stores a clean one, and changes no metric for the match', async () => {
+    const reading = createReaderClient({ socketPath: readerSocket });
+    const listedBytes = solidPng(64, 64, 1);
+    const cleanBytes = solidPng(64, 64, 2);
+    const listedAnswer = await reading(listedBytes, AbortSignal.timeout(10_000));
+    expect(listedAnswer.kind).toBe('read');
+    if (listedAnswer.kind !== 'read') return;
+    for (const print of listedAnswer.prints) listed.add(print.hash);
 
-  it('refuses a listed picture, answers a clean one, and changes no metric for the match', async () => {
-    const listedPrints = await printsOf(bytes.png());
-    const cleanPrints = await printsOf(bytes.jpeg());
-    for (const print of listedPrints) listed.add(print.hash);
     const counts = createRefusalCounters();
+    const readerNoAnswer = createNoAnswerCounter();
     const noAnswer = createNoAnswerCounter();
-    const ask = askSafetyService({
-      socketPath,
-      timeoutMs: 5000,
-      counter: noAnswer,
+    const options = {
+      reader: reading,
+      check: askSafetyService({
+        socketPath: safetySocket,
+        timeoutMs: 5000,
+        counter: noAnswer,
+        counts,
+      }),
       counts,
-      log: LOG,
-    });
-
-    expect(await ask(listedPrints)).toBe('refused');
-    expect(await ask(cleanPrints)).toBe('clean');
+      readerNoAnswer,
+      deadlineMs: 15_000,
+    };
+    expect(await judgePrints(memorySource(listedBytes), options)).toBe('refused');
+    expect(await judgePrints(memorySource(cleanBytes), options)).toBe('clean');
     expect(Object.values(counts.snapshot()).every((n) => n === 0)).toBe(true);
     expect(noAnswer.value()).toBe(0);
-  });
+    expect(readerNoAnswer.value()).toBe(0);
+  }, 60_000);
 
-  it('refuses every picture once the service is stopped, as no answer', async () => {
+  it('refuses every picture once the safety service is stopped, counted as no answer', async () => {
     spawnSync('docker', ['stop', CONTAINER], { stdio: 'ignore' });
     const counts = createRefusalCounters();
     const noAnswer = createNoAnswerCounter();
-    const ask = askSafetyService({
-      socketPath,
-      timeoutMs: 2000,
-      counter: noAnswer,
+    const options = {
+      reader: createReaderClient({ socketPath: readerSocket }),
+      check: askSafetyService({
+        socketPath: safetySocket,
+        timeoutMs: 2000,
+        counter: noAnswer,
+        counts,
+      }),
       counts,
-      log: LOG,
-    });
-    expect(await ask(await printsOf(bytes.jpeg()))).toBe('refused');
+      deadlineMs: 15_000,
+    };
+    expect(await judgePrints(memorySource(solidPng(64, 64, 2)), options)).toBe('refused');
     expect(noAnswer.value()).toBe(1);
-    expect(counts.value('service-error') + counts.value('timeout')).toBe(1);
-  }, 30_000);
+  }, 60_000);
 });

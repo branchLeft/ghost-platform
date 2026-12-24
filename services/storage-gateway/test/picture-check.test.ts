@@ -12,6 +12,7 @@ import { BUCKET, nextFolder, startRig, type HttpResult, type Rig } from './suppo
 const ON = {
   STORAGE_GATEWAY_PICTURE_CHECK: 'true',
   STORAGE_GATEWAY_LOCAL_ANSWER_SOCKET: '/nonexistent-safety-socket/answer.sock',
+  STORAGE_GATEWAY_PICTURE_READER_SOCKET: '/nonexistent-reader-socket/reader.sock',
 };
 const FIXED = refusal('picture-refused').message;
 
@@ -42,16 +43,16 @@ function storedPuts(r: Rig): number {
   return r.upstream.seen.filter((s) => s.method === 'PUT').length;
 }
 
-// Stand-ins for the fingerprint and the prints check: a picture that the check calls clean is stored.
+// Stand-ins for the picture reader and the prints check: a picture that the check calls clean is stored.
 const CLEAN_PRINT = 'LEsRNAAAggBVSyxLETSCABE0LEsRNFVLETQsS14BETQ=';
 const CHECKED = {
-  fingerprint: async () => ({ ok: true as const, prints: [{ hash: CLEAN_PRINT, quality: 1 }] }),
+  reader: async () => ({ kind: 'read' as const, prints: [{ hash: CLEAN_PRINT, quality: 1 }] }),
   printsCheck: async () => 'clean' as const,
 };
 
 describe('with the picture check on, a picture needs prints and a clean check', () => {
   it('refuses a picture when no check is handed in', async () => {
-    rig = await startRig({ env: ON, ...{ fingerprint: CHECKED.fingerprint } });
+    rig = await startRig({ env: ON, ...{ reader: CHECKED.reader } });
     const { status } = await put(rig, 'a.png', bytes.png(), 'image/png');
     expect(status).toBe(415);
     expect(storedPuts(rig)).toBe(0);
@@ -63,10 +64,10 @@ describe('with the picture check on, a picture needs prints and a clean check', 
     expect(storedPuts(rig)).toBe(0);
   });
 
-  it('refuses a picture the fingerprint could not answer', async () => {
+  it('refuses a picture the reader could not answer', async () => {
     rig = await startRig({
       env: ON,
-      fingerprint: async () => ({ ok: false as const, reason: 'timeout' as const }),
+      reader: async () => ({ kind: 'no-answer' as const }),
       printsCheck: CHECKED.printsCheck,
     });
     expect((await put(rig, 'a.png', bytes.png(), 'image/png')).status).toBe(415);
@@ -146,7 +147,11 @@ describe("with the picture check off, the request path is today's", () => {
 
 describe('the picture check setting', () => {
   it('reads true as on and refuses any other value', () => {
-    const withSocket = { ...base(), STORAGE_GATEWAY_LOCAL_ANSWER_SOCKET: '/run/answer.sock' };
+    const withSocket = {
+      ...base(),
+      STORAGE_GATEWAY_LOCAL_ANSWER_SOCKET: '/run/answer.sock',
+      STORAGE_GATEWAY_PICTURE_READER_SOCKET: '/run/picture-reader/reader.sock',
+    };
     expect(loadConfig({ ...withSocket, STORAGE_GATEWAY_PICTURE_CHECK: 'true' }).pictureCheck).toBe(
       true
     );

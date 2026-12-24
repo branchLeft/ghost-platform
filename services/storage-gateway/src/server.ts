@@ -15,10 +15,11 @@ import type { TenantLimits } from './limits/index.js';
 import { createManagedListener, type ListenerOptions, type ManagedListener } from './listener.js';
 import { requestContext, type GatewayLog } from './logging.js';
 import { admitPicture } from './pictures/admit-picture.js';
-import { judgePrints, type Fingerprinter } from './pictures/judge-prints.js';
+import { judgePrints, type ReadGate } from './pictures/judge-prints.js';
 import type { PrintsCheck } from './pictures/prints.js';
 import type { RefusalCounters } from './pictures/refusals.js';
-import type { ReadGate } from './pictures/judge-prints.js';
+import type { ReaderCall } from './pictures/reader-client.js';
+import type { NoAnswerCounter } from './pictures/ask.js';
 import { refusal, refusalBody } from './refusal.js';
 import type { ReplayGuard } from './replay.js';
 import { contentTypeOf } from './kind-refusal.js';
@@ -45,15 +46,19 @@ export interface GatewayServerDeps {
    */
   readonly pictureCheck?: boolean;
   /**
-   * Fingerprints a picture's bytes (the reader's pool, reader/fingerprint-pool.ts).
+   * Asks the picture reader (a separate program, reader-client.ts) for a
+   * picture's prints. Used only when pictureCheck is on; absent while it is on, every picture is refused.
+   */
+  readonly reader?: ReaderCall;
+  /**
+   * Decides on a picture's prints (the safety service's answer, in start.ts).
    * Used only when pictureCheck is on; absent while it is on, every picture is refused.
    */
-  readonly fingerprint?: Fingerprinter;
-  /**
-   * Decides on a fingerprinted picture's prints (the safety service's answer, in
-   * start.ts). Used only when pictureCheck is on; absent while it is on, every picture is refused.
-   */
   readonly printsCheck?: PrintsCheck;
+  /** The time limit for one picture's whole check, in ms: reader, busy retries and safety questions. */
+  readonly pictureDeadlineMs?: number;
+  /** Reader requests that got no answer. */
+  readonly readerNoAnswer?: NoAnswerCounter;
   /** Every picture refusal is counted here in its own kind. Read by the owner's page; holds no picture detail. */
   readonly pictureCounts?: RefusalCounters;
   /** Caps the pictures held in memory for judgement at once; past it a picture is refused as queue-full. */
@@ -88,6 +93,8 @@ export interface GatewayServerDeps {
 
 export const BODY_METHODS: ReadonlySet<string> = new Set(['PUT', 'POST', 'PATCH']);
 export const XML = { 'content-type': 'application/xml' } as const;
+/** One picture's whole check (reader, busy retries, safety questions) may take this long; past it the upload is refused. */
+export const DEFAULT_PICTURE_DEADLINE_MS = 15_000;
 const SIGNED_PREFIX = 'AWS4-HMAC-SHA256 ';
 
 /** The signature a request holds in the replay guard, once it has claimed one. */
@@ -381,30 +388,24 @@ export function createGatewayHandler(
               contentType: req.headers['content-type'] ?? '',
             });
             if (!admitted) deps.pictureCounts?.count('unreadable');
-            // Judged while the source is still open: the fingerprint and the check read it here.
+            // Judged while the source is still open: the reader and the check read it here.
             if (admitted) {
               admitted =
-                (await judgePrints(
-                  opened.source,
-                  deps.fingerprint,
-                  deps.printsCheck,
-                  deps.pictureCounts,
-                  deps.pictureGate
-                )) === 'clean';
+                (await judgePrints(opened.source, {
+                  reader: deps.reader,
+                  check: deps.printsCheck,
+                  counts: deps.pictureCounts,
+                  readerNoAnswer: deps.readerNoAnswer,
+                  gate: deps.pictureGate,
+                  deadlineMs: deps.pictureDeadlineMs ?? DEFAULT_PICTURE_DEADLINE_MS,
+                  signal,
+                })) === 'clean';
             }
           } finally {
             await opened.close();
           }
           if (!admitted) {
-            deps.log.refusal({
-              event: 'request-refused',
-              code: 'picture-refused',
-              status: refusal('picture-refused').status,
-              method,
-              keyId: tenant.keyId,
-              folder: tenant.folder,
-              operation: route.operation,
-            });
+            // No log line for a picture refusal: a line would pair a folder with a match. The counters are the record.
             return refuse('picture-refused', { ...known, ...sized });
           }
         }

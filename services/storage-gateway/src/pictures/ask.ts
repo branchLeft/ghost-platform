@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createConnection } from 'node:net';
-import type { ServiceLogEntry } from '../logging.js';
 import type { RefusalCounters, RefusalKind } from './refusals.js';
+import type { Print } from './prints.js';
 
 /**
  * Asks the safety service on this server whether a picture's fingerprints are
@@ -9,38 +9,42 @@ import type { RefusalCounters, RefusalKind } from './refusals.js';
  * repository (`src/local-answer.md`, version 1): one JSON line over a Unix
  * socket, one JSON line back, then the connection closes.
  *
- * Only `clean` lets a picture through. Every other outcome refuses it, and
- * the caller gets the same answer, `refused`, whatever the cause:
- *   - `listed` and `cannot-answer` are refused, as the contract says;
+ * A question carries at most MAX_FRAMES frames. The caller asks a longer
+ * picture in several questions and stops at the first refusal.
+ *
+ * Only `clean` lets a picture through. Every other outcome refuses it:
+ *   - `listed` is refused with no count and no log line;
+ *   - `cannot-answer` is refused and counted in its own kind;
  *   - no socket, a refused connection, a cut connection, a time limit, a
  *     malformed or oversized answer, and an answer to another question are
- *     refused as "no answer".
+ *     "no answer": refused, and counted once on the no-answer counter.
+ *   - the upload was given up (the signal aborted): refused, and counted nowhere.
  * Nothing is retried and no answer is cached, so a "listed" can never become a
  * "clean" on a second ask.
- *
- * What the owner's page may read: `NoAnswerCounter`, which counts only
- * questions that got no answer at all (a service that is down, slow, cut or
- * speaking nonsense). It holds no name, folder, hash or request number, and it
- * never counts `listed`, and no metric changes because of a match. The per-picture
- * log line is the same for every outcome, and so is the refusal. One limit remains:
- * the counter is for the page's totals, not for a picture's record. And the time to a refusal is the service's own time for an answer,
- * and the time limit for no answer, so a fast refusal and a slow one differ.
- * Padding every answer to the time limit would cost every upload that much.
  */
 
 /** One frame of a picture: its PDQ fingerprint (canonical base64 of 32 bytes) and its quality, 0 to 100. */
-export interface FramePrint {
-  readonly hash: string;
-  readonly quality: number;
-}
+export type FramePrint = Print;
 
-/** The check the upload path will call. Resolves `clean` only when the service says every frame is allowed. */
-export type PictureSafetyCheck = (prints: readonly FramePrint[]) => Promise<'clean' | 'refused'>;
+/** Most frames one question carries. */
+export const MAX_FRAMES = 32;
 
-/** The metric name the owner's page reads: questions that got no answer. */
-export const NO_ANSWER_METRIC = 'picture_safety_no_answer_total';
+/**
+ * The check the upload path calls. Resolves `clean` only when the service says
+ * every frame in the question is allowed. The signal ends the wait when the
+ * upload is given up or its time limit passes.
+ */
+export type PictureSafetyCheck = (
+  prints: readonly FramePrint[],
+  signal: AbortSignal
+) => Promise<'clean' | 'refused'>;
 
-/** Counts questions that got no answer. Holds no value from a question or an answer. */
+/** The metric the owner's page reads: questions to the safety service that got no answer. */
+export const NO_ANSWER_METRIC = 'safety_no_answer';
+/** The metric the owner's page reads: reader requests that got no answer. */
+export const READER_NO_ANSWER_METRIC = 'reader_no_answer';
+
+/** Counts no-answers. Holds no value from a question or an answer. */
 export interface NoAnswerCounter {
   increment(): void;
   value(): number;
@@ -63,15 +67,13 @@ export interface AskOptions {
   readonly socketPath: string;
   /** Time from sending the question to the answer. Past it, the answer is no answer. Keep a little over the service's own deadline. */
   readonly timeoutMs: number;
+  /** Questions that got no answer. Counted once, in no refusal kind. */
   readonly counter: NoAnswerCounter;
-  /** The technical refusals are counted here in their own kind: cannot-answer, timeout or service-error. A match is not counted. */
+  /** A "cannot-answer" refusal is counted here in its own kind. A match is not counted. */
   readonly counts?: RefusalCounters;
-  /** Writes the same line for every outcome: it names no request, hash, count or reason. */
-  readonly log: { service(entry: ServiceLogEntry): void };
 }
 
 const VERSION = 1;
-const MAX_FRAMES = 32;
 const MAX_QUALITY = 100;
 const MAX_QUESTION_BYTES = 16384;
 /** An answer is about 120 bytes; anything longer is not one. */
@@ -93,35 +95,38 @@ interface Reply {
   readonly verdict: 'clean' | 'refused';
   /** True only when no answer to this question arrived at all. */
   readonly noAnswer: boolean;
-  /** The refusal's kind, for the counters. Absent for clean. */
+  /** The refusal's kind, for the counters. Absent for clean and for a match. */
   readonly kind?: RefusalKind;
 }
 
 const CLEAN: Reply = { verdict: 'clean', noAnswer: false };
-// A match is refused without a count: no metric may change because of one.
 const LISTED: Reply = { verdict: 'refused', noAnswer: false };
 const CANNOT_ANSWER: Reply = { verdict: 'refused', noAnswer: false, kind: 'cannot-answer' };
-const TIMED_OUT: Reply = { verdict: 'refused', noAnswer: true, kind: 'timeout' };
-const SERVICE_ERROR: Reply = { verdict: 'refused', noAnswer: true, kind: 'service-error' };
+const NO_ANSWER: Reply = { verdict: 'refused', noAnswer: true };
+const GIVEN_UP: Reply = { verdict: 'refused', noAnswer: false };
 const UNREADABLE: Reply = { verdict: 'refused', noAnswer: false, kind: 'unreadable' };
 
 /** Builds the check the upload path calls. Never rejects: every failure is a `refused`. */
 export function askSafetyService(options: AskOptions): PictureSafetyCheck {
-  return async (prints) => {
+  return async (prints, signal) => {
     let reply: Reply;
     try {
-      reply = await ask(options, prints);
+      reply = await ask(options, prints, signal);
     } catch {
-      reply = SERVICE_ERROR;
+      reply = NO_ANSWER;
     }
-    options.log.service({ event: 'service', message: 'picture safety check ran' });
     if (reply.noAnswer) options.counter.increment();
-    if (reply.kind !== undefined) options.counts?.count(reply.kind);
+    else if (reply.kind !== undefined) options.counts?.count(reply.kind);
     return reply.verdict;
   };
 }
 
-function ask(options: AskOptions, prints: readonly FramePrint[]): Promise<Reply> {
+function ask(
+  options: AskOptions,
+  prints: readonly FramePrint[],
+  signal: AbortSignal
+): Promise<Reply> {
+  if (signal.aborted) return Promise.resolve(GIVEN_UP);
   const question = buildQuestion(prints);
   // A question the contract would refuse is not sent. It is refused here, and it is not a service fault.
   if (question === undefined) return Promise.resolve(UNREADABLE);
@@ -133,11 +138,14 @@ function ask(options: AskOptions, prints: readonly FramePrint[]): Promise<Reply>
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
       socket.destroy();
       resolve(reply);
     };
-    const noAnswer = (): void => finish(SERVICE_ERROR);
-    const timer = setTimeout(() => finish(TIMED_OUT), options.timeoutMs);
+    const noAnswer = (): void => finish(NO_ANSWER);
+    const onAbort = (): void => finish(GIVEN_UP);
+    const timer = setTimeout(() => finish(NO_ANSWER), options.timeoutMs);
+    signal.addEventListener('abort', onAbort, { once: true });
     socket.on('connect', () => socket.write(question.text));
     socket.on('error', noAnswer);
     socket.on('close', noAnswer);
@@ -185,30 +193,29 @@ function readAnswer(line: string, request: string): Reply {
   try {
     payload = JSON.parse(line);
   } catch {
-    return SERVICE_ERROR;
+    return NO_ANSWER;
   }
-  if (typeof payload !== 'object' || payload === null || Array.isArray(payload))
-    return SERVICE_ERROR;
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return NO_ANSWER;
   const fields = payload as Record<string, unknown>;
   const keys = Object.keys(fields);
-  if (fields.v !== VERSION || !keys.every((key) => ANSWER_KEYS.has(key))) return SERVICE_ERROR;
+  if (fields.v !== VERSION || !keys.every((key) => ANSWER_KEYS.has(key))) return NO_ANSWER;
 
   if (fields.answer === 'clean' || fields.answer === 'listed') {
-    if (keys.includes('reason')) return SERVICE_ERROR;
+    if (keys.includes('reason')) return NO_ANSWER;
   } else if (fields.answer === 'cannot-answer') {
-    if (typeof fields.reason !== 'string' || !REASONS.has(fields.reason)) return SERVICE_ERROR;
+    if (typeof fields.reason !== 'string' || !REASONS.has(fields.reason)) return NO_ANSWER;
   } else {
-    return SERVICE_ERROR;
+    return NO_ANSWER;
   }
 
   if (keys.includes('request')) {
-    if (fields.request !== request) return SERVICE_ERROR;
+    if (fields.request !== request) return NO_ANSWER;
   } else if (
     fields.answer !== 'cannot-answer' ||
     (fields.reason !== 'busy' && fields.reason !== 'refused')
   ) {
     // Only a busy or refused answer may leave out the request number, as the contract says.
-    return SERVICE_ERROR;
+    return NO_ANSWER;
   }
 
   if (fields.answer === 'clean') return CLEAN;
