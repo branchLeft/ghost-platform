@@ -37,19 +37,19 @@ old image against migrated data, which is the operation nobody had run.
 Every one of these is recorded once. `new-boots` and `data-intact` are the gate: red
 refuses the candidate. The other seven are the rollback test: red is a warning.
 
-| Check                   | Class    | Red when                                                                 |
-| ----------------------- | -------- | ------------------------------------------------------------------------ |
-| `new-boots`             | gate     | the new image does not serve, or cannot take a first write               |
-| `data-intact`           | gate     | through the new image, the seed post or its own is missing or not served |
-| `schema-contract`       | rollback | the migrated database breaks the old image's schema (below)              |
-| `old-boots-on-migrated` | rollback | the old image does not answer 200 on the migrated database               |
-| `session-survives`      | rollback | an owner session opened before the upgrade no longer authenticates       |
-| `sign-in`               | rollback | a fresh owner sign-in fails                                              |
-| `old-reads-data`        | rollback | through the old image, either post is missing or does not render         |
-| `publish`               | rollback | a post published on the old image does not render                        |
+| Check                   | Class    | Red when                                                                       |
+| ----------------------- | -------- | ------------------------------------------------------------------------------ |
+| `new-boots`             | gate     | the new image does not serve, or cannot take a first write                     |
+| `data-intact`           | gate     | through the new image, the seed post or its own is missing or not served       |
+| `schema-contract`       | rollback | the migrated database breaks the old image's schema (below)                    |
+| `old-boots-on-migrated` | rollback | the old image does not answer 200 on the migrated database                     |
+| `session-survives`      | rollback | an owner session opened before the upgrade no longer authenticates             |
+| `sign-in`               | rollback | a fresh owner sign-in fails                                                    |
+| `old-reads-data`        | rollback | through the old image, either post is missing or does not render               |
+| `publish`               | rollback | a post published on the old image does not render                              |
 | `member-create`         | rollback | a member cannot be created (created by the admin API, not a visitor's sign-up) |
-| `upload-picture`        | rollback | a picture uploaded on the old image does not serve (HTTP 200)           |
-| `integration-create`    | rollback | an integration cannot be created on the old image                        |
+| `upload-picture`        | rollback | a picture uploaded on the old image does not serve (HTTP 200)                  |
+| `integration-create`    | rollback | an integration cannot be created on the old image                              |
 
 `data-intact` is a gate because lost data after an upgrade is broken behaviour,
 not a missing way back. It reads through the new image, so whether data was lost

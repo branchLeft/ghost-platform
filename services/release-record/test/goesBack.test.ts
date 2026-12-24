@@ -7,7 +7,14 @@ import type { CliIo } from '../src/cli.ts';
 import { goesBackToFromProof } from '../src/goesBackTo.ts';
 import { readReleaseRecord, signRecord } from '../src/envelope.ts';
 import { checkRecord, encodePayload } from '../src/record.ts';
-import { RECORD, RECORD_KEY, TENANT_DIGEST, newKeyPair, payloadOf, tamperPayload } from './helpers.ts';
+import {
+  RECORD,
+  RECORD_KEY,
+  TENANT_DIGEST,
+  newKeyPair,
+  payloadOf,
+  tamperPayload,
+} from './helpers.ts';
 
 const keys = newKeyPair();
 const privatePem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -39,12 +46,18 @@ function reportFile(content: unknown): string {
 function signArgs(outDir: string, reports: string[], switchOn = true): string[] {
   const args = [
     'sign',
-    '--ghost-version', 'v6.66.0',
-    '--image', `ghost-tenant=${TENANT_DIGEST}`,
-    '--image', `drain-sidecar=sha256:${'b'.repeat(64)}`,
-    '--release-notes-url', 'https://github.com/TryGhost/Ghost/releases/tag/v6.66.0',
-    '--accepted-at', '2026-12-03T10:15:00Z',
-    '--out-dir', outDir,
+    '--ghost-version',
+    'v6.66.0',
+    '--image',
+    `ghost-tenant=${TENANT_DIGEST}`,
+    '--image',
+    `drain-sidecar=sha256:${'b'.repeat(64)}`,
+    '--release-notes-url',
+    'https://github.com/TryGhost/Ghost/releases/tag/v6.66.0',
+    '--accepted-at',
+    '2026-12-03T10:15:00Z',
+    '--out-dir',
+    outDir,
   ];
   for (const report of reports) args.push('--rollback-report', report);
   if (switchOn) args.push('--write-goes-back-to');
@@ -60,7 +73,11 @@ function sign(reports: string[], exit: number | undefined, dir: string, switchOn
     err: (l) => err.push(l),
     verifyProof: () => exit,
   };
-  const code = runCli(signArgs(dir, reports, switchOn), { RELEASE_RECORD_SIGNING_KEY: privatePem }, io);
+  const code = runCli(
+    signArgs(dir, reports, switchOn),
+    { RELEASE_RECORD_SIGNING_KEY: privatePem },
+    io
+  );
   const file = out.find((l) => l.startsWith('file='))?.slice('file='.length);
   const text = file === undefined ? '' : readFileSync(file, 'utf8');
   return { code, out, err, text };
@@ -71,7 +88,10 @@ describe('the writer names the digests a clean proof of this tenant image proves
     const dir = join(root, 'filled');
     const result = sign([reportFile(proofReport())], 0, dir);
     expect(result.code).toBe(0);
-    const read = readReleaseRecord(result.text, { trustedKeys: [keys.publicKey], objectKey: RECORD_KEY });
+    const read = readReleaseRecord(result.text, {
+      trustedKeys: [keys.publicKey],
+      objectKey: RECORD_KEY,
+    });
     expect(read.ok).toBe(true);
     if (read.ok) expect(read.record.goesBackTo).toEqual([OLD_DIGEST]);
   });
@@ -99,14 +119,30 @@ describe('the writer names the digests a clean proof of this tenant image proves
 
   it.each([
     ['a red proof: the verifier refuses it', proofReport({ outcome: 'refused', ok: false }), 2],
-    ['a warned proof: the rollback route is red', proofReport({ outcome: 'warned', warnings: [{ check: 'publish' }] }), 0],
+    [
+      'a warned proof: the rollback route is red',
+      proofReport({ outcome: 'warned', warnings: [{ check: 'publish' }] }),
+      0,
+    ],
     ['a proof the verifier does not accept', proofReport(), 2],
     ['a proof the verifier could not run', proofReport(), undefined],
-    ['a proof of another tenant image', proofReport({ new: { ref: `ghost-tenant:6.66.0@sha256:${'d'.repeat(64)}` } }), 0],
-    ['a proof whose old image is the release itself', proofReport({ old: { ref: `ghost-tenant:6.66.0@${TENANT_DIGEST}` } }), 0],
-    ['a proof with a digest that is not sha256', proofReport({ old: { ref: 'ghost:6.78.0-alpine' } }), 0],
+    [
+      'a proof of another tenant image',
+      proofReport({ new: { ref: `ghost-tenant:6.66.0@sha256:${'d'.repeat(64)}` } }),
+      0,
+    ],
+    [
+      'a proof whose old image is the release itself',
+      proofReport({ old: { ref: `ghost-tenant:6.66.0@${TENANT_DIGEST}` } }),
+      0,
+    ],
+    [
+      'a proof with a digest that is not sha256',
+      proofReport({ old: { ref: 'ghost:6.78.0-alpine' } }),
+      0,
+    ],
   ])('leaves the digest out for %s', (_name, report, exit) => {
-    const dir = join(root, `omit-${seq += 1}`);
+    const dir = join(root, `omit-${(seq += 1)}`);
     const result = sign([reportFile(report)], exit, dir);
     expect(result.code).toBe(0);
     expect(payloadOf(result.text)).not.toContain('goesBackTo');
@@ -167,7 +203,11 @@ describe('the field is part of the signed bytes and the reader checks it', () =>
 
 describe('goesBackToFromProof, the rule alone', () => {
   it('names the old digest only for a clean verified proof of this tenant image', () => {
-    expect(goesBackToFromProof(proofReport(), { tenantDigest: TENANT_DIGEST, verifierExit: 0 })).toEqual([OLD_DIGEST]);
-    expect(goesBackToFromProof(proofReport(), { tenantDigest: TENANT_DIGEST, verifierExit: undefined })).toEqual([]);
+    expect(
+      goesBackToFromProof(proofReport(), { tenantDigest: TENANT_DIGEST, verifierExit: 0 })
+    ).toEqual([OLD_DIGEST]);
+    expect(
+      goesBackToFromProof(proofReport(), { tenantDigest: TENANT_DIGEST, verifierExit: undefined })
+    ).toEqual([]);
   });
 });

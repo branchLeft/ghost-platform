@@ -38,11 +38,7 @@ const oldSchema = {
   },
 };
 // The tables every Ghost has, in every database row set below.
-const CORE_ROWS = [
-  col('posts', 'id', req),
-  col('users', 'id', req),
-  col('settings', 'id', req),
-];
+const CORE_ROWS = [col('posts', 'id', req), col('users', 'id', req), col('settings', 'id', req)];
 const unmigratedRows = [
   ...CORE_ROWS,
   col('email_batches', 'id', req),
@@ -127,7 +123,12 @@ describe('what else breaks the old code', () => {
     // The shape of Ghost's brute table: the schema file gives no nullable key and
     // the database column is not null from the start. A check that read the
     // schema file alone called every such column a finding on an unchanged image.
-    const brute = { brute: { key: {}, count: {} }, posts: { id: {} }, users: { id: {} }, settings: { id: {} } };
+    const brute = {
+      brute: { key: {}, count: {} },
+      posts: { id: {} },
+      users: { id: {} },
+      settings: { id: {} },
+    };
     const rows = [...CORE_ROWS, col('brute', 'key', req), col('brute', 'count', req)];
     assert.deepEqual(checkContract(brute, rows, rows), []);
   });
@@ -229,8 +230,14 @@ describe('the old image output', () => {
   });
 
   it('reads the tables when the module names them at the top and again under default', () => {
-    const both = { schema: { ...tables, default: tables }, inDevelopmentModule: topLevel.inDevelopmentModule };
-    assert.deepEqual(parseOldSchemaOutput(out(both)), { tables: both.schema, inDevelopment: devList });
+    const both = {
+      schema: { ...tables, default: tables },
+      inDevelopmentModule: topLevel.inDevelopmentModule,
+    };
+    assert.deepEqual(parseOldSchemaOutput(out(both)), {
+      tables: both.schema,
+      inDevelopment: devList,
+    });
   });
 
   it('reads an image with no in-development module as an empty list, and only then', () => {

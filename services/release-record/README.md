@@ -16,13 +16,13 @@ job that holds the signing key installs no package.
 Schema `release-record/v1`, checked in `src/record.ts`. The fields are fixed;
 a field this version does not know is refused, so a new field is a new schema.
 
-| Field             | Meaning                                                                                          |
-| ----------------- | ------------------------------------------------------------------------------------------------ |
-| `schema`          | `release-record/v1`.                                                                             |
-| `ghostVersion`    | The Ghost release the images carry, a plain tag such as `v6.66.0`.                               |
-| `images`          | Image name to its pushed digest, `sha256:` and 64 hex. Always holds `ghost-tenant`.              |
-| `releaseNotesUrl` | An https link, no credentials, no whitespace. Goes into the upgrade email.                       |
-| `acceptedAt`      | UTC, whole seconds, `2026-12-03T10:15:00Z`.                                                      |
+| Field             | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schema`          | `release-record/v1`.                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `ghostVersion`    | The Ghost release the images carry, a plain tag such as `v6.66.0`.                                                                                                                                                                                                                                                                                                                                                                 |
+| `images`          | Image name to its pushed digest, `sha256:` and 64 hex. Always holds `ghost-tenant`.                                                                                                                                                                                                                                                                                                                                                |
+| `releaseNotesUrl` | An https link, no credentials, no whitespace. Goes into the upgrade email.                                                                                                                                                                                                                                                                                                                                                         |
+| `acceptedAt`      | UTC, whole seconds, `2026-12-03T10:15:00Z`.                                                                                                                                                                                                                                                                                                                                                                                        |
 | `goesBackTo`      | Optional. A list (1 to 16, ascending, no repeats) of image digests a passed rollback proof showed this release can be sent back to. Written only by `cli.ts sign --write-goes-back-to --rollback-report FILE`, and only from a proof the verifier accepts clean (`outcome: accepted`), of this release's own tenant image. Absent otherwise. Signed with the rest: `encodePayload` in `src/record.ts` puts it in the signed bytes. |
 
 **Switch, off by default.** The writer names `goesBackTo` only when
@@ -48,14 +48,14 @@ hold is never stored beside a release: a listing of `release-records/v1/` for
 releases must read only the keys with no further `/` after the folder, and
 `release-records/v1/consent/` for holds. A hold moves no tenant.
 
-| Field             | Meaning                                                                  |
-| ----------------- | ------------------------------------------------------------------------ |
-| `schema`          | `release-consent-hold/v1`.                                               |
-| `ghostVersion`    | The Ghost release whose candidate was refused, a plain tag.              |
-| `fromVersion`     | The Ghost release the tenants run, a plain tag.                          |
-| `images`          | Image name to digest; always holds `ghost-tenant`, the attested digest.  |
-| `releaseNotesUrl` | An https link, no credentials, no whitespace.                            |
-| `heldAt`          | UTC, whole seconds.                                                      |
+| Field             | Meaning                                                                 |
+| ----------------- | ----------------------------------------------------------------------- |
+| `schema`          | `release-consent-hold/v1`.                                              |
+| `ghostVersion`    | The Ghost release whose candidate was refused, a plain tag.             |
+| `fromVersion`     | The Ghost release the tenants run, a plain tag.                         |
+| `images`          | Image name to digest; always holds `ghost-tenant`, the attested digest. |
+| `releaseNotesUrl` | An https link, no credentials, no whitespace.                           |
+| `heldAt`          | UTC, whole seconds.                                                     |
 
 Stored as `release-records/v1/consent/<ghostVersion>-<tenant image hex>.json`
 (`holdObjectKey`). Which route a digest took is not taken from the writer's

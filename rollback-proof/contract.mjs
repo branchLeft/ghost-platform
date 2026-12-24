@@ -24,7 +24,9 @@ export function schemaTablesOf(mod) {
   if (!isObject(mod)) throw new Error('the old image schema module is not an object');
   const tables = Object.hasOwn(mod, 'posts') ? mod : mod.default;
   if (!isObject(tables)) {
-    throw new Error('the old image schema module holds no tables, neither at the top nor under default');
+    throw new Error(
+      'the old image schema module holds no tables, neither at the top nor under default'
+    );
   }
   return tables;
 }
@@ -48,7 +50,9 @@ export function inDevelopmentOf(mod) {
     throw new Error('the in-development module exists but holds no IN_DEVELOPMENT_TABLES list');
   }
   if (list.length === 0) {
-    throw new Error('the in-development module holds an empty IN_DEVELOPMENT_TABLES list: the read is wrong');
+    throw new Error(
+      'the in-development module holds an empty IN_DEVELOPMENT_TABLES list: the read is wrong'
+    );
   }
   if (!list.every((name) => typeof name === 'string')) {
     throw new Error('the in-development list holds something that is not a table name');
@@ -95,7 +99,9 @@ export function expectedColumns(tables, inDevelopment = []) {
   }
   for (const core of CORE_TABLES) {
     if (!Object.hasOwn(tables, core)) {
-      throw new Error(`the old image schema lacks ${core}, a table every Ghost has: it was read from the wrong place`);
+      throw new Error(
+        `the old image schema lacks ${core}, a table every Ghost has: it was read from the wrong place`
+      );
     }
   }
   if (!Array.isArray(inDevelopment)) {

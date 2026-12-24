@@ -179,7 +179,13 @@ describe('a candidate the old image cannot serve is warned about, not refused', 
     assert.deepEqual(verifyReport(record, { oldImage: OLD, newImage: NEW }), []);
   });
 
-  for (const step of ['publish', 'member-create', 'sign-in', 'upload-picture', 'integration-create']) {
+  for (const step of [
+    'publish',
+    'member-create',
+    'sign-in',
+    'upload-picture',
+    'integration-create',
+  ]) {
     it(`warns about an old image whose ${step} step fails after the rollback`, async () => {
       const control = await run({ [OLD]: oldImage, [NEW]: { schema: oldSchema } });
       assert.equal(control.record.outcome, 'accepted', 'the control: no fault, no warning');

@@ -33,7 +33,10 @@ export interface CliIo {
    * Runs the rollback proof's own verifier on a report and returns its exit code.
    * Omitted in production: the default runs `rollback-proof/cli.mjs verify`.
    */
-  readonly verifyProof?: (reportFile: string, refs: { old: string; new: string }) => number | undefined;
+  readonly verifyProof?: (
+    reportFile: string,
+    refs: { old: string; new: string }
+  ) => number | undefined;
 }
 
 /** The proof's own verifier, run as its gate runs it. Undefined when it cannot run at all. */

@@ -109,12 +109,12 @@ function checkAcceptedAt(value: unknown): Checked<string> {
  * The digests a record says it goes back to. Strictly ascending, so there is one
  * spelling of the list; never the tenant image's own digest.
  */
-export function checkGoesBackTo(
-  value: unknown,
-  tenantDigest: string
-): Checked<readonly string[]> {
+export function checkGoesBackTo(value: unknown, tenantDigest: string): Checked<readonly string[]> {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_GOES_BACK_TO) {
-    return { ok: false, detail: `goesBackTo must hold 1 to ${MAX_GOES_BACK_TO} digests when present` };
+    return {
+      ok: false,
+      detail: `goesBackTo must hold 1 to ${MAX_GOES_BACK_TO} digests when present`,
+    };
   }
   let previous = '';
   for (const digest of value) {
@@ -137,7 +137,8 @@ export function checkRecord(value: unknown): Checked<ReleaseRecord> {
   if (!isPlainObject(value)) return { ok: false, detail: 'a record must be an object' };
   const keys = Object.keys(value).sort();
   const withOptional = [...RECORD_KEYS, GOES_BACK_TO].sort();
-  const isBase = keys.length === RECORD_KEYS.length && keys.every((key, i) => key === RECORD_KEYS[i]);
+  const isBase =
+    keys.length === RECORD_KEYS.length && keys.every((key, i) => key === RECORD_KEYS[i]);
   const isWithGoesBack =
     keys.length === withOptional.length && keys.every((key, i) => key === withOptional[i]);
   if (!isBase && !isWithGoesBack) {

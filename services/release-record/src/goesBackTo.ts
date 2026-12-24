@@ -44,7 +44,9 @@ function digestOf(side: unknown): string | undefined {
 }
 
 /** The refs a report was run with, for the verifier's own `--old` and `--new`. */
-export function refsOf(report: unknown): { readonly old: string; readonly new: string } | undefined {
+export function refsOf(
+  report: unknown
+): { readonly old: string; readonly new: string } | undefined {
   if (typeof report !== 'object' || report === null) return undefined;
   const fields = report as Record<string, unknown>;
   const oldRef = (fields['old'] as Record<string, unknown> | undefined)?.['ref'];
