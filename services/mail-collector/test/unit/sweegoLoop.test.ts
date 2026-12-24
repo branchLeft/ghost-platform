@@ -414,25 +414,23 @@ describe('collector loop with the Sweego client', () => {
       sweego.behaviour = () => new SweegoSubmissionError('unreachable');
       shim.enqueue(LOGIN('m-1'));
       start({ mx1, sweego });
-      // A 15 s budget, not the helper's 5 s: on a loaded CI runner the loop can
-      // be starved for seconds. The assertions below are unchanged.
-      await until(
-        () => {
-          shim.simulateLostAck();
-          return sweego.calls.length >= 2;
-        },
-        'a retry at sweego',
-        15_000
-      );
-      sweego.behaviour = () => undefined;
-      await until(
-        () => {
-          shim.simulateLostAck();
-          return acked().length === 1;
-        },
-        'acked',
-        15_000
-      );
+      await until(() => {
+        shim.simulateLostAck();
+        return sweego.calls.length >= 2;
+      }, 'a retry at sweego');
+      let accepted = 0;
+      sweego.behaviour = () => {
+        accepted += 1;
+        return undefined;
+      };
+      // `includes`, not a count of one: a lost ack offered between the claim and
+      // its ack is refused by the spool, and the collector rightly acks again.
+      await until(() => {
+        shim.simulateLostAck();
+        return acked().includes('m-1');
+      }, 'acked');
+      await settle();
+      expect(accepted).toBe(1);
       expect(mx1.calls).toEqual([]);
       expect(sweego.calls.every((id) => id === 'm-1')).toBe(true);
     });

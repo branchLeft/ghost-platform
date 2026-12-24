@@ -196,11 +196,19 @@ describe('collector loop with two sending targets', () => {
       }, 'a retry at sweego');
       expect(mx1.calls).toEqual([]);
       expect(acked()).toEqual([]);
-      sweego.behaviour = () => undefined;
+      let accepted = 0;
+      sweego.behaviour = () => {
+        accepted += 1;
+        return undefined;
+      };
+      // `includes`, not a count of one: a lost ack offered between the claim and
+      // its ack is refused by the spool, and the collector rightly acks again.
       await until(() => {
         shim.simulateLostAck();
-        return acked().length === 1;
+        return acked().includes('login-1');
       }, 'login acked through sweego');
+      await settle();
+      expect(accepted).toBe(1);
       expect(sweego.calls.at(-1)).toBe('login-1');
       expect(mx1.calls).toEqual([]);
       expect(health.consecutiveFailures).toBe(0);
