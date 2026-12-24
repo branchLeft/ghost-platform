@@ -115,12 +115,37 @@ function isOtherPicture(head: Buffer): boolean {
   if (at(0, '\x00\x00\x00\x0cjP  \r\n\x87\n')) return true; // JPEG 2000 file
   if (at(0, '\xff\x4f\xff\x51')) return true; // JPEG 2000 codestream
   if (at(0, 'II+\x00') || at(0, 'MM\x00+')) return true; // BigTIFF
-  if (at(4, 'ftyp') && head.length >= 16) {
-    const size = Math.min(head.readUInt32BE(0), head.length);
-    for (let i = 8; i + 4 <= size; i += 4) {
-      if (i === 12) continue; // the minor version, not a brand
-      if (OTHER_PICTURE_BRANDS.has(head.toString('latin1', i, i + 4))) return true;
-    }
+  if (at(4, 'ftyp') && head.length >= 8) return ftypHasOtherBrand(head);
+  return false;
+}
+
+/**
+ * The brands of an ftyp box at the head's start, judged by its size field: 0 runs to the end
+ * of the file, 1 carries a 64-bit size after the type, and 2 to 7 (or a 64-bit size under 16)
+ * is a malformed box, refused. Any other size reads the brands it covers.
+ */
+function ftypHasOtherBrand(head: Buffer): boolean {
+  const size32 = head.readUInt32BE(0);
+  let size: number;
+  let brandsAt: number;
+  if (size32 === 1) {
+    if (head.length < 16) return true;
+    const size64 = head.readBigUInt64BE(8);
+    if (size64 < 16n) return true;
+    size = size64 > BigInt(head.length) ? head.length : Number(size64);
+    brandsAt = 16;
+  } else if (size32 === 0) {
+    size = head.length;
+    brandsAt = 8;
+  } else if (size32 < 8) {
+    return true;
+  } else {
+    size = Math.min(size32, head.length);
+    brandsAt = 8;
+  }
+  for (let i = brandsAt; i + 4 <= size; i += 4) {
+    if (i === brandsAt + 4) continue; // the minor version, not a brand
+    if (OTHER_PICTURE_BRANDS.has(head.toString('latin1', i, i + 4))) return true;
   }
   return false;
 }
