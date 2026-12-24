@@ -32,7 +32,7 @@ migrations-new-since-the-pinned-tag classifier is `services/release-classifier`
 
 | Script                      | What it does                                                                                           | Exit                                       |
 | --------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
-| `fetch-ghost-migrations.mjs` | Fetches Ghost's `migrations/versions` at one release tag (blobless, shallow, sparse) and prints the commit. | 0 printed, 1 anything else                 |
+| `fetch-ghost-migrations.mjs` | Fetches Ghost's `migrations/versions` at one release tag (blobless, shallow, sparse) and prints `commit=` and `versions=`. `versions=` is the one of two known paths the tag holds (the path moved between v6.65.0 and v6.78.0); none or two is an error. | 0 printed, 1 anything else |
 | `build-predicate.mjs`       | Builds the predicate. An unreadable record is a consent predicate; input that cannot be recorded writes nothing. | 0 written (either route), 1 nothing written |
 | `check-predicate.mjs`       | The signing job's check on the file it is about to sign. Node built-ins only.                           | 0 accepted, 2 refused, 1 usage              |
 | `verify-promotion.mjs`      | Verifies the stored attestation the way a host will, through the API and the registry bundle, with the predicate type named; then requires a wrong signer to be refused for its identity. A read that did not come back is retried, five attempts. | 0 verified, 2 refused, 1 usage |
