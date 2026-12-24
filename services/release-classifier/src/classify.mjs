@@ -169,12 +169,14 @@ const MAX_SOURCE = 1_000_000;
 const DESTRUCTIVE_WORD = /^(?:drop|delete|del|remove|truncate|discard|wipe|purge|recreate)\w*$/i;
 
 // Visits every node of the tree, parent before child.
-function walk(node, visit) {
-  visit(node);
+// `dead` nodes are visited with inDead set, and so is everything under them.
+function walk(node, visit, dead = new Set(), inDead = false) {
+  const isDead = inDead || dead.has(node);
+  visit(node, isDead);
   for (const value of Object.values(node)) {
     for (const child of Array.isArray(value) ? value : [value]) {
       if (child !== null && typeof child === 'object' && typeof child.type === 'string') {
-        walk(child, visit);
+        walk(child, visit, dead, isDead);
       }
     }
   }
@@ -269,6 +271,114 @@ function helperAliases(program) {
   return aliases;
 }
 
+const isModuleExports = (n) =>
+  n?.type === 'MemberExpression' &&
+  !n.computed &&
+  isNamed(n.object, 'module') &&
+  isNamed(n.property, 'exports');
+// `exports.down` or `module.exports.down` as an assignment target.
+const isExportsDown = (l) =>
+  l?.type === 'MemberExpression' &&
+  !l.computed &&
+  isNamed(l.property, 'down') &&
+  (isNamed(l.object, 'exports') || isModuleExports(l.object));
+const isNamedDownFunction = (n) =>
+  (n?.type === 'FunctionExpression' || n?.type === 'FunctionDeclaration') && isNamed(n.id, 'down');
+
+// The undo expressions of a module's export value: a `down` property of an object, or a
+// `down` argument (a named function, or a name) of the call that builds the migration.
+// Each is added to `dead`. Anything else is not an undo and is read.
+function undoOfExport(value, dead) {
+  if (value?.type === 'ObjectExpression') {
+    for (const p of value.properties) {
+      if (p.type === 'Property' && keyOf(p) === 'down') dead.add(p.value);
+    }
+  } else if (value?.type === 'CallExpression') {
+    for (const a of value.arguments) {
+      if (isNamed(a, 'down') || isNamedDownFunction(a)) dead.add(a);
+      else if (a.type === 'ObjectExpression') undoOfExport(a, dead);
+    }
+  }
+}
+
+// The nodes that are not read as live code: the undo, and each top-level function that no
+// live code names. A top-level function runs only when named, so a helper that only the
+// undo names is not read; one that `up`, or any live code, names is read as before.
+// Only top-level forms are an undo, so a `down` nested in `up`, or a property named down
+// that is not the migration's export, is live.
+function deadRoots(program) {
+  const dead = new Set();
+  const bindings = new Map();
+  const bind = (name, node) => bindings.set(name, [...(bindings.get(name) ?? []), node]);
+  for (const s0 of program.body) {
+    const s = s0.type === 'ExportNamedDeclaration' && s0.declaration ? s0.declaration : s0;
+    if (s.type === 'FunctionDeclaration' && s.id) {
+      bind(s.id.name, s);
+      dead.add(s);
+    } else if (s.type === 'VariableDeclaration') {
+      for (const d of s.declarations) {
+        if (d.id.type === 'Identifier' && isFunction(d.init)) {
+          bind(d.id.name, d);
+          dead.add(d);
+        }
+      }
+    }
+    if (s0.type === 'ExportDefaultDeclaration') {
+      undoOfExport(s0.declaration, dead);
+    } else if (
+      s.type === 'ExpressionStatement' &&
+      s.expression.type === 'AssignmentExpression' &&
+      s.expression.operator === '='
+    ) {
+      const { left, right } = s.expression;
+      if (isExportsDown(left)) dead.add(right);
+      else if (isModuleExports(left)) undoOfExport(right, dead);
+    }
+  }
+  // Names read by live code, then by each function reached from one. A function is
+  // reached once; reaching it adds the names it reads.
+  const names = new Set();
+  liveNames(program, dead, names);
+  const seen = new Set(names);
+  const queue = [...names];
+  while (queue.length > 0) {
+    for (const node of bindings.get(queue.pop()) ?? []) {
+      if (!dead.has(node)) continue;
+      dead.delete(node);
+      const found = new Set();
+      liveNames(node, dead, found);
+      for (const f of found) {
+        if (!seen.has(f)) {
+          seen.add(f);
+          queue.push(f);
+        }
+      }
+    }
+  }
+  return dead;
+}
+
+// Identifiers that live code reads. A non-computed member name and a property key that is
+// not a shorthand are not reads. Dead nodes are not descended.
+function liveNames(node, dead, out) {
+  if (dead.has(node)) return;
+  if (node.type === 'Identifier') {
+    out.add(node.name);
+    return;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (node.type === 'MemberExpression' && !node.computed && key === 'property') continue;
+    if (node.type === 'Property' && !node.computed && key === 'key' && node.key !== node.value) {
+      continue;
+    }
+    for (const child of Array.isArray(value) ? value : [value]) {
+      if (child !== null && typeof child === 'object' && typeof child.type === 'string') {
+        liveNames(child, dead, out);
+      }
+    }
+  }
+}
+
 function scan(program, source) {
   const consts = constInits(program);
   const aliases = helperAliases(program);
@@ -286,8 +396,23 @@ function scan(program, source) {
   let foreign = false;
   let destructiveCall = false;
   let emptyDown = false;
+  const dead = deadRoots(program);
+  const noteNoop = (n) => {
+    const fn = downFunction(n);
+    if (isFunction(fn) && !fn.generator && fn.body.type === 'BlockStatement') {
+      if (fn.body.body.every((s) => s.type === 'EmptyStatement' || isLogCall(s))) emptyDown = true;
+    }
+  };
 
-  walk(program, (n) => {
+  walk(program, (n, inDead) => {
+    // Dead code (the undo) is read for the foreign-name refusal and the no-op rollback only.
+    if (inDead) {
+      if (n.type === 'Identifier' && /[^\x00-\x7f]|\\/.test(source.slice(n.start, n.end))) {
+        foreign = true;
+      }
+      noteNoop(n);
+      return;
+    }
     switch (n.type) {
       case 'Identifier':
         record(n.name);
@@ -366,11 +491,8 @@ function scan(program, source) {
       default:
         break;
     }
-    const fn = downFunction(n);
-    if (isFunction(fn) && !fn.generator && fn.body.type === 'BlockStatement') {
-      if (fn.body.body.every((s) => s.type === 'EmptyStatement' || isLogCall(s))) emptyDown = true;
-    }
-  });
+    noteNoop(n);
+  }, dead);
   return { found, foreign, noopRollback: destructiveCall && emptyDown };
 }
 
