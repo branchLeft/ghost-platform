@@ -76,10 +76,14 @@ test('the digest read and the dispatch run only when the pin changed', () => {
 test('the decision is made by the promote_baseline script over successful Promote candidate runs', () => {
   assert.match(
     text,
-    /gh run list --workflow promote-candidate\.yml --branch main --status success --limit 5/
+    /gh run list --workflow promote-candidate\.yml --branch main --status success --limit 100/
   );
   assert.match(text, /python3 scripts\/promote_baseline\.py --pin-line "\$head_pin"/);
-  assert.doesNotMatch(text, /promote-candidate-trigger\.yml --branch main --status success/);
+  assert.match(text, /--trigger-sha "\$last_sha"/);
+  assert.match(text, /-f "origin=promote-candidate-trigger"/);
+  // The trigger's own runs are read only for the fallback pin (--limit 1), never for the titled baseline.
+  assert.doesNotMatch(text, /promote-candidate-trigger\.yml --branch main --status success --limit [2-9]/);
+  assert.match(text, /promote-candidate-trigger\.yml --branch main --status success --limit 1 /);
 });
 
 test('the pin regex matches the Dockerfile on main today', () => {
