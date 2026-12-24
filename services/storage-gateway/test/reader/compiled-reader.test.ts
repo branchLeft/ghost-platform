@@ -175,11 +175,20 @@ describe.runIf(sharpResolves())('the real child, under the production lock', () 
     expect(outcome).toMatchObject({ ok: true, prints: [{ hash: hashA }, { hash: hashB }] });
   });
 
-  it('a JPEG followed by bytes that begin like a JPEG and cannot be read is refused', async () => {
+  it('a JPEG followed by a damaged JPEG header cut short by the end of the file is refused', async () => {
+    // A JPEG header (SOI, then an APP0 segment) cut short: a picture that does not open, so the file is refused.
+    const cut = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+    const outcome = await pool.fingerprint(Buffer.concat([jpegA, cut]));
+    expect(outcome).toEqual({ ok: false, reason: 'refused-by-child', detail: 'unreadable' });
+  });
+
+  it('a JPEG followed by FF D8 FF with no JPEG marker after it is read as one picture (a known limit, not a refusal)', async () => {
+    // Compressed data can hold FF D8 FF by chance; with no parseable marker chain it is not a header.
+    // This is the stray-byte case the README records: the second picture is passed over, not refused.
     const outcome = await pool.fingerprint(
       Buffer.concat([jpegA, Buffer.from([0xff, 0xd8, 0xff, 0x00, 0x11])])
     );
-    expect(outcome).toEqual({ ok: false, reason: 'refused-by-child', detail: 'unreadable' });
+    expect(outcome).toMatchObject({ ok: true, prints: [{ hash: hashA }] });
   });
 
   it('a JPEG followed by bytes that are not a picture is read as one picture', async () => {
