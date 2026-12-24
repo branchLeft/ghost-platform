@@ -461,95 +461,100 @@ function scan(program, source) {
     }
   };
 
-  walk(program, (n, inDead) => {
-    // Dead code (the undo) is read for the foreign-name refusal and the no-op rollback only.
-    if (inDead) {
-      if (n.type === 'Identifier' && /[^\x00-\x7f]|\\/.test(source.slice(n.start, n.end))) {
-        foreign = true;
+  walk(
+    program,
+    (n, inDead) => {
+      // Dead code (the undo) is read for the foreign-name refusal and the no-op rollback only.
+      if (inDead) {
+        if (n.type === 'Identifier' && /[^\x00-\x7f]|\\/.test(source.slice(n.start, n.end))) {
+          foreign = true;
+        }
+        noteNoop(n);
+        return;
+      }
+      switch (n.type) {
+        case 'Identifier':
+          record(n.name);
+          if (n.name.toLowerCase() === 'truncate') found.destructive.add('raw-truncate');
+          if (n.name === 'del') {
+            if (bareDel.has(n)) found.contracting.add('data-delete');
+            else found.destructive.add('del-with-argument');
+          }
+          // A non-ASCII or escaped identifier is not read: the file routes to refusal.
+          if (/[^\x00-\x7f]|\\/.test(source.slice(n.start, n.end))) foreign = true;
+          break;
+        case 'UnaryExpression':
+          if (n.operator === 'delete') {
+            record('delete');
+            if (n.argument.type === 'ParenthesizedExpression') destructiveCall = true;
+          }
+          break;
+        case 'FunctionDeclaration':
+        case 'FunctionExpression':
+          if (destructiveName(n.id)) destructiveCall = true;
+          break;
+        case 'Literal':
+          if (typeof n.value === 'string') {
+            for (const r of SQL_RULES) if (r.pattern.test(n.value)) found.destructive.add(r.name);
+          }
+          break;
+        case 'TemplateElement': {
+          const text = n.value.cooked ?? n.value.raw;
+          for (const r of SQL_RULES) if (r.pattern.test(text)) found.destructive.add(r.name);
+          break;
+        }
+        case 'Property': {
+          const k = n.key;
+          if (n.method && !n.computed && destructiveName(k)) destructiveCall = true;
+          const named = isNamed(k, FLAG_KEY) || (isString(k) && k.value === FLAG_KEY);
+          if (named && n.value.type === 'Literal' && n.value.value === true) {
+            found.irreversible.add('flag');
+          }
+          break;
+        }
+        case 'CallExpression':
+        case 'NewExpression': {
+          const c = n.callee;
+          const prop = c.type === 'MemberExpression' && !c.computed ? c.property : c;
+          if (destructiveName(prop)) destructiveCall = true;
+          const exported =
+            prop.type === 'Identifier' ? (aliases.get(prop.name) ?? prop.name) : null;
+          if (
+            n.type === 'CallExpression' &&
+            exported === ADD_COLUMN &&
+            addsRequiredColumn(n, consts)
+          ) {
+            found.schemaChange.add('add-required-column');
+          }
+          if (
+            c.type === 'MemberExpression' &&
+            !c.computed &&
+            !c.optional &&
+            !n.optional &&
+            isNamed(c.property, 'del') &&
+            n.arguments.length === 0
+          ) {
+            bareDel.add(c.property);
+          }
+          // A helper name spelled as the argument of `require` is a module, not data.
+          if (
+            n.type === 'CallExpression' &&
+            !n.optional &&
+            isNamed(prop, 'require') &&
+            n.arguments.length === 1 &&
+            isString(n.arguments[0])
+          ) {
+            record(n.arguments[0].value);
+          }
+          break;
+        }
+        default:
+          break;
       }
       noteNoop(n);
-      return;
-    }
-    switch (n.type) {
-      case 'Identifier':
-        record(n.name);
-        if (n.name.toLowerCase() === 'truncate') found.destructive.add('raw-truncate');
-        if (n.name === 'del') {
-          if (bareDel.has(n)) found.contracting.add('data-delete');
-          else found.destructive.add('del-with-argument');
-        }
-        // A non-ASCII or escaped identifier is not read: the file routes to refusal.
-        if (/[^\x00-\x7f]|\\/.test(source.slice(n.start, n.end))) foreign = true;
-        break;
-      case 'UnaryExpression':
-        if (n.operator === 'delete') {
-          record('delete');
-          if (n.argument.type === 'ParenthesizedExpression') destructiveCall = true;
-        }
-        break;
-      case 'FunctionDeclaration':
-      case 'FunctionExpression':
-        if (destructiveName(n.id)) destructiveCall = true;
-        break;
-      case 'Literal':
-        if (typeof n.value === 'string') {
-          for (const r of SQL_RULES) if (r.pattern.test(n.value)) found.destructive.add(r.name);
-        }
-        break;
-      case 'TemplateElement': {
-        const text = n.value.cooked ?? n.value.raw;
-        for (const r of SQL_RULES) if (r.pattern.test(text)) found.destructive.add(r.name);
-        break;
-      }
-      case 'Property': {
-        const k = n.key;
-        if (n.method && !n.computed && destructiveName(k)) destructiveCall = true;
-        const named = isNamed(k, FLAG_KEY) || (isString(k) && k.value === FLAG_KEY);
-        if (named && n.value.type === 'Literal' && n.value.value === true) {
-          found.irreversible.add('flag');
-        }
-        break;
-      }
-      case 'CallExpression':
-      case 'NewExpression': {
-        const c = n.callee;
-        const prop = c.type === 'MemberExpression' && !c.computed ? c.property : c;
-        if (destructiveName(prop)) destructiveCall = true;
-        const exported = prop.type === 'Identifier' ? (aliases.get(prop.name) ?? prop.name) : null;
-        if (
-          n.type === 'CallExpression' &&
-          exported === ADD_COLUMN &&
-          addsRequiredColumn(n, consts)
-        ) {
-          found.schemaChange.add('add-required-column');
-        }
-        if (
-          c.type === 'MemberExpression' &&
-          !c.computed &&
-          !c.optional &&
-          !n.optional &&
-          isNamed(c.property, 'del') &&
-          n.arguments.length === 0
-        ) {
-          bareDel.add(c.property);
-        }
-        // A helper name spelled as the argument of `require` is a module, not data.
-        if (
-          n.type === 'CallExpression' &&
-          !n.optional &&
-          isNamed(prop, 'require') &&
-          n.arguments.length === 1 &&
-          isString(n.arguments[0])
-        ) {
-          record(n.arguments[0].value);
-        }
-        break;
-      }
-      default:
-        break;
-    }
-    noteNoop(n);
-  }, dead);
+    },
+    dead
+  );
   return { found, foreign, noopRollback: destructiveCall && emptyDown };
 }
 
