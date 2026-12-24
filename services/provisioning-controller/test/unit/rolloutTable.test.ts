@@ -552,3 +552,97 @@ describe('a busy site with a move open (review, finding 3)', () => {
     expect(d.skipped).toEqual([{ slug: 'a', reason: 'busy' }]);
   });
 });
+
+// Review of 05e8dd82: every open row past the limit is stopped, whatever its kind and the site's
+// state, and a stop is never cleared. Each cell is written out: kind × state × {under the limit,
+// past it}. A row that names its own stop keeps the name; the others are move-too-long.
+describe('every open row past the limit is stopped, whatever its kind and state (review, 05e8dd82)', () => {
+  const WHEN = { under: NOW - 99, past: NOW - 101 }; // elapsed 99 and 101 against a limit of 100
+  type Timing = keyof typeof WHEN;
+  const openRow = (kind: 'forward' | 'back', at: number): OpenMove =>
+    kind === 'back'
+      ? move({ kind: 'back', from: OLD, to: NEW, at, deployedAt: at })
+      : move({ at, deployedAt: at });
+
+  interface Cell {
+    readonly kind: 'forward' | 'back';
+    readonly state: 'ready' | 'busy' | 'sick' | 'gone';
+    readonly build: (open: OpenMove) => TableSite;
+    readonly under: Decision['stop'];
+    readonly past: Decision['stop'];
+  }
+  const CELLS: Cell[] = [
+    // A forward move on a ready site that runs "from": redeployed within the limit, stuck past it.
+    {
+      kind: 'forward',
+      state: 'ready',
+      build: (open) => site('a', { running: OLD, open }),
+      under: null,
+      past: { reason: 'move-too-long', site: 'a' },
+    },
+    {
+      kind: 'forward',
+      state: 'busy',
+      build: (open) => site('a', { status: 'busy', running: OLD, open }),
+      under: null,
+      past: { reason: 'move-too-long', site: 'a' },
+    },
+    // A forward move on a sick site that runs "to": waits within the limit, goes back past it.
+    {
+      kind: 'forward',
+      state: 'sick',
+      build: (open) => site('a', { running: NEW, health: 'unhealthy', open }),
+      under: null,
+      past: { reason: 'release-refused', site: 'a' },
+    },
+    {
+      kind: 'forward',
+      state: 'gone',
+      build: (open) => site('a', { status: 'erased', running: OLD, open }),
+      under: null,
+      past: null,
+    },
+    // A going-back on a ready site that runs the bad release: going back again, at once.
+    {
+      kind: 'back',
+      state: 'ready',
+      build: (open) => site('a', { running: NEW, open }),
+      under: { reason: 'release-refused', site: 'a' },
+      past: { reason: 'release-refused', site: 'a' },
+    },
+    {
+      kind: 'back',
+      state: 'busy',
+      build: (open) => site('a', { status: 'busy', running: OLD, open }),
+      under: null,
+      past: { reason: 'move-too-long', site: 'a' },
+    },
+    // A going-back on a sick site that runs "from": waits within the limit, sent-back-sick past it.
+    {
+      kind: 'back',
+      state: 'sick',
+      build: (open) => site('a', { running: OLD, health: 'unhealthy', open }),
+      under: null,
+      past: { reason: 'sent-back-sick', site: 'a' },
+    },
+    {
+      kind: 'back',
+      state: 'gone',
+      build: (open) => site('a', { status: 'erased', running: OLD, open }),
+      under: null,
+      past: null,
+    },
+  ];
+
+  for (const cell of CELLS) {
+    for (const timing of ['under', 'past'] as Timing[]) {
+      const expected = cell[timing];
+      it(`${cell.kind}, ${cell.state}, ${timing} the limit: stop ${expected === null ? 'none' : expected.reason}`, () => {
+        const open = openRow(cell.kind, WHEN[timing]);
+        const d = pass([cell.build(open)]);
+        expect(d.stop).toEqual(expected);
+        if (cell.state === 'gone') expect(d.closes).toEqual([{ slug: 'a', result: 'erased' }]);
+      });
+    }
+  }
+});

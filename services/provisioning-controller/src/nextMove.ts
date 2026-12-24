@@ -304,16 +304,18 @@ export function decide(input: DecideInput): Decision {
     setStop('unexpected-image', site.slug);
   }
 
-  // Every open move past the limit that no row above closes or sends back is stopped: nothing counts
-  // its attempts (a prepare that fails before its step, or a busy site that is never read), so it
-  // would say moving for good. The clock is the one the sick rows use: from the end of the deploy.
+  // Every open row (forward or going back, on any site, whatever its state) past the limit is stopped:
+  // nothing else counts its attempts or its sickness, so it would say moving for good. The clock is
+  // the one the rows use: from the end of the deploy, or from the step when that was never written.
+  // A row that closed, or waits inside its own limit, is not this. A stop a row already named keeps
+  // its name (setStop keeps the first stop), and a stop is never cleared.
   for (const site of sites) {
     const open = site.open;
-    if (open === null || open.kind !== 'move') continue;
-    if (now - (open.deployedAt ?? open.at) <= limit) continue;
+    if (open === null) continue;
     if (closes.some((c) => c.slug === site.slug)) continue;
     if (waitingSites.has(site.slug)) continue;
-    if (back !== null && back.kind === 'back' && back.site === site.slug) continue;
+    // Past the limit is strictly longer than it; at the limit exactly, the rows still have their say.
+    if (now - (open.deployedAt ?? open.at) <= limit) continue;
     setStop('move-too-long', site.slug);
   }
 
