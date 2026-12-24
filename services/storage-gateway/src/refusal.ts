@@ -93,12 +93,12 @@ const REFUSALS: Readonly<Record<RefusalCode, Refusal>> = {
   },
   'file-kind-refused': {
     code: 'file-kind-refused',
-    message: 'This kind of file cannot be stored. SVG and icon files are not accepted.',
+    message: 'Refused by the upload rule.',
     status: 403,
   },
   'picture-refused': {
     code: 'picture-refused',
-    message: 'THIS FILE CANNOT BE ACCEPTED AS A PICTURE: MESSAGE WORDING PENDING FROM THE OWNER.',
+    message: 'Refused by the upload rule.',
     status: 415,
   },
 };
