@@ -71,6 +71,9 @@ ROLE = "ORG_ACCOUNT_REMOVER"
 ROLE_PERMISSIONS = ["user.read", "user.delete"]
 GONE_LIMIT_MS = 10_000
 POLL_MS = 100
+SETTLE_SECONDS = 2
+# How long a sign-in is tried again after a restart, a rebuild or an upgrade.
+SIGN_IN_LIMIT_S = 120
 
 # Every column of every ordinary, partitioned and materialised table, with the
 # type facts classify_column needs. Views hold no rows of their own: not listed.
@@ -128,6 +131,16 @@ class Broke(Exception):
 class Reply:
     status: int
     data: Json
+
+    @property
+    def ok(self) -> bool:
+        """Any 2xx. A new session answers 201, most other calls 200."""
+        return 200 <= self.status < 300
+
+    @property
+    def why(self) -> str:
+        message = str(self.data.get("message", ""))[:160]
+        return f"HTTP {self.status}" + (f", {message}" if message else "")
 
 
 def _json_object(raw: bytes) -> Json:
@@ -367,7 +380,7 @@ class Trial:
         )
         user_id = str(reply.data.get("userId", ""))
         if not user_id:
-            raise Broke("login client user was not made")
+            raise Broke(f"login client user was not made ({reply.why})")
         membership = http(
             base,
             "POST",
@@ -376,7 +389,7 @@ class Trial:
             body={"userId": user_id, "roles": ["IAM_LOGIN_CLIENT"]},
         )
         if membership.status != 200:
-            raise Broke(f"login client membership answered {membership.status}")
+            raise Broke(f"login client membership: {membership.why}")
         pat = http(
             base,
             "POST",
@@ -386,7 +399,7 @@ class Trial:
         )
         token = str(pat.data.get("token", ""))
         if not token:
-            raise Broke("login client token was not made")
+            raise Broke(f"login client token was not made ({pat.why})")
         self.secrets_seen.append(token)
         self.login_tokens[base] = token
         return token
@@ -447,26 +460,26 @@ class Trial:
                 }
             },
         )
-        return reply.status == 200
+        return reply.ok
 
     # ----- setup -----------------------------------------------------------
 
     def setup(self) -> None:
         self.admin_token = self.token_file.read_text(encoding="utf-8").strip()
         self.secrets_seen.append(self.admin_token)
-        owner = http(self.base, "GET", "/auth/v1/orgs/me", self.admin_token)
+        owner = http(self.base, "GET", "/management/v1/orgs/me", self.admin_token)
         owner_id = (
             str(owner.data.get("org", {}).get("id", ""))
             if isinstance(owner.data.get("org"), dict)
             else ""
         )
         if owner.status != 200 or not owner_id:
-            raise Broke("the owner organisation was not found")
+            raise Broke(f"the owner organisation was not found ({owner.why})")
         self.org["owner"] = owner_id
         for name in ("customers", "other"):
             reply = self.admin("/management/v1/orgs", {"name": name})
             if reply.status != 200 or not reply.data.get("id"):
-                raise Broke(f"organisation {name} was not made ({reply.status})")
+                raise Broke(f"organisation {name} was not made ({reply.why})")
             self.org[name] = str(reply.data["id"])
         project = self.admin(
             "/management/v1/projects",
@@ -480,22 +493,22 @@ class Trial:
         )
         self.project = str(project.data.get("id", ""))
         if not self.project:
-            raise Broke("the trial project was not made")
+            raise Broke(f"the trial project was not made ({project.why})")
         role = self.admin(
             f"/management/v1/projects/{self.project}/roles",
             {"roleKey": "reader", "displayName": "reader"},
             org=self.org["owner"],
         )
         if role.status != 200:
-            raise Broke(f"role reader was not made ({role.status})")
+            raise Broke(f"role reader was not made ({role.why})")
         for name in ("customers", "other"):
             grant = self.admin(
                 f"/management/v1/projects/{self.project}/grants",
-                {"grantedOrgId": self.org[name], "roleKeys": []},
+                {"grantedOrgId": self.org[name], "roleKeys": ["reader"]},
                 org=self.org["owner"],
             )
             if not grant.data.get("grantId"):
-                raise Broke(f"project grant to {name} was not made")
+                raise Broke(f"project grant to {name} was not made ({grant.why})")
             self.grant[name] = str(grant.data["grantId"])
         app = self.admin(
             f"/management/v1/projects/{self.project}/apps/oidc",
@@ -518,7 +531,7 @@ class Trial:
         )
         self.client_id = str(app.data.get("clientId", ""))
         if not self.client_id:
-            raise Broke("the OIDC application was not made")
+            raise Broke(f"the OIDC application was not made ({app.why})")
         self.remover = self.machine("remover", "customers", "ORG_ACCOUNT_REMOVER")
         self.manager = self.machine("manager", "customers", "ORG_USER_MANAGER")
 
@@ -536,7 +549,7 @@ class Trial:
         )
         user_id = str(made.data.get("userId", ""))
         if not user_id:
-            raise Broke(f"machine user {name} was not made ({made.status})")
+            raise Broke(f"machine user {name} was not made ({made.why})")
         pat = self.admin(
             f"/management/v1/users/{user_id}/pats",
             {"expirationDate": "2030-01-01T00:00:00Z"},
@@ -544,7 +557,7 @@ class Trial:
         )
         token = str(pat.data.get("token", ""))
         if not token:
-            raise Broke(f"machine user {name} has no token")
+            raise Broke(f"machine user {name} has no token ({pat.why})")
         self.secrets_seen.append(token)
         member = self.admin(
             "/management/v1/orgs/me/members",
@@ -552,7 +565,7 @@ class Trial:
             org=self.org[org_name],
         )
         if member.status != 200:
-            raise Broke(f"membership of {name} in {org_name} answered {member.status}")
+            raise Broke(f"membership of {name} in {org_name}: {member.why}")
         return user_id, token
 
     def person(
@@ -579,7 +592,7 @@ class Trial:
         )
         user_id = str(made.data.get("userId", ""))
         if not user_id:
-            raise Broke(f"person {tag} was not made ({made.status})")
+            raise Broke(f"person {tag} was not made ({made.why})")
         if with_grant:
             grant = self.admin(
                 f"/management/v1/users/{user_id}/grants",
@@ -591,7 +604,7 @@ class Trial:
                 org=self.org[org_name],
             )
             if grant.status != 200:
-                raise Broke(f"grant for {tag} answered {grant.status}")
+                raise Broke(f"grant for {tag}: {grant.why}")
         return user_id, addr, secret
 
     def sign_in(self, base: str, user_id: str, secret: str) -> str:
@@ -645,8 +658,8 @@ class Trial:
                 }
             },
         )
-        if session.status != 200:
-            return f"refused at password session (HTTP {session.status})"
+        if not session.ok:
+            return f"refused at password session ({session.why})"
         callback = http(
             base,
             "POST",
@@ -659,8 +672,8 @@ class Trial:
                 }
             },
         )
-        if callback.status != 200:
-            return f"refused at callback (HTTP {callback.status})"
+        if not callback.ok:
+            return f"refused at callback ({callback.why})"
         callback_url = urllib.parse.urlparse(str(callback.data.get("callbackUrl", "")))
         code = dict(urllib.parse.parse_qsl(callback_url.query)).get("code", "")
         if not code:
@@ -690,6 +703,19 @@ class Trial:
                 )
         except urllib.error.HTTPError as error:
             return f"refused at token exchange (HTTP {error.code})"
+
+    def sign_in_patiently(self, base: str, user_id: str, secret: str) -> str:
+        """The first answer, and when that is a refusal the answer once it works
+        or the time is up. A service that rebuilds its tables is behind at first."""
+        started = time.monotonic()
+        first = self.sign_in(base, user_id, secret)
+        result = first
+        while result != "signed in" and time.monotonic() - started < SIGN_IN_LIMIT_S:
+            time.sleep(5)
+            result = self.sign_in(base, user_id, secret)
+        if result == first:
+            return result
+        return f"{result} after {int(time.monotonic() - started)} s (at first {first})"
 
     # ----- part A ----------------------------------------------------------
 
@@ -839,7 +865,7 @@ class Trial:
             ),
             (
                 "change address",
-                "POST",
+                "PUT",
                 f"/management/v1/users/{target}/email",
                 {"email": address("changed"), "isEmailVerified": True},
                 customers,
@@ -879,7 +905,20 @@ class Trial:
                 None,
                 other,
             ),
-            ("list organisations", "POST", "/management/v1/orgs/_search", {}, ""),
+            (
+                "list organisations",
+                "POST",
+                "/v2/organizations/_search",
+                {},
+                "",
+            ),
+            (
+                "list every organisation of the service",
+                "POST",
+                "/admin/v1/orgs/_search",
+                {},
+                "",
+            ),
             (
                 "read the machine user itself",
                 "GET",
@@ -895,16 +934,19 @@ class Trial:
                 owner,
             ),
         ]
+        time.sleep(SETTLE_SECONDS)
         for number, (label, method, path, body, org) in enumerate(calls, start=1):
             before = self.snapshot(target, target_pw, outsider)
             reply = http(self.base, method, path, token, org=org or None, body=body)
+            # The searches lag behind a write, so a change is given time to show.
+            time.sleep(SETTLE_SECONDS)
             after = self.snapshot(target, target_pw, outsider)
             changed = before != after
             note = " (path not found: not an answer)" if reply.status == 404 else ""
             extra = ""
             if label == "list people of other" and reply.status == 200:
                 extra = f"; {len(items(reply.data))} people listed"
-            if label == "list organisations" and reply.status == 200:
+            if label.startswith("list ") and "organisation" in label and reply.ok:
                 extra = f"; {len(items(reply.data))} organisations listed"
             self.answer(
                 f"{prefix}.{number}",
@@ -1146,11 +1188,16 @@ class Trial:
             )
             raise Broke(f"pg_restore into {db} exited {proc.returncode}: {tail}")
 
-    def blank_rows(self, rows: list[Json]) -> None:
-        """Blanks the personal values of each event row in one transaction."""
+    def blank_rows(self, rows: list[Json]) -> int:
+        """Blanks the personal values of each event row in one transaction, and
+        returns how many rows it changed. A row with nothing personal is left alone."""
         statements = ["BEGIN;"]
+        changed = 0
         for row in rows:
             cleaned = blank_payload(row["payload"])
+            if cleaned == row["payload"]:
+                continue
+            changed += 1
             statements.append(
                 f"UPDATE {EVENT_TABLE} SET {self.payload_column} = {sql_text(json.dumps(cleaned))}::jsonb "
                 f"WHERE instance_id = {sql_text(str(row['instance_id']))} "
@@ -1166,6 +1213,7 @@ class Trial:
             raise Broke(
                 f"the blanking write was refused: {redact(first[:200], self.stack.secrets() + self.secrets_seen)}"
             )
+        return changed
 
     def event_rows(self, user_id: str) -> list[Json]:
         text = self.stack.psql(
@@ -1202,7 +1250,7 @@ class Trial:
         person with a fresh address; do the removed person's events read; what
         errors since. The removed address is not used here (see B10)."""
         ready = is_ready(base)
-        control_result = self.sign_in(base, control[0], control[1])
+        control_result = self.sign_in_patiently(base, control[0], control[1])
         fresh = address("again")
         self.secrets_seen.append(fresh)
         made = self.admin(
@@ -1221,10 +1269,10 @@ class Trial:
             "POST",
             "/admin/v1/events/_search",
             self.admin_token,
-            body={"aggregateIds": [subject[0]]},
+            body={"aggregateId": subject[0], "limit": 100},
         )
         events_text = f"HTTP {events.status}" + (
-            f", {len(items(events.data))} event(s)" if events.status == 200 else ""
+            f", {len(items(events.data, 'events'))} event(s)" if events.ok else ""
         )
         self.answer(
             f"B4.{phase}",
@@ -1311,10 +1359,10 @@ class Trial:
         (self.scratch / "event-ids.json").write_text(json.dumps(ids), encoding="utf-8")
         since = datetime.now(UTC).isoformat(timespec="seconds")
         rows = self.event_rows(subject_id)
-        self.blank_rows(rows)
+        changed = self.blank_rows(rows)
         self.answer(
             "B3.blank",
-            f"blanked the personal values of {len(rows)} event row(s) of the removed person",
+            f"blanked the personal values in {changed} of the removed person's {len(rows)} event row(s)",
         )
         self.search_all("after-blank", values)
 
@@ -1413,7 +1461,7 @@ class Trial:
         self, subject: tuple[str, str, str], since: str, control: tuple[str, str]
     ) -> None:
         ready = is_ready(self.copy_base)
-        signed = self.sign_in(self.copy_base, control[0], control[1])
+        signed = self.sign_in_patiently(self.copy_base, control[0], control[1])
         self.answer(
             "B7.control",
             f"copy of the pre-blanking dump upgraded to v4.23.2: ready: {'yes' if ready else 'no'}; control sign-in: {signed}; error lines since start: {self.error_lines_of('zitadel-copy', since, subject)}",
@@ -1513,10 +1561,10 @@ class Trial:
         raw = json.loads((self.scratch / "event-ids.json").read_text(encoding="utf-8"))
         ids: list[Json] = [dict(entry) for entry in raw]
         rows = self.rows_by_ids(ids)
-        self.blank_rows(rows)
+        changed = self.blank_rows(rows)
         self.answer(
             "B8.blank",
-            f"blanked again from a list of {len(ids)} event id(s) kept outside the database; {len(rows)} row(s) read back",
+            f"blanked again from a list of {len(ids)} event id(s) kept outside the database; {len(rows)} row(s) read back, {changed} changed",
         )
         self.search_all("after-restore-blank", values)
 
@@ -1528,13 +1576,27 @@ class Trial:
         rules = self.stack.psql(
             "SELECT rulename FROM pg_rules WHERE schemaname = 'eventstore' AND tablename = 'events2' ORDER BY 1;"
         )
+        columns = self.stack.psql(
+            "SELECT string_agg(column_name, ', ' ORDER BY ordinal_position) FROM information_schema.columns "
+            "WHERE table_schema = 'eventstore' AND table_name = 'events2';"
+        ).strip()
         trig_names = [line for line in triggers.splitlines() if line.strip()]
         rule_names = [line for line in rules.splitlines() if line.strip()]
         self.answer(
             "B9",
             f"{EVENT_TABLE}: {len(trig_names)} user trigger(s) {trig_names or ''}, {len(rule_names)} rule(s) {rule_names or ''}; "
-            "no checksum, hash or signature over event rows in v4.19.4 (see the report for file and line)",
+            f"columns: {columns} (a checksum or signature over a row would need one)",
         )
+
+    def last_logs(self) -> None:
+        """What the service logged last, for a run that broke. Not an answer."""
+        proc = self.stack.compose(
+            "logs", "--no-color", "--tail", "25", "zitadel", check=False
+        )
+        text = proc.stdout.decode("utf-8", "replace")
+        hidden = [*self.stack.secrets(), *self.secrets_seen]
+        for line in redact(text, hidden).splitlines():
+            print(f"  log: {line[:400]}", flush=True)
 
     def finish(self) -> None:
         emit("")
@@ -1583,6 +1645,7 @@ def main() -> int:
     except Exception as error:  # noqa: BLE001 - a broken part must not stop the rest
         broke = True
         trial.answer("TRIAL.setup", f"trial broke ({type(error).__name__}): {error}")
+        trial.last_logs()
     else:
         # A part that breaks does not stop the next one: the job goes red at the end.
         for name, part in (("A", trial.part_a), ("B", trial.part_b)):
@@ -1594,6 +1657,7 @@ def main() -> int:
                 trial.answer(
                     f"TRIAL.{name}", f"trial broke ({type(error).__name__}): {error}"
                 )
+                trial.last_logs()
             trial.progress(f"part {name} ends")
     finally:
         trial.finish()

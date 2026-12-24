@@ -31,10 +31,10 @@ Part A: can the restricted machine user do its job and nothing more?
 - A1: it lists all people of the `customers` organisation, page by page.
 - A2: it removes one person with no grant.
 - A3: it removes five people and polls until each is gone from its search.
-- A4: it tries ten things it must not do (set a password, change an address,
+- A4: it tries eleven things it must not do (set a password, change an address,
   make a person, deactivate, add a member, list or remove people of another
-  organisation, list organisations, read or remove itself). After each one it
-  checks that nothing changed.
+  organisation, list organisations in two ways, read or remove itself). After
+  each one it checks that nothing changed.
 - A5: the same list with the built-in `ORG_USER_MANAGER` role, for comparison.
 - A6: only if A1 or A2 was refused, it tries one extra permission at a time to
   find the smallest addition that works.
@@ -53,7 +53,8 @@ Part B: what a removal leaves, and what blanking does.
 - B2: it takes a `pg_dump` of the database before any blanking.
 - B3: it blanks the personal values in the removed person's event rows, in one
   transaction, then searches again.
-- B4: it checks that the service answers, that the control person can sign in,
+- B4: it checks that the service answers, that the control person can sign in
+  (tried again for up to two minutes, with the time it took),
   that a new person with a fresh address can be made, that the removed person's
   events can be read, and how many error lines the log has since the blanking.
   The removed address is not used in B4.
@@ -69,8 +70,7 @@ Part B: what a removal leaves, and what blanking does.
   not contain the person B10 made.
 - B8: it restores the B2 dump into the v4.19.4 service, searches, blanks again
   from a list of event ids kept outside the database, and searches again.
-- B9: it lists the triggers and rules on the event table, and the source
-  question about checksums is answered in the report.
+- B9: it lists the triggers, the rules and the columns of the event table.
 
 ## Limits
 
