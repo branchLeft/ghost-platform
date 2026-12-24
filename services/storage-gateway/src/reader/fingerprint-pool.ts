@@ -15,7 +15,25 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { FingerprintOutcome, FingerprintFailure, Print } from '../pictures/prints.js';
+import type { Print } from '../pictures/prints.js';
+
+/** Why the pool could not give a file its prints. Each is a file's refusal or a no-answer, decided by the caller (server.ts). */
+export type FingerprintFailure =
+  | 'empty'
+  | 'too-large'
+  | 'queue-full'
+  | 'no-child'
+  | 'timeout'
+  | 'crashed'
+  | 'memory'
+  | 'bad-answer'
+  | 'closed'
+  | 'refused-by-child';
+
+/** One file's answer from the pool: every print of its pictures, or the reason it has none. */
+export type FingerprintOutcome =
+  | { readonly ok: true; readonly prints: readonly Print[] }
+  | { readonly ok: false; readonly reason: FingerprintFailure; readonly detail?: string };
 
 export interface PoolOptions {
   /** Files read at once. Default 2. */
@@ -33,9 +51,6 @@ export interface PoolOptions {
 }
 
 const DEFAULTS = { size: 2, queueLimit: 4, timeoutMs: 15_000 } as const;
-
-/** Most files the pool holds at once: the places being read and the places waiting. */
-export const POOL_HOLD_LIMIT = DEFAULTS.size + DEFAULTS.queueLimit;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HASH = /^[A-Za-z0-9+/]{43}=$/;
@@ -136,7 +151,7 @@ export function createFingerprintPool(options: PoolOptions = {}): FingerprintPoo
           return;
         }
         const outcome = answerOutcome(text.slice(0, newline));
-        settle(outcome.ok ? { ok: true, prints: outcome.prints, childPid: child.pid } : outcome);
+        settle(outcome);
       });
 
       const header = Buffer.alloc(4);

@@ -94,7 +94,7 @@ export interface GatewayServerDeps {
 export const BODY_METHODS: ReadonlySet<string> = new Set(['PUT', 'POST', 'PATCH']);
 export const XML = { 'content-type': 'application/xml' } as const;
 /** One picture's whole check (reader, busy retries, safety questions) may take this long; past it the upload is refused. */
-export const DEFAULT_PICTURE_DEADLINE_MS = 15_000;
+export const DEFAULT_PICTURE_DEADLINE_MS = 30_000;
 const SIGNED_PREFIX = 'AWS4-HMAC-SHA256 ';
 
 /** The signature a request holds in the replay guard, once it has claimed one. */

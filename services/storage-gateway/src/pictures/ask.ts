@@ -41,8 +41,6 @@ export type PictureSafetyCheck = (
 
 /** The metric the owner's page reads: questions to the safety service that got no answer. */
 export const NO_ANSWER_METRIC = 'safety_no_answer';
-/** The metric the owner's page reads: reader requests that got no answer. */
-export const READER_NO_ANSWER_METRIC = 'reader_no_answer';
 
 /** Counts no-answers. Holds no value from a question or an answer. */
 export interface NoAnswerCounter {

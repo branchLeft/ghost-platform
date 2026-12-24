@@ -77,10 +77,13 @@ export async function judgePrints(
   if (kind === null || !RASTER.has(kind)) return 'clean';
   if (options.reader === undefined || options.check === undefined) return refuse('service-error');
   if (source.size > MAX_FINGERPRINT_BYTES) return refuse('too-large');
-  if (options.gate !== undefined && !options.gate.enter()) return refuse('queue-full');
   const deadline = AbortSignal.timeout(options.deadlineMs);
   const signal =
     options.signal === undefined ? deadline : AbortSignal.any([options.signal, deadline]);
+  if (options.gate !== undefined && !(await enterGate(options.gate, options, signal))) {
+    // Given up by the upload: nothing is counted. Past the picture's time limit: queue-full.
+    return options.signal?.aborted ? 'refused' : refuse('queue-full');
+  }
   try {
     const bytes = await source.read(0, source.size);
     if (bytes.length !== source.size) return refuse('unreadable');
@@ -91,7 +94,25 @@ export async function judgePrints(
     }
     return await checkPrints(read.prints, options, signal);
   } finally {
-    options.gate?.leave();
+    if (options.gate !== undefined) options.gate.leave();
+  }
+}
+
+/**
+ * Takes a place in the gate, waiting for one inside the picture's time limit, as the reader's
+ * busy answer is waited for. A place is taken before the picture is read, so the gate still
+ * bounds the pictures held in memory; a waiting upload holds no picture.
+ */
+async function enterGate(
+  gate: ReadGate,
+  options: JudgeOptions,
+  signal: AbortSignal
+): Promise<boolean> {
+  const retryMs = options.busyRetryMs ?? DEFAULT_BUSY_RETRY_MS;
+  for (;;) {
+    if (gate.enter()) return true;
+    if (signal.aborted) return false;
+    if (!(await pause(retryMs, signal))) return false;
   }
 }
 

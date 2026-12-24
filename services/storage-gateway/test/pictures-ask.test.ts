@@ -299,7 +299,7 @@ describe('the picture check refuses to start without a socket', () => {
     });
     expect(config.localAnswer).toEqual({ socketPath: '/run/gw/answer.sock', timeoutMs: 2000 });
     expect(config.pictureReader).toEqual({ socketPath: '/run/picture-reader/reader.sock' });
-    expect(config.pictureDeadlineMs).toBe(15000);
+    expect(config.pictureDeadlineMs).toBe(30000);
   });
 
   it('refuses a socket path that is not absolute', () => {

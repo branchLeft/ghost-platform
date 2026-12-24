@@ -20,12 +20,19 @@
  * It reads its shared PDQ copy through createRequire, the same either way.
  */
 import { createRequire } from 'node:module';
-import { fingerprintEveryPicture, type PictureAnswer } from './pictures-in-file.js';
+import {
+  fingerprintEveryPicture,
+  MAX_PICTURES_PER_FILE,
+  type PictureAnswer,
+} from './pictures-in-file.js';
 
 const require = createRequire(import.meta.url);
 
-/** Most frames one picture may have. Above it the file is refused, never cut. */
-export const MAX_FRAMES = 100;
+/**
+ * Most frames one picture may have. The contract counts every frame as a picture, so the file's
+ * total (MAX_PICTURES_PER_FILE, 300) is the only limit a frame meets; a picture above it is refused, never cut.
+ */
+export const MAX_FRAMES = MAX_PICTURES_PER_FILE;
 /** Most pixels over all frames of one picture (width times height times frames), as the adapter reads a single picture. */
 export const MAX_TOTAL_PIXELS = 100_000_000;
 /** Most file bytes the child reads. Matches the adapter's own bound. */

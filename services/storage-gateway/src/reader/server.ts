@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { FingerprintOutcome } from '../pictures/prints.js';
+import type { FingerprintOutcome } from './fingerprint-pool.js';
 
 /**
  * The reader's HTTP surface, over a unix socket. The contract (the picture-reader

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { FingerprintOutcome } from '../../src/pictures/prints.js';
+import type { FingerprintOutcome } from '../../src/reader/fingerprint-pool.js';
 import { answerOf, createReaderServer, type FingerprintSource } from '../../src/reader/server.js';
 import { readerSettings, ReaderConfigError } from '../../src/reader/config.js';
 import { samplePicture } from '../../src/reader/self-test.js';

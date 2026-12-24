@@ -383,7 +383,7 @@ export function loadConfig(env: Env): GatewayConfig {
       ? { socketPath: absolutePath(env, ENV.pictureReaderSocket) }
       : undefined;
   const pictureDeadlineMs = whole(env, ENV.pictureDeadlineMs, {
-    fallback: 15_000,
+    fallback: 30_000,
     min: 1000,
     max: 120_000,
   });
