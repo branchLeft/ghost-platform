@@ -200,30 +200,60 @@ function gunzipHead(compressed: Buffer, limit: number): Promise<Buffer> {
   });
 }
 
+/** What the bytes read so far settle: `settled` once no further byte can change the kind. */
+export interface KindVerdict {
+  readonly settled: boolean;
+  readonly reason?: KindReason;
+}
+
+/** How far the bytes may be read: `ended` when input is the whole body, `limit` the most read before a decision. */
+export interface ProbeBounds {
+  readonly ended: boolean;
+  readonly limit: number;
+}
+
 /**
- * The kind refusal for an upload, or undefined when it may be stored. `head`
- * is the first bytes of the body (at most KIND_SNIFF_BYTES, or the whole body
- * when `complete`). Name and declared type are checked too, so any one refuses.
+ * Judges the bytes read so far. Settles early whenever they decide the kind
+ * (an icon header, an svg root, a non-svg start), so a body is held only as
+ * long as it is undecided. Settles at the bound or the end of the body.
+ */
+export async function kindProbe(
+  input: Buffer,
+  claims: KindClaims,
+  bounds: ProbeBounds
+): Promise<KindVerdict> {
+  const byClaim = nameOrTypeKindReason(claims);
+  if (byClaim !== undefined) return { settled: true, reason: byClaim };
+  // The bound is enforced here, whatever the caller passed: nothing past it is read.
+  const head = input.length > KIND_SNIFF_BYTES ? input.subarray(0, KIND_SNIFF_BYTES) : input;
+  const whole = bounds.ended && head.length === input.length;
+  const final = bounds.ended || input.length >= bounds.limit;
+  const undecidedReason = claimsXmlOrImage(claims) ? 'undecided' : undefined;
+  if (isIconHeader(head)) return { settled: true, reason: 'icon' };
+  if (head.length >= 2 && head.subarray(0, 2).equals(GZIP_MAGIC)) {
+    if (claimsImage(claims)) return { settled: true, reason: 'gzip-image' };
+    const inner = await gunzipHead(head, KIND_SNIFF_BYTES);
+    const verdict = svgRoot(decodeXmlText(inner), false);
+    if (verdict === 'svg') return { settled: true, reason: 'svgz' };
+    if (verdict === 'other' && (inner.length >= 4 || final)) return { settled: true };
+    return final ? { settled: true, reason: undecidedReason } : { settled: false };
+  }
+  const verdict = svgRoot(decodeXmlText(head), whole);
+  if (verdict === 'svg') return { settled: true, reason: 'svg' };
+  if (verdict === 'other' && (head.length >= 4 || final)) return { settled: true };
+  return final ? { settled: true, reason: undecidedReason } : { settled: false };
+}
+
+/**
+ * The kind refusal for an upload, or undefined when it may be stored. `input`
+ * is the first bytes of the body: the whole body when `complete`, else at most
+ * KIND_SNIFF_BYTES of it. Name and declared type are checked too.
  */
 export async function kindRefusal(
   input: Buffer,
   complete: boolean,
   claims: KindClaims
 ): Promise<KindReason | undefined> {
-  const byClaim = nameOrTypeKindReason(claims);
-  if (byClaim !== undefined) return byClaim;
-  // The bound is enforced here, whatever the caller passed: nothing past it is read.
-  const head = input.length > KIND_SNIFF_BYTES ? input.subarray(0, KIND_SNIFF_BYTES) : input;
-  const whole = complete && head.length === input.length;
-  if (isIconHeader(head)) return 'icon';
-  if (head.length >= 2 && head.subarray(0, 2).equals(GZIP_MAGIC)) {
-    if (claimsImage(claims)) return 'gzip-image';
-    const inner = await gunzipHead(head, KIND_SNIFF_BYTES);
-    const verdict = svgRoot(decodeXmlText(inner), false);
-    if (verdict === 'svg') return 'svgz';
-    return verdict === 'undecided' && claimsXmlOrImage(claims) ? 'undecided' : undefined;
-  }
-  const verdict = svgRoot(decodeXmlText(head), whole);
-  if (verdict === 'svg') return 'svg';
-  return verdict === 'undecided' && claimsXmlOrImage(claims) ? 'undecided' : undefined;
+  const verdict = await kindProbe(input, claims, { ended: complete, limit: KIND_SNIFF_BYTES });
+  return verdict.reason;
 }

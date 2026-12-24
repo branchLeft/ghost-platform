@@ -5,11 +5,14 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { GatewayLogger } from './admit.js';
 import type { AllowedOperation, CredentialRecord, Refusal, RefusalCode } from './contracts.js';
-import { KIND_SNIFF_BYTES, kindRefusal, type KindClaims } from './kind-refusal.js';
+import { KIND_SNIFF_BYTES, kindProbe, type KindClaims, type KindVerdict } from './kind-refusal.js';
 import { refusal } from './refusal.js';
 import type { UpstreamBody } from './upstream.js';
 
 const MIB = 1024 * 1024;
+/** The kind gate first judges the bytes once this many have arrived, then again every step. */
+const KIND_PROBE_FIRST = 16;
+const KIND_PROBE_STEP = 4096;
 
 /** A body this size or smaller stays in memory; past it the body is spooled to disk. */
 export const SPOOL_THRESHOLD_BYTES = 4 * MIB;
@@ -230,20 +233,33 @@ export async function receiveBody(
   let headBytes = 0;
   let sourceEnded = false;
   try {
-    // The kind gate reads the first bytes and decides them before any byte is hashed,
-    // held in memory or spooled to disk. A body shorter than the bound is decided whole.
-    while (headBytes < KIND_SNIFF_BYTES) {
+    // The kind gate reads only until the bytes settle the kind, and never past the
+    // ceiling or the bound, before any byte is hashed, held in memory or spooled.
+    const limit = Math.min(KIND_SNIFF_BYTES, opts.ceilingBytes);
+    let probedAt = -1;
+    let verdict: KindVerdict = { settled: false };
+    while (!verdict.settled) {
+      const stop = sourceEnded || headBytes >= limit;
+      const due =
+        headBytes >= KIND_PROBE_FIRST && (probedAt < 0 || headBytes - probedAt >= KIND_PROBE_STEP);
+      if (stop || due) {
+        probedAt = headBytes;
+        verdict = await kindProbe(Buffer.concat(head), opts.kind ?? {}, {
+          ended: sourceEnded,
+          limit,
+        });
+        continue;
+      }
       const next = await pieces.next();
       if (next.done === true) {
         sourceEnded = true;
-        break;
+        continue;
       }
       const piece = toChunk(next.value);
       head.push(piece);
       headBytes += piece.length;
     }
-    const kind = await kindRefusal(Buffer.concat(head), sourceEnded, opts.kind ?? {});
-    if (kind !== undefined) return fail('file-kind-refused', kind);
+    if (verdict.reason !== undefined) return fail('file-kind-refused', verdict.reason);
 
     const replayed = (async function* (): AsyncGenerator<unknown> {
       yield* head;
