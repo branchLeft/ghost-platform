@@ -97,8 +97,24 @@ export interface AccountState {
   vanished: boolean;
 }
 
+/** The account-wide cap as the collector reports it: numbers and an instant only. */
+export interface AccountCapState {
+  /** The messages taken this month reached the account cap. */
+  reached: boolean;
+  /** When the total first reached the cap, in epoch milliseconds; undefined while it has not. */
+  sinceMs: number | undefined;
+  /**
+   * Messages taken above the cap this month. While the cap holds, only log-in mail passes it
+   * (newsletters wait), so this is the log-ins sent above it; a newsletter that was reserved
+   * before the cap was reached and settles after it counts here too.
+   */
+  sentAboveCap: number;
+}
+
 export interface SweegoUsage extends SweegoQuota, SweegoUseCounter {
   newsletterThresholdReached(): boolean;
+  /** The account cap's state, for /healthz. Read at each call, after the month has rolled. */
+  capState(): AccountCapState;
   suspended(): boolean;
   /** Per-tenant latch state, for the signals that read it. A plain function, never a label. */
   tenantLatchState(): readonly TenantLatchState[];
@@ -165,6 +181,7 @@ interface InflightEntry {
 
 interface LoadedState {
   month: string;
+  capReachedAt: number | undefined;
   degraded: boolean;
   vanished: boolean;
   tenants: Map<string, TenantUse>;
@@ -220,6 +237,10 @@ function parseState(raw: string): LoadedState | undefined {
     }
     loaded.set(tenant, { used, latched });
   }
+  const { capReachedAt: savedCapAt } = parsed as Record<string, unknown>;
+  if (savedCapAt !== undefined && !isCount(savedCapAt)) {
+    return undefined;
+  }
   const reserved: InflightEntry[] = [];
   if (inflight !== undefined) {
     if (!Array.isArray(inflight)) {
@@ -238,6 +259,7 @@ function parseState(raw: string): LoadedState | undefined {
   }
   return {
     month,
+    capReachedAt: savedCapAt,
     degraded,
     vanished: vanished === true,
     tenants: loaded,
@@ -284,6 +306,8 @@ export function createSweegoUsage(options: SweegoUsageOptions): SweegoUsage {
   let vanished = false;
   // Digests of the messages counted at an ambiguous end this month.
   let counted = new Set<string>();
+  // When the total first reached the account cap this month; kept in the state file.
+  let capReachedAt: number | undefined;
   // True once the marker beside the state file is known to exist.
   let markerKnown = false;
   let unpersisted = false;
@@ -316,6 +340,7 @@ export function createSweegoUsage(options: SweegoUsageOptions): SweegoUsage {
           version: STATE_VERSION,
           month,
           degraded,
+          ...(capReachedAt !== undefined ? { capReachedAt } : {}),
           ...(vanished ? { vanished } : {}),
           tenants: Object.fromEntries(tenants),
           ...(counted.size > 0 ? { ambiguous: [...counted] } : {}),
@@ -367,6 +392,7 @@ export function createSweegoUsage(options: SweegoUsageOptions): SweegoUsage {
       return;
     }
     month = loaded.month;
+    capReachedAt = loaded.capReachedAt;
     degraded = loaded.degraded;
     counted = loaded.counted;
     for (const [tenant, use] of loaded.tenants) {
@@ -409,6 +435,11 @@ export function createSweegoUsage(options: SweegoUsageOptions): SweegoUsage {
     } else {
       markerKnown = true;
     }
+    // A file from before the instant was kept: the cap is taken as reached now, the latest it can have been.
+    if (totalUsed >= accountCap && capReachedAt === undefined) {
+      capReachedAt = now();
+      recounted = true;
+    }
     // Last, so the file written keeps the vanished latch the branches above settled.
     if (recounted) {
       persist();
@@ -424,6 +455,7 @@ export function createSweegoUsage(options: SweegoUsageOptions): SweegoUsage {
       tenants.clear();
       counted.clear();
       totalUsed = 0;
+      capReachedAt = undefined;
       degraded = false;
       clockBehind = false;
       note('month-rolled');
@@ -487,6 +519,16 @@ export function createSweegoUsage(options: SweegoUsageOptions): SweegoUsage {
     return options.suspension?.suspended() ?? false;
   }
 
+  function capState(): AccountCapState {
+    roll();
+    const reached = totalUsed >= accountCap;
+    return {
+      reached,
+      sinceMs: reached ? capReachedAt : undefined,
+      sentAboveCap: Math.max(0, totalUsed - accountCap),
+    };
+  }
+
   function addUse(tenantId: string): void {
     const use = tenants.get(tenantId) ?? { used: 0, latched: false };
     use.used += 1;
@@ -501,6 +543,7 @@ export function createSweegoUsage(options: SweegoUsageOptions): SweegoUsage {
       note('newsletter-threshold-reached');
     }
     if (totalUsed === accountCap) {
+      capReachedAt ??= now();
       note('account-cap-reached');
     }
   }
@@ -627,6 +670,7 @@ export function createSweegoUsage(options: SweegoUsageOptions): SweegoUsage {
     accountCapReached,
     newsletterThresholdReached,
     suspended,
+    capState,
     begin,
     holdsPlace,
     tenantLatchState,

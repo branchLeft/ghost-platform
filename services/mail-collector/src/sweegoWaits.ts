@@ -2,7 +2,7 @@ import { DEFAULT_PIN_TTL_MS } from './sweegoUsage.js';
 
 /**
  * The queue of a Sweego customer's mail that is waiting. A message that Sweego
- * cannot take now (Sweego off or suspended, the account cap reached, the
+ * cannot take now (Sweego off or suspended, a newsletter at the account cap or the
  * newsletter threshold, or a refusal) is left unacked, never sent through mx1,
  * and tried again at Sweego after a pause that grows on each try. It ends as
  * failed only after `maxWaitMs` from its first wait. Counts and ages only: no

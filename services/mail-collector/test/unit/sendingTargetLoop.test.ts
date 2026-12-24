@@ -127,21 +127,25 @@ describe('collector loop with two sending targets', () => {
     expect(acked()).toEqual([]);
   });
 
-  it('holds both classes at the account cap, and sends them to sweego once the cap lifts', async () => {
+  it('holds a newsletter at the account cap, sends a log-in past it through sweego, and sends the newsletter once the cap lifts', async () => {
     const mx1 = fakeClient();
     const sweego = fakeClient();
     let cap = true;
     shim.enqueue(LOGIN('login-1'));
     shim.enqueue(NEWSLETTER('news-1'));
-    const { tokens } = start({
+    start({
       mx1,
       sweego,
       quota: { allowanceReached: () => false, accountCapReached: () => cap },
     });
+    await until(() => {
+      shim.simulateLostAck();
+      return acked().includes('login-1');
+    }, 'log-in acked past the cap');
     await settle();
     expect(mx1.calls).toEqual([]);
-    expect(sweego.calls).toEqual([]);
-    expect(tokens.taken).toBe(0);
+    expect(sweego.calls).toEqual(['login-1']);
+    expect(acked()).not.toContain('news-1');
     cap = false;
     await until(() => {
       shim.simulateLostAck();

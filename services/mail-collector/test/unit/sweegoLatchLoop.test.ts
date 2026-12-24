@@ -363,7 +363,7 @@ describe('the allowance latch in the collector loop', () => {
       expect(mx1.calls).toEqual([]);
     });
 
-    it('holds a pinned login message at the cap as well', async () => {
+    it('sends a pinned login message past the cap, through sweego and never mx1', async () => {
       const { shim, baseUrl } = await newShim();
       const sweego = fakeClient();
       const mx1 = fakeClient();
@@ -373,10 +373,10 @@ describe('the allowance latch in the collector loop', () => {
       sweegoPins.markSubmitted('login-pinned');
       shim.enqueue(LOGIN('login-pinned'));
       run({ targets: [tenant(baseUrl, 'tenant-a', 50)], usage, mx1, sweego, sweegoPins });
-      await settle();
-      expect(sweego.calls).toEqual([]);
+      await until(() => ackedIn(shim).length === 1, 'pinned log-in acked');
+      expect(sweego.calls).toEqual(['login-pinned']);
       expect(mx1.calls).toEqual([]);
-      expect(ackedIn(shim)).toEqual([]);
+      expect(usage.accountState().total).toBe(2);
     });
 
     it('lets a backlog of pinned messages take only the places left under the cap', async () => {
@@ -437,7 +437,7 @@ describe('the allowance latch in the collector loop', () => {
   });
 
   describe('the account-wide cap', () => {
-    it('holds every tenant once the total reaches the cap, whatever each allowance says, and never uses mx1', async () => {
+    it('holds the newsletters of every tenant once the total reaches the cap, sends a log-in past it, and never uses mx1', async () => {
       const a = await newShim();
       const b = await newShim();
       const mx1 = fakeClient();
@@ -455,12 +455,12 @@ describe('the allowance latch in the collector loop', () => {
       expect(sweego.calls.sort()).toEqual(['a-1', 'b-1']);
       a.shim.enqueue(NEWSLETTER('a-2'));
       b.shim.enqueue(LOGIN('b-login'));
-      await settle();
-      expect(sweego.calls.sort()).toEqual(['a-1', 'b-1']);
+      await until(() => ackedIn(b.shim).length === 2, 'b-login acked past the cap');
+      expect(sweego.calls.sort()).toEqual(['a-1', 'b-1', 'b-login']);
       expect(mx1.calls).toEqual([]);
       expect(ackedIn(a.shim)).toEqual(['a-1']);
-      expect(ackedIn(b.shim)).toEqual(['b-1']);
-      expect(usage.accountState().total).toBe(2);
+      expect(ackedIn(b.shim).sort()).toEqual(['b-1', 'b-login']);
+      expect(usage.accountState().total).toBe(3);
     });
 
     it('holds the total inside the cap when two tenants have a message in flight at once: the second waits, never mx1', async () => {

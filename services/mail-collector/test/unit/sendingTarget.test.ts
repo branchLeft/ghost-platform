@@ -7,7 +7,6 @@ import { createLogger } from '../../src/log.js';
 import {
   FALLBACK_EDGES,
   QUOTA_UNKNOWN,
-  SWEEGO_ACCOUNT_LIMIT_RULE,
   SweegoAfterMx1Error,
   TargetSubmissionError,
   assertNoSweegoAfterMx1,
@@ -94,36 +93,64 @@ describe('a Sweego customer waits while Sweego cannot take the mail', () => {
     expect(resolveSendingTarget('sweego', healthy({ mailClass, suspended: true }))).toBe('hold');
   });
 
-  it.each(CLASSES)('holds %s mail once the account cap is reached', (mailClass) => {
-    expect(resolveSendingTarget('sweego', healthy({ mailClass, accountCapReached: true }))).toBe(
-      'hold'
-    );
-  });
-
-  it('reads an unknown quota as the cap reached, so it holds and never goes to mx1', () => {
-    expect(QUOTA_UNKNOWN.allowanceReached('any')).toBe(true);
-    expect(QUOTA_UNKNOWN.accountCapReached()).toBe(true);
+  it('holds a newsletter once the account cap is reached', () => {
     expect(
-      resolveSendingTarget('sweego', healthy({ accountCapReached: true, allowanceReached: true }))
+      resolveSendingTarget('sweego', healthy({ mailClass: 'bulk', accountCapReached: true }))
     ).toBe('hold');
   });
 
-  it('holds every class when the account cap, suspension and threshold are all set, and never sends to mx1', () => {
-    for (const mailClass of CLASSES) {
-      for (const newsletterThresholdReached of [true, false]) {
-        for (const suspended of [true, false]) {
-          expect(
-            resolveSendingTarget(
-              'sweego',
-              healthy({
-                mailClass,
-                accountCapReached: true,
-                newsletterThresholdReached,
-                suspended,
-              })
-            )
-          ).toBe('hold');
-        }
+  it('sends log-in mail through sweego past the account cap, and never through mx1', () => {
+    expect(
+      resolveSendingTarget(
+        'sweego',
+        healthy({ mailClass: 'transactional', accountCapReached: true })
+      )
+    ).toBe('sweego');
+  });
+
+  it('reads an unknown quota as the cap reached: a newsletter holds and nothing goes to mx1', () => {
+    expect(QUOTA_UNKNOWN.allowanceReached('any')).toBe(true);
+    expect(QUOTA_UNKNOWN.accountCapReached()).toBe(true);
+    expect(
+      resolveSendingTarget(
+        'sweego',
+        healthy({ mailClass: 'bulk', accountCapReached: true, allowanceReached: true })
+      )
+    ).toBe('hold');
+    // The loop sends no Sweego mail at all without a counter (`sweegoConfigured` is false there).
+    expect(
+      resolveSendingTarget(
+        'sweego',
+        healthy({ accountCapReached: true, allowanceReached: true, sweegoConfigured: false })
+      )
+    ).toBe('hold');
+  });
+
+  it('holds a newsletter when the cap, suspension or threshold is set, and holds log-in mail only when suspended', () => {
+    for (const newsletterThresholdReached of [true, false]) {
+      for (const suspended of [true, false]) {
+        expect(
+          resolveSendingTarget(
+            'sweego',
+            healthy({
+              mailClass: 'bulk',
+              accountCapReached: true,
+              newsletterThresholdReached,
+              suspended,
+            })
+          )
+        ).toBe('hold');
+        expect(
+          resolveSendingTarget(
+            'sweego',
+            healthy({
+              mailClass: 'transactional',
+              accountCapReached: true,
+              newsletterThresholdReached,
+              suspended,
+            })
+          )
+        ).toBe(suspended ? 'hold' : 'sweego');
       }
     }
   });
@@ -149,31 +176,24 @@ describe('the allowance is only counted: it never routes or holds a message', ()
   });
 });
 
-describe('the account-limit setting: one setting, both kinds wait until the owner answers', () => {
-  it('is wait for log-in mail and for newsletters', () => {
-    expect(SWEEGO_ACCOUNT_LIMIT_RULE).toEqual({ transactional: 'wait', bulk: 'wait' });
-  });
-
-  it.each(CLASSES)('holds %s mail at the cap while its rule is wait', (mailClass) => {
+describe('the account cap holds newsletters only: one rule, no setting', () => {
+  it('holds a newsletter at the cap and sends log-in mail past it, to sweego only', () => {
     expect(
-      resolveSendingTarget(
-        'sweego',
-        healthy({ mailClass, accountCapReached: true, accountLimitRule: 'wait' })
-      )
+      resolveSendingTarget('sweego', healthy({ mailClass: 'bulk', accountCapReached: true }))
     ).toBe('hold');
-  });
-
-  it('sends a newsletter past the cap only when its own rule says send, and never through mx1', () => {
     expect(
       resolveSendingTarget(
         'sweego',
-        healthy({ mailClass: 'bulk', accountCapReached: true, accountLimitRule: 'send' })
+        healthy({ mailClass: 'transactional', accountCapReached: true })
       )
     ).toBe('sweego');
+  });
+
+  it('holds a log-in the sweego refuses or that is unset, as before: it waits, it is not sent to mx1', () => {
     expect(
       resolveSendingTarget(
         'sweego',
-        healthy({ mailClass: 'transactional', accountCapReached: true, accountLimitRule: 'wait' })
+        healthy({ mailClass: 'transactional', accountCapReached: true, sweegoConfigured: false })
       )
     ).toBe('hold');
   });

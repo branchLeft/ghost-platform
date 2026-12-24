@@ -339,7 +339,11 @@ const runtime = createCollectorRuntime({
 await store.refresh();
 runtime.start();
 
-const app = createApp(store, () => sweegoWaits.snapshot(Date.now()));
+const app = createApp(
+  store,
+  () => sweegoWaits.snapshot(Date.now()),
+  sweegoUsage ? () => sweegoUsage.capState() : undefined
+);
 const server = app.listen(config.port, () => {
   log.info('worker_lifecycle', { event: 'listening', port: config.port });
 });

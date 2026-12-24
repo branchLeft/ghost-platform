@@ -1,6 +1,7 @@
 import express, { type Express } from 'express';
 import type { DescriptorTargetStore } from './descriptorTargets.js';
 import type { WaitSnapshot } from './sweegoWaits.js';
+import type { AccountCapState } from './sweegoUsage.js';
 
 /**
  * Unauthenticated, like every other service here's /healthz: a gauge for
@@ -10,13 +11,15 @@ import type { WaitSnapshot } from './sweegoWaits.js';
  */
 export function createApp(
   store: DescriptorTargetStore,
-  sweegoWaiting?: () => WaitSnapshot
+  sweegoWaiting?: () => WaitSnapshot,
+  sweegoCap?: () => AccountCapState
 ): Express {
   const app = express();
   app.disable('x-powered-by');
 
   app.get('/healthz', (_req, res) => {
     const waiting = sweegoWaiting?.();
+    const cap = sweegoCap?.();
     res.status(200).json({
       status: 'ok',
       targetCount: store.targets.length,
@@ -30,6 +33,17 @@ export function createApp(
               count: waiting.count,
               oldestAgeSeconds: Math.floor(waiting.oldestAgeMs / 1000),
               expired: waiting.expired,
+            },
+          }
+        : {}),
+      // Present when the collector counts Sweego use: whether the account cap is reached, since
+      // when (epoch seconds, or null), and how many messages were sent above it this month.
+      ...(cap
+        ? {
+            sweegoAccountCap: {
+              reached: cap.reached,
+              sinceEpochSeconds: cap.sinceMs === undefined ? null : Math.floor(cap.sinceMs / 1000),
+              sentAboveCap: cap.sentAboveCap,
             },
           }
         : {}),

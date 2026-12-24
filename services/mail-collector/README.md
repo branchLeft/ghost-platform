@@ -480,10 +480,10 @@ failure, asks again with the failure. The hard rules, in the order they apply:
    last guard, and `collectorLoop.ts` refuses to call mx1 for a Sweego customer
    (`sweego_customer_mx1_refused`) even if the resolver were ever to name it.
 3. Held, never mx1: Sweego has no client (`sweego_not_configured`), or Sweego is
-   suspended. At the account cap the rule is `SWEEGO_ACCOUNT_LIMIT_RULE`, one
-   setting with a value per kind: `wait` for both until the owner answers (newsletters
-   wait, and so do log-in emails). A newsletter while the newsletter threshold is reached
-   is held; a sign-in link is not held by the threshold.
+   suspended. At the account cap one rule holds: a newsletter waits, and a log-in email
+   is still sent through Sweego and counted, never through mx1. There is no setting for it.
+   A newsletter while the newsletter threshold is reached is held; a sign-in link is not
+   held by the threshold.
 4. The allowance is only counted (`sweegoUsage`, for the invoice). It never routes
    and never holds a message. `sweegoQuota` unset is read as the cap reached, so
    nothing goes to Sweego until a counter is supplied.
@@ -512,6 +512,14 @@ never re-routed.
 The gauge is `/healthz`'s `sweegoWaiting`: `count` (Sweego customers' messages
 waiting now), `oldestAgeSeconds` and `expired` (since start-up). Counts and
 ages only. An alert reads that; the alert itself is shared-infra's.
+
+`/healthz`'s `sweegoAccountCap` gives the account cap as numbers: `reached` (the month's
+total has reached `COLLECTOR_SWEEGO_ACCOUNT_CAP`), `sinceEpochSeconds` (when the total first
+reached it, or `null`) and `sentAboveCap` (messages the total took past the cap this month).
+While the cap holds only log-in mail passes it, so `sentAboveCap` counts log-ins, except a
+newsletter reserved before the cap was reached and settled after it. The instant is kept in the
+state file, so a restart keeps it; a state file from before it was kept takes the restart as
+the instant.
 
 The queue is memory-only. A restart forgets the pauses and the ages, so a
 message that waited across a restart may wait longer than its 35 days. Keeping it
@@ -584,10 +592,10 @@ counter keyed by reason alone, for the signals that read it.
   ambiguous too. A bad address is still dropped. The attempt is counted against the tenant allowance and
   the account cap (see `sweegoUsage`), once per message however it ends later.
 - **A pinned message and the account cap.** A pinned retry goes to Sweego whatever
-  the tenant's allowance or the newsletter threshold says, and the account cap and
-  suspension hold for it: at the cap it is left unacked (`sweego_pinned_held_at_cap`),
-  and while Sweego is suspended likewise (`sweego_pinned_held_suspended`); it is never
-  sent above the cap, never to a suspended relay and never to
+  the tenant's allowance or the newsletter threshold says. The account cap holds a pinned
+  newsletter: at the cap it is left unacked (`sweego_pinned_held_at_cap`); a pinned log-in
+  goes on through Sweego and is counted. While Sweego is suspended every pinned retry is
+  left unacked (`sweego_pinned_held_suspended`). It is never sent to a suspended relay and never to
   mx1 (its first attempt may have been taken). A pinned retry of a message that
   already holds a place (an earlier attempt ended ambiguous and was counted, or its
   reserved place was recounted after a crash, see `sweegoUsage`) is the exception:
@@ -700,8 +708,8 @@ descriptor `mail.route: { primary: "sweego", sweegoAllowance: TENANT_ALLOWANCE }
   it clears at the next UTC month and counts as `newsletter-threshold-reached`.
   Unset, there is no separate threshold. A pinned message is not moved by it.
 - **Pin beats latch.** A message already pinned to Sweego keeps going there
-  after its tenant latched, and is counted. The account cap is stricter: a pinned
-  message is held at the cap (see the pinned bullet under the Sweego submission
+  after its tenant latched, and is counted. The account cap is stricter for newsletters: a pinned
+  newsletter is held at the cap (see the pinned bullet under the Sweego submission
   notes). So a tenant can end a month a few messages over its allowance, but the
   account stays inside the cap except for messages in flight together.
 - **Rollover.** Every question reads the month from the clock, so a boundary
@@ -723,8 +731,8 @@ descriptor `mail.route: { primary: "sweego", sweegoAllowance: TENANT_ALLOWANCE }
   everyone until a write succeeds again. A missing file with no marker is a first
   run, not a failure: counters start at zero. A missing file with the marker
   present has vanished (`state-vanished`): a fresh allowance must not follow a
-  lost volume, so every send, bulk and login (the account cap holds for every
-  class), goes to mx1. The latch is written into the file and survives restarts
+  lost volume, so every send, bulk and login (the account cap holds newsletters
+  only), goes to mx1. The latch is written into the file and survives restarts
   and month changes (a file the [state witness](#state-witness) no longer vouches
   for latches the same way, counted as `witness-mismatch`); only the owner clears it, by deleting the marker file
   (`<COLLECTOR_SWEEGO_USAGE_STATE_PATH>.initialised`) and restarting the collector,

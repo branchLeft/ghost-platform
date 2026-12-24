@@ -189,7 +189,7 @@ describe('sweego customers: mail waits, never goes through our own server', () =
       expect(quota.begun.sort()).toEqual(['login-1', 'news-1']);
     });
 
-    it('case 3: the account cap waits for both classes, and sends once the cap is lifted', async () => {
+    it('case 3: the account cap waits for a newsletter, sends a log-in email past it, and sends the newsletter once the cap is lifted', async () => {
       const mx1 = fakeClient();
       const sweego = fakeClient();
       const quota = liveQuota();
@@ -197,12 +197,13 @@ describe('sweego customers: mail waits, never goes through our own server', () =
       shim.enqueue(LOGIN('login-1'));
       shim.enqueue(NEWSLETTER('news-1'));
       start({ mx1, sweego, quota });
-      await settle();
+      await ackedWithin(1, 'log-in acked through sweego past the cap');
+      expect(sweego.calls).toEqual(['login-1']);
       expect(mx1.calls).toEqual([]);
-      expect(sweego.calls).toEqual([]);
 
       quota.cap = false;
-      await ackedWithin(2, 'both acked after the cap lifts');
+      await ackedWithin(2, 'newsletter acked after the cap lifts');
+      expect(sweego.calls.sort()).toEqual(['login-1', 'news-1']);
       expect(mx1.calls).toEqual([]);
     });
 
@@ -394,7 +395,7 @@ describe('sweego customers: mail waits, never goes through our own server', () =
       shim.enqueue(NEWSLETTER('news-1'));
       start({ mx1, sweego, quota, waits });
       await settle();
-      // Each waiting message was held once, at the cap: both wait now.
+      // The newsletter waits at the cap; the log-in email goes through Sweego and is not waiting.
       const store = new DescriptorTargetStore({
         descriptorDir: '/does/not/exist',
         shimScheme: 'http',
@@ -409,7 +410,7 @@ describe('sweego customers: mail waits, never goes through our own server', () =
         const body = (await (await fetch(`http://127.0.0.1:${port}/healthz`)).json()) as {
           sweegoWaiting: { count: number; oldestAgeSeconds: number; expired: number };
         };
-        expect(body.sweegoWaiting.count).toBe(2);
+        expect(body.sweegoWaiting.count).toBe(1);
         expect(body.sweegoWaiting.expired).toBe(0);
         expect(body.sweegoWaiting.oldestAgeSeconds).toBeGreaterThanOrEqual(0);
       } finally {

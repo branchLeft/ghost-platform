@@ -170,7 +170,7 @@ describe('the latch rules in the collector loop', () => {
   });
 
   describe('the account ceiling', () => {
-    it('holds both classes at the account ceiling: nothing goes to mx1', async () => {
+    it('holds the newsletter at the account ceiling and sends the log-in past it: nothing goes to mx1', async () => {
       const usage = usageFor({ accountCap: 3, newsletterCap: 2 });
       send(usage, 3);
       const mx1 = fakeClient();
@@ -178,10 +178,11 @@ describe('the latch rules in the collector loop', () => {
       shim.enqueue(LOGIN('login-1'));
       shim.enqueue(NEWSLETTER('news-1'));
       run({ targets: [tenant()], usage, mx1, sweego });
+      await until(() => acked().includes('login-1'), 'log-in acked past the ceiling');
       await settle();
-      expect(sweego.calls).toEqual([]);
+      expect(sweego.calls).toEqual(['login-1']);
       expect(mx1.calls).toEqual([]);
-      expect(acked()).toEqual([]);
+      expect(acked()).toEqual(['login-1']);
     });
   });
 

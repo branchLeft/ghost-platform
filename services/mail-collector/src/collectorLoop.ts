@@ -389,11 +389,11 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     const mailClass = mailClassOf(message.emailId);
     // Asked afresh each time: the quota can change while a message waits on a
     // throttle. A tenant's latch moves its sign-in links and its newsletters;
-    // the newsletter threshold moves newsletters only; suspension and the
-    // account cap are the plan's ceiling and hold for every class. A pinned
-    // message stays on Sweego whatever the tenant's allowance or the newsletter
-    // threshold now says, and is counted; the account cap and suspension hold
-    // for it too (see `resolveNow`).
+    // the newsletter threshold moves newsletters only; suspension is the plan's
+    // ceiling and holds every class, and the account cap holds newsletters only.
+    // A pinned message stays on Sweego whatever the tenant's allowance or the
+    // newsletter threshold now says, and is counted; suspension holds it too, and
+    // the cap holds a pinned newsletter (see `resolveNow`).
     // A pinned message that was already counted (an earlier attempt ended
     // ambiguous, or its reserved place was recounted after a crash) holds its
     // place in the cap: a retry takes no second one, so the cap does not hold it.
@@ -402,7 +402,9 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     const contextNow = (): SendingContext => ({
       mailClass,
       demo: target.demo === true,
-      sweegoConfigured: sweegoReady,
+      // A Sweego send is counted or it is not made: with no counter (usage unknown) nothing
+      // goes to Sweego, log-in mail included, since the cap no longer holds it.
+      sweegoConfigured: sweegoReady && deps.sweegoQuota !== undefined,
       allowanceReached: pinnedToSweego ? false : quota.allowanceReached(target.id),
       newsletterThresholdReached: pinnedToSweego
         ? false
@@ -412,12 +414,16 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
       reachedMx1,
     });
     const route = pinnedToSweego ? 'sweego' : target.route;
-    // A pinned message must not go above the cap or to a suspended relay, so at
-    // the cap or under suspension it waits. Undefined means exactly that.
+    // A pinned newsletter must not go above the cap, and no pinned message may go to a
+    // suspended relay: at the cap (newsletters) or under suspension it waits. Undefined means exactly that.
     let heldEvent = 'sweego_pinned_held_at_cap';
     const resolveNow = (): SendingDecision | undefined => {
       const context = contextNow();
-      if (pinnedToSweego && (context.accountCapReached || context.suspended === true)) {
+      // The cap holds a pinned newsletter only, as it holds any newsletter; a pinned log-in goes on.
+      if (
+        pinnedToSweego &&
+        ((context.accountCapReached && mailClass === 'bulk') || context.suspended === true)
+      ) {
         heldEvent =
           context.suspended === true ? 'sweego_pinned_held_suspended' : 'sweego_pinned_held_at_cap';
         return undefined;
