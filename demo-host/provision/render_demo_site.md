@@ -58,10 +58,17 @@ render_demo_site.py --front-door --base BASE --slots 0,3 --policy EDGE_JSON \
   release; only its policy fields are read (gate kind, `requestBodyMaxSize`,
   the content policy and its mode), and the output does not change with its
   `displayHostname`.
-- **Slots.** `--slots` is comma-separated. Refused: an empty list, a slot given
-  twice, and any number outside the slot table, `render_slot_sudoers.SLOT_NAMES`
+- **Slots.** `--slots` is comma-separated. Refused: a missing `--slots`, a slot
+  given twice, and any number outside the slot table, `render_slot_sudoers.SLOT_NAMES`
   (`0` to `6`, the broker's seven). Only the listed slots' upstream snippets are
   rendered.
+- **An empty list** (`--slots ""`) is allowed: the front door is then only the
+  refusal. Every trial request gets a 403 from the route itself and the gate is
+  not asked about it; the gate's own paths and the start page still answer. It
+  is the first front door to run, to prove the certificate with nothing behind
+  it. Its sabotage (an empty list falling back to every slot) is in
+  `sabotage_render_demo_site.py`, and `FrontDoorEmptyCaddyTests` runs it on real
+  Caddy.
 - **The routing.** Caddy removes the visitor's slot header (the hyphen and the
   underscore spelling, so every case and repeat goes) before the gate is asked.
   `forward_auth` copies the slot header from the gate's 200 only. Each listed slot

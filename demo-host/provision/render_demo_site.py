@@ -574,9 +574,10 @@ def parse_front_door_slots(text: str) -> list[str]:
 
 
 def validate_front_door_slots(slots: Sequence[str]) -> list[str]:
-    """Raises InvalidFrontDoor for an empty list, a slot outside the slot table
-    (SLOT_NAMES, the broker's own seven), or a slot given twice."""
-    _require(len(slots) > 0, "the front door's slot list is empty", InvalidFrontDoor)
+    """Raises InvalidFrontDoor for a slot outside the slot table (SLOT_NAMES, the
+    broker's own seven) or a slot given twice. An empty list is allowed: it is
+    the front door before any slot is listed, and it refuses every trial request
+    (render_front_door_caddyfile). A missing list is the command line's refusal."""
     for slot in slots:
         _require(slot in SLOT_NAMES, f"slot {slot!r} is not in the slot table", InvalidFrontDoor)
     _require(len(set(slots)) == len(slots), "the front door's slot list names a slot twice", InvalidFrontDoor)
@@ -592,6 +593,8 @@ def render_front_door_slot_routes(slots: Sequence[str]) -> list[str]:
     403. The catch-all is what refuses a request with no header, a header the
     gate did not send, and a slot not in the list. Four tabs deep."""
     lines: list[str] = []
+    if not slots:
+        lines.append("\t\t\t\t# No slot is listed: a trial request is refused here, and the gate is not asked.")
     for slot in slots:
         lines += [
             f"\t\t\t\t@frontSlot{slot} header {FRONT_DOOR_SLOT_HEADER} {slot}",
@@ -626,6 +629,19 @@ def render_front_door_caddyfile(
     validate_base(base)
     slot_list = validate_front_door_slots(slots)
     tls_lines = render_tls_lines(tls, dns_directive)
+    # With no slot listed the gate is not asked about a trial request at all:
+    # the route is the refusal alone, so no header from anyone can name a slot.
+    gated_lines = [] if not slot_list else [
+        "\t\t\t\t# The visitor's own slot header is removed before the gate sees the request:",
+        "\t\t\t\t# only the gate's 200 can name a slot. Both spellings are removed.",
+        f"\t\t\t\trequest_header -{FRONT_DOOR_SLOT_HEADER}",
+        "\t\t\t\trequest_header -X_Demo_Slot",
+        f"\t\t\t\tforward_auth {GATE_UPSTREAM} {{",
+        f"\t\t\t\t\turi {GATE_VERIFY_URI}",
+        f"\t\t\t\t\tcopy_headers {FRONT_DOOR_SLOT_HEADER}",
+        "\t\t\t\t}",
+        *_indent(render_refusals()),
+    ]
     lines = [
         f"*.{base} {{",
         *tls_lines,
@@ -638,15 +654,7 @@ def render_front_door_caddyfile(
         *_indent(render_gate_own()),
         "\t\thandle {",
         "\t\t\troute {",
-        "\t\t\t\t# The visitor's own slot header is removed before the gate sees the request:",
-        "\t\t\t\t# only the gate's 200 can name a slot. Both spellings are removed.",
-        f"\t\t\t\trequest_header -{FRONT_DOOR_SLOT_HEADER}",
-        "\t\t\t\trequest_header -X_Demo_Slot",
-        f"\t\t\t\tforward_auth {GATE_UPSTREAM} {{",
-        f"\t\t\t\t\turi {GATE_VERIFY_URI}",
-        f"\t\t\t\t\tcopy_headers {FRONT_DOOR_SLOT_HEADER}",
-        "\t\t\t\t}",
-        *_indent(render_refusals()),
+        *gated_lines,
         *render_front_door_slot_routes(slot_list),
         "\t\t\t}",
         "\t\t}",
