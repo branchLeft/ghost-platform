@@ -275,7 +275,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     }
     const result = await submitOnce(inbound, target);
     if (result === 'held') {
-      waits.waited(inbound.id, now);
+      waits.waited(inbound.id, now, mailClassOf(inbound.emailId));
     } else if (result !== STOPPED_BEFORE_SEND) {
       waits.done(inbound.id);
     }

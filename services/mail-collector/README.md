@@ -528,6 +528,14 @@ newsletter reserved before the cap was reached and settled after it. The instant
 state file, so a restart keeps it; a state file from before it was kept takes the restart as
 the instant.
 
+`/metrics` (same port, Prometheus text, no alert in this package) gives the same readings as
+four gauges, fixed in number: `mail_collector_sweego_account_cap_reached` (1 or 0),
+`mail_collector_sweego_newsletters_waiting` (newsletters only, bulk mail; a log-in is never
+counted here), `mail_collector_sweego_newsletters_oldest_wait_seconds` (age of the oldest waiting
+newsletter, 0 when none waits) and `mail_collector_sweego_reading_timestamp_seconds` (when the
+reading was made, epoch seconds). Names and numbers only. The cap gauge is absent when the
+collector does not count Sweego use; the other gauges are present whenever the queue is.
+
 The queue is memory-only. A restart forgets the pauses, the ages and the `expired`
 count; unacked mail stays in the spool. So a message that waited across a restart
 starts its wait again, and may wait longer than its one hour or 35 days. Keeping it

@@ -2,6 +2,7 @@ import express, { type Express } from 'express';
 import type { DescriptorTargetStore } from './descriptorTargets.js';
 import type { WaitSnapshot } from './sweegoWaits.js';
 import type { AccountCapState } from './sweegoUsage.js';
+import { renderCollectorMetrics } from './collectorMetrics.js';
 
 /**
  * Unauthenticated, like every other service here's /healthz: a gauge for
@@ -48,6 +49,13 @@ export function createApp(
           }
         : {}),
     });
+  });
+
+  // The same readings as Prometheus text, on the same port: a scrape or a textfile
+  // reader takes them from here. Read-only counts, like /healthz.
+  app.get('/metrics', (_req, res) => {
+    res.set('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    res.send(renderCollectorMetrics(Date.now(), sweegoWaiting?.(), sweegoCap?.()));
   });
 
   return app;
