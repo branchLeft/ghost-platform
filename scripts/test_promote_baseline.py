@@ -5,10 +5,9 @@ from __future__ import annotations
 import unittest
 from typing import Any
 
-from promote_baseline import RecordUnreadable, decide, decide_from_pin, last_promoted, resolve, version_of_pin
+from promote_baseline import SEED_FROM_VERSION, RecordUnreadable, decide, last_promoted, resolve, version_of_pin
 
-PIN = "ARG GHOST_BASE=ghost:6.85.0-alpine@sha256:" + "a" * 64
-OLD_PIN = "ARG GHOST_BASE=ghost:6.84.0-alpine@sha256:" + "b" * 64
+PIN = "ARG GHOST_BASE=ghost:6.86.0-alpine@sha256:" + "a" * 64
 
 
 def run(conclusion: str, title: str, branch: str = "main") -> dict[str, Any]:
@@ -17,10 +16,6 @@ def run(conclusion: str, title: str, branch: str = "main") -> dict[str, Any]:
 
 def titled(version: str, conclusion: str = "success") -> dict[str, Any]:
     return run(conclusion, f"Promote candidate {version} [promote-candidate-trigger]")
-
-
-def no_read(sha: str) -> str:
-    raise AssertionError(f"pin_at must not be read (got {sha})")
 
 
 class LastPromotedTests(unittest.TestCase):
@@ -50,49 +45,45 @@ class LastPromotedTests(unittest.TestCase):
 
 
 class ResolveTests(unittest.TestCase):
-    def test_no_qualifying_titled_run_falls_back_to_last_trigger_pin(self) -> None:
-        # High: a repository with only untitled history must not fail closed forever.
-        decision = resolve(PIN, [run("success", "Promote candidate")], "abc123", lambda sha: OLD_PIN)
-        assert decision is not None
-        self.assertTrue(decision.changed)
-        self.assertEqual(decision.from_version, "v6.84.0")
-        self.assertEqual(decision.to_version, "v6.85.0")
+    def test_seed_is_v6_85_0(self) -> None:
+        self.assertEqual(SEED_FROM_VERSION, "v6.85.0")
 
-    def test_fallback_unchanged_pin_starts_nothing(self) -> None:
-        decision = resolve(PIN, [], "abc123", lambda sha: PIN)
-        assert decision is not None
+    def test_no_titled_run_uses_the_seed_as_baseline(self) -> None:
+        decision = resolve(PIN, [run("success", "Promote candidate")])
+        self.assertTrue(decision.changed)
+        self.assertEqual(decision.from_version, "v6.85.0")
+        self.assertEqual(decision.to_version, "v6.86.0")
+
+    def test_no_titled_run_and_head_is_the_seed_starts_nothing(self) -> None:
+        decision = resolve(PIN.replace("6.86.0", "6.85.0"), [])
         self.assertFalse(decision.changed)
 
-    def test_no_trigger_run_and_no_titled_run_dispatches_nothing(self) -> None:
-        self.assertIsNone(resolve(PIN, [], "", no_read))
+    def test_errored_promotion_in_the_window_is_not_skipped(self) -> None:
+        # Review fault: an errored promotion with no titled success must not hide the candidate.
+        decision = resolve(PIN, [titled("v6.86.0", "failure")])
+        self.assertTrue(decision.changed)
+        self.assertEqual(decision.from_version, "v6.85.0")
 
-    def test_titled_run_is_used_without_reading_the_pin(self) -> None:
-        decision = resolve(PIN, [titled("v6.84.0")], "abc123", no_read)
-        assert decision is not None
+    def test_titled_run_overrides_the_seed(self) -> None:
+        decision = resolve(PIN, [titled("v6.84.0")])
         self.assertEqual(decision.from_version, "v6.84.0")
-
-    def test_unreadable_fallback_pin_fails_closed(self) -> None:
-        with self.assertRaises(RecordUnreadable):
-            resolve(PIN, [], "abc123", lambda sha: "ARG GHOST_BASE=ghost:6.84.0-alpine")
 
     def test_failed_candidate_is_classified_from_the_promoted_release(self) -> None:
         decision = decide("v6.86.0", last_promoted([titled("v6.85.0", "failure"), titled("v6.84.0")]))
-        assert decision is not None
         self.assertEqual((decision.from_version, decision.to_version), ("v6.84.0", "v6.86.0"))
 
     def test_head_already_promoted_starts_nothing(self) -> None:
         decision = decide("v6.84.0", last_promoted([titled("v6.84.0")]))
-        assert decision is not None
         self.assertFalse(decision.changed)
 
-    def test_pin_decision_reads_both_pins(self) -> None:
-        decision = decide_from_pin(PIN, OLD_PIN)
-        self.assertTrue(decision.changed)
+    def test_malformed_pin_fails_closed(self) -> None:
+        with self.assertRaises(RecordUnreadable):
+            resolve("ARG GHOST_BASE=ghost:6.85.0-alpine", [])
 
 
 class PinTests(unittest.TestCase):
     def test_pin_reads_the_release_tag(self) -> None:
-        self.assertEqual(version_of_pin(PIN), "v6.85.0")
+        self.assertEqual(version_of_pin(PIN), "v6.86.0")
 
     def test_malformed_pin_fails_closed(self) -> None:
         with self.assertRaises(RecordUnreadable):

@@ -73,9 +73,8 @@ jobs:
           head_pin="$(git show "$HEAD_SHA:Dockerfile" | grep -E '^ARG GHOST_BASE=ghost:' | head -n 1)"
           gh run list --workflow promote-candidate.yml --branch main --status success --limit 100 \
             --json conclusion,headBranch,displayTitle > "$RUNNER_TEMP/records.json"
-          last_sha="$(gh run list --workflow promote-candidate-trigger.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // ""')"
           python3 scripts/promote_baseline.py --pin-line "$head_pin" \
-            --runs-json "$RUNNER_TEMP/records.json" --trigger-sha "$last_sha" --output "$GITHUB_OUTPUT"
+            --runs-json "$RUNNER_TEMP/records.json" --output "$GITHUB_OUTPUT"
 
       - name: Require a successful push of head
         if: steps.pins.outputs.changed == 'true'
