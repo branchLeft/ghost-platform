@@ -174,7 +174,7 @@ function bundle(badMember = false, scheduledDue?: string): Buffer {
       published_at: scheduledDue,
       newsletter_id: 'src-weekly',
       email_recipient_filter: 'all',
-    };
+    } as (typeof posts)[number];
   }
   const newsletters =
     scheduledDue === undefined ? [] : [{ id: 'src-weekly', slug: 'weekly', name: 'Weekly' }];
