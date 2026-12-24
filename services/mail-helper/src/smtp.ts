@@ -5,8 +5,7 @@
 import { SMTPServer, type SMTPServerSession } from 'smtp-server';
 import nodemailer from 'nodemailer';
 import { simpleParser, type AddressObject } from 'mailparser';
-import { checkRecipient, classifyShape } from './classify.js';
-import { checkStructure } from './structure.js';
+import { buildMail, checkRecipient, ghostMailFor } from './ghost-mail.js';
 import { parseBaseUrl, sendViaMailgun, type MailgunOutcome } from './mailgun.js';
 import {
   DatabaseUnavailable,
@@ -251,20 +250,16 @@ async function sendViaSpool(
   parsed: Awaited<ReturnType<typeof simpleParser>>,
   to: string
 ): Promise<Result> {
-  const structure = checkStructure(inc.raw);
-  if (!structure.ok)
-    return refused(structure.reason, 'This message is not sent by this mail path', 'spool');
-  const shape = classifyShape(
+  const found = ghostMailFor(
     {
       subject: parsed.subject ?? '',
       html: typeof parsed.html === 'string' ? parsed.html : undefined,
-      text: structure.hasTextPart && typeof parsed.text === 'string' ? parsed.text : undefined,
-      recipient: to,
+      text: typeof parsed.text === 'string' ? parsed.text : undefined,
     },
     deps.siteUrl
   );
-  if (!shape.ok)
-    return refused(shape.reason, 'This message is not sent by this mail path', 'spool');
+  if (!found.ok)
+    return refused(found.reason, 'This message is not sent by this mail path', 'spool');
 
   let staff: boolean;
   try {
@@ -274,7 +269,9 @@ async function sendViaSpool(
   }
   if (!staff) return refused('recipient_not_staff', 'Recipient is not a staff account', 'spool');
 
-  const outcome = await deps.spool.send({ from: inc.envelopeFrom ?? '', to }, inc.raw);
+  // The spool gets the fixed mail only: nothing of the incoming message, its headers or its parts.
+  const raw = Buffer.from(buildMail(found.value, { host: new URL(deps.siteUrl).host, to }));
+  const outcome = await deps.spool.send({ from: inc.envelopeFrom ?? '', to }, raw);
   if (outcome.kind === 'accepted')
     return {
       reply: { code: 250, text: '2.0.0 Accepted' },

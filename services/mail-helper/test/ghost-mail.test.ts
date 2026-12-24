@@ -7,11 +7,21 @@ import {
   ghostMailFor,
   type OutMail,
 } from '../src/ghost-mail.js';
-import { CODE, RESET_LINK, SITE, STAFF, TOKEN, codeMail, resetMail, staffNoticeMail } from './fixtures.js';
+import {
+  CODE,
+  RESET_LINK,
+  SITE,
+  STAFF,
+  TOKEN,
+  codeMail,
+  resetMail,
+  staffNoticeMail,
+} from './fixtures.js';
 
 const NOW = new Date('2026-12-24T12:00:00Z');
 const ID = '<fixed-id@site.test>';
-const render = (out: OutMail) => buildMail(out, { host: 'site.test', to: STAFF, now: NOW, messageId: ID });
+const render = (out: OutMail) =>
+  buildMail(out, { host: 'site.test', to: STAFF, now: NOW, messageId: ID });
 
 describe('checkRecipient', () => {
   it('lower-cases an upper-case staff address', () => {
@@ -36,9 +46,11 @@ describe('findResetLink: exactly one link of the form <site>/ghost/reset/<token>
   const html = (...links: string[]) => links.map((l) => `<a href="${l}">${l}</a>`).join('');
 
   it('finds one link, in the HTML and in the text, given twice', () => {
-    expect(findResetLink(html(RESET_LINK, RESET_LINK), `${RESET_LINK}\n\n${RESET_LINK}`, SITE)).toEqual({
+    expect(
+      findResetLink(html(RESET_LINK, RESET_LINK), `${RESET_LINK}\n\n${RESET_LINK}`, SITE)
+    ).toEqual({
       ok: true,
-      link: RESET_LINK,
+      value: RESET_LINK,
     });
   });
 
@@ -71,7 +83,7 @@ describe('findResetLink: exactly one link of the form <site>/ghost/reset/<token>
     }
   });
 
-  it('accepts the token alphabet of Ghost\'s encoder and refuses anything else in it', () => {
+  it("accepts the token alphabet of Ghost's encoder and refuses anything else in it", () => {
     expect(findResetLink(html(`${SITE}/ghost/reset/AZaz09_-/`), '', SITE).ok).toBe(true);
     expect(findResetLink(html(`${SITE}/ghost/reset/AB+CD/`), '', SITE).ok).toBe(false);
     expect(findResetLink(html(`${SITE}/ghost/reset/ABCD==/`), '', SITE).ok).toBe(false);
@@ -90,11 +102,13 @@ describe('findResetLink: exactly one link of the form <site>/ghost/reset/<token>
   });
 });
 
-describe('findSignInCode: the code is the English subject\'s six digits, and the body shows only that code', () => {
+describe("findSignInCode: the code is the English subject's six digits, and the body shows only that code", () => {
   it('finds the code in the subject and in the one code element of a German body', () => {
-    expect(findSignInCode(`${CODE} is your Ghost sign in verification code`, codeMail().html)).toEqual({
+    expect(
+      findSignInCode(`${CODE} is your Ghost sign in verification code`, codeMail().html ?? '')
+    ).toEqual({
       ok: true,
-      code: CODE,
+      value: CODE,
     });
   });
 
@@ -114,19 +128,23 @@ describe('findSignInCode: the code is the English subject\'s six digits, and the
   });
 
   it('refuses a code that is not exactly six digits', () => {
-    expect(findSignInCode(`12345 is your Ghost sign in verification code`, `<h2>12345</h2>`).ok).toBe(false);
-    expect(findSignInCode(`1234567 is your Ghost sign in verification code`, `<h2>1234567</h2>`).ok).toBe(false);
+    expect(
+      findSignInCode(`12345 is your Ghost sign in verification code`, `<h2>12345</h2>`).ok
+    ).toBe(false);
+    expect(
+      findSignInCode(`1234567 is your Ghost sign in verification code`, `<h2>1234567</h2>`).ok
+    ).toBe(false);
   });
 });
 
 describe('ghostMailFor: what goes out is a fixed mail, built from the link or code only', () => {
-  it('turns Ghost\'s set-password mail into the fixed reset mail, byte for byte', () => {
+  it("turns Ghost's set-password mail into the fixed reset mail, byte for byte", () => {
     const out = ghostMailFor(
       { subject: 'Reset Password', html: resetMail().html, text: resetMail().text },
       SITE
     );
     expect(out.ok).toBe(true);
-    expect(out.ok && render(out.mail)).toBe(
+    expect(out.ok && render(out.value)).toBe(
       [
         'From: noreply@site.test',
         `To: ${STAFF}`,
@@ -154,9 +172,11 @@ describe('ghostMailFor: what goes out is a fixed mail, built from the link or co
     const out = ghostMailFor({ subject: m.subject, html: m.html, text: m.text }, SITE);
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    const bytes = render(out.mail);
+    const bytes = render(out.value);
     expect(bytes).toContain(`Subject: ${CODE} is your Ghost sign in verification code\r\n`);
-    expect(bytes).toContain('For security verification, enter the code below to sign in to site.test:');
+    expect(bytes).toContain(
+      'For security verification, enter the code below to sign in to site.test:'
+    );
     expect(bytes).not.toMatch(/Anmeld|Sicherheit|Bestätigung/);
   });
 
@@ -165,8 +185,8 @@ describe('ghostMailFor: what goes out is a fixed mail, built from the link or co
     const out = ghostMailFor({ subject: m.subject, html: m.html, text: m.text }, SITE);
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    const bytes = render(out.mail);
-    for (const piece of ['Tom', 'Jerry', 'Daily', 'Beta', '&', '"', '<']) {
+    const bytes = render(out.value);
+    for (const piece of ['Tom', 'Jerry', 'Daily', 'Beta', '&', '"', '<Beta>']) {
       expect(bytes).not.toContain(piece);
     }
   });
@@ -176,13 +196,10 @@ describe('ghostMailFor: what goes out is a fixed mail, built from the link or co
       text: `${resetMail().text}\nthe password is hunter2`,
       attachments: [{ filename: 'x.txt', content: 'SECRET-ATTACHMENT' }],
     });
-    const out = ghostMailFor(
-      { subject: m.subject, html: m.html, text: m.text },
-      SITE
-    );
+    const out = ghostMailFor({ subject: m.subject, html: m.html, text: m.text }, SITE);
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    const bytes = render(out.mail);
+    const bytes = render(out.value);
     expect(bytes).toContain(RESET_LINK);
     for (const extra of ['hunter2', 'SECRET-ATTACHMENT', 'evil.example.test', 'x.txt']) {
       expect(bytes).not.toContain(extra);
@@ -208,7 +225,10 @@ describe('ghostMailFor: what goes out is a fixed mail, built from the link or co
   it('refuses a code-shaped subject whose body shows another code', () => {
     const m = codeMail('482913');
     const out = ghostMailFor(
-      { subject: `482913 is your Ghost sign in verification code`, html: m.html.replace('482913', '999111') },
+      {
+        subject: `482913 is your Ghost sign in verification code`,
+        html: (m.html ?? '').replace('482913', '999111'),
+      },
       SITE
     );
     expect(out).toEqual({ ok: false, reason: 'code_ambiguous' });

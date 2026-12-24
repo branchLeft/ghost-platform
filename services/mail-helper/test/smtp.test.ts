@@ -52,8 +52,8 @@ function sentShape(raw: string): string[] {
     .filter((line, i, all) => !(i === all.length - 1 && line === ''));
 }
 
-describe('before a key: only Ghost\'s staff reset link and staff sign-in code pass to the spool, as a fixed mail', () => {
-  it('passes Ghost\'s set-password mail, with its Sender header, title escapes and text, and sends only the fixed mail', async () => {
+describe("before a key: only Ghost's staff reset link and staff sign-in code pass to the spool, as a fixed mail", () => {
+  it("passes Ghost's set-password mail, with its Sender header, title escapes and text, and sends only the fixed mail", async () => {
     h = await startHelper();
     h.db.users.push(STAFF);
     const r = await h.send(CALLER, [STAFF], await build(resetMail()));
@@ -76,7 +76,7 @@ describe('before a key: only Ghost\'s staff reset link and staff sign-in code pa
     expect(raw).not.toMatch(/Anmeld|Sicherheit/);
   });
 
-  it('sends nothing of the caller\'s name, reply-to or attachment to the spool', async () => {
+  it("sends nothing of the caller's name, reply-to or attachment to the spool", async () => {
     h = await startHelper();
     h.db.users.push(STAFF);
     const raw = await build({
@@ -119,12 +119,24 @@ describe('before a key: only Ghost\'s staff reset link and staff sign-in code pa
     ['a member sign-in code', () => memberCodeMail(), MEMBER],
     ['an invitation to a non-staff invitee', () => invitationMail(), MEMBER],
     ['a staff notice', () => staffNoticeMail(), STAFF],
-    ['a reset link to another site only', () => resetMail([`https://evil.example.test/ghost/reset/${TOKEN}/`]), STAFF],
-    ['two different reset links for this site', () => resetMail([RESET_LINK, `${SITE}/ghost/reset/ZZZZ/`]), STAFF],
-    ['a sign-in subject whose body shows another code', () => {
-      const m = codeMail(CODE);
-      return { ...m, html: m.html!.replace(`>${CODE}<`, '>111222<') };
-    }, STAFF],
+    [
+      'a reset link to another site only',
+      () => resetMail([`https://evil.example.test/ghost/reset/${TOKEN}/`]),
+      STAFF,
+    ],
+    [
+      'two different reset links for this site',
+      () => resetMail([RESET_LINK, `${SITE}/ghost/reset/ZZZZ/`]),
+      STAFF,
+    ],
+    [
+      'a sign-in subject whose body shows another code',
+      () => {
+        const m = codeMail(CODE);
+        return { ...m, html: m.html!.replace(`>${CODE}<`, '>111222<') };
+      },
+      STAFF,
+    ],
     ['a reset mail sent with a Cc', () => ({ ...resetMail(), cc: MEMBER }), STAFF],
   ])('refuses %s with a 5xx and does not reach the spool', async (_name, make, to) => {
     h = await startHelper();

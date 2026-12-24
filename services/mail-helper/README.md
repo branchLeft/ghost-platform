@@ -3,9 +3,10 @@
 A per-site SMTP helper that sits beside a Ghost container. Ghost's SMTP host is this service. For each single
 email it does one of three things:
 
-1. **Before a Mailgun key is set:** passes exactly two kinds to the site's spool: a staff set-password link, and a
-   staff device sign-in code. Everything else is refused.
-2. **After a key and a domain are set:** sends the message through the customer's own Mailgun. The spool is not used.
+1. **Before a Mailgun key is set:** sends to the site's spool only two kinds of mail, a staff set-password link and a
+   staff sign-in code. It never forwards the incoming message: it takes one link or one code from it and writes a new
+   mail from a fixed template. Everything else is refused.
+2. **After a key and a domain are set:** sends the message, as it came, through the customer's own Mailgun. The spool is not used.
 3. **Otherwise** (a key without a domain, or a domain without a key): refuses everything, and the reply names the setting.
 
 No queue is kept. A 250 is given only after the spool or Mailgun has accepted the message. A permanent refusal is a 5xx;
@@ -58,39 +59,42 @@ The driver is loaded when the first message needs it, so a missing driver refuse
 ## Ways it refuses (verdict class)
 
 `recipient_count`, `recipient_not_ascii`, `recipient_malformed`, `recipient_not_staff`, `message_unparseable`, `from_missing`,
-`shape_unknown`, `setting_missing` (the reply names the setting), `setting_invalid` (names it too), `database_unreadable`,
-`budget_exceeded`, `spool_refused`, `spool_deferred`, `spool_unreachable`, `key_rejected`, `domain_not_found`,
-`mailgun_server`, `rate_limited`, `timeout`, `network`, `redirect`, `unexpected_answer`, `internal_error`, `structure_refused`,
-`database_connect_failed`, `database_query_failed`.
+`reset_link_missing`, `reset_link_ambiguous`, `code_subject_unknown`, `code_missing`, `code_ambiguous`, `setting_missing`
+(the reply names the setting), `setting_invalid` (names it too), `database_unreadable`, `budget_exceeded`, `spool_refused`,
+`spool_deferred`, `spool_unreachable`, `key_rejected`, `domain_not_found`, `mailgun_server`, `rate_limited`, `timeout`,
+`network`, `redirect`, `unexpected_answer`, `internal_error`, `database_connect_failed`, `database_query_failed`.
 
-## Pre-key rules and their sources
+## Pre-key rule and its sources
 
-A message passes before a key only if its raw shape, its subject, its HTML and its text part all match Ghost's own mail.
-Ghost 6.85.0 sources, read at tag `v6.85.0`:
+Be strict about what goes out, not about how it came in. Before a key, the incoming mail is read for two things only.
+Everything else in it (headers, parts, attachments, free text, the caller's name, the site title, every other link) is dropped.
 
-| Piece                                                                            | Source                                                                                                                                                                             |
-| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Set-password subject `Reset Password` (English; translated subjects are refused) | `ghost/core/server/auth/passwordreset.ts` lines 22 and 230                                                                                                                         |
-| Set-password HTML (`src/templates.ts`, `RESET_PASSWORD_HTML`)                    | `ghost/core/server/lib/mail/templates/reset-password.html` lines 1 to 156; variables at lines 125, 130, 131, 141                                                                   |
-| Set-password text part (words compared, not the converter's layout)              | `ghost/core/server/lib/mail/email-content-generator.js` lines 46 to 49; `ghost/core/server/auth/passwordreset.ts` line 232                                                         |
-| Set-password link `<site>/ghost/reset/<token>/`                                  | `ghost/core/server/auth/passwordreset.ts` lines 212 to 214                                                                                                                         |
-| Sign-in code subject `<6 digits> is your Ghost sign in verification code`        | `ghost/core/server/auth/emails/sign-in-code.ts` line 91                                                                                                                            |
-| Sign-in code HTML, with and without the new-device sentence (`src/templates.ts`) | `ghost/core/server/auth/emails/signin.ts` lines 32 to 198; the sentence is at line 154                                                                                             |
-| Sign-in code is HTML only, with no text part                                     | `ghost/core/server/auth/emails/sign-in-code.ts` lines 89 to 93                                                                                                                     |
-| Reset token encoding                                                             | `ghost/core/server/auth/passwordreset.ts` lines 213 to 214, calling `@tryghost/security`, which is not in the Ghost tree; its alphabet `[A-Za-z0-9_-]` is assumed and not verified |
+- **Recipient.** Exactly one envelope recipient, a plain ASCII address and a staff row (`src/ghost-mail.ts` `checkRecipient`,
+  `src/store.ts` `isStaffAddress`). A second `To` address, or any `Cc`, is refused whole.
+- **Set-password link.** Exactly one distinct link `<site origin>/ghost/reset/<token>/` in the HTML or the text part, where the
+  token is 1 to 512 characters of `A-Z a-z 0-9 _ -`. Two different such links are refused; none is refused. A link to another
+  host is not counted, and is not carried over. The subject is not read, so a translated subject still passes.
+- **Sign-in code.** The subject must be `<6 digits> is your Ghost sign in verification code`. Ghost does not translate it.
+  The HTML's code element (`>`, optional blanks, the digits, optional blanks, `<`) must show that same code and no other.
 
-The two `src/templates.ts` constants were rendered from these files by a one-off script; the sign-in HTML was produced by
-Ghost's own TypeScript with sentinel values, so the stored template is exactly what Ghost emits, with each variable as `{{name}}`.
-A message passes only if its whole HTML matches the template, each variable within its own limit: site title 1 to 200 characters
-with no `<`, `>`, `"`, `&` or control character; device and location 0 to 100 characters with the same exclusions;
-the reset link exactly `<site origin>/ghost/reset/<1 to 512 of A-Z a-z 0-9 _ ->/`; the recipient address as the envelope
-recipient in lower case. Nothing else fits.
+The outgoing mail is then built from a fixed template: `From: noreply@<site host>`, one `To`, our own `Date` and `Message-ID`,
+`text/plain` only, and Ghost's English wording with the link or the code filled in. The site title is never used; the site's
+host stands in for it. The spool receives those bytes and nothing else. `test/smtp.test.ts` asserts on those bytes.
 
-Before any of that, the raw message is checked (`src/structure.ts`): headers may be only From, To, Subject, Date, Message-ID,
-MIME-Version, Content-Type and Content-Transfer-Encoding; From and To name one address each; each appears once; no Cc, Bcc or
-Reply-To. The body is either one `text/html` part or one `text/html` part with one `text/plain` part, in that order or not;
-no attachment, no disposition, no nested multipart, no other type. The text part, when there is one, must carry the same words
-as the HTML.
+Ghost 6.85.0 sources, read at tag `v6.85.0` (the wording is Ghost's English; the site's title is replaced by its host):
+
+| Piece                                                | Source                                                                                                                                |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Set-password subject `Reset Password`, and the link  | `ghost/core/server/auth/passwordreset.ts`: `messages.resetPassword`; `urlJoin(adminUrl, 'reset', token, '/')`                         |
+| Set-password body wording                            | `ghost/core/server/lib/mail/templates/reset-password.html`: "Hey there!", "You can use this link to create a new password for your account on", "If you have any trouble, you should contact your site administrator for help." |
+| Reset token encoding `[A-Za-z0-9_-]`                 | `@tryghost/security` `encodeBase64` (`packages/security/lib/url.ts` in TryGhost/framework): `+` becomes `-`, `/` becomes `_`, padding is removed |
+| Sign-in code subject                                 | `ghost/core/server/auth/emails/sign-in-code.ts`: `` `${code} is your Ghost sign in verification code` ``                             |
+| Sign-in code body wording (English)                  | `ghost/core/server/auth/emails/signin.ts`: "Sign in verification", "For security verification, enter the code below to sign in to", "If you didn't try to sign in recently, you can safely ignore this email to deny access." |
+| Sign-in code is six digits                           | `ghost/shared/better-auth/plugins/device-verification.ts` (`randomInt`, padded to six)                                                |
+
+The sign-in body is translated on a non-English site. The subject and the code are not, so the code is read from the subject and
+checked against the body's code element. Ghost's own mail carries a `Sender` header, both parts and the link twice; none of that
+is needed, and none of it is copied.
 
 ## Mailgun
 
@@ -100,31 +104,36 @@ is the message's own, or the caller's address when it has none.
 
 ## Tests
 
-Run through the rig's nearest environment (see below). Red was recorded first in the commit that added the tests.
+Run through the rig's nearest environment (see below). Red was recorded first, in the commit that added the tests.
 
-- `test/classify.test.ts`: both kinds pass; invitation, staff notice, staff notice quoting six digits, member code, member link,
-  reset link to another site, a device-looking subject with a members link, an unknown shape, two reset links, a reset link
-  without the trailing slash, and a device subject with extra words are all refused. Upper-case recipient lower-cased;
-  non-ASCII and malformed recipients refused.
-- `test/smtp.test.ts`, before a key: staff reset and device code pass to a fake spool, and 250 is given only after the spool
-  accepts; each refused kind gets a 5xx and never reaches the spool; two recipients and a Cc are refused whole; upper-case staff
-  address passes in lower case; database down gives a 4xx; spool 5xx, 4xx and down; spool silent inside the time limit; size cap.
-- `test/smtp.test.ts`, after a key: every kind goes to Mailgun and none to the spool; the sender and Reply-To; Mailgun 200 is 250;
-  401 is a 5xx, 503 a 4xx, silence a 4xx inside the limit, a redirect a 5xx and is not followed; a key without a domain, a domain
-  without a key, a malformed domain and a base outside the two hosts all refuse and name the setting; removing the key returns to
-  the pre-key rules with nothing kept.
+- `test/ghost-mail.test.ts`: the recipient check; the reset-link rule (one link, repeated is fine; two is refused; none, another
+  host, a look-alike host or plain http is refused; the token alphabet and the 512 cap); the code rule (the subject's six digits,
+  one shown code; a different shown code or none is refused; five or seven digits refused); the fixed reset and code mails, byte
+  for byte; a title with `& " <` never reaches the output; an attachment, an extra sentence and a second link are not carried
+  over; hostile input finishes inside one second.
+- `test/smtp.test.ts`, before a key: Ghost-shaped mails (nodemailer, with `Sender`, both parts, the link twice, a translated
+  sign-in body) pass, and the spool receives exactly the fixed mail; a member code, an invitation, a staff notice, a link to
+  another site, two links, a code body that differs from its subject, a Cc, two recipients and a database that is down are
+  refused; the caller's name, reply-to and attachment never reach the spool; spool 5xx, 4xx and down; spool silent inside the
+  time limit; size cap.
+- `test/smtp.test.ts`, after a key: every kind goes to Mailgun, as it came, and none to the spool; the sender and Reply-To;
+  Mailgun 200 is 250; 401 is a 5xx, 503 a 4xx, silence a 4xx inside the limit, a redirect a 5xx and is not followed; a key
+  without a domain, a domain without a key, a malformed domain and a base outside the two hosts all refuse and name the
+  setting; removing the key returns to the pre-key rules with nothing kept.
 - `test/mailgun.test.ts`: 200, 401/403, 503, silence, redirect; base-URL allow-list.
 - `test/store.test.ts`: the settings read; empty means absent; database down; staff match in lower case; a row changed between
   two sends is seen on the next.
+- `test/mysql.test.ts`, `test/mysql.driver.test.ts`: the per-send database seam and the driver.
 - `test/config.test.ts`: `SITE_URL`, `SPOOL_HOST`, and the budget bound under 5 s.
 - `test/health.test.ts`: `/healthz` shape.
 - `test/logs.test.ts`: a run with every private value present writes none of them to a log line.
 
 ## Not proven here
 
+- That the real Ghost 6.85 image sends mails of the shapes the fixtures reproduce. The fixtures are built from Ghost's source
+  files with nodemailer; only a run of the real image proves them.
+- That the real spool accepts a `noreply@<site host>` sender before a key.
 - The MySQL driver and the real database login (not built; see above).
-- The real Ghost image and the real spool (the Ghost-image test is not this service's; it needs the built image).
-- The token alphabet of Ghost's reset link: the test uses `[A-Za-z0-9_-]`, unverified against Ghost's encoder.
 - Mailgun over the real network: not probed from an app host.
 - Memory limit and throughput.
 - `pnpm-lock.yaml` is not committed. The CI refresh job must create it for this new workspace package before the Docker build can
