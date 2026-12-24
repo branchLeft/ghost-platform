@@ -48,6 +48,11 @@ export type SignupAddressOf = (demoId: string) => Promise<string | undefined>;
 /** Which of these tenant ids the register still holds: a sign-up that lapsed is no longer there. */
 export type RegisteredAmong = (tenantIds: readonly string[]) => Promise<ReadonlySet<string>>;
 
+/** The names each registered tenant chose, keyed by tenant id; a tenant not held is absent. */
+export type NamesOf = (
+  tenantIds: readonly string[]
+) => Promise<ReadonlyMap<string, { siteName: string | null; publicationName: string | null }>>;
+
 /**
  * Where an approval the API answered with is written to the portal database,
  * for the controller to read there. The write is idempotent on the approval's
@@ -73,6 +78,8 @@ export interface ApprovalChecks {
   /** `demoId` is the trial the request names, held against the one the tenant came from. */
   readinessOf(tenantId: string, demoId: string): Promise<ApprovalReadiness | null>;
   markPaid(tenantId: string, reference: string): Promise<unknown>;
+  /** Writes the invoice reference, leaving the payment state as it is or unpaid. */
+  recordReference(tenantId: string, reference: string): Promise<unknown>;
 }
 
 /** What the console's database writer offers an approval: the checked record, which places when given settings. */
@@ -213,6 +220,9 @@ export const SIGNUP_LAPSED_PATH = '/requests/signup-lapsed';
 /** Mark paid with the invoice reference, then approve. */
 export const PAY_AND_APPROVE_PATH = '/requests/pay-and-approve';
 export const REFERENCE_REFUSED_PATH = '/requests/reference-refused';
+/** Records the invoice reference of a waiting request, the invoice having been sent. */
+export const INVOICE_SENT_PATH = '/requests/invoice-sent';
+export const INVOICE_RECORDED_PATH = '/requests/invoice-recorded';
 export const RETURN_REFUSED_PATH = '/requests/return-refused';
 /** Where an approval lands when a rule stops it before the API is asked: nothing was sent. */
 export const BLOCKED_PATH = '/requests/blocked';
@@ -288,7 +298,8 @@ export function createRequestsScreen(
   recordApproval?: RecordApproval,
   registeredAmong?: RegisteredAmong,
   lock?: SignupLock,
-  checks?: ApprovalChecks
+  checks?: ApprovalChecks,
+  namesOf?: NamesOf
 ): RequestsScreen {
   if (provisioning === undefined) return NONE;
   const exclusive = <T>(work: () => Promise<T>): Promise<T> =>
@@ -410,6 +421,13 @@ export function createRequestsScreen(
       listed.length > pending.length
         ? `<p>REQUESTS_LAPSED ${listed.length - pending.length}</p>`
         : '';
+    const names =
+      namesOf === undefined
+        ? new Map<string, { siteName: string | null; publicationName: string | null }>()
+        : await namesOf([
+            ...pending.map((request) => request.tenant_id),
+            ...approved.map((request) => request.tenant_id),
+          ]);
     const readiness = await Promise.all(
       pending.map((request) =>
         checks === undefined || request.tier !== 'essentials'
@@ -421,12 +439,19 @@ export function createRequestsScreen(
       checks === undefined
         ? ''
         : '<th>REQUEST_PAYMENT</th><th>REQUEST_SIGN_IN</th><th>REQUEST_PLACE</th>';
+    const nameColumn = namesOf === undefined ? '' : '<th>REQUEST_NAMES</th>';
     const waiting =
       pending.length === 0
         ? '<p>REQUESTS_EMPTY</p>'
-        : `<table><thead><tr><th>REQUEST_ID</th><th>REQUEST_TIER</th><th>REQUEST_MADE_AT</th>${columns}<th></th></tr></thead><tbody>${pending
+        : `<table><thead><tr><th>REQUEST_ID</th>${nameColumn}<th>REQUEST_TIER</th><th>REQUEST_MADE_AT</th>${columns}<th></th></tr></thead><tbody>${pending
             .map((request, index) =>
-              pendingRow(request, checks === undefined ? undefined : (readiness[index] ?? null))
+              pendingRow(
+                request,
+                checks === undefined ? undefined : (readiness[index] ?? null),
+                namesOf === undefined
+                  ? undefined
+                  : `<td>${namesHtml(names.get(request.tenant_id))}</td>`
+              )
             )
             .join('')}</tbody></table>`;
     const done =
@@ -435,7 +460,7 @@ export function createRequestsScreen(
         : `<h2>REQUESTS_APPROVED_HEADING</h2><ul>${approved
             .slice(-APPROVED_SHOWN)
             .reverse()
-            .map(approvedItem)
+            .map((request) => approvedItem(request, names.get(request.tenant_id)))
             .join('')}</ul>`;
     return `<h1>REQUESTS_HEADING</h1>${waiting}${lapsed}${done}`;
   };
@@ -471,6 +496,19 @@ export function createRequestsScreen(
     return exclusive(() => approve(form.get('request_id') ?? '', reference));
   };
 
+  /** The owner sent the invoice: its reference is recorded now, so a late payment has a home. */
+  const invoiceSentAction: Action = async (_bound, identity, form) => {
+    if (identity.orgId !== ownerOrgId) throw new ProvisioningError('not-owner');
+    const reference = form.get('reference') ?? '';
+    if (checks === undefined) return NOT_APPROVABLE_PATH;
+    if (reference === '' || !referenceIsAcceptable(reference)) return REFERENCE_REFUSED_PATH;
+    const id = form.get('request_id') ?? '';
+    const waiting = (await list('pending')).find((request) => request.request_id === id);
+    if (waiting === undefined) return NOT_FOUND_PATH;
+    await checks.recordReference(waiting.tenant_id, reference);
+    return INVOICE_RECORDED_PATH;
+  };
+
   return {
     nav: [{ label: 'NAV_REQUESTS', href: QUEUE_PATH }],
     pages: {
@@ -479,6 +517,7 @@ export function createRequestsScreen(
       [NOT_APPROVABLE_PATH]: outcome('REQUEST_NOT_APPROVABLE'),
       [SIGNUP_LAPSED_PATH]: outcome('REQUEST_SIGNUP_LAPSED'),
       [REFERENCE_REFUSED_PATH]: outcome('REQUEST_REFERENCE_REFUSED'),
+      [INVOICE_RECORDED_PATH]: outcome('INVOICE_RECORDED'),
       [RETURN_REFUSED_PATH]: outcome('APPROVAL_RETURN_REFUSED'),
       ...Object.fromEntries(
         BLOCKERS.map((blocker) => [blockedPath(blocker), outcome(blockedLine(blocker))])
@@ -492,7 +531,11 @@ export function createRequestsScreen(
         kindCombinations().map((kinds) => [documentsRefusalPath(kinds), documentsRefusal(kinds)])
       ),
     },
-    actions: { [APPROVE_PATH]: approveAction, [PAY_AND_APPROVE_PATH]: payAndApproveAction },
+    actions: {
+      [APPROVE_PATH]: approveAction,
+      [PAY_AND_APPROVE_PATH]: payAndApproveAction,
+      [INVOICE_SENT_PATH]: invoiceSentAction,
+    },
   };
 }
 
@@ -553,12 +596,30 @@ function waitingLine(step: WaitingStep): string {
   }
 }
 
+/** The names a waiting or approved row shows, each escaped; a name not given says so. */
+function namesHtml(
+  names: { siteName: string | null; publicationName: string | null } | undefined
+): string {
+  const line = (label: string, value: string | null | undefined) => {
+    const shown =
+      value === undefined || value === null || value === ''
+        ? 'REQUEST_NAME_NOT_GIVEN'
+        : escapeHtml(value);
+    return `<span>${label} ${shown}</span>`;
+  };
+  return `${line('REQUEST_PUBLICATION_NAME', names?.publicationName)} ${line('REQUEST_SITE_NAME', names?.siteName)}`;
+}
+
 /**
  * One waiting request. `readiness` is undefined when the console has no rules to show; null when
  * the tenant is not registered. A professional enquiry is recorded and listed, but the contract
  * refuses to approve one, so it carries no button.
  */
-function pendingRow(request: PromotionRequest, readiness?: ApprovalReadiness | null): string {
+function pendingRow(
+  request: PromotionRequest,
+  readiness?: ApprovalReadiness | null,
+  names?: string
+): string {
   const id = escapeHtml(request.request_id);
   const approveForm = (action: string, extra: string, button: string, disabled: boolean) =>
     `<form method="post" action="${action}"><input type="hidden" name="request_id" value="${id}">${extra}<button type="submit"${disabled ? ' disabled' : ''}>${button}</button></form>`;
@@ -587,16 +648,30 @@ function pendingRow(request: PromotionRequest, readiness?: ApprovalReadiness | n
               false
             )
           : '';
-        action = `${approveForm(APPROVE_PATH, '', 'APPROVE', true)}<ul>${reasons}</ul>${pay}`;
+        // An unpaid customer's invoice reference is recorded when the owner sends the invoice.
+        const invoice =
+          readiness.payment === 'unpaid'
+            ? `${approveForm(
+                INVOICE_SENT_PATH,
+                `<label>INVOICE_SENT_LABEL <input type="text" name="reference" required maxlength="64" value="${escapeHtml(readiness.billingReference ?? '')}"></label>`,
+                'INVOICE_SENT',
+                false
+              )}${readiness.billingReference === null ? '<p>INVOICE_NOT_RECORDED</p>' : ''}`
+            : '';
+        action = `${approveForm(APPROVE_PATH, '', 'APPROVE', true)}<ul>${reasons}</ul>${pay}${invoice}`;
       }
     }
   } else if (readiness !== undefined) {
     cells = '<td></td><td></td><td></td>';
   }
-  return `<tr><td><code>${id}</code></td><td>${TIER_LABEL[request.tier]}</td><td>${escapeHtml(request.requested_at)}</td>${cells}<td>${action}</td></tr>`;
+  return `<tr><td><code>${id}</code></td>${names ?? ''}<td>${TIER_LABEL[request.tier]}</td><td>${escapeHtml(request.requested_at)}</td>${cells}<td>${action}</td></tr>`;
 }
 
-function approvedItem(request: PromotionRequest): string {
+function approvedItem(
+  request: PromotionRequest,
+  names?: { siteName: string | null; publicationName: string | null }
+): string {
   const at = request.approval === null ? '' : escapeHtml(request.approval.approved_at);
-  return `<li><code>${escapeHtml(request.request_id)}</code> ${TIER_LABEL[request.tier]} REQUEST_APPROVED_AT ${at}</li>`;
+  const who = names === undefined ? '' : ` ${namesHtml(names)}`;
+  return `<li><code>${escapeHtml(request.request_id)}</code>${who} ${TIER_LABEL[request.tier]} REQUEST_APPROVED_AT ${at}</li>`;
 }
