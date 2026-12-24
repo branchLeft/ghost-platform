@@ -41,7 +41,9 @@ export function standInPlacesReader(path: string, serviceMs: number): Promise<Pl
       job.done = true;
       served += 1;
       job.res.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
-      job.res.end(JSON.stringify({ result: 'read', fingerprints: [{ hash: CLEAN_PRINT, quality: 1 }] }));
+      job.res.end(
+        JSON.stringify({ result: 'read', fingerprints: [{ hash: CLEAN_PRINT, quality: 1 }] })
+      );
       startNext();
     }, serviceMs);
   };

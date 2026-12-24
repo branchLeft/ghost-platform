@@ -27,7 +27,8 @@ import {
 import { createLog, type GatewayLog, type LogSink } from './logging.js';
 import { readOwnerOnlyFile } from './secretFile.js';
 import { createGatewayListener } from './server.js';
-import { createReadGate } from './pictures/judge-prints.js';
+import { createFairPlaces } from './pictures/fair-places.js';
+import { countersAnswer } from './pictures/refusals.js';
 import type { PrintsCheck } from './pictures/prints.js';
 import { createReaderClient, type ReaderCall } from './pictures/reader-client.js';
 import { askSafetyService, createNoAnswerCounter, type NoAnswerCounter } from './pictures/ask.js';
@@ -38,8 +39,19 @@ import { createInMemoryUploadBindings } from './uploads.js';
 import { UpstreamCredentials, createUpstream } from './upstream.js';
 
 /** The largest key id or secret the storage service issues, with room to spare. */
-/** Pictures held in memory at once by the picture check; each is read whole before the reader is asked. */
-const READ_GATE_LIMIT = 8;
+/**
+ * Picture bytes held whole in memory at once by the picture check, shared fairly: every picture is
+ * read whole before the reader is asked, and its size is what it holds. Half the total to one customer.
+ */
+const PICTURE_HELD_BYTES = 256 * 1024 * 1024;
+const PICTURE_HELD_BYTES_PER_CUSTOMER = PICTURE_HELD_BYTES / 2;
+/**
+ * The reader's places: its 2 files read at once and its 4 waiting. One customer holds at most 2 of
+ * the 6 (not half, which is 3: with 3 a customer's queued file would hold a lane before another
+ * customer's first, and that other customer would wait three picture times, not two).
+ */
+const READER_PLACES = 6;
+const READER_PLACES_PER_CUSTOMER = 2;
 
 export const UPSTREAM_SECRET_FILE_MAX_BYTES = 512;
 export const TLS_KEY_FILE_MAX_BYTES = 16 * 1024;
@@ -250,7 +262,15 @@ export async function startGateway(
         ? createReaderClient({ socketPath: config.pictureReader.socketPath })
         : undefined);
     // At most this many pictures are held in memory at once; a picture past it is refused before it is read.
-    const pictureGate = config.pictureCheck ? createReadGate(READ_GATE_LIMIT) : undefined;
+    const pictureGate = config.pictureCheck
+      ? createFairPlaces({
+          capacity: PICTURE_HELD_BYTES,
+          perCustomer: PICTURE_HELD_BYTES_PER_CUSTOMER,
+        })
+      : undefined;
+    const pictureReaderPlaces = config.pictureCheck
+      ? createFairPlaces({ capacity: READER_PLACES, perCustomer: READER_PLACES_PER_CUSTOMER })
+      : undefined;
     const printsCheck =
       options.printsCheck ??
       (config.pictureCheck && config.localAnswer !== undefined && pictureChecks !== undefined
@@ -258,7 +278,6 @@ export async function startGateway(
             socketPath: config.localAnswer.socketPath,
             timeoutMs: config.localAnswer.timeoutMs,
             counter: pictureChecks.noAnswer,
-            counts: pictureChecks.refusals,
           })
         : undefined);
     const gateway = createGatewayListener(
@@ -283,6 +302,7 @@ export async function startGateway(
               readerNoAnswer: pictureChecks.readerNoAnswer,
             }),
         ...(pictureGate === undefined ? {} : { pictureGate }),
+        ...(pictureReaderPlaces === undefined ? {} : { pictureReaderPlaces }),
         maxConcurrentUploads: config.maxConcurrentUploads,
         maxConcurrentUploadsPerTenant: config.maxConcurrentUploadsPerTenant,
         ...(options.uploadWaitMs === undefined ? {} : { uploadWaitMs: options.uploadWaitMs }),
@@ -321,11 +341,18 @@ export async function startGateway(
         master,
         logger: log,
       });
-      adminListener = createManagedListener(createAdminHandler(admin), {
-        ...limitsOf(config),
-        maxConnections: ADMIN_MAX_CONNECTIONS,
-        ...(tls === undefined ? {} : { tls }),
-      });
+      const counters = pictureChecks;
+      adminListener = createManagedListener(
+        createAdminHandler(
+          admin,
+          counters === undefined ? undefined : () => countersAnswer(counters.refusals)
+        ),
+        {
+          ...limitsOf(config),
+          maxConnections: ADMIN_MAX_CONNECTIONS,
+          ...(tls === undefined ? {} : { tls }),
+        }
+      );
       listeners.push(adminListener);
     }
 

@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createReaderClient } from '../src/pictures/reader-client.js';
 import { BUCKET, nextFolder, startRig, type HttpResult, type Rig } from './support/gateway-rig.js';
 import { solidPng } from './support/solid-png.js';
+import { requireInCi } from './support/ci-guard.js';
 
 // The real picture reader (its own program, built here the way the image builds it) and the
 // real gateway, joined over unix sockets. The safety service is a stand-in on its own socket,
@@ -30,9 +31,7 @@ function sharpResolves(): boolean {
 
 const DECODER = sharpResolves();
 
-it('the decoder loads where CI runs, so the decoding tests here are not skipped there', () => {
-  if (process.env.CI === 'true') expect(DECODER).toBe(true);
-});
+requireInCi(DECODER, 'the image decoder (sharp)');
 
 describe.runIf(DECODER)(
   'the real reader and the real gateway, with a stand-in safety service',
@@ -149,19 +148,20 @@ describe.runIf(DECODER)(
       expect(storedPuts(rig)).toBe(1);
     });
 
-    it('refuses a listed picture, with nothing in the metrics and no log line', async () => {
+    it('refuses a listed picture as not-taken, with no log line that tells of the match', async () => {
       rig = await startGateway();
       const before = rig.lines.length;
       expect((await put(rig, flagged)).status).toBe(415);
       expect(storedPuts(rig)).toBe(0);
       const counts = rig.gateway.pictureChecks;
+      // A match moves one counter, as any other picture the gateway does not take does.
       expect(counts?.refusals.snapshot()).toEqual({
-        'cannot-answer': 0,
         'service-error': 0,
         'queue-full': 0,
         unreadable: 0,
         'too-large': 0,
         'too-many': 0,
+        'not-taken': 1,
       });
       expect(counts?.noAnswer.value()).toBe(0);
       expect(counts?.readerNoAnswer.value()).toBe(0);
@@ -172,7 +172,7 @@ describe.runIf(DECODER)(
       rig = await startGateway();
       expect((await put(rig, Buffer.concat([clean, flagged]))).status).toBe(415);
       expect(storedPuts(rig)).toBe(0);
-      expect(rig.gateway.pictureChecks?.refusals.snapshot()['unreadable']).toBe(0);
+      expect(rig.gateway.pictureChecks?.refusals.snapshot()['not-taken']).toBe(1);
       expect(rig.gateway.pictureChecks?.noAnswer.value()).toBe(0);
     });
 

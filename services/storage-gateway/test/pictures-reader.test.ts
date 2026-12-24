@@ -59,7 +59,6 @@ function judgeOptions(
     socketPath: safetyPath,
     timeoutMs: 1000,
     counter: noAnswer,
-    counts,
   });
   return {
     counts,
@@ -214,7 +213,7 @@ describe('the safety questions', () => {
     expect(safety.questions).toEqual([MAX_FRAMES, MAX_FRAMES, 6]);
   });
 
-  it('ends at the first match, and counts nothing for it', async () => {
+  it('ends at the first match, and counts it as not-taken only', async () => {
     const seventy = Array.from({ length: 70 }, (_, i) => print(i + 1));
     reader = await startStandInReader(join(dir, 'r.sock'), () => read(seventy));
     safety = await startStandInSafety(join(dir, 's.sock'), (_f, q) =>
@@ -223,7 +222,9 @@ describe('the safety questions', () => {
     const { options, counts, noAnswer } = judgeOptions(reader.path, safety.path);
     expect(await judgePrints(source(), options)).toBe('refused');
     expect(safety.questions).toEqual([MAX_FRAMES]);
-    expect(Object.values(counts.snapshot()).every((n) => n === 0)).toBe(true);
+    // A match moves one counter, not-taken, as any other picture the gateway does not take.
+    expect(counts.snapshot()['not-taken']).toBe(1);
+    expect(Object.entries(counts.snapshot()).filter(([k, n]) => k !== 'not-taken' && n !== 0)).toEqual([]);
     expect(noAnswer.value()).toBe(0);
   });
 
@@ -232,10 +233,11 @@ describe('the safety questions', () => {
     const { options, noAnswer, counts } = judgeOptions(reader.path, join(dir, 'gone.sock'));
     expect(await judgePrints(source(), options)).toBe('refused');
     expect(noAnswer.value()).toBe(1);
-    expect(counts.value('cannot-answer')).toBe(0);
+    // A refused picture always moves not-taken, whatever the reason; the no-answer is also counted.
+    expect(counts.value('not-taken')).toBe(1);
   });
 
-  it('counts a cannot-answer in its own kind, not as no answer', async () => {
+  it('counts a garbled answer as no answer, and the refused picture as not-taken', async () => {
     reader = await startStandInReader(join(dir, 'r.sock'), () => read(ONE));
     safety = await startStandInSafety(join(dir, 's.sock'), () => 'garbage');
     const { options, noAnswer } = judgeOptions(reader.path, safety.path);

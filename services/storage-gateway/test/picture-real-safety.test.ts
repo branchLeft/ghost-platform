@@ -12,6 +12,7 @@ import { askSafetyService, createNoAnswerCounter } from '../src/pictures/ask.js'
 import { judgePrints } from '../src/pictures/judge-prints.js';
 import { createReaderClient } from '../src/pictures/reader-client.js';
 import { createRefusalCounters } from '../src/pictures/refusals.js';
+import { requireInCi } from './support/ci-guard.js';
 import { memorySource } from '../src/pictures/source.js';
 
 // The real picture reader and the real safety service, each from its own
@@ -25,6 +26,10 @@ const IMAGE = process.env.STORAGE_GATEWAY_REAL_SAFETY_IMAGE;
 const READER_ENTRY = process.env.STORAGE_GATEWAY_READER_ENTRY;
 const CONTAINER = `gw-real-safety-${process.pid}`;
 
+requireInCi(
+  IMAGE !== undefined && READER_ENTRY !== undefined,
+  'STORAGE_GATEWAY_REAL_SAFETY_IMAGE and STORAGE_GATEWAY_READER_ENTRY'
+);
 const describeReal = IMAGE === undefined || READER_ENTRY === undefined ? describe.skip : describe;
 
 /** A PNG of width x height pixels, every pixel the same colour for this seed: harmless, and read as a real picture. */
@@ -156,7 +161,8 @@ describeReal('the real reader and the real safety service decide a picture', () 
     );
     // The real reader: its own program, with only its socket's path in its environment.
     reader = spawn(process.execPath, [READER_ENTRY as string], {
-      env: { STORAGE_GATEWAY_PICTURE_READER_SOCKET: readerSocket, PATH: process.env.PATH ?? '' },
+      // The reader reads only its own socket's path; the gateway's names are refused at its start.
+      env: { PICTURE_READER_SOCKET: readerSocket, PATH: process.env.PATH ?? '' },
       stdio: 'ignore',
     });
     for (let i = 0; i < 300 && !(existsSync(safetySocket) && existsSync(readerSocket)); i += 1) {
@@ -192,7 +198,6 @@ describeReal('the real reader and the real safety service decide a picture', () 
         socketPath: safetySocket,
         timeoutMs: 5000,
         counter: noAnswer,
-        counts,
       }),
       counts,
       readerNoAnswer,
@@ -215,7 +220,6 @@ describeReal('the real reader and the real safety service decide a picture', () 
         socketPath: safetySocket,
         timeoutMs: 2000,
         counter: noAnswer,
-        counts,
       }),
       counts,
       deadlineMs: 15_000,

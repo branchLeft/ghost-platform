@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { createConnection } from 'node:net';
-import type { RefusalCounters, RefusalKind } from './refusals.js';
 import type { Print } from './prints.js';
 
 /**
@@ -14,7 +13,7 @@ import type { Print } from './prints.js';
  *
  * Only `clean` lets a picture through. Every other outcome refuses it:
  *   - `listed` is refused with no count and no log line;
- *   - `cannot-answer` is refused and counted in its own kind;
+ *   - `cannot-answer` is refused (the judge counts it as not-taken);
  *   - no socket, a refused connection, a cut connection, a time limit, a
  *     malformed or oversized answer, and an answer to another question are
  *     "no answer": refused, and counted once on the no-answer counter.
@@ -67,8 +66,6 @@ export interface AskOptions {
   readonly timeoutMs: number;
   /** Questions that got no answer. Counted once, in no refusal kind. */
   readonly counter: NoAnswerCounter;
-  /** A "cannot-answer" refusal is counted here in its own kind. A match is not counted. */
-  readonly counts?: RefusalCounters;
 }
 
 const VERSION = 1;
@@ -93,16 +90,14 @@ interface Reply {
   readonly verdict: 'clean' | 'refused';
   /** True only when no answer to this question arrived at all. */
   readonly noAnswer: boolean;
-  /** The refusal's kind, for the counters. Absent for clean and for a match. */
-  readonly kind?: RefusalKind;
 }
 
 const CLEAN: Reply = { verdict: 'clean', noAnswer: false };
 const LISTED: Reply = { verdict: 'refused', noAnswer: false };
-const CANNOT_ANSWER: Reply = { verdict: 'refused', noAnswer: false, kind: 'cannot-answer' };
+const CANNOT_ANSWER: Reply = { verdict: 'refused', noAnswer: false };
 const NO_ANSWER: Reply = { verdict: 'refused', noAnswer: true };
 const GIVEN_UP: Reply = { verdict: 'refused', noAnswer: false };
-const UNREADABLE: Reply = { verdict: 'refused', noAnswer: false, kind: 'unreadable' };
+const UNREADABLE: Reply = { verdict: 'refused', noAnswer: false };
 
 /** Builds the check the upload path calls. Never rejects: every failure is a `refused`. */
 export function askSafetyService(options: AskOptions): PictureSafetyCheck {
@@ -114,7 +109,6 @@ export function askSafetyService(options: AskOptions): PictureSafetyCheck {
       reply = NO_ANSWER;
     }
     if (reply.noAnswer) options.counter.increment();
-    else if (reply.kind !== undefined) options.counts?.count(reply.kind);
     return reply.verdict;
   };
 }

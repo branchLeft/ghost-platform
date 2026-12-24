@@ -15,7 +15,8 @@ import type { TenantLimits } from './limits/index.js';
 import { createManagedListener, type ListenerOptions, type ManagedListener } from './listener.js';
 import { requestContext, type GatewayLog } from './logging.js';
 import { admitPicture } from './pictures/admit-picture.js';
-import { judgePrints, type ReadGate } from './pictures/judge-prints.js';
+import { judgePrints } from './pictures/judge-prints.js';
+import type { FairPlaces } from './pictures/fair-places.js';
 import type { PrintsCheck } from './pictures/prints.js';
 import type { RefusalCounters } from './pictures/refusals.js';
 import type { ReaderCall } from './pictures/reader-client.js';
@@ -61,8 +62,10 @@ export interface GatewayServerDeps {
   readonly readerNoAnswer?: NoAnswerCounter;
   /** Every picture refusal is counted here in its own kind. Read by the owner's page; holds no picture detail. */
   readonly pictureCounts?: RefusalCounters;
-  /** Caps the pictures held in memory for judgement at once; past it a picture is refused as queue-full. */
-  readonly pictureGate?: ReadGate;
+  /** The picture bytes held whole for judgement, shared fairly between customers (bytes, by size). */
+  readonly pictureGate?: FairPlaces;
+  /** The reader's places, shared fairly between customers. */
+  readonly pictureReaderPlaces?: FairPlaces;
   /** Most authenticated body-bearing requests at once; the next waits, then is answered 503 unread. */
   readonly maxConcurrentUploads: number;
   /**
@@ -94,7 +97,7 @@ export interface GatewayServerDeps {
 export const BODY_METHODS: ReadonlySet<string> = new Set(['PUT', 'POST', 'PATCH']);
 export const XML = { 'content-type': 'application/xml' } as const;
 /** One picture's whole check (reader, busy retries, safety questions) may take this long; past it the upload is refused. */
-export const DEFAULT_PICTURE_DEADLINE_MS = 30_000;
+export const DEFAULT_PICTURE_DEADLINE_MS = 60_000;
 const SIGNED_PREFIX = 'AWS4-HMAC-SHA256 ';
 
 /** The signature a request holds in the replay guard, once it has claimed one. */
@@ -387,7 +390,8 @@ export function createGatewayHandler(
               key: route.key,
               contentType: req.headers['content-type'] ?? '',
             });
-            if (!admitted) deps.pictureCounts?.count('unreadable');
+            // A picture the gateway does not take is counted as not-taken, as a match is.
+            if (!admitted) deps.pictureCounts?.count('not-taken');
             // Judged while the source is still open: the reader and the check read it here.
             if (admitted) {
               admitted =
@@ -397,6 +401,8 @@ export function createGatewayHandler(
                   counts: deps.pictureCounts,
                   readerNoAnswer: deps.readerNoAnswer,
                   gate: deps.pictureGate,
+                  places: deps.pictureReaderPlaces,
+                  customer: tenant.folder,
                   deadlineMs: deps.pictureDeadlineMs ?? DEFAULT_PICTURE_DEADLINE_MS,
                   signal,
                 })) === 'clean';

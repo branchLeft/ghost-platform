@@ -12,7 +12,10 @@ describe('a match moves a counter, as any other refused picture does', () => {
   it('counts a listed picture in the not-taken kind', async () => {
     const counts = createRefusalCounters();
     const verdict = await judgePrints(memorySource(bytes.png()), {
-      reader: async () => ({ kind: 'read', prints: [{ hash: 'LEsRNAAAggBVSyxLETSCABE0LEsRNFVLETQsS14BETQ=', quality: 1 }] }),
+      reader: async () => ({
+        kind: 'read',
+        prints: [{ hash: 'LEsRNAAAggBVSyxLETSCABE0LEsRNFVLETQsS14BETQ=', quality: 1 }],
+      }),
       check: async () => 'refused',
       counts,
       readerNoAnswer: createNoAnswerCounter(),

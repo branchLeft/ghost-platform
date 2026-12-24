@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createNoAnswerCounter } from '../src/pictures/ask.js';
-import { judgePrints, createReadGate } from '../src/pictures/judge-prints.js';
+import { judgePrints } from '../src/pictures/judge-prints.js';
+import { createFairPlaces, type FairPlaces } from '../src/pictures/fair-places.js';
 import { createReaderClient } from '../src/pictures/reader-client.js';
 import { createRefusalCounters } from '../src/pictures/refusals.js';
 import { memorySource } from '../src/pictures/source.js';
@@ -18,6 +19,8 @@ const SERVICE_MS = 150;
 const DEADLINE_MS = 30_000;
 let dir = '';
 let reader: PlacesReader | undefined;
+let places: FairPlaces | undefined;
+const gate = createFairPlaces({ capacity: 256 * 1024 * 1024, perCustomer: 128 * 1024 * 1024 });
 
 afterEach(async () => {
   await reader?.close();
@@ -30,6 +33,7 @@ async function start(serviceMs: number): Promise<string> {
   dir = await mkdtemp(join(tmpdir(), 'gw-fair-'));
   const path = join(dir, 'reader.sock');
   reader = await standInPlacesReader(path, serviceMs);
+  places = createFairPlaces({ capacity: 6, perCustomer: 2 });
   return path;
 }
 
@@ -43,11 +47,12 @@ function judge(
     check: async () => 'clean',
     counts: createRefusalCounters(),
     readerNoAnswer: createNoAnswerCounter(),
-    gate: createReadGate(8),
-    deadlineMs: DEADLINE_MS,
+    gate,
+    places,
     customer,
+    deadlineMs: DEADLINE_MS,
     ...(signal === undefined ? {} : { signal }),
-  } as Parameters<typeof judgePrints>[1]);
+  });
 }
 
 describe('a customer with many slow pictures does not starve another customer', () => {
