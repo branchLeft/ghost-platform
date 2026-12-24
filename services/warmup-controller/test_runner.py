@@ -15,6 +15,7 @@ from warmup_controller.decide import NaiveClockError
 from warmup_controller.model import Action, OwnerCards, ResumeCard, SeedPlacement
 from warmup_controller.runner import Paths, run_once
 from warmup_controller.store import (
+    HEARTBEAT_METRIC,
     Ledger,
     LedgerError,
     StateCorruptError,
@@ -28,7 +29,59 @@ class RunnerTests(unittest.TestCase):
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
         root = Path(holder.name)
-        self.paths = Paths(root / "controller.json", root / "ip2.json", root / "ledger.jsonl")
+        self.heartbeat = root / "heartbeat.prom"
+        self.paths = Paths(
+            root / "controller.json",
+            root / "ip2.json",
+            root / "ledger.jsonl",
+            heartbeat=self.heartbeat,
+        )
+
+    def test_a_finished_tick_writes_the_time_it_finished_as_one_gauge(self) -> None:
+        started = NOW
+        finished = NOW + timedelta(minutes=5)
+        moments = iter([started, finished])
+        run_once(clean_evidence(real=3), lambda: next(moments), self.paths)
+        self.assertTrue(
+            self.heartbeat.exists(), "a finished tick must record its finish time in the gauge"
+        )
+        text = self.heartbeat.read_text(encoding="utf-8")
+        self.assertIn(f"\n{HEARTBEAT_METRIC} {int(finished.timestamp())}\n", text)
+        self.assertEqual(text.count(f"\n{HEARTBEAT_METRIC} "), 1)
+
+    def test_a_refused_run_writes_no_heartbeat(self) -> None:
+        self.paths.controller_state.write_text("{")
+        with self.assertRaises(StateCorruptError):
+            run_once(clean_evidence(real=3), clock, self.paths)
+        self.assertFalse(self.heartbeat.exists())
+
+    def test_a_tick_that_raises_leaves_the_recorded_time_unchanged(self) -> None:
+        run_once(clean_evidence(real=3), clock, self.paths)
+        self.assertTrue(
+            self.heartbeat.exists(), "a finished tick must record its finish time in the gauge"
+        )
+        recorded = self.heartbeat.read_bytes()
+        later = NOW + timedelta(days=1)
+        with (
+            mock.patch("warmup_controller.runner.save_state", side_effect=OSError("crash")),
+            self.assertRaises(OSError),
+        ):
+            run_once(clean_evidence(real=3, at=later), lambda: later, self.paths)
+        self.assertEqual(self.heartbeat.read_bytes(), recorded)
+
+    def test_a_ledger_refusal_leaves_the_recorded_time_unchanged(self) -> None:
+        run_once(clean_evidence(real=3), clock, self.paths)
+        self.assertTrue(
+            self.heartbeat.exists(), "a finished tick must record its finish time in the gauge"
+        )
+        recorded = self.heartbeat.read_bytes()
+        later = NOW + timedelta(days=1)
+        with (
+            mock.patch.object(Ledger, "append", side_effect=LedgerError("full")),
+            self.assertRaises(LedgerError),
+        ):
+            run_once(clean_evidence(real=3, at=later), lambda: later, self.paths)
+        self.assertEqual(self.heartbeat.read_bytes(), recorded)
 
     def run_at(self, moment: datetime, real: int = 3) -> Action:
         evidence = clean_evidence(real=real, at=moment)
@@ -159,6 +212,21 @@ class RunnerTests(unittest.TestCase):
         published = parse_published(json.loads(self.paths.published_state.read_text()))
         self.assertEqual(published.stage, 2)
         self.assertEqual(Ledger(self.paths.ledger).rows()[-1]["action"], "advance")
+
+
+    def test_a_gauge_that_cannot_be_written_is_an_alert_and_the_tick_stands(self) -> None:
+        paths = dataclasses.replace(
+            self.paths, heartbeat=self.heartbeat.parent / "no-such-dir" / "warmup.prom"
+        )
+        decision = run_once(clean_evidence(real=3), clock, paths)
+        self.assertIn(
+            "heartbeat_unwritable",
+            decision.alerts,
+            "a gauge that cannot be written must be reported by name as an alert",
+        )
+        self.assertTrue(paths.controller_state.exists(), "a finished tick must still save its state")
+        self.assertTrue(paths.published_state.exists(), "a finished tick must still publish")
+        self.assertEqual(len(Ledger(paths.ledger).rows()), 1, "a finished tick must still log")
 
 
 class NaiveClockRunTests(unittest.TestCase):

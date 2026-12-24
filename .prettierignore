@@ -21,17 +21,15 @@ widgets/dist/
 # them breaks the pin.
 adapters/scanning-storage/src/pdq-ts/
 
+# The gateway's copy of the same vendored pdq-ts build (services/storage-gateway/src/pictures/shared/pdq-ts/PIN.json).
+# Reformatting its bytes breaks the sha256 pin that test/pictures-pdq-copies.test.ts holds them to.
+services/storage-gateway/src/pictures/shared/pdq-ts/
+
 # Vendored third-party Kalotyp bundle (vendor/kalotyp/README.md). Pinned by
 # sha256 in vendor/kalotyp/kalotyp.sha256 and checked at image build: any
 # reformatting changes the bytes and breaks the pin.
 vendor/kalotyp/kalotyp.js
 vendor/kalotyp/kalotyp.css
-
-# The unit tests' build output (adapters/sso/ghost-core-overlay/README.md): Ghost's
-# own file with our patch applied. Its bytes are pinned by a hash, so house style
-# must never be applied to it. Git-ignored; listed here so a local format run
-# does not touch it either.
-adapters/sso/ghost-core-overlay/derived/
 
 # Speckify's output for the broker and provisioning contracts, committed as
 # generated and checked byte for byte by scripts/assert-contracts-generated.py
@@ -43,6 +41,11 @@ services/provisioning-controller/src/generated/
 # renderer's output by render-core/test/spool.golden.test.ts. Prettier would
 # re-quote its healthcheck line and the test would fail.
 render-core/test/golden/mail-spool-compose.demo1.yml
+
+# The rendered customers' mail-spool Compose file, compared byte for byte with the
+# renderer's output by render-core/test/spool.customer.test.ts. Prettier would
+# re-quote its healthcheck line and the test would fail.
+render-core/test/golden/mail-spool-compose.appt1.yml
 
 # The theme footer-credit partial (themes/footer-credit/) is one line of markup
 # copied into upstream themes whose own templates Prettier does not format;

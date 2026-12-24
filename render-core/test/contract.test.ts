@@ -23,6 +23,9 @@ interface Contract {
   readonly description: string;
   readonly environmentNames: readonly string[];
   readonly resourceCaps: Readonly<Record<string, Caps>>;
+  readonly entryVerbs: readonly string[];
+  readonly entryExitCodes: Readonly<Record<string, number>>;
+  readonly entryStatusKeys: readonly string[];
 }
 
 const contract: Contract = JSON.parse(
@@ -66,6 +69,17 @@ describe('contract/tenant-entry.json: environment names', () => {
     const sorted = [...contract.environmentNames].sort();
     expect(contract.environmentNames).toEqual(sorted);
     expect(new Set(contract.environmentNames).size).toBe(contract.environmentNames.length);
+  });
+});
+
+// Content is not checked here: render-core does not own these; the controller's test holds them.
+describe('contract/tenant-entry.json: entry verbs and status keys', () => {
+  it.each([
+    ['entryVerbs', contract.entryVerbs],
+    ['entryStatusKeys', contract.entryStatusKeys],
+  ])('%s is sorted and has no duplicates', (_name, list) => {
+    expect(list).toEqual([...list].sort());
+    expect(new Set(list).size).toBe(list.length);
   });
 });
 

@@ -10,7 +10,10 @@ import {
   type Fixture,
 } from '../../data/test/helpers.js';
 import * as reconcileModule from '../src/console/approvalReconcile.js';
-import { createApprovalReconciler } from '../src/console/approvalReconcile.js';
+import {
+  createApprovalReconciler,
+  type ApprovalReconciler,
+} from '../src/console/approvalReconcile.js';
 import {
   createBillingScreen,
   NOT_REGISTERED_PATH,
@@ -120,6 +123,11 @@ const realWrite: RecordApproval = async (approval) => {
     throw error;
   }
 };
+/** The same reconciler with its list of approved tenants emptied. */
+const withoutTenants = (reconciler: ApprovalReconciler): ApprovalReconciler => ({
+  run: async () => ({ ...(await reconciler.run()), tenants: [] }),
+  fresh: async () => ({ ...(await reconciler.fresh()), tenants: [] }),
+});
 const NEVER_WRITES: RecordApproval = () => Promise.reject(new Error('the connection was lost'));
 
 type ExpiryModule = typeof expiryModule;
@@ -152,7 +160,7 @@ describe('nothing is freed while an approval the API holds is not in the databas
     const mutant = await importSabotaged<ExpiryModule>(
       'expiry-no-reconcile',
       'reconciled = await reconciler.fresh();',
-      'reconciled = { seen: 0, recorded: 0, failed: 0, missing: 0 };',
+      'reconciled = { seen: 0, recorded: 0, failed: 0, missing: 0, tenants: [] };',
       'console/signupExpiry.ts'
     );
     const red = await mutant
@@ -190,7 +198,7 @@ describe('nothing is freed while an approval the API holds is not in the databas
     expect(await STILL_APPROVED()).toBe(1);
   });
 
-  it('RED: with the unwritten check cut out the approved customer is freed', async () => {
+  it('the list keeps the customer with the unwritten check cut out; RED: with the list emptied too it is freed', async () => {
     rig = await startRig({ registered: [TENANT_A] });
     await makeLapsedSignup(fx, TENANT_THREE, '45 days');
     approvedInApiOnly(TENANT_THREE);
@@ -200,14 +208,12 @@ describe('nothing is freed while an approval the API holds is not in the databas
       'if (false as boolean) {',
       'console/signupExpiry.ts'
     );
-    const red = await mutant
-      .createSignupExpiry(
-        owner,
-        createApprovalReconciler(provisioning(), NEVER_WRITES),
-        createSignupLock(),
-        () => undefined
-      )
-      .run();
+    const reading = createApprovalReconciler(provisioning(), NEVER_WRITES);
+    const tick = (reconciler: ApprovalReconciler) =>
+      mutant.createSignupExpiry(owner, reconciler, createSignupLock(), () => undefined).run();
+    expect((await tick(reading)).freed).toBe(0);
+    expect(await registerHolds(fx, TENANT_THREE)).toBe(true);
+    const red = await tick(withoutTenants(reading));
     expect(red.freed).toBe(1);
     expect(await registerHolds(fx, TENANT_THREE)).toBe(false);
   });
@@ -234,7 +240,7 @@ describe('nothing is freed while an approval the API holds is not in the databas
     const mutant = await importSabotaged<ExpiryModule>(
       'expiry-no-unreadable-check',
       "return { freed: 0, heldBack: 0, skipped: 'approvals-unreadable' };",
-      'reconciled = { seen: 0, recorded: 0, failed: 0, missing: 0 };',
+      'reconciled = { seen: 0, recorded: 0, failed: 0, missing: 0, tenants: [] };',
       'console/signupExpiry.ts'
     );
     const unreachable = { baseUrl: 'http://127.0.0.1:9', ownerCredential: OWNER_CREDENTIAL };
@@ -440,6 +446,9 @@ describe('the approval screen never offers a sign-up that lapsed', () => {
 });
 
 describe('an approval for a sign-up that is not there is reported once, kept, and written when the row appears', () => {
+  /** The tenants the API's two approvals name: on every pass, whatever became of each. */
+  const NAMED = [TENANT_THREE, TENANT_ONE];
+
   async function twoApprovals(): Promise<void> {
     rig = await startRig({ registered: [TENANT_A] });
     approvedInApiOnly(TENANT_THREE); // no register row yet
@@ -464,21 +473,51 @@ describe('an approval for a sign-up that is not there is reported once, kept, an
   it('names the fault once, goes on with the others, tries it again each pass, and reports the write once', async () => {
     await twoApprovals();
     const { reconciler, faults, forThree } = counting();
-    expect(await reconciler.run()).toEqual({ seen: 2, recorded: 1, failed: 0, missing: 1 });
+    expect(await reconciler.run()).toEqual({
+      seen: 2,
+      recorded: 1,
+      failed: 0,
+      missing: 1,
+      tenants: NAMED,
+    });
     expect(faults).toHaveLength(1);
     expect(faults[0]).toMatch(/^ApprovalReconcile fault: approval [0-9a-f-]{36} names a tenant/);
     expect(await owner.approvalsOf(TENANT_A)).toHaveLength(1);
-    expect(await reconciler.run()).toEqual({ seen: 2, recorded: 0, failed: 0, missing: 1 });
-    expect(await reconciler.run()).toEqual({ seen: 2, recorded: 0, failed: 0, missing: 1 });
+    expect(await reconciler.run()).toEqual({
+      seen: 2,
+      recorded: 0,
+      failed: 0,
+      missing: 1,
+      tenants: NAMED,
+    });
+    expect(await reconciler.run()).toEqual({
+      seen: 2,
+      recorded: 0,
+      failed: 0,
+      missing: 1,
+      tenants: NAMED,
+    });
     expect(faults).toHaveLength(1);
     expect(forThree()).toBe(3);
     // The register row appears later: the approval is written, and that is said once.
     await makeLapsedSignup(fx, TENANT_THREE, '1 day');
-    expect(await reconciler.run()).toEqual({ seen: 2, recorded: 1, failed: 0, missing: 0 });
+    expect(await reconciler.run()).toEqual({
+      seen: 2,
+      recorded: 1,
+      failed: 0,
+      missing: 0,
+      tenants: NAMED,
+    });
     expect(await STILL_APPROVED()).toBe(1);
     expect(faults).toHaveLength(2);
     expect(faults[1]).toMatch(/^ApprovalReconcile recovered: approval [0-9a-f-]{36} is written/);
-    expect(await reconciler.run()).toEqual({ seen: 2, recorded: 0, failed: 0, missing: 0 });
+    expect(await reconciler.run()).toEqual({
+      seen: 2,
+      recorded: 0,
+      failed: 0,
+      missing: 0,
+      tenants: NAMED,
+    });
     expect(faults).toHaveLength(2);
   });
 
@@ -569,7 +608,7 @@ describe('a payment recorded after a sign-up was freed is reported', () => {
     build: typeof createBillingScreen
   ): Promise<{ path: string; faults: string[] }> {
     await makeLapsedSignup(fx, TENANT_THREE, '45 days');
-    expect(await owner.expireSignups()).toEqual({ freed: 1, heldBack: 0 });
+    expect(await owner.expireSignups([])).toEqual({ freed: 1, heldBack: 0 });
     const faults: string[] = [];
     const screen = build(owner, OWNER_ORG, (line) => faults.push(line));
     const path = await screen.actions[STATE_PATH]!(

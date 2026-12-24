@@ -3,13 +3,22 @@ import { assertInvariants, ROLE_PROSPECT } from './desired.js';
 import { ConfigError } from './errors.js';
 import { ensureOrg } from './organisation.js';
 import { isManaged, smtpDescription } from './smtp.js';
-import type { ApplicationKey, DesiredState } from './desired.js';
+import type { ApplicationKey, DesiredSignUp, DesiredState } from './desired.js';
 
 export type ActionStatus = 'created' | 'updated' | 'unchanged' | 'drift';
 
 export interface Action {
   readonly kind:
-    'organisation' | 'project' | 'role' | 'application' | 'grant' | 'smtp' | 'user' | 'text';
+    | 'organisation'
+    | 'project'
+    | 'role'
+    | 'application'
+    | 'grant'
+    | 'smtp'
+    | 'user'
+    | 'text'
+    | 'policy'
+    | 'restriction';
   readonly name: string;
   readonly status: ActionStatus;
   readonly detail?: string;
@@ -63,6 +72,11 @@ export async function reconcile(
   const record = (action: Action): void => {
     actions.push(action);
   };
+
+  // The sign-up settings come first: once the sign-in forms are off, no
+  // organisation or user below can be made through them.
+  record(await ensureLoginPolicy(client, desired.signUp));
+  record(await ensureRestrictions(client, desired.signUp));
 
   const ownerOrg = await ensureOrg(client, desired.ownerOrgName, record);
   const ownerOrgId = ownerOrg.id;
@@ -188,6 +202,32 @@ function sameProvider(existing: ExistingSmtp, smtp: SmtpConfigLike): boolean {
     existing.user === smtp.senderAddress &&
     existing.tls === smtp.tls
   );
+}
+
+/** Closes self-registration on the default login policy. The write replaces the
+ * whole policy, so the caller's copy of the policy, as read, goes back with only
+ * allowRegister changed. Organisations with a policy of their own are not
+ * touched: none is made by this reconciler or by `attach`. */
+async function ensureLoginPolicy(client: ZitadelClient, signUp: DesiredSignUp): Promise<Action> {
+  const name = 'default-login';
+  const current = await client.getLoginPolicy();
+  if (current.allowRegister === signUp.allowRegister) {
+    return { kind: 'policy', name, status: 'unchanged' };
+  }
+  await client.setLoginPolicy({ ...current, allowRegister: signUp.allowRegister });
+  return { kind: 'policy', name, status: 'updated' };
+}
+
+async function ensureRestrictions(client: ZitadelClient, signUp: DesiredSignUp): Promise<Action> {
+  const name = 'public-org-registration';
+  const current = await client.getRestrictions();
+  if (current.disallowPublicOrgRegistration === signUp.disallowPublicOrgRegistration) {
+    return { kind: 'restriction', name, status: 'unchanged' };
+  }
+  await client.setRestrictions({
+    disallowPublicOrgRegistration: signUp.disallowPublicOrgRegistration,
+  });
+  return { kind: 'restriction', name, status: 'updated' };
 }
 
 /** A blank footer for the invitation mail. Zitadel's default text has none, and

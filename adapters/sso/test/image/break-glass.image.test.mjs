@@ -19,6 +19,7 @@ import {
   reservePort,
   runStep,
   sleep,
+  untilSignedIn,
 } from '../../../../test-support/image-harness.mjs';
 import { claimsFor, generateKeyPair, mint } from '../helpers/token.mjs';
 
@@ -225,7 +226,7 @@ class GhostContainer {
       .getSetCookie()
       .map((c) => c.split(';')[0])
       .join('; ');
-    const me = await this.me(cookie || undefined);
+    const me = cookie ? await untilSignedIn(() => this.me(cookie)) : await this.me();
     return { ...me, cookie, adapter: await this.adapterLinesSince(mark) };
   }
 
@@ -240,8 +241,8 @@ class GhostContainer {
   // fresh token each attempt (an old one would only prove the clock moved,
   // not that the adapter accepts a *new* one). Any other outcome — a
   // different refusal reason, or the adapter accepting the token while the
-  // resulting session still fails to authenticate — fails immediately with
-  // the adapter's own reason and the container's log tail, so a real
+  // resulting session still not authenticating within untilSignedIn's bound —
+  // fails at once with the adapter's own reason and the container's log tail, so a real
   // regression is never absorbed into the same retry loop as the one
   // legitimate race.
   async pollUntilFreshTokenAccepted(
@@ -407,28 +408,6 @@ describe('break-glass against a real Ghost (LLD-5 B3, B4)', { timeout: 300_000 }
     assert.equal(r.email, SUPPORT, `adapter said: ${JSON.stringify(r.adapter)}`);
   });
 
-  // Races the session-save-before-next() fix under concurrent logins; a
-  // single 403 here is the race, not flake. Looped over ROUNDS rounds
-  // because one round alone is not a reliable regression check. See
-  // break-glass.image.test.md#concurrent-fresh-token-logins.
-  it('N concurrent fresh-token logins each authenticate on their very first users/me/ request, every round', async () => {
-    ghost.setSupportStatus('active');
-    const CONCURRENCY = 8;
-    const ROUNDS = 6;
-    for (let round = 0; round < ROUNDS; round += 1) {
-      const results = await Promise.all(
-        Array.from({ length: CONCURRENCY }, () => ghost.attempt(validToken()))
-      );
-      results.forEach((r, i) => {
-        assert.deepEqual(
-          { status: r.status, email: r.email },
-          { status: 200, email: SUPPORT },
-          `round ${round + 1}/${ROUNDS}, login ${i} of ${CONCURRENCY}: adapter said ${JSON.stringify(r.adapter)}`
-        );
-      });
-    }
-  });
-
   it('a token sent to the site root never reaches the adapter, and stays usable (documented gap)', async () => {
     const t = validToken();
     const mark = ghost.mark();
@@ -544,61 +523,3 @@ describe('the adapter ships in the image, not the content directory', { timeout:
     }
   });
 });
-
-describe(
-  'the image carries the session-save overlay, patched onto the pinned Ghost file (LLD-5, ghost-core-overlay/README.md)',
-  { timeout: 60_000 },
-  () => {
-    // The Dockerfile applies the patch and checks the result against the
-    // pinned hash at build time. That proves the build step; it proves nothing
-    // about the final image: a dropped RUN line, or a later layer that put
-    // plain upstream back, would still ship the unpatched file. This checks
-    // the artefact that actually reaches a tenant: the built image's own copy
-    // of the file, by content hash against the pin the build checks.
-    it("the built image's session-from-token.js hashes to the pinned patched file and carries the save", () => {
-      const cid = docker('create', IMAGE).trim();
-      let inImageBytes;
-      try {
-        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bg-overlay-check-'));
-        try {
-          const dest = path.join(tmp, 'in-image.js');
-          docker(
-            'cp',
-            `${cid}:/var/lib/ghost/current/core/server/auth/session/session-from-token.js`,
-            dest
-          );
-          inImageBytes = fs.readFileSync(dest);
-        } finally {
-          fs.rmSync(tmp, { recursive: true, force: true });
-        }
-      } finally {
-        spawnSync('docker', ['rm', '-f', cid], { stdio: 'ignore' });
-      }
-
-      const overlayDir = path.join(
-        path.dirname(new URL(import.meta.url).pathname),
-        '..',
-        '..',
-        'ghost-core-overlay'
-      );
-      const patchedPin = fs
-        .readFileSync(path.join(overlayDir, 'session-from-token.patched.sha256'), 'utf8')
-        .trim()
-        .split(/\s+/)[0];
-
-      const inImageHash = crypto.createHash('sha256').update(inImageBytes).digest('hex');
-
-      assert.equal(
-        inImageHash,
-        patchedPin,
-        "the image's session-from-token.js does not match adapters/sso/ghost-core-overlay/session-from-token.patched.sha256 -- " +
-          'the Dockerfile step that applies the patch is missing or was reordered behind a later overwrite'
-      );
-      assert.match(
-        inImageBytes.toString('utf8'),
-        /req\.session\.save\(/,
-        "the image's session-from-token.js does not await the session save -- the patch never landed"
-      );
-    });
-  }
-);

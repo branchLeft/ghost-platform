@@ -9,12 +9,20 @@ on:
     branches: [main]
     paths:
       - demo-host/provision/branchleft_demo_egress.py
+      - demo-host/provision/demo_ghost_stripe_egress.py
+      - demo-host/provision/test_demo_ghost_stripe_egress.py
+      - render-core/test/golden/demo.compose.yml
+      - Dockerfile
       - scripts/test-demo-container-egress.sh
       - .github/workflows/demo-host-egress-ci.yml
   pull_request:
     branches: [main]
     paths:
       - demo-host/provision/branchleft_demo_egress.py
+      - demo-host/provision/demo_ghost_stripe_egress.py
+      - demo-host/provision/test_demo_ghost_stripe_egress.py
+      - render-core/test/golden/demo.compose.yml
+      - Dockerfile
       - scripts/test-demo-container-egress.sh
       - .github/workflows/demo-host-egress-ci.yml
 
@@ -41,6 +49,12 @@ jobs:
 
       - name: Shellcheck
         run: shellcheck scripts/test-demo-container-egress.sh
+
+      - name: Type-check and unit-test the Ghost probe
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary :all: mypy==2.4.1
+          python3 -m mypy --strict demo-host/provision/demo_ghost_stripe_egress.py
+          python3 -m unittest discover -s demo-host/provision -p 'test_demo_ghost_stripe_egress.py' -v
 
       - name: Run the egress proof
         run: ./scripts/test-demo-container-egress.sh

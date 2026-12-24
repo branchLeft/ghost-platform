@@ -85,6 +85,25 @@ export class GhostAdmin {
     );
   }
 
+  /** Ghost's own picture upload; returns the URL Ghost serves the picture at. */
+  async uploadPicture({ filename, contentType, bytes }) {
+    const form = multipart('file', filename, contentType, bytes);
+    const res = ok(
+      await this.call('POST', '/images/upload/', form.body, { 'content-type': form.contentType }),
+      `upload picture ${filename}`
+    );
+    return JSON.parse(res.text).images[0].url;
+  }
+
+  /** Ghost's own integration creation; returns the new integration's id. */
+  async createIntegration({ name }) {
+    const res = ok(
+      await this.call('POST', '/integrations/', { integrations: [{ name }] }),
+      `create integration ${name}`
+    );
+    return JSON.parse(res.text).integrations[0].id;
+  }
+
   async setSettings(entries) {
     ok(
       await this.call('PUT', '/settings/', {

@@ -100,6 +100,20 @@ GHOST_STATIC_ENV = (
     ("storage__files__wraps", "LocalFilesStorage"),
     ("storage__files__quarantinePath", "/var/lib/ghost/content/quarantine"),
 )
+# Ghost acts on the Stripe key in the restored database when it starts (it
+# re-points the live webhook and updates the billing portal), and can send
+# mail and publish scheduled posts. These keep the drill's Ghost from doing so.
+GHOST_ISOLATION_ENV = (
+    ("mail__transport", "stub"),
+    ("bulkEmail__mailgun__baseUrl", "http://127.0.0.1:9/v3"),
+    ("bulkEmail__mailgun__apiKey", "restore-drill-sends-nothing"),
+    ("bulkEmail__mailgun__domain", "restore-drill.invalid"),
+    ("adapters__scheduling__active", "SchedulingDisabled"),
+    ("backgroundJobs__emailAnalytics", "false"),
+    ("backgroundJobs__clickTrackingLastSeenAtUpdater", "false"),
+)
+# Resolves the Stripe API host to loopback, so Ghost's Stripe calls go nowhere.
+GHOST_STRIPE_HOST = "api.stripe.com:127.0.0.1"
 
 METRICS_FILENAME = "restore_drill.prom"
 METRIC_PREFIX = "restore_drill_"
@@ -731,7 +745,7 @@ class Containers:
     def start_mysql(self, *, image: str, password: str, memory: str) -> None:
         self._docker(["network", "create", *self._label(), self.network])
         self._docker(
-            ["run", "-d", "--name", self.mysql, "--network", self.network, "--memory", memory,
+            ["run", "-d", "--init", "--name", self.mysql, "--network", self.network, "--memory", memory,
              "--tmpfs", f"{MYSQL_DATADIR}:rw,noexec,nosuid,size={MYSQL_TMPFS_SIZE}", *self._label(),
              "-e", "MYSQL_ROOT_PASSWORD", image],
             env_extra={"MYSQL_ROOT_PASSWORD": password},
@@ -744,18 +758,20 @@ class Containers:
         its network namespace, both published on loopback only. Returns
         the host ports of Ghost and the sidecar."""
         env_args: list[str] = []
-        for name, value in GHOST_STATIC_ENV:
+        for name, value in GHOST_STATIC_ENV + GHOST_ISOLATION_ENV:
             env_args += ["-e", f"{name}={value}"]
         env_args += [
-            "-e", f"url=http://127.0.0.1:{GHOST_PORT}",
+            "-e", f"url=https://127.0.0.1:{GHOST_PORT}",
             "-e", f"database__connection__host={self.mysql}",
             "-e", f"database__connection__database={database}",
             "-e", "database__connection__password",
+            "-e", "WEBHOOK_SECRET",
         ]
         self._docker(
             ["run", "-d", "--name", self.ghost, "--network", self.network, "--memory", memory, *self._label(),
-             "-p", f"127.0.0.1::{GHOST_PORT}", "-p", f"127.0.0.1::{SIDECAR_PORT}", *env_args, ghost_image],
-            env_extra={"database__connection__password": password},
+             "-p", f"127.0.0.1::{GHOST_PORT}", "-p", f"127.0.0.1::{SIDECAR_PORT}",
+             "--add-host", GHOST_STRIPE_HOST, *env_args, ghost_image],
+            env_extra={"database__connection__password": password, "WEBHOOK_SECRET": secrets.token_hex(32)},
         )
         self._docker(
             ["run", "-d", "--name", self.sidecar, "--network", f"container:{self.ghost}", *self._label(),

@@ -15,6 +15,7 @@
  *   GET  /oauth/v2/authorize                 a page offering each test user
  *   POST /oauth/v2/authorize/select          the choice; redirects with a code
  *   POST /oauth/v2/token                     the code and PKCE verifier for a token
+ *   GET  /oidc/v1/userinfo                   who a token was issued to
  *
  * It asks for no password: choosing a user is the whole sign-in. It holds
  * every code and pending request in memory and forgets them on `close`.
@@ -22,7 +23,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { jwks, mint } from './idp.js';
+import { jwks, mint, USERINFO_PATH, userinfoOf } from './idp.js';
 
 export const AUTHORIZE_PATH = '/oauth/v2/authorize';
 export const SELECT_PATH = '/oauth/v2/authorize/select';
@@ -43,7 +44,8 @@ export interface TestUser {
   /** The organisation the token carries as its resource owner. */
   readonly org: string;
   readonly role: string;
-  /** The address the token carries, and whether the provider verified it. */
+  /** The address the provider holds, and whether it is confirmed. As Zitadel does, it is
+   * answered only for a sign-in that asked for the `email` scope. */
   readonly email?: string;
   readonly emailVerified?: boolean;
 }
@@ -74,6 +76,7 @@ interface Pending {
   readonly redirectUri: string;
   readonly challenge: string;
   readonly state: string;
+  readonly scopes: readonly string[];
   readonly expiresAt: number;
 }
 
@@ -158,16 +161,23 @@ export async function startTestIdp(options: TestIdpOptions): Promise<TestIdp> {
         authorization_endpoint: `${issuer}${AUTHORIZE_PATH}`,
         token_endpoint: `${issuer}${TOKEN_PATH}`,
         jwks_uri: `${issuer}${KEYS_PATH}`,
+        userinfo_endpoint: `${issuer}${USERINFO_PATH}`,
         response_types_supported: ['code'],
         grant_types_supported: ['authorization_code'],
         subject_types_supported: ['public'],
         id_token_signing_alg_values_supported: ['RS256'],
         code_challenge_methods_supported: ['S256'],
         token_endpoint_auth_methods_supported: ['none'],
-        scopes_supported: ['openid'],
+        scopes_supported: ['openid', 'email'],
       });
     }
     if (method === 'GET' && path === KEYS_PATH) return json(response, 200, { keys: jwks });
+    if (method === 'GET' && path === USERINFO_PATH) {
+      const person = userinfoOf(request.headers.authorization);
+      return person === undefined
+        ? json(response, 401, { error: 'access_denied' })
+        : json(response, 200, person);
+    }
 
     if (method === 'GET' && path === AUTHORIZE_PATH) {
       const query = url.searchParams;
@@ -192,6 +202,7 @@ export async function startTestIdp(options: TestIdpOptions): Promise<TestIdp> {
         redirectUri,
         challenge,
         state,
+        scopes: (query.get('scope') ?? '').split(' '),
         expiresAt: clock() + CODE_SECONDS,
       });
       const buttons = [...users.values()]
@@ -254,7 +265,7 @@ export async function startTestIdp(options: TestIdpOptions): Promise<TestIdp> {
         client: issued.clientId,
         role: issued.user.role,
         subject: issued.user.subject,
-        ...(issued.user.email === undefined
+        ...(issued.user.email === undefined || !issued.scopes.includes('email')
           ? {}
           : { email: issued.user.email, emailVerified: issued.user.emailVerified }),
         exp: now + TOKEN_SECONDS,

@@ -1,0 +1,66 @@
+import { moveApproval } from '../../../../data/src/schema.js';
+import type { JourneyContext, JourneyStep } from '../walk.js';
+import { approvalQueue } from './console.js';
+
+/** The Essentials page of a tenant that came from no trial: a placeholder, and no form. */
+export const noTrialPage: JourneyStep = {
+  id: 'no-trial-essentials-page',
+  actor: 'tenant',
+  go: async ({ pages }) => {
+    await pages.tenant.getByRole('link', { name: 'NAV_ESSENTIALS', exact: true }).click();
+    await pages.tenant.waitForURL(/\/essentials$/);
+  },
+  expect: ['NOT_FOR_THIS_TENANT'],
+  forbid: ['REQUEST_ESSENTIALS'],
+};
+
+/** The owner's queue: the request is there, its Approve is off, and the reason is named. */
+export const noTrialQueue: JourneyStep = {
+  ...approvalQueue,
+  id: 'no-trial-queue',
+  expect: [...approvalQueue.expect, 'APPROVE_BLOCKED_NO_TRIAL'],
+  forbid: [...(approvalQueue.forbid ?? []), 'MARK_PAID_AND_APPROVE'],
+  verify: async ({ pages }) =>
+    (await pages.owner.getByRole('button', { name: 'APPROVE', exact: true }).isDisabled())
+      ? []
+      : ['Approve is not off'],
+};
+
+/** What a refused Approve must leave behind: nothing, at the API and in the database. */
+const nothingRecorded = async ({ rig, demoTenantId }: JourneyContext): Promise<string[]> => [
+  ...(rig.approvedAtApi() === 0 ? [] : ['the API holds an approval']),
+  ...((await rig.ownerDb.approvalsOf(demoTenantId)).length === 0
+    ? []
+    : ['the database holds an approval']),
+  ...((await rig.adminDb.select().from(moveApproval)).length === 0
+    ? []
+    : ['the database holds a move']),
+];
+
+/** The same form sent past its disabled button: the server refuses it by name and records nothing. */
+export const noTrialRefused: JourneyStep = {
+  id: 'no-trial-approve-refused',
+  actor: 'owner',
+  go: async ({ pages }) => {
+    // A string, not a function: this project's TypeScript has no DOM library.
+    await pages.owner.evaluate(
+      `document.querySelector('form[action="/requests/approve"]').submit()`
+    );
+    await pages.owner.waitForURL(/\/requests\/blocked\/no-trial$/);
+  },
+  expect: ['APPROVE_BLOCKED_NO_TRIAL', 'BACK_TO_REQUESTS'],
+  verify: nothingRecorded,
+};
+
+/** Back to the queue: nothing was approved. */
+export const noTrialBlocked: JourneyStep = {
+  id: 'no-trial-still-waiting',
+  actor: 'owner',
+  go: async ({ pages }) => {
+    await pages.owner.getByRole('link', { name: 'BACK_TO_REQUESTS', exact: true }).click();
+    await pages.owner.waitForURL(/\/requests$/);
+  },
+  expect: ['REQUESTS_HEADING', 'APPROVE_BLOCKED_NO_TRIAL'],
+  forbid: ['REQUESTS_EMPTY', 'REQUESTS_APPROVED_HEADING', 'APPROVALS_NOT_RECORDED'],
+  verify: nothingRecorded,
+};

@@ -12,7 +12,7 @@ import { access } from 'node:fs/promises';
 import { createAdminHandler } from './admin-listener.js';
 import { ConfigError, type GatewayConfig } from './config.js';
 import { createAdminInterface } from './credentials/admin.js';
-import { createInMemoryNonceStore, loadPinnedCallerKeys } from './credentials/adminAuth.js';
+import { createInMemoryNonceStore } from './credentials/adminAuth.js';
 import { loadMasterSecret } from './credentials/masterSecret.js';
 import { createSigningSecretSource } from './credentials/secretSource.js';
 import { MIGRATIONS_FOLDER, SqliteCredentialStore } from './credentials/store.js';
@@ -30,6 +30,7 @@ import {
   ADMIN_MAX_CONNECTIONS,
   READINESS_PROBE_KEY_ID,
   TLS_KEY_FILE_MAX_BYTES,
+  adminCallers,
   limitsOf,
   secretText,
   type RunningGateway,
@@ -148,14 +149,18 @@ export async function startStateGateway(
     listeners.push(gateway);
 
     let adminListener: ManagedListener | undefined;
+    let erasureRefusals: { count(): number } | undefined;
     if (config.admin !== undefined) {
       const clock = options.adminClock ?? Date.now;
+      const callers = adminCallers(
+        config.admin,
+        log,
+        options.trustedUid === undefined ? {} : { trustedUid: options.trustedUid }
+      );
+      erasureRefusals = callers.erasureRefusals;
       const admin = createAdminInterface({
         auth: {
-          callerKeys: loadPinnedCallerKeys(
-            config.admin.keysFile,
-            options.trustedUid === undefined ? {} : { trustedUid: options.trustedUid }
-          ),
+          ...callers.auth,
           replayWindowSeconds: config.admin.replayWindowSeconds,
           nonces: createInMemoryNonceStore(),
           processStartSeconds: Math.floor(clock() / 1000),
@@ -188,6 +193,7 @@ export async function startStateGateway(
       switches,
       address,
       ...(adminAddress === undefined ? {} : { adminAddress }),
+      ...(erasureRefusals === undefined ? {} : { erasureRefusals }),
       stop() {
         stopping ??= (async () => {
           log.service({ event: 'service', message: 'draining' });

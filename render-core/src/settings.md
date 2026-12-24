@@ -55,12 +55,12 @@ fonts are served").
 **`footerCredit` is the default footer credit, the same for every kind and
 tier.** It is a list of `segments`, each a `text` and an optional `url`, read in
 order with nothing added between them (the spaces and full stops are in the
-`text` values). The owner's wording is "Powered by PublicPress. Published with
+`text` values). The owner's wording is "Published on PublicPress. Powered by
 Ghost." with PublicPress linking to `https://publicpress.co.uk/` and Ghost to
 `https://ghost.org` (`FOOTER_CREDIT_SEGMENTS`). A list, not one `text` and one
 `url`, because the credit has two links in one sentence pair and a theme must
 not have to split a string to find them. `keepGhostCredit` is always `false`:
-the credit already is a "Published with Ghost" link to ghost.org (Ghost's
+the credit already is a "Powered by Ghost" link to ghost.org (Ghost's
 licence and theme terms keep a Ghost credit), so a theme prints this credit in
 place of its own Ghost line and the credit shows once. It is its own key, not a
 code injection: the code-injection posture stays blocked and empty, and the

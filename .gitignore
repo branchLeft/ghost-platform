@@ -8,7 +8,6 @@ services/*/coverage
 deadmans-switch/dist
 deadmans-switch/coverage
 adapters/sso/coverage
-adapters/sso/ghost-core-overlay/derived
 adapters/scanning-storage/coverage
 # The verdict host's build of the broker's signed-request scheme (never a second copy).
 adapters/scanning-storage/verdict-host/generated
@@ -36,3 +35,6 @@ services/provisioning-controller/test/.mutants/
 # Screenshots of the portal journey (portal/apps `pnpm run journey`)
 portal/apps/journey-screenshots/
 .mypy_cache/
+
+# The replay-refusal sabotage copy of src/store.ts (a test removes it; a crash leaves it).
+services/mailgun-shim/test/.sabotage-tmp/

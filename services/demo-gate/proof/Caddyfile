@@ -20,6 +20,11 @@ https://{$DEMO_HOST_A}, https://{$DEMO_HOST_B} {
 		reverse_proxy {$GATE_UPSTREAM}
 	}
 
+	# The font is public: a visitor with no passphrase still needs it.
+	handle /__gate/jost.woff2 {
+		reverse_proxy {$GATE_UPSTREAM}
+	}
+
 	handle {
 		forward_auth {$GATE_UPSTREAM} {
 			uri /__gate/verify

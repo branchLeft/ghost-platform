@@ -30,7 +30,7 @@ export interface LifecycleSmtp {
   readonly security: 'STARTTLS';
   readonly user: string;
   readonly password: string;
-  /** The mail server only accepts a sender equal to the account that logged in, so this equals `user`. */
+  /** What the recipient sees and answers. It may differ from `user`, but only within the same mail domain. */
   readonly sender: string;
 }
 
@@ -80,6 +80,11 @@ function addressOf(value: string | undefined): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The mail domain of an address `addressOf` accepted, in lower case. */
+function domainOf(address: string): string {
+  return address.slice(address.lastIndexOf('@') + 1).toLowerCase();
 }
 
 function brokerUrlOf(value: string | undefined): string | undefined {
@@ -181,7 +186,7 @@ export function loadLifecycleConfig(env: Env, read: FileReader = readText): Life
     names.smtpPasswordFile
   );
   const sender = need(addressOf(env[names.smtpSender]), names.smtpSender);
-  if (sender !== undefined && user !== undefined && sender.toLowerCase() !== user.toLowerCase()) {
+  if (sender !== undefined && user !== undefined && domainOf(sender) !== domainOf(user)) {
     bad.push(names.smtpSender, names.smtpUser);
   }
 

@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
+import hashlib
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import release_commit  # noqa: E402
 from release_commit import (  # noqa: E402
     Change,
     ReleaseCommitError,
     check_made_commit,
     commit_payload,
+    local_changes,
     parse_raw_diff,
     tree_entries,
+    upload_blob,
 )
 
 BLOB_A = "a" * 40
@@ -53,6 +61,44 @@ class ParseRawDiffTest(unittest.TestCase):
     def test_symlink_is_kept(self) -> None:
         raw = record("000000", "120000", BLOB_A, "A", "link")
         self.assertEqual(parse_raw_diff(raw), [Change("link", "120000", BLOB_A)])
+
+
+def blob_id(content: bytes) -> str:
+    """The full id git, and so GitHub, gives a blob with this content."""
+    return hashlib.sha1(b"blob %d\0" % len(content) + content, usedforsecurity=False).hexdigest()
+
+
+class RealRepositoryTest(unittest.TestCase):
+    """The ids come from git itself: made-up 40-character ids hid an abbreviated one."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.repo = Path(directory.name)
+        self.git("init", "-q")
+        (self.repo / "package.json").write_text('{"version": "0.1.0"}\n', encoding="utf-8")
+        (self.repo / "gone.md").write_text("a changeset\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
+        (self.repo / "package.json").write_text('{"version": "0.1.1"}\n', encoding="utf-8")
+        (self.repo / "CHANGELOG.md").write_text("## 0.1.1\n", encoding="utf-8")
+        (self.repo / "gone.md").unlink()
+
+    def git(self, *args: str) -> None:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "-C", str(self.repo), *identity, *args], check=True, capture_output=True)
+
+    def test_each_changed_file_uploads_under_the_full_id_github_answers_with(self) -> None:
+        def api(token: str, method: str, path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            return 201, {"sha": blob_id(release_commit.base64.b64decode(body["content"]))}
+
+        changes, _tree = local_changes(str(self.repo))
+        written = [change for change in changes if change.blob is not None]
+        self.assertEqual([change.path for change in written], ["CHANGELOG.md", "package.json"])
+        with mock.patch.object(release_commit, "api", api):
+            for change in written:
+                sent = upload_blob("token", "/repos/o/r", str(self.repo), str(change.blob))
+                self.assertEqual(sent, blob_id((self.repo / change.path).read_bytes()))
 
 
 class PayloadTest(unittest.TestCase):

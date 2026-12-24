@@ -118,9 +118,10 @@ check_storage_feature() {
 # when that theme directory is absent, so a site whose volume already holds an
 # older copy keeps it and shows no platform footer credit
 # (themes/footer-credit/README.md). Replace such a copy with the image's own,
-# which is the copy a new site is seeded with. A copy that already carries the
-# credit partial is left alone, and a theme the image does not bundle is never
-# touched. A copy is replaced only while its files match a tree a shipped image
+# which is the copy a new site is seeded with. A copy whose credit partial is
+# already the image's own (same bytes) is left alone; a copy with no partial, or
+# with an older partial (the old footer wording), is replaced when it matches a
+# shipped tree. A theme the image does not bundle is never touched. A copy is replaced only while its files match a tree a shipped image
 # installed (themes/shipped-trees.txt, written into the image as
 # bundled-theme-pins.txt, one "name sha256" line per tree): a copy the tenant has
 # changed matches none and is left as it is.
@@ -183,8 +184,20 @@ refresh_bundled_themes() {
         # by the upstream entrypoint itself.
         [ -d "$target" ] && [ ! -L "$target" ] || continue
         # Never replace a copy with one that lacks the credit.
-        [ -e "$src/$partial" ] || continue
-        [ -e "$target/$partial" ] && continue
+        [ -f "$src/$partial" ] || continue
+        # Only a regular file is read here. A symlink (to anything, a FIFO or a
+        # device included) or any other non-file partial is left alone, so a start
+        # can never block hashing it.
+        if [ -L "$target/$partial" ] || { [ -e "$target/$partial" ] && [ ! -f "$target/$partial" ]; }; then
+            continue
+        fi
+        # A copy whose partial is already the image's own is current. Any other
+        # partial (absent, or an older wording) is refreshed below, if it is shipped.
+        if [ -f "$target/$partial" ]; then
+            current=$(sha256_of "$src/$partial") || current=""
+            have=$(sha256_of "$target/$partial") || have=""
+            [ -n "$current" ] && [ "$current" = "$have" ] && continue
+        fi
 
         # Only a copy as a shipped image installed it is replaced: its files must
         # hash to one of the listed trees for this theme. Anything else is the
@@ -194,8 +207,9 @@ refresh_bundled_themes() {
             echo "WARNING: could not hash bundled theme $name; it is left as it is" >&2
             continue
         fi
+        # A customised copy matches no shipped tree and is left alone without a
+        # word: this runs on every start, so it logs only what it changes.
         if ! awk -v n="$name" -v h="$digest" '$1 == n && $2 == h { found = 1 } END { exit !found }' "$pins" 2>/dev/null; then
-            echo "left bundled theme $name untouched: it matches no shipped tree (tenant-changed or unknown), so it keeps its credit gap" >&2
             continue
         fi
 

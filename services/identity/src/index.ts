@@ -2,6 +2,7 @@
  * it trusts that the signature was checked, so the only way to a verdict from
  * here is `createTokenVerifier`, which checks it. */
 export { createTokenVerifier } from './verifier.js';
+export { withConfirmedAddress } from './confirmedAddress.js';
 export type {
   Jwk,
   OrganisationAdmission,

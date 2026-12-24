@@ -5,9 +5,10 @@ name: Broker CI
 # ghost-platform-docs/19-try-it-now-design/02-broker-and-slot.html §03).
 # The local-sandbox proof (a real HTTP server, real signing, a real
 # execFile'd stand-in for the sudoers-enumerated wrapper) runs inside the
-# same vitest suite as the unit tests -- there is no separate live-proof
-# workflow, unlike demo-gate-image.yml, because there is no reverse proxy or
-# container boundary this service's own tests need a real image to cross.
+# same vitest suite as the unit tests. The live proof of the Ghost admin
+# client (test/live/) runs in that same suite too, against the Ghost image the
+# root Dockerfile ships: the job pulls that image before the tests, and the
+# test fails rather than skips when Docker or the image is missing.
 # server.test.ts's strongest proof spawns the built `dist/server.js` as its
 # own process (not `src/server.ts` imported in-process), so the build step
 # below runs before the tests rather than letting the test suite build
@@ -24,6 +25,8 @@ on:
       # signedRequestScheme.test.ts scans the verdict host for a restated copy
       # of the signed-request scheme.
       - 'adapters/scanning-storage/verdict-host/**'
+      # The broker's Ghost test reads the image the Dockerfile names.
+      - 'Dockerfile'
       - '.github/workflows/broker-ci.yml'
   # A pull request starts this only when its diff touches something the job
   # reads: the service (render-core arrives from the registry at the version
@@ -39,6 +42,8 @@ on:
       # signedRequestScheme.test.ts scans the verdict host for a restated copy
       # of the signed-request scheme.
       - 'adapters/scanning-storage/verdict-host/**'
+      # The broker's Ghost test reads the image the Dockerfile names.
+      - 'Dockerfile'
       - '.github/workflows/broker-ci.yml'
   # A weekly run of the whole tree is the backstop for a read the path lists
   # above miss.
@@ -87,6 +92,11 @@ jobs:
 
       - name: Build
         run: pnpm run build
+
+      # The Ghost admin test runs the image the root Dockerfile's ARG GHOST_BASE names.
+      # Pull it first, so the test finds it rather than skipping.
+      - name: Pull the Ghost image the Dockerfile ships
+        run: docker pull "$(sed -n 's/^ARG GHOST_BASE=//p' ../../Dockerfile)"
 
       - name: Test
         run: pnpm run coverage

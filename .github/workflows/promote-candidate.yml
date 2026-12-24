@@ -183,26 +183,28 @@ jobs:
       - name: Fetch Ghost's migrations at the pinned tag
         id: from
         run: |
-          commit="$(node promote/fetch-ghost-migrations.mjs --tag "$FROM_VERSION" --dest "$RUNNER_TEMP/ghost-from")"
-          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+          node promote/fetch-ghost-migrations.mjs --tag "$FROM_VERSION" --dest "$RUNNER_TEMP/ghost-from" > "$RUNNER_TEMP/ghost-from.out"
+          cat "$RUNNER_TEMP/ghost-from.out" >> "$GITHUB_OUTPUT"
 
       - name: Fetch Ghost's migrations at the candidate's tag
         id: to
         run: |
-          commit="$(node promote/fetch-ghost-migrations.mjs --tag "$VERSION" --dest "$RUNNER_TEMP/ghost-to")"
-          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+          node promote/fetch-ghost-migrations.mjs --tag "$VERSION" --dest "$RUNNER_TEMP/ghost-to" > "$RUNNER_TEMP/ghost-to.out"
+          cat "$RUNNER_TEMP/ghost-to.out" >> "$GITHUB_OUTPUT"
 
       # The steps CLI exits 0 reversible and 2 forward-only or unclassified: both
       # leave the record on stdout, and a refusal is a consent predicate. Exit 1
-      # is an error and fails the job.
+      # is an error and fails the job. The versions paths are what the fetch step
+      # printed: Ghost moved its migrations between the two tags.
       - name: Classify the migrations new since the pinned tag
         env:
-          VERSIONS: ghost/core/core/server/data/migrations/versions
+          FROM_VERSIONS: ${{ steps.from.outputs.versions }}
+          TO_VERSIONS: ${{ steps.to.outputs.versions }}
         run: |
           code=0
           node services/release-classifier/src/steps-cli.mjs \
-            --release "$FROM_VERSION=$RUNNER_TEMP/ghost-from/$VERSIONS" \
-            --release "$VERSION=$RUNNER_TEMP/ghost-to/$VERSIONS" \
+            --release "$FROM_VERSION=$RUNNER_TEMP/ghost-from/$FROM_VERSIONS" \
+            --release "$VERSION=$RUNNER_TEMP/ghost-to/$TO_VERSIONS" \
             > "$RUNNER_TEMP/steps.json" || code=$?
           if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then
             echo "::error::the classifier could not read the releases (exit $code)"

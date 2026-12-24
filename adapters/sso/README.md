@@ -57,6 +57,12 @@ Single use covers the request that opens the session. It does not make the URL s
 
 Every decision is logged without the token itself: `break-glass: token accepted for the configured identity`, or `break-glass: token refused (<reason>)`. Ghost swallows adapter failures and shows the login page, so these lines are the only way to tell a refusal from an adapter that is not running.
 
+### Accepted race: concurrent break-glass logins
+
+The tenant image does not patch Ghost's `core/server/auth/session/session-from-token.js`. Ghost's middleware calls `next()` before express-session has written the new session to its store, so a client that acts on the cookie at once can be refused on its next request. Sequential logins were never affected; concurrent logins against the same store could be.
+
+This is accepted. The owner's decision, 21 Dec 2026: "Drop the patch, keep adapter (Recommended)". Cost: when two emergency sign-ins coincide, one can be refused and needs a fresh token. The adapter itself is unchanged, and the image no longer carries an overlay of Ghost's file.
+
 ## Turning it on for a tenant
 
 **Never render `adapters__sso__active=BreakGlassSSO` for a tenant whose image predates this adapter.** Ghost cannot find the adapter and refuses to boot: `Unable to find sso adapter BreakGlassSSO in …`. The image pin bump has to land and deploy before the config that selects the adapter. The partial-triple rule works the other way round: a missing setting disables the adapter, and the site still boots.
@@ -93,7 +99,7 @@ So before returning the account, the adapter asks Ghost's `User` model whether t
 ```sh
 pnpm install --frozen-lockfile && pnpm run coverage                       # unit, 90% threshold on every metric
 docker build -t ghost-platform:ci ../..
-IMAGE=ghost-platform:ci pnpm run test:image       # real Ghost 6.78.0 in Docker
+IMAGE=ghost-platform:ci pnpm run test:image       # real Ghost in Docker
 ```
 
 The image test (`test/image/`) runs the built image through every case the design measured: a suspended and an active account, no token, a tampered, forged, expired or other-tenant token, a replay, a revoke, a token naming the owner, boot and 200 with a malformed key and with each value missing, and a planted content adapter. It also covers a replay across a Ghost restart, and a token sent to the site root. Every refusal asserts both Ghost's 403 and the adapter's logged reason. `build.yml` runs it on every PR.

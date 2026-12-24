@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { managementClient } from '../src/management.js';
 import { reconcile } from '../src/reconcile.js';
 import { readSmtpPassword } from '../src/smtp.js';
 import { instanceUrl } from './signin.js';
+import { readSinkEntries } from './sinkLog.js';
 
 const tokenFile = process.env['ZITADEL_TOKEN_FILE'] ?? '';
 const stateDir = process.env['PROOF_STATE_DIR'] ?? '';
@@ -59,13 +60,7 @@ interface SinkEntry {
   subject?: string;
   body?: string;
 }
-const sinkEntries = (): SinkEntry[] =>
-  existsSync(sinkLog)
-    ? readFileSync(sinkLog, 'utf8')
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line) as SinkEntry)
-    : [];
+const sinkEntries = (): SinkEntry[] => readSinkEntries<SinkEntry>(sinkLog);
 /** The sink reads the file on each connection; the pause lets a shared-folder
  * mount (Docker Desktop) show it to the container before the next request. */
 const setMode = async (mode: string): Promise<void> => {

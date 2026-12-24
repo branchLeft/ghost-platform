@@ -327,6 +327,9 @@ class FakeSlotOps:
         self._record(("read_content_volume_name", slot_dir))
         return self.content_volume
 
+    def refuse_if_evidence_held(self, volume_dir: str) -> None:
+        self._record(("refuse_if_evidence_held", volume_dir))
+
     def remove_volume_contents(self, volume_dir: str) -> None:
         self._record(("remove_volume_contents", volume_dir))
 
@@ -421,6 +424,7 @@ class PerformDispatchTests(unittest.TestCase):
                 ("systemctl", "stop", "branchleft-compose@demo-4-a"),
                 ("systemctl", "stop", "branchleft-compose@demo-4-b"),
                 ("read_content_volume_name", "/opt/branchleft/demo-4"),
+                ("refuse_if_evidence_held", "/var/lib/docker/volumes/ghost-demo-5-content/_data"),
                 ("remove_volume_contents", "/var/lib/docker/volumes/ghost-demo-30005-data/_data"),
                 ("remove_volume_contents", "/var/lib/docker/volumes/ghost-demo-5-content/_data"),
                 ("remove_dir_contents", "/opt/branchleft/demo-4"),
@@ -448,6 +452,39 @@ class PerformDispatchTests(unittest.TestCase):
         with self.assertRaises(bs.RefusedVolume):
             bs.perform(bs.ResetInvocation(slot="4"), ops)
         self.assertEqual([call[0] for call in ops.calls], ["systemctl", "systemctl"])
+
+    def test_reset_checks_for_held_evidence_after_both_stops_and_before_any_wipe(self):
+        ops = FakeSlotOps(content_volume="ghost-demo-5-content", occupancy="0" * 26)
+        bs.perform(bs.ResetInvocation(slot="4"), ops)
+        names = [call[0] for call in ops.all_calls]
+        check = names.index("refuse_if_evidence_held")
+        self.assertEqual(names[:2], ["systemctl", "systemctl"])
+        self.assertLess(names.index("systemctl", 1), check)
+        for changed in ("purge_occupancy_mail", "delete_occupancy", "remove_volume_contents", "remove_dir_contents"):
+            with self.subTest(before=changed):
+                self.assertLess(check, names.index(changed))
+
+    def test_reset_without_a_content_volume_runs_no_evidence_check(self):
+        ops = FakeSlotOps(content_volume=None)
+        bs.perform(bs.ResetInvocation(slot="4"), ops)
+        self.assertNotIn("refuse_if_evidence_held", [call[0] for call in ops.calls])
+
+    def test_a_held_evidence_refusal_stops_before_any_wipe_or_mail_purge(self):
+        class HeldOps(FakeSlotOps):
+            def refuse_if_evidence_held(self, volume_dir: str) -> None:
+                super().refuse_if_evidence_held(volume_dir)
+                raise bs.RefusedQuarantine("held")
+
+        ops = HeldOps(content_volume="ghost-demo-5-content", occupancy="0" * 26)
+        with self.assertRaises(bs.RefusedQuarantine):
+            bs.perform(bs.ResetInvocation(slot="4"), ops)
+        names = [call[0] for call in ops.all_calls]
+        self.assertEqual(names.count("systemctl"), 2)
+        for changed in (
+            "purge_occupancy_mail", "delete_occupancy", "remove_volume_contents",
+            "remove_dir_contents", "remove_file_if_present", "recreate_empty_dir",
+        ):
+            self.assertNotIn(changed, names)
 
     def test_reset_never_names_the_adapters_volume(self):
         ops = FakeSlotOps(content_volume="ghost-demo-5-content")
@@ -1304,6 +1341,9 @@ class RealSlotOpsFilesystemTests(unittest.TestCase):
 
 GOLDEN_COMPOSE = Path(__file__).parents[2] / "render-core" / "test" / "golden" / "demo.compose.yml"
 BRAND_TS = Path(__file__).parents[2] / "render-core" / "src" / "brand.ts"
+QUARANTINE_JS = (
+    Path(__file__).parents[2] / "adapters" / "scanning-storage" / "src" / "quarantine.js"
+)
 
 _COMPOSE_TEMPLATE = """\
 services:
@@ -2272,6 +2312,173 @@ class VolumeEmptyingResetTests(unittest.TestCase):
         self.assertIn("mount point", self.stderr)
         self.assertEqual((mounted / "keep.txt").read_text(), "visitor data")
 
+    def _snapshot(self) -> dict[str, tuple[str, object]]:
+        """Every entry under the content volume, the data volume and the slot
+        directory: its kind, and its link target or bytes."""
+        found: dict[str, tuple[str, object]] = {}
+        for root in (self.content, self.data, self.slot_dir):
+            for dirpath, dirnames, filenames in os.walk(root):
+                for name in dirnames + filenames:
+                    path = os.path.join(dirpath, name)
+                    if os.path.islink(path):
+                        found[path] = ("link", os.readlink(path))
+                    elif os.path.isdir(path):
+                        found[path] = ("dir", None)
+                    else:
+                        found[path] = ("file", Path(path).read_bytes())
+        return found
+
+    def _held_quarantine(self) -> Path:
+        quarantine = self.content / "quarantine"
+        quarantine.mkdir()
+        return quarantine
+
+    def test_a_refusal_record_in_quarantine_refuses_and_leaves_every_file_as_it_was(self):
+        self._seed(self.data)
+        self._seed(self.content)
+        digest = "a" * 64
+        quarantine = self._held_quarantine()
+        (quarantine / f"{digest}.refused.json").write_text('{"reason": "held"}')
+        (quarantine / digest).write_bytes(b"refused bytes")
+        before = self._snapshot()
+        with mock.patch.object(bs.RealSlotOps, "read_occupancy", return_value="0" * 26), \
+             mock.patch.object(bs.RealSlotOps, "purge_occupancy_mail") as purge, \
+             mock.patch.object(bs.RealSlotOps, "delete_occupancy") as delete:
+            self.assertEqual(self._reset(), 1)
+        self.assertIn("refusal record", self.stderr)
+        self.assertNotIn(digest, self.stderr)
+        purge.assert_not_called()
+        delete.assert_not_called()
+        self.assertEqual(self._snapshot(), before)
+        stopped = [call.args[0] for call in self.run_mock.call_args_list]
+        self.assertIn(["systemctl", "stop", "branchleft-compose@demo-1-a"], stopped)
+        self.assertIn(["systemctl", "stop", "branchleft-compose@demo-1-b"], stopped)
+
+    def test_a_leftover_temporary_record_name_refuses_too(self):
+        quarantine = self._held_quarantine()
+        leftover = quarantine / ("." + "a" * 64 + ".refused.json.4242.0123456789ab.tmp")
+        leftover.write_text("partial")
+        before = self._snapshot()
+        self.assertEqual(self._reset(), 1)
+        self.assertIn("refusal record", self.stderr)
+        self.assertEqual(self._snapshot(), before)
+
+    def test_a_sealed_item_claim_with_no_record_refuses_too(self):
+        quarantine = self._held_quarantine()
+        (quarantine / "sealed-item-1.claim").write_bytes(b"")
+        before = self._snapshot()
+        self.assertEqual(self._reset(), 1)
+        self.assertIn("refusal record", self.stderr)
+        self.assertEqual(self._snapshot(), before)
+
+    def test_an_empty_quarantine_is_wiped_with_the_rest(self):
+        self._held_quarantine()
+        (self.data / "marker").write_text("visitor data")
+        self.assertEqual(self._reset(), 0, self.stderr)
+        self.assertEqual(os.listdir(self.content), [])
+        self.assertEqual(os.listdir(self.data), [])
+
+    def test_a_quarantine_with_only_sidecars_is_wiped_with_the_rest(self):
+        digest = "b" * 64
+        quarantine = self._held_quarantine()
+        for name in (digest, f"{digest}.holds.json", f"{digest}.copies.json"):
+            (quarantine / name).write_text("visitor data")
+        self.assertEqual(self._reset(), 0, self.stderr)
+        self.assertEqual(os.listdir(self.content), [])
+
+    def test_a_quarantine_that_is_a_symlink_is_refused_and_its_target_is_untouched(self):
+        self._seed(self.content)
+        os.symlink(self.outside_dir, self.content / "quarantine")
+        before = self._snapshot()
+        self.assertEqual(self._reset(), 1)
+        self.assertIn("refused", self.stderr)
+        self._assert_outside_untouched()
+        self.assertEqual(self._snapshot(), before)
+
+    def test_a_quarantine_that_is_a_plain_file_is_refused(self):
+        self._seed(self.content)
+        (self.content / "quarantine").write_text("not a directory")
+        before = self._snapshot()
+        self.assertEqual(self._reset(), 1)
+        self.assertIn("refused", self.stderr)
+        self.assertEqual(self._snapshot(), before)
+
+    def test_an_unreadable_quarantine_refuses_rather_than_reading_as_empty(self):
+        self._seed(self.content)
+        self._held_quarantine()
+        real_open = os.open
+
+        def deny_quarantine(name, flags, *args, **kwargs):
+            if name == "quarantine":
+                raise PermissionError(13, "denied")
+            return real_open(name, flags, *args, **kwargs)
+
+        before = self._snapshot()
+        with mock.patch("branchleft_slot.os.open", side_effect=deny_quarantine):
+            self.assertEqual(self._reset(), 1)
+        self.assertIn("cannot be read", self.stderr)
+        self.assertEqual(self._snapshot(), before)
+
+    def test_a_quarantine_that_cannot_be_listed_refuses(self):
+        self._seed(self.content)
+        self._held_quarantine()
+        real_listdir = os.listdir
+
+        def deny_listing(path=None):
+            if isinstance(path, int):
+                raise PermissionError(13, "denied")
+            return real_listdir(path)
+
+        before = self._snapshot()
+        with mock.patch("branchleft_slot.os.listdir", side_effect=deny_listing):
+            self.assertEqual(self._reset(), 1)
+        self.assertIn("cannot be read", self.stderr)
+        self.assertEqual(self._snapshot(), before)
+
+    def test_a_content_volume_without_its_data_directory_passes_the_check(self):
+        shutil.rmtree(self.content)
+        self.assertEqual(self._reset(), 0, self.stderr)
+        self.assertEqual(os.listdir(self.slot_dir), [])
+
+
+class QuarantineContractTests(unittest.TestCase):
+    """The quarantine's name and suffix are the scanner's, so the wrapper's
+    copies are held to its real source and to the golden compose that mounts
+    the content volume, never to a typed second copy."""
+
+    def test_the_refused_suffix_is_the_scanners_own(self):
+        found = re.search(r"^const REFUSED_SUFFIX = '([^']*)';$", QUARANTINE_JS.read_text(), re.M)
+        self.assertIsNotNone(found)
+        self.assertEqual(bs.REFUSED_SUFFIX, found.group(1))
+
+    def test_the_claim_name_is_the_scanners_own(self):
+        source = QUARANTINE_JS.read_text()
+        for constant in ("CLAIM_PREFIX", "CLAIM_SUFFIX"):
+            with self.subTest(constant=constant):
+                found = re.search(rf"^const {constant} = '([^']*)';$", source, re.M)
+                self.assertIsNotNone(found)
+                self.assertEqual(getattr(bs, constant), found.group(1))
+        # The name is built from the two and a number, with nothing around it.
+        self.assertIn("`${CLAIM_PREFIX}${item}${CLAIM_SUFFIX}`", source)
+
+    def test_the_scanners_temporary_name_carries_the_record_name(self):
+        # `.<record name>.<pid>.<hex>.tmp`: the suffix survives inside it, so
+        # a crash that leaves only the temporary file is still refused.
+        self.assertRegex(
+            QUARANTINE_JS.read_text(),
+            r"path\.join\(path\.dirname\(target\), `\.\$\{path\.basename\(target\)\}\.\$\{suffix\}`\)",
+        )
+
+    def test_the_quarantine_directory_is_the_content_mount_plus_its_name(self):
+        golden = GOLDEN_COMPOSE.read_text()
+        mounts = set(re.findall(r"'ghost-demo-\d+-content:(/[^'\s]+)'", golden))
+        quarantine_paths = re.findall(r"quarantinePath: '([^']+)'", golden)
+        self.assertEqual(len(mounts), 1)
+        self.assertTrue(quarantine_paths)
+        for path in quarantine_paths:
+            with self.subTest(path=path):
+                self.assertEqual(path, f"{next(iter(mounts))}/{bs.QUARANTINE_DIR}")
+
 
 _NEEDS_TIMEOUT =unittest.skipUnless(shutil.which("timeout"), "needs GNU coreutils timeout")
 
@@ -2367,6 +2574,7 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
             "branchleft_slot",
             SIDECAR_IMAGE_ENV_PATH=self._path("demo-sidecar.image.env"),
             GATE_IMAGE_ENV_PATH=self._path("demo-gate.image.env"),
+            EDGE_IMAGE_ENV_PATH=self._path("demo-edge.image.env"),
             SIDECAR_IMAGE_ENV_OWNER_UID=self._own_uid,
         )
         self._pin_patch.start()
@@ -2906,6 +3114,134 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
 
         self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.GATE_IMAGE_NAME)])
         self.assertEqual(self._systemctl_calls(), [])
+
+    # The front door's image is named from its own pin file by the gate's
+    # rules, after the sidecar, the gate and the spool. Reasons:
+    # branchleft_slot.md#a-loaded-image-is-tagged-by-the-reference-the-host-pins.
+    def _write_edge_pin(self, text: str, mode: int = 0o644) -> None:
+        path = self._path("demo-edge.image.env")
+        with open(path, "w", encoding="ascii") as handle:
+            handle.write(text)
+        os.chmod(path, mode)
+
+    def _edge_pin_line(self, image_id: str | None = None, name: str | None = None) -> str:
+        return (
+            f"{bs.EDGE_IMAGE_VARIABLE}="
+            f"{name or bs.EDGE_IMAGE_NAME}@{image_id or self.LOADED_ID}\n"
+        )
+
+    @_NEEDS_TIMEOUT
+    def test_the_image_the_host_pins_as_the_front_door_is_tagged_with_the_edge_name(self):
+        self._write_edge_pin(self._edge_pin_line())
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.EDGE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_the_edge_pin_file_without_a_trailing_newline_is_read(self):
+        self._write_edge_pin(self._edge_pin_line().rstrip("\n"))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.EDGE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_a_site_image_is_tagged_with_the_slot_name_whatever_the_edge_pin_says(self):
+        # A site's image is never the front door's: its digest is not the pin's.
+        self._write_edge_pin(self._edge_pin_line("sha256:" + "cd" * 32))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_an_edge_pin_never_names_the_gate_the_sidecar_or_the_spool(self):
+        # The edge pin holds the loaded digest, but the gate pins it too: the
+        # gate's name stands, and the edge pin is refused for that digest.
+        self._write_gate_pin(self._gate_pin_line())
+        self._write_edge_pin(self._edge_pin_line())
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.GATE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_two_pins_with_the_same_digest_refuse_the_edge_pin(self):
+        # The sidecar pins another digest, the gate and the edge pin the loaded
+        # one: the edge pin is refused, so the image is the gate's, not the edge's.
+        self._write_pin(self._pin_line("sha256:" + "cd" * 32))
+        self._write_gate_pin(self._gate_pin_line())
+        self._write_edge_pin(self._edge_pin_line())
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.GATE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_an_edge_pin_that_is_not_the_exact_line_is_not_believed(self):
+        other = self._edge_pin_line("sha256:" + "cd" * 32)
+        for bad in (
+            self._edge_pin_line(name="ghcr.io/branchleft/demo-edge"),
+            self._edge_pin_line(name=bs.GATE_IMAGE_NAME),
+            self._edge_pin_line(name="branchleft/demo-edge-arrival"),
+            self._gate_pin_line(),
+            self._edge_pin_line() + other,
+            self._edge_pin_line() + "EXTRA=1\n",
+            self._edge_pin_line().upper(),
+            f"{bs.EDGE_IMAGE_VARIABLE}={bs.EDGE_IMAGE_NAME}:latest\n",
+            f"{bs.EDGE_IMAGE_VARIABLE}={bs.EDGE_IMAGE_NAME}@sha256:abc\n",
+            f" {self._edge_pin_line()}",
+            "",
+        ):
+            with self.subTest(bad=bad):
+                self._write_edge_pin(bad)
+                self.assertEqual(
+                    self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)]
+                )
+                os.remove(self._calls_file())
+
+    def test_an_edge_pin_whose_digest_another_pin_holds_is_refused(self):
+        self._write_edge_pin(self._edge_pin_line())
+        path = self._path("demo-edge.image.env")
+
+        self.assertEqual(bs._pinned_edge_id(path, frozenset()), self.LOADED_ID)
+        self.assertIsNone(bs._pinned_edge_id(path, frozenset({self.LOADED_ID})))
+
+    @_NEEDS_TIMEOUT
+    def test_an_edge_pin_file_not_owned_by_root_is_not_believed(self):
+        self._write_edge_pin(self._edge_pin_line())
+
+        with mock.patch.object(bs, "SIDECAR_IMAGE_ENV_OWNER_UID", self._own_uid + 1):
+            self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_a_group_or_world_writable_edge_pin_file_is_not_believed(self):
+        for mode in (0o664, 0o646, 0o666):
+            with self.subTest(mode=oct(mode)):
+                self._write_edge_pin(self._edge_pin_line(), mode)
+                self.assertEqual(
+                    self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)]
+                )
+                os.remove(self._calls_file())
+
+    @_NEEDS_TIMEOUT
+    def test_a_symlinked_edge_pin_file_is_not_followed(self):
+        target = self._path("real-edge.env")
+        with open(target, "w", encoding="ascii") as handle:
+            handle.write(self._edge_pin_line())
+        os.chmod(target, 0o644)
+        os.symlink(target, self._path("demo-edge.image.env"))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_loading_the_front_door_restarts_nothing(self):
+        self._write_edge_pin(self._edge_pin_line())
+        self._write_spool_compose(id_="sha256:" + "cd" * 32)
+        self._write_fake_systemctl()
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.EDGE_IMAGE_NAME)])
+        self.assertEqual(self._systemctl_calls(), [])
+
+    def test_the_front_door_and_the_other_names_are_different_names_and_files(self):
+        names = {bs.EDGE_IMAGE_NAME, bs.GATE_IMAGE_NAME, bs.SIDECAR_IMAGE_NAME, bs.SPOOL_IMAGE_NAME}
+        paths = {bs.EDGE_IMAGE_ENV_PATH, bs.GATE_IMAGE_ENV_PATH, bs.SIDECAR_IMAGE_ENV_PATH}
+        variables = {bs.EDGE_IMAGE_VARIABLE, bs.GATE_IMAGE_VARIABLE, bs.SIDECAR_IMAGE_VARIABLE}
+        self.assertEqual(len(names), 4)
+        self.assertEqual(len(paths), 3)
+        self.assertEqual(len(variables), 3)
+        self.assertNotIn(bs.EDGE_IMAGE_NAME, {bs.SLOT_IMAGE_NAME})
 
     # The spool image. The host's Compose file (root-owned, delivered with the
     # signed commit) pins it by digest; a loaded image with that id is named

@@ -64,23 +64,15 @@ Nothing renders the decorator's in-process fake, which scans nothing; it is
 for a test harness's own environment. Any other value of the field, a
 different case or the fake's name included, is refused by `validate()`.
 
-The optional `safety.inbound` block names the port the safety service dials
-on the slot's verdict host end, and that the host end serves its own
-certificate over TLS (`{ "port": 8443, "tls": "pinned-private" }`). It is
-allowed only with `verdictSource: "production"`, and a demo never gets it.
-`validate()` refuses any other key, a port that is not a whole number from 1
-to 65535, a `tls` other than `"pinned-private"`, and a block without
-`verdictSource: "production"`. With it, and only with it, a paying tenant's
-environment also renders two of the host end's own setting names:
-
-- `VERDICT_HOST_INBOUND_PORT`, the port as a string.
-- `VERDICT_HOST_INBOUND_TLS=pinned-private`.
-
-Absent, the block renders nothing and the output is byte-identical to before.
-No address, and no key or certificate path, is ever rendered: the host end's
-`VERDICT_HOST_TLS_CERT_FILE` and `VERDICT_HOST_TLS_KEY_FILE` are host-local.
-The certificate's pin is made by the host end when it first starts and is
-reported by it; nothing here renders or checks it.
+The optional `safety.inbound` block names a port and a TLS mode
+(`{ "port": 8443, "tls": "pinned-private" }`). It is allowed only with
+`verdictSource: "production"`, and a demo never gets it. `validate()` refuses
+any other key, a port that is not a whole number from 1 to 65535, a `tls` other
+than `"pinned-private"`, and a block without `verdictSource: "production"`.
+With it, a paying tenant's environment renders `VERDICT_HOST_INBOUND_PORT` and
+`VERDICT_HOST_INBOUND_TLS`. The verdict host end does not read either: it serves
+only its hop socket (`compose.md#the-hop-socket`), and the listener that takes
+the safety service's TLS is a later part. Absent, the block renders nothing.
 
 Set the switch only once the slot's verdict host end runs beside it and its
 volume exists. Before then the socket has nobody listening, so every upload
@@ -202,13 +194,11 @@ lock does not undo what an existing tenant already has. A demo may never say
 Ghost's standard Stripe behaviour. Paid tiers stay visible on a demo; only
 connecting a real Stripe account is refused.
 
-On its own the key guards one write path (Ghost's Connect-token edit). The
-Ghost image's settings-model overlay
-(`adapters/stripe-connect-limit/ghost-core-overlay`) reads the same key and
-refuses every write path, direct key `PUT`s and the content importer included.
-The overlay is inert without the key, and the key is only partial protection
-without the overlay, so the image carrying the overlay must be live before a
-render carrying the key (see the changelog's rollout note).
+The key is Ghost's own switch, and Ghost's Connect-token guard honours it. It
+guards that one write path only. Direct key `PUT`s and the content importer are
+not refused by the key alone; the demo network fence is what keeps a pasted
+Stripe key from leaving the demo, and a pasted key can still be stored in a
+demo database until the slot is reset.
 
 ## Gravatar
 
@@ -220,6 +210,39 @@ hash would go to a third party. `tenantEnvironment()` renders
 sources, with nothing to switch it back on: a reader without a picture shows
 Ghost's initial avatar instead. A consumer gets the key when it raises its pin
 on this package.
+
+## Welcome email
+
+Ghost's set-up route (`authentication/setup/`) sends its own welcome email
+unless its config key `sendWelcomeEmail` is false (`core/server/auth/setup.js`
+reads it with `config.get`). The platform sets the owner's password, so that
+email would name a password the owner never chose. `tenantEnvironment()`
+renders `sendWelcomeEmail=false` for every kind of tenant, trial (demo)
+included, under both widget sources. A consumer gets the key when it raises its
+pin on this package.
+
+## Code-injection override
+
+With a `codeInjection` of `blocked` or `granted`, `tenantEnvironment()` renders
+`hostSettings__settingsOverrides__codeinjection_head` and
+`hostSettings__settingsOverrides__codeinjection_foot`, both set to the empty
+string. These are Ghost's site-wide code-injection boxes, and neither kind
+carries script (settings.md). The same host override the widget origin
+section describes (`hostSettings:settingsOverrides`, Ghost 6.78.0 and 6.85.1)
+pins each to `''` and makes it read-only in Admin, whatever the database holds.
+The two keys render whether or not `blockThirdPartyIntegrations` is set: it
+is not a named option.
+
+A `managed` codeInjection renders neither key. That kind carries script in
+both boxes, and the override would erase it.
+
+The empty string is written as `''` in `compose.yml`, not dropped and not
+YAML `null`: Compose would read `null` as "take the value from the host's
+environment", so the explicit quoted empty string is what holds the box empty.
+
+**This covers the two site-wide boxes only.** The code-injection boxes on a
+single post or tag are not settings, so the override does not reach them. The
+edge's script policy covers those.
 
 ## Widget origin
 

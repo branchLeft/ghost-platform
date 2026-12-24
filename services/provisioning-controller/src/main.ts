@@ -26,6 +26,10 @@ import {
 } from './dbReaders.js';
 import { FileApprovalLedger, FileRegisterReader } from './fileReaders.js';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
+import { ConfirmRegisterHost } from './confirmRegisterHost.js';
+import { RegisterTenantEntryInputs } from './registerTenantEntryInputs.js';
+import type { HostEntryPoint } from './executePorts.js';
+import type { TenantRegisterReader } from './ports.js';
 import { FileStateStore } from './fileStateStore.js';
 import { FileEdgeHostnames } from './edgeHostnames.js';
 import { FileBackupReceipts, FileBackupRequests } from './backupEnrol.js';
@@ -47,6 +51,32 @@ import {
 import type { PromotionConfig } from './promotionConfig.js';
 import { PromotionStoreError } from './promotionStores.js';
 import { BrokerAddressError } from './brokerDrainClient.js';
+import type { RolloutConfig } from './rolloutConfig.js';
+import {
+  loadTrustedKeys,
+  releaseRecordStartupProblems,
+  TrustedKeysError,
+} from './releaseSource.js';
+import { AwsCliProofStore } from './offlineProof.js';
+import {
+  SshEntryTransport,
+  type ReleaseRecordSettings,
+  type SshEntryConfig,
+} from './sshEntryTransport.js';
+import { stateFileWriterProblem, type RolloutSite } from './siteRollout.js';
+import {
+  newestReleaseFrom,
+  resolveRolloutSites,
+  rolloutSettings,
+  RolloutSettingsProblem,
+  runLoggedRolloutPass,
+  runRolloutOnly,
+  STOPPED_SETTINGS,
+  sshRolloutHost,
+  stateLine,
+  type ListableRegister,
+} from './rolloutWiring.js';
+import type { RolloutPorts, RolloutSettings } from './siteRollout.js';
 
 /** What the caller sees: 0 the run is complete, 1 it stopped, 2 the approval refused it, 3 bad input, 4 anything else. */
 export const EXIT = { complete: 0, stopped: 1, refused: 2, usage: 3, failed: 4 } as const;
@@ -76,20 +106,94 @@ export interface CliIo {
 const APPROVAL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const MESSAGE_LIMIT = 300;
 
+/** What a switched-on rollout pass needs, built once at start-up and used only after a complete onboarding. */
+interface RolloutRun {
+  readonly sites: readonly RolloutSite[];
+  readonly settings: RolloutSettings;
+  readonly ports: RolloutPorts;
+}
+
+/**
+ * The rollout's pass for this run. Built only when `rollout` is in the configuration (the switch is
+ * on); nothing here is read otherwise. A slug the register does not know, or a missing ssh entry or
+ * release-record reader, refuses to start.
+ */
+async function rolloutRunFor(
+  config: RunConfig,
+  rollout: RolloutConfig,
+  register: ListableRegister,
+  state: FileStateStore,
+  env: Env
+): Promise<RolloutRun> {
+  const ssh = config.sshEntry as SshEntryConfig;
+  const releaseRecord = ssh.releaseRecord as ReleaseRecordSettings;
+  const sites = await resolveRolloutSites(register, rollout.sites);
+  const keys = new FileSlotKeys(join(dirname(config.stateFile), 'slot-keys'));
+  const now = (): string => new Date().toISOString();
+  const proofs = new AwsCliProofStore(releaseRecord.store);
+  // A key file that cannot be read stops the rollout's pass with a reason; the controller goes on.
+  const trustedKeys = await loadTrustedKeys(releaseRecord.trustedKeysFile).catch(() => undefined);
+  const newest = newestReleaseFrom(proofs, trustedKeys ?? [], now);
+  return {
+    sites,
+    settings: rolloutSettings(),
+    ports: {
+      host: sshRolloutHost(
+        new SshEntryTransport(ssh, env),
+        keys,
+        proofs,
+        ssh.offlineAttestation !== undefined
+      ),
+      state,
+      now,
+      newestRelease: async () => {
+        if (trustedKeys === undefined) throw new RolloutSettingsProblem('rollout-settings');
+        return newest();
+      },
+      writerProblem: () => stateFileWriterProblem(config.stateFile, rollout.controllerUid),
+      keysProblem: async () =>
+        (await releaseRecordStartupProblems(releaseRecord.trustedKeysFile))[0],
+    },
+  };
+}
+
 const systemClock: Clock = {
   now: () => new Date().toISOString(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
-/** The inputs source only when the configuration names its files and the deployment supplied a builder. */
-function composition(config: RunConfig, io: CliIo): HostComposition {
+/**
+ * The inputs source only when the configuration names its files and the deployment supplied a builder.
+ * With the database register, the stack and the owner come from each tenant's own row (and the
+ * configured customer facts), and the row is confirmed by the controller itself.
+ */
+function composition(
+  config: RunConfig,
+  io: CliIo,
+  databaseRegister: TenantRegisterReader | undefined
+): HostComposition {
   const build = io.tenantEntryInputs;
   if (config.tenantEntryFiles === undefined || build === undefined) return {};
   // The controller's own state directory holds the slot keys it makes.
   const slotKeys = new FileSlotKeys(join(dirname(config.stateFile), 'slot-keys'));
   const { ownersFile } = config.tenantEntryFiles;
+  const fromFiles = build(config.tenantEntryFiles, slotKeys);
+  let tenantEntryInputs: TenantEntryInputs = fromFiles;
+  let registerConfirm: HostEntryPoint | undefined;
+  if (config.database !== undefined) {
+    if (config.customerStack === undefined || databaseRegister === undefined) {
+      throw new RunConfigError(['customerStack is required with source "database" and sshEntry']);
+    }
+    tenantEntryInputs = new RegisterTenantEntryInputs(
+      fromFiles,
+      databaseRegister,
+      config.customerStack
+    );
+    registerConfirm = new ConfirmRegisterHost(databaseRegister);
+  }
   return {
-    tenantEntryInputs: build(config.tenantEntryFiles, slotKeys),
+    tenantEntryInputs,
+    ...(registerConfirm !== undefined && { registerConfirm }),
     slotKeys,
     // The backup enrolment, only when the configuration names its exchange directory (root's, on
     // ops1); receipts are recorded beside the state file.
@@ -224,6 +328,50 @@ function transportsOf(config: RunConfig, io: CliIo): PromotionTransports {
     : sshPromotionTransports(config.sshEntry, config.promotion, io.env);
 }
 
+/**
+ * `--config <file> --rollout`: the site rollout's pass alone, with no approval. It prints the one
+ * `rollout state=` line and exits 0 for every state the pass can end in. With the switch off it is
+ * refused (exit 2) and nothing is run. A configuration it cannot use is a usage error, so no line
+ * is printed for it.
+ */
+async function rolloutOnly(configPath: string, io: CliIo): Promise<number> {
+  let database: OpenedPool | undefined;
+  try {
+    const config = parseRunConfig(await readTrustedJson(configPath));
+    if (config.rollout === undefined) {
+      io.stderr(JSON.stringify({ error: 'RolloutOff', message: 'the rollout switch is off' }));
+      return EXIT.refused;
+    }
+    let listable: ListableRegister;
+    if (config.database !== undefined) {
+      database = await (io.openDatabase ?? openPortalPool)(config.database);
+      listable = new DbRegisterReader(new PortalDbReader(database.pool));
+    } else {
+      listable = new FileRegisterReader(config.registerFile as string);
+    }
+    const state = new FileStateStore(config.stateFile);
+    let run: RolloutRun;
+    try {
+      run = await rolloutRunFor(config, config.rollout, listable, state, childEnvironment(io.env));
+    } catch {
+      io.stderr(stateLine(STOPPED_SETTINGS));
+      return EXIT.complete;
+    }
+    await runRolloutOnly(
+      { now: Date.now(), sites: run.sites, settings: run.settings },
+      run.ports,
+      io.stderr
+    );
+    return EXIT.complete;
+  } catch (e) {
+    const bad = e instanceof RunConfigError || e instanceof TrustedFileError;
+    io.stderr(JSON.stringify({ error: bad ? (e as Error).name : 'Error', message: describe(e) }));
+    return bad ? EXIT.usage : EXIT.failed;
+  } finally {
+    await database?.close().catch(() => undefined);
+  }
+}
+
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
   let configPath: string;
   let approvalId: string;
@@ -235,12 +383,24 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         'approval-id': { type: 'string' },
         'report-placement': { type: 'boolean' },
         plan: { type: 'boolean' },
+        rollout: { type: 'boolean' },
       },
       strict: true,
       allowPositionals: false,
     });
     const config = values['config'];
     const approval = values['approval-id'];
+    if (values['rollout'] === true) {
+      if (
+        config === undefined ||
+        approval !== undefined ||
+        values['plan'] === true ||
+        values['report-placement'] === true
+      ) {
+        throw new Error('--rollout takes --config and nothing else');
+      }
+      return await rolloutOnly(config, io);
+    }
     if (values['report-placement'] === true) {
       if (config === undefined || approval !== undefined || values['plan'] === true) {
         throw new Error('--report-placement takes --config and nothing else');
@@ -267,23 +427,50 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   let ports: ExecutePorts;
   let options: RunOptions;
   let database: OpenedPool | undefined;
+  let rollout: RolloutRun | undefined;
+  let rolloutSettingsProblem = false;
   try {
     const config = parseRunConfig(await readTrustedJson(configPath));
     // The files unless the configuration switched to the database, so nothing changes until it is.
     let reads: Pick<ExecutePorts, 'approvals' | 'register'>;
+    let databaseRegister: TenantRegisterReader | undefined;
+    let listable: ListableRegister;
     if (config.database !== undefined) {
       database = await (io.openDatabase ?? openPortalPool)(config.database);
       const reader = new PortalDbReader(database.pool);
-      reads = { approvals: new DbApprovalLedger(reader), register: new DbRegisterReader(reader) };
+      databaseRegister = new DbRegisterReader(reader);
+      listable = new DbRegisterReader(reader);
+      reads = { approvals: new DbApprovalLedger(reader), register: databaseRegister };
       await reportReadableApprovals(reader, io.stderr);
     } else {
+      const fileRegister = new FileRegisterReader(config.registerFile as string);
+      listable = fileRegister;
       reads = {
         approvals: new FileApprovalLedger(config.approvalsFile as string),
-        register: new FileRegisterReader(config.registerFile as string),
+        register: fileRegister,
       };
     }
     const state = new FileStateStore(config.stateFile);
-    let hosts = await composeHostPorts(config, childEnvironment(io.env), composition(config, io));
+    let hosts = await composeHostPorts(
+      config,
+      childEnvironment(io.env),
+      composition(config, io, databaseRegister)
+    );
+    // The site rollout is off unless the configuration switches it on; then nothing of it is built otherwise.
+    if (config.rollout !== undefined) {
+      try {
+        rollout = await rolloutRunFor(
+          config,
+          config.rollout,
+          listable,
+          state,
+          childEnvironment(io.env)
+        );
+      } catch {
+        // The rollout's own settings are unusable: its pass stops with a reason; the controller goes on.
+        rolloutSettingsProblem = true;
+      }
+    }
     // The promotion is off unless the configuration says so, and then nothing of it is built.
     if (config.promotion !== undefined) {
       if (io.promotionRequests === undefined) {
@@ -321,7 +508,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       e instanceof PromotionStoreError ||
       e instanceof SshTransportRefusedError ||
       e instanceof BrokerAddressError ||
-      e instanceof PortalDatabaseError;
+      e instanceof PortalDatabaseError ||
+      e instanceof TrustedKeysError;
     io.stderr(JSON.stringify({ error: bad ? (e as Error).name : 'Error', message: describe(e) }));
     return EXIT.usage;
   }
@@ -329,6 +517,16 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   try {
     const result = await executeOnboarding(approvalId, ports, options);
     io.stdout(JSON.stringify(result));
+    // The rollout's pass runs after the run's own work, and only when that work had no failure.
+    if (rollout !== undefined && result.status === 'complete') {
+      await runLoggedRolloutPass(
+        { now: Date.now(), sites: rollout.sites, settings: rollout.settings },
+        rollout.ports,
+        io.stderr
+      );
+    } else if (rolloutSettingsProblem && result.status === 'complete') {
+      io.stderr(stateLine(STOPPED_SETTINGS));
+    }
     return result.status === 'complete' ? EXIT.complete : EXIT.stopped;
   } catch (e) {
     io.stderr(JSON.stringify({ error: (e as Error).name, message: describe(e) }));

@@ -375,6 +375,11 @@ async function startSite(tag: string, memory?: string): Promise<Site> {
     '-e',
     'privacy__useUpdateCheck=false',
     '-e',
+    // Log to stdout only, as production does (render-core sets the same). The image bakes in
+    // ["file","stdout"]; with the file transport on, Ghost's bunyan rotates production.error.log
+    // and a runner exec'd into the same container can have that file renamed away underneath it.
+    'logging__transports=["stdout"]',
+    '-e',
     'mail__transport=SMTP',
     '-e',
     'mail__options__host=host.docker.internal',
@@ -403,9 +408,15 @@ async function startSite(tag: string, memory?: string): Promise<Site> {
     '-e',
     'storage__media__verdictSource=in-process-fake',
     '-e',
+    // The import carries an mp4, an mp3 and a PDF, which only the professional
+    // tier stores (image-kind.md, tier-policy.md).
+    'storage__media__tier=professional',
+    '-e',
     'storage__files__adapter=ScanningStorageAdapter',
     '-e',
     'storage__files__wraps=LocalFilesStorage',
+    '-e',
+    'storage__files__tier=professional',
     '-e',
     'storage__files__quarantinePath=/var/lib/ghost/content/quarantine',
     '-e',

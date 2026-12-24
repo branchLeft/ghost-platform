@@ -10,7 +10,7 @@ path.
 | Entry point | `src/tenant/main.ts` | `src/console/main.ts` |
 | Hostname | its own (`PORTAL_PUBLIC_ORIGIN`) | its own (`CONSOLE_PUBLIC_ORIGIN`) |
 | Sign-in client | the portal client only | the console client only |
-| Role and organisations | `tenant-admin`, the organisations the register holds a row for, asked at each sign-in | `owner`, the owner organisation alone |
+| Role and organisations | `prospect` in the prospect organisation, for a customer whose own sign-up the register holds; or `tenant-admin` in an organisation the register holds a row for; asked at each sign-in | `owner`, the owner organisation alone |
 | Storage | `portal-data/tenant` (`TenantDb`) | `portal-data/owner` (`OwnerDb`) |
 
 Every visible string is an ALL_CAPS placeholder; real copy needs the owner's
@@ -19,12 +19,31 @@ landing area, sign-out), and nothing else.
 
 ## How the tenant is bound
 
-The tenant comes from the signed-in session's organisation and from nothing
+The tenant comes from the signed-in session's verified identity and from nothing
 else. At sign-in the application exchanges the code (PKCE), verifies the access
 token with `createTokenVerifier` (signature, issuer, its own client id, role,
-organisation), then resolves the organisation to a tenant through
-`TenantDb.scopeForOrganisation`. An organisation with no register row gets no
-session. The resulting `TenantScope` is kept with the server-side session and is
+organisation), then finds the tenant. There are two ways in, and the organisation the
+token carries picks one (`src/tenant/admission.ts`):
+
+- **A customer who signed up**, by the one login they made to do it: the `prospect`
+  role in the prospect organisation (`prospectOrgId` in the identity outputs). All
+  customers share that organisation, so the tenant is the one this person's own subject
+  signed up (`TenantDb.scopeForSignup`). It works from the sign-up on, before any
+  approval, and stops when the sign-up lapses or the tenant is erased. The sign-in
+  service must have confirmed their address (the portal asks for the `email` scope and
+  asks the service for this alone, and keeps no address in its session).
+- **A user of an organisation the register names**, holding `tenant-admin` there
+  (`TenantDb.scopeForOrganisation`). The prospect organisation is never looked up this
+  way, even if a register row names it.
+
+Anyone else gets no session: a person who never signed up, an organisation with no
+row, or a customer while the identity outputs name no prospect organisation. The
+register is asked again, for the same signed-in identity, before every page and every
+form (`rebindEachRequest`), so a person who may no longer sign in loses what they have
+open at their next request, with no restart. A login switched off in the sign-in service
+alone is different: it stops new sign-ins, and an open session lasts until it expires
+(an hour unless configured otherwise).
+The resulting `TenantScope` is kept with the server-side session and is
 the only thing the landing page is given: the request is not an argument, so a
 URL, a form field or a header cannot name a tenant. Without a scope a tenant
 query does not compile, and the database refuses an unbound one.
@@ -218,7 +237,9 @@ the register already places on that slot. It has no other write.
 `/erasure` is the tenant's own request to erase its whole site, and it is not a
 member's data request: a member's request goes to the tenant, who is the
 controller, and is actioned in Ghost, never here. The page says so beside the
-one button. `POST /erasure/request` files the signed-in tenant's request: the
+one button. That button opens `/erasure/confirm` and records nothing: the second
+page says that the person will no longer be able to sign in, and carries the
+button that records. `POST /erasure/request` files the signed-in tenant's request: the
 handler reads no form field, so no tenant id and no text can travel with it,
 and it destroys nothing. Nothing under `portal/` can reach a host, so the key
 is destroyed where it lives, on the control host, by
@@ -268,7 +289,16 @@ The run log has one line: the slug and the outcome, never any of the text. A
 test reads the command's own source to hold the proof text to it, so a reworded
 command stops the recorder recording rather than recording on a line it no
 longer means. The owner console lists every erasure request, waiting ones first,
-with the recorded moment; it carries no button for it.
+with the recorded moment; it carries no button for it. Above the list it says how
+many erasures are still to be carried out and since when (`OwnerDb.erasuresWaiting`):
+the requests still waiting, and what is owed to customers who were never approved,
+whose sign-up is already gone (`portal/data/README.md`, "Expiry"). The count reads the
+records themselves, so an expiry run that was skipped or failed cannot hide one.
+
+`docker exec <console> node dist/erasure/waitingMain.js` prints the same two numbers for
+the control host's monitoring, as one line of JSON: `waiting`, and `oldest_requested_at`
+in seconds, which is left out when nothing waits. A failed read prints no line and
+exits 1.
 
 All wording is `ALL_CAPS` placeholder until the owner supplies it.
 
@@ -422,10 +452,14 @@ role and by organisation. `test/units.test.ts` fails if anything under
 
 ## Ask for Essentials, and the Professional enquiry
 
-Two pages for a signed-in **demo** tenant (`TenantDb.ownKind` is `DEMO`, read
-fresh from the register row). A tenant of any other kind sees the placeholder
-`NOT_FOR_THIS_TENANT` where the form would be, and a post is refused (`REFUSED`,
-the error name `PromotionError` logged, nothing sent or recorded).
+Two pages, each for one sort of tenant, read fresh from the register row.
+`/essentials` is for the customer who signed up from a trial: signing up makes
+them a `REAL` tenant whose row names that trial (`TenantDb.ownTrial`), and the
+owner's Approve promotes it. `/professional` is for a **demo** tenant
+(`TenantDb.ownKind` is `DEMO`). Any other tenant, on `/essentials` a customer with
+no trial and a demo slot among them, sees the placeholder `NOT_FOR_THIS_TENANT`
+where the form would be, and a post is refused (`REFUSED`, the error name
+`PromotionError` logged, nothing sent or recorded).
 
 **`/essentials`** is one button and no field. It posts to `/essentials/request`,
 which asks the provisioning API to record one `essentials` promotion request for
@@ -480,6 +514,24 @@ through the generated client), `provisioningSettings.ts` and `promotionPages.ts`
 through the generated `createServer` (built from `services/provisioning-controller`,
 imported by tests only), never a hand-rolled fetch.
 
+## Asking for an account
+
+`/account` on the front door is for someone who is not signed in. It stores a
+request (`portal.account_request`) and makes no account: the front door holds no
+key to the sign-in service's management side. Whose request is stored is set by
+`FRONTDOOR_ACCOUNTS`:
+
+| Value             | Stored                                                                             |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| not set, or empty | nobody's                                                                           |
+| `listed`          | exactly the addresses in `FRONTDOOR_ACCOUNT_LIST_FILE`, one on each line           |
+| `everyone`        | anybody's; not before requests are limited for each source and each email domain   |
+
+Any other value stops the process at start. An address that is not accepted is
+never stored, logged or sent to the database. Every well-formed request gets the
+same page, no sooner than one second after it was sent, so the page tells nobody
+who is on the list or who already has an account.
+
 ## Running
 
 Each application reads its own variables; secrets are read from files.
@@ -493,8 +545,10 @@ CONSOLE_PLACEMENT_FILE   optional: the estate's placement settings; an approval 
 PORTAL_ALLOW_PLACEHOLDER_COPY   optional, 1 or 0: a ring under inspection may show unfilled copy (see "Why FirstPromoter and Transistor are off")
 ```
 
-`*_OUTPUTS_FILE` is the identity reconciler's `outputs.json`. The portal's
-allowed organisations are read from it at start, so a tenant added later needs a
+`*_OUTPUTS_FILE` is the identity reconciler's `outputs.json`, read at start: the client
+and project ids, the console's owner organisation, and the prospect organisation that
+lets a customer who signed up into the portal (absent, they are refused). Which tenants
+may sign in is asked of the register at each sign-in, so a tenant added later needs no
 restart. `*_DATABASE_URL_FILE` holds the connection URL of a login that is a
 member of `portal_tenant` alone (portal) or `portal_owner` alone (console).
 The URL may omit the password (`postgres://LOGIN@HOST:PORT/portal`): the `pg`
@@ -724,8 +778,9 @@ are deployed.** Setting it turns placement on, and without the checks an
 approval would place a customer who has not paid or has no way to sign in.
 
 **Approval checks.** Whatever `CONSOLE_PLACEMENT_FILE` says, the console holds the
-database's three rules for a real tenant (paid; named; a real or well-formed pending identity
-organisation whose account holds its key, `portal/data/README.md`, "The approval checks payment and
+database's rules for a real tenant (it came from a trial, and the request names that
+same one; paid; named; a real identity
+organisation or a sign-up's own mark whose account holds its key, `portal/data/README.md`, "The approval checks payment and
 sign-in") and runs them before it calls the provisioning API, so the API's ledger
 never holds an approval the database refused. The queue then shows, for each
 waiting request, payment, sign-in and place in fixed words (`PAYMENT_*`,
@@ -736,7 +791,10 @@ filled meanwhile, a payment marked back) sends the owner to
 `/requests/waiting/<reason>` (`APPROVAL_WAITING_*`: the approval is waiting and is
 tried again every pass with no further click; it names no setting or value) or,
 for a customer who has left, `/requests/return-refused` (`APPROVAL_RETURN_REFUSED`:
-not tried again). The reconcile counts a waiting approval under its reason
+not tried again). A tenant with no trial to promote, a demo slot among them, is refused
+at `/requests/blocked/no-trial` (`APPROVE_BLOCKED_NO_TRIAL`) before anything is sent or
+recorded. The approval and the move it starts are one database transaction, from the
+click and from the reconcile alike. The reconcile counts a waiting approval under its reason
 (`waiting`, never `failed`), tries it again at each pass, and goes on to the
 approvals after it; the queue says `APPROVALS_WAITING_*` with the count.
 
@@ -855,7 +913,10 @@ provider and the mail double are never in the image.
   double holding one message. `REFUSED_JOURNEY` and `ACCEPTED_JOURNEY`
   (`test/journey/steps/documents.ts`) are the promotion gate: with terms and
   usage published, Approve is refused by name and the request stays waiting; once
-  the tenant has accepted both, Approve proceeds. To add a screen, add one `JourneyStep`: whose page
+  the tenant has accepted both, Approve proceeds. These walks sign in as a customer the
+  rig makes with the product's own writers (request, trial, sign-up), as the same person
+  who signed up; the rig stands in for the invoice being paid.
+  `NO_TRIAL_JOURNEY` is the refused case: a demo slot's request, stopped by name. To add a screen, add one `JourneyStep`: whose page
   it is, how to reach the screen, and the placeholder text it must show.
 - Each delivered feature with a screen has its own walk in the same file, with
   its own screenshot directory (one CI artifact each): `MODERATION_SETTINGS_WALK`

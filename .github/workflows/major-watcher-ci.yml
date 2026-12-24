@@ -11,11 +11,13 @@ on:
     paths:
       - services/major-watcher/**
       - .github/workflows/major-watcher-ci.yml
+      - .github/workflows/major-watcher-run.yml
   pull_request:
     branches: [main]
     paths:
       - services/major-watcher/**
       - .github/workflows/major-watcher-ci.yml
+      - .github/workflows/major-watcher-run.yml
 
 # `packages: read` because this service takes a dev dependency on
 # `@branchleft/tsconfig`, which is hosted on GitHub Packages and answers 401

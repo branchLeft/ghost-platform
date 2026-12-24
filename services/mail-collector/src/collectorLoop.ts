@@ -9,9 +9,10 @@ import type { HealthState } from './health.js';
 import { isDefiniteNonAcceptance, type Ip2Lane, type Ip2Slot } from './ip2Lane.js';
 import { isBulkDeferral, laneOf, type BulkCap, type Lane } from './lanes.js';
 import { mx1Lane } from './mx1Lane.js';
-import { checkHeaderFrom } from './headerFromScope.js';
+import { checkHeaderFrom, scopeOf } from './headerFromScope.js';
 import type { Logger } from './log.js';
 import type { OutcomeRunner } from './outcomeRunner.js';
+import { isReservedTestRecipient } from './reservedRecipient.js';
 import type { ComplaintPuller } from './complaints/complaintPuller.js';
 import type { SentJournal } from './sentJournal.js';
 import {
@@ -28,6 +29,14 @@ import { failureReasonOf } from './sweegoFailure.js';
 import type { SweegoSuspensionRecorder } from './sweegoSuspension.js';
 import { DEFAULT_PIN_TTL_MS, type SweegoUseCounter } from './sweegoUsage.js';
 import type { Throttle } from './throttle.js';
+import {
+  DEFAULT_PAUSE_INITIAL_MS,
+  DEFAULT_PAUSE_MAX_MS,
+  DEFAULT_SINGLE_WAIT_MAX_MS,
+  DEFAULT_WAIT_MAX_MS,
+  createSweegoWaits,
+  type SweegoWaits,
+} from './sweegoWaits.js';
 
 export interface CollectorLoopDeps {
   store: TargetStore;
@@ -51,14 +60,20 @@ export interface CollectorLoopDeps {
   sweegoSuspension?: SweegoSuspensionRecorder;
   /** Ids whose submission has reached mx1; such a message is never offered to Sweego. Memory-only if unset. */
   mx1Pins?: SubmittedTracker;
-  /** Ids whose first attempt was at Sweego; a retry stays on Sweego until the login fallback reaches mx1. Memory-only if unset. */
+  /** Ids whose first attempt was at Sweego; a retry stays on Sweego. Memory-only if unset. */
   sweegoPins?: SubmittedTracker;
   /**
    * Ids whose attempt at Sweego ended ambiguous (it may have been taken). Such
-   * a message never falls back to mx1 on a later definite failure: the first
-   * attempt may have been delivered. Memory-only if unset.
+   * a message is never re-tried on a later definite failure as if none had been
+   * taken: the first attempt may have been delivered. Memory-only if unset.
    */
   sweegoAmbiguous?: SubmittedTracker;
+  /**
+   * The queue of a Sweego customer's waiting mail: its pauses between tries and
+   * its longest wait. Memory-only if unset. `server.ts` supplies it, so the
+   * gauge in /healthz reads the same one.
+   */
+  sweegoWaits?: SweegoWaits;
   /**
    * Tells the spool a dropped recipient failed for good, once the drop is acked.
    * Unset, the spool is not told and shows the message as accepted.
@@ -130,10 +145,34 @@ interface DemoRefusal {
   readonly demoRefused: DropDetail;
 }
 
+/** A Sweego customer's message that waited its longest time: acked, never sent, and the spool is told it failed. */
+interface ExpiredOutcome {
+  readonly expired: DropDetail;
+}
+
+/** The text the spool shows for an expired wait. A placeholder until the owner approves the words. */
+const EXPIRED_DETAIL: DropDetail = {
+  severity: 'temporary',
+  message: 'SWEEGO_WAIT_EXPIRED_TEXT_PLACEHOLDER',
+};
+
 export interface CollectorRuntime {
   start(): void;
   stop(): Promise<void>;
 }
+
+/** What `submit` returns when a stop ended a token wait: nothing sent, marked or acked. */
+const STOPPED_BEFORE_SEND = 'stopped-before-send' as const;
+
+type SubmitResult =
+  | 'submitted'
+  | 'dropped'
+  | 'refused'
+  | 'held'
+  | 'stop'
+  | DemoRefusal
+  | ExpiredOutcome
+  | typeof STOPPED_BEFORE_SEND;
 
 const DEFAULT_DEDUPE_SWEEP_MS = 5 * 60 * 1000;
 // The shim re-offers an unacked row every SHIM_DRAIN_LEASE_SECONDS (30 s by default)
@@ -150,6 +189,9 @@ const DEFAULT_DEDUPE_SWEEP_MS = 5 * 60 * 1000;
 export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntime {
   const running = new Map<string, { stopped: boolean; done: Promise<void> }>();
   let globalStop = false;
+  // Aborts the long poll, the empty-poll wait and the token waits. Submission
+  // itself is never aborted: a message already at SMTP is finished and marked.
+  const stopping = new AbortController();
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let sweepTimer: ReturnType<typeof setTimeout> | undefined;
   let outcomeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -160,12 +202,85 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
   const mx1Pins = deps.mx1Pins ?? createSubmittedTracker(DEFAULT_PIN_TTL_MS);
   const sweegoPins = deps.sweegoPins ?? createSubmittedTracker(DEFAULT_PIN_TTL_MS);
   const sweegoAmbiguous = deps.sweegoAmbiguous ?? createSubmittedTracker(DEFAULT_PIN_TTL_MS);
+  const waits =
+    deps.sweegoWaits ??
+    createSweegoWaits({
+      initialPauseMs: DEFAULT_PAUSE_INITIAL_MS,
+      maxPauseMs: DEFAULT_PAUSE_MAX_MS,
+      maxWaitMs: DEFAULT_WAIT_MAX_MS,
+      maxSingleWaitMs: DEFAULT_SINGLE_WAIT_MAX_MS,
+    });
   const quota = deps.sweegoQuota ?? QUOTA_UNKNOWN;
-  const servedByMx1Logged = new Set<string>();
   // Pinned messages the last offer left held at the account cap. Their pins are
   // never swept: a swept pin would let the message be decided afresh.
   const heldAtCapIds = new Set<string>();
   const isHeldAtCap = (id: string): boolean => heldAtCapIds.has(id);
+
+  // False when a stop ended the wait; any other failure is thrown.
+  async function waitForTokenOrStop(throttle: Throttle): Promise<boolean> {
+    try {
+      await throttle.waitForToken(stopping.signal);
+      return true;
+    } catch (error) {
+      if (stopping.signal.aborted) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  // A stop ended a token wait: give back the demo and IP2 places taken before it.
+  function stoppedBeforeSend(
+    inbound: WireMessage,
+    target: DrainTarget,
+    ip2Slot: Ip2Slot | undefined,
+    demoPlaceTaken: boolean
+  ): typeof STOPPED_BEFORE_SEND {
+    if (demoPlaceTaken) {
+      deps.demoContainment?.releasePlace?.(target, inbound);
+    }
+    ip2Slot?.settle('not-sent');
+    return STOPPED_BEFORE_SEND;
+  }
+
+  /**
+   * A Sweego customer's message (a Sweego route, or one already pinned to
+   * Sweego) never reaches mx1. Its waiting is tracked here: between tries it
+   * is not offered to Sweego at all, and after its longest wait it ends as failed.
+   */
+  function isSweegoCustomer(target: DrainTarget, id: string): boolean {
+    return target.demo !== true && (target.route === 'sweego' || sweegoPins.has(id));
+  }
+
+  /**
+   * The one way a message reaches a target. A Sweego customer's message that
+   * cannot go now is left unacked and waits; it is tried again only after its
+   * pause, and ends as failed (acked, counted, the spool told) after the
+   * longest wait. Every other message is submitted exactly as before.
+   */
+  async function submit(inbound: WireMessage, target: DrainTarget): Promise<SubmitResult> {
+    if (!isSweegoCustomer(target, inbound.id)) {
+      return submitOnce(inbound, target);
+    }
+    const now = Date.now();
+    if (waits.isExpired(inbound.id, now, mailClassOf(inbound.emailId))) {
+      waits.expire(inbound.id);
+      // Marked, so a lost ack is only re-acked on the next offer and never sent again.
+      deps.dedupe.markSubmitted(inbound.id, true);
+      deps.log.warn('sweego_wait_expired', { target: target.id, message: inbound.id });
+      return { expired: EXPIRED_DETAIL };
+    }
+    if (waits.isPaused(inbound.id, now)) {
+      return 'held';
+    }
+    const result = await submitOnce(inbound, target);
+    if (result === 'held') {
+      waits.waited(inbound.id, now, mailClassOf(inbound.emailId));
+    } else if (result !== STOPPED_BEFORE_SEND) {
+      waits.done(inbound.id);
+    }
+    return result;
+  }
 
   /**
    * Submits one message through the target the resolver names. `submitted`:
@@ -182,18 +297,28 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
    * never mx1's, and never touches the mx1 health counter; mx1 mail does
    * exactly what it did before a second target existed.
    */
-  async function submit(
-    inbound: WireMessage,
-    target: DrainTarget
-  ): Promise<'submitted' | 'dropped' | 'refused' | 'held' | 'stop' | DemoRefusal> {
+  async function submitOnce(inbound: WireMessage, target: DrainTarget): Promise<SubmitResult> {
     // What every target below is given. For a demo the sender is rewritten to
     // the slot's own; everything else is as drained.
     let message = inbound;
     // Asked afresh on every offer: only a message the latest offer left held at
     // the cap is protected from the pin sweep.
     heldAtCapIds.delete(message.id);
+    // The reserved test class is never submitted to any relay. A test arrival
+    // is diverted before it reaches the collector, so nothing here is let
+    // through for the class. Checked before every other gate, and unconditionally.
+    if (isReservedTestRecipient(message.to)) {
+      // Labels only: no address is logged.
+      deps.log.warn('recipient_reserved_refused', { target: target.id, message: message.id });
+      deps.dedupe.markSubmitted(message.id, true);
+      return 'refused';
+    }
     if (deps.enforceHeaderFrom) {
-      const verdict = checkHeaderFrom(message, target.sendingDomain);
+      // A refused scope (a credential name the site may not send under) and a
+      // refused From end the same way below. Only a target with no scope at all
+      // is held.
+      const scope = scopeOf(target, message);
+      const verdict = scope.ok ? checkHeaderFrom(message, scope.scope) : scope;
       if (!verdict.ok) {
         deps.sweegoFailures?.record(verdict.reason);
         // The line names a reason and a message id only: no host, address,
@@ -210,6 +335,8 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         return 'refused';
       }
     }
+    // Whether this offer took a demo ceiling place: a stop before the send gives it back.
+    let demoPlaceTaken = false;
     if (target.demo === true) {
       const gate = deps.demoContainment;
       if (gate === undefined) {
@@ -236,6 +363,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         return { demoRefused: verdict.detail };
       }
       message = { ...message, from: verdict.from };
+      demoPlaceTaken = verdict.tookPlace;
     }
     const lane = laneOf(message);
     const sweego = deps.sweegoDeliveryClient;
@@ -263,11 +391,11 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     const mailClass = mailClassOf(message.emailId);
     // Asked afresh each time: the quota can change while a message waits on a
     // throttle. A tenant's latch moves its sign-in links and its newsletters;
-    // the newsletter threshold moves newsletters only; suspension and the
-    // account cap are the plan's ceiling and hold for every class. A pinned
-    // message stays on Sweego whatever the tenant's allowance or the newsletter
-    // threshold now says, and is counted; the account cap and suspension hold
-    // for it too (see `resolveNow`).
+    // the newsletter threshold moves newsletters only; suspension is the plan's
+    // ceiling and holds every class, and the account cap holds newsletters only.
+    // A pinned message stays on Sweego whatever the tenant's allowance or the
+    // newsletter threshold now says, and is counted; suspension holds it too, and
+    // the cap holds a pinned newsletter (see `resolveNow`).
     // A pinned message that was already counted (an earlier attempt ended
     // ambiguous, or its reserved place was recounted after a crash) holds its
     // place in the cap: a retry takes no second one, so the cap does not hold it.
@@ -276,7 +404,9 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     const contextNow = (): SendingContext => ({
       mailClass,
       demo: target.demo === true,
-      sweegoConfigured: sweegoReady,
+      // A Sweego send is counted or it is not made: with no counter (usage unknown) nothing
+      // goes to Sweego, log-in mail included, since the cap no longer holds it.
+      sweegoConfigured: sweegoReady && deps.sweegoQuota !== undefined,
       allowanceReached: pinnedToSweego ? false : quota.allowanceReached(target.id),
       newsletterThresholdReached: pinnedToSweego
         ? false
@@ -286,13 +416,16 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
       reachedMx1,
     });
     const route = pinnedToSweego ? 'sweego' : target.route;
-    // A pinned message cannot move to mx1 (its first attempt may have been
-    // taken) and must not go above the cap or to a suspended relay, so at the
-    // cap or under suspension it waits. Undefined means exactly that.
+    // A pinned newsletter must not go above the cap, and no pinned message may go to a
+    // suspended relay: at the cap (newsletters) or under suspension it waits. Undefined means exactly that.
     let heldEvent = 'sweego_pinned_held_at_cap';
     const resolveNow = (): SendingDecision | undefined => {
       const context = contextNow();
-      if (pinnedToSweego && (context.accountCapReached || context.suspended === true)) {
+      // The cap holds a pinned newsletter only, as it holds any newsletter; a pinned log-in goes on.
+      if (
+        pinnedToSweego &&
+        ((context.accountCapReached && mailClass === 'bulk') || context.suspended === true)
+      ) {
         heldEvent =
           context.suspended === true ? 'sweego_pinned_held_suspended' : 'sweego_pinned_held_at_cap';
         return undefined;
@@ -315,7 +448,10 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         deps.log.warn('sweego_client_missing', { target: target.id, message: message.id });
         return 'held';
       }
-      await sweegoThrottle.waitForToken();
+      const sweegoGranted = await waitForTokenOrStop(sweegoThrottle);
+      if (!sweegoGranted) {
+        return stoppedBeforeSend(inbound, target, undefined, demoPlaceTaken);
+      }
       // The wait can be long, and other tenants can have used the plan in the
       // meantime: ask again, and begin the attempt in the same tick.
       decision = resolveNow();
@@ -380,8 +516,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
           return 'dropped';
         }
         // An attempt that may have been taken is remembered, and a later definite
-        // failure is then read as ambiguous too: falling back to mx1 would send
-        // a second copy of what the first attempt may have delivered.
+        // failure is then read as ambiguous too: it does not prove nothing was taken.
         if (kind === 'ambiguous') {
           sweegoAmbiguous.markSubmitted(message.id);
         }
@@ -404,9 +539,11 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         return 'submitted';
       }
     }
-    if (decision === 'mx1' && target.route === 'sweego' && !servedByMx1Logged.has(target.id)) {
-      servedByMx1Logged.add(target.id);
-      deps.log.warn('sweego_route_served_by_mx1', { target: target.id });
+    if (decision === 'mx1' && route === 'sweego' && target.demo !== true) {
+      // Never reached: the resolver names mx1 for no Sweego customer. Were it
+      // ever to, the message is held here, so mx1 is never called for one.
+      deps.log.warn('sweego_customer_mx1_refused', { target: target.id, message: message.id });
+      return 'held';
     }
     if (decision !== 'mx1') {
       // Left unacked: the shim re-offers it and the resolver is asked again.
@@ -416,7 +553,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     // before anything is spent on it. With no place it is left unacked: it is
     // never sent on the sign-in address, to Sweego, or any other way.
     let ip2Slot: Ip2Slot | undefined;
-    if (deps.ip2Lane !== undefined && mx1Lane(mailClass, target.demo === true) === 'nl') {
+    if (deps.ip2Lane !== undefined && mx1Lane(mailClass) === 'nl') {
       const place = deps.ip2Lane.reserve({
         id: message.id,
         to: message.to,
@@ -429,10 +566,13 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
       }
       ip2Slot = place.slot;
     }
-    await throttleFor(lane).waitForToken();
+    const granted = await waitForTokenOrStop(throttleFor(lane));
+    if (!granted) {
+      return stoppedBeforeSend(inbound, target, ip2Slot, demoPlaceTaken);
+    }
     mx1Pins.markSubmitted(message.id);
     try {
-      await deps.deliveryClient.deliver(message, target.id, { demo: target.demo === true });
+      await deps.deliveryClient.deliver(message, target.id);
     } catch (error) {
       ip2Slot?.settle(isDefiniteNonAcceptance(error) ? 'not-sent' : 'accepted');
       deps.health.recordFailure();
@@ -542,8 +682,12 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
 
       let messages;
       try {
-        messages = await deps.drainClient.drain(target);
+        messages = await deps.drainClient.drain(target, stopping.signal);
       } catch (error) {
+        if (stopping.signal.aborted) {
+          // A stop aborted this poll: nothing to log, nothing to retry.
+          break;
+        }
         deps.log.warn('drain_failed', {
           target: initialTarget.id,
           error: (error as Error).message,
@@ -555,13 +699,13 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
         // cannot complete a cycle must withhold ITS report and silence
         // the whole switch, exactly as a wedged loop would. No
         // `onCycleComplete()` call here, deliberately.
-        await sleep(deps.drainRetryBackoffMs);
+        await sleep(deps.drainRetryBackoffMs, stopping.signal);
         continue;
       }
       if (messages.length === 0) {
         await deps.droppedOutcomes?.flush(target);
         deps.heartbeat?.onCycleComplete(initialTarget.id);
-        await sleep(deps.emptyPollBackoffMs);
+        await sleep(deps.emptyPollBackoffMs, stopping.signal);
         continue;
       }
 
@@ -569,8 +713,16 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
       // Login mail first, so a batch that mixes it with a bulk backlog never
       // makes sign-in mail wait for bulk tokens. Each lane spends its own bucket.
       for (const message of inLaneOrder(messages)) {
+        // A stop starts no further message of the batch. The ones already
+        // submitted are acked below; the rest stay unacked and are re-offered.
+        if (stopping.signal.aborted || state.stopped) {
+          break;
+        }
         if (!deps.dedupe.has(message.id)) {
           const result = await submit(message, target);
+          if (result === STOPPED_BEFORE_SEND) {
+            break;
+          }
           if (result === 'stop') {
             // Leave this message and the rest of the batch unacked -- the
             // shim's lease lapses and re-offers them; nothing here has
@@ -588,7 +740,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
               target.id,
               message.id,
               message.drainCount,
-              result.demoRefused
+              'demoRefused' in result ? result.demoRefused : result.expired
             );
           }
         } else {
@@ -691,6 +843,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     },
     async stop(): Promise<void> {
       globalStop = true;
+      stopping.abort();
       if (refreshTimer) {
         clearInterval(refreshTimer);
       }
@@ -712,6 +865,19 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
   };
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Resolves after `ms`, or at once when `signal` aborts. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done, { once: true });
+  });
 }

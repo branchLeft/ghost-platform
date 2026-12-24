@@ -1,9 +1,8 @@
 // The seven real gates. Each is one existing check run against the candidate
-// image; this file adds no verdict logic of its own except the overlay check.
-// A gate passes only when every command it runs exits 0. Which command stands
-// behind which gate, and what is not covered: gate-set/README.md.
+// image; this file adds no verdict logic of its own. A gate passes only when
+// every command it runs exits 0. Which command stands behind which gate, and
+// what is not covered: gate-set/README.md.
 import { spawn } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -33,78 +32,11 @@ export function spawnExec(argv, { cwd, env = {} } = {}) {
   });
 }
 
-const GHOST_ROOT = '/var/lib/ghost/current/core/server';
-
-// Files the Dockerfile overlays or moves aside. `pin` names the committed
-// sha256 file holding the expected bytes; `repoFile` names a committed file
-// whose own hash is the expected bytes.
-export const OVERLAYS = [
-  {
-    name: 'session-from-token',
-    imagePath: `${GHOST_ROOT}/auth/session/session-from-token.js`,
-    pin: 'adapters/sso/ghost-core-overlay/session-from-token.patched.sha256',
-  },
-  {
-    name: 'stripe-connect-limit',
-    imagePath: `${GHOST_ROOT}/models/settings.js`,
-    pin: 'adapters/stripe-connect-limit/ghost-core-overlay/stripe-connect-limit.patched.sha256',
-  },
-  {
-    name: 'theme-storage-upstream',
-    imagePath: `${GHOST_ROOT}/services/themes/theme-storage.upstream.js`,
-    pin: 'adapters/scanning-storage/ghost-core-overlay/theme-storage.upstream.sha256',
-  },
-  {
-    name: 'theme-storage-overlay',
-    imagePath: `${GHOST_ROOT}/services/themes/theme-storage.js`,
-    repoFile: 'adapters/scanning-storage/ghost-core-overlay/theme-storage.js',
-  },
-];
-
-const SHA256_LINE = /^([0-9a-f]{64})\s/;
-
-/**
- * The expected sha256 of each overlaid file, read from the committed pins.
- * Throws when a pin file does not hold a sha256, so a damaged pin is a red
- * gate and never an empty comparison.
- */
-export function expectedOverlayHashes(repoRoot, readFile = fs.readFileSync) {
-  return OVERLAYS.map((overlay) => {
-    if (overlay.repoFile) {
-      const bytes = readFile(path.join(repoRoot, overlay.repoFile));
-      return { ...overlay, expected: crypto.createHash('sha256').update(bytes).digest('hex') };
-    }
-    const match = SHA256_LINE.exec(readFile(path.join(repoRoot, overlay.pin), 'utf8'));
-    if (!match) throw new Error(`${overlay.pin} does not hold a sha256`);
-    return { ...overlay, expected: match[1] };
-  });
-}
-
-/**
- * Compares what the image holds with what the pins say. Returns the problems;
- * empty means every overlaid file is the pinned bytes.
- */
-export function judgeOverlays(expected, sha256sumOutput) {
-  const observed = new Map();
-  for (const line of sha256sumOutput.split('\n')) {
-    const match = /^([0-9a-f]{64})\s+(\S.*)$/.exec(line.trim());
-    if (match) observed.set(match[2], match[1]);
-  }
-  const problems = [];
-  for (const overlay of expected) {
-    const found = observed.get(overlay.imagePath);
-    if (found === undefined) problems.push(`${overlay.name}: not in the image`);
-    else if (found !== overlay.expected)
-      problems.push(`${overlay.name}: bytes differ from the pin`);
-  }
-  return problems;
-}
-
 const commandsOk = (runs) => runs.every((run) => run.code === 0);
 const tailOf = (runs) => runs.map((run) => run.output).join('\n');
 
 /**
- * The six gates, in the order REQUIRED_GATES names them. `exec` is the
+ * The seven gates, in the order REQUIRED_GATES names them. `exec` is the
  * command runner (default: a real process); tests pass a recorder.
  */
 export function realGates({ repoRoot, exec = spawnExec, readFile = fs.readFileSync }) {
@@ -113,26 +45,21 @@ export function realGates({ repoRoot, exec = spawnExec, readFile = fs.readFileSy
 
   return [
     {
-      name: 'overlay-check',
+      name: 'core-untouched',
       async run({ image }) {
-        const expected = expectedOverlayHashes(repoRoot, readFile);
-        const overlayRun = await exec(
+        const coreRun = await exec(
           [
-            'docker',
-            'run',
-            '--rm',
-            '--entrypoint',
-            'sha256sum',
+            'python3',
+            '-I',
+            at('scripts', 'assert_ghost_core_untouched.py'),
+            '--base-from-dockerfile',
+            at('Dockerfile'),
+            '--image',
             image,
-            ...expected.map((overlay) => overlay.imagePath),
           ],
           { cwd: repoRoot }
         );
-        if (overlayRun.code !== 0) {
-          return { ok: false, detail: `sha256sum in the image failed: ${overlayRun.output}` };
-        }
-        const problems = judgeOverlays(expected, overlayRun.output);
-        return { ok: problems.length === 0, detail: problems.join('; ') };
+        return { ok: coreRun.code === 0, detail: coreRun.code === 0 ? '' : coreRun.output };
       },
     },
     {

@@ -1,64 +1,107 @@
-import { describe, expect, it } from 'vitest';
-import { MoveWithoutNameError, moveRecorder, type MoveWriter } from '../src/console/moveRecord.js';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { PromotionRequest } from 'ghost-platform-provisioning-controller/provisioning-api';
+import { createApprovalReconciler } from '../src/console/approvalReconcile.js';
+import { moveOf, type ApprovedMove } from '../src/console/moveRecord.js';
+import { approvalRecorder } from '../src/console/requestsScreen.js';
+import { ESSENTIALS_CONSENT } from './essentialsConsent.js';
+import { OWNER_CREDENTIAL, requestId, startRig, TENANT_ONE, type Rig } from './ownerRequestsRig.js';
 
-// The console's move writer. The database is a fake that records what it was asked to write; the
-// real writes are tested against Postgres in the portal data package.
+// The move an approval starts, as the console hands it to the database with the approval. That the
+// two are one transaction is tested against Postgres in the portal data package.
 
-const MOVE = {
-  approvalId: '11111111-1111-4111-8111-111111111111',
-  requestId: '22222222-2222-4222-8222-222222222222',
-  tenantId: '33333333-3333-4333-8333-333333333333',
-  demoId: '44444444-4444-4444-8444-444444444444',
-  approvedAt: '2026-12-20T10:00:00.789Z',
+const APPROVAL = {
+  approval_id: '11111111-1111-4111-8111-111111111111',
+  tenant_id: '33333333-3333-4333-8333-333333333333',
+  approved_at: '2026-12-20T10:00:00.789Z',
+  scopes: ['setup', 'web-address', 'first-deploy'],
+} satisfies PromotionRequest['approval'];
+const REQUEST: PromotionRequest = {
+  request_id: '22222222-2222-4222-8222-222222222222',
+  tenant_id: APPROVAL.tenant_id,
+  demo_id: '44444444-4444-4444-8444-444444444444',
+  tier: 'essentials',
+  state: 'approved',
+  requested_at: '2026-12-20T09:00:00.123Z',
+  approval: APPROVAL,
+  consent: {
+    id: '55555555-5555-4555-8555-555555555555',
+    recorded_at: '2026-12-20T09:00:00.123Z',
+    wording_version: 'v1',
+  },
+  repeat_consents: [],
+  earlier_approvals: [],
+  failure: null,
+  earlier_failures: [],
 };
 
-function fakeWriter(label: string | null, refuse?: Error): { db: MoveWriter; written: unknown[] } {
-  const written: unknown[] = [];
-  const db: MoveWriter = {
-    demoHostname: async () => label,
-    recordMoveApproval: async (input) => {
-      if (refuse !== undefined) throw refuse;
-      written.push(input);
-      return 0;
-    },
-  };
-  return { db, written };
-}
+let rig: Rig | undefined;
+afterEach(async () => {
+  await rig?.close();
+  rig = undefined;
+});
 
-describe('the console writes an approved move', () => {
-  it('writes the row under the demo label, passing the approval time through for the writer to cut', async () => {
-    const { db, written } = fakeWriter('demo-label');
-    await moveRecorder(db)(MOVE);
-    expect(written).toHaveLength(1);
-    const [row] = written as {
-      demoName: string;
-      approvedAt: Date;
-      approvalId: string;
-      requestId: string;
-      tenantId: string;
-    }[];
-    expect(row?.demoName).toBe('demo-label');
-    expect(row?.approvedAt.toISOString()).toBe('2026-12-20T10:00:00.789Z');
-    expect(row?.approvalId).toBe(MOVE.approvalId);
-    expect(row?.requestId).toBe(MOVE.requestId);
-    expect(row?.tenantId).toBe(MOVE.tenantId);
+describe('the move of an approved request', () => {
+  it('names the demo, the consent and the approval window, and carries no signature', () => {
+    expect(moveOf(REQUEST, APPROVAL)).toEqual({
+      approvalId: APPROVAL.approval_id,
+      requestId: REQUEST.request_id,
+      tenantId: APPROVAL.tenant_id,
+      demoId: REQUEST.demo_id,
+      consentId: REQUEST.consent?.id,
+      consentRecordedAt: new Date('2026-12-20T09:00:00.123Z'),
+      consentWordingVersion: 'v1',
+      approvedAt: new Date('2026-12-20T10:00:00.789Z'),
+      expiresAt: new Date('2026-12-21T10:00:00.789Z'),
+      signature: null,
+    });
   });
 
-  it('writes no signature: the approve answer does not carry one, and none is passed on', async () => {
-    const { db, written } = fakeWriter('demo-label');
-    const result = await moveRecorder(db)(MOVE);
-    expect(result).toBeUndefined();
-    expect((written[0] as { signature: unknown }).signature).toBeNull();
+  it('is none for a request that holds no consent', () => {
+    expect(moveOf({ ...REQUEST, consent: null }, APPROVAL)).toBeUndefined();
+  });
+});
+
+describe('the move goes to the database with its approval', () => {
+  it('from the Approve click, naming the request and its demo', async () => {
+    rig = await startRig();
+    rig.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
+    await rig.post(await rig.ownerBrowser(), '/requests/approve', { request_id: requestId(1) });
+    const [request] = rig.mock.store.listRequests('approved');
+    expect(rig.recorded).toHaveLength(1);
+    expect(rig.moves).toMatchObject([
+      {
+        requestId: requestId(1),
+        demoId: request?.demo_id,
+        approvalId: rig.recorded[0]?.approvalId,
+      },
+    ]);
   });
 
-  it('refuses a demo with no label, and writes nothing', async () => {
-    const { db, written } = fakeWriter(null);
-    await expect(moveRecorder(db)(MOVE)).rejects.toBeInstanceOf(MoveWithoutNameError);
-    expect(written).toHaveLength(0);
-  });
-
-  it('a refused write raises, so the approval is not shown as made', async () => {
-    const { db } = fakeWriter('demo-label', new Error('the database refused'));
-    await expect(moveRecorder(db)(MOVE)).rejects.toThrow('the database refused');
+  it('from the reconcile, so a lost write brings the move back with the approval, and a departure has none', async () => {
+    rig = await startRig({ recordFails: true });
+    const asked = rig.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
+    if (asked.kind !== 'recorded') throw new Error('the mock refused the request');
+    rig.mock.store.approve(asked.request.request_id, 'someone@example.test');
+    rig.mock.store.approveDeparture(TENANT_ONE);
+    const written: [readonly string[], ApprovedMove | undefined][] = [];
+    const record = approvalRecorder(
+      {
+        approveAndPlace: async (approval, _estate, move) => {
+          written.push([approval.scopes, move]);
+        },
+      },
+      undefined
+    );
+    await createApprovalReconciler(
+      { baseUrl: rig.api.baseUrl, ownerCredential: OWNER_CREDENTIAL },
+      record
+    ).run();
+    expect(written).toEqual([
+      [
+        ['setup', 'web-address', 'first-deploy'],
+        expect.objectContaining({ requestId: asked.request.request_id }),
+      ],
+      [['departure'], undefined],
+    ]);
   });
 });
