@@ -23,44 +23,101 @@ refused under every name. Structure checks (`src/pictures/readable.ts`) still
 run in the gateway for the raster kinds; they read the file's structure, not its
 pixels.
 
+### Pictures the gateway refuses by their bytes
+
+Refused under every name, because the gateway cannot open them and a browser or
+a phone could show them (`src/pictures/admit-picture.ts`):
+
+- JPEG XL: the codestream (`FF 0A`) and the container (`JXL ` box).
+- JPEG 2000: the codestream (`FF 4F FF 51`) and the JP2 file (`jP  ` box).
+- TIFF: classic (II*/MM*, refused as a kind the gateway does not store) and BigTIFF
+  (`II+` / `MM` 00 2B).
+- HEIF family in an ISO base media file: an `ftyp` whose major or compatible
+  brands include `avif`, `avis`, `miaf`, `mif1`, `msf1`, `heic`, `heix`, `heim`
+  or `heis`. A video brand (`isom`, `mp4`, ...) is not refused as a picture.
+- Windows bitmaps (`BM` with a known header size), SVG in any form, and icons.
+
+### Places, and whose they are
+
+Every picture a customer sends waits its turn, and no customer can take all of
+it. The rules are in `src/pictures/fair-places.ts`:
+
+- **Bytes held.** A picture is read whole before the reader is asked; the gateway
+  holds its size while it is judged. The total held at once is 256 MiB, and one
+  customer holds at most 128 MiB of it.
+- **The reader's places.** The reader reads 2 files at once and holds 4 waiting
+  (6 places). One customer holds at most 2 of them at once.
+- **Turns.** A customer with no place waits. When a place is free, the waiting
+  customers are served in turn, one picture each. A customer's own pictures
+  are served first come, first served.
+- **Given back at once.** A picture whose sender has gone leaves its line at once
+  when it waits, and gives its place back at once when it runs: the reader stops
+  the child that reads it (`src/reader/fingerprint-pool.ts`).
+- **Why 2 and not half (3).** With 3 places, a customer's queued file takes a
+  lane before another customer's first file: the other customer then waits three
+  picture times, not two. With 2, it waits two. This is the one rule that is not
+  "half"; the review asked for half, and half does not hold the two-picture bound.
+
 ### Limits
 
-- One picture's whole check (the gate, the reader and its busy retries, and every
-  safety question) may take at most `STORAGE_GATEWAY_PICTURE_DEADLINE_MS`
-  (default 30 000 ms, range 1 000 to 120 000). Past it the upload is refused. A
+- One picture's whole check (its places, the reader and its busy retries, and
+  every safety question) may take at most `STORAGE_GATEWAY_PICTURE_DEADLINE_MS`
+  (default 60 000 ms, range 1 000 to 120 000). Past it the upload is refused. A
   busy reader is tried again every 200 ms inside that time.
-- The gateway holds at most 8 pictures whole in memory at once (`READ_GATE_LIMIT`
-  in `src/start.ts`). A picture that finds no place waits for one inside the same
-  time limit, as a busy reader is waited for; it is refused as `queue-full` only
-  when that limit passes. A waiting upload holds no picture: its body is at most
-  4 MiB in memory (the rest is spooled), and the upload cap (32 at once) bounds
-  how many wait. Held pictures are up to 64 MiB each: 8 × 64 MiB = 512 MiB at most.
-- The reader (`src/reader/pictures-in-file.ts`, `src/reader/fingerprint-pool.ts`)
-  reads 2 files at once and holds 4 more waiting; a seventh is answered `busy`.
-  A file's bytes are held while it waits: up to 6 × 64 MiB at the reader's worst.
-  The container's memory limit is the reader's real bound.
-- Per picture, the reader's child takes at most 300 frames, 100 000 000 pixels
-  over all frames, and 64 MiB of file. Past the frame limit the file is refused
-  as `too-many` (the contract's 300 pictures in one file); past the pixel limit it
-  is refused as `unreadable`.
+- The reader's child takes at most 45 s for one file (`fingerprint-pool.ts`).
+- Per picture the reader takes at most 300 frames (the contract's 300 pictures
+  in one file), 100 000 000 pixels over all frames, and 64 MiB of file. Past the
+  frame limit the file is refused as `too-many`; past the pixel limit it is
+  refused as `unreadable`.
+- The reader reads a file's bytes only once it has a place (`src/reader/server.ts`):
+  a file with no place is answered busy before its body is read.
 
-#### Measured: an import of 200 pictures (`test/picture-import-load.test.ts`)
+#### Memory at the limits
+
+Each process, at its worst, with the limits above:
+
+| Process | What it holds | Bound |
+|---|---|---|
+| gateway | pictures being judged | 256 MiB (the bytes-held budget) |
+| gateway | upload bodies of the 32 uploads in flight | 4 MiB each in memory (the rest is spooled): 128 MiB |
+| gateway | **total** | **384 MiB**, whatever the picture sizes |
+| reader | the 2 files being read | 2 × 64 MiB = 128 MiB |
+| reader | the 2 children's heaps | 2 × 256 MiB (`--max-old-space-size`), plus the decoder's own buffers |
+| reader | waiting files | 0: a file's bytes are read only when it has a place |
+
+The reviewer's 640 MiB was the gateway's waiting uploads counted at 64 MiB each.
+They hold 4 MiB each in memory, so the gateway's total is 384 MiB. The reader's
+own total is set by its container's memory limit, which is the real bound.
+
+### Animations and the time limit
+
+The time limit fits the frame limit. A 300-frame animation takes about 35 s to
+read (the review's figure, not measured here), so the reader's child takes at
+most 45 s and the gateway's picture check at most 60 s, which includes the wait
+for a place. A normal animation (about 20 frames, roughly 117 ms per frame) takes
+about 2.5 s. The frame limit stays at 300: it is the contract's.
+
+#### Measured: an import of 200 pictures by one customer (`test/picture-import-load.test.ts`)
 
 The reader is a stand-in with the reader's places and 150 ms for each file; the
-safety service says clean at once. Each run sends all 200 pictures through the
-real gateway check (gate, reader client over a socket, busy retry), in waves of
-the stated width. The run takes about 15 s whatever the width: the reader does
-2 files per 150 ms.
+safety service says clean at once. One customer sends all 200 pictures through
+the real gateway check (its places, the reader client over a socket, the busy
+retry), in waves of the stated width.
 
-| Sent at once | Stored | Refused | Time | With the earlier limits (15 s, gate refusing at once) |
-|---|---|---|---|---|
-| 8 (the per-tenant upload cap) | 200 | 0 | 15.2 s | 200 stored |
-| 32 (the upload cap) | 200 | 0 | 15.2 s | 4 refused at the 15 s limit as reader no-answer |
-| 200 (no upload cap; the check alone) | 200 | 0 | 15.2 s | 192 refused at once as `queue-full` |
+| Sent at once, by one customer | Stored | Refused | Time |
+|---|---|---|---|
+| 8 (the per-tenant upload cap) | 200 | 0 | 15.2 s |
+| 32 (the upload cap) | 200 | 0 | 15.2 s |
+| 200 (no upload cap; the check alone) | 200 | 0 | 15.2 s |
+
+Fairness, measured (`test/picture-fairness.test.ts`): customer B's one picture,
+beside 32 of customer A's slow ones, is stored in 293 ms (two picture times is
+300 ms). Before the fix it took 2 559 ms. Five abandoned uploads leave nothing
+behind: a good picture after them is stored.
 
 Ghost's own import concurrency is not in this checkout, so the table gives each
 width. Whatever Ghost sends, the gateway lets at most 32 uploads in at once and
-8 per tenant, so the first row is the import one tenant can actually have in the check.
+8 per tenant, so the first row is the import one tenant can have in the check.
 
 ### Settings
 
@@ -71,27 +128,42 @@ width. Whatever Ghost sends, the gateway lets at most 32 uploads in at once and
 - `STORAGE_GATEWAY_LOCAL_ANSWER_SOCKET`: the safety service's socket. Required
   with the check on.
 - `STORAGE_GATEWAY_LOCAL_ANSWER_TIMEOUT_MS`: time for one safety question.
+- `STORAGE_GATEWAY_PICTURE_DEADLINE_MS`: a picture's whole check (default 60 000).
+
+The reader's own settings: `PICTURE_READER_SOCKET` (default
+`/run/picture-reader/reader.sock`). The reader refuses to start while any gateway
+or AWS key variable is set. Its socket is mode 0660 once it listens, so the
+gateway's user in the same group can connect and nobody else.
 
 ### Counters and logs
 
 - `reader_no_answer`: reader requests that got no answer.
 - `safety_no_answer`: safety questions that got no answer.
-- Refusal kinds: `cannot-answer`, `service-error`, `queue-full`, `unreadable`,
-  `too-large`, `too-many` (`src/pictures/refusals.ts`).
+- Refusal kinds (`src/pictures/refusals.ts`): `service-error`, `queue-full`,
+  `unreadable`, `too-large`, `too-many`, and `not-taken`.
+- **`not-taken` counts every picture the check refused**: a match, a safety
+  service that could not answer, and a picture the gateway does not take (SVG,
+  an icon, a format above). A match therefore looks the same as any other picture
+  refusal: one 415 and one counter, and nothing that names a match. A refusal by
+  the safety service with no answer also moves `safety_no_answer`.
+- Export: `GET /v1/picture-counters` on the admin listener answers the kinds with
+  their counts, as JSON. It names no picture, folder, hash or key. The route is
+  read-only and carries no signature check, as the counts are the record; it is
+  served only when the picture check is on (otherwise 404).
 
-A match is counted nowhere and writes no log line. A picture refusal writes no
-log line at all: the counters are the record. No counter or line holds a name,
-folder, hash or request number.
+A picture refusal writes no log line of its own: the request's log line is the
+same as for any refused request. No counter or line holds a name, folder, hash or
+request number.
 
 ### Not covered here
 
 - The reader's own sandbox (no network, memory limit, child per file) is the
   reader's and is tested with it. The gateway's tests use stand-ins on real
-  Unix sockets (`test/support/stand-ins.ts`).
+  Unix sockets (`test/support/stand-ins.ts`, `test/support/places-reader.ts`).
 - `test/picture-whole.test.ts` runs the built reader program and the gateway over
   their unix sockets, with a stand-in safety service. It needs the decoder
-  (`sharp`): where that does not load, its decoding tests are skipped; with
-  `CI=true` a missing decoder fails the run.
+  (`sharp`). Where that does not load, its decoding tests are skipped; with
+  `CI=true` a missing decoder fails the run (`test/support/ci-guard.ts`).
 - `test/picture-real-safety.test.ts` runs the real reader and the real safety
   service in CI only, with `STORAGE_GATEWAY_REAL_SAFETY_IMAGE` and
-  `STORAGE_GATEWAY_READER_ENTRY` set.
+  `STORAGE_GATEWAY_READER_ENTRY` set. With `CI=true` and those unset, it fails.
