@@ -89,7 +89,7 @@ export function fakeStore(): FakeStore {
   const objects = new Map<string, Buffer>();
   const requests: string[] = [];
   const headers: Record<string, string>[] = [];
-  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+  const fetchImpl = (async (input: string | URL | Request, init?: Parameters<typeof fetch>[1]) => {
     const url = new URL(String(input));
     requests.push(url.href);
     headers.push({ ...(init?.headers as Record<string, string>) });
