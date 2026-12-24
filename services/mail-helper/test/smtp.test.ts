@@ -6,6 +6,7 @@ import {
   CODE,
   MEMBER,
   RESET_LINK,
+  SENDER,
   SITE,
   STAFF,
   TOKEN,
@@ -24,10 +25,23 @@ afterEach(async () => {
   h = undefined;
 });
 
+/**
+ * A COPY of the spool's sender rule (services/mailgun-shim/src/senderAuthorization.ts, boundSender), not an import:
+ * a relative import would reach into another package whose dependencies this package does not install.
+ * It accepts only a From mailbox whose domain is the sending domain and whose local part is the bound one, and
+ * an envelope sender that is the same address. Keep it in step with the spool's rule.
+ */
+function boundSenderCopy(raw: string, envelopeFrom: string | false, domain: string, local: string): boolean {
+  const header = raw.split('\r\n').find((line) => line.startsWith('From: '));
+  const m = header?.match(/^From: ([^\s<>",@]+)@([^\s<>",@]+)$/);
+  if (!m || envelopeFrom === false) return false;
+  return m[2] === domain && m[1] === local && envelopeFrom === `${local}@${domain}`;
+}
+
 /** The message the spool must receive for a set-password mail: Ghost's words, our headers, one link. */
 function expectedReset(to: string, link = RESET_LINK): string[] {
   return [
-    'From: noreply@site.test',
+    `From: ${SENDER}`,
     `To: ${to}`,
     'Subject: Reset Password',
     'MIME-Version: 1.0',
@@ -62,6 +76,20 @@ describe("before a key: only Ghost's staff reset link and staff sign-in code pas
     expect(h.spool.records[0]!.to).toEqual([STAFF]);
     expect(sentShape(h.spool.records[0]!.raw)).toEqual(expectedReset(STAFF));
     expect(h.mailgun.calls).toHaveLength(0);
+  });
+
+  it('sends from the sending address in both the header and MAIL FROM, for a site at its own domain', async () => {
+    const link = `https://paper.example/ghost/reset/${TOKEN}/`;
+    h = await startHelper({ siteUrl: 'https://paper.example', senderAddress: SENDER });
+    h.db.users.push(STAFF);
+    const r = await h.send(CALLER, [STAFF], await build(resetMail([link])));
+    expect(r.accepted).toBe(true);
+    expect(h.spool.records).toHaveLength(1);
+    const sent = h.spool.records[0]!;
+    expect(sent.from).toBe(SENDER);
+    expect(sent.raw.split('\r\n')).toContain(`From: ${SENDER}`);
+    expect(sent.raw).not.toContain('noreply@');
+    expect(boundSenderCopy(sent.raw, sent.from, 'slug.sites.example', 'hello')).toBe(true);
   });
 
   it('passes a translated staff sign-in code, and sends the English subject with the code only', async () => {

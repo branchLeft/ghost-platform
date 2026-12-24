@@ -10,6 +10,7 @@ import {
 import {
   CODE,
   RESET_LINK,
+  SENDER,
   SITE,
   STAFF,
   TOKEN,
@@ -21,7 +22,7 @@ import {
 const NOW = new Date('2026-12-24T12:00:00Z');
 const ID = '<fixed-id@site.test>';
 const render = (out: OutMail) =>
-  buildMail(out, { host: 'site.test', to: STAFF, now: NOW, messageId: ID });
+  buildMail(out, { from: SENDER, host: 'site.test', to: STAFF, now: NOW, messageId: ID });
 
 describe('checkRecipient', () => {
   it('lower-cases an upper-case staff address', () => {
@@ -146,7 +147,7 @@ describe('ghostMailFor: what goes out is a fixed mail, built from the link or co
     expect(out.ok).toBe(true);
     expect(out.ok && render(out.value)).toBe(
       [
-        'From: noreply@site.test',
+        `From: ${SENDER}`,
         `To: ${STAFF}`,
         'Subject: Reset Password',
         `Date: ${NOW.toUTCString()}`,

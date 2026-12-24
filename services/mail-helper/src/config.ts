@@ -7,8 +7,12 @@ export class ConfigError extends Error {
   }
 }
 
+/** One plain address: a local part and a domain of ASCII labels. No display name, comma, space or line break. */
+const PLAIN_ADDRESS = /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+
 export interface Config {
   siteUrl: string;
+  senderAddress: string;
   spoolHost: string;
   spoolPort: number;
   spoolUser: string | undefined;
@@ -62,9 +66,15 @@ export function loadConfig(env: Env): Config {
   }
   const spoolHost = env.SPOOL_HOST ?? '';
   if (spoolHost === '') throw new ConfigError('SPOOL_HOST', 'is required');
+  // The From header and the spool's MAIL FROM both use this address. The spool accepts only the site's own
+  // sending domain, so this is set from the same place as the site's own sending address (see README).
+  const senderAddress = required(env, 'SENDER_ADDRESS');
+  if (senderAddress.length > 254 || !PLAIN_ADDRESS.test(senderAddress))
+    throw new ConfigError('SENDER_ADDRESS', 'must be one plain address, e.g. hello@example.org');
 
   return {
     siteUrl: site.origin,
+    senderAddress,
     spoolHost,
     spoolPort: integer(env, 'SPOOL_PORT', 25, 1, 65535),
     spoolUser: env.SPOOL_USER || undefined,

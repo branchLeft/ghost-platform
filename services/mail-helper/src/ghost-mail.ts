@@ -136,10 +136,10 @@ export function ghostMailFor(input: Incoming, siteOrigin: string): FindResult<Ou
 /** The whole message as the spool receives it: our headers, one recipient, the fixed body, ASCII only. */
 export function buildMail(
   out: OutMail,
-  o: { host: string; to: string; now?: Date; messageId?: string }
+  o: { from: string; host: string; to: string; now?: Date; messageId?: string }
 ): string {
   const head = [
-    `From: noreply@${o.host}`,
+    `From: ${o.from}`,
     `To: ${o.to}`,
     `Subject: ${out.subject}`,
     `Date: ${(o.now ?? new Date()).toUTCString()}`,

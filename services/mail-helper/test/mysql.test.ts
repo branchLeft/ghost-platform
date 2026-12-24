@@ -9,7 +9,7 @@ import {
 } from '../src/store.js';
 import { handleMessage, newCounters, type HelperDeps } from '../src/smtp.js';
 import type { VerdictLine } from '../src/log.js';
-import { CALLER, SITE, STAFF, build, resetMail } from './fixtures.js';
+import { CALLER, SENDER, SITE, STAFF, build, resetMail } from './fixtures.js';
 
 // A stand-in for a mysql2 connection: it records every statement and answers as told. No driver, no network.
 class StandIn implements ConnectionLike {
@@ -125,6 +125,7 @@ function deps(openDb: () => MysqlSendDb, budgetMs = 4000): { d: HelperDeps; line
   const lines: VerdictLine[] = [];
   const d: HelperDeps = {
     siteUrl: SITE,
+    senderAddress: SENDER,
     budgetMs,
     maxMessageBytes: 262144,
     maxSessions: 4,

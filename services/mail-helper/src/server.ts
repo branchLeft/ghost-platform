@@ -13,6 +13,7 @@ const counters = newCounters();
 
 const smtp = createMailServer({
   siteUrl: config.siteUrl,
+  senderAddress: config.senderAddress,
   budgetMs: config.budgetMs,
   maxMessageBytes: config.maxMessageBytes,
   maxSessions: config.maxSessions,

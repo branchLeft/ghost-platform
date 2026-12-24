@@ -71,6 +71,7 @@ export function createSpoolSender(o: {
 
 export interface HelperDeps {
   siteUrl: string;
+  senderAddress: string;
   budgetMs: number;
   maxMessageBytes: number;
   maxSessions: number;
@@ -270,8 +271,12 @@ async function sendViaSpool(
   if (!staff) return refused('recipient_not_staff', 'Recipient is not a staff account', 'spool');
 
   // The spool gets the fixed mail only: nothing of the incoming message, its headers or its parts.
-  const raw = Buffer.from(buildMail(found.value, { host: new URL(deps.siteUrl).host, to }));
-  const outcome = await deps.spool.send({ from: inc.envelopeFrom ?? '', to }, raw);
+  // From and MAIL FROM are the same configured address: the spool checks both against the site's sending domain.
+  const from = deps.senderAddress;
+  const raw = Buffer.from(
+    buildMail(found.value, { from, host: new URL(deps.siteUrl).host, to })
+  );
+  const outcome = await deps.spool.send({ from, to }, raw);
   if (outcome.kind === 'accepted')
     return {
       reply: { code: 250, text: '2.0.0 Accepted' },

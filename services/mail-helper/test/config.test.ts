@@ -7,6 +7,7 @@ const good = {
   DB_HOST: 'db.internal.test',
   DB_NAME: 'ghost_site',
   DB_USER: 'ghost_site',
+  SENDER_ADDRESS: 'hello@slug.sites.example',
 };
 
 describe('loadConfig', () => {
@@ -39,5 +40,31 @@ describe('loadConfig', () => {
 
   it('requires the spool host', () => {
     expect(() => loadConfig({ ...good, SPOOL_HOST: '' })).toThrow(/SPOOL_HOST/);
+  });
+
+  it('reads SENDER_ADDRESS as the one plain address', () => {
+    expect(loadConfig(good).senderAddress).toBe('hello@slug.sites.example');
+  });
+
+  it('refuses a missing SENDER_ADDRESS, naming only the setting', () => {
+    expect(() => loadConfig({ ...good, SENDER_ADDRESS: undefined })).toThrow(/^SENDER_ADDRESS: /);
+  });
+
+  it('refuses SENDER_ADDRESS that is not exactly one plain address', () => {
+    const bad = [
+      'hello',
+      'hello@',
+      '@slug.sites.example',
+      'a b@slug.sites.example',
+      'Paper <hello@slug.sites.example>',
+      '"Paper" <hello@slug.sites.example>',
+      'hello@slug.sites.example, other@slug.sites.example',
+      'hello@slug.sites.example\r\nBcc: other@slug.sites.example',
+      'hello@slug.sites.example\nX: y',
+      'hél@slug.sites.example',
+    ];
+    for (const value of bad) {
+      expect(() => loadConfig({ ...good, SENDER_ADDRESS: value }), value).toThrow(/SENDER_ADDRESS/);
+    }
   });
 });

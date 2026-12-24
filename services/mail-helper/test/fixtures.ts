@@ -6,6 +6,8 @@
 import nodemailer from 'nodemailer';
 
 export const SITE = 'https://site.test';
+/** The sending address the helper is set with; its domain is the site's registered sending domain. */
+export const SENDER = 'hello@slug.sites.example';
 export const STAFF = 'staff.one@site-owner.test';
 export const MEMBER = 'reader@example.test';
 export const CALLER_NAME = 'Caller Person';

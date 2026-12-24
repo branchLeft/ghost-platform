@@ -4,7 +4,7 @@ import nodemailer from 'nodemailer';
 import { createMailServer, createSpoolSender, newCounters, type Counters } from '../src/smtp.js';
 import { SETTINGS_SQL, STAFF_SQL, type Db } from '../src/store.js';
 import type { VerdictLine } from '../src/log.js';
-import { SITE } from './fixtures.js';
+import { SENDER, SITE } from './fixtures.js';
 
 const MAIL_KEYS = ['mailgun_api_key', 'mailgun_domain', 'mailgun_base_url'];
 
@@ -152,6 +152,8 @@ export interface HelperOptions {
   budgetMs?: number;
   maxMessageBytes?: number;
   maxSessions?: number;
+  siteUrl?: string;
+  senderAddress?: string;
 }
 
 export interface Helper {
@@ -177,7 +179,8 @@ export async function startHelper(o: HelperOptions = {}): Promise<Helper> {
   const log = (line: VerdictLine) => logs.push(JSON.stringify(line));
 
   const server = createMailServer({
-    siteUrl: SITE,
+    siteUrl: o.siteUrl ?? SITE,
+    senderAddress: o.senderAddress ?? SENDER,
     budgetMs: o.budgetMs ?? 4000,
     maxMessageBytes: o.maxMessageBytes ?? 262144,
     maxSessions: o.maxSessions ?? 16,

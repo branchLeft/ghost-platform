@@ -25,6 +25,7 @@ returns `{status, counts}` with the four counters only. A test checks this over 
 | ------------------------------ | --------------- | -------------------------------------------------------------------------------------- |
 | `SITE_URL`                     | none (required) | The site's https origin, e.g. `https://<site>`. The reset-link shape is built from it. |
 | `SPOOL_HOST`                   | none (required) | The spool's SMTP host name.                                                            |
+| `SENDER_ADDRESS`               | none (required) | The one plain address used as the From header and the spool's MAIL FROM, e.g. `hello@<slug>.<sending domain>`. Refused at start if missing, malformed, with a display name, more than one address, or a line break. |
 | `SPOOL_PORT`                   | 25              | The spool's SMTP port.                                                                 |
 | `SPOOL_USER`, `SPOOL_PASSWORD` | unset           | Optional spool SMTP login. The password is never logged.                               |
 | `SMTP_PORT`                    | 25              | Listen port for Ghost. Not published outside the site's network.                       |
@@ -77,9 +78,18 @@ Everything else in it (headers, parts, attachments, free text, the caller's name
 - **Sign-in code.** The subject must be `<6 digits> is your Ghost sign in verification code`. Ghost does not translate it.
   The HTML's code element (`>`, optional blanks, the digits, optional blanks, `<`) must show that same code and no other.
 
-The outgoing mail is then built from a fixed template: `From: noreply@<site host>`, one `To`, our own `Date` and `Message-ID`,
-`text/plain` only, and Ghost's English wording with the link or the code filled in. The site title is never used; the site's
-host stands in for it. The spool receives those bytes and nothing else. `test/smtp.test.ts` asserts on those bytes.
+The outgoing mail is then built from a fixed template: `From: <SENDER_ADDRESS>`, one `To`, our own `Date` and `Message-ID`,
+`text/plain` only, and Ghost's English wording with the link or the code filled in. The spool gets the same `SENDER_ADDRESS` as
+its envelope `MAIL FROM`. The site title is never used; the site's host stands in for it in the wording and the `Message-ID`
+only, never in the sender. The spool receives those bytes and nothing else. `test/smtp.test.ts` asserts on those bytes.
+
+The spool accepts a sender only when its domain is the site's registered sending domain and its local part is the one the
+credential is bound to (`services/mailgun-shim/src/senderAuthorization.ts`, `boundSender`). A site at its own domain would
+therefore get a 550 from a `noreply@<site host>` sender, so the sender is a setting, not derived from the site.
+
+`SENDER_ADDRESS` is filled from the same value that fills a site's own sending address today: `renderSendingAddress` in
+`render-core/src/mail.ts` line 74 (the provisioning path reads it through `render-core/src/environment.ts` line 467, `mail__from`,
+and `render-core/src/settings.ts` line 95). This package does not change that controller.
 
 Ghost 6.85.0 sources, read at tag `v6.85.0` (the wording is Ghost's English; the site's title is replaced by its host):
 
@@ -132,7 +142,7 @@ Run through the rig's nearest environment (see below). Red was recorded first, i
 
 - That the real Ghost 6.85 image sends mails of the shapes the fixtures reproduce. The fixtures are built from Ghost's source
   files with nodemailer; only a run of the real image proves them.
-- That the real spool accepts a `noreply@<site host>` sender before a key.
+- That the real spool accepts the `SENDER_ADDRESS` sender before a key. The test copies the spool's rule rather than importing it.
 - The MySQL driver and the real database login (not built; see above).
 - Mailgun over the real network: not probed from an app host.
 - Memory limit and throughput.
