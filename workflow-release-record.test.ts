@@ -137,7 +137,8 @@ export function problems(workflow: string): string[] {
   if (!/^ {4}if: \$\{\{ inputs\.store-proof \}\}$/m.test(proofPublish)) {
     found.push('proof-publish must run only in proof-only mode');
   }
-  if (!/needs: proof-accept\n/.test(proofPublish)) found.push('proof-publish must need proof-accept');
+  if (!/needs: proof-accept\n/.test(proofPublish))
+    found.push('proof-publish must need proof-accept');
   // The proof path checks each image's build attestation on main before it fetches anything.
   const proofBuilt = proofAccept.search(
     /^ {12}sh scripts\/verify-image-attestation\.sh "ghcr\.io\/branchleft\/\$name@\$digest" branchLeft\/ghost-platform "branchLeft\/ghost-platform\/\.github\/workflows\/\$workflow"$/m
@@ -160,7 +161,9 @@ export function problems(workflow: string): string[] {
   }
   // The anonymous record lookup was removed: the bucket denies anonymous reads, so it refused every run.
   if (proofPublish.includes('record-absent') || proofAccept.includes('record-absent')) {
-    found.push('the proof path may not check for a release record: the bucket denies anonymous reads');
+    found.push(
+      'the proof path may not check for a release record: the bucket denies anonymous reads'
+    );
   }
   if (/vars\.RELEASE_RECORD_S3_(ENDPOINT|BUCKET)/.test(proofAccept)) {
     found.push('proof-accept reads no record variable');
@@ -173,12 +176,21 @@ export function problems(workflow: string): string[] {
     found.push('proof-publish must verify the objects offline before it stores them');
   }
   if (planned !== -1 && /offline_bundle\.py plan[^\n]*(\|\||;|&)/.test(proofPublish)) {
-    found.push('proof-publish must stop on a failed offline check: the plan line may not be softened');
+    found.push(
+      'proof-publish must stop on a failed offline check: the plan line may not be softened'
+    );
   }
   // Same permissions, secrets and variables as the record's publish job: the proof path adds no reach.
-  const permissionsOf = (job: string) => job.slice(job.indexOf('    permissions:'), job.indexOf('    steps:'));
+  const permissionsOf = (job: string) =>
+    job.slice(job.indexOf('    permissions:'), job.indexOf('    steps:'));
   const namesOf = (job: string, prefix: string) =>
-    [...new Set([...job.matchAll(new RegExp(`${prefix}\\.([A-Z0-9_]+)`, 'g'))].map((m) => m[1] ?? ''))].sort().join();
+    [
+      ...new Set(
+        [...job.matchAll(new RegExp(`${prefix}\\.([A-Z0-9_]+)`, 'g'))].map((m) => m[1] ?? '')
+      ),
+    ]
+      .sort()
+      .join();
   if (permissionsOf(proofPublish) !== permissionsOf(publish)) {
     found.push('proof-publish must hold the same permissions as the publish job');
   }
@@ -186,7 +198,11 @@ export function problems(workflow: string): string[] {
     found.push('proof-publish must read the same secrets as the publish job');
   }
   const publishVars = namesOf(publish, 'vars').split(',');
-  if (namesOf(proofPublish, 'vars').split(',').some((v) => !publishVars.includes(v))) {
+  if (
+    namesOf(proofPublish, 'vars')
+      .split(',')
+      .some((v) => !publishVars.includes(v))
+  ) {
     found.push('proof-publish must read no variable the publish job does not');
   }
 
@@ -480,19 +496,28 @@ const sabotage: ReadonlyArray<readonly [string, string, string, RegExp]> = [
   [
     'proof-publish drops its main refusal',
     proofPublishText,
-    proofPublishText.replace('"$GITHUB_REF" != "refs/heads/main"', '"$GITHUB_REF" != "refs/heads/x"'),
+    proofPublishText.replace(
+      '"$GITHUB_REF" != "refs/heads/main"',
+      '"$GITHUB_REF" != "refs/heads/x"'
+    ),
     /proof-publish must refuse any ref other than main/,
   ],
   [
     'proof-accept drops its main refusal',
     proofAcceptText,
-    proofAcceptText.replace('"$GITHUB_REF" != "refs/heads/main"', '"$GITHUB_REF" != "refs/heads/x"'),
+    proofAcceptText.replace(
+      '"$GITHUB_REF" != "refs/heads/main"',
+      '"$GITHUB_REF" != "refs/heads/x"'
+    ),
     /proof-accept must refuse any ref other than main/,
   ],
   [
     'proof-accept sets continue-on-error on its job',
     proofAcceptText,
-    proofAcceptText.replace('    timeout-minutes: 15\n', '    timeout-minutes: 15\n    continue-on-error: true\n'),
+    proofAcceptText.replace(
+      '    timeout-minutes: 15\n',
+      '    timeout-minutes: 15\n    continue-on-error: true\n'
+    ),
     /proof-accept job must not set continue-on-error/,
   ],
   [
