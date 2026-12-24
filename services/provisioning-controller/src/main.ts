@@ -26,6 +26,10 @@ import {
 } from './dbReaders.js';
 import { FileApprovalLedger, FileRegisterReader } from './fileReaders.js';
 import type { TenantEntryFiles } from './fileTenantEntryInputs.js';
+import { ConfirmRegisterHost } from './confirmRegisterHost.js';
+import { RegisterTenantEntryInputs } from './registerTenantEntryInputs.js';
+import type { HostEntryPoint } from './executePorts.js';
+import type { TenantRegisterReader } from './ports.js';
 import { FileStateStore } from './fileStateStore.js';
 import { FileEdgeHostnames } from './edgeHostnames.js';
 import { FileBackupReceipts, FileBackupRequests } from './backupEnrol.js';
@@ -81,15 +85,38 @@ const systemClock: Clock = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
-/** The inputs source only when the configuration names its files and the deployment supplied a builder. */
-function composition(config: RunConfig, io: CliIo): HostComposition {
+/**
+ * The inputs source only when the configuration names its files and the deployment supplied a builder.
+ * With the database register, the stack and the owner come from each tenant's own row (and the
+ * configured customer facts), and the row is confirmed by the controller itself.
+ */
+function composition(
+  config: RunConfig,
+  io: CliIo,
+  databaseRegister: TenantRegisterReader | undefined
+): HostComposition {
   const build = io.tenantEntryInputs;
   if (config.tenantEntryFiles === undefined || build === undefined) return {};
   // The controller's own state directory holds the slot keys it makes.
   const slotKeys = new FileSlotKeys(join(dirname(config.stateFile), 'slot-keys'));
   const { ownersFile } = config.tenantEntryFiles;
+  const fromFiles = build(config.tenantEntryFiles, slotKeys);
+  let tenantEntryInputs: TenantEntryInputs = fromFiles;
+  let registerConfirm: HostEntryPoint | undefined;
+  if (config.database !== undefined) {
+    if (config.customerStack === undefined || databaseRegister === undefined) {
+      throw new RunConfigError(['customerStack is required with source "database" and sshEntry']);
+    }
+    tenantEntryInputs = new RegisterTenantEntryInputs(
+      fromFiles,
+      databaseRegister,
+      config.customerStack
+    );
+    registerConfirm = new ConfirmRegisterHost(databaseRegister);
+  }
   return {
-    tenantEntryInputs: build(config.tenantEntryFiles, slotKeys),
+    tenantEntryInputs,
+    ...(registerConfirm !== undefined && { registerConfirm }),
     slotKeys,
     // The backup enrolment, only when the configuration names its exchange directory (root's, on
     // ops1); receipts are recorded beside the state file.
@@ -271,10 +298,12 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     const config = parseRunConfig(await readTrustedJson(configPath));
     // The files unless the configuration switched to the database, so nothing changes until it is.
     let reads: Pick<ExecutePorts, 'approvals' | 'register'>;
+    let databaseRegister: TenantRegisterReader | undefined;
     if (config.database !== undefined) {
       database = await (io.openDatabase ?? openPortalPool)(config.database);
       const reader = new PortalDbReader(database.pool);
-      reads = { approvals: new DbApprovalLedger(reader), register: new DbRegisterReader(reader) };
+      databaseRegister = new DbRegisterReader(reader);
+      reads = { approvals: new DbApprovalLedger(reader), register: databaseRegister };
       await reportReadableApprovals(reader, io.stderr);
     } else {
       reads = {
@@ -283,7 +312,11 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       };
     }
     const state = new FileStateStore(config.stateFile);
-    let hosts = await composeHostPorts(config, childEnvironment(io.env), composition(config, io));
+    let hosts = await composeHostPorts(
+      config,
+      childEnvironment(io.env),
+      composition(config, io, databaseRegister)
+    );
     // The promotion is off unless the configuration says so, and then nothing of it is built.
     if (config.promotion !== undefined) {
       if (io.promotionRequests === undefined) {

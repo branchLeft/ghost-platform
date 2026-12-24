@@ -40,7 +40,7 @@ export function demoDescriptor(overrides: Partial<TenantDescriptor> = {}): Tenan
     kind: 'demo',
     slug: 'demo-1' as Slug,
     siteUrl: 'https://k7m-vale-bright.demo-domain.example.test' as AbsoluteUrl,
-    image: `ghost:6.55.0-alpine@sha256:${DIGEST}` as DigestPinnedRef,
+    image: `ghost:alpine@sha256:${DIGEST}` as DigestPinnedRef,
     ownerEmail: 'owner@example.com' as EmailAddress,
     // Slot "0"'s own derived allocation under the test harness's fixed
     // bases -- see `UID_BASE`/`APP_PORT_BASE`/`HEALTH_PORT_BASE` above.
@@ -106,7 +106,7 @@ export function tenantDescriptorFixture(
     kind: 'tenant',
     slug: 'acme' as Slug,
     siteUrl: 'https://blog.acme.example' as AbsoluteUrl,
-    image: `ghost:6.55.0-alpine@sha256:${DIGEST}` as DigestPinnedRef,
+    image: `ghost:alpine@sha256:${DIGEST}` as DigestPinnedRef,
     ownerEmail: 'owner@acme.example' as EmailAddress,
     uid: 30123 as TenantUid,
     ports: { a: 3101 as Port, b: 3102 as Port, health: 3103 as Port },

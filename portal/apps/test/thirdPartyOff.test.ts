@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TenantDb } from 'ghost-platform-portal-data/tenant';
-import { createFixture, ORG_A, ORG_B, TENANT_A, type Fixture } from '../../data/test/helpers.js';
+import {
+  afterSignUp,
+  createFixture,
+  ORG_A,
+  ORG_B,
+  TENANT_A,
+  TENANT_B,
+  type Fixture,
+} from '../../data/test/helpers.js';
 import { ConfigError } from '../src/shell/config.js';
 import { parseAllowPlaceholderCopy } from '../src/tenant/config.js';
 import {
@@ -216,6 +224,7 @@ describe('the Essentials request screen', () => {
 
   beforeAll(async () => {
     fixture = await createFixture();
+    await afterSignUp(fixture, TENANT_B);
     const db = new TenantDb(fixture.tenant);
     mock = await essentials.startMock();
     const provisioning = essentials.settingsFor(mock.baseUrl);

@@ -15,7 +15,13 @@ const LOGO_GATE = 'logoHash = await checkLogo(answers.logo, deps.logo);';
 const DEPS = { ports: { ownRequest: () => Promise.resolve(undefined) } };
 const DEMO_DEPS = {
   ports: { submit: () => Promise.resolve({ demoId: 'x' }) },
-  choices: { themes: [], fonts: [], outletTypes: [{ slug: 'outlet-type', label: 'L' }] },
+  choices: {
+    themes: [],
+    fonts: [],
+    outletTypes: [{ slug: 'local-news', label: 'L' }],
+    platforms: [],
+    logos: true,
+  },
   logo: { verdicts: { getVerdict: () => Promise.resolve({ classification: 'test' }) } },
 };
 
@@ -70,8 +76,10 @@ describe('sabotage: the demo request route without its logo check', () => {
         verifiedSubject: 's',
         verifiedAddress: 'a@example.test',
         fields: {
+          go: 'send',
           publicationName: 'P',
-          outletType: 'outlet-type',
+          description: 'D'.repeat(100),
+          outletType: 'local-news',
           newToGhost: 'yes',
           logo: Buffer.from('LOGO').toString('base64'),
         },
@@ -96,8 +104,10 @@ describe('sabotage: the demo request route without its logo check', () => {
         verifiedSubject: 's',
         verifiedAddress: 'a@example.test',
         fields: {
+          go: 'send',
           publicationName: 'P',
-          outletType: 'outlet-type',
+          description: 'D'.repeat(100),
+          outletType: 'local-news',
           newToGhost: 'yes',
           logo: Buffer.from('LOGO').toString('base64'),
         },

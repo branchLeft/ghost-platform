@@ -99,6 +99,26 @@ export function createFakeStore(): FakeShimStore {
       });
     },
 
+    // Models only the repeat rule of the keyed path; the real store's checks are in cliKeyStdin.test.ts.
+    registerTenantKeyed(input) {
+      const existing = tenants.get(input.domain);
+      const senderLocalPart =
+        input.senderLocalPart === null ? null : input.senderLocalPart.toLowerCase();
+      if (existing !== undefined && !input.rotate) {
+        const same =
+          existing.apiKey === input.apiKey &&
+          existing.senderDomain === input.senderDomain &&
+          existing.senderLocalPart === senderLocalPart;
+        return same ? 'unchanged' : 'different';
+      }
+      tenants.set(input.domain, {
+        apiKey: input.apiKey,
+        senderDomain: input.senderDomain,
+        senderLocalPart,
+      });
+      return 'written';
+    },
+
     // Not modelled: the lease purge is the real store's, covered by
     // storeLeasePurge.test.ts against SQLite.
     tenantLease() {

@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import { bind, connect, enterRole, type PortalDb, type Tx } from '../db.js';
 import { UNIQUE_VIOLATION, readDatabaseError } from '../databaseError.js';
 import {
+  DemoRequestErasureOwedError,
   DemoRequestExistsError,
   DemoRequestIdTakenError,
   deriveOwnRequestView,
@@ -25,9 +26,12 @@ import {
   signupRefusal,
   type SignupOutcome,
 } from '../signup.js';
-import { demoEndRequest, demoExtensionRequest, demoRequest } from '../schema.js';
+import { parseSiteWords, type SiteWordsInput } from '../siteWords.js';
+import type { NewAccountRequest } from '../accountRequest.js';
+import { accountRequest, demoEndRequest, demoExtensionRequest, demoRequest } from '../schema.js';
 
 export {
+  DemoRequestErasureOwedError,
   DemoRequestExistsError,
   DemoRequestIdTakenError,
   InvalidDemoRequestError,
@@ -37,7 +41,9 @@ export {
 export {
   CURATED_FONTS,
   CURATED_OUTLET_TYPES,
+  CURATED_PLATFORMS,
   CURATED_THEMES,
+  OTHER,
   isListed,
   type CuratedChoice,
 } from '../curatedLists.js';
@@ -50,10 +56,17 @@ export {
 } from '../demoExtension.js';
 export { NoDemoToEndError } from '../demoEnd.js';
 export {
+  InvalidAccountRequestError,
+  parseAccountRequest,
+  type AccountRequestInput,
+  type NewAccountRequest,
+} from '../accountRequest.js';
+export {
   InvalidSignupError,
   InvalidTenantNameError,
   TenantNameTakenError,
   SignupAlreadyOpenError,
+  SignupErasureOwedError,
   SignupCapacityError,
   TenantNameLookalikeError,
   TenantNameReservedError,
@@ -63,6 +76,12 @@ export {
   pendingOrganisationFor,
   signupKeyFor,
 } from '../signup.js';
+export {
+  InvalidSiteWordsError,
+  PUBLICATION_NAME_MAX,
+  TAGLINE_MAX,
+  type SiteWordsInput,
+} from '../siteWords.js';
 
 /**
  * The front door's path: a separate entry point on purpose, used by the
@@ -110,6 +129,8 @@ export class ProspectDb {
         await tx.insert(demoRequest).values({ ...row, demoId });
       } catch (error) {
         const found = readDatabaseError(error);
+        if (found?.constraint === 'demo_request_erasure_owed')
+          throw new DemoRequestErasureOwedError();
         if (found?.code === UNIQUE_VIOLATION) {
           if (found.constraint === 'demo_request_pkey') throw new DemoRequestIdTakenError();
           throw new DemoRequestExistsError();
@@ -214,17 +235,32 @@ export class ProspectDb {
       return { demoId: own.demoId };
     });
   }
+
+  /**
+   * Stores a visitor's request for an account, or nothing when there is none to
+   * store. Either way it goes to the database as this role, so an outage answers
+   * both alike and says nothing about whose request was taken. An address that is
+   * already waiting keeps its first row. The result is never read back.
+   */
+  async requestAccount(row: NewAccountRequest | undefined): Promise<void> {
+    await this.run(async (tx) => {
+      if (row !== undefined) await tx.insert(accountRequest).values(row).onConflictDoNothing();
+    });
+  }
+
   /**
    * Accepts a sign-up: makes the customer's record and reserves its site name,
    * through the one function the database gives this role (`portal.accept_signup`).
    * The subject is the identity service's, from the session; the name is the
-   * visitor's, normalised here and held to the same rules by the function. Nothing
+   * visitor's, normalised here and held to the same rules by the function. The words
+   * for the site are the visitor's too, kept as typed (`siteWords.ts`). Nothing
    * else is sent, so nothing else can be set: the record is a real tenant with no
    * place, no tier and a placeholder for its identity organisation. The same
    * sign-up again is answered `repeat` and writes nothing. A refusal says which
    * rule and never carries a name, and leaves no row.
    *
    * @throws InvalidTenantNameError
+   * @throws InvalidSiteWordsError
    * @throws InvalidSignupError
    * @throws TenantNameTakenError
    * @throws TenantNameReservedError
@@ -232,13 +268,20 @@ export class ProspectDb {
    * @throws SignupAlreadyOpenError
    * @throws SignupCapacityError
    */
-  async signUp(verifiedSubject: string, name: string): Promise<SignupOutcome> {
+  async signUp(
+    verifiedSubject: string,
+    name: string,
+    site?: SiteWordsInput
+  ): Promise<SignupOutcome> {
     const subject = parseSignupSubject(verifiedSubject);
     const tenantName = parseSignupName(name);
+    const words = site === undefined ? undefined : parseSiteWords(site);
+    const publicationName = words?.publicationName ?? null;
+    const tagline = words?.tagline ?? null;
     try {
       return await this.run(async (tx) => {
         const result = await tx.execute(
-          sql`SELECT portal.accept_signup(${subject}, ${tenantName}) AS outcome`
+          sql`SELECT portal.accept_signup(${subject}, ${tenantName}, ${publicationName}::text, ${tagline}::text) AS outcome`
         );
         const outcome = result.rows[0]?.['outcome'];
         if (outcome !== 'created' && outcome !== 'repeat') {

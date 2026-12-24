@@ -5,7 +5,7 @@ import {
   ROLE_OWNER,
   ROLE_TENANT_ADMIN,
 } from 'ghost-platform-identity/dist/index.js';
-import { CLIENT_CONSOLE, CLIENT_PORTAL } from './idp.js';
+import { CLIENT_CONSOLE, CLIENT_PORTAL, USERINFO_PATH } from './idp.js';
 import {
   AUTHORIZE_PATH,
   DISCOVERY_PATH,
@@ -32,7 +32,15 @@ beforeAll(async () => {
         org: DEMO_ORG,
         role: ROLE_TENANT_ADMIN,
       },
-      { id: 'owner', label: 'OWNER', subject: 'sub-owner', org: OWNER_ORG, role: ROLE_OWNER },
+      {
+        id: 'owner',
+        label: 'OWNER',
+        subject: 'sub-owner',
+        org: OWNER_ORG,
+        role: ROLE_OWNER,
+        email: 'owner@example.invalid',
+        emailVerified: true,
+      },
     ],
     clients: [
       { clientId: CLIENT_PORTAL, redirectUris: [REDIRECT] },
@@ -127,6 +135,23 @@ describe('the test identity provider over HTTP', () => {
       ok: true,
       orgId: DEMO_ORG,
       subject: 'sub-demo',
+    });
+  });
+
+  it('answers with a person’s address only for a sign-in that asked for it, as Zitadel does', async () => {
+    const personAfter = async (scope: string): Promise<unknown> => {
+      const reply = await redeem(await signInAs('owner', authorizeQuery({ scope })));
+      const { access_token: token } = (await reply.json()) as { access_token: string };
+      const person = await fetch(`${idp.issuer}${USERINFO_PATH}`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      return person.json();
+    };
+    expect(await personAfter('openid')).toEqual({ sub: 'sub-owner' });
+    expect(await personAfter('openid email')).toEqual({
+      sub: 'sub-owner',
+      email: 'owner@example.invalid',
+      email_verified: true,
     });
   });
 

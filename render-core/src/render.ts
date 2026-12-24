@@ -239,6 +239,15 @@ export interface RenderOptions {
    * features. Absent is `true`; `false` leaves them to the tenant. No effect
    * without `own-origin`. */
   readonly blockThirdPartyIntegrations?: boolean;
+  /** Whether a queue-transport site's mail is held: Ghost's stub transport
+   * replaces the spool, so nothing is sent. Absent or `false` renders as
+   * before. A site made for a move is held until its controller publishes it. */
+  readonly mailHeld?: boolean;
+  /** The machine's hop group, a whole number of 1 or more. Required exactly
+   * when the descriptor names the production verdict source: the verdict host
+   * end's inbound socket is group-owned by it. There is no default. See
+   * compose.md#the-hop-socket. */
+  readonly verdictHopGid?: number;
 }
 
 /**
@@ -263,7 +272,8 @@ export function render(
     secretsEnvPath(descriptor.slug),
     zones,
     options.widgets,
-    options.blockThirdPartyIntegrations
+    options.blockThirdPartyIntegrations,
+    options.mailHeld ?? false
   );
   const compose = renderComposeStack({
     kind: descriptor.kind,
@@ -278,6 +288,8 @@ export function render(
     mailNetwork: descriptor.mail.enabled ? mailSpoolNetworkName(descriptor.uid) : null,
     verdictVolume:
       descriptor.safety.verdictSource === 'production' ? verdictVolumeName(descriptor.slug) : null,
+    verdictHopGid:
+      descriptor.safety.verdictSource === 'production' ? (options.verdictHopGid ?? null) : null,
     ...(options.activeColour === undefined ? {} : { activeColour: options.activeColour }),
   });
   const edge = renderEdgeSiteBlock(descriptor, zones, limits, themeCsp, options.payments);

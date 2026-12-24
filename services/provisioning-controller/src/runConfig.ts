@@ -13,6 +13,8 @@ import {
 } from './sshEntryConfig.js';
 import type { SshEntryConfig } from './sshEntryTransport.js';
 import { parsePromotionConfig, type PromotionConfig } from './promotionConfig.js';
+import type { StackSize } from './tenantEntryHost.js';
+import { parseStorageGatewayConfig, type StorageGatewayConfig } from './storageGatewayConfig.js';
 
 /** What one deployment decides: where the files are and which program serves each entry point. */
 export interface RunConfig {
@@ -38,8 +40,34 @@ export interface RunConfig {
   readonly backupEnrolDir?: string;
   readonly retry?: RetryPolicy;
   readonly reportTimeoutMs?: number;
+  /**
+   * The facts of a database customer's stack that the register does not hold; present exactly when
+   * `source` is `database` and `sshEntry` is. Absent for a file source.
+   */
+  readonly customerStack?: CustomerStack;
   /** Present only when the promotion switch is on (`promotion.enabled: true`). Absent, nothing of it runs. */
   readonly promotion?: PromotionConfig;
+  /**
+   * The storage gateway's admin interface for `mint-media-credential`. Needs `dbEntry`, whose
+   * hand-over directory holds the gateway copies too. Absent, the `storage-gateway` entry point is
+   * the configured program, or a refusal.
+   */
+  readonly storageGateway?: StorageGatewayConfig;
+}
+
+/** The customer stack facts, named in the configuration because the register does not hold them. */
+export interface CustomerStack {
+  readonly size: StackSize;
+  readonly databaseHost: string;
+  readonly databasePort: number;
+  readonly s3Region: string;
+  readonly s3Endpoint: string;
+  /** The storage gateway's address, `https://` and no path. Needed by a row on `gateway` media, else refused by name. */
+  readonly gatewayAddress?: string;
+  /** The shared shard's region for `gateway` media. Needed by a row on `gateway` media, else refused by name. */
+  readonly gatewayRegion?: string;
+  /** The platform's own media address, `https://` and no path. Needed by a row on `gateway` media. */
+  readonly mediaAddress?: string;
 }
 
 export class RunConfigError extends Error {
@@ -63,6 +91,8 @@ const TOP_KEYS = [
   'retry',
   'reportTimeoutMs',
   'promotion',
+  'customerStack',
+  'storageGateway',
 ];
 const MAX_TIMEOUT_MS = 3_600_000;
 
@@ -103,6 +133,77 @@ function parseSpec(name: string, raw: unknown, problems: string[]): CommandSpec 
     return undefined;
   }
   return { argv: argv as readonly string[], ...(timeoutMs !== undefined && { timeoutMs }) };
+}
+
+const CUSTOMER_KEYS = [
+  'size',
+  'databaseHost',
+  'databasePort',
+  's3Region',
+  's3Endpoint',
+  'gatewayAddress',
+  'gatewayRegion',
+  'mediaAddress',
+];
+const CUSTOMER_SIZES: readonly string[] = ['small', 'standard', 'large'];
+const MAX_PORT = 65535;
+const isFilledText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+/** An `https://` origin with no path and no trailing slash: the form the gateway and media addresses take. */
+const isBareHttpsOrigin = (v: unknown): v is string =>
+  typeof v === 'string' && /^https:\/\/[^/\s]+$/.test(v);
+
+/** Checks each customer stack fact and names every one that is not usable; a misspelt key is refused too. */
+function parseCustomerStack(raw: unknown, problems: string[]): CustomerStack | undefined {
+  if (!isRecord(raw)) {
+    problems.push('customerStack is not an object');
+    return undefined;
+  }
+  const extra = Object.keys(raw).filter((k) => !CUSTOMER_KEYS.includes(k));
+  if (extra.length > 0) problems.push(`customerStack has unknown keys: ${extra.join(', ')}`);
+  const before = problems.length;
+  const size = raw['size'];
+  const databaseHost = raw['databaseHost'];
+  const databasePort = raw['databasePort'];
+  const s3Region = raw['s3Region'];
+  const s3Endpoint = raw['s3Endpoint'];
+  const gatewayAddress = raw['gatewayAddress'];
+  const gatewayRegion = raw['gatewayRegion'];
+  const mediaAddress = raw['mediaAddress'];
+  if (gatewayAddress !== undefined && !isBareHttpsOrigin(gatewayAddress)) {
+    problems.push('customerStack.gatewayAddress is not an https:// address with no path');
+  }
+  if (gatewayRegion !== undefined && !isFilledText(gatewayRegion)) {
+    problems.push('customerStack.gatewayRegion is not text');
+  }
+  if (mediaAddress !== undefined && !isBareHttpsOrigin(mediaAddress)) {
+    problems.push('customerStack.mediaAddress is not an https:// address with no path');
+  }
+  if (typeof size !== 'string' || !CUSTOMER_SIZES.includes(size)) {
+    problems.push('customerStack.size is not small, standard or large');
+  }
+  if (!isFilledText(databaseHost)) problems.push('customerStack.databaseHost is not text');
+  if (!(isWhole(databasePort) && databasePort >= 1 && databasePort <= MAX_PORT)) {
+    problems.push(`customerStack.databasePort is not a whole number from 1 to ${MAX_PORT}`);
+  }
+  if (!isFilledText(s3Region)) problems.push('customerStack.s3Region is not text');
+  if (
+    typeof s3Endpoint !== 'string' ||
+    !/^https:\/\/\S+$/.test(s3Endpoint) ||
+    s3Endpoint.endsWith('/')
+  ) {
+    problems.push('customerStack.s3Endpoint is not an https:// address without a trailing slash');
+  }
+  if (problems.length > before) return undefined;
+  return {
+    size: size as StackSize,
+    databaseHost: databaseHost as string,
+    databasePort: databasePort as number,
+    s3Region: s3Region as string,
+    s3Endpoint: s3Endpoint as string,
+    ...(gatewayAddress !== undefined && { gatewayAddress: gatewayAddress as string }),
+    ...(gatewayRegion !== undefined && { gatewayRegion: gatewayRegion as string }),
+    ...(mediaAddress !== undefined && { mediaAddress: mediaAddress as string }),
+  };
 }
 
 /** Refuses anything it does not know: a misspelt key is a mistake to name, not a setting to ignore. */
@@ -177,6 +278,20 @@ export function parseRunConfig(value: unknown): RunConfig {
       ? parseEdgeEntry(rawEdge, ssh.transport, problems)
       : undefined;
 
+  // The customer's stack facts: with the database source they are what the register does not hold,
+  // and a configured sshEntry cannot build a stack without them. Absent for the file source.
+  const rawCustomer = value['customerStack'];
+  if (source !== 'database' && rawCustomer !== undefined) {
+    problems.push('customerStack is only used when source is "database"');
+  }
+  if (source === 'database' && ssh !== undefined && rawCustomer === undefined) {
+    problems.push('customerStack is required with source "database" and sshEntry');
+  }
+  const customerStack =
+    source === 'database' && rawCustomer !== undefined
+      ? parseCustomerStack(rawCustomer, problems)
+      : undefined;
+
   const backupEnrolDir = value['backupEnrolDir'];
   if (backupEnrolDir !== undefined && !isAbsolutePath(backupEnrolDir)) {
     problems.push('backupEnrolDir is not an absolute path');
@@ -210,6 +325,17 @@ export function parseRunConfig(value: unknown): RunConfig {
       ? undefined
       : parsePromotionConfig(value['promotion'], problems);
 
+  const rawGateway = value['storageGateway'];
+  const gateway =
+    rawGateway === undefined ? undefined : parseStorageGatewayConfig(rawGateway, problems);
+  if (gateway !== undefined && db === undefined) {
+    problems.push('storageGateway needs dbEntry: its hand-over directory holds the gateway copies');
+  }
+
+  if (gateway !== undefined && ssh === undefined)
+    problems.push(
+      'storageGateway needs sshEntry: the app host is asked whether a site already has its secrets before a media key is minted'
+    );
   if (promotion !== undefined && ssh === undefined)
     problems.push('promotion needs sshEntry: the tenant host is reached through it');
 
@@ -229,5 +355,7 @@ export function parseRunConfig(value: unknown): RunConfig {
     ...(retry !== undefined && { retry }),
     ...(reportTimeoutMs !== undefined && { reportTimeoutMs: reportTimeoutMs as number }),
     ...(promotion !== undefined && { promotion }),
+    ...(customerStack !== undefined && { customerStack }),
+    ...(gateway !== undefined && { storageGateway: gateway }),
   };
 }

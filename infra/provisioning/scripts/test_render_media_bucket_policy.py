@@ -576,5 +576,32 @@ class TestTheStrangerCatchAll(unittest.TestCase):
         )
 
 
+MEDIA_TS = pathlib.Path(__file__).resolve().parents[3] / "infra" / "tenant" / "media.ts"
+# The one line in the component that names the prefix, in this exact form.
+TS_PREFIX_RE = re.compile(r"^export const MEDIA_BUCKET_PREFIX = '([^']*)';", re.MULTILINE)
+
+
+class TestPrefixAgreesWithTheComponent(unittest.TestCase):
+    """The component's container writes into the bucket this script creates. A
+    prefix that differs between the two puts a tenant's media in a bucket
+    nothing else creates, so the literal is read from the TypeScript source."""
+
+    def test_the_prefix_in_media_ts_is_the_one_this_script_uses(self) -> None:
+        text = MEDIA_TS.read_text(encoding="utf-8")
+        found = TS_PREFIX_RE.findall(text)
+        self.assertEqual(
+            len(found),
+            1,
+            f"{MEDIA_TS} has {len(found)} lines of the form "
+            "`export const MEDIA_BUCKET_PREFIX = '...';` (expected exactly 1); "
+            "render-media-bucket-policy.py cannot be compared with it",
+        )
+        self.assertEqual(
+            found[0],
+            policy_module.MEDIA_BUCKET_PREFIX,
+            f"{MEDIA_TS} and render-media-bucket-policy.py disagree on the media bucket prefix",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

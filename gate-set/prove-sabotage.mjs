@@ -14,24 +14,7 @@ const TESTS = ['gate-set.test.mjs', 'gates.test.mjs'].map((file) => path.join(HE
 // [label, file, text that must be there, what replaces it]
 export const CASES = [
   // The six gates: each one's verdict forced green.
-  [
-    'overlay-check/drift-ignored',
-    'gates.mjs',
-    "return { ok: problems.length === 0, detail: problems.join('; ') };",
-    "return { ok: true, detail: problems.join('; ') };",
-  ],
-  [
-    'overlay-check/bytes-not-compared',
-    'gates.mjs',
-    'else if (found !== overlay.expected)',
-    'else if (false)',
-  ],
-  [
-    'overlay-check/sha256sum-failure-ignored',
-    'gates.mjs',
-    'if (overlayRun.code !== 0) {',
-    'if (false) {',
-  ],
+  ['core-untouched/exit-ignored', 'gates.mjs', 'ok: coreRun.code === 0', 'ok: true'],
   ['smoke/exit-ignored', 'gates.mjs', 'ok: smokeRun.code === 0', 'ok: true'],
   [
     'storage/guard-test-ignored',

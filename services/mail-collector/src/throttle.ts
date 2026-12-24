@@ -126,26 +126,27 @@ export function createThrottle(opts: ThrottleOptions): Throttle {
     },
     waitForToken(signal?: AbortSignal): Promise<void> {
       return new Promise((resolve, reject) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        // One listener for the whole wait, removed when the wait ends: the
+        // signal may live as long as the process.
+        const onAbort = (): void => {
+          clearTimeout(timer);
+          reject(signal?.reason ?? new Error('waitForToken aborted'));
+        };
         const attempt = (): void => {
-          if (signal?.aborted) {
-            reject(signal.reason ?? new Error('waitForToken aborted'));
-            return;
-          }
           reload();
           if (tryTake()) {
+            signal?.removeEventListener('abort', onAbort);
             resolve();
             return;
           }
-          const timer = setTimeout(attempt, POLL_INTERVAL_MS);
-          signal?.addEventListener(
-            'abort',
-            () => {
-              clearTimeout(timer);
-              reject(signal.reason ?? new Error('waitForToken aborted'));
-            },
-            { once: true }
-          );
+          timer = setTimeout(attempt, POLL_INTERVAL_MS);
         };
+        if (signal?.aborted) {
+          onAbort();
+          return;
+        }
+        signal?.addEventListener('abort', onAbort, { once: true });
         attempt();
       });
     },

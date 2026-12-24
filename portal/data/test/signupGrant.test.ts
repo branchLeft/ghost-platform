@@ -79,3 +79,29 @@ describe('the sign-up function grant', () => {
     expect(catchUpGrantStatements(acceptSignup(), [MIGRATION], created, NAMES)).toEqual([]);
   });
 });
+
+describe('the grant on the sign-up that takes the customer’s words', () => {
+  const WITH_WORDS =
+    'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
+  const SITE_WORDS = '0036_signup_site_words';
+  const object = manifest(MAJOR, 'portal').find((o) => o.identity === WITH_WORDS);
+
+  it('gives EXECUTE to the prospect role alone, by the migration that creates the function', () => {
+    if (object === undefined) throw new Error('the four-argument accept_signup is not listed');
+    expect(object.since).toBe(SITE_WORDS);
+    expect(object.added ?? []).toEqual([]);
+    const statements = grantStatements(object, NAMES, MAJOR);
+    expect(statements).toHaveLength(2);
+    const [taken = '', given = ''] = statements;
+    expect(taken.startsWith('REVOKE ALL ')).toBe(true);
+    expect(taken.endsWith(` ON FUNCTION ${WITH_WORDS} FROM PUBLIC`)).toBe(true);
+    expect(given.startsWith('GRANT EXECUTE ')).toBe(true);
+    expect(given.endsWith(` ON FUNCTION ${WITH_WORDS} TO ${ident(NAMES.prospectRole)}`)).toBe(true);
+  });
+
+  it('leaves the two-argument form in place for the release in service', () => {
+    expect(grantsAt(acceptSignup(), [MIGRATION, SITE_WORDS])).toEqual([
+      { grantee: 'prospectRole', privileges: ['EXECUTE'] },
+    ]);
+  });
+});

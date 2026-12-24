@@ -27,7 +27,7 @@ export interface OidcClient {
   readonly clientId: string;
   readonly projectId: string;
   readonly redirectUri: string;
-  /** Scopes added to the defaults. The front door asks for `email`, the claim its verified address comes from. */
+  /** Scopes added to the defaults. A customer's sign-in asks for `email`, without which the sign-in service gives no address. */
   readonly extraScopes?: readonly string[];
 }
 

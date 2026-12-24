@@ -214,4 +214,29 @@ describe('loadConfig', () => {
       );
     });
   });
+
+  describe('the trial page setting', () => {
+    it('is absent by default, and passed through when it is a good address', () => {
+      expect(load({ ...base, GATE_TRUSTED_PROXIES: EDGE }).trialPageUrl).toBeUndefined();
+      const set = load({
+        ...base,
+        GATE_TRUSTED_PROXIES: EDGE,
+        GATE_TRIAL_PAGE_URL: 'https://portal.example/trial',
+      });
+      expect(set.trialPageUrl).toBe('https://portal.example/trial');
+    });
+
+    it('refuses to start on a bad address, naming the setting and not its value', () => {
+      const bad = 'http://owner:secret@portal.example/trial';
+      let message = '';
+      try {
+        load({ ...base, GATE_TRUSTED_PROXIES: EDGE, GATE_TRIAL_PAGE_URL: bad });
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+      expect(message).toContain('GATE_TRIAL_PAGE_URL');
+      expect(message).not.toContain('secret');
+      expect(message).not.toContain(bad);
+    });
+  });
 });

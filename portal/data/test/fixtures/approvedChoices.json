@@ -1,0 +1,41 @@
+{
+  "outletTypes": ["Local news", "Another kind of publication"],
+  "themes": [
+    "Casper",
+    "Source",
+    "London",
+    "Ruby",
+    "Edition",
+    "Digest",
+    "Bulletin",
+    "Journal",
+    "Headline",
+    "Solo",
+    "Episode",
+    "Starter"
+  ],
+  "fonts": [
+    "Inter",
+    "Lora",
+    "EB Garamond",
+    "Mulish",
+    "JetBrains Mono",
+    "Source Serif 4",
+    "IBM Plex Sans",
+    "IBM Plex Serif",
+    "IBM Plex Mono",
+    "Space Grotesk"
+  ],
+  "platforms": [
+    "WordPress",
+    "Substack",
+    "Squarespace",
+    "Wix",
+    "Medium",
+    "Mailchimp",
+    "beehiiv",
+    "Blogger",
+    "Drupal",
+    "Another platform"
+  ]
+}

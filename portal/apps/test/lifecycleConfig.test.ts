@@ -115,6 +115,14 @@ describe('a valid environment', () => {
     );
     expect(config.brokerUrl).toBe('https://broker.example.org');
   });
+
+  it.each(['hello@example.org', 'hello@EXAMPLE.org'])(
+    'takes the sender %s for another login of the same mail domain, and keeps both',
+    (sender) => {
+      const { smtp } = loadLifecycleConfig({ ...VALID, [V.smtpSender]: sender }, files().read);
+      expect({ user: smtp.user, sender: smtp.sender }).toEqual({ user: SENDER, sender });
+    }
+  );
 });
 
 describe('anything missing or malformed is refused, naming the variable and no value', () => {
@@ -184,12 +192,15 @@ describe('anything missing or malformed is refused, naming the variable and no v
     }
   );
 
-  it('refuses a sender that is not the account that logs in, naming both', () => {
-    expect(failure({ ...VALID, [V.smtpSender]: 'other@example.org' }).variables).toEqual([
-      V.smtpSender,
-      V.smtpUser,
-    ]);
-  });
+  it.each(['sender@example.com', 'sender@mail.example.org', 'sender@notexample.org'])(
+    'refuses the sender %s, outside the mail domain of the login, naming both',
+    (sender) => {
+      expect(failure({ ...VALID, [V.smtpSender]: sender }).variables).toEqual([
+        V.smtpSender,
+        V.smtpUser,
+      ]);
+    }
+  );
 
   it('names every bad variable at once, once each', () => {
     const error = failure({ ...VALID, [V.slots]: '9', [V.stateDir]: 'x', [V.smtpPort]: '0' });

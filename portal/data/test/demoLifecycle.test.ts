@@ -402,8 +402,8 @@ describe('the lease: seven days from the database clock, on entry to PROVISIONIN
   });
 });
 
-describe('the extension: the end moves by 14 days and nothing else', () => {
-  it('adds 14 days to the end of the term, leaving the issue time and every earlier row as they were', async () => {
+describe('the extension: the end moves by 7 days and nothing else', () => {
+  it('adds 7 days to the end of the term, leaving the issue time and every earlier row as they were', async () => {
     const demoId = await walk(['CLAIMED']);
     await provisioner.allocateHostname(demoId);
     await provisioner.transition(demoId, 'PROVISIONING');
@@ -435,10 +435,10 @@ describe('the extension: the end moves by 14 days and nothing else', () => {
     expect(after.at(-1)).toMatchObject({
       to_state: 'EXTENDED',
       from_state: 'LIVE',
-      extension_days: 14,
+      extension_days: 7,
     });
     expect(await endShiftSeconds(fx.adminDb, demoId, before.length, before.length + 1)).toBe(
-      14 * 24 * 3600
+      7 * 24 * 3600
     );
     expect(event.toState).toBe('EXTENDED');
     // The register row is untouched.
@@ -461,7 +461,7 @@ describe('the extension: the end moves by 14 days and nothing else', () => {
     expect([event.fromState, event.toState, event.extensionDays]).toEqual([
       'EXPIRING',
       'EXTENDED',
-      14,
+      7,
     ]);
   });
 
@@ -507,7 +507,7 @@ describe('the extension: the end moves by 14 days and nothing else', () => {
       leaseIssuedAt: live.leaseIssuedAt,
       leaseEndsAt: live.leaseEndsAt,
     };
-    expect(await refusal(plant({ ...expiring, extensionDays: 14 }))).toMatchObject({
+    expect(await refusal(plant({ ...expiring, extensionDays: 7 }))).toMatchObject({
       constraint: 'demo_state_event_extension_only_extended',
     });
     expect(await refusal(plant({ ...expiring, extensionDays: -1 }))).toMatchObject({
@@ -611,7 +611,7 @@ describe('a rebuild of an extended demo', () => {
       expect(row.extension_days).toBe(0);
     }
     expect(returned.toState).toBe('EXTENDED');
-    // Seven days plus the one extension of fourteen, from the same issue time as before the rebuild.
+    // Seven days plus the one extension of seven, from the same issue time as before the rebuild.
     expect(
       await secondsBetween(
         fx.adminDb,
@@ -620,7 +620,7 @@ describe('a rebuild of an extended demo', () => {
         demoStateEvent.leaseIssuedAt,
         demoStateEvent.leaseEndsAt
       )
-    ).toBe(21 * 24 * 3600);
+    ).toBe(14 * 24 * 3600);
     expect(await provisioner.hostname(demoId)).toBe(label);
   });
 
@@ -637,11 +637,11 @@ describe('a rebuild of an extended demo', () => {
     expect(await reachedState(demoId)).toBe('EXTENDED');
   });
 
-  it('keeps the extended end when the rebuild is started late, on day 20 of 21', async () => {
+  it('keeps the extended end when the rebuild is started late, on day 13 of 14', async () => {
     const demoId = randomUUID();
-    const issued = new Date(Date.now() - 20 * 24 * HOUR);
+    const issued = new Date(Date.now() - 13 * 24 * HOUR);
     const liveEnds = new Date(issued.getTime() + 168 * HOUR);
-    const extendedEnds = new Date(liveEnds.getTime() + 14 * 24 * HOUR);
+    const extendedEnds = new Date(liveEnds.getTime() + 7 * 24 * HOUR);
     await plant({ demoId, sequence: 1, toState: 'VERIFIED' });
     await plant({
       demoId,
@@ -677,7 +677,7 @@ describe('a rebuild of an extended demo', () => {
       toState: 'EXTENDED',
       leaseIssuedAt: issued,
       leaseEndsAt: extendedEnds,
-      extensionDays: 14,
+      extensionDays: 7,
     });
     const before = (await storedRows(demoId)).at(-1)!;
     await provisioner.transition(demoId, 'REBUILDING');

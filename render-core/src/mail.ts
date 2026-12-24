@@ -8,8 +8,15 @@ import type { TenantUid } from './brand.js';
 import type { MailRoute, MailSpec, SendingIdentitySpec } from './descriptor.js';
 import type { ZoneConfig } from './validate.js';
 
+/**
+ * The one list of sending targets. The `MailRoute` type in descriptor.ts is each
+ * value in it, so a route cannot be in the type and missing from the list, or
+ * the other way round.
+ */
+export const MAIL_ROUTE_VALUES = ['mx1', 'sweego'] as const;
+
 /** Every value `mail.route.primary` may take; anything else is refused by `validate()`. */
-export const MAIL_ROUTES: readonly MailRoute[] = ['mx1', 'sweego'];
+export const MAIL_ROUTES: readonly MailRoute[] = MAIL_ROUTE_VALUES;
 
 /** The most a tenant's `mail.route.sweegoAllowance` may be: a sanity ceiling, not a plan size. */
 export const MAX_SWEEGO_ALLOWANCE = 100_000_000;

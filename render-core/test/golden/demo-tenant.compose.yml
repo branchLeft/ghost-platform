@@ -43,6 +43,8 @@ services:
       - '10.20.1.201:8101:2368'
     environment:
       url: 'https://demo-tenant.sites.publicpress.co.uk'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'mysql'
       database__connection__host: '10.20.1.200'
       database__connection__port: 3306
@@ -96,6 +98,7 @@ services:
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
       privacy__useGravatar: false
+      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
       database__connection__password: '${GHOST_DB_PASSWORD:?set GHOST_DB_PASSWORD in /etc/branchleft/demo-tenant.env}'
       storage__images__wrappedConfig__accessKeyId: '${GHOST_S3_ACCESS_KEY_ID:?set GHOST_S3_ACCESS_KEY_ID in /etc/branchleft/demo-tenant.env}'
@@ -153,6 +156,8 @@ services:
       - '10.20.1.201:8102:2368'
     environment:
       url: 'https://demo-tenant.sites.publicpress.co.uk'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'mysql'
       database__connection__host: '10.20.1.200'
       database__connection__port: 3306
@@ -206,6 +211,7 @@ services:
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
       privacy__useGravatar: false
+      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
       database__connection__password: '${GHOST_DB_PASSWORD:?set GHOST_DB_PASSWORD in /etc/branchleft/demo-tenant.env}'
       storage__images__wrappedConfig__accessKeyId: '${GHOST_S3_ACCESS_KEY_ID:?set GHOST_S3_ACCESS_KEY_ID in /etc/branchleft/demo-tenant.env}'

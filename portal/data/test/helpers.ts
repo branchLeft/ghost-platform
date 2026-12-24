@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
@@ -6,6 +6,8 @@ import { parseApproval } from '../src/approvals.js';
 import { recordApprovalIn } from '../src/approvalWrite.js';
 import { connect, type PortalDb, type Tx } from '../src/db.js';
 import { migrateSchema } from '../src/migrate.js';
+import { ProspectDb } from '../src/prospect/index.js';
+import { ProvisionerDb } from '../src/provisioner/index.js';
 import { account, tenantRegister } from '../src/schema.js';
 import { connectionOptions, provisionPortal } from '../provision/provisionPortal.js';
 import { scramVerifier } from '../provision/scram.js';
@@ -23,6 +25,7 @@ const PROSPECT_LOGIN = 'portal_test_prospect_login';
 export const CONTROLLER_LOGIN = 'portal_test_controller_login';
 const DOCUMENTS_READER_LOGIN = 'portal_test_documents_reader_login';
 export const PROVISIONING_API_LOGIN = 'portal_test_provisioning_api_login';
+export const PROVISIONING_API_ROLE = 'portal_provisioning_api';
 const MIGRATOR_LOGIN = 'portal_test_migrator_login';
 const DUAL_LOGIN = 'portal_test_dual_login';
 export const LOGIN_PASSWORD = 'test-only-not-a-secret';
@@ -49,7 +52,7 @@ export interface Fixture {
   controller: pg.Pool;
   /** Connected as a login that is a member of `portal_documents_reader` alone. */
   documentsReader: pg.Pool;
-  /** Connected as the provisioning API's login, a member of `portal_controller` alone. */
+  /** Connected as the provisioning API's login, a member of `portal_provisioning_api` alone (read-only). */
   provisioningApi: pg.Pool;
   /** A login that holds both roles and can itself bypass row-level policies. */
   dual: pg.Pool;
@@ -109,6 +112,103 @@ export async function nameTenant(fx: Fixture, tenantId: string, name: string): P
     .where(eq(tenantRegister.tenantId, tenantId));
 }
 
+/** The tenant that holds a name in the register. */
+export async function tenantNamed(fx: Fixture, name: string): Promise<string> {
+  const [row] = await fx.adminDb
+    .select({ tenantId: tenantRegister.tenantId })
+    .from(tenantRegister)
+    .where(eq(tenantRegister.tenantName, name));
+  if (row === undefined) throw new Error(`no tenant is named ${name}`);
+  return row.tenantId;
+}
+
+/** Replaces a sign-up's mark with an erased one, as erasure does, so it matches no person. */
+export async function markErased(fx: Fixture, tenantId: string): Promise<void> {
+  const mine = eq(tenantRegister.tenantId, tenantId);
+  const [row] = await fx.adminDb
+    .select({ mark: tenantRegister.zitadelOrgId })
+    .from(tenantRegister)
+    .where(mine);
+  if (!row?.mark.startsWith('pending:')) throw new Error('the tenant holds no sign-up mark');
+  await fx.adminDb
+    .update(tenantRegister)
+    .set({ zitadelOrgId: row.mark.replace('pending:', 'erased:') })
+    .where(mine);
+}
+
+/**
+ * Links a tenant a test registered directly to a trial of its own, as the database links a
+ * sign-up to the prospect's live demo: an approval promotes that trial. Returns the trial's id.
+ * A test of the link itself goes through the production writers instead (`signUpFromTrial`).
+ */
+export async function linkTrial(fx: Fixture, tenantId: string): Promise<string> {
+  const { demoId } = await new ProspectDb(fx.prospect).submit(trialRequest(`trial-${tenantId}`));
+  await fx.adminDb
+    .update(tenantRegister)
+    .set({ demoId })
+    .where(eq(tenantRegister.tenantId, tenantId));
+  return demoId;
+}
+
+/** Makes the fixture's demo slot what a prospect is after signing up: a `REAL` tenant with a trial. */
+export async function afterSignUp(fx: Fixture, tenantId: string): Promise<string> {
+  await fx.adminDb
+    .update(tenantRegister)
+    .set({ kind: 'REAL' })
+    .where(eq(tenantRegister.tenantId, tenantId));
+  return linkTrial(fx, tenantId);
+}
+
+export const trialRequest = (verifiedSubject: string) => ({
+  verifiedSubject,
+  verifiedAddress: `${randomUUID()}@example.invalid`,
+  publicationName: 'PUBLICATION_NAME',
+  newToGhost: false,
+  outletType: 'local-news',
+  consentWording: 'CONSENT_CONTACT_WORDING',
+  explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
+});
+
+/**
+ * A customer made the way the product makes one, with nothing handed in: the prospect's login
+ * records the request, the lifecycle worker's login brings the demo to LIVE in `slot` (and on to
+ * EXTENDED, if asked), and the same verified subject signs up under `name`. The link between the
+ * two is the database's own.
+ */
+export async function signUpFromTrial(
+  fx: Fixture,
+  slot: number,
+  name: string,
+  subject = `subject-${randomUUID()}`,
+  trial: 'LIVE' | 'EXTENDED' = 'LIVE'
+): Promise<{
+  readonly tenantId: string;
+  readonly demoId: string;
+  readonly label: string;
+  /** The person's own sign-in: what they signed up as, and sign in to the portal as. */
+  readonly subject: string;
+}> {
+  const prospect = new ProspectDb(fx.prospect);
+  const provisioner = new ProvisionerDb(fx.provisioner);
+  const { demoId } = await prospect.submit(trialRequest(subject));
+  await provisioner.beginDemo(demoId);
+  await provisioner.transition(demoId, 'CLAIMED');
+  const label = await provisioner.allocateHostname(demoId);
+  await provisioner.transition(demoId, 'PROVISIONING');
+  await provisioner.bindSlot(demoId, slot);
+  await provisioner.transition(demoId, 'LIVE');
+  if (trial === 'EXTENDED') await provisioner.extend(demoId);
+  await prospect.signUp(subject, name);
+  const [row] = await fx.adminDb
+    .select({ tenantId: tenantRegister.tenantId, demoId: tenantRegister.demoId })
+    .from(tenantRegister)
+    .where(eq(tenantRegister.tenantName, name));
+  if (row === undefined || row.demoId !== demoId) {
+    throw new Error('the sign-up was not linked to its trial');
+  }
+  return { tenantId: row.tenantId, demoId, label, subject };
+}
+
 /** The deepest message in an error's cause chain: the database's own, under the ORM's wrapper. */
 export function rootMessage(error: unknown): string {
   let current = error as { message?: string; cause?: unknown };
@@ -151,6 +251,11 @@ export function testPool(database: string, user?: string, password?: string, max
 }
 
 const FIXTURE_MIGRATIONS = fileURLToPath(new URL('./drizzle/', import.meta.url));
+
+/** An empty database on the test server, for a test that builds its own schema state. The caller drops it. */
+export async function createDatabase(admin: pg.Pool, name: string): Promise<void> {
+  await admin.query(`CREATE DATABASE "${name}"`);
+}
 
 /** Retries: `Pool.end()` resolves before the server has seen every socket close. */
 export async function dropDatabase(admin: pg.Pool, name: string): Promise<void> {

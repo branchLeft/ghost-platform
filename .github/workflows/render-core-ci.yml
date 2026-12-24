@@ -20,6 +20,8 @@ on:
       - '.github/workflows/render-core-release.yml'
       - 'scripts/render_core_release_tag.py'
       - 'scripts/test_render_core_release_tag.py'
+      - 'scripts/release_commit.py'
+      - 'scripts/test_release_commit.py'
   # A pull request starts this only when its diff touches something the job
   # reads: the package, and infra/tenant/naming.ts, which a unit test parses to
   # check the reserved-name lists agree. A push to main starts it on the same
@@ -34,6 +36,8 @@ on:
       - '.github/workflows/render-core-release.yml'
       - 'scripts/render_core_release_tag.py'
       - 'scripts/test_render_core_release_tag.py'
+      - 'scripts/release_commit.py'
+      - 'scripts/test_release_commit.py'
   # A weekly run of the whole tree is the backstop for a read the path lists
   # above miss.
   schedule:
@@ -117,6 +121,7 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3
           python3 -m unittest scripts/test_render_core_release_tag.py -v
+          python3 -m unittest scripts/test_release_commit.py -v
 
       - name: Require a changeset for render-core changes
         env:

@@ -1,0 +1,89 @@
+{
+  "check_suites": [
+    {
+      "app": { "slug": "claude" },
+      "conclusion": null,
+      "id": 137638597895,
+      "latest_check_runs_count": 0,
+      "status": "queued"
+    },
+    {
+      "app": { "slug": "github-actions" },
+      "conclusion": "success",
+      "id": 137638771362,
+      "latest_check_runs_count": 1,
+      "status": "completed"
+    },
+    {
+      "app": { "slug": "github-actions" },
+      "conclusion": "success",
+      "id": 137638771384,
+      "latest_check_runs_count": 1,
+      "status": "completed"
+    },
+    {
+      "app": { "slug": "github-actions" },
+      "conclusion": "success",
+      "id": 137638771385,
+      "latest_check_runs_count": 1,
+      "status": "completed"
+    },
+    {
+      "app": { "slug": "github-actions" },
+      "conclusion": "success",
+      "id": 137638771394,
+      "latest_check_runs_count": 4,
+      "status": "completed"
+    },
+    {
+      "app": { "slug": "github-actions" },
+      "conclusion": "success",
+      "id": 137638771507,
+      "latest_check_runs_count": 1,
+      "status": "completed"
+    },
+    {
+      "app": { "slug": "github-actions" },
+      "conclusion": "success",
+      "id": 137638771697,
+      "latest_check_runs_count": 2,
+      "status": "completed"
+    },
+    {
+      "app": { "slug": "github-actions" },
+      "conclusion": "success",
+      "id": 137638771730,
+      "latest_check_runs_count": 3,
+      "status": "completed"
+    },
+    {
+      "app": { "slug": "github-actions" },
+      "conclusion": "success",
+      "id": 137638772695,
+      "latest_check_runs_count": 1,
+      "status": "completed"
+    },
+    {
+      "app": { "slug": "github-actions" },
+      "conclusion": "success",
+      "id": 137638773067,
+      "latest_check_runs_count": 3,
+      "status": "completed"
+    },
+    {
+      "app": { "slug": "github-actions" },
+      "conclusion": "success",
+      "id": 137638773254,
+      "latest_check_runs_count": 1,
+      "status": "completed"
+    },
+    {
+      "app": { "slug": "github-advanced-security" },
+      "conclusion": "success",
+      "id": 137642833309,
+      "latest_check_runs_count": 1,
+      "status": "completed"
+    }
+  ],
+  "total_count": 12
+}
