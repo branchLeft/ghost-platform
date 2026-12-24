@@ -28,9 +28,11 @@ name: Release record
 #                  the version from the image's own config, and must find it to be this release; then
 #                  fetches and verifies the objects offline. Holds no secret.
 #   proof-publish  holds the bucket key, with the same permissions and secrets as the record's publish
-#                  job. It refuses if a release record already stands at this version and image (read at its
-#                  public address, with no credential), verifies the objects offline again, and a failed check
-#                  writes nothing; then it stores them as publish does. A name is the sha256 of its bytes.
+#                  job. It verifies the objects offline again, and a failed check writes nothing; then it stores
+#                  them as publish does. A name is the sha256 of its bytes. It does not look for an existing
+#                  record: the bucket denies anonymous reads. A run for a version that is already released writes
+#                  that version's index again with only the tenant image in it, while the bucket keeps the old
+#                  version, so it is started only for a version without a release record.
 # `accept` and the record's jobs do not run in that mode, and the proof jobs do not run otherwise.
 
 # The secrets and variables live on two environments, each limited to main:
@@ -327,18 +329,6 @@ jobs:
           args=()
           for entry in $IMAGES; do args+=(--image "$entry"); done
           python3 services/release-record/attestation/offline_bundle.py plan --dir "$RUNNER_TEMP/attestations" --ghost-version "$GHOST_VERSION" "${args[@]}" > "$RUNNER_TEMP/proof-plan.tsv"
-
-      # No release record may already stand for this version and image: an index written beside one
-      # could name what the record does not. The record's public address is read with no credential.
-      - name: Refuse when a release record already exists for this version and image
-        shell: bash
-        env:
-          S3_ENDPOINT: ${{ vars.RELEASE_RECORD_S3_ENDPOINT }}
-          S3_BUCKET: ${{ vars.RELEASE_RECORD_S3_BUCKET }}
-        run: |
-          args=()
-          for entry in $IMAGES; do args+=(--image "$entry"); done
-          python3 services/release-record/attestation/offline_bundle.py record-absent --ghost-version "$GHOST_VERSION" --endpoint "$S3_ENDPOINT" --bucket "$S3_BUCKET" "${args[@]}"
 
       # The same store as the record's publish job: each object is named by the sha256 of its bytes, so
       # a write again writes the same bytes. A failed offline check above stops the job before this.

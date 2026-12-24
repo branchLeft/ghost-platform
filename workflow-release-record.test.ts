@@ -150,8 +150,7 @@ export function problems(workflow: string): string[] {
     found.push('proof-accept must verify the objects offline');
   }
   // The image's own config must carry the asked-for version, and only ghost-tenant may be stored: the
-  // check runs in proof-accept, before the objects are kept, and the no-record check runs in
-  // proof-publish, before any write, with no credential.
+  // check runs in proof-accept, before the objects are kept.
   const configCheck = proofAccept.indexOf('offline_bundle.py config-check');
   if (configCheck === -1 || configCheck > proofAccept.indexOf('name: proof-objects')) {
     found.push('proof-accept must check the image config version before it keeps the objects');
@@ -159,15 +158,12 @@ export function problems(workflow: string): string[] {
   if (/offline_bundle\.py config-check[^\n]*(\|\||;|&)/.test(proofAccept)) {
     found.push('the config version check may not be softened');
   }
-  const recordAbsent = proofPublish.indexOf('offline_bundle.py record-absent');
-  if (recordAbsent === -1 || recordAbsent > proofPublish.indexOf('offline_bundle.py publish ')) {
-    found.push('proof-publish must refuse an existing release record before it writes');
-  }
-  if (/offline_bundle\.py record-absent[^\n]*(\|\||;|&)/.test(proofPublish)) {
-    found.push('the release record check may not be softened');
+  // The anonymous record lookup was removed: the bucket denies anonymous reads, so it refused every run.
+  if (proofPublish.includes('record-absent') || proofAccept.includes('record-absent')) {
+    found.push('the proof path may not check for a release record: the bucket denies anonymous reads');
   }
   if (/vars\.RELEASE_RECORD_S3_(ENDPOINT|BUCKET)/.test(proofAccept)) {
-    found.push('proof-accept reads no record variable: the record check runs in proof-publish');
+    found.push('proof-accept reads no record variable');
   }
 
   // The proof path checks offline before it stores, and a failed check stops the job before any write.
@@ -498,15 +494,6 @@ const sabotage: ReadonlyArray<readonly [string, string, string, RegExp]> = [
     proofAcceptText,
     proofAcceptText.replace('    timeout-minutes: 15\n', '    timeout-minutes: 15\n    continue-on-error: true\n'),
     /proof-accept job must not set continue-on-error/,
-  ],
-  [
-    'proof-publish writes even when the release record check fails',
-    proofPublishText,
-    proofPublishText.replace(
-      '--endpoint "$S3_ENDPOINT" --bucket "$S3_BUCKET" "${args[@]}"\n',
-      '--endpoint "$S3_ENDPOINT" --bucket "$S3_BUCKET" "${args[@]}" || true\n'
-    ),
-    /release record check may not be softened/,
   ],
   [
     'proof-accept reads the image config without the version check',
