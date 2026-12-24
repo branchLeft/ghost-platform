@@ -11,10 +11,12 @@ Scope: this classifies. It does not open PRs, move tenants, or change state.
 
 ## Range
 
-Migrations are read from `ghost/core/core/server/data/migrations/versions/<MAJOR.MINOR>/`
-at the target tag. A folder is in range when it lies between the pinned and
-target minor lines, both inclusive. See Open questions for why the lower bound is
-inclusive.
+Migrations are read from Ghost's `migrations/versions/<MAJOR.MINOR>/` directory at the
+target tag. Its path inside the tree moved between v6.65.0 and v6.78.0
+(`ghost/core/core/server/...` before, `ghost/core/server/...` after); `promote/` finds
+it, this package takes the directory it is given. A folder is in range when it lies
+between the pinned and target minor lines, both inclusive. See Open questions for why
+the lower bound is inclusive.
 
 ## How a file is read
 
@@ -35,9 +37,35 @@ The reader fails closed. A file routes to refusal (`consent`), with the reason b
 - it is over one million characters (`unclassified:too-large`).
 
 An identifier with any character outside ASCII, or one written with a unicode escape,
-routes to refusal as `unclassified:non-ascii-identifier`. A file that does not compile
-as a CommonJS module routes to refusal as `unclassified:syntax` (`vm.compileFunction`
+routes to refusal as `unclassified:non-ascii-identifier`. A `.js` file that does not
+compile as a CommonJS module routes to refusal as `unclassified:syntax` (`vm.compileFunction`
 parses it; nothing runs).
+
+### TypeScript (`.ts`)
+
+From v6.78.0 to v6.85.0 Ghost's migrations went from `.js` to `.ts`. A `.ts` file is
+read with its types removed by Node's own stripper, `module.stripTypeScriptTypes` in
+strip mode (`src/typescript.mjs`). No package is installed for it. The stripper refuses,
+and the file routes to refusal as `unclassified:ts-unsupported`, every form that cannot
+be removed without changing meaning: `enum`, `namespace`, parameter properties and
+`export =`. A `.ts` that is not TypeScript is `unclassified:syntax`. The stripped text
+has the same length, so every offset the rules read is the file's own.
+
+The stripped text is parsed as an ES module. Its forms are the ones the grammar takes
+for a `.js` file, plus the forms seen in Ghost's `.ts` migrations:
+
+- a static `import` of a known module (`import x from '…'`, `import * as x from '…'`,
+  `import { a } from '…'` where `a` is an allowlisted export), bound as its `require`
+  would be;
+- `export default <expression>`, the value of the module, as `module.exports =` is.
+
+Everything else is refused as before. Dynamic `import()`, re-exports, `export default`
+of a function or class, an import of a module not in `KNOWN_MODULES`, and a top-level
+`await` are all refused. A `.ts` file has no CommonJS compile check: its module form
+is what the grammar reads.
+
+A `.ts` that differs from its `.js` only in its names, its types and the module forms
+above is the same migration. See Release steps.
 
 The check on the tree is the same whatever the reader: the class hits are read from
 identifier nodes, the no-op rollback check from the `down` function's body, and the
@@ -172,9 +200,13 @@ rule, per class.
 
 The reader takes the tree as Ghost's runner loads it: every entry whose name does not
 start with a dot is a migration, whatever its extension, and a directory is loaded
-through its index file. So an entry in a version folder that is not a regular `.js`
-file (`.cjs`, `.ts`, `.JS`, no extension, a directory, a symbolic link) is an error,
-exit 1, as is a stray entry beside the version folders. A versions directory with no
+through its index file. So an entry in a version folder that is not a regular `.js` or
+`.ts` file (`.cjs`, `.mts`, `.JS`, no extension, a directory, a symbolic link) is an error,
+exit 1, as is a stray entry beside the version folders. The one exception is Ghost's
+`next` folder, which holds the next release's migrations while they are in development:
+it is skipped while it holds nothing but dot-entries (at v6.85.0, a `.gitkeep`), and
+refused, as a stray entry, once it holds anything else. Whether Ghost's runner loads
+an empty `next` is not verified here; that is the reason it is named as a residual. A versions directory with no
 version folder, and a range with no version folder in it, are errors too. An empty
 answer would otherwise read as fast-path.
 
@@ -194,9 +226,17 @@ restore of the pre-upgrade backup, and the step is forward-only.
 
 Each `<dir>` is Ghost's `migrations/versions` directory at that tag, oldest first. The
 first release is the pinned one; every later release is one step from the one before.
-Only migrations new in the step's target are read: a file counts as new when its path is
-absent from the previous tree, or its source differs. So a patch release that adds no
-migration is a reversible step, and an edited migration is read again.
+Only migrations new in the step's target are read. A migration is identified by its path
+without its extension. Within one kind (`.js` and `.js`, or `.ts` and `.ts`), a file is
+new when its source differs, so an edited migration is read again. Across a kind change
+(a `.js` in the previous tree, a `.ts` in the target), it is new only when the two trees
+are not equal: both are parsed, the `.ts` with its types removed, and then compared with
+positions, raw text and source type dropped; the `module.exports = X` and `export default X`
+forms are one node, and `const { a } = require(M)`, `import { a } from M`,
+`require(M).default` and `import X from M` are one binding each. Anything else must be
+the same tree. Two files for one migration (`x.js` and `x.ts` in one tree) are an error.
+So a patch release that adds no migration is a reversible step, and an edited migration
+is read again.
 
 Per step the output carries `class`, `majorBump`, `newFiles`, `forwardOnly` (each hit with
 its path, class and rule) and `unclassified` (new files the grammar refused, and

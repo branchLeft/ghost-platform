@@ -6,6 +6,7 @@
 
 import { compileFunction } from 'node:vm';
 import { checkGrammar, FLAG_KEY, parseModule } from './grammar.mjs';
+import { stripTypes, UNSUPPORTED } from './typescript.mjs';
 
 export { KNOWN_CALLS } from './allowlist.mjs';
 
@@ -315,7 +316,7 @@ function compiles(source) {
 
 // Classifies one migration source and never executes it. Returns the rule names
 // hit per class, and the reasons the fast-path grammar refused it.
-export function classifySource(source) {
+export function classifySource(source, kind = 'js') {
   const out = {
     irreversible: [],
     destructive: [],
@@ -324,18 +325,30 @@ export function classifySource(source) {
     schemaChange: [],
     unclassified: [],
   };
-  const text = String(source);
+  let text = String(source);
   if (text.length > MAX_SOURCE) {
     out.unclassified.push('too-large');
     return out;
   }
+  // A .ts file is read as the text Node's stripper leaves: the same length, so every
+  // offset the rules read is the file's own. Its module form is parsed as a module
+  // and has no CommonJS compile check (the grammar accepts only its import/export forms).
+  if (kind === 'ts') {
+    try {
+      text = stripTypes(text);
+    } catch (err) {
+      out.unclassified.push(err.code === UNSUPPORTED ? 'ts-unsupported' : 'syntax');
+      return out;
+    }
+  }
+  const isTs = kind === 'ts';
   let program;
   try {
-    program = parseModule(text);
+    program = isTs ? parseModule(text, { module: true }) : parseModule(text);
   } catch (err) {
     if (err instanceof RangeError) out.unclassified.push('nesting');
     else if (err instanceof SyntaxError)
-      out.unclassified.push(compiles(text) ? 'unparsable' : 'syntax');
+      out.unclassified.push(!isTs && compiles(text) ? 'unparsable' : 'syntax');
     else throw err;
     return out;
   }
@@ -362,7 +375,7 @@ export function classifySource(source) {
   }
   if (result.noopRollback) out.destructive.push('noop-rollback');
 
-  if (!compiles(text)) {
+  if (!isTs && !compiles(text)) {
     out.unclassified.push('syntax');
     return out;
   }
@@ -404,7 +417,7 @@ export function classifyRange({ from, to, migrations, folders }) {
     const line = parseFolder(m.folder);
     if (!inRange(line, f, t)) continue;
     filesInRange += 1;
-    const file = classifySource(m.source);
+    const file = classifySource(m.source, m.kind ?? 'js');
     collect(out, 'irreversible', m.path, file.irreversible);
     collect(out, 'destructive', m.path, file.destructive);
     collect(out, 'contracting', m.path, file.contracting);
