@@ -434,8 +434,15 @@ describe('sabotage: each waiting row shows its own customer names', () => {
       undefined,
       undefined,
       undefined,
-      { readinessOf: () => Promise.resolve(READY), recordReference: () => Promise.resolve({}), markPaid: () => Promise.resolve({}) },
-      (ids) => Promise.resolve(new Map(ids.flatMap((id) => (NAMES.has(id) ? [[id, NAMES.get(id)!] as const] : []))))
+      {
+        readinessOf: () => Promise.resolve(READY),
+        recordReference: () => Promise.resolve({}),
+        markPaid: () => Promise.resolve({}),
+      },
+      (ids) =>
+        Promise.resolve(
+          new Map(ids.flatMap((id) => (NAMES.has(id) ? [[id, NAMES.get(id)!] as const] : [])))
+        )
     );
     return (await screen.pages['/requests']?.(true, { subject: 'user-1', orgId: OWNER_ORG })) ?? '';
   };
@@ -446,7 +453,7 @@ describe('sabotage: each waiting row shows its own customer names', () => {
     const copy = await broken(
       'requests-names-swapped',
       'namesHtml(names.get(request.tenant_id))',
-      'namesHtml(names.get(pending[pending.length - 1 - index]?.tenant_id ?? \'\'))'
+      "namesHtml(names.get(pending[pending.length - 1 - index]?.tenant_id ?? ''))"
     );
     const red = await queue(copy.createRequestsScreen);
     expect(rowFor(red, 1)).not.toContain('SWAP_SITE_ONE');

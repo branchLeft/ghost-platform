@@ -448,7 +448,9 @@ export function createRequestsScreen(
               pendingRow(
                 request,
                 checks === undefined ? undefined : (readiness[index] ?? null),
-                namesOf === undefined ? undefined : `<td>${namesHtml(names.get(request.tenant_id))}</td>`
+                namesOf === undefined
+                  ? undefined
+                  : `<td>${namesHtml(names.get(request.tenant_id))}</td>`
               )
             )
             .join('')}</tbody></table>`;
@@ -599,7 +601,10 @@ function namesHtml(
   names: { siteName: string | null; publicationName: string | null } | undefined
 ): string {
   const line = (label: string, value: string | null | undefined) => {
-    const shown = value === undefined || value === null || value === '' ? 'REQUEST_NAME_NOT_GIVEN' : escapeHtml(value);
+    const shown =
+      value === undefined || value === null || value === ''
+        ? 'REQUEST_NAME_NOT_GIVEN'
+        : escapeHtml(value);
     return `<span>${label} ${shown}</span>`;
   };
   return `${line('REQUEST_PUBLICATION_NAME', names?.publicationName)} ${line('REQUEST_SITE_NAME', names?.siteName)}`;

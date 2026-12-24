@@ -203,7 +203,10 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
           return Promise.resolve({});
         },
         namesOf:
-          options.namesOf ??((): Promise<ReadonlyMap<string, { siteName: string | null; publicationName: string | null }>> => Promise.resolve(new Map())),
+          options.namesOf ??
+          ((): Promise<
+            ReadonlyMap<string, { siteName: string | null; publicationName: string | null }>
+          > => Promise.resolve(new Map())),
         // Every approval goes through the checked write; with no estate it only records.
         approveAndPlace: (
           approval: Rig['recorded'][number],
