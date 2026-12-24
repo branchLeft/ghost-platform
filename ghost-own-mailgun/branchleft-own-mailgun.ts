@@ -21,8 +21,13 @@ export interface MailgunConfig {
   baseUrl: string;
 }
 
+export const BULK_REFUSED =
+  'This email cannot be sent: this site uses its own Mailgun, but its configuration sets bulkEmail.mailgun, which Ghost prefers over the saved settings.';
+
 export interface Deps {
   switchOn(): boolean;
+  bulkEmailMailgun(): boolean;
+  log(line: string): void;
   setting(name: 'mailgun_api_key' | 'mailgun_domain' | 'mailgun_base_url' | 'title'): string | undefined;
   mailgunSend(cfg: MailgunConfig, data: Record<string, unknown>): Promise<unknown>;
   refuse(message: string): Error;
@@ -30,6 +35,11 @@ export interface Deps {
 }
 
 export type MailMessage = Record<string | symbol, unknown>;
+
+/** Names the setting only, never its value. */
+function missingSetting(name: string): string {
+  return `This email cannot be sent: this site uses its own Mailgun, and the setting ${name} is not saved.`;
+}
 
 const ADDRESS_IN_BRACKETS = /<([^<>]+)>\s*$/;
 
@@ -72,19 +82,33 @@ export async function trySend(message: MailMessage, deps: Deps = productionDeps(
     return undefined;
   }
 
-  const apiKey = deps.setting('mailgun_api_key');
-  const domain = deps.setting('mailgun_domain');
-  const baseUrl = deps.setting('mailgun_base_url');
-  const keySaved = Boolean(apiKey && domain && baseUrl);
+  if (deps.bulkEmailMailgun()) {
+    deps.log(
+      'own-mailgun: refused every single email: the site config sets bulkEmail.mailgun, which Ghost prefers over the saved settings',
+    );
+    throw deps.refuse(BULK_REFUSED);
+  }
 
-  if (!keySaved) {
+  // A saved key is what switches the site to its own Mailgun, whatever else is missing.
+  const apiKey = deps.setting('mailgun_api_key');
+  if (!apiKey) {
     if (message[BEFORE_OWN_KEY] === true) {
       return undefined;
     }
     throw deps.refuse(REFUSED);
   }
 
-  const sender = ownSenderFields(message, domain!, deps.setting('title'));
+  const domain = deps.setting('mailgun_domain');
+  if (!domain) {
+    throw deps.refuse(missingSetting('mailgun_domain'));
+  }
+  // Ghost's own default for the base URL is null, and its Mailgun client has no fallback: refuse.
+  const baseUrl = deps.setting('mailgun_base_url');
+  if (!baseUrl) {
+    throw deps.refuse(missingSetting('mailgun_base_url'));
+  }
+
+  const sender = ownSenderFields(message, domain, deps.setting('title'));
   const data: Record<string, unknown> = {
     from: sender.from,
     to: message.to,
@@ -95,7 +119,7 @@ export async function trySend(message: MailMessage, deps: Deps = productionDeps(
   };
 
   try {
-    return await deps.mailgunSend({ apiKey: apiKey!, domain: domain!, baseUrl: baseUrl! }, data);
+    return await deps.mailgunSend({ apiKey, domain, baseUrl }, data);
   } catch (err) {
     const status = (err as { status?: unknown } | null)?.status;
     throw deps.sendFailed(typeof status === 'number' ? status : undefined);
@@ -107,8 +131,11 @@ function productionDeps(): Deps {
   const config = require('../../../shared/config');
   const settingsCache = require('../../../shared/settings-cache');
   const errors = require('@tryghost/errors');
+  const logging = require('@tryghost/logging');
   return {
     switchOn: () => config.get('mail:ownMailgun') === true,
+    bulkEmailMailgun: () => Boolean(config.get('bulkEmail:mailgun')),
+    log: (line) => logging.warn(line),
     setting: (name) => {
       const value = settingsCache.get(name);
       return typeof value === 'string' && value !== '' ? value : undefined;

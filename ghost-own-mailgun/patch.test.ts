@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { applyEdits, type Edit } from './patch.ts';
+import { applyEdits, patchGhost, type Edit } from './patch.ts';
 
 function tree(files: Record<string, string>): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'own-mailgun-patch-'));
@@ -96,4 +96,64 @@ test('nothing is written when one edit fails', () => {
     ]),
   );
   assert.equal(fs.readFileSync(path.join(root, 'server/a.js'), 'utf8'), before);
+});
+
+// ---- Versions: the table of shapes, read from the installed Ghost's package.json ----
+
+const MAILER = 'class GhostMailer {\n  async send(message) {\n    return message;\n  }\n};\n';
+const PASSWORD_RESET_TS_COMPILED = 'payload = {\n  subject: (0, tpl_1.default)(messages.resetPassword),\n  html: 1\n};\n';
+
+function ghostTree(version: string, layout: Record<string, string>): string {
+  return tree({ 'package.json': JSON.stringify({ name: 'ghost', version }), ...layout });
+}
+
+const SHAPE_78: Record<string, string> = {
+  'core/server/auth/passwordreset.js': PASSWORD_RESET_TS_COMPILED,
+  'core/server/auth/session/session-service.js':
+    'mailer.send({\n  to: recipient,\n  subject: `${token} is your Ghost sign in verification code`,\n  html: email,\n});\n',
+  'core/server/lib/mail/ghost-mailer.js': MAILER,
+};
+
+const SHAPE_85: Record<string, string> = {
+  'core/server/auth/passwordreset.js': PASSWORD_RESET_TS_COMPILED,
+  'core/server/auth/emails/sign-in-code.js':
+    'await deps.mailer.send({\n  to: email,\n  subject: `${code} is your Ghost sign in verification code`,\n  html,\n});\n',
+  'core/server/lib/mail/ghost-mailer.js': MAILER,
+};
+
+test('6.78 shape: the device code is in session-service, and it patches', () => {
+  const root = ghostTree('6.78.0', SHAPE_78);
+  assert.match(patchGhost(root), /6\.78\.0/);
+  const sess = fs.readFileSync(path.join(root, 'core/server/auth/session/session-service.js'), 'utf8');
+  assert.equal(sess.split('branchleft.mail.beforeOwnKey').length - 1, 1);
+});
+
+test('6.85 shape: the device code is in emails/sign-in-code, and it patches', () => {
+  const root = ghostTree('6.85.0', SHAPE_85);
+  assert.match(patchGhost(root), /6\.85\.0/);
+  const code = fs.readFileSync(path.join(root, 'core/server/auth/emails/sign-in-code.js'), 'utf8');
+  assert.equal(code.split('branchleft.mail.beforeOwnKey').length - 1, 1);
+});
+
+test('an unlisted version with the 6.85 shape passes: the newest entry matches exactly once', () => {
+  const root = ghostTree('6.86.0', SHAPE_85);
+  assert.match(patchGhost(root), /6\.86\.0.*not in the table/);
+});
+
+test('an unlisted version with a moved caller fails: the newest entry does not match', () => {
+  const layout = { ...SHAPE_85 };
+  delete (layout as Record<string, string>)['core/server/auth/emails/sign-in-code.js'];
+  layout['core/server/auth/session/session-service.js'] = SHAPE_78['core/server/auth/session/session-service.js']!;
+  const root = ghostTree('6.86.0', layout);
+  assert.throws(() => patchGhost(root), /missing in server\/auth\/emails\/sign-in-code\.js/);
+});
+
+test('an unlisted version with the 6.78 shape fails: the newest entry expects the 6.85 caller', () => {
+  const root = ghostTree('6.79.0', SHAPE_78);
+  assert.throws(() => patchGhost(root), /missing in server\/auth\/emails\/sign-in-code\.js/);
+});
+
+test('no package.json: the build fails and says so', () => {
+  const root = tree({ 'core/server/lib/mail/ghost-mailer.js': MAILER });
+  assert.throws(() => patchGhost(root), /package\.json/);
 });

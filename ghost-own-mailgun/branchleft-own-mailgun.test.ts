@@ -14,6 +14,8 @@ interface Fake {
   switchOn: boolean;
   mailgunCalls: Array<{ cfg: unknown; data: Record<string, unknown> }>;
   failWith: { status?: number } | null;
+  bulk: boolean;
+  logs: string[];
 }
 
 function fake(over: Partial<Fake> = {}): Fake {
@@ -22,11 +24,15 @@ function fake(over: Partial<Fake> = {}): Fake {
     switchOn: true,
     mailgunCalls: [],
     failWith: null,
+    bulk: false,
+    logs: [],
     deps: undefined as unknown as Deps,
     ...over,
   };
   f.deps = {
     switchOn: () => f.switchOn,
+    bulkEmailMailgun: () => f.bulk,
+    log: (line) => f.logs.push(line),
     setting: (name) => f.settings[name] || undefined,
     mailgunSend: async (cfg, data) => {
       f.mailgunCalls.push({ cfg, data });
@@ -154,4 +160,51 @@ test('Mailgun fails: the error goes back to the caller, our transport is not cal
     return true;
   });
   assert.equal(f.mailgunCalls.length, 1);
+});
+
+test('key saved without the domain: refused, naming the setting and no value', async () => {
+  const f = fake({ settings: { mailgun_api_key: KEY, mailgun_base_url: BASE, title: 'Site Title' } });
+  for (const message of [marked(), memberLogin()]) {
+    await assert.rejects(trySend(message, f.deps), (err: Error) => {
+      assert.match(err.message, /mailgun_domain/);
+      assert.doesNotMatch(err.message, /key-test|SECRET|api\.mailgun/);
+      return true;
+    });
+  }
+  assert.equal(f.mailgunCalls.length, 0);
+});
+
+test('key saved without the base URL: refused, naming the setting and no value', async () => {
+  // Ghost has no default base URL (its default is null), so there is nothing to fall back to.
+  const f = fake({ settings: { mailgun_api_key: KEY, mailgun_domain: DOMAIN, title: 'Site Title' } });
+  await assert.rejects(trySend(marked(), f.deps), (err: Error) => {
+    assert.match(err.message, /mailgun_base_url/);
+    assert.doesNotMatch(err.message, /key-test|SECRET|mg\.example/);
+    return true;
+  });
+  assert.equal(f.mailgunCalls.length, 0);
+});
+
+test('key saved but domain and base URL both missing: refused, naming both settings', async () => {
+  const f = fake({ settings: { mailgun_api_key: KEY } });
+  await assert.rejects(trySend(memberLogin(), f.deps), (err: Error) => {
+    assert.match(err.message, /mailgun_domain/);
+    return true;
+  });
+});
+
+test('bulkEmail.mailgun in the config: every single email is refused, one log line each, no Mailgun call', async () => {
+  const f = fake({ bulk: true });
+  await assert.rejects(trySend(marked(), f.deps), { message: /bulkEmail/ });
+  await assert.rejects(trySend(memberLogin(), f.deps), { message: /bulkEmail/ });
+  assert.equal(f.mailgunCalls.length, 0);
+  assert.equal(f.logs.length, 2);
+  assert.match(f.logs[0]!, /bulkEmail\.mailgun/);
+  assert.doesNotMatch(f.logs[0]!, /key-test|SECRET/);
+});
+
+test('bulkEmail.mailgun with the switch off: nothing changes', async () => {
+  const f = fake({ bulk: true, switchOn: false });
+  assert.equal(await trySend(memberLogin(), f.deps), undefined);
+  assert.equal(f.logs.length, 0);
 });

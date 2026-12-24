@@ -167,7 +167,7 @@ RUN set -eux; \
     /tmp/esbuild/package/bin/esbuild /tmp/ownmailgun/branchleft-own-mailgun.ts --platform=node --format=cjs --target=node22 --outfile=/var/lib/ghost/current/core/server/lib/mail/branchleft-own-mailgun.js --log-level=warning; \
     test -s /var/lib/ghost/current/core/server/lib/mail/branchleft-own-mailgun.js; \
     /tmp/esbuild/package/bin/esbuild /tmp/ownmailgun/patch.ts --platform=node --format=cjs --target=node22 --outfile=/tmp/ownmailgun/patch.cjs --log-level=warning; \
-    node /tmp/ownmailgun/patch.cjs /var/lib/ghost/current/core; \
+    node /tmp/ownmailgun/patch.cjs /var/lib/ghost/current; \
     chown node:node /var/lib/ghost/current/core/server/lib/mail/branchleft-own-mailgun.js; \
     cd /; rm -rf /tmp/esbuild /tmp/ownmailgun
 
