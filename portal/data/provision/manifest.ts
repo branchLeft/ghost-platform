@@ -242,6 +242,8 @@ export const DOCUMENTS_READER_MIGRATION = '0026_documents_reader_policy';
 const DOCUMENTS_READER = DOCUMENTS_READER_MIGRATION;
 /** The prospect's request to end their own demo now. */
 const DEMO_END = '0027_demo_end_request';
+/** The owner's stop, on record: the stop worker carries each one out. */
+const DEMO_STOP = '0040_demo_stop_request';
 /** A sign-up makes the customer's record and reserves its name. */
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
@@ -1149,6 +1151,18 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['SELECT'] },
       ],
     },
+    // The owner's login records a stop from the admin screen, and only the
+    // stop worker reads it; the provisioner reads it too. No role updates or
+    // deletes a stop, so a recorded stop cannot be taken back or altered.
+    {
+      kind: 'table',
+      identity: 'portal.demo_stop_request',
+      since: DEMO_STOP,
+      grants: [
+        { grantee: 'ownerRole', privileges: ['INSERT'] },
+        { grantee: 'provisionerRole', privileges: ['SELECT'] },
+      ],
+    },
     // ProspectDb.requestAccount inserts and can read nothing back, so the front
     // door cannot be made to say who has asked. No other role holds anything on it.
     {
@@ -1496,6 +1510,7 @@ export interface PolicyEntry {
   /** The principal the policy is written `TO`; the tenant role unless stated. */
   role:
     | 'tenantRole'
+    | 'ownerRole'
     | 'prospectRole'
     | 'provisionerRole'
     | 'controllerRole'
@@ -1508,6 +1523,7 @@ const BOUND = 'tenant_id = public.bound_tenant()';
 
 const POLICY_ROLE_NAMES: Record<PolicyEntry['role'], string> = {
   tenantRole: TENANT_ROLE,
+  ownerRole: OWNER_ROLE,
   prospectRole: PROSPECT_ROLE,
   provisionerRole: PROVISIONER_ROLE,
   controllerRole: CONTROLLER_ROLE,
@@ -1853,6 +1869,26 @@ export const POLICIES: readonly PolicyEntry[] = [
     'portal.demo_end_request',
     'provisioner_read',
     DEMO_END,
+    'r',
+    'true',
+    'null',
+    'provisionerRole'
+  ),
+  // The owner's login alone records a stop, and only for a demo that has a request;
+  // the stop worker reads and carries each one out. A row is never edited.
+  policy(
+    'portal.demo_stop_request',
+    'stop_insert',
+    DEMO_STOP,
+    'a',
+    'null',
+    '(EXISTS ( SELECT 1\n   FROM portal.demo_request\n  WHERE (demo_request.demo_id = demo_stop_request.demo_id)))',
+    'ownerRole'
+  ),
+  policy(
+    'portal.demo_stop_request',
+    'provisioner_read',
+    DEMO_STOP,
     'r',
     'true',
     'null',
@@ -2759,6 +2795,19 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_end_request_pkey PRIMARY KEY (demo_id)',
       'index portal.demo_end_request_pkey CREATE UNIQUE INDEX demo_end_request_pkey ON ' +
         'portal.demo_end_request USING btree (demo_id)',
+    ],
+  },
+  'portal.demo_stop_request': {
+    since: DEMO_STOP,
+    lines: [
+      `column demo_id uuid notnull=true ${PLAIN}`,
+      `column requested_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default requested_at now()',
+      'constraint demo_stop_request_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) ' +
+        'REFERENCES portal.demo_request(demo_id)',
+      'constraint demo_stop_request_pkey PRIMARY KEY (demo_id)',
+      'index portal.demo_stop_request_pkey CREATE UNIQUE INDEX demo_stop_request_pkey ON ' +
+        'portal.demo_stop_request USING btree (demo_id)',
     ],
   },
   'portal.erasure_owed': {
