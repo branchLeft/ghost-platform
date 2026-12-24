@@ -551,7 +551,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     // before anything is spent on it. With no place it is left unacked: it is
     // never sent on the sign-in address, to Sweego, or any other way.
     let ip2Slot: Ip2Slot | undefined;
-    if (deps.ip2Lane !== undefined && mx1Lane(mailClass, target.demo === true) === 'nl') {
+    if (deps.ip2Lane !== undefined && mx1Lane(mailClass) === 'nl') {
       const place = deps.ip2Lane.reserve({
         id: message.id,
         to: message.to,
@@ -570,7 +570,7 @@ export function createCollectorRuntime(deps: CollectorLoopDeps): CollectorRuntim
     }
     mx1Pins.markSubmitted(message.id);
     try {
-      await deps.deliveryClient.deliver(message, target.id, { demo: target.demo === true });
+      await deps.deliveryClient.deliver(message, target.id);
     } catch (error) {
       ip2Slot?.settle(isDefiniteNonAcceptance(error) ? 'not-sent' : 'accepted');
       deps.health.recordFailure();
