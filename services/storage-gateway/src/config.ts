@@ -50,6 +50,7 @@ export const ENV = {
   adminAllowNonLoopback: 'STORAGE_GATEWAY_ADMIN_ALLOW_NON_LOOPBACK',
   adminReplayWindowSeconds: 'STORAGE_GATEWAY_ADMIN_REPLAY_WINDOW_SECONDS',
   adminErasureCallerAbsent: 'STORAGE_GATEWAY_ADMIN_ERASURE_CALLER_ABSENT',
+  pictureCheck: 'STORAGE_GATEWAY_PICTURE_CHECK',
 } as const;
 
 /**
@@ -139,6 +140,12 @@ export interface GatewayConfig {
   /** Where the write kill switches are kept across a restart. Absent: they start off and are forgotten. */
   readonly writeSwitchesFile?: string;
   readonly shutdownGraceMs: number;
+  /**
+   * Whether each upload is judged from its bytes before it is stored. Off by
+   * default, so a running gateway behaves as before until it is switched on.
+   * Media only: a state process holds no pictures.
+   */
+  readonly pictureCheck: boolean;
   /** Absent: the admin interface is not served at all. */
   readonly admin?: AdminConfig;
 }
@@ -328,6 +335,14 @@ export function loadConfig(env: Env): GatewayConfig {
     min: 1,
     max: 1_000_000,
   });
+  const pictureCheckRaw = text(env, ENV.pictureCheck);
+  if (pictureCheckRaw !== undefined && pictureCheckRaw !== TRUE && pictureCheckRaw !== 'false') {
+    throw new ConfigError(`${ENV.pictureCheck} must be ${TRUE} or false`);
+  }
+  const pictureCheck = pictureCheckRaw === TRUE;
+  if (pictureCheck && profile === 'state') {
+    throw new ConfigError(`${ENV.pictureCheck} is only for ${ENV.profile}=media`);
+  }
   const writeSwitchesFile =
     text(env, ENV.writeSwitchesFile) === undefined
       ? undefined
@@ -380,6 +395,7 @@ export function loadConfig(env: Env): GatewayConfig {
       min: 0,
       max: 600_000,
     }),
+    pictureCheck,
     ...(admin === undefined ? {} : { admin }),
   };
 }

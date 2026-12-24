@@ -181,7 +181,7 @@ export interface SignedCall {
   readonly method: string;
   readonly target: string;
   readonly headers: Record<string, string>;
-  readonly body: string;
+  readonly body: string | Buffer;
 }
 
 type S3Spec = Omit<SignSpec, 'headers' | 'payloadHash'> & {

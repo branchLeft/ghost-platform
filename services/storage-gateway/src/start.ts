@@ -225,6 +225,7 @@ export async function startGateway(
           ? {}
           : { spoolThresholdBytes: config.spoolThresholdBytes }),
         maxBodyBytes: config.maxBodyBytes,
+        pictureCheck: config.pictureCheck,
         maxConcurrentUploads: config.maxConcurrentUploads,
         maxConcurrentUploadsPerTenant: config.maxConcurrentUploadsPerTenant,
         ...(options.uploadWaitMs === undefined ? {} : { uploadWaitMs: options.uploadWaitMs }),

@@ -22,6 +22,7 @@ const CODES: RefusalCode[] = [
   'body-too-large',
   'body-incomplete',
   'file-kind-refused',
+  'picture-refused',
 ];
 
 describe('refusal', () => {
