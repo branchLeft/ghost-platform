@@ -294,7 +294,7 @@ describe('the adapter holds the role boundary whatever its login holds', () => {
 
   it('RED: an adapter that does not drop to the controller role is let through on the same check', async () => {
     const original = readFileSync(`${CONTROLLER_SRC}dbReaders.ts`, 'utf8');
-    const drop = 'await session.query(`SET LOCAL ROLE ${CONTROLLER_ROLE}`);';
+    const drop = 'await session.query(`SET LOCAL ROLE ${this.role}`);';
     expect(original.split(drop)).toHaveLength(2);
     const mutated = original
       .replace(drop, '')
@@ -316,7 +316,7 @@ describe('the adapter holds the role boundary whatever its login holds', () => {
     const original = readFileSync(`${CONTROLLER_SRC}dbReaders.ts`, 'utf8');
     const readOnly = "await session.query('BEGIN READ ONLY');";
     expect(original.split(readOnly)).toHaveLength(2);
-    const dropRole = 'await session.query(`SET LOCAL ROLE ${CONTROLLER_ROLE}`);';
+    const dropRole = 'await session.query(`SET LOCAL ROLE ${this.role}`);';
     const mutated = original
       .replace(readOnly, "await session.query('BEGIN');")
       .replace(dropRole, 'await session.query(`SET LOCAL ROLE portal_owner`);')

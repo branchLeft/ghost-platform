@@ -14,12 +14,12 @@ enters the cookie.
 
 ## The image and its publish path
 
-The image is built from `Dockerfile` on `node:26.13.1-alpine3.24`, pinned by
+The image is built from `Dockerfile` on `node:26.15.1-alpine3.24`, pinned by
 digest to the same base `portal/Dockerfile` pins. It carries the same OS upgrade
 (zlib for CVE-2026-4738, and libcrypto3 and libssl3 for their 3.5.9-r1 fixes).
 Its install RUN also removes npm and pnpm, and the pnpm store, so the running
 image holds only the compiled gate, its two `link:` packages and no npm package
-at run time. The shipped Node is 26.13.1; `.nvmrc` stays at 26.5.0, which is the
+at run time. The shipped Node is 26.15.1; `.nvmrc` stays at 26.5.0, which is the
 version the unit tests run on, so the two differ on purpose.
 
 `demo-gate-image.yml` builds the image, runs the real-Caddy proofs and the three
@@ -34,8 +34,21 @@ demo1 takes a `docker save` tar through the broker and never pulls from GHCR.
 ## Endpoints
 
 - `GET`/`HEAD /__gate/verify` — the `forward_auth` target. `200` only when a
-  request cookie names the host's current slot and its current lease;
-  everything else, including any internal error, is a non-2xx.
+  request cookie names the host's current slot and its current lease, and that
+  `200` carries `X-Demo-Slot` with the slot the host name maps to in the slots
+  file (never a value the request sent). A host that names no slot, or a
+  missing slots file, answers `404`; every other refusal is `401`; any internal
+  error is `500`. All of these are non-2xx, which is all the edge admits on.
+- `GET`/`HEAD /__gate/jost.woff2` — the one font the gate's pages use, WOFF2,
+  `Cache-Control: public, max-age=86400`. It is answered to a visitor with no
+  passphrase, so the edge routes this path past `forward_auth` (the edge's
+  gate-own paths name it). The stylesheet is not a route: each page carries it
+  as its one `<style>` element. The page's Content-Security-Policy is
+  `default-src 'none'; style-src 'sha256-…'; font-src 'self'; form-action
+  'self'; frame-ancestors 'none'; base-uri 'none'`, where the hash is the
+  SHA-256 of that style text, computed in code. The edge may replace this
+  policy with the trial site's, which allows inline styles, so the page works
+  under either.
 - `POST /__gate/login` — the passphrase form's target. Always derives
   exactly one `argon2id` hash per request (the slot's hash when the lease
   just read is tied to it -- see "The recycle contract" below -- a fixed
@@ -93,12 +106,22 @@ No password is shown, and no mail is sent at sign-in. This is off unless
 | `GATE_INVITE_STATE_DIR`           | with the key     | —       | Where the single-use ledger lives. Must outlive the process; refused without the key.                |
 | `GATE_MAIL_PROOF_DIR`             | with the key     | —       | Where `<slot>.mail.json` proofs are read from; refused without the key.                               |
 | `GATE_MAIL_PROOF_MAX_AGE_SECONDS` | no               | `3600`  | Bounded `1`–`86400`. A proof older than this stops counting.                                          |
+| `GATE_TRIAL_PAGE_URL`             | no               | —       | The portal's "Your trial" address. An expired or used link's notice links to it. https only, with no user name, password, query or fragment; a bad value stops the gate at start, naming this variable, not its value. Unset, both notices are as before. |
 
 A link lives at most 900 seconds (a longer claim is refused) and is bound to
 the demo's host. Single use is `usedTokens.md`; the readiness proof is
 `mailProof.md`. The gate only reads the proof: whatever proves that a message
 from the slot's Ghost went through writes `<slot>.mail.json`
 (`{slot, lease, provedAt}`), and it counts only for the slot's current lease.
+
+`test/image/reader-link.image.test.ts` follows a reader's emailed log-in link on a site
+behind the passphrase, before and after the passphrase has been given. Ghost mails a test
+sink there: the mail collector, which delivers a trial's mail only to the address the trial
+was claimed with, is not part of it.
+
+A newsletter's unsubscribe link is behind the passphrase as well: without a gate cookie it shows
+the passphrase page, and a mail program's one-click unsubscribe, which never carries one, gets
+`401`.
 
 `test/image/arrival.image.test.ts` runs the whole arrival against a real Ghost
 from the built image, with a sabotaged ledger and a broken mail path, and scans
@@ -108,7 +131,7 @@ the edge access log with `demo-host/provision/scan_edge_access_log.py`
 ## The signing key file
 
 The container runs as `node` — uid 1000, the user baked into the
-`node:26.13.1-alpine3.24` base image (`USER node` in the Dockerfile). It never
+`node:26.15.1-alpine3.24` base image (`USER node` in the Dockerfile). It never
 runs as root. A real host gives the key file to the gate's own uid, **mode
 `0400`**: readable by the gate and nobody else, not even its own group.
 `scripts/test-demo-gate.sh` mounts a throwaway key world-readable instead,
@@ -129,12 +152,19 @@ the file's permissions.
 }
 ```
 
-One entry per gated host. `slot` and `host` must each be unique across the
-file; `gate.kind` must be `"passphrase"` — a `"none"` gate reaching this
-service is a rendering mistake upstream, since every host sent here is gated
-by definition, and admitting on it would open the host rather than refuse
-it. The whole file is parsed or the whole file is refused: one malformed
-entry never leaves the others half-loaded. Capped at 256 KiB.
+One entry per gated host. `gate.kind` must be `"passphrase"` — a `"none"` gate
+reaching this service is a rendering mistake upstream, since every host sent
+here is gated by definition, and admitting on it would open the host rather
+than refuse it. Capped at 256 KiB.
+
+Each entry stands or falls alone. The file as a whole is refused only when it
+is not JSON or has no `slots` array (every trial is then refused). Within a
+valid file, an entry that is malformed (a bad host, slot or gate, an unknown
+key) is skipped, and so is every entry whose `host` or `slot` another valid
+entry also names: both members of a duplicate pair are refused, never one of
+them. The other entries are loaded. Each skip writes one log line giving the
+entry's index and the reason only; it never carries a host name, a slot or a
+hash. A file that does not exist names no host.
 
 ## The lease directory
 

@@ -16,7 +16,7 @@ ExecStart=/usr/bin/docker run --rm --pull never --network none --read-only --cap
   --mount type=bind,source=/var/lib/branchleft/break-glass-grants,target=/var/lib/branchleft/break-glass-grants \
   --mount type=bind,source=/var/log/branchleft,target=/var/log/branchleft \
   --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock \
-  node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 \
+  node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f \
   node /usr/local/lib/branchleft/break-glass/break-glass-grant.mjs expire
 # Each Engine call times out after 60s; this bounds a run of many tenants.
 TimeoutStartSec=10min

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeStorageBase } from '../helpers/fake-storage-base.mjs';
 import { makeLoadWrappedAdapterClass } from '../helpers/fake-wrapped-adapter.mjs';
 import { DirectoryBucketAdapter } from '../helpers/directory-bucket-adapter.mjs';
+import { pngBytes } from '../helpers/real-images.mjs';
 
 const require = createRequire(import.meta.url);
 const { defineScanningStorageAdapter } = require('../../src/scanning-storage.js');
@@ -31,9 +32,11 @@ const DRIVER = path.resolve(
 const TENANT = 'fixture-tenant';
 const WAIT = { timeout: 5000, interval: 10 };
 
-const CLEAN = { name: 'clean', bytes: Buffer.from('clean-media-bytes-already-live') };
-const HELD = { name: 'held', bytes: Buffer.from('held-media-bytes-awaiting-a-verdict') };
-const REFUSED = { name: 'refused', bytes: Buffer.from('refused-media-bytes-known-bad') };
+// Real pictures, one per role: the adapter refuses anything that is not an
+// image on this tier, so plain text would fail before the backup is reached.
+const CLEAN = { name: 'clean', bytes: pngBytes('clean-media-already-live') };
+const HELD = { name: 'held', bytes: pngBytes('held-media-awaiting-a-verdict') };
+const REFUSED = { name: 'refused', bytes: pngBytes('refused-media-known-bad') };
 for (const upload of [CLEAN, HELD, REFUSED]) {
   upload.digest = digestBytes(upload.bytes);
 }
@@ -51,15 +54,12 @@ function toolsMissing() {
 }
 
 const MISSING = toolsMissing();
-// In CI a missing tool must fail the run, not skip the proof.
-const runnable = MISSING.length === 0;
-if (!runnable && process.env.CI) {
-  describe('held media and backups', () => {
-    it('has python3, age and age-keygen on PATH', () => {
-      expect(MISSING).toEqual([]);
-    });
-  });
-}
+// A missing tool fails this suite, everywhere it runs. A skip would pass the
+// run without the proof, so the suite never skips: the first test names the
+// tools that are absent.
+it('has python3, age and age-keygen on PATH', () => {
+  expect(MISSING, `missing on PATH: ${MISSING.join(', ')}`).toEqual([]);
+});
 
 let root;
 let dirs;
@@ -185,7 +185,7 @@ async function restoredBytes(restoreDir, key) {
   return fs.readFile(path.join(restoreDir, key));
 }
 
-describe.skipIf(!runnable)('held media and backups', () => {
+describe('held media and backups', () => {
   it('a backup taken while media is held or quarantined lacks it, and one taken after promotion has it', async () => {
     // The held area is the host's own directory, outside the bucket.
     const quarantinePath = dirs.hostQuarantine;

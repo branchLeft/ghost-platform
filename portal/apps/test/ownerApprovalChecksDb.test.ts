@@ -1,7 +1,14 @@
 import { ESSENTIALS_CONSENT } from './essentialsConsent.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
-import { createFixture, nameTenant, TENANT_A, type Fixture } from '../../data/test/helpers.js';
+import {
+  createFixture,
+  linkTrial,
+  nameTenant,
+  TENANT_A,
+  TENANT_B,
+  type Fixture,
+} from '../../data/test/helpers.js';
 import { requestId, startRig, TENANT_ONE, TENANT_THREE, type Rig } from './ownerRequestsRig.js';
 
 // The console against the real owner role and the real tables: an unpaid customer is not
@@ -24,6 +31,7 @@ beforeEach(async () => {
   fx = await createFixture();
   owner = new OwnerDb(fx.owner);
   await nameTenant(fx, TENANT_A, 'first-site');
+  await linkTrial(fx, TENANT_A);
 }, 60000);
 afterEach(async () => {
   await rig?.close();
@@ -113,6 +121,43 @@ describe('an unpaid customer', () => {
   });
 });
 
+describe('a tenant with no trial to promote', () => {
+  it.each([
+    [
+      'a customer who signed up with none',
+      TENANT_THREE,
+      async () => {
+        await owner.registerTenant({
+          tenantId: TENANT_THREE,
+          zitadelOrgId: 'org-no-trial',
+          kind: 'REAL',
+          tenantName: 'no-trial-site',
+        });
+        await owner.markPaid(TENANT_THREE, 'INV-3');
+      },
+    ],
+    ['a demo slot the operator registered', TENANT_B, () => Promise.resolve()],
+  ] as const)(
+    '%s: Approve is refused by name, and neither the API nor the database records it',
+    async (_who, tenantId, prepare) => {
+      await prepare();
+      const r = await start([tenantId]);
+      const browser = await r.ownerBrowser();
+      const page = (await browser.request('/requests')).body;
+      expect(page).toContain('APPROVE_BLOCKED_NO_TRIAL');
+      expect(page).not.toContain('MARK_PAID_AND_APPROVE');
+      const reply = await r.post(browser, '/requests/approve', { request_id: requestId(1) });
+      expect(reply.location).toBe('/requests/blocked/no-trial');
+      expect((await browser.request(reply.location ?? '')).body).toContain(
+        'APPROVE_BLOCKED_NO_TRIAL'
+      );
+      expect(r.approveCalls).toEqual([]);
+      expect(r.mock.store.listRequests('approved')).toEqual([]);
+      expect(await owner.approvalsOf(tenantId)).toEqual([]);
+    }
+  );
+});
+
 describe('an approval the database holds back', () => {
   it('waits for payment without stopping the approval after it, and is written once paid', async () => {
     await owner.registerTenant({
@@ -121,6 +166,7 @@ describe('an approval the database holds back', () => {
       kind: 'REAL',
       tenantName: 'second-site',
     });
+    await linkTrial(fx, TENANT_THREE);
     await owner.markPaid(TENANT_THREE, 'INV-2');
     // The console's own look is stale (it says both are ready), so the API takes both and the
     // database is what holds the unpaid one back.

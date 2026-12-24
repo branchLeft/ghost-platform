@@ -35,7 +35,6 @@ const UNPAID: ApprovalReadiness = {
   ...READY,
   payment: 'unpaid',
   billingReference: null,
-  signIn: 'after-approval',
   blockers: ['not-paid'],
 };
 
@@ -66,7 +65,7 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
   it('shows an unpaid customer: Approve off with the reason, and the one click that pays and approves', async () => {
     const r = await start(UNPAID);
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
-    for (const word of ['PAYMENT_UNPAID', 'SIGN_IN_AFTER_APPROVAL', 'PLACE_FREE']) {
+    for (const word of ['PAYMENT_UNPAID', 'SIGN_IN_READY', 'PLACE_FREE']) {
       expect(page).toContain(word);
     }
     expect(page).toContain(button('APPROVE', true));
@@ -131,6 +130,20 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
     );
   });
 
+  it('names an internal no-sign-in tenant and a broken sign-up each with its own reason, Approve off', async () => {
+    for (const [blocker, word] of [
+      ['no-sign-in', 'APPROVE_BLOCKED_NO_SIGN_IN'],
+      ['sign-up-broken', 'APPROVE_BLOCKED_SIGN_UP_BROKEN'],
+    ] as const) {
+      const r = await start({ ...READY, signIn: 'refused', blockers: [blocker] });
+      const page = (await (await r.ownerBrowser()).request('/requests')).body;
+      expect(page).toContain(word);
+      expect(page).not.toContain('APPROVE_BLOCKED_SIGN_IN');
+      expect(page).toContain(button('APPROVE', true));
+      await rig?.close();
+    }
+  });
+
   it('says so when the tenant is not in the register, and leaves Approve off', async () => {
     const r = await start(null);
     const page = (await (await r.ownerBrowser()).request('/requests')).body;
@@ -162,6 +175,8 @@ describe('the queue says payment, sign-in and place, and why Approve is off', ()
 
 describe('the rules run before the provisioning API is asked', () => {
   it.each([
+    ['no-trial', { ...READY, blockers: ['no-trial'] }],
+    ['other-trial', { ...READY, blockers: ['other-trial'] }],
     ['not-paid', { ...UNPAID }],
     ['name-missing', { ...READY, blockers: ['name-missing'] }],
     ['sign-in-not-ready', { ...READY, signIn: 'refused', blockers: ['sign-in-not-ready'] }],
@@ -350,6 +365,7 @@ describe('the reconcile and an approval that is waiting', () => {
         recorded: 1,
         failed: 0,
         missing: 0,
+        tenants: [TENANT_ONE, TENANT_TWO],
         waiting: { [step]: 1 },
       });
       expect(written).toEqual([TENANT_TWO]);
@@ -370,7 +386,13 @@ describe('the reconcile and an approval that is waiting', () => {
     await reconciler.run();
     expect(asked.filter((id) => id === TENANT_ONE)).toHaveLength(2);
     paid = true;
-    expect(await reconciler.run()).toEqual({ seen: 2, recorded: 1, failed: 0, missing: 0 });
+    expect(await reconciler.run()).toEqual({
+      seen: 2,
+      recorded: 1,
+      failed: 0,
+      missing: 0,
+      tenants: [TENANT_ONE, TENANT_TWO],
+    });
     await reconciler.run();
     expect(asked.filter((id) => id === TENANT_ONE)).toHaveLength(3);
   });

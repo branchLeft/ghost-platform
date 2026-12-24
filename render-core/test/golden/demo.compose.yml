@@ -43,6 +43,8 @@ services:
       - '127.0.0.1:3001:2368'
     environment:
       url: 'https://k7m-vale-bright.demo-domain.example.test'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'sqlite3'
       database__connection__filename: '/data/demo-1/ghost.db'
       storage__images__adapter: 'ScanningStorageAdapter'
@@ -77,6 +79,7 @@ services:
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
       privacy__useGravatar: false
+      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
       mail__options__auth__pass: '${GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in /etc/branchleft/demo-1.env}'
       bulkEmail__mailgun__apiKey: '${GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in /etc/branchleft/demo-1.env}'
@@ -132,6 +135,8 @@ services:
       - '127.0.0.1:3002:2368'
     environment:
       url: 'https://k7m-vale-bright.demo-domain.example.test'
+      hostSettings__settingsOverrides__codeinjection_foot: ''
+      hostSettings__settingsOverrides__codeinjection_head: ''
       database__client: 'sqlite3'
       database__connection__filename: '/data/demo-1/ghost.db'
       storage__images__adapter: 'ScanningStorageAdapter'
@@ -166,6 +171,7 @@ services:
       theme__uploadLimits__totalUncompressedBytes: 67108864
       privacy__useUpdateCheck: false
       privacy__useGravatar: false
+      sendWelcomeEmail: false
       logging__transports: '["stdout"]'
       mail__options__auth__pass: '${GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in /etc/branchleft/demo-1.env}'
       bulkEmail__mailgun__apiKey: '${GHOST_BULK_EMAIL_API_KEY:?set GHOST_BULK_EMAIL_API_KEY in /etc/branchleft/demo-1.env}'

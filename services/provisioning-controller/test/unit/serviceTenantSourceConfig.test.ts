@@ -149,17 +149,19 @@ describe('the source of tenants is chosen by explicit configuration', () => {
 const ID = '11111111-1111-4111-8111-111111111111';
 const read = (rows: Record<string, unknown>[] | Error, timeoutMs = 200): Promise<unknown> =>
   new DatabaseTenantSource(new PortalDbReader(new FakePool(() => rows)), { timeoutMs }).snapshot();
-const good = { tenant_id: ID, kind: 'REAL', host: 'app-t1', slot: 1 };
+const DEMO_ID = '99999999-9999-4999-8999-999999999999';
+const good = { tenant_id: ID, kind: 'REAL', host: 'app-t1', slot: 1, demo_id: DEMO_ID };
 
 describe('what the register may say', () => {
   it('reads a real tenant, placed or not', async () => {
     const snap = (await read([
       good,
-      { ...good, tenant_id: ID.replace(/1/g, '2'), host: null, slot: null },
+      { ...good, tenant_id: ID.replace(/1/g, '2'), host: null, slot: null, demo_id: null },
     ])) as {
-      rows: { placed: boolean }[];
+      rows: { placed: boolean; demoId: string | null }[];
     };
     expect(snap.rows.map((r) => r.placed)).toEqual([true, false]);
+    expect(snap.rows.map((r) => r.demoId)).toEqual([DEMO_ID, null]);
   });
 
   it.each([
@@ -171,6 +173,8 @@ describe('what the register may say', () => {
     ['a host that is not text', { ...good, host: 5 }],
     ['a slot that is not a whole number', { ...good, slot: 1.5 }],
     ['a slot that is text', { ...good, slot: '1' }],
+    ['a trial that is not an id', { ...good, demo_id: 'a-demo' }],
+    ['a row that does not say which trial', { ...good, demo_id: undefined }],
   ])('refuses %s', async (_name, row) => {
     await expect(read([row])).rejects.toMatchObject({ problem: 'malformed' });
   });
@@ -194,7 +198,12 @@ describe('what the register may say', () => {
 });
 
 describe('who is served', () => {
-  const row = (kind: 'REAL' | 'DEMO', placed: boolean) => ({ tenantId: ID, kind, placed });
+  const row = (kind: 'REAL' | 'DEMO', placed: boolean) => ({
+    tenantId: ID,
+    kind,
+    placed,
+    demoId: null,
+  });
   it.each([
     ['no row', undefined, false, false],
     ['a demo slot', row('DEMO', true), false, false],

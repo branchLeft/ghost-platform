@@ -121,7 +121,10 @@ function buildAdapter({
     refuseUploadsReason,
   };
   if (allowVideoAudio !== undefined) {
+    // One tier fact sets both: entry-media-tier and tier-policy.js resolve
+    // allowNonImage from the same key as allowVideoAudio.
     options.allowVideoAudio = allowVideoAudio;
+    options.allowNonImage = allowVideoAudio;
   }
   const instance = new Adapter(options);
   return { instance, verdictClient, metrics, logged, computeDigest, quarantinePath };
@@ -158,6 +161,16 @@ async function expectRefusedAsVideoAudio(promise) {
   expect(error).toBeInstanceOf(GhostErrors.UnsupportedMediaTypeError);
   expect(error.statusCode).toBe(415);
   expect(error.errorType).toBe('UnsupportedMediaTypeError');
+}
+
+async function expectRefusedAsNotImage(promise) {
+  const error = await promise.then(
+    () => null,
+    (caught) => caught
+  );
+  expect(error).toBeInstanceOf(GhostErrors.UnsupportedMediaTypeError);
+  expect(error.statusCode).toBe(415);
+  expect(error.message).toBe('NOT_IMAGE_REFUSED_MESSAGE_PLACEHOLDER');
 }
 
 // Reviewer reproductions: an image brand in front of a real video track. Each
@@ -396,21 +409,20 @@ describe('video and audio on Professional', () => {
   });
 });
 
-describe('everything that is not video or audio, on every tier and feature', () => {
-  const NON_VIDEO_FIXTURES = [
+// Images are checked on every tier, as before. Files that are not images are
+// refused on a tier that takes only images, and stored unchecked on Professional
+// (image-kind.md, tier-policy.md). The two lists below are the two halves.
+describe('an image, on every tier and feature: the check decides, as before', () => {
+  const IMAGE_FIXTURES = [
     ['an image', () => bytes.pngBytes()],
     ['a video poster image', () => bytes.jpegBytes()],
-    ['a PDF', () => bytes.pdfBytes()],
-    ['a zip', () => bytes.zipBytes()],
-    ['plain text', () => bytes.textBytes()],
     ['a still AVIF', () => bytes.stillImageBytes('avif')],
-    ['bytes no detector recognises', () => Buffer.from('not-any-known-container-0123456789')],
   ];
 
   describe.each(TIER_CLASSES)('%s', (_tierName, allowVideoAudio) => {
     describe.each(FEATURES)('storage:%s', (feature) => {
       describe.each(ENTRY_POINTS)('through %s', (_entryName, upload) => {
-        it.each(NON_VIDEO_FIXTURES)(
+        it.each(IMAGE_FIXTURES)(
           'stores %s only after the check allows it',
           async (_label, build) => {
             const { instance, verdictClient, metrics } = buildAdapter({ feature, allowVideoAudio });
@@ -423,7 +435,7 @@ describe('everything that is not video or audio, on every tier and feature', () 
         );
 
         it('refuses known material, seals it, and stores nothing', async () => {
-          const buffer = bytes.pdfBytes();
+          const buffer = bytes.pngBytes();
           const { instance, metrics, quarantinePath } = buildAdapter({
             feature,
             allowVideoAudio,
@@ -439,7 +451,7 @@ describe('everything that is not video or audio, on every tier and feature', () 
         });
 
         it('holds, without writing to storage, while the verdict is unavailable', async () => {
-          const buffer = bytes.zipBytes();
+          const buffer = bytes.pngBytes();
           const { instance } = buildAdapter({
             feature,
             allowVideoAudio,
@@ -450,6 +462,68 @@ describe('everything that is not video or audio, on every tier and feature', () 
           expect(instance.hold.heldSummary().count).toBe(1);
         });
       });
+    });
+  });
+});
+
+describe('a file that is not an image, on every tier and feature', () => {
+  const NON_IMAGE_FIXTURES = [
+    ['a PDF', () => bytes.pdfBytes()],
+    ['a zip', () => bytes.zipBytes()],
+    ['plain text', () => bytes.textBytes()],
+    ['bytes no detector recognises', () => Buffer.from('not-any-known-container-0123456789')],
+    // The site favicon (an ICO) and an SVG logo: the inliner and oEmbed paths
+    // reach the storage through saveRaw with these, so a demo refuses them there.
+    [
+      'an ICO icon',
+      () =>
+        Buffer.from([
+          0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0, 4, 0, 0, 0, 22, 0, 0, 0, 0, 0, 0, 0,
+        ]),
+    ],
+    [
+      'an SVG logo',
+      () => Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"></svg>'),
+    ],
+  ];
+
+  describe.each(REFUSING_TIER_CLASSES)('%s refuses it', (_tierName, allowVideoAudio) => {
+    describe.each(FEATURES)('storage:%s', (feature) => {
+      describe.each(ENTRY_POINTS)('through %s', (_entryName, upload) => {
+        it.each(NON_IMAGE_FIXTURES)(
+          'refuses %s with a 415 before any verdict, and stores nothing',
+          async (_label, build) => {
+            const { instance, verdictClient, metrics, quarantinePath } = buildAdapter({
+              feature,
+              allowVideoAudio,
+            });
+            await expectRefusedAsNotImage(upload(instance, build()));
+            expect(verdictClient.asked).toEqual([]);
+            expect(storedCount(instance)).toBe(0);
+            expect(await quarantineEntries(quarantinePath)).toEqual([]);
+            expect(refusalReasons(metrics)).toEqual(['not-image']);
+          }
+        );
+      });
+    });
+  });
+
+  describe.each(FEATURES)('Professional, storage:%s', (feature) => {
+    describe.each(ENTRY_POINTS)('through %s', (_entryName, upload) => {
+      it.each(NON_IMAGE_FIXTURES)(
+        'stores %s unchecked, and counts it as neither scanned nor clean',
+        async (_label, build) => {
+          const { instance, verdictClient, metrics, logged } = buildAdapter({
+            feature,
+            allowVideoAudio: true,
+          });
+          await expect(upload(instance, build())).resolves.toEqual(expect.any(String));
+          expect(storedCount(instance)).toBe(1);
+          expect(verdictClient.asked).toEqual([]);
+          expect(metrics.calls).toEqual([]);
+          expect(logged).toEqual([]);
+        }
+      );
     });
   });
 });

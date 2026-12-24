@@ -21,7 +21,7 @@ import re
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 import backup_recipients
 import shared_objectstorage
@@ -498,6 +498,46 @@ def record_backup_age_metric(
         print(
             f"backup_worker: {tenant}: could not write the backup-age metric to "
             f"{metrics_dir!r}: {exc}",
+            file=sys.stderr,
+        )
+
+
+# One line per tenant this worker is set up to back up, in its own file: the
+# age metric's merge rewrites backup_worker.prom from the lines its own parser
+# knows, and would drop these. See backup_worker.md#configured-tenant-metric-file.
+BACKUP_CONFIGURED_METRIC_FILENAME = "backup_worker_configured.prom"
+
+BACKUP_CONFIGURED_METRIC_NAME = "backup_worker_tenant_configured"
+
+
+def render_configured_tenants_prometheus_text(tenants: Iterable[str]) -> str:
+    """Pure formatting. Every line is 1: the series existing is the signal,
+    so an alert can compare it with the last-success timestamp."""
+    lines = [
+        f"# HELP {BACKUP_CONFIGURED_METRIC_NAME} 1 for every tenant this worker is set up to back up.",
+        f"# TYPE {BACKUP_CONFIGURED_METRIC_NAME} gauge",
+    ]
+    for tenant in sorted(set(tenants)):
+        lines.append(f'{BACKUP_CONFIGURED_METRIC_NAME}{{tenant="{_escape_label_value(tenant)}"}} 1')
+    return "\n".join(lines) + "\n"
+
+
+def record_configured_tenants(*, tenants: Iterable[str], metrics_dir: str) -> None:
+    """Replaces the whole file with exactly `tenants`, never merging, so a
+    tenant taken off the list drops out on the next nightly run. One atomic
+    whole-file write, so no lock. Best-effort and never raises, like the other
+    metric writers. Called only by `nightly_dump_loop.main()` with a tenants
+    file: a single-tenant run would replace the whole list with one name."""
+    try:
+        output_dir = pathlib.Path(metrics_dir)
+        output_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
+        write_textfile_atomically(
+            output_dir / BACKUP_CONFIGURED_METRIC_FILENAME,
+            render_configured_tenants_prometheus_text(tenants),
+        )
+    except OSError as exc:
+        print(
+            f"backup_worker: could not write the configured-tenant metric to {metrics_dir!r}: {exc}",
             file=sys.stderr,
         )
 

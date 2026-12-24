@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +17,7 @@ import {
   FIXTURE_DATABASE,
   ORG_A,
   ORG_B,
+  signUpFromTrial,
   TENANT_A,
   TENANT_B,
   type Fixture,
@@ -30,10 +31,12 @@ import { generateTestCertificate } from '../selfSignedCert.js';
 import { startSmtpHarness, type SmtpHarness } from '../supportSmtpServer.js';
 import { freePort, startApp, waitUntilServing, type AppSpec, type Running } from './processes.js';
 import { MUTANT_DIR } from '../sourceSabotage.js';
-import { demoRequest, hostnameRegister } from '../../../data/src/schema.js';
 import type { Target } from './target.js';
 
 export const OWNER_ORG_ID = 'org-owner-journey';
+/** The organisation of the customer who signed up from a trial. */
+/** The customer's one login: the same person signs up and signs in to the portal. */
+const CUSTOMER_SUBJECT = 'journey-customer-admin';
 /** The organisation prospects sign up into; the front door admits only it. */
 export const PROSPECT_ORG_ID = 'org-prospects-journey';
 /** Throwaway addresses on a reserved name, read by nothing outside this run. */
@@ -62,6 +65,14 @@ export interface Rig {
   readonly idp: TestIdp;
   /** The demo tenant the journey signs in as: a DEMO row in the fixture register. */
   readonly demoTenantId: string;
+  /** The customer the Essentials journey signs in as: signed up from a trial by the product's own writers. */
+  readonly customerTenantId: string;
+  /** The trial that customer came from, as the database linked it at the sign-up. */
+  readonly customerDemoId: string;
+  /** Asks the provisioning API for Essentials as the demo slot, which its own page no longer offers. */
+  requestAsDemoSlot(): Promise<void>;
+  /** The promotion requests the provisioning API holds as approved. */
+  approvedAtApi(): number;
   /** The real tenant the journey signs in as: a REAL row in the fixture register. */
   readonly realTenantId: string;
   /** The data layer's owner entry point on the fixture database, for seeding what a walk needs to find. */
@@ -197,7 +208,7 @@ export function liveOriginsFromEnv(env: Readonly<Record<string, string | undefin
  * The mock's approval waits on the same documents gate the provisioning service
  * loads in production, over the fixture database. With no document published
  * there is nothing for a tenant to accept; `publishedDocuments` publishes the
- * terms and the usage document, both in force, so the demo tenant has two to
+ * terms and the usage document, both in force, so the customer has two to
  * accept before the owner's Approve goes through.
  */
 export function startRig(target: Target, options?: ContainerRigOptions): Promise<Rig>;
@@ -255,6 +266,15 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
           subject: 'journey-demo-admin',
           org: ORG_B,
           role: ROLE_TENANT_ADMIN,
+        },
+        {
+          id: 'customer-admin',
+          label: 'CUSTOMER_ADMIN',
+          subject: CUSTOMER_SUBJECT,
+          org: PROSPECT_ORG_ID,
+          role: ROLE_PROSPECT,
+          email: 'customer@example.invalid',
+          emailVerified: true,
         },
         {
           id: 'real-admin',
@@ -335,16 +355,41 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
     idp.allowRedirect(CLIENT_CONSOLE, `${consoleOrigin}${CALLBACK_PATH}`);
     idp.allowRedirect(CLIENT_PROSPECT, `${frontdoorOrigin}${CALLBACK_PATH}`);
 
+    // The customer, made by the product's own writers: the prospect's request, the lifecycle to
+    // LIVE and the sign-up, linked to the trial by the database. One later event is stood in
+    // for: the invoice being paid.
+    const customer = await signUpFromTrial(fixture, 1, 'journey-customer', CUSTOMER_SUBJECT);
+    await ownerDb.markPaid(customer.tenantId, 'JOURNEY-INVOICE-1');
+
     const TENANT_KEY = randomBytes(32).toString('hex');
-    const tenantCredential = createHmac('sha256', TENANT_KEY).update(TENANT_B).digest('hex');
+    const credentialOf = (tenantId: string): string =>
+      createHmac('sha256', TENANT_KEY).update(tenantId).digest('hex');
     const ownerCredential = randomBytes(16).toString('hex');
     const mockErrors: string[] = [];
     const mock = createMock({
-      credentials: { owner: ownerCredential, tenants: new Map([[tenantCredential, TENANT_B]]) },
+      credentials: {
+        owner: ownerCredential,
+        tenants: new Map(
+          [TENANT_B, customer.tenantId].map((tenantId) => [credentialOf(tenantId), tenantId])
+        ),
+      },
       tenants: [TENANT_B],
       documents: documentsGateOver(new DocumentsReaderDb(fixture.documentsReader)),
       onError: (error) => mockErrors.push(error instanceof Error ? error.name : 'error'),
     });
+    // The mock reads no register: it is told of the customer's trial under the database's own id,
+    // which is what the service reads for itself (`trialToApproval.test.ts` runs the real one).
+    const address = `${customer.label}.example.test`;
+    mock.store.seedDemo(
+      {
+        demo_id: customer.demoId,
+        address,
+        state: 'LIVE',
+        expires_at: new Date(Date.now() + 7 * YESTERDAY_MS).toISOString(),
+      },
+      customer.tenantId,
+      [address]
+    );
     await new Promise<void>((resolve) => mock.server.listen(0, LOOPBACK, resolve));
     cleanups.push(
       () =>
@@ -377,7 +422,7 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
       'prospect-database-url',
       databaseUrl(fixture.prospect.options.user, adminUrl)
     );
-    // The mock holds TENANT_B's credential as the estate key derives it, so the portal's derived value matches.
+    // The mock holds each credential as the estate key derives it, so the portal's derived value matches.
     const tenantKeyFile = file('tenant-key', `${TENANT_KEY}\n`);
     const ownerCredentialFile = file('owner-credential', `${ownerCredential}\n`);
     const smtpPasswordFile = file('smtp-password', `${smtpPassword}\n`);
@@ -455,32 +500,6 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
       waitUntilServing(frontdoorOrigin, front),
     ]);
 
-    // The console reads the address of the demo request an Approve is for, so
-    // the register holds one under the id the mock gave the demo: a throwaway
-    // address on a reserved name, read by nothing outside this run.
-    const demoRead = await fetch(`${provisioningUrl}/tenants/${TENANT_B}/demo`, {
-      headers: { 'x-tenant-credential': tenantCredential },
-    });
-    const demo = (await demoRead.json()) as { demo_id?: unknown };
-    if (typeof demo.demo_id !== 'string') throw new Error('the mock holds no demo to register');
-    await fixture.adminDb.insert(demoRequest).values({
-      demoId: demo.demo_id,
-      verifiedSubject: 'journey-demo-subject',
-      verifiedAddress: 'journey-signup@example.test',
-      publicationName: 'JOURNEY_PUBLICATION',
-      newToGhost: true,
-      outletType: 'outlet-type',
-      consentWording: 'CONSENT_CONTACT_WORDING',
-      explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
-    });
-    // The move an approval starts is named by the demo's hostname label, which the provisioner
-    // allocates while the demo is CLAIMED. The mock holds no such allocation, so the walk seeds the
-    // row the allocation would write (a 20-character label in the register's shape).
-    await fixture.adminDb.insert(hostnameRegister).values({
-      label: 'abcdefghijklmnop2345',
-      demoId: demo.demo_id,
-    });
-
     // A health reading for each tenant, so a screen that carries the tenant's
     // Ghost version has one to carry: written through the data layer's own
     // entry point, as the collector writes it.
@@ -498,6 +517,27 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
       frontdoorOrigin,
       idp,
       demoTenantId: TENANT_B,
+      customerTenantId: customer.tenantId,
+      customerDemoId: customer.demoId,
+      async requestAsDemoSlot() {
+        const reply = await fetch(`${provisioningUrl}/tenants/${TENANT_B}/promotion-requests`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-tenant-credential': credentialOf(TENANT_B),
+          },
+          body: JSON.stringify({
+            tier: 'essentials',
+            consent: {
+              id: randomUUID(),
+              recorded_at: new Date().toISOString(),
+              wording_version: 'journey-words-1',
+            },
+          }),
+        });
+        if (reply.status !== 201) throw new Error(`the API answered ${String(reply.status)}`);
+      },
+      approvedAtApi: () => mock.store.listRequests('approved').length,
       realTenantId: TENANT_A,
       ownerDb,
       adminDb: fixture.adminDb,

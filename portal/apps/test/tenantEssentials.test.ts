@@ -2,13 +2,16 @@ import { ESSENTIALS_CONSENT } from './essentialsConsent.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { TenantDb } from 'ghost-platform-portal-data/tenant';
 import {
+  afterSignUp,
   createFixture,
+  newAccount,
   ORG_A,
   ORG_B,
   TENANT_A,
   TENANT_B,
   type Fixture,
 } from '../../data/test/helpers.js';
+import { tenantRegister } from '../../data/src/schema.js';
 import { Browser, serve, type Running } from './browser.js';
 import {
   CREDENTIAL_A,
@@ -22,6 +25,9 @@ import {
   type RunningMock,
 } from './promotionRig.js';
 
+// Tenant B is a customer who signed up from a trial, tenant A one with none.
+const DEMO_SLOT = '66666666-6666-4666-8666-666666666666';
+const DEMO_ORG = 'org-demo-slot';
 let fixture: Fixture;
 let db: TenantDb;
 
@@ -30,6 +36,13 @@ const TICKED = { consent: 'yes' };
 
 beforeAll(async () => {
   fixture = await createFixture();
+  await afterSignUp(fixture, TENANT_B);
+  await fixture.adminDb.insert(tenantRegister).values({
+    tenantId: DEMO_SLOT,
+    zitadelOrgId: DEMO_ORG,
+    kind: 'DEMO',
+    accountId: await newAccount(fixture.adminDb, DEMO_ORG),
+  });
   db = new TenantDb(fixture.tenant);
 });
 
@@ -71,7 +84,7 @@ afterEach(async () => {
 const requests = () => api.mock.store.listRequests(undefined);
 
 describe('Ask for Essentials: the page', () => {
-  it('shows a demo tenant its consent words, one box not ticked in advance, and one button, and a navigation entry on every page', async () => {
+  it('shows a customer from a trial the consent words, one box not ticked in advance, and one button, and a navigation entry on every page', async () => {
     const browser = await signedIn(app.origin, ORG_B);
     const page = await browser.request('/essentials');
     expect(page.status).toBe(200);
@@ -87,8 +100,11 @@ describe('Ask for Essentials: the page', () => {
     expect((await browser.request('/')).body).toContain('NAV_ESSENTIALS');
   });
 
-  it('shows a tenant that is not a demo a placeholder and no form', async () => {
-    const browser = await signedIn(app.origin, ORG_A);
+  it.each([
+    ['a customer with no trial', ORG_A],
+    ['a demo slot', DEMO_ORG],
+  ])('shows %s a placeholder and no form', async (_who, org) => {
+    const browser = await signedIn(app.origin, org);
     const page = await browser.request('/essentials');
     expect(page.status).toBe(200);
     expect(page.body).toContain('NOT_FOR_THIS_TENANT');
@@ -140,8 +156,11 @@ describe('Ask for Essentials: the request', () => {
     expect(requests()).toHaveLength(1);
   });
 
-  it('refuses a tenant that is not a demo, and the API is never asked', async () => {
-    const browser = await signedIn(app.origin, ORG_A);
+  it.each([
+    ['a customer with no trial', ORG_A],
+    ['a demo slot', DEMO_ORG],
+  ])('refuses %s, and the API is never asked', async (_who, org) => {
+    const browser = await signedIn(app.origin, org);
     const reply = await postForm(browser, app.origin, '/essentials/request', TICKED);
     expect(reply.status).toBe(400);
     expect(reply.body).toBe('REFUSED');
@@ -287,7 +306,7 @@ describe('Ask for Essentials: when it cannot be done', () => {
   it('answers a failure and logs the error name only when the tenant register cannot be read', async () => {
     const broken = new Proxy(db, {
       get(target, prop) {
-        if (prop === 'ownKind') return async () => Promise.reject(new Error('SECRET_DRIVER_TEXT'));
+        if (prop === 'ownTrial') return async () => Promise.reject(new Error('SECRET_DRIVER_TEXT'));
         const value = Reflect.get(target, prop, target) as unknown;
         return typeof value === 'function' ? value.bind(target) : value;
       },

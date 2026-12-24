@@ -8,6 +8,7 @@
 import type { Slug, TenantUid } from './brand.js';
 import type {
   BreakGlassSpec,
+  CodeInjectionSpec,
   DatabaseSpec,
   LimitsSpec,
   MailSpec,
@@ -28,7 +29,7 @@ import {
 } from './media.js';
 import { MAIL_SPOOL_BASE_URL, MAIL_SPOOL_SERVICE, MAIL_SPOOL_SMTP_PORT } from './spool.js';
 import { databaseAndUserName, validateDatabaseIdentity } from './naming.js';
-import type { UploadLimits } from './runtime.js';
+import { DEFAULT_UPLOAD_CEILING_MIB, type UploadLimits } from './runtime.js';
 import type { ZoneConfig } from './validate.js';
 
 /** The keys of `/etc/branchleft/<slug>.env`. Every key but `ownerEmail` is a
@@ -52,6 +53,10 @@ export const SECRET_ENV_KEYS = {
 
 const MULTIPART_UPLOAD_THRESHOLD_BYTES = 10485760; // 10 MiB
 const MULTIPART_CHUNK_SIZE_BYTES = 5242880; // S3Storage's own floor
+// A gateway tenant's threshold is its upload ceiling plus one byte, so Ghost never
+// splits an upload: the gateway refuses every multipart call. S3Storage splits at
+// size >= threshold, so a body of exactly the ceiling would be split.
+const GATEWAY_MULTIPART_THRESHOLD_BYTES = DEFAULT_UPLOAD_CEILING_MIB * 1024 * 1024 + 1;
 
 // Ghost sends transactional mail inside the reader's own request, so a silent
 // spool must fail that request in seconds, not the library's minutes.
@@ -377,7 +382,7 @@ function gatewayMediaEnvironment(
     env[`${prefix}tenantPrefix`] = media.folder;
     env[`${prefix}staticFileURLPrefix`] = STATIC_FILE_URL_PREFIX[feature];
     env[`${prefix}cdnUrl`] = cdnUrl;
-    env[`${prefix}multipartUploadThresholdBytes`] = MULTIPART_UPLOAD_THRESHOLD_BYTES;
+    env[`${prefix}multipartUploadThresholdBytes`] = GATEWAY_MULTIPART_THRESHOLD_BYTES;
     env[`${prefix}multipartChunkSizeBytes`] = MULTIPART_CHUNK_SIZE_BYTES;
   }
   if (scanningRequired) {
@@ -398,11 +403,17 @@ function transportEnvironment(
   transport: TransportSpec,
   mail: MailSpec,
   zones: Pick<ZoneConfig, 'demoMailDomain'>,
-  uid: TenantUid
+  uid: TenantUid,
+  mailHeld: boolean
 ): Record<string, string | number | boolean> {
   if (transport.kind === 'queue') {
     if (!mail.enabled) {
       return {};
+    }
+    if (mailHeld) {
+      // A site made for a move sends no mail until it is published: Ghost's stub transport
+      // accepts and discards every message, so the import's own notice reaches no one.
+      return { mail__transport: 'stub' };
     }
     return {
       mail__transport: 'SMTP',
@@ -529,6 +540,29 @@ const THIRD_PARTY_INTEGRATION_OVERRIDES: Record<string, boolean> = {
   hostSettings__settingsOverrides__transistor: false,
 };
 
+/** The two site-wide code-injection boxes, pinned empty through the same
+ * Ghost host override as THIRD_PARTY_INTEGRATION_OVERRIDES
+ * (`shared/settings-cache/cache-manager.js`, Ghost 6.78.0 and 6.85.1). Ghost
+ * then reads both as empty and shows them read-only in Admin, whatever the
+ * database holds. Not behind `blockThirdPartyIntegrations`: always on. See
+ * environment.md#code-injection-override. */
+const CODE_INJECTION_OVERRIDES: Record<string, string> = {
+  hostSettings__settingsOverrides__codeinjection_foot: '',
+  hostSettings__settingsOverrides__codeinjection_head: '',
+};
+
+/**
+ * The code-injection override for a site. A `managed` site carries script in
+ * its boxes, and the override would erase it, so it renders none. `blocked`
+ * and `granted` carry no script (settings.md), so both render the empty pair.
+ */
+function codeInjectionEnvironment(codeInjection: CodeInjectionSpec): Record<string, string> {
+  if (codeInjection.kind === 'managed') {
+    return {};
+  }
+  return { ...CODE_INJECTION_OVERRIDES };
+}
+
 /**
  * With `own-origin`, each widget key is `<siteUrl>/bl-assets/<file>`: the same
  * origin as the page, so a reader's browser contacts no third party to render
@@ -563,9 +597,8 @@ function widgetEnvironment(
 /**
  * A demo may not connect a real Stripe account; a paying tenant keeps Ghost's
  * standard Stripe behaviour. The key is Ghost's own `limitStripeConnect`
- * switch, and the image's settings-model overlay
- * (`adapters/stripe-connect-limit/ghost-core-overlay`) is what makes it refuse
- * every write path. See environment.md#stripe-connect-limit.
+ * switch; Ghost's Connect-token guard honours it, and no other write path is
+ * refused by it. See environment.md#stripe-connect-limit.
  */
 function hostStripeEnvironment(kind: TenantKind): Record<string, boolean> {
   return kind === 'demo' ? { hostSettings__limits__limitStripeConnect__disabled: true } : {};
@@ -651,19 +684,22 @@ export function tenantEnvironment(
     | 'safety'
     | 'limits'
     | 'breakGlass'
+    | 'codeInjection'
   >,
   limits: UploadLimits,
   secretsFilePath: string,
   zones: Pick<ZoneConfig, 'demoMailDomain' | 'mediaOrigin'>,
   widgets: WidgetSource = 'cdn',
-  blockThirdPartyIntegrations = true
+  blockThirdPartyIntegrations = true,
+  mailHeld = false
 ): Record<string, string | number | boolean> {
   const env: Record<string, string | number | boolean> = {
     url: descriptor.siteUrl,
     ...widgetEnvironment(descriptor.siteUrl, widgets, blockThirdPartyIntegrations),
+    ...codeInjectionEnvironment(descriptor.codeInjection),
     ...databaseEnvironment(descriptor.slug, descriptor.database),
     ...mediaEnvironment(descriptor.slug, descriptor.media, descriptor.safety, zones.mediaOrigin),
-    ...transportEnvironment(descriptor.transport, descriptor.mail, zones, descriptor.uid),
+    ...transportEnvironment(descriptor.transport, descriptor.mail, zones, descriptor.uid, mailHeld),
     ...bulkMailEnvironment(descriptor.mail, zones, descriptor.uid),
     ...hostLimitsEnvironment(descriptor.limits),
     ...analyticsEnvironment(descriptor),
@@ -688,6 +724,10 @@ export function tenantEnvironment(
     // would send every signed-in reader's hash to a third party. Off for every
     // kind of tenant, under both widget sources. See environment.md#gravatar.
     privacy__useGravatar: false,
+    // Ghost's set-up route sends its own welcome email unless this is off; the
+    // platform sets the owner's password, so no welcome email is wanted for any
+    // kind of tenant. Ghost reads it from config only (core/server/auth/setup.js).
+    sendWelcomeEmail: false,
     logging__transports: '["stdout"]',
   };
 

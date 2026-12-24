@@ -143,6 +143,17 @@ export function createSmtpSupportMailer(options: SmtpSupportMailerOptions): Supp
           replyTo: message.replyTo,
           subject: message.subject,
           text: message.body,
+          ...(message.html === undefined ? {} : { html: message.html }),
+          ...(message.attachments === undefined
+            ? {}
+            : {
+                attachments: message.attachments.map((a) => ({
+                  filename: a.filename,
+                  cid: a.contentId,
+                  contentType: a.contentType,
+                  content: a.content,
+                })),
+              }),
         });
       } catch (error) {
         const code = toMailerErrorCode(error);

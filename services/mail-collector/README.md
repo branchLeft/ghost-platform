@@ -21,7 +21,8 @@ authenticated SMTP submission, and acks it back. See
 | `COLLECTOR_DEMO_CEILING_WINDOW_MS` | no (default `86400000`, one day) | The rolling window every demo ceiling counts in. |
 | `COLLECTOR_DEMO_CEILING_STATE_PATH` | no (beside `COLLECTOR_DEDUPE_STATE_PATH`, as `demo-ceilings.json`) | File the counted places are kept in, so a restart does not hand every demo slot a fresh ceiling. With neither this nor the dedupe path set, a restart forgets them and the collector logs `demo_ceilings_not_persistent` at start-up. |
 | `COLLECTOR_SHIM_PORT` | no (default `8080`) | The HTTP port every host's mailgun-shim listens on for its drain surface — a deployment convention, combined with the descriptor's own `appHostIp`. |
-| `COLLECTOR_DRAIN_TOKEN` | yes | The drain endpoint's shared bearer credential. One value across every host. |
+| `COLLECTOR_DRAIN_TOKEN` | yes, unless `COLLECTOR_DRAIN_TOKEN_DIR` is set | The drain endpoint's shared bearer credential. Sent to a demo host with no token file, and to every host when no token directory is set. Never sent to a host that holds many sites. |
+| `COLLECTOR_DRAIN_TOKEN_DIR` | no (off) | Directory holding one drain-token file per host, named exactly as the host's slug in its descriptor. Read on each drain call, so a new file needs no restart. The file holds the host's token and at most one trailing newline. A file that is there but empty, too long, malformed, not a regular file or unreadable holds that host (it is not drained, and its slug and a fixed reason are logged); the shared token is never used in its place. A host with no file is held, except a demo host, which uses `COLLECTOR_DRAIN_TOKEN`. A slug that is not plain (lower-case letters, digits and hyphens, as descriptors are held to) is refused before any path is built. |
 | `COLLECTOR_DRAIN_TIMEOUT_MS` | no (default `40000`) | Client-side timeout for one `GET /drain` call. Must exceed the target shim's own `SHIM_DRAIN_HOLD_MS`. |
 | `COLLECTOR_DRAIN_RETRY_BACKOFF_MS` | no (default `2000`) | Backoff after a failed drain/ack call to one host before retrying it. |
 | `COLLECTOR_EMPTY_POLL_BACKOFF_MS` | no (default `250`) | Backoff after a `GET /drain` that answered with zero messages, before polling that host again. |
@@ -283,6 +284,23 @@ latest offer left held at the account cap, so a pin is never swept while its
 message is waiting on the cap (see the pin TTL in the Sweego submission section).
 The state-file format is unchanged.
 
+On a normal stop (SIGTERM), the collector finishes the message it is
+submitting, starts no other message, and acks the messages it has already
+submitted in the current batch. A long poll and a wait for a throttle token
+end at once; a message still waiting for its token is not sent, not marked
+and not acked, so the shim offers it again. A kill (SIGKILL), or an SMTP server
+that does not answer within the stop time, can still send one message per host
+twice, and never loses one: a message is marked only after its SMTP server has
+accepted it.
+
+An ack the spool does not answer within 10 seconds (`ACK_TIMEOUT_MS`) is given
+up and logged as `ack_failed`, so a silent spool holds neither its own loop nor a
+stop for longer. The messages it named were sent and stay marked as submitted.
+If the spool had not taken the ack, it offers them again when their lease lapses;
+the collector logs `resubmission_skipped`, sends nothing, and acks them again.
+
+The one exception: after a restart with the state file missing or never written, the collector does not remember the message and sends it again.
+
 ### descriptorTargets DescriptorTargetStore
 
 The drain list this collector's whole design turns on (LLD-6 §09,
@@ -292,6 +310,8 @@ files — the same descriptor every reconciler renders from — never from a
 separately maintained host list. A descriptor that expired, that fails
 the shape check, or that simply is not on disk here contributes no
 target, however reachable its host still is on the network.
+
+`test/unit/descriptorContract.test.ts` runs this reader over the descriptor files render-core commits under `render-core/test/contract`: one per mail route, one with no route and one demo, each held by render-core's own tests to its typed descriptor. The test states what the reader must make of each file, so it fails when render-core renames a field the reader takes, adds a route, or moves the Sweego allowance ceiling.
 
 Mirrors odask's `DescriptorStore`: `targets` keeps answering from the
 last good read while a refresh is in flight or fails, but only up to
@@ -327,10 +347,28 @@ A demo target also carries `demo: true`, which the resolver reads (below). With
 no Sweego delivery client the drain output is byte-identical whatever `route`
 is (`test/unit/routeCarried.test.ts`).
 
+### drainTokens createDrainTokenSource
+
+The one place that decides which bearer token a host's drain calls send
+(`GET /drain`, `POST /drain/ack`, `POST /drain/outcomes`). Each call asks it
+afresh, so a token file added or changed takes effect with no restart.
+
+The rules, in order: a slug that is not plain is refused before any path is
+built; a file for the host is read with `lstat` and `O_NOFOLLOW`, so a link is
+refused, and at most 258 bytes are read; a file that is there but unusable
+holds the host and is never replaced by the shared token; a sites host (one
+whose descriptor names `sitesParent`) never gets the shared token; a demo host
+with no file gets the shared token. The thrown error names the host and one
+fixed reason, and never a token.
+
+`test/unit/drainTokens.test.ts` and `test/unit/drainClientPerHost.test.ts`
+hold these rules.
+
 ### header From scope
 
 A documented control of the collector: **a message is submitted only if its
-header From names exactly one mailbox, in its host's sending domain.** Stalwart
+header From names exactly one mailbox, in its host's sending domain** (for a host
+that holds many sites, in the one site that signed the message in). Stalwart
 checks the envelope sender for the scoped credential on mx1; the collector
 checks the header, before any target is chosen, so the one check covers mx1,
 Sweego and the fall-back from one to the other (`headerFromScope.ts`, called
@@ -340,15 +378,49 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   descriptor. A demo descriptor carries no domain, so a demo's is
   `COLLECTOR_DEMO_MAIL_DOMAIN` (the platform's shared demo mail domain). The
   target carries it as `sendingDomain`; there is no second source.
+- **Many sites on one host.** A tenant host that holds several sites behind one
+  spool names its parent instead: `mail.identity` is exactly
+  `{ "kind": "sites", "parent": "<domain>" }`, where the parent is a plain
+  hostname with at least one dot (`hosts.example`, say). The target carries it
+  as `sitesParent` and no `sendingDomain`. For such a host the scope of each
+  message is its credential name: the `domain` field, which is the name the
+  authenticated credential belongs to, set by the spool and never by the sender.
+  It must be exactly one label directly under the parent (`site-a.hosts.example`).
+  Any other credential name (the parent itself, two or more labels under it, a
+  look-alike such as `x.hosts.example.evil.example`, an empty or missing name) is
+  refused as `credential-out-of-scope`, not held.
+- **Registration rule for a sites host.** Each site is registered with one name
+  for three things: its credential name, its registered sender domain, and the
+  `From` it sends under. That name is `<site>.<parent>`, for example
+  `site-a.hosts.example`. Three ways to get it wrong, all final:
+  - A credential name of the wrong shape (see above) is refused as
+    `credential-out-of-scope`. The collector does not read the From.
+  - A credential name of the right shape, but a registered sender domain that is
+    a different name: the spool accepts the From, and the collector refuses it
+    as `from-out-of-scope`.
+  - A wrong `parent` in the descriptor (a typo, or another host's parent) refuses
+    the mail of every site on the host as `credential-out-of-scope`. Whatever
+    writes the descriptor must take the parent from the same source the sites are
+    registered under, and stop when the two differ.
+  A refused message is acknowledged, counted under its reason and never sent or
+  retried. Correcting the registration later does not send it: the batch keeps
+  the name it was queued under. A customer with a domain of its own cannot be
+  served from a sites host yet; it needs a host of its own.
+- **What the sites check does not cover.** Whoever controls the whole host can
+  make its spool sign any site in as any name under the parent, so the check
+  limits a sender to the names under the parent, not to the one site that owns
+  the mail. The parent is the bound; the check does not go further than that.
 - **A tenant with no sending domain is refused, not held.** A tenant descriptor
-  whose `mail.identity` is missing, is not `kind: "tenant"`, or names a domain
-  that is not a plain hostname is not a drain target: the store logs an error
+  whose `mail.identity` is missing, is not `kind: "tenant"`, or names neither a
+  domain that is a plain hostname nor a valid `sites` parent is not a drain
+  target: the store logs an error
   `descriptor_tenant_identity_missing` (file and slug, each refresh) and the
   host's mail waits at its spool, never offered and never held one message at a
   time. Whatever writes the descriptor on the collector host must therefore
   write `mail.identity` for every tenant; the collector has no second lookup.
   An expired descriptor is skipped before this check, and a demo is not subject
-  to it.
+  to it. A demo whose `mail.identity` says `sites` gets no domain and no parent,
+  as any wrong kind does.
 - **Match.** Exact equality of the domain, after lower-casing, dropping trailing
   dots and converting an internationalised domain to its punycode form (the
   form the SMTP clients send). Never a subdomain or a suffix. The address is read
@@ -358,13 +430,22 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   or over-long value, a control character (a line break would let a second line
   be read as the header), no mailbox, more than one mailbox, group syntax, an
   `@` left in the local part, a space in the local part, an encoded word in the
-  address, a domain that is not a hostname, and a custom `From`, `Sender`,
-  `Return-Path`, `Resent-From` or `Resent-Sender` header (the spool never
-  forwards `Sender`, so one here was not made by the spool). A display name is
+  address, a domain that is not a hostname, a custom `From`, `Sender`,
+  `Return-Path`, `Resent-From` or `Resent-Sender` header, and a custom `To`,
+  `Cc`, `Bcc`, `Resent-To`, `Resent-Cc` or `Resent-Bcc` header, which would name
+  a recipient nobody checked (the spool forwards none of these, so one here was
+  not made by the spool). Both sending clients also give the relay the one
+  checked address as the only recipient, whatever the headers say
+  (`singleRecipient.ts`). A display name is
   not read: a name that looks like an in-scope address does not make a message
   in scope.
 - **Refused as `from-out-of-scope`:** one readable mailbox in any other domain,
-  including another tenant's.
+  including another tenant's, and on a sites host a From in another site's
+  domain or in the parent's own.
+- **Refused as `credential-out-of-scope`:** only on a sites host, when the
+  message's credential name is not exactly one label under the parent. Its From
+  is never read. It ends the same way as any refusal (see below), so a
+  wrongly registered site cannot hold up the other sites' mail.
 - **A refusal** is permanent: the message is marked in the dedupe tracker, acked
   and never sent or retried, the same ending as a dropped recipient. It is not
   reported to the spool as a failed recipient, because that report suppresses the
@@ -372,11 +453,12 @@ first in `submit`). `server.ts` always switches it on (`enforceHeaderFrom`).
   the message as accepted. It is counted in the failure counter under its reason.
   The log line (`header_from_refused`) carries the reason and the message id only:
   no host, recipient, subject, domain or address.
-- **No scope** (`from-scope-unknown`): a host whose descriptor names no sending
-  domain, or a demo with no demo mail domain configured (logged once at start-up
-  as `demo_mail_domain_not_set`), has its mail held: left unacked, so the spool
-  offers it again once the descriptor or the setting is fixed. Nothing is lost
-  and nothing is sent.
+- **No scope** (`from-scope-unknown`): a target with no scope at all, a demo with
+  no demo mail domain configured (logged once at start-up as
+  `demo_mail_domain_not_set`), has its mail held: left unacked, so the spool offers
+  it again once the setting is fixed. Nothing is lost and nothing is sent. A held
+  message is re-offered every lease, so this is only for a host that can be fixed
+  at its descriptor or setting; a sites host never holds a message.
 - **What it does not cover.** `Reply-To` is not checked (a reply address outside
   the domain is ordinary). The Sieve check on mx1 and the DMARC policy of the main
   domain are separate, owner-chosen mitigations; this one is in code and does not
@@ -870,6 +952,9 @@ present, at which point the switch pings (subject to `shouldPing()`) and
 the set is cleared for the next period. A target that drops out of the
 expected set (removed from the descriptor) is simply no longer required;
 one that is added starts the next period absent, same as any other.
+Pings are at least a minute apart: while mail flows a cycle takes well under a
+second, and Healthchecks takes five pings a minute for one check. A period that
+is complete too soon keeps its set, and the next cycle after the minute pings.
 
 The ping itself is fire-and-forget: `onCycleComplete()` never returns a
 promise the caller could accidentally await, because awaiting a slow or
@@ -986,7 +1071,8 @@ there and cannot be read holds the lane until it is repaired, never a reset on
 a guess; a missing file is a first run. A message already holding a place (a
 retry) takes no second one. A place is given back only when the submission
 definitely took nothing (the connection, login, sender or a recipient was
-refused before any data); anything that may have been taken stays counted.
+refused before any data, or a stop came before the send), and only by the offer
+that took it; anything that may have been taken stays counted.
 `ip2State(lane)` answers stage, sent today, cap and held for the later alert
 signals.
 
@@ -1054,6 +1140,14 @@ should never be offered at all (never enqueued here), and a message whose
 ack the collector never gets a chance to send (lease lapses via
 `simulateLostAck()`, which re-offers it under a new drainCount exactly as
 the real shim's `claimForDrain`/lease-lapse path does).
+
+`leaseMs` gives the double the real spool's timed lease: a claimed row is
+offered again once it lapses. A stop aborts the collector's poll, and the spool
+can read that poll's request after the abort. It then claims a row for a
+connection nobody reads, as the real spool can too
+(`services/mailgun-shim/src/routes/drain.md`, "A held request whose client has
+gone"). Without a lease the row stays held for ever and the next runtime never
+sees it. A test that queues mail around a stop sets `leaseMs`.
 
 ### collectorLoop test proactive throttle reload
 

@@ -48,11 +48,11 @@ function request(change: Partial<DemoRequestInput> = {}): DemoRequestInput {
     publicationName: 'PUBLICATION_NAME',
     description: 'DESCRIPTION',
     accentColour: '#112233',
-    theme: 'theme-one',
-    font: 'font-one',
+    theme: 'casper',
+    font: 'inter',
     newToGhost: true,
     importSource: 'IMPORT_SOURCE',
-    outletType: 'outlet-type',
+    outletType: 'local-news',
     logoHash: 'b'.repeat(64),
     consentWording: 'CONSENT_CONTACT_WORDING',
     explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
@@ -98,7 +98,7 @@ function row(
     verifiedAddress: `direct-${counter}@example.invalid`,
     publicationName: 'PUBLICATION_NAME',
     newToGhost: false,
-    outletType: 'outlet-type',
+    outletType: 'local-news',
     consentWording: 'CONSENT_CONTACT_WORDING',
     explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
     ...change,
@@ -120,11 +120,11 @@ describe('a request is recorded with its answers and a timestamp', () => {
       publicationName: 'PUBLICATION_NAME',
       description: 'DESCRIPTION',
       accentColour: '#112233',
-      theme: 'theme-one',
-      font: 'font-one',
+      theme: 'casper',
+      font: 'inter',
       newToGhost: true,
       importSource: 'IMPORT_SOURCE',
-      outletType: 'outlet-type',
+      outletType: 'local-news',
       logoHash: 'b'.repeat(64),
       consentWording: 'CONSENT_CONTACT_WORDING',
       explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
@@ -142,7 +142,7 @@ describe('a request is recorded with its answers and a timestamp', () => {
       verifiedAddress: 'minimal@example.invalid',
       publicationName: 'PUBLICATION_NAME',
       newToGhost: false,
-      outletType: 'outlet-type',
+      outletType: 'local-news',
       consentWording: 'CONSENT_CONTACT_WORDING',
       explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
     });
@@ -153,6 +153,7 @@ describe('a request is recorded with its answers and a timestamp', () => {
       theme: null,
       font: null,
       importSource: null,
+      outletTypeOther: null,
       logoHash: null,
       newToGhost: false,
     });
@@ -231,7 +232,7 @@ describe('one open request per verified address, enforced by the table', () => {
       await client.query(
         `INSERT INTO portal.demo_request (demo_id, verified_subject, verified_address, publication_name,
            new_to_ghost, outlet_type, consent_wording, explainer_wording)
-         VALUES ($1, 'sabotage', $2, 'PUBLICATION_NAME', false, 'outlet-type', 'W', 'E')`,
+         VALUES ($1, 'sabotage', $2, 'PUBLICATION_NAME', false, 'local-news', 'W', 'E')`,
         [randomUUID(), taken.verifiedAddress]
       );
       const count = await client.query(
@@ -382,11 +383,22 @@ describe('the table refuses what the code would not write, even to a statement t
     ['empty consent wording', { consentWording: '' }],
     ['an empty explainer wording', { explainerWording: '' }],
     ['an empty import source', { importSource: '' }],
+    ['an empty kind in their own words', { outletTypeOther: '' }],
+    ['a kind over 100 characters', { outletTypeOther: 'x'.repeat(101) }],
     ['an empty subject', { verifiedSubject: '' }],
   ])('refuses %s: SQLSTATE 23514', async (_name, change) => {
     expect(await outcome(asProspect((tx) => tx.insert(demoRequest).values(row(change))))).toBe(
       CHECK_VIOLATION
     );
+  });
+
+  it('takes a request without consent, and still refuses one without the explainer', async () => {
+    const without = (change: Record<string, unknown>) =>
+      outcome(
+        asProspect((tx) => tx.insert(demoRequest).values(row({ consentWording: null, ...change })))
+      );
+    expect(await without({})).toBe('ok');
+    expect(await without({ explainerWording: '' })).toBe(CHECK_VIOLATION);
   });
 
   it('refuses a null in a required column', async () => {

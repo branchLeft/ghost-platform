@@ -10,7 +10,7 @@ import {
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Each rule the attach command keeps is proven twice: the scenario runs against
+// Each rule a suite sabotages is proven twice: the scenario runs against
 // the source as committed (the rule holds) and against a copy of the source with
 // that one protection cut out (the harm happens). The copy is made once per cut
 // and a cut that matches nothing, or more than one place, throws, so a sabotage
@@ -44,18 +44,6 @@ export async function withCuts<T>(cuts: readonly Cut[], entry: string): Promise<
     writeFileSync(
       path,
       text.replace(cut.from, () => cut.to)
-    );
-  }
-  // The copy shares the real error classes, so a failure the stand-in raises is
-  // recognised by the copy as it is by the original.
-  for (const file of ['attach.ts']) {
-    const path = join(dir, file);
-    writeFileSync(
-      path,
-      readFileSync(path, 'utf8').replace(
-        "from './management.js'",
-        `from '${join(SRC, 'management.js')}'`
-      )
     );
   }
   return (await import(/* @vite-ignore */ join(dir, entry))) as T;

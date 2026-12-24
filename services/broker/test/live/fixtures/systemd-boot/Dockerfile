@@ -87,6 +87,21 @@ RUN ln -s /opt/branchleft/broker/releases/proof /opt/branchleft/broker/current \
 # the env file below is the shipped template itself, so this proof boots
 # exactly what a real install boots. No test stand-in is copied in.
 COPY services/broker/test/live/fixtures/systemd-boot/make-verify-key.mjs services/broker/test/live/fixtures/systemd-boot/sign-request.mjs /opt/branchleft/broker/proof/
+
+# Stand-ins for what a real start needs and this container cannot run. The
+# container runtime (no daemon, no images) answers only the volume create and
+# the mail spool's register that the slot wrapper makes on a start; each
+# colour's Ghost Admin API is served per slot port by the workflow. The wrapper,
+# the broker and the unit are the real files, never stood in.
+COPY services/broker/test/live/fixtures/systemd-boot/docker-stand-in.py /usr/local/bin/docker
+COPY services/broker/test/live/fixtures/systemd-boot/ghost-stand-in.py services/broker/test/live/fixtures/systemd-boot/reconcile-body.py /opt/branchleft/broker/proof/
+COPY services/broker/test/live/fixtures/systemd-boot/occupancy-not-writable.conf /opt/branchleft/broker/proof/
+RUN chmod 0755 /usr/local/bin/docker /opt/branchleft/broker/proof/ghost-stand-in.py /opt/branchleft/broker/proof/reconcile-body.py
+
+# The slot directories the host build makes (demo-host/provision/slot-dirs.golden.json),
+# owned by the broker so its reconcile can write a slot's rendered stack there. The
+# wrapper reads them as root.
+RUN install -d -o broker -g broker -m 0750 /opt/branchleft/demo-1 /opt/branchleft/demo-2 /opt/branchleft/demo-3
 # root:broker 0640, and a non-empty slots.json seeding a real leased slot
 # "0": see systemd/README.md for why (ownership found by EACCES, the
 # `{"slots": []}` shape found by a 500, and the non-empty seed added after a
@@ -101,6 +116,7 @@ RUN mkdir -p /etc/branchleft /var/lib/branchleft/broker-slots /var/lib/docker/vo
  && chmod 0640 /etc/branchleft/broker-verify-key.bin \
  && printf '{"slots": [{"host": "proof-leased.demo.trypublicpress.co.uk", "slot": "0", "gate": {"kind": "passphrase", "argon2idHash": "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA"}}]}' > /var/lib/branchleft/broker-slots/slots.json \
  && chown root:root /var/lib/branchleft && chmod 0755 /var/lib/branchleft \
+ && install -d -o root -g root -m 0700 /var/lib/branchleft/demo-occupancy \
  && chown -R broker:broker /var/lib/branchleft/broker-slots \
  && mkdir -p /var/lib/branchleft/demo-gate \
  && install -d -o 1000 -g 1000 -m 0755 /var/lib/branchleft/demo-gate/traffic
