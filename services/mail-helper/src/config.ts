@@ -1,0 +1,62 @@
+// Settings come from the environment. A bad value stops the start, and the error names the setting only.
+
+export class ConfigError extends Error {
+  constructor(setting: string, why: string) {
+    super(`${setting}: ${why}`);
+    this.name = 'ConfigError';
+  }
+}
+
+export interface Config {
+  siteUrl: string;
+  spoolHost: string;
+  spoolPort: number;
+  spoolUser: string | undefined;
+  spoolPassword: string | undefined;
+  smtpPort: number;
+  healthPort: number;
+  budgetMs: number;
+  maxMessageBytes: number;
+  maxSessions: number;
+}
+
+type Env = Record<string, string | undefined>;
+
+function integer(env: Env, name: string, fallback: number, min: number, max: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw === '') return fallback;
+  if (!/^\d+$/.test(raw)) throw new ConfigError(name, 'must be a whole number');
+  const n = Number(raw);
+  if (n < min || n > max) throw new ConfigError(name, `must be between ${min} and ${max}`);
+  return n;
+}
+
+export function loadConfig(env: Env): Config {
+  const siteRaw = env.SITE_URL ?? '';
+  let site: URL;
+  try {
+    site = new URL(siteRaw);
+  } catch {
+    throw new ConfigError('SITE_URL', 'must be an https origin');
+  }
+  if (site.protocol !== 'https:' || (site.pathname !== '/' && site.pathname !== '') || site.search || site.hash) {
+    throw new ConfigError('SITE_URL', 'must be an https origin with no path');
+  }
+  const spoolHost = env.SPOOL_HOST ?? '';
+  if (spoolHost === '') throw new ConfigError('SPOOL_HOST', 'is required');
+
+  return {
+    siteUrl: site.origin,
+    spoolHost,
+    spoolPort: integer(env, 'SPOOL_PORT', 25, 1, 65535),
+    spoolUser: env.SPOOL_USER || undefined,
+    spoolPassword: env.SPOOL_PASSWORD || undefined,
+    smtpPort: integer(env, 'SMTP_PORT', 25, 1, 65535),
+    healthPort: integer(env, 'HEALTH_PORT', 8080, 1, 65535),
+    // Ghost's own SMTP time-outs are 5 s to connect and 5 s for the greeting (render-core renders them),
+    // so the whole send must finish before 5 s.
+    budgetMs: integer(env, 'SEND_BUDGET_MS', 4000, 1, 4999),
+    maxMessageBytes: integer(env, 'MAX_MESSAGE_BYTES', 262144, 1024, 10485760),
+    maxSessions: integer(env, 'MAX_SESSIONS', 16, 1, 64),
+  };
+}
