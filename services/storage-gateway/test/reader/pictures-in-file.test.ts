@@ -125,26 +125,22 @@ describe('every picture in a file gets a print', () => {
     expect(result).toEqual({ ok: true, prints: [{ hash: `H${jpeg.length}`, quality: 1 }] });
   });
 
-  it('refuses the file when the bytes behind a picture begin like a picture and cannot be read', async () => {
+  it('passes over bytes behind a picture that begin like a picture and do not open as one', async () => {
     const broken = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x00, 0x01]);
-    expect(await walk(Buffer.concat([bytes.jpeg(), broken]))).toEqual({
-      ok: false,
-      reason: 'unreadable',
-    });
+    const result = await walk(Buffer.concat([bytes.jpeg(), broken]));
+    expect(result.ok && result.prints.length).toBe(1);
   });
 
-  it('refuses a JPEG behind a PNG that is cut short', async () => {
+  it('passes over a JPEG behind a PNG that is cut short: it does not open', async () => {
     const cut = bytes.jpeg().subarray(0, 40);
-    expect(await walk(Buffer.concat([bytes.png(), cut]))).toEqual({
-      ok: false,
-      reason: 'unreadable',
-    });
+    const result = await walk(Buffer.concat([bytes.png(), cut]));
+    expect(result.ok && result.prints.length).toBe(1);
   });
 
-  it('refuses an MPF entry that names bytes which are not a picture', async () => {
+  it('passes over an MPF entry that names bytes which are not a picture', async () => {
     const photoLength = bytes.jpeg().length + APP2_BYTES;
     const result = await walk(Buffer.concat([phonePhoto(photoLength + 5), Buffer.alloc(40, 0x41)]));
-    expect(result).toEqual({ ok: false, reason: 'unreadable' });
+    expect(result.ok && result.prints.length).toBe(1);
   });
 
   it('refuses a file that is not a picture at its start', async () => {
@@ -226,8 +222,8 @@ describe('every start of a picture after the first is found, wherever the gap is
 
   it('finds a third picture behind a second start the reader refuses as unreadable', async () => {
     const first = bytes.jpeg();
-    const second = bytes.jpeg();
-    const third = bytes.png();
+    const second = bytes.png();
+    const third = bytes.gif(1);
     const refuseSecond = async (picture: Buffer): Promise<PictureAnswer> =>
       picture.length === second.length
         ? { ok: false, reason: 'unreadable' }
