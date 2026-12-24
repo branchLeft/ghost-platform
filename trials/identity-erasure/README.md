@@ -53,6 +53,8 @@ Part B: what a removal leaves, and what blanking does.
 - B2: it takes a `pg_dump` of the database before any blanking.
 - B3: it blanks the personal values in the removed person's event rows, in one
   transaction, then searches again.
+  Two people are removed and blanked with the same marker; the searches and
+  the other checks follow the first of them.
 - B4: it checks that the service answers, that the control person can sign in
   (tried again for up to two minutes, with the time it took),
   that a new person with a fresh address can be made, that the removed person's

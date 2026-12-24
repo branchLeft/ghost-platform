@@ -82,11 +82,15 @@ SIGN_IN_LIMIT_S = 120
 # A projection is reset when it has a table of its own name; its other tables
 # begin with that name. Left alone: the instance's own tables, without which the
 # service does not know its address, and everything that sends messages.
-REBUILT_SQL = (
+# A projection's own name may be a view over its tables (the log-in names).
+REBUILT_WITH = (
     "WITH p AS (SELECT DISTINCT projection_name AS n FROM projections.current_states "
     "WHERE to_regclass(projection_name) IS NOT NULL "
     "AND split_part(projection_name, '.', 2) !~ '^(instance|system)') "
-    "SELECT DISTINCT t.schemaname || '.' || t.tablename FROM pg_tables t JOIN p "
+)
+REBUILT_SQL = (
+    REBUILT_WITH
+    + "SELECT DISTINCT t.schemaname || '.' || t.tablename FROM pg_tables t JOIN p "
     "ON t.schemaname || '.' || t.tablename = p.n "
     "OR starts_with(t.schemaname || '.' || t.tablename, p.n || '_') ORDER BY 1;"
 )
@@ -769,7 +773,12 @@ class Trial:
             remover_token,
             org=customers,
         )
-        gone = not self.exists(self.admin_token, customers, bare_id)
+        gone = False
+        for _ in range(GONE_LIMIT_MS // POLL_MS):
+            gone = not self.exists(self.admin_token, customers, bare_id)
+            if gone:
+                break
+            time.sleep(POLL_MS / 1000)
         self.answer(
             "A2",
             f"removing one bare person as the remover: HTTP {delete.status}; gone when read as admin: {'yes' if gone else 'no'}",
@@ -1323,6 +1332,7 @@ class Trial:
         customers = self.org["customers"]
         subject_id, subject_addr, subject_pw = self.person("customers", "subject")
         subject = (subject_id, subject_addr, subject_pw)
+        second_id, _, _ = self.person("customers", "second")
         control_id, control_addr, control_pw = self.person("customers", "control")
         control = (control_id, control_pw)
         del control_addr
@@ -1347,7 +1357,13 @@ class Trial:
             self.admin_token,
             org=customers,
         )
-        self.answer("B0.remove", f"subject removed: HTTP {removed.status}")
+        second = self.admin(
+            f"/management/v1/users/{second_id}", org=customers, method="DELETE"
+        )
+        self.answer(
+            "B0.remove",
+            f"subject removed: HTTP {removed.status}; a second person removed: HTTP {second.status}",
+        )
 
         self.load_columns()
         values = {
@@ -1374,15 +1390,15 @@ class Trial:
                 "aggregate_id": row["aggregate_id"],
                 "sequence": row["sequence"],
             }
-            for row in self.event_rows(subject_id)
+            for row in [*self.event_rows(subject_id), *self.event_rows(second_id)]
         ]
         (self.scratch / "event-ids.json").write_text(json.dumps(ids), encoding="utf-8")
         since = datetime.now(UTC).isoformat(timespec="seconds")
-        rows = self.event_rows(subject_id)
+        rows = [*self.event_rows(subject_id), *self.event_rows(second_id)]
         changed = self.blank_rows(rows)
         self.answer(
             "B3.blank",
-            f"blanked the personal values in {changed} of the removed person's {len(rows)} event row(s)",
+            f"blanked the personal values in {changed} of the two removed people's {len(rows)} event row(s), all with the same marker",
         )
         self.search_all("after-blank", values)
 
@@ -1474,12 +1490,11 @@ class Trial:
         if not any(table.startswith("projections.users") for table in tables):
             raise Broke(f"the people table is not among the {len(tables)} to rebuild")
         before = self.table_rows(tables)
-        listed = ", ".join(sql_text(table) for table in tables)
         # Some tables carry a trigger that keeps a count and refuses a TRUNCATE.
         self.stack.psql(
             "SET session_replication_role = replica;\n"
             f"TRUNCATE {', '.join(tables)};\n"
-            f"DELETE FROM projections.current_states WHERE projection_name IN ({listed});"
+            f"{REBUILT_WITH}DELETE FROM projections.current_states WHERE projection_name IN (SELECT n FROM p);"
         )
         emptied = sum(self.table_rows(tables).values())
         if emptied:
