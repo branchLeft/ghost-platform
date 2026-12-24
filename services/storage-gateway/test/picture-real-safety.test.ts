@@ -12,6 +12,15 @@ import { askSafetyService, createNoAnswerCounter } from '../src/pictures/ask.js'
 import { judgePrints } from '../src/pictures/judge-prints.js';
 import { createReaderClient } from '../src/pictures/reader-client.js';
 import { createRefusalCounters } from '../src/pictures/refusals.js';
+
+const ZERO_COUNTS = {
+  'service-error': 0,
+  'queue-full': 0,
+  unreadable: 0,
+  'too-large': 0,
+  'too-many': 0,
+  'not-taken': 0,
+} as const;
 import { requireInCi } from './support/ci-guard.js';
 import { memorySource } from '../src/pictures/source.js';
 
@@ -205,7 +214,8 @@ describeReal('the real reader and the real safety service decide a picture', () 
     };
     expect(await judgePrints(memorySource(listedBytes), options)).toBe('refused');
     expect(await judgePrints(memorySource(cleanBytes), options)).toBe('clean');
-    expect(Object.values(counts.snapshot()).every((n) => n === 0)).toBe(true);
+    // The match is one not-taken and nothing else: no kind that names a match, no no-answer. The clean picture counts nothing.
+    expect(counts.snapshot()).toEqual({ ...ZERO_COUNTS, 'not-taken': 1 });
     expect(noAnswer.value()).toBe(0);
     expect(readerNoAnswer.value()).toBe(0);
   }, 60_000);

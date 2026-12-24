@@ -52,6 +52,7 @@ carries in its metadata and the picture an MPF index lists.
   (a header cut short by the end of the file still counts). Compressed data can
   hold `FF D8 FF` by chance; without a parsing header it is not a picture.
 - More than 300 pictures in one file is refused `too-many`.
+- Known, deliberate: a second JPEG with a stray byte between its header segments still gives one print. The marker chain does not parse past the stray byte, so the second picture is passed over, as bytes with no readable header are. Only deliberate tampering does this (found by the reviewer); a camera's file has no such byte.
 - False alarms: over the ordinary pictures in the test set (thumbnails in EXIF
   included) none is refused (`test/reader/pictures-false-alarms.test.ts`), and
   none of 40 MiB of compressed-looking bytes behind a picture is refused.
