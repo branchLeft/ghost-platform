@@ -13,10 +13,15 @@ export class ControllerHost implements HostEntryPoint {
     private readonly keys: Pick<SlotKeys, 'ensure'>,
     private readonly fallback: HostEntryPoint,
     /** The backup enrolment, when the deployment has a place to record its receipts; absent, the step is refused. */
-    private readonly backupEnrol?: HostEntryPoint
+    private readonly backupEnrol?: HostEntryPoint,
+    /** The row confirmation, when the register comes from the database; absent, the configured program serves the step. */
+    private readonly confirmRegister?: HostEntryPoint
   ) {}
 
   async run(request: StepRequest): Promise<void> {
+    if (request.id === 'confirm-register-assignment' && this.confirmRegister !== undefined) {
+      return this.confirmRegister.run(request);
+    }
     if (request.id === 'enrol-backups') {
       if (this.backupEnrol === undefined) {
         throw new StepPendingError(

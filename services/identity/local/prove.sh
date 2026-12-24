@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proves the reconciler against a real Zitadel and PostgreSQL in local
 # containers: two organisations created, a second run changing nothing. Arguments are passed
-# to vitest, so `prove.sh test-local/attach.local.test.ts` runs the attach proof alone.
+# to vitest, so `prove.sh test-local/oneLogin.local.test.ts` runs the one-login proof alone.
 # Creates no cloud resource and leaves nothing behind (volumes included).
 set -euo pipefail
 

@@ -429,7 +429,7 @@ describe('--add-principals on a real server', () => {
       PROV_DB,
       "SELECT count(*)::int AS n FROM pg_policies WHERE policyname = 'controller_read'"
     );
-    // Four: the approval, the health reading's, the support reading's and the move approval's.
+    // The approvals of a move (migration 0032) carry one too.
     expect(policies!.rows[0].n).toBe(4);
     // A second run finds nothing to do.
     const second = await addPrincipals();
@@ -632,5 +632,98 @@ describe('--add-principals on a real server', () => {
     const result = await addPrincipals();
     expect(result.code).toBe(1);
     expect(result.err.join('\n')).toContain('portal.rogue_table');
+  });
+
+  describe('the provisioning API login as main provisioned it', () => {
+    // Main's server: the API login is a member of portal_controller, no read-only role
+    // exists, and migration 0032 and every later one is pending. This is the state every server
+    // provisioned since #1569 is in.
+    const mainMigrations = () => readMigrations().filter((m) => m.tag < '0032_controller_fact');
+
+    async function rolesOf(login: string): Promise<string[]> {
+      const [result] = await admin(
+        'postgres',
+        `SELECT r.rolname AS role FROM pg_auth_members a
+           JOIN pg_roles m ON m.oid = a.member JOIN pg_roles r ON r.oid = a.roleid
+          WHERE m.rolname = '${login}' ORDER BY 1`
+      );
+      return result!.rows.map((row: { role: string }) => row.role);
+    }
+
+    /** Takes the read-only role away as main never had it: its grants, its membership, the role. */
+    async function dropReadOnlyRole(): Promise<void> {
+      await admin(PROV_DB, 'DROP OWNED BY portal_provisioning_api');
+      await admin(
+        'postgres',
+        'REVOKE CONNECT ON DATABASE ' + PROV_DB + ' FROM portal_provisioning_api',
+        'DROP ROLE portal_provisioning_api'
+      );
+    }
+
+    it('revokes the membership of portal_controller in the transaction that creates the read-only role', async () => {
+      const older = await run({ migrations: mainMigrations() });
+      expect(older.err).toEqual([]);
+      expect(older.code).toBe(0);
+      await dropReadOnlyRole();
+      await admin('postgres', `GRANT portal_controller TO ${PROVISIONING_API}`);
+      expect(await rolesOf(PROVISIONING_API)).toEqual(['portal_controller']);
+      expect(await exists('portal_provisioning_api')).toBe(0);
+
+      const result = await addPrincipals();
+      expect(result.err).toEqual([]);
+      expect(result.code).toBe(0);
+      expect(result.out).toEqual(
+        expect.arrayContaining([
+          'pre-check passed: no difference from the manifest but the absent principals',
+          'applied migration 0032_controller_fact',
+          'applied migration 0033_signup_reserved_name',
+          'applied migration 0034_signup_expiry_own_records',
+          'applied migration 0035_signup_running_trial',
+          'applied migration 0036_signup_site_words',
+          'applied migration 0037_account_request',
+          'applied migration 0038_demo_request_form_answers',
+          'applied migration 0039_erase_unapproved',
+          'post-check passed: the server matches the manifest',
+          'portal principals complete',
+        ])
+      );
+      // The login is a member of the read-only role alone, and the role exists.
+      expect(await rolesOf(PROVISIONING_API)).toEqual(['portal_provisioning_api']);
+      expect(await exists('portal_provisioning_api')).toBe(1);
+      const second = await addPrincipals();
+      expect(second.out).toEqual(['no principal is absent', 'portal principals complete']);
+    });
+
+    it('accepts the read-only role when the membership of portal_controller is already gone', async () => {
+      const older = await run({ migrations: mainMigrations() });
+      expect(older.code).toBe(0);
+      await dropReadOnlyRole();
+      expect(await rolesOf(PROVISIONING_API)).toEqual([]);
+
+      const result = await addPrincipals();
+      expect(result.err).toEqual([]);
+      expect(result.code).toBe(0);
+      expect(result.out).toContain('post-check passed: the server matches the manifest');
+      expect(await rolesOf(PROVISIONING_API)).toEqual(['portal_provisioning_api']);
+    });
+
+    it('creates the API login with the read-only role when the login itself is absent', async () => {
+      const older = await run({ migrations: mainMigrations() });
+      expect(older.code).toBe(0);
+      await admin(PROV_DB, 'DROP OWNED BY portal_provisioning_api, ' + PROVISIONING_API);
+      await dropReadOnlyRole();
+      await admin(
+        'postgres',
+        'REVOKE CONNECT ON DATABASE ' + PROV_DB + ' FROM ' + PROVISIONING_API,
+        'DROP ROLE ' + PROVISIONING_API
+      );
+      expect(await exists(PROVISIONING_API)).toBe(0);
+
+      const result = await addPrincipals();
+      expect(result.err).toEqual([]);
+      expect(result.code).toBe(0);
+      expect(result.out).toContain('post-check passed: the server matches the manifest');
+      expect(await rolesOf(PROVISIONING_API)).toEqual(['portal_provisioning_api']);
+    });
   });
 });

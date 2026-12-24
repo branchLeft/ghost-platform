@@ -2,11 +2,12 @@ import {
   listDepartures,
   listPromotionRequests,
   type Approval,
+  type PromotionRequest,
 } from 'ghost-platform-provisioning-controller/provisioning-api';
 import {
   ProvisioningError,
-  RETURN_REFUSED,
   recordApprovalOf,
+  refusedForGoodPathOf,
   TENANT_NOT_REGISTERED,
   waitingStepOf,
   type ProvisioningOptions,
@@ -27,7 +28,8 @@ import {
  *
  * The recorder is the console's own (`approvalRecorder`): it holds every approval to the payment,
  * name and sign-in rules and, with placement settings, also places the tenant in the same
- * transaction, so a lost write heals the placement with the approval.
+ * transaction, so a lost write heals the placement with the approval. A promotion's approval is
+ * written with the move it starts, in that same transaction, so the move heals with it too.
  *
  * An approval the database holds back for now (unpaid, no name, sign-in not in order, or no free
  * host) is waiting, not failed: counted under its reason, tried again at every pass, and it never
@@ -53,8 +55,8 @@ export interface ReconcileOutcome {
    */
   readonly waiting?: Readonly<Partial<Record<WaitingStep, number>>>;
   /**
-   * Refused for good, because the approval's tenant has left and a return is not designed: not
-   * tried again, and not counted in `failed`. Present only when there is one.
+   * Refused for good, because the approval's tenant has left and a return is not designed, or has
+   * no trial to promote: not tried again, and not counted in `failed`. Present only when there is one.
    */
   readonly refused?: number;
   /**
@@ -64,6 +66,11 @@ export interface ReconcileOutcome {
    * no row there is nothing for the expiry to free, so they do not hold it back.
    */
   readonly missing: number;
+  /**
+   * Every tenant an approval the API lists names, each once, whatever became of the approval on
+   * this pass. The expiry hands it to the database, which keeps each of them.
+   */
+  readonly tenants: readonly string[];
 }
 
 export interface ApprovalReconciler {
@@ -102,7 +109,9 @@ export function createApprovalReconciler(
     signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
   });
 
-  async function approved(): Promise<readonly Approval[]> {
+  async function approved(): Promise<
+    readonly { readonly approval: Approval; readonly request?: PromotionRequest }[]
+  > {
     const [requests, departures] = await Promise.all([
       listPromotionRequests({ ...call(), query: { state: 'approved' } }),
       listDepartures(call()),
@@ -111,9 +120,9 @@ export function createApprovalReconciler(
     if (departures.data === undefined) throw new ProvisioningError('reconcile-list-departures');
     return [
       ...requests.data.items.flatMap((request) =>
-        request.approval === null ? [] : [request.approval]
+        request.approval === null ? [] : [{ approval: request.approval, request }]
       ),
-      ...departures.data.items.map((departure) => departure.approval),
+      ...departures.data.items.map(({ approval }) => ({ approval })),
     ];
   }
 
@@ -123,10 +132,10 @@ export function createApprovalReconciler(
     let failed = 0;
     let missing = 0;
     const waiting: Partial<Record<WaitingStep, number>> = {};
-    for (const approval of all) {
+    for (const { approval, request } of all) {
       if (written.has(approval.approval_id) || refusedIds.has(approval.approval_id)) continue;
       try {
-        await recordApprovalOf(record, approval);
+        await recordApprovalOf(record, approval, request);
         written.add(approval.approval_id);
         recorded += 1;
         if (reported.delete(approval.approval_id)) {
@@ -138,7 +147,7 @@ export function createApprovalReconciler(
         const step = waitingStepOf(error);
         if (step !== undefined) {
           waiting[step] = (waiting[step] ?? 0) + 1;
-        } else if (error instanceof ProvisioningError && error.message === RETURN_REFUSED) {
+        } else if (refusedForGoodPathOf(error) !== undefined) {
           refusedIds.add(approval.approval_id);
         } else if (error instanceof ProvisioningError && error.message === TENANT_NOT_REGISTERED) {
           // No row to write against: say so once, keep the approval, try it again next pass.
@@ -159,6 +168,7 @@ export function createApprovalReconciler(
       recorded,
       failed,
       missing,
+      tenants: [...new Set(all.map(({ approval }) => approval.tenant_id))],
       ...(Object.keys(waiting).length > 0 ? { waiting } : {}),
       ...(refusedIds.size > 0 ? { refused: refusedIds.size } : {}),
     };

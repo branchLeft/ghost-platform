@@ -3,12 +3,13 @@ import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http
 import { PassThrough, pipeline, type Readable } from 'node:stream';
 import { admit } from './admit.js';
 import { receiveBody, resolveBodyCeiling, type ReceivedBody } from './body.js';
-import type {
-  AllowedOperation,
-  CredentialStore,
-  GatewayRequest,
-  RefusalCode,
-  SignatureVerifier,
+import {
+  credentialProfile,
+  type AllowedOperation,
+  type CredentialStore,
+  type GatewayRequest,
+  type RefusalCode,
+  type SignatureVerifier,
 } from './contracts.js';
 import type { TenantLimits } from './limits/index.js';
 import { createManagedListener, type ListenerOptions, type ManagedListener } from './listener.js';
@@ -16,15 +17,13 @@ import { requestContext, type GatewayLog } from './logging.js';
 import { refusal, refusalBody } from './refusal.js';
 import type { ReplayGuard } from './replay.js';
 import { requestIdentity } from './sigv4-verifier.js';
-import type { UploadBindings } from './uploads.js';
+import { createUploadQueue, type Place } from './upload-queue.js';
 import type { Upstream, UpstreamAnswer } from './upstream.js';
 
 export interface GatewayServerDeps {
   readonly verifier: SignatureVerifier;
   readonly credentials: CredentialStore;
   readonly upstream: Upstream;
-  /** The same table the upstream binds to: admission and the forwarder must share it. */
-  readonly uploads: UploadBindings;
   readonly log: GatewayLog;
   readonly spoolDir: string;
   readonly spoolThresholdBytes?: number;
@@ -33,7 +32,7 @@ export interface GatewayServerDeps {
    * signature verifies; then the smaller of this and the tenant's own ceiling applies.
    */
   readonly maxBodyBytes: number;
-  /** Most authenticated body-bearing requests at once; the next is answered 503 unread. */
+  /** Most authenticated body-bearing requests at once; the next waits, then is answered 503 unread. */
   readonly maxConcurrentUploads: number;
   /**
    * Most of those one tenant may hold at once, so that one valid key cannot
@@ -41,6 +40,8 @@ export interface GatewayServerDeps {
    * request whose signature has verified. Never more than `maxConcurrentUploads`.
    */
   readonly maxConcurrentUploadsPerTenant: number;
+  /** Test seam: how long a waiting upload holds on for a place; the queue's default when absent. */
+  readonly uploadWaitMs?: number;
   /**
    * Remembers each accepted signature, so a captured request sent again inside
    * the clock window is refused. Required, so a caller that forgets it fails typecheck.
@@ -150,10 +151,12 @@ export function createGatewayHandler(
   const now = deps.now ?? Date.now;
   const newRequestId = deps.newRequestId ?? randomUUID;
 
-  /** Authenticated body-bearing requests being received or forwarded: each may hold a spool file. */
-  let uploadsInFlight = 0;
-  /** The same, by tenant folder; an entry is removed when it falls to zero, so the map stays small. */
-  const uploadsByTenant = new Map<string, number>();
+  /** Authenticated body-bearing requests being received or forwarded: each holds a place while it does. */
+  const uploads = createUploadQueue({
+    maxConcurrent: deps.maxConcurrentUploads,
+    maxPerTenant: deps.maxConcurrentUploadsPerTenant,
+    ...(deps.uploadWaitMs === undefined ? {} : { maxWaitMs: deps.uploadWaitMs }),
+  });
 
   /**
    * A spent signature stays spent unless the answer was "try again": the
@@ -189,8 +192,7 @@ export function createGatewayHandler(
 
     const expectsBody = BODY_METHODS.has(method) || declaresBody(req);
     let body: ReceivedBody | undefined;
-    let slotTaken = false;
-    let slotFolder: string | undefined;
+    let place: Place | undefined;
     try {
       // Who signed it is settled before a single body byte is read. The
       // signature covers the digest the client declares for its body; the
@@ -203,7 +205,6 @@ export function createGatewayHandler(
         verifier: deps.verifier,
         credentials: deps.credentials,
         logger: deps.log,
-        uploads: deps.uploads,
       });
       // A refused request's body is never read, so the connection cannot be reused.
       if (!admitted.ok) return refuse(admitted.refusal.code, { closeAfter: expectsBody });
@@ -286,15 +287,23 @@ export function createGatewayHandler(
         if (declaredLength !== undefined && declaredLength > capBytes) {
           return refusedWith('body-too-large');
         }
-        // Checked and taken with no await between, or two requests could both pass.
-        if ((uploadsByTenant.get(tenant.folder) ?? 0) >= deps.maxConcurrentUploadsPerTenant) {
-          return refusedWith('tenant-upload-limit');
+        // With its tenant at its cap, or the gateway full, an upload waits for a
+        // place, bounded in time and number. Nothing is read until a place is held.
+        const got = await uploads.acquire(tenant.folder, signal);
+        if (!got.granted) {
+          return refusedWith(
+            got.code === 'upstream-throttled' ? 'upstream-throttled' : 'tenant-upload-limit'
+          );
         }
-        if (uploadsInFlight >= deps.maxConcurrentUploads) return refusedWith('upstream-throttled');
-        uploadsInFlight += 1;
-        uploadsByTenant.set(tenant.folder, (uploadsByTenant.get(tenant.folder) ?? 0) + 1);
-        slotTaken = true;
-        slotFolder = tenant.folder;
+        place = got;
+
+        // A request that waited is asked again now it holds its place: a
+        // credential or write switch changed while it waited is refused as
+        // if it had arrived then. The rate allowance is not spent again.
+        if (got.waited) {
+          const stillAdmitted = await admittedNow(tenant.keyId, route.operation);
+          if (stillAdmitted !== undefined) return refusedWith(stillAdmitted);
+        }
 
         // Only now is the client told to send what it holds back.
         if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
@@ -347,12 +356,29 @@ export function createGatewayHandler(
       return refuse('internal-error', { closeAfter: true });
     } finally {
       await body?.dispose().catch(() => undefined);
-      if (slotTaken) uploadsInFlight -= 1;
-      if (slotFolder !== undefined) {
-        const left = (uploadsByTenant.get(slotFolder) ?? 1) - 1;
-        if (left > 0) uploadsByTenant.set(slotFolder, left);
-        else uploadsByTenant.delete(slotFolder);
-      }
+      place?.release();
+    }
+  }
+
+  /** The checks admit made on arrival, made again: undefined when the request still stands. */
+  async function admittedNow(
+    keyId: string,
+    operation: AllowedOperation
+  ): Promise<RefusalCode | undefined> {
+    let credential;
+    try {
+      credential = await deps.credentials.lookup(keyId);
+    } catch {
+      return 'internal-error';
+    }
+    if (credential === undefined) return 'signature-refused';
+    if (credential.state !== 'active') return 'credential-not-active';
+    if (credentialProfile(credential) !== 'media') return 'profile-not-allowed';
+    try {
+      const open = deps.limits.writesOpen({ keyId, operation });
+      return open.ok ? undefined : open.refusal.code;
+    } catch {
+      return 'internal-error';
     }
   }
 

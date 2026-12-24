@@ -40,7 +40,11 @@ def _known_stage(stage: int) -> None:
 
 def write_json_atomic(path: Path, payload: JsonObject) -> None:
     """Writes `payload` whole to a sibling file, then renames it over `path`: a reader never sees half a file."""
-    text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    write_text_atomic(path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+
+
+def write_text_atomic(path: Path, text: str) -> None:
+    """Writes `text` whole to a sibling file, then renames it over `path`: a reader never sees half a file."""
     # A unique name, so a leftover temp file from an earlier run cannot block this one.
     descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     temp = Path(name)
@@ -114,6 +118,22 @@ def parse_published(raw: object) -> PublishedState:
 
 def write_published(path: Path, published: PublishedState) -> None:
     write_json_atomic(path, published.to_json())
+
+
+HEARTBEAT_METRIC = "warmup_controller_last_tick_timestamp_seconds"
+
+
+def heartbeat_text(finished: datetime) -> str:
+    """One gauge in the Prometheus text format: the Unix time (whole seconds) a tick finished."""
+    return (
+        f"# HELP {HEARTBEAT_METRIC} Unix time when the warm-up controller last finished a tick.\n"
+        f"# TYPE {HEARTBEAT_METRIC} gauge\n"
+        f"{HEARTBEAT_METRIC} {int(finished.timestamp())}\n"
+    )
+
+
+def write_heartbeat(path: Path, finished: datetime) -> None:
+    write_text_atomic(path, heartbeat_text(finished))
 
 
 def _iso(moment: datetime | None) -> str | None:

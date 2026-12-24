@@ -96,6 +96,8 @@ describe('the IP2 newsletter lane in the collector loop', () => {
     ip2?: Ip2Lane | undefined;
     /** An error the SMTP transport throws, instead of taking the message. */
     transportError?: Error;
+    /** The spool to drain from, when a test needs one of its own. */
+    url?: string;
   }): { sent: Sent[]; sweego: ReturnType<typeof fakeClient>; runtime: CollectorRuntime } {
     const route = options.route ?? 'mx1';
     const sent: Sent[] = [];
@@ -109,7 +111,7 @@ describe('the IP2 newsletter lane in the collector loop', () => {
         : QUOTA_FREE;
     const target: DrainTarget = {
       id: 'tenant-a',
-      baseUrl,
+      baseUrl: options.url ?? baseUrl,
       route: route === 'mx1' ? 'mx1' : 'sweego',
       ...(options.demo ? { demo: true as const } : {}),
     };
@@ -192,17 +194,27 @@ describe('the IP2 newsletter lane in the collector loop', () => {
   });
 
   it('keeps the count across a restart in the same day', async () => {
-    for (let i = 1; i <= 50; i += 1) {
-      shim.enqueue(to(`m-${i}`, `r${i}@example.com`));
-    }
-    const first = start({ ip2: newLane() });
-    await until(() => first.sent.length === 50, 'fifty submissions');
-    await first.runtime.stop();
+    // A stop can leave a poll that claims a message nobody reads. The spool
+    // offers that message again when its lease lapses, as the real one does,
+    // so the second runtime must see m-51 within the wait below (100 ms lease, 300 ms wait).
+    const leased = new FakeShimServer(DRAIN_TOKEN, { leaseMs: 100 });
+    const leasedUrl = await leased.listen();
+    try {
+      for (let i = 1; i <= 50; i += 1) {
+        leased.enqueue(to(`m-${i}`, `r${i}@example.com`));
+      }
+      const first = start({ ip2: newLane(), url: leasedUrl });
+      await until(() => first.sent.length === 50, 'fifty submissions');
+      await first.runtime.stop();
 
-    shim.enqueue(to('m-51', 'r51@example.com'));
-    const second = start({ ip2: newLane() });
-    await pause(300);
-    expect(second.sent).toEqual([]);
+      leased.enqueue(to('m-51', 'r51@example.com'));
+      const second = start({ ip2: newLane(), url: leasedUrl });
+      await pause(300);
+      expect(second.sent).toEqual([]);
+      expect(leased.offers.some((offer) => offer.id === 'm-51')).toBe(true);
+    } finally {
+      await leased.close();
+    }
   });
 
   it('stops the newsletter lane when held, and not the sign-in lane', async () => {

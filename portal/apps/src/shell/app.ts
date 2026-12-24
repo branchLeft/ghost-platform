@@ -5,6 +5,7 @@ import { createClientLimit, type ClientLimitOptions } from './clientLimit.js';
 import { assertCookiePrefix, cookieName, parseCookies, setCookie } from './cookies.js';
 import { portalErrorLine, type PortalErrorStep } from './errorLine.js';
 import { escapeHtml, renderPage, STYLESHEET, type NavItem } from './html.js';
+import { PORTAL_CONTENT_SECURITY_POLICY } from '../contentSecurityPolicy.js';
 import { authorizeUrl, expiryOf, exchangeCode, newPkce, type OidcClient } from './oidc.js';
 import { PendingLoginSealer } from './pendingLogin.js';
 import { ExpiringStore, SpentLogins, type SessionRecord } from './sessions.js';
@@ -16,8 +17,7 @@ const TOKEN_EXCHANGE_TIMEOUT_MS = 5000;
 const MAX_FORM_BYTES = 4096;
 
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
-  'content-security-policy':
-    "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'content-security-policy': PORTAL_CONTENT_SECURITY_POLICY,
   'x-content-type-options': 'nosniff',
   // Not `no-referrer`: with that policy a browser sends `Origin: null` on a
   // same-origin form POST, and `act` below refuses every action whose Origin
@@ -55,9 +55,17 @@ export interface ShellOptions<S> extends OidcClient {
   /**
    * Runs once, at sign-in, with the organisation the verified token carries.
    * What it returns is kept in the session and handed to `landing`; null
-   * refuses the sign-in. Nothing from a later request reaches it.
+   * refuses the sign-in. Nothing from a later request reaches it, and with
+   * `rebindEachRequest` it is given the same signed identity again.
    */
   readonly bind: (identity: Signed) => Promise<S | null>;
+  /**
+   * Asks `bind` again before every signed-in page and action, and uses its fresh
+   * answer: null ends the session there and then, so a person who may no longer
+   * sign in does not keep what they have open. Off, the sign-in's answer lasts as
+   * long as the session.
+   */
+  readonly rebindEachRequest?: boolean;
   /** Renders the landing area from the session alone; the request is not an argument. */
   readonly landing: (bound: S, identity: Signed) => Promise<string>;
   /**
@@ -226,6 +234,35 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     response.end();
   }
 
+  /**
+   * This request's session, or null once it has answered instead: to `/login` when
+   * there is none or it may no longer sign in, and with a refusal when that cannot
+   * be asked.
+   */
+  async function sessionFor(
+    request: IncomingMessage,
+    response: ServerResponse
+  ): Promise<SessionRecord<S> | null> {
+    const id = parseCookies(request.headers.cookie).get(sessionName);
+    const session = sessions.get(id);
+    if (session && options.rebindEachRequest !== true) return session;
+    if (session) {
+      let bound: S | null;
+      try {
+        bound = await options.bind({ subject: session.subject, orgId: session.orgId });
+      } catch (error) {
+        report('bind', error);
+        text(response, 503, 'UNAVAILABLE');
+        return null;
+      }
+      if (bound !== null) return { ...session, bound };
+      sessions.delete(id);
+    }
+    response.writeHead(302, { ...SECURITY_HEADERS, location: '/login' });
+    response.end();
+    return null;
+  }
+
   async function landing(
     request: IncomingMessage,
     response: ServerResponse,
@@ -235,13 +272,8 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
       query: URLSearchParams
     ) => Promise<string> = options.landing
   ): Promise<void> {
-    const cookies = parseCookies(request.headers.cookie);
-    const session = sessions.get(cookies.get(sessionName));
-    if (!session) {
-      response.writeHead(302, { ...SECURITY_HEADERS, location: '/login' });
-      response.end();
-      return;
-    }
+    const session = await sessionFor(request, response);
+    if (session === null) return;
     let body: string;
     try {
       body = await render(
@@ -290,12 +322,8 @@ export function createShell<S>(options: ShellOptions<S>): Shell {
     limit: number
   ): Promise<void> {
     if (request.headers.origin !== options.publicOrigin) return text(response, 403, 'REFUSED');
-    const session = sessions.get(parseCookies(request.headers.cookie).get(sessionName));
-    if (!session) {
-      response.writeHead(302, { ...SECURITY_HEADERS, location: '/login' });
-      response.end();
-      return;
-    }
+    const session = await sessionFor(request, response);
+    if (session === null) return;
     const form = await readForm(request, limit);
     if (form === null) return text(response, 413, 'TOO_LARGE');
     let location: string;

@@ -383,3 +383,67 @@ export class Ghost {
 
 export const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
+
+interface MimePart {
+  readonly headers: ReadonlyMap<string, string>;
+  readonly body: string;
+}
+
+function splitMimePart(raw: string): MimePart {
+  const normalised = raw.replace(/\r\n/g, '\n');
+  const cut = normalised.indexOf('\n\n');
+  const head = cut < 0 ? normalised : normalised.slice(0, cut);
+  const body = cut < 0 ? '' : normalised.slice(cut + 2);
+  const headers = new Map<string, string>();
+  for (const line of head.replace(/\n[ \t]+/g, ' ').split('\n')) {
+    const colon = line.indexOf(':');
+    if (colon > 0)
+      headers.set(line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim());
+  }
+  return { headers, body };
+}
+
+function decodeMimeBody(part: MimePart): string {
+  const encoding = (part.headers.get('content-transfer-encoding') ?? '').toLowerCase();
+  if (encoding === 'quoted-printable') {
+    return part.body
+      .replace(/=\n/g, '')
+      .replace(/=([0-9A-Fa-f]{2})/g, (_, hex: string) =>
+        String.fromCharCode(Number.parseInt(hex, 16))
+      );
+  }
+  if (encoding === 'base64') {
+    return Buffer.from(part.body.replace(/\s+/g, ''), 'base64').toString('utf8');
+  }
+  return part.body;
+}
+
+/** Every leaf body in a message as sent, decoded. */
+function decodedMimeBodies(raw: string): string[] {
+  const part = splitMimePart(raw);
+  const type = part.headers.get('content-type') ?? '';
+  const boundary = /boundary="?([^";\s]+)"?/i.exec(type)?.[1];
+  if (/^multipart\//i.test(type) && boundary !== undefined) {
+    return part.body
+      .split(`--${boundary}`)
+      .slice(1)
+      .filter((piece) => !piece.startsWith('--'))
+      .flatMap((piece) => decodedMimeBodies(piece.replace(/^\n/, '')));
+  }
+  return [decodeMimeBody(part)];
+}
+
+/**
+ * The first `<origin>/members/?...` link in a message as sent. The body is
+ * decoded first (a long link is soft-wrapped and its `=` escaped), and `&amp;`
+ * in HTML is read back as `&`, as a browser reads it.
+ */
+export function findMemberLink(raw: string, origin: string): string | null {
+  const escaped = origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`${escaped}/members/\\?[^\\s"'<>]+`);
+  for (const body of decodedMimeBodies(raw)) {
+    const found = pattern.exec(body);
+    if (found !== null) return found[0].replace(/&amp;/g, '&');
+  }
+  return null;
+}

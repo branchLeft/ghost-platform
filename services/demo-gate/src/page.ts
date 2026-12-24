@@ -1,5 +1,10 @@
+import { GATE_STYLESHEET } from './style.js';
+
 export const LOGIN_PATH = '/__gate/login';
 export const ENTER_PATH = '/__gate/enter';
+
+/** The one style element every page carries; its text is the policy's hashed source. */
+const STYLE_ELEMENT = `<style>${GATE_STYLESHEET}</style>`;
 
 const MAX_RETURN_PATH = 2048;
 
@@ -26,26 +31,44 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+/** The approved wording of the passphrase page, exactly as the owner signed it off. */
+const GATE_WORDS = {
+  title: 'A PublicPress trial site',
+  heading: 'This trial site is private.',
+  label: 'The passphrase you were given',
+  submit: 'Open the site',
+} as const;
+
 /**
- * The passphrase form. The strings are placeholders: visitor-facing copy is
- * written separately, and the page carries no script so it needs no policy
- * exception at the edge.
+ * The notices the passphrase page can show, keyed by the identifier the code
+ * and tests use, each mapped to its approved line.
  */
-export function passphrasePage(returnPath: string, message: string | null): string {
-  const notice = message ? `<p role="alert">${escapeHtml(message)}</p>` : '';
+export const GATE_NOTICE_TEXT = {
+  DEMO_GATE_WRONG_PASSPHRASE: 'That passphrase did not open this site. Check it and try again.',
+  DEMO_GATE_TOO_MANY_ATTEMPTS: 'Too many tries. Wait 15 minutes, then try again.',
+} as const;
+
+export type GateNotice = keyof typeof GATE_NOTICE_TEXT;
+
+/**
+ * The passphrase form. The page carries no script, and its one inline style
+ * element is the stylesheet the policy allows by hash.
+ */
+export function passphrasePage(returnPath: string, message: GateNotice | null): string {
+  const notice = message ? `<p role="alert">${escapeHtml(GATE_NOTICE_TEXT[message])}</p>` : '';
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow"><title>DEMO_GATE_TITLE</title></head>
+<meta name="robots" content="noindex, nofollow"><title>${GATE_WORDS.title}</title>${STYLE_ELEMENT}</head>
 <body>
 <main>
-<h1>DEMO_GATE_HEADING</h1>
+<h1>${GATE_WORDS.heading}</h1>
 ${notice}
 <form method="post" action="${LOGIN_PATH}">
 <input type="hidden" name="r" value="${escapeHtml(safeReturnPath(returnPath))}">
-<label for="passphrase">DEMO_GATE_PASSPHRASE_LABEL</label>
+<label for="passphrase">${GATE_WORDS.label}</label>
 <input id="passphrase" name="passphrase" type="password" autocomplete="current-password" required maxlength="256">
-<button type="submit">DEMO_GATE_SUBMIT</button>
+<button type="submit">${GATE_WORDS.submit}</button>
 </form>
 </main>
 </body>
@@ -53,19 +76,26 @@ ${notice}
 `;
 }
 
-/** The arrival notices, each an ALL_CAPS placeholder; the wording is written separately. */
-export type ArrivalNotice =
-  | 'DEMO_ARRIVAL_LINK_INVALID'
-  | 'DEMO_ARRIVAL_LINK_EXPIRED'
-  | 'DEMO_ARRIVAL_LINK_USED'
-  | 'DEMO_ARRIVAL_NOT_READY'
-  | 'DEMO_ARRIVAL_TOO_MANY_ATTEMPTS';
+/** The arrival notices, keyed by identifier, each mapped to its approved line. */
+export const ARRIVAL_NOTICE_TEXT = {
+  DEMO_ARRIVAL_LINK_INVALID:
+    'That link did not work. Part of it may be missing: open it again from our email.',
+  DEMO_ARRIVAL_LINK_EXPIRED:
+    'That link has expired. A link to your site lasts a short time and works once.',
+  DEMO_ARRIVAL_LINK_USED: 'That link has already been used. A link works once.',
+  DEMO_ARRIVAL_NOT_READY:
+    'Your site is not ready yet. Wait a minute, then open the link again: it has not been used up.',
+  DEMO_ARRIVAL_TOO_MANY_ATTEMPTS:
+    'Too many tries. Wait a while, then open the link from our email again.',
+} as const;
+
+export type ArrivalNotice = keyof typeof ARRIVAL_NOTICE_TEXT;
 
 function arrivalShell(body: string): string {
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow"><title>DEMO_ARRIVAL_TITLE</title></head>
+<meta name="robots" content="noindex, nofollow"><title>DEMO_ARRIVAL_TITLE</title>${STYLE_ELEMENT}</head>
 <body>
 <main>
 <h1>DEMO_ARRIVAL_HEADING</h1>
@@ -89,6 +119,24 @@ export function arrivalPage(token: string): string {
 </form>`);
 }
 
-export function arrivalNoticePage(notice: ArrivalNotice): string {
-  return arrivalShell(`<p role="alert">${notice}</p>`);
+/** The words on the link to the portal's "Your trial" page; the owner writes them. */
+export const TRIAL_LINK_WORDS = 'DEMO_TRIAL_LINK_TEXT';
+
+/** The two notices a trial page can fix: an expired link and a used one. */
+const TRIAL_NOTICES: ReadonlySet<ArrivalNotice> = new Set<ArrivalNotice>([
+  'DEMO_ARRIVAL_LINK_EXPIRED',
+  'DEMO_ARRIVAL_LINK_USED',
+]);
+
+/**
+ * The notice page. With no `trialPageUrl` it is exactly the bare notice, as
+ * before the link existed. With one, the expired and used notices gain a link
+ * to it; the other notices never do.
+ */
+export function arrivalNoticePage(notice: ArrivalNotice, trialPageUrl?: string): string {
+  const link =
+    trialPageUrl !== undefined && TRIAL_NOTICES.has(notice)
+      ? `\n<p><a href="${escapeHtml(trialPageUrl)}">${TRIAL_LINK_WORDS}</a></p>`
+      : '';
+  return arrivalShell(`<p role="alert">${escapeHtml(ARRIVAL_NOTICE_TEXT[notice])}</p>${link}`);
 }

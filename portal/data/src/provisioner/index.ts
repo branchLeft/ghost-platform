@@ -316,7 +316,7 @@ export class ProvisionerDb {
 
   /**
    * The one self-service extension: LIVE or EXPIRING to EXTENDED, with the end
-   * of the term moved on by 14 days and nothing else about the term changed.
+   * of the term moved on by 7 days and nothing else about the term changed.
    *
    * @throws UnknownDemoError
    * @throws ExtensionRefusedError
@@ -341,7 +341,7 @@ export class ProvisionerDb {
 
   /**
    * Grants the extension a prospect asked for: refuses unless the demo's
-   * recorded extension request carries consent, then moves the term on by 14
+   * recorded extension request carries consent, then moves the term on by 7
    * days through `extend`. A request is never deleted or altered, so what is
    * read here still holds when `extend` runs. A demo with no request, or whose
    * request has no consent wording, moves nothing.

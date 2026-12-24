@@ -41,12 +41,12 @@ if (!IMAGE) {
   throw new Error('IMAGE must name the built Ghost image, e.g. IMAGE=ghost-platform:ci');
 }
 
-// Bumping Ghost fails this on purpose: the shape tests below say whether the
-// new version still fits the gateway's allowlist, and this constant is then
-// raised together with the docs that name the version.
-const PINNED_GHOST_VERSION = '6.78.0';
+// A Ghost version not listed fails on purpose: the shape tests below say whether
+// it still fits the gateway's allowlist. Add a version here once they have passed
+// on it, before the base image moves: the change that moves it may touch no test.
+const READ_GHOST_VERSIONS = ['6.78.0', '6.85.0'];
 
-// Ghost 6.78's whole storage vocabulary, in the order the gateway lists it.
+// The whole storage vocabulary of those versions, in the order the gateway lists it.
 const EXPECTED_SHAPES = [
   'AbortMultipartUpload',
   'CompleteMultipartUpload',
@@ -149,13 +149,23 @@ describe('the storage request contract, against the real Ghost image', () => {
     ghost = await GhostContainer.start(
       IMAGE,
       {
+        // The images store is professional here: the oEmbed and inliner cases
+        // fetch the site's favicon.ico, which only the professional tier stores
+        // (image-kind.md). The media and files stores take the filler mp4 and the
+        // PDF below, which only the professional tier stores too. What these cases
+        // prove is the storage requests, not the gate.
         ...featureEnv('images', 'content/images', double, {
           storage__images__unavailable: JSON.stringify([sha256Hex(heldPng)]),
           storage__images__resolvePath: '/var/lib/ghost/content/verdict-resolve',
           storage__images__holdRetryMs: '1000',
+          storage__images__tier: 'professional',
         }),
-        ...featureEnv('media', 'content/media', double),
-        ...featureEnv('files', 'content/files', double),
+        ...featureEnv('media', 'content/media', double, {
+          storage__media__tier: 'professional',
+        }),
+        ...featureEnv('files', 'content/files', double, {
+          storage__files__tier: 'professional',
+        }),
       },
       {
         network,
@@ -186,11 +196,11 @@ describe('the storage request contract, against the real Ghost image', () => {
   // fails the step: node:test on Node 22 does not count a failed hook.
   after(teardown);
 
-  it('runs Ghost 6.78', () => {
-    assert.equal(
-      ghost.ghostVersion(),
-      PINNED_GHOST_VERSION,
-      'Ghost changed version: read the shape tests below, then update PINNED_GHOST_VERSION and the docs that name it'
+  it('runs a Ghost version these shapes were read on', () => {
+    const version = ghost.ghostVersion();
+    assert.ok(
+      READ_GHOST_VERSIONS.includes(version),
+      `Ghost ${version} is new here: read the shape tests below, then add it to READ_GHOST_VERSIONS`
     );
   });
 

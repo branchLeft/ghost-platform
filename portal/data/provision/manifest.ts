@@ -4,13 +4,16 @@
 // never repairs. A migration that adds an object needs an entry here, or the
 // migration-sync test fails before the migration can reach a server.
 
-/** The fourteen principals, by the part each plays. */
+import { PUBLICATION_NAME_MAX, SITE_WORDS_PATTERN, TAGLINE_MAX } from '../src/siteWords.js';
+
+/** The fifteen principals, by the part each plays. */
 export type Principal =
   | 'tenantRole'
   | 'ownerRole'
   | 'provisionerRole'
   | 'prospectRole'
   | 'controllerRole'
+  | 'provisioningApiRole'
   | 'documentsReaderRole'
   | 'tenantLogin'
   | 'ownerLogin'
@@ -28,6 +31,8 @@ export const PROVISIONER_ROLE = 'portal_provisioner';
 export const PROSPECT_ROLE = 'portal_prospect';
 export const CONTROLLER_ROLE = 'portal_controller';
 export const DOCUMENTS_READER_ROLE = 'portal_documents_reader';
+/** The provisioning API's read-only role: the controller's reads, and no write. */
+export const PROVISIONING_API_ROLE = 'portal_provisioning_api';
 
 export interface Names {
   tenantRole: string;
@@ -35,6 +40,7 @@ export interface Names {
   provisionerRole: string;
   prospectRole: string;
   controllerRole: string;
+  provisioningApiRole: string;
   documentsReaderRole: string;
   tenantLogin: string;
   ownerLogin: string;
@@ -62,6 +68,7 @@ export function principalNames(
     provisionerRole: PROVISIONER_ROLE,
     prospectRole: PROSPECT_ROLE,
     controllerRole: CONTROLLER_ROLE,
+    provisioningApiRole: PROVISIONING_API_ROLE,
     documentsReaderRole: DOCUMENTS_READER_ROLE,
     tenantLogin,
     ownerLogin,
@@ -91,6 +98,9 @@ export const ROLE_ATTRIBUTES: Record<Principal, RoleAttributes> = {
   // The provisioning controller on ops1: reads the register and the owner's
   // approvals, column-limited and by policy, and writes nothing.
   controllerRole: { canLogin: false, bypassRls: false },
+  // The provisioning API's read-only role: the same SELECTs and read policies as the controller's
+  // role, and no INSERT, UPDATE, DELETE or TRUNCATE on anything.
+  provisioningApiRole: { canLogin: false, bypassRls: false },
   // The provisioning service's documents gate on ops1: reads the published
   // documents and which versions each tenant accepted, and writes nothing.
   documentsReaderRole: { canLogin: false, bypassRls: false },
@@ -100,8 +110,8 @@ export const ROLE_ATTRIBUTES: Record<Principal, RoleAttributes> = {
   prospectLogin: { canLogin: true, bypassRls: false },
   controllerLogin: { canLogin: true, bypassRls: false },
   documentsReaderLogin: { canLogin: true, bypassRls: false },
-  // The provisioning API's own login, a member of the controller role alone: the same reads as the
-  // controller's login, and no more, under a name of its own so the API can be told apart and cut off
+  // The provisioning API's own login, a member of its read-only role alone: the same reads as the
+  // controller's, and no write, under a name of its own so the API can be told apart and cut off
   // without touching the controller's.
   provisioningApiLogin: { canLogin: true, bypassRls: false },
   // Owns the portal database and everything the migrations create, and applies
@@ -122,7 +132,7 @@ export const MEMBERSHIPS: readonly (readonly [Principal, Principal])[] = [
   ['prospectLogin', 'prospectRole'],
   ['controllerLogin', 'controllerRole'],
   ['documentsReaderLogin', 'documentsReaderRole'],
-  ['provisioningApiLogin', 'controllerRole'],
+  ['provisioningApiLogin', 'provisioningApiRole'],
 ];
 
 export type ObjectKind = 'database' | 'schema' | 'table' | 'sequence' | 'function';
@@ -150,21 +160,40 @@ export interface ManifestObject {
   /** As `pg_identify_object` prints it, e.g. `portal.tenant_register`. */
   identity: string;
   since: string;
+  /** The migration that drops the object: from then on it is an extra. */
+  until?: string;
   grants: readonly Grant[];
   /**
-   * Grants a later migration gave the object: expected once that migration is
-   * applied, and an extra before it, so a server held back still verifies.
+   * The ACL the object had before the migration `until` remade it: expected in
+   * place of `grants` while that migration is not applied.
    */
-  added?: readonly { since: string; grants: readonly Grant[] }[];
+  earlier?: { until: string; grants: readonly Grant[] };
+  /**
+   * Grants a later migration gave the object: expected once that migration is
+   * applied, and an extra before it, so a server held back still verifies. One
+   * with `until` is taken away again by that migration.
+   */
+  added?: readonly { since: string; until?: string; grants: readonly Grant[] }[];
   ownedBy?: 'migrator' | 'pg_database_owner' | 'bootstrap';
+}
+
+/** Whether `applied` holds what `since` makes, and no `until` that takes it away. */
+export function inForce(
+  span: { since: string; until?: string },
+  applied: readonly string[]
+): boolean {
+  return (
+    applied.includes(span.since) && (span.until === undefined || !applied.includes(span.until))
+  );
 }
 
 /** The whole ACL the manifest gives `object` once the migrations in `applied` are in. */
 export function grantsAt(object: ManifestObject, applied: readonly string[]): readonly Grant[] {
+  const earlier = object.earlier;
   return [
-    ...object.grants,
+    ...(earlier !== undefined && !applied.includes(earlier.until) ? earlier.grants : object.grants),
     ...(object.added ?? [])
-      .filter((later) => applied.includes(later.since))
+      .filter((later) => inForce(later, applied))
       .flatMap((later) => later.grants),
   ];
 }
@@ -217,7 +246,29 @@ const DEMO_END = '0027_demo_end_request';
 const TENANT_SIGNUP = '0029_tenant_signup';
 /** An abandoned sign-up frees its name after 30 days. */
 const SIGNUP_EXPIRY = '0030_signup_expiry';
-const CONTROLLER_FACT = '0031_controller_fact';
+/** The sign-up refuses `activitypub`, an infrastructure name on the public register. */
+const SIGNUP_RESERVED = '0033_signup_reserved_name';
+/** The expiry again, letting go of what an unapproved customer wrote in the portal too. */
+const SIGNUP_EXPIRY_OWN_RECORDS = '0034_signup_expiry_own_records';
+/** The tie from a sign-up to its trial again, for every trial still running and not only a LIVE one. */
+const SIGNUP_RUNNING_TRIAL = '0035_signup_running_trial';
+/** A stranger's request for an account, which waits here until it is handled. */
+const ACCOUNT_REQUEST = '0037_account_request';
+/** A trial request holds the consent wording only when the prospect ticked it, and the kind in their words. */
+const FORM_ANSWERS = '0038_demo_request_form_answers';
+/** An erasure asked by a sign-up never approved: the sign-up may go, and what is owed is kept. */
+const ERASE_UNAPPROVED = '0039_erase_unapproved';
+/**
+ * The first move-approval tables, and the replacement that drops and remakes
+ * them. A server at the first is what the replacement is applied to, so both
+ * states are described.
+ */
+const CONTROLLER_FACT_FIRST = '0031_controller_fact';
+const CONTROLLER_FACT = '0032_controller_fact';
+/** The customer's own words for their site, from the sign-up: its name and tagline. */
+const SITE_WORDS = '0036_signup_site_words';
+const ACCEPT_SIGNUP_WITH_WORDS =
+  'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 
 /**
  * Schema `public` (OID 2200) is a system object the manifest manages: one
@@ -304,6 +355,37 @@ export function manifest(major: number, database: string): readonly ManifestObje
     {
       kind: 'function',
       identity: 'portal.controller_fact_approval_live()',
+      since: CONTROLLER_FACT_FIRST,
+      until: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.controller_fact_insert_guard()',
+      since: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.controller_fact_frozen()',
+      since: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.move_approval_guard()',
+      since: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.tenant_register_promotion_guard()',
+      since: CONTROLLER_FACT,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.tenant_register_demo_link()',
       since: CONTROLLER_FACT,
       grants: [],
     },
@@ -370,13 +452,42 @@ export function manifest(major: number, database: string): readonly ManifestObje
       since: TENANT_SIGNUP,
       grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
     },
+    // The same sign-up with the customer's words for their site; it calls the one above.
+    {
+      kind: 'function',
+      identity: ACCEPT_SIGNUP_WITH_WORDS,
+      since: SITE_WORDS,
+      grants: [{ grantee: 'prospectRole', privileges: ['EXECUTE'] }],
+    },
     // Frees the sign-ups nobody approved or paid for in 30 days. Only the owner role's
     // console timer calls it; it takes no argument, so no caller can shorten the term.
     {
       kind: 'function',
       identity: 'portal.expire_signups()',
       since: SIGNUP_EXPIRY,
+      until: ERASE_UNAPPROVED,
       grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
+    },
+    // Frees the sign-ups nobody approved or paid for in 30 days, or that asked to be erased, and
+    // keeps every tenant the owner approved. Only the owner role's console timer calls it.
+    {
+      kind: 'function',
+      identity: 'portal.expire_signups(pg_catalog.uuid[])',
+      since: ERASE_UNAPPROVED,
+      grants: [{ grantee: 'ownerRole', privileges: ['EXECUTE'] }],
+    },
+    // The erasure's two trigger functions: nobody may call them, PUBLIC's default is revoked.
+    {
+      kind: 'function',
+      identity: 'portal.erasure_owed_settled()',
+      since: ERASE_UNAPPROVED,
+      grants: [],
+    },
+    {
+      kind: 'function',
+      identity: 'portal.demo_request_erasure_owed()',
+      since: ERASE_UNAPPROVED,
+      grants: [],
     },
     {
       kind: 'schema',
@@ -389,6 +500,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'prospectRole', privileges: ['USAGE'] },
         { grantee: 'controllerRole', privileges: ['USAGE'] },
         { grantee: 'documentsReaderRole', privileges: ['USAGE'] },
+      ],
+      added: [
+        {
+          since: CONTROLLER_FACT,
+          grants: [{ grantee: 'provisioningApiRole', privileges: ['USAGE'] }],
+        },
       ],
     },
     // TenantDb.ownRegistration, ownKind and scopeForOrganisation read; OwnerDb
@@ -406,10 +523,49 @@ export function manifest(major: number, database: string): readonly ManifestObje
       ],
       added: [
         {
-          since: CONTROLLER_FACT,
+          since: CONTROLLER_FACT_FIRST,
+          until: CONTROLLER_FACT,
           grants: [
             { grantee: 'provisionerRole', privileges: ['UPDATE'], columns: ['promotion_id'] },
             { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['promotion_id'] },
+          ],
+        },
+        {
+          since: CONTROLLER_FACT,
+          grants: [
+            { grantee: 'ownerRole', privileges: ['UPDATE'], columns: ['promotion_id'] },
+            {
+              grantee: 'controllerRole',
+              privileges: ['SELECT'],
+              columns: ['promotion_id', 'demo_id'],
+            },
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: ['promotion_id', 'demo_id'],
+            },
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: [...CONTROLLER_REGISTER_COLUMNS],
+            },
+          ],
+        },
+        // The words the controller titles the site with; the provisioning API's role
+        // reads what the controller reads.
+        {
+          since: SITE_WORDS,
+          grants: [
+            {
+              grantee: 'controllerRole',
+              privileges: ['SELECT'],
+              columns: ['publication_name', 'tagline'],
+            },
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: ['publication_name', 'tagline'],
+            },
           ],
         },
         {
@@ -481,6 +637,12 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'ownerRole', privileges: ['SELECT'] },
         { grantee: 'controllerRole', privileges: ['SELECT'] },
       ],
+      added: [
+        {
+          since: CONTROLLER_FACT,
+          grants: [{ grantee: 'provisioningApiRole', privileges: ['SELECT'] }],
+        },
+      ],
     },
     // The history of every settings and placement change. Written only by the
     // register's trigger, which runs as the table's owner: no role holds INSERT,
@@ -516,15 +678,45 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'ownerRole', privileges: ['INSERT', 'SELECT', 'UPDATE'] },
       ],
     },
-    // The controller's facts for the lifecycle worker. Append-only: the controller
-    // inserts, the worker reads, nothing updates or deletes, and no tenant or
-    // owner role holds it.
+    // The controller's marks. Append-only: the controller inserts by column (never the
+    // id or the time), the owner login reads to say why a move failed, the lifecycle
+    // worker reads what it acts on, nothing updates or deletes, and no tenant role holds it.
     {
       kind: 'table',
       identity: 'portal.controller_fact',
-      since: CONTROLLER_FACT,
+      since: CONTROLLER_FACT_FIRST,
+      earlier: {
+        until: CONTROLLER_FACT,
+        grants: [
+          { grantee: 'controllerRole', privileges: ['INSERT'] },
+          {
+            grantee: 'provisionerRole',
+            privileges: ['SELECT'],
+            columns: ['fact_id', 'kind', 'request_id', 'hostname', 'recorded_at'],
+          },
+        ],
+      },
       grants: [
-        { grantee: 'controllerRole', privileges: ['INSERT'] },
+        {
+          grantee: 'controllerRole',
+          privileges: ['INSERT'],
+          columns: ['kind', 'request_id', 'approval_id', 'step', 'reason', 'hostname'],
+        },
+        {
+          grantee: 'controllerRole',
+          privileges: ['SELECT'],
+          columns: ['kind', 'request_id', 'approval_id'],
+        },
+        {
+          grantee: 'provisioningApiRole',
+          privileges: ['SELECT'],
+          columns: ['kind', 'request_id', 'approval_id'],
+        },
+        {
+          grantee: 'ownerRole',
+          privileges: ['SELECT'],
+          columns: ['kind', 'request_id', 'approval_id', 'step', 'reason'],
+        },
         {
           grantee: 'provisionerRole',
           privileges: ['SELECT'],
@@ -532,12 +724,47 @@ export function manifest(major: number, database: string): readonly ManifestObje
         },
       ],
     },
-    // The controller's read of the approvals of a move. The portal service (the
-    // owner role) writes them: the approval, the consent and the end of an approval.
+    // The approvals of a move. The portal service (the owner role) writes a row and ends
+    // it; the controller reads what was approved; the worker reads which demo a request names.
     {
       kind: 'table',
       identity: 'portal.move_approval',
-      since: CONTROLLER_FACT,
+      since: CONTROLLER_FACT_FIRST,
+      earlier: {
+        until: CONTROLLER_FACT,
+        grants: [
+          {
+            grantee: 'controllerRole',
+            privileges: ['SELECT'],
+            columns: [
+              'approval_id',
+              'request_id',
+              'tenant_id',
+              'demo_name',
+              'state',
+              'consent_recorded_at',
+              'approved_at',
+              'signature',
+            ],
+          },
+          {
+            grantee: 'provisionerRole',
+            privileges: ['SELECT'],
+            columns: ['request_id', 'demo_name', 'state'],
+          },
+          { grantee: 'ownerRole', privileges: ['INSERT'] },
+          {
+            grantee: 'ownerRole',
+            privileges: ['SELECT'],
+            columns: ['approval_id', 'request_id', 'state', 'consent_recorded_at'],
+          },
+          {
+            grantee: 'ownerRole',
+            privileges: ['UPDATE'],
+            columns: ['state', 'consent_recorded_at'],
+          },
+        ],
+      },
       grants: [
         {
           grantee: 'controllerRole',
@@ -545,26 +772,56 @@ export function manifest(major: number, database: string): readonly ManifestObje
           columns: [
             'approval_id',
             'request_id',
-            'tenant_id',
-            'demo_name',
-            'state',
+            'demo_id',
+            'consent_id',
             'consent_recorded_at',
+            'consent_wording_version',
             'approved_at',
+            'expires_at',
             'signature',
+            'state',
           ],
         },
         {
-          grantee: 'provisionerRole',
+          grantee: 'provisioningApiRole',
           privileges: ['SELECT'],
-          columns: ['request_id', 'demo_name', 'state'],
+          columns: [
+            'approval_id',
+            'request_id',
+            'demo_id',
+            'consent_id',
+            'consent_recorded_at',
+            'consent_wording_version',
+            'approved_at',
+            'expires_at',
+            'signature',
+            'state',
+          ],
         },
-        { grantee: 'ownerRole', privileges: ['INSERT'] },
+        { grantee: 'provisionerRole', privileges: ['SELECT'], columns: ['request_id', 'demo_id'] },
+        {
+          grantee: 'ownerRole',
+          privileges: ['INSERT'],
+          columns: [
+            'approval_id',
+            'request_id',
+            'tenant_id',
+            'demo_id',
+            'consent_id',
+            'consent_recorded_at',
+            'consent_wording_version',
+            'approved_at',
+            'expires_at',
+            'signature',
+            'state',
+          ],
+        },
         {
           grantee: 'ownerRole',
           privileges: ['SELECT'],
-          columns: ['approval_id', 'request_id', 'state', 'consent_recorded_at'],
+          columns: ['approval_id', 'request_id', 'tenant_id', 'state'],
         },
-        { grantee: 'ownerRole', privileges: ['UPDATE'], columns: ['state', 'consent_recorded_at'] },
+        { grantee: 'ownerRole', privileges: ['UPDATE'], columns: ['state'] },
       ],
     },
     // TenantDb.ownSupportAccess reads; OwnerDb.recordSupportAccess inserts and,
@@ -724,6 +981,16 @@ export function manifest(major: number, database: string): readonly ManifestObje
             { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['fqdn', 'tenant_id'] },
           ],
         },
+        {
+          since: CONTROLLER_FACT,
+          grants: [
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: ['fqdn', 'tenant_id'],
+            },
+          ],
+        },
       ],
     },
     // ProvisionerDb appends events and reads the latest to decide the next;
@@ -767,6 +1034,19 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['INSERT'], columns: ['demo_id', 'label'] },
         { grantee: 'ownerRole', privileges: ['SELECT'] },
       ],
+      added: [
+        {
+          since: CONTROLLER_FACT,
+          grants: [
+            { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['demo_id', 'label'] },
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: ['demo_id', 'label'],
+            },
+          ],
+        },
+      ],
     },
     // ProvisionerDb.retireHostname inserts; a retirement is a row, never an
     // edit of the register. OwnerDb.listHostnames reads. INSERT is by column and
@@ -796,9 +1076,19 @@ export function manifest(major: number, database: string): readonly ManifestObje
       ],
       added: [
         {
-          since: CONTROLLER_FACT,
+          since: CONTROLLER_FACT_FIRST,
           grants: [
             { grantee: 'controllerRole', privileges: ['SELECT'], columns: ['demo_id', 'slot'] },
+          ],
+        },
+        {
+          since: CONTROLLER_FACT,
+          grants: [
+            {
+              grantee: 'provisioningApiRole',
+              privileges: ['SELECT'],
+              columns: ['demo_id', 'slot'],
+            },
           ],
         },
       ],
@@ -859,6 +1149,22 @@ export function manifest(major: number, database: string): readonly ManifestObje
         { grantee: 'provisionerRole', privileges: ['SELECT'] },
       ],
     },
+    // ProspectDb.requestAccount inserts and can read nothing back, so the front
+    // door cannot be made to say who has asked. No other role holds anything on it.
+    {
+      kind: 'table',
+      identity: 'portal.account_request',
+      since: ACCOUNT_REQUEST,
+      grants: [{ grantee: 'prospectRole', privileges: ['INSERT'] }],
+    },
+    // What is still owed to a customer who asked to erase their records. No visitor-facing
+    // role holds anything on it; the owner role reads it, and only the definer functions write.
+    {
+      kind: 'table',
+      identity: 'portal.erasure_owed',
+      since: ERASE_UNAPPROVED,
+      grants: [{ grantee: 'ownerRole', privileges: ['SELECT'] }],
+    },
   ];
 }
 
@@ -902,6 +1208,9 @@ export const ROW_SECURITY: Record<string, RowSecurity> = {
   'portal.controller_fact': { enabled: false, forced: false },
   'portal.move_approval': { enabled: true, forced: false },
   'portal.demo_end_request': { enabled: true, forced: false },
+  // One role may insert and none may read: there is no row to keep from anyone.
+  'portal.account_request': { enabled: false, forced: false },
+  'portal.erasure_owed': { enabled: false, forced: false },
   'drizzle.__drizzle_migrations': { enabled: false, forced: false },
 };
 
@@ -915,6 +1224,8 @@ export const FUNCTIONS: Record<
   string,
   {
     since: string;
+    /** The migration that drops the function. */
+    until?: string;
     fingerprint: string;
     definer?: true;
     /** A later migration that replaced the body: once applied, its fingerprint is the one expected. */
@@ -922,10 +1233,50 @@ export const FUNCTIONS: Record<
   }
 > = {
   'portal.controller_fact_approval_live()': {
-    since: CONTROLLER_FACT,
+    since: CONTROLLER_FACT_FIRST,
+    until: CONTROLLER_FACT,
     fingerprint:
       'src=7cf04994e634d4076f54d33dd2948d57161a75cd0e010b8a8d628b14fae96af4 lang=plpgsql ' +
       'volatile=v secdef=false leakproof=false config=null',
+  },
+  'portal.controller_fact_insert_guard()': {
+    since: CONTROLLER_FACT,
+    fingerprint:
+      'src=d37c4766fd929e0c4f7aaae4e3c9429f1e0a1f2355f1ee111711f4965f7a0fc8 lang=plpgsql ' +
+      'volatile=v secdef=false leakproof=false config=null',
+  },
+  'portal.controller_fact_frozen()': {
+    since: CONTROLLER_FACT,
+    fingerprint:
+      'src=8ea44a84e15ec76bdd46b9d61099c7011917950513a428cb86a010f0997e3c0c lang=plpgsql ' +
+      'volatile=v secdef=false leakproof=false config=null',
+  },
+  'portal.move_approval_guard()': {
+    since: CONTROLLER_FACT,
+    fingerprint:
+      'src=248eb527da621f742982e0e194aeeba98796827538063c350b427edf9f37e5a3 lang=plpgsql ' +
+      'volatile=v secdef=false leakproof=false config=null',
+  },
+  'portal.tenant_register_promotion_guard()': {
+    since: CONTROLLER_FACT,
+    fingerprint:
+      'src=c803d84cde6b56e2c1fc7912aa1ad8b77f4a4d46e2d5f1ff26f8e04b58fb5a75 lang=plpgsql ' +
+      'volatile=v secdef=false leakproof=false config=null',
+  },
+  'portal.tenant_register_demo_link()': {
+    since: CONTROLLER_FACT,
+    definer: true,
+    fingerprint:
+      'src=8d16e6b1f63ab70b03d117adc4cd02fd505c2b79fac6bf702b9f0601d86cd3d8 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: SIGNUP_RUNNING_TRIAL,
+        fingerprint:
+          'src=7ee5d4d6cdd9b7d25c0673adcf0a1a4b14a3c972d59c9d23f263d3a272ef25a5 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   'public.bound_tenant()': {
     since: FIRST,
@@ -973,6 +1324,12 @@ export const FUNCTIONS: Record<
           'src=6c0278a1e473843a724357438e7f1d7762d3626603ea82c9e622df0fe358d139 lang=plpgsql ' +
           'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
       },
+      {
+        since: SITE_WORDS,
+        fingerprint:
+          'src=1461f1f2886a1d6f51ac75a5e495559558a6e37c51eb4219204d7bcf94d37be6 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
     ],
   },
   'portal.name_skeleton(pg_catalog.text)': {
@@ -987,12 +1344,63 @@ export const FUNCTIONS: Record<
     fingerprint:
       'src=f2a930953026a2a360bd86d071640e87f996b5a23da9d54d0586615d0edb3eec lang=plpgsql ' +
       'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: SIGNUP_RESERVED,
+        fingerprint:
+          'src=ebb1b865251e547860062821a023d52d885366ab7a6df28cab532932c650df16 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+      {
+        since: ERASE_UNAPPROVED,
+        fingerprint:
+          'src=89dafffde88fd4bafc6f2ce47d43914097b5641dd25805953cc4aa9dcb4a1b6f lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
+  },
+  [ACCEPT_SIGNUP_WITH_WORDS]: {
+    since: SITE_WORDS,
+    definer: true,
+    fingerprint:
+      'src=3f79a23ed62b70e4935116c93bdf800daae9027bdb07d1cfba55714cb99a838b lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.expire_signups(pg_catalog.uuid[])': {
+    since: ERASE_UNAPPROVED,
+    definer: true,
+    fingerprint:
+      'src=7aad67764553de2501fdecb37cfe36498336018ed2fc64511149147c3ddbabc1 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.erasure_owed_settled()': {
+    since: ERASE_UNAPPROVED,
+    definer: true,
+    fingerprint:
+      'src=7680c510341cf6dd6721dbdf0eb47f8d46490fb33e6713dc2c14fbaafe6700d2 lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+  },
+  'portal.demo_request_erasure_owed()': {
+    since: ERASE_UNAPPROVED,
+    definer: true,
+    fingerprint:
+      'src=72dce724de594c30165f1613490a1134056a1b31762cb12c77da908347ba5d1e lang=plpgsql ' +
+      'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
   },
   'portal.expire_signups()': {
     since: SIGNUP_EXPIRY,
+    until: ERASE_UNAPPROVED,
     definer: true,
     fingerprint:
       'src=48d2cfdf4903b5ae26296fe812f4f9705655888b49d1c78b80b3f73d21fb5bb1 lang=plpgsql volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+    revised: [
+      {
+        since: SIGNUP_EXPIRY_OWN_RECORDS,
+        fingerprint:
+          'src=eb4847c055acf2b2f68405b068cd96c4d163100c4a7829217072f192bffb58f7 lang=plpgsql ' +
+          'volatile=v secdef=true leakproof=false config=search_path=pg_catalog, pg_temp',
+      },
+    ],
   },
   'public.bound_address()': {
     since: STATUS_READ,
@@ -1011,6 +1419,7 @@ export const FUNCTIONS: Record<
 export interface NamedIndex {
   identity: string;
   since: string;
+  until?: string;
 }
 
 export const NAMED_INDEXES: readonly NamedIndex[] = [
@@ -1023,10 +1432,16 @@ export const NAMED_INDEXES: readonly NamedIndex[] = [
   // One tenant's approvals, in time order.
   { identity: 'portal.approval_tenant_time', since: FACTS },
   // The latest fact about one host name, in time order.
-  { identity: 'portal.controller_fact_hostname_recorded', since: CONTROLLER_FACT },
-  // At most one live approval per request, and one terminal mark per request.
-  { identity: 'portal.move_approval_one_live', since: CONTROLLER_FACT },
-  { identity: 'portal.controller_fact_one_terminal', since: CONTROLLER_FACT },
+  { identity: 'portal.controller_fact_hostname_recorded', since: CONTROLLER_FACT_FIRST },
+  // At most one live approval per request; one final mark per approval; one PROMOTED per request.
+  { identity: 'portal.move_approval_one_live', since: CONTROLLER_FACT_FIRST },
+  {
+    identity: 'portal.controller_fact_one_terminal',
+    since: CONTROLLER_FACT_FIRST,
+    until: CONTROLLER_FACT,
+  },
+  { identity: 'portal.controller_fact_one_final_per_approval', since: CONTROLLER_FACT },
+  { identity: 'portal.controller_fact_one_promoted', since: CONTROLLER_FACT },
 ];
 
 /**
@@ -1034,13 +1449,28 @@ export const NAMED_INDEXES: readonly NamedIndex[] = [
  * manifest table is an extra (M25, and M21 pins its definition line by line).
  */
 export const NAMED_TRIGGERS: readonly NamedIndex[] = [
+  { identity: 'portal.erasure_owed:erasure_owed_settled', since: ERASE_UNAPPROVED },
+  { identity: 'portal.demo_request:demo_request_erasure_owed', since: ERASE_UNAPPROVED },
   // Writes every settings and placement change to the history, in the same transaction.
   { identity: 'portal.tenant_register:tenant_register_history', since: HISTORY_TRIGGER },
   // Refuse every UPDATE, DELETE and TRUNCATE of a recorded approval, to the table's owner too.
   { identity: 'portal.approval:approval_append_only', since: FACTS_TRIGGERS },
   { identity: 'portal.approval:approval_no_truncate', since: FACTS_TRIGGERS },
-  // A terminal mark is written only against a live approval of its request.
-  { identity: 'portal.controller_fact:controller_fact_approval_live', since: CONTROLLER_FACT },
+  {
+    identity: 'portal.controller_fact:controller_fact_approval_live',
+    since: CONTROLLER_FACT_FIRST,
+    until: CONTROLLER_FACT,
+  },
+  // A mark names an approval of its request and none follows PROMOTED; no fact or approval is changed.
+  { identity: 'portal.controller_fact:controller_fact_insert_guard', since: CONTROLLER_FACT },
+  { identity: 'portal.controller_fact:controller_fact_frozen', since: CONTROLLER_FACT },
+  { identity: 'portal.controller_fact:controller_fact_no_truncate', since: CONTROLLER_FACT },
+  { identity: 'portal.move_approval:move_approval_guard', since: CONTROLLER_FACT },
+  { identity: 'portal.move_approval:move_approval_no_truncate', since: CONTROLLER_FACT },
+  // The register names a promotion once, for an approved request of the tenant.
+  { identity: 'portal.tenant_register:tenant_register_promotion_guard', since: CONTROLLER_FACT },
+  // The sign-up's register row names the demo its subject asked for, once.
+  { identity: 'portal.tenant_register:tenant_register_demo_link', since: CONTROLLER_FACT },
 ];
 
 /**
@@ -1065,7 +1495,12 @@ export interface PolicyEntry {
   since: string;
   /** The principal the policy is written `TO`; the tenant role unless stated. */
   role:
-    'tenantRole' | 'prospectRole' | 'provisionerRole' | 'controllerRole' | 'documentsReaderRole';
+    | 'tenantRole'
+    | 'prospectRole'
+    | 'provisionerRole'
+    | 'controllerRole'
+    | 'provisioningApiRole'
+    | 'documentsReaderRole';
   text: string;
 }
 
@@ -1076,6 +1511,7 @@ const POLICY_ROLE_NAMES: Record<PolicyEntry['role'], string> = {
   prospectRole: PROSPECT_ROLE,
   provisionerRole: PROVISIONER_ROLE,
   controllerRole: CONTROLLER_ROLE,
+  provisioningApiRole: PROVISIONING_API_ROLE,
   documentsReaderRole: DOCUMENTS_READER_ROLE,
 };
 
@@ -1137,13 +1573,59 @@ export const POLICIES: readonly PolicyEntry[] = [
     'null',
     'controllerRole'
   ),
+  policy('portal.tenant_register', 'tenant_isolation', REGISTER, '*', `(${BOUND})`, `(${BOUND})`),
+  policy(
+    'portal.tenant_register',
+    'organisation_lookup',
+    REGISTER,
+    'r',
+    '(zitadel_org_id = public.bound_organisation())',
+    'null'
+  ),
+  policy(
+    'portal.account',
+    'tenant_account',
+    ACCOUNT,
+    'r',
+    // As PostgreSQL deparses it: a sub-select prints over three lines.
+    '(account_id = ( SELECT tenant_register.account_id\n   FROM portal.tenant_register\n' +
+      '  WHERE (tenant_register.tenant_id = public.bound_tenant())))',
+    'null'
+  ),
+  policy(
+    'portal.tenant_history',
+    'tenant_isolation',
+    SETTINGS_MIGRATION,
+    '*',
+    `(${BOUND})`,
+    `(${BOUND})`
+  ),
+  // The controller reads every row of the three tables it has grants on, and writes none.
+  policy(
+    'portal.tenant_register',
+    'provisioning_api_read',
+    CONTROLLER_FACT,
+    'r',
+    'true',
+    'null',
+    'provisioningApiRole'
+  ),
+  policy(
+    'portal.connected_domain',
+    'provisioning_api_read',
+    CONTROLLER_FACT,
+    'r',
+    'true',
+    'null',
+    'provisioningApiRole'
+  ),
   policy('portal.approval', 'tenant_isolation', FACTS, '*', `(${BOUND})`, `(${BOUND})`),
   policy('portal.approval', 'controller_read', FACTS, 'r', 'true', 'null', 'controllerRole'),
   policy('portal.health_reading', 'tenant_isolation', HEALTH, '*', `(${BOUND})`, `(${BOUND})`),
   policy(
     'portal.move_approval',
     'tenant_isolation',
-    CONTROLLER_FACT,
+    CONTROLLER_FACT_FIRST,
     '*',
     `(${BOUND})`,
     `(${BOUND})`
@@ -1151,16 +1633,34 @@ export const POLICIES: readonly PolicyEntry[] = [
   policy(
     'portal.move_approval',
     'controller_read',
-    CONTROLLER_FACT,
+    CONTROLLER_FACT_FIRST,
     'r',
     'true',
     'null',
     'controllerRole'
   ),
   policy(
+    'portal.approval',
+    'provisioning_api_read',
+    CONTROLLER_FACT,
+    'r',
+    'true',
+    'null',
+    'provisioningApiRole'
+  ),
+  policy(
+    'portal.move_approval',
+    'provisioning_api_read',
+    CONTROLLER_FACT,
+    'r',
+    'true',
+    'null',
+    'provisioningApiRole'
+  ),
+  policy(
     'portal.move_approval',
     'provisioner_read',
-    CONTROLLER_FACT,
+    CONTROLLER_FACT_FIRST,
     'r',
     'true',
     'null',
@@ -1438,8 +1938,30 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       },
       // The promotion a tenant came from: null for every tenant not made by a promotion.
       {
-        since: CONTROLLER_FACT,
+        since: CONTROLLER_FACT_FIRST,
         lines: [`column promotion_id uuid notnull=false ${PLAIN}`],
+      },
+      // The demo the tenant came from, and the two triggers that write and guard the link.
+      {
+        since: CONTROLLER_FACT,
+        lines: [
+          `column demo_id uuid notnull=false ${PLAIN}`,
+          'constraint tenant_register_demo_id_demo_request_demo_id_fk FOREIGN KEY (demo_id) REFERENCES portal.demo_request(demo_id)',
+          'trigger tenant_register_demo_link CREATE TRIGGER tenant_register_demo_link BEFORE INSERT ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION portal.tenant_register_demo_link()',
+          'trigger tenant_register_promotion_guard CREATE TRIGGER tenant_register_promotion_guard BEFORE UPDATE OF promotion_id ON portal.tenant_register FOR EACH ROW EXECUTE FUNCTION portal.tenant_register_promotion_guard()',
+        ],
+      },
+      // The customer's own words for their site: null for a tenant made without them.
+      {
+        since: SITE_WORDS,
+        lines: [
+          `column publication_name text notnull=false ${PLAIN}`,
+          `column tagline text notnull=false ${PLAIN}`,
+          'constraint tenant_register_publication_name_shape CHECK (((char_length(publication_name) ' +
+            `<= ${String(PUBLICATION_NAME_MAX)}) AND (publication_name ~ '${SITE_WORDS_PATTERN}'::text)))`,
+          'constraint tenant_register_tagline_shape CHECK (((char_length(tagline) ' +
+            `<= ${String(TAGLINE_MAX)}) AND (tagline ~ '${SITE_WORDS_PATTERN}'::text)))`,
+        ],
       },
       // The federation switch: off by default, and never on for a demo slot.
       {
@@ -1673,8 +2195,9 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         'ON portal.health_reading USING btree (tenant_id)',
     ],
   },
+  // The two tables below are dropped and remade: `replaces: ''` sets aside every first-design line.
   'portal.move_approval': {
-    since: CONTROLLER_FACT,
+    since: CONTROLLER_FACT_FIRST,
     lines: [
       `column approval_id uuid notnull=true ${PLAIN}`,
       `column request_id uuid notnull=true ${PLAIN}`,
@@ -1695,9 +2218,39 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       "index portal.move_approval_one_live CREATE UNIQUE INDEX move_approval_one_live ON portal.move_approval USING btree (request_id) WHERE (state = 'live'::text)",
       'index portal.move_approval_pkey CREATE UNIQUE INDEX move_approval_pkey ON portal.move_approval USING btree (approval_id)',
     ],
+    revised: [
+      {
+        since: CONTROLLER_FACT,
+        replaces: '',
+        lines: [
+          `column approval_id uuid notnull=true ${PLAIN}`,
+          `column request_id uuid notnull=true ${PLAIN}`,
+          `column tenant_id uuid notnull=true ${PLAIN}`,
+          `column demo_id uuid notnull=true ${PLAIN}`,
+          `column consent_id uuid notnull=true ${PLAIN}`,
+          `column consent_recorded_at timestamp with time zone notnull=true ${PLAIN}`,
+          `column consent_wording_version text notnull=true ${PLAIN}`,
+          `column approved_at timestamp with time zone notnull=true ${PLAIN}`,
+          `column expires_at timestamp with time zone notnull=true ${PLAIN}`,
+          `column signature text notnull=false ${PLAIN}`,
+          `column state text notnull=true ${PLAIN}`,
+          "constraint move_approval_state_known CHECK ((state = ANY (ARRAY['live'::text, 'ended'::text])))",
+          "constraint move_approval_whole_seconds CHECK (((approved_at = date_trunc('second'::text, approved_at)) AND (expires_at = date_trunc('second'::text, expires_at)) AND (consent_recorded_at = date_trunc('second'::text, consent_recorded_at))))",
+          "constraint move_approval_window CHECK (((expires_at > approved_at) AND (expires_at <= (approved_at + '24:00:00'::interval)) AND (consent_recorded_at <= approved_at)))",
+          'constraint move_approval_wording_version_shape CHECK (((length(consent_wording_version) >= 1) AND (length(consent_wording_version) <= 64)))',
+          'constraint move_approval_signature_shape CHECK (((signature IS NULL) OR ((length(signature) >= 1) AND (length(signature) <= 4096))))',
+          'constraint move_approval_pkey PRIMARY KEY (approval_id)',
+          'constraint move_approval_tenant_id_tenant_register_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES portal.tenant_register(tenant_id)',
+          "index portal.move_approval_one_live CREATE UNIQUE INDEX move_approval_one_live ON portal.move_approval USING btree (request_id) WHERE (state = 'live'::text)",
+          'index portal.move_approval_pkey CREATE UNIQUE INDEX move_approval_pkey ON portal.move_approval USING btree (approval_id)',
+          'trigger move_approval_guard CREATE TRIGGER move_approval_guard BEFORE INSERT OR DELETE OR UPDATE ON portal.move_approval FOR EACH ROW EXECUTE FUNCTION portal.move_approval_guard()',
+          'trigger move_approval_no_truncate CREATE TRIGGER move_approval_no_truncate BEFORE TRUNCATE ON portal.move_approval FOR EACH STATEMENT EXECUTE FUNCTION portal.move_approval_guard()',
+        ],
+      },
+    ],
   },
   'portal.controller_fact': {
-    since: CONTROLLER_FACT,
+    since: CONTROLLER_FACT_FIRST,
     lines: [
       `column fact_id uuid notnull=true ${PLAIN}`,
       `column kind text notnull=true ${PLAIN}`,
@@ -1718,6 +2271,36 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'index portal.controller_fact_hostname_recorded CREATE INDEX controller_fact_hostname_recorded ON portal.controller_fact USING btree (hostname, recorded_at)',
       "index portal.controller_fact_one_terminal CREATE UNIQUE INDEX controller_fact_one_terminal ON portal.controller_fact USING btree (request_id) WHERE (kind = ANY (ARRAY['promoted'::text, 'failed'::text]))",
       'trigger controller_fact_approval_live CREATE TRIGGER controller_fact_approval_live BEFORE INSERT ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.controller_fact_approval_live()',
+    ],
+    revised: [
+      {
+        since: CONTROLLER_FACT,
+        replaces: '',
+        lines: [
+          `column fact_id uuid notnull=true ${PLAIN}`,
+          `column kind text notnull=true ${PLAIN}`,
+          `column request_id uuid notnull=false ${PLAIN}`,
+          `column approval_id uuid notnull=false ${PLAIN}`,
+          `column step text notnull=false ${PLAIN}`,
+          `column reason text notnull=false ${PLAIN}`,
+          `column hostname text notnull=false ${PLAIN}`,
+          `column recorded_at timestamp with time zone notnull=true ${PLAIN}`,
+          'default fact_id gen_random_uuid()',
+          'default recorded_at clock_timestamp()',
+          "constraint controller_fact_failed_shape CHECK ((((kind = 'failed'::text) AND (step ~ '^[a-z0-9][a-z0-9-]{0,63}$'::text) AND (reason ~ '^[a-z0-9][a-z0-9-]{0,63}$'::text)) OR ((kind <> 'failed'::text) AND (step IS NULL) AND (reason IS NULL))))",
+          "constraint controller_fact_hostname_shape CHECK ((((kind = ANY (ARRAY['name_published'::text, 'name_withdrawn'::text])) = (hostname IS NOT NULL)) AND ((hostname IS NULL) OR (hostname ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text))))",
+          "constraint controller_fact_kind_known CHECK ((kind = ANY (ARRAY['promoted'::text, 'failed'::text, 'name_published'::text, 'name_withdrawn'::text])))",
+          "constraint controller_fact_terminal_shape CHECK (((kind = ANY (ARRAY['promoted'::text, 'failed'::text])) = ((request_id IS NOT NULL) AND (approval_id IS NOT NULL))))",
+          'constraint controller_fact_pkey PRIMARY KEY (fact_id)',
+          'index portal.controller_fact_pkey CREATE UNIQUE INDEX controller_fact_pkey ON portal.controller_fact USING btree (fact_id)',
+          'index portal.controller_fact_hostname_recorded CREATE INDEX controller_fact_hostname_recorded ON portal.controller_fact USING btree (hostname, recorded_at)',
+          "index portal.controller_fact_one_final_per_approval CREATE UNIQUE INDEX controller_fact_one_final_per_approval ON portal.controller_fact USING btree (approval_id) WHERE (kind = ANY (ARRAY['promoted'::text, 'failed'::text]))",
+          "index portal.controller_fact_one_promoted CREATE UNIQUE INDEX controller_fact_one_promoted ON portal.controller_fact USING btree (request_id) WHERE (kind = 'promoted'::text)",
+          'trigger controller_fact_insert_guard CREATE TRIGGER controller_fact_insert_guard BEFORE INSERT ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.controller_fact_insert_guard()',
+          'trigger controller_fact_frozen CREATE TRIGGER controller_fact_frozen BEFORE DELETE OR UPDATE ON portal.controller_fact FOR EACH ROW EXECUTE FUNCTION portal.controller_fact_frozen()',
+          'trigger controller_fact_no_truncate CREATE TRIGGER controller_fact_no_truncate BEFORE TRUNCATE ON portal.controller_fact FOR EACH STATEMENT EXECUTE FUNCTION portal.controller_fact_frozen()',
+        ],
+      },
     ],
   },
   'portal.support_access_reading': {
@@ -2089,6 +2672,11 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         replaces: 'index portal.demo_request_verified_address_unique',
         lines: [],
       },
+      {
+        since: FORM_ANSWERS,
+        replaces: 'column consent_wording text',
+        lines: [`column consent_wording text notnull=false ${PLAIN}`],
+      },
     ],
     added: [
       {
@@ -2099,6 +2687,21 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
           'index portal.demo_request_one_open_claim_per_address CREATE UNIQUE INDEX ' +
             'demo_request_one_open_claim_per_address ON portal.demo_request USING btree ' +
             '(verified_address) WHERE claim_open',
+        ],
+      },
+      {
+        since: FORM_ANSWERS,
+        lines: [
+          `column outlet_type_other text notnull=false ${PLAIN}`,
+          'constraint demo_request_outlet_type_other_length CHECK (((outlet_type_other IS NULL) OR ' +
+            '((char_length(outlet_type_other) >= 1) AND (char_length(outlet_type_other) <= 100))))',
+        ],
+      },
+      {
+        since: ERASE_UNAPPROVED,
+        lines: [
+          'trigger demo_request_erasure_owed CREATE TRIGGER demo_request_erasure_owed BEFORE INSERT ON ' +
+            'portal.demo_request FOR EACH ROW EXECUTE FUNCTION portal.demo_request_erasure_owed()',
         ],
       },
     ],
@@ -2156,6 +2759,40 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'constraint demo_end_request_pkey PRIMARY KEY (demo_id)',
       'index portal.demo_end_request_pkey CREATE UNIQUE INDEX demo_end_request_pkey ON ' +
         'portal.demo_end_request USING btree (demo_id)',
+    ],
+  },
+  'portal.erasure_owed': {
+    since: ERASE_UNAPPROVED,
+    lines: [
+      `column account_removed_at timestamp with time zone notnull=false ${PLAIN}`,
+      `column requested_at timestamp with time zone notnull=true ${PLAIN}`,
+      `column signup_key text notnull=true ${PLAIN}`,
+      `column trials_erased_at timestamp with time zone notnull=false ${PLAIN}`,
+      'constraint erasure_owed_pkey PRIMARY KEY (signup_key)',
+      "constraint erasure_owed_signup_key_shape CHECK ((signup_key ~ '^[0-9a-f]{64}$'::text))",
+      'index portal.erasure_owed_pkey CREATE UNIQUE INDEX erasure_owed_pkey ON ' +
+        'portal.erasure_owed USING btree (signup_key)',
+      'trigger erasure_owed_settled CREATE TRIGGER erasure_owed_settled AFTER INSERT OR UPDATE ON ' +
+        'portal.erasure_owed FOR EACH ROW EXECUTE FUNCTION portal.erasure_owed_settled()',
+    ],
+  },
+  'portal.account_request': {
+    since: ACCOUNT_REQUEST,
+    lines: [
+      `column address text notnull=true ${PLAIN}`,
+      `column family_name text notnull=true ${PLAIN}`,
+      `column given_name text notnull=true ${PLAIN}`,
+      `column requested_at timestamp with time zone notnull=true ${PLAIN}`,
+      'default requested_at now()',
+      'constraint account_request_address_shape CHECK (((address = lower(address)) AND ' +
+        "(char_length(address) <= 254) AND (address ~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'::text)))",
+      'constraint account_request_family_name_length CHECK (((char_length(family_name) >= 1) AND ' +
+        '(char_length(family_name) <= 100)))',
+      'constraint account_request_given_name_length CHECK (((char_length(given_name) >= 1) AND ' +
+        '(char_length(given_name) <= 100)))',
+      'constraint account_request_pkey PRIMARY KEY (address)',
+      'index portal.account_request_pkey CREATE UNIQUE INDEX account_request_pkey ON ' +
+        'portal.account_request USING btree (address)',
     ],
   },
 };

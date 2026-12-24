@@ -190,6 +190,9 @@ export interface TicketText {
   readonly message: string;
 }
 
+/** Held in place of a demo's id for a tenant that came from no trial: the nil UUID, no demo's own. */
+const NO_DEMO_ID = '00000000-0000-0000-0000-000000000000';
+
 export class ProvisioningStore {
   private readonly tenants = new Map<string, TenantRecord>();
   private readonly requests = new Map<string, PromotionRequest>();
@@ -344,11 +347,18 @@ export class ProvisioningStore {
 
   /**
    * Gives a tenant the register names, and that has no record here, one: the tier it starts
-   * at and a demo that can be asked from, with no address and no end. A tenant that has a
-   * record is left exactly as it is. Returns whether a record was made.
+   * at and the trial it came from, `demoId`, as the register links it, with no address and no
+   * end. The id is the register's and is never made here: with none (null) the record says so,
+   * and the tenant has no demo to see or to ask from. A tenant that has a record keeps it; while it
+   * is still at the demo tier its trial's id is brought to the register's. Returns whether a record was made.
    */
-  seedKnownTenant(tenantId: string): boolean {
-    if (this.tenants.has(tenantId)) return false;
+  seedKnownTenant(tenantId: string, demoId: string | null): boolean {
+    const linked = demoId ?? NO_DEMO_ID;
+    const held = this.tenants.get(tenantId);
+    if (held !== undefined) {
+      if (held.tenant.tier === 'demo') held.demo = { ...held.demo, demo_id: linked };
+      return false;
+    }
     this.tenants.set(tenantId, {
       tenant: {
         tenant_id: tenantId,
@@ -357,7 +367,7 @@ export class ProvisioningStore {
         invoice_ref: null,
         hostnames: [],
       },
-      demo: { demo_id: this.newId(), address: null, state: 'LIVE', expires_at: null },
+      demo: { demo_id: linked, address: null, state: 'LIVE', expires_at: null },
     });
     return true;
   }
@@ -381,7 +391,8 @@ export class ProvisioningStore {
   getDemo(tenantId: string): Demo | undefined {
     this.refresh?.();
     if (this.refused(tenantId)) return undefined;
-    return this.tenants.get(tenantId)?.demo;
+    const demo = this.tenants.get(tenantId)?.demo;
+    return demo?.demo_id === NO_DEMO_ID ? undefined : demo;
   }
 
   getTenant(tenantId: string): Tenant | undefined {
@@ -436,7 +447,7 @@ export class ProvisioningStore {
     this.refresh?.();
     if (this.refused(tenantId)) return { kind: 'no-demo' };
     const record = this.tenants.get(tenantId);
-    if (record === undefined) return { kind: 'no-demo' };
+    if (record === undefined || record.demo.demo_id === NO_DEMO_ID) return { kind: 'no-demo' };
     const open = [...this.requests.values()].find(
       (request) => request.tenant_id === tenantId && request.state === 'pending'
     );

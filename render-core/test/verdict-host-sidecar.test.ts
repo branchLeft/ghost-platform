@@ -13,6 +13,8 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { Port, PrivateIpV4, Slug, TenantUid } from '../src/brand.js';
 import type { ComposeStackArgs } from '../src/compose.js';
 import {
+  VERDICT_HOP_MOUNT_PATH,
+  VERDICT_HOP_VOLUME,
   VERDICT_HOST_ENTRYPOINT,
   VERDICT_HOST_LIMITS,
   VERDICT_HOST_NETWORK_MODE,
@@ -33,6 +35,8 @@ afterAll(() => {
 
 const SLUG = 'acme' as Slug;
 const UID = 30123 as TenantUid;
+// The machine's hop group: a number of its own, never the slot's uid.
+const HOP_GID = 30900;
 
 const baseArgs: ComposeStackArgs = {
   kind: 'tenant',
@@ -53,6 +57,7 @@ const baseArgs: ComposeStackArgs = {
   dataMount: null,
   mailNetwork: null,
   verdictVolume: verdictVolumeName(SLUG),
+  verdictHopGid: HOP_GID,
 };
 
 type Doc = Record<string, YamlValue>;
@@ -200,10 +205,17 @@ describe('a slot that names the production verdict source', () => {
     expect(sidecar.volumes).toEqual([
       `${socket}:/var/lib/ghost/verdict`,
       `${journal}:/var/lib/verdict-host`,
+      {
+        type: 'volume',
+        source: VERDICT_HOP_VOLUME,
+        target: VERDICT_HOP_MOUNT_PATH,
+        volume: { subpath: `slot-${UID}` },
+      },
     ]);
     const volumes = document.volumes as Record<string, YamlValue>;
     expect(volumes[socket]).toEqual({ external: true });
     expect(volumes[journal]).toEqual({ external: true });
+    expect(volumes[VERDICT_HOP_VOLUME]).toEqual({ external: true });
     // Ghost never sees the journal.
     for (const colour of ['ghost-a', 'ghost-b']) {
       const mounts = servicesOf(document)[colour].volumes as string[];

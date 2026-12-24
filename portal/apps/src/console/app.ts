@@ -6,7 +6,7 @@ import {
 } from 'ghost-platform-identity/dist/index.js';
 import type { TokenVerifierOptions } from 'ghost-platform-identity/dist/index.js';
 import { OwnerDb, type EstateSettings } from 'ghost-platform-portal-data/owner';
-import { renderErasureQueue } from '../shell/erasureHtml.js';
+import { renderErasureQueue, renderErasuresWaiting } from '../shell/erasureHtml.js';
 import { renderHealth } from '../shell/healthHtml.js';
 import { escapeHtml } from '../shell/html.js';
 import { renderSupportQueue } from '../shell/supportAccessHtml.js';
@@ -24,7 +24,6 @@ import {
   type ProvisioningOptions,
   type WaitingStep,
 } from './requestsScreen.js';
-import { moveRecorder } from './moveRecord.js';
 import { createSignupLock, type SignupLock } from './signupLock.js';
 import { createTicketsScreen } from './ticketsScreen.js';
 
@@ -96,7 +95,8 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
   // estate's settings; the console asks the same questions before it calls the provisioning API.
   const estate = options.estate;
   const checks = {
-    readinessOf: (tenantId: string) => options.db.approvalReadinessOf(tenantId, estate),
+    readinessOf: (tenantId: string, demoId: string) =>
+      options.db.approvalReadinessOf(tenantId, estate, demoId),
     markPaid: (tenantId: string, reference: string) => options.db.markPaid(tenantId, reference),
   };
   const requests = createRequestsScreen(
@@ -106,8 +106,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     recorder,
     (tenantIds) => options.db.registeredAmong(tenantIds),
     signupLock,
-    checks,
-    moveRecorder(options.db)
+    checks
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(
@@ -189,17 +188,18 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
       : { clientLimit: { trustedProxies: options.trustedProxies } }),
     bind: async () => true,
     landing: async () => {
-      const [tenants, requests, waiting, erasures, enquiries] = await Promise.all([
+      const [tenants, requests, waiting, erasures, enquiries, owed] = await Promise.all([
         options.db.listHealth(),
         options.db.listSupportRequests(),
         options.db.waitingCount(),
         options.db.listErasureRequests(),
         options.db.countProfessionalEnquiries(),
+        options.db.erasuresWaiting(),
       ]);
       const rows = tenants
         .map((t) => `<li><code>${escapeHtml(t.tenantId)}</code>${renderHealth(t.health)}</li>`)
         .join('');
-      return `<h1>LANDING_PLACEHOLDER</h1><p>TENANTS_REGISTERED ${tenants.length}</p><p>DEMOS_WAITING ${waiting}</p><p>PROFESSIONAL_ENQUIRIES ${enquiries}</p><ul>${rows}</ul>${renderSupportQueue(requests)}${renderErasureQueue(erasures)}`;
+      return `<h1>LANDING_PLACEHOLDER</h1><p>TENANTS_REGISTERED ${tenants.length}</p><p>DEMOS_WAITING ${waiting}</p><p>PROFESSIONAL_ENQUIRIES ${enquiries}</p><ul>${rows}</ul>${renderSupportQueue(requests)}${renderErasuresWaiting(owed)}${renderErasureQueue(erasures)}`;
     },
     actions: {
       ...requests.actions,

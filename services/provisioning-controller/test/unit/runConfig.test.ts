@@ -145,3 +145,145 @@ describe('parseRunConfig: where the approvals and the register are read from', (
     ]);
   });
 });
+
+describe('parseRunConfig: the customer stack facts for a database customer', () => {
+  const DATABASE = {
+    host: '127.0.0.1',
+    name: 'portal',
+    user: 'LOGIN_PLACEHOLDER',
+    passwordFile: '/SECRET_DIR_PLACEHOLDER/login',
+    tls: 'off',
+  };
+  const SSH = {
+    keyFile: '/CONTROLLER_PLACEHOLDER/entry_key',
+    knownHostsFile: '/CONTROLLER_PLACEHOLDER/known_hosts',
+    sshConfigFile: '/CONTROLLER_PLACEHOLDER/ssh_config',
+    jumpHops: [{ user: 'jumper', host: 'edge1.example.test' }],
+    target: { user: 'tenant-entry', host: 'app1.example.test' },
+    inputs: {
+      secretsFile: '/CONTROLLER_PLACEHOLDER/secrets.json',
+      stackFile: '/CONTROLLER_PLACEHOLDER/stack.json',
+    },
+    sshProgram: '/usr/bin/ssh',
+  };
+  const DB_ENTRY = {
+    target: { user: 'tenantdb', host: 'db1.example.test' },
+    handOverDir: '/CONTROLLER_PLACEHOLDER/hand-over',
+  };
+  const CUSTOMER = {
+    size: 'standard',
+    databaseHost: '10.20.1.200',
+    databasePort: 3306,
+    s3Region: 'hel1',
+    s3Endpoint: 'https://hel1.your-objectstorage.com',
+  };
+  const { approvalsFile: _a, registerFile: _r, ...BASE } = GOOD;
+  const DATABASE_RUN = {
+    ...BASE,
+    source: 'database',
+    database: DATABASE,
+    sshEntry: SSH,
+    dbEntry: DB_ENTRY,
+  };
+
+  it('is read from the configuration and returned typed, with the database source and sshEntry', () => {
+    expect(parseRunConfig({ ...DATABASE_RUN, customerStack: CUSTOMER }).customerStack).toEqual(
+      CUSTOMER
+    );
+  });
+
+  it('is required with the database source and sshEntry: a run without it does not start', () => {
+    expect(problemsOf(DATABASE_RUN)).toEqual([
+      'customerStack is required with source "database" and sshEntry',
+    ]);
+  });
+
+  it('takes the gateway facts when a deployment names them, and needs none of them to start', () => {
+    const GATEWAY = {
+      ...CUSTOMER,
+      gatewayAddress: 'https://gateway.example.test',
+      gatewayRegion: 'hel1',
+      mediaAddress: 'https://media.example.test',
+    };
+    expect(parseRunConfig({ ...DATABASE_RUN, customerStack: GATEWAY }).customerStack).toEqual(
+      GATEWAY
+    );
+    expect(
+      parseRunConfig({ ...DATABASE_RUN, customerStack: CUSTOMER }).customerStack
+    ).not.toHaveProperty('gatewayAddress');
+  });
+
+  it('names each gateway fact that is not usable: an address with a path, a plain-http media address, an empty region', () => {
+    expect(
+      problemsOf({
+        ...DATABASE_RUN,
+        customerStack: {
+          ...CUSTOMER,
+          gatewayAddress: 'https://gateway.example.test/path',
+          gatewayRegion: '  ',
+          mediaAddress: 'http://media.example.test',
+        },
+      })
+    ).toEqual([
+      'customerStack.gatewayAddress is not an https:// address with no path',
+      'customerStack.gatewayRegion is not text',
+      'customerStack.mediaAddress is not an https:// address with no path',
+    ]);
+  });
+
+  it('is not needed with the database source and no sshEntry', () => {
+    expect(parseRunConfig({ ...BASE, source: 'database', database: DATABASE })).not.toHaveProperty(
+      'customerStack'
+    );
+  });
+
+  it('is refused with the file source, whether or not sshEntry is named', () => {
+    expect(problemsOf({ ...GOOD, customerStack: CUSTOMER })).toEqual([
+      'customerStack is only used when source is "database"',
+    ]);
+  });
+
+  it('refuses an unknown key inside it, naming the key', () => {
+    expect(problemsOf({ ...DATABASE_RUN, customerStack: { ...CUSTOMER, mailHost: 'x' } })).toEqual([
+      'customerStack has unknown keys: mailHost',
+    ]);
+  });
+
+  it('names every fact that is not usable', () => {
+    expect(
+      problemsOf({
+        ...DATABASE_RUN,
+        customerStack: {
+          ...CUSTOMER,
+          size: 'huge',
+          databasePort: 0,
+          s3Region: '',
+          s3Endpoint: 'http://x',
+        },
+      })
+    ).toEqual([
+      'customerStack.size is not small, standard or large',
+      'customerStack.databasePort is not a whole number from 1 to 65535',
+      'customerStack.s3Region is not text',
+      'customerStack.s3Endpoint is not an https:// address without a trailing slash',
+    ]);
+  });
+
+  it('refuses a port above the range, a missing host and an endpoint with a trailing slash', () => {
+    expect(
+      problemsOf({
+        ...DATABASE_RUN,
+        customerStack: {
+          ...CUSTOMER,
+          databasePort: 70000,
+          databaseHost: undefined,
+          s3Endpoint: 'https://hel1.example/',
+        },
+      })
+    ).toEqual([
+      'customerStack.databaseHost is not text',
+      'customerStack.databasePort is not a whole number from 1 to 65535',
+      'customerStack.s3Endpoint is not an https:// address without a trailing slash',
+    ]);
+  });
+});

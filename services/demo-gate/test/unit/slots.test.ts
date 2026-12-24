@@ -42,7 +42,13 @@ describe('parseSlots', () => {
   it.each([
     ['invalid JSON', '{'],
     ['no slots array', '{}'],
+    ['a slots value that is not an array', '{"slots":{}}'],
     ['null', 'null'],
+  ])('refuses the whole file for %s', (_label, text) => {
+    expect(() => parseSlots(text)).toThrow(SlotsFormatError);
+  });
+
+  it.each([
     ['a non-object entry', file('x')],
     ['a null entry', file(null)],
     ['an unknown key', file(entry({ extra: 1 }))],
@@ -50,8 +56,6 @@ describe('parseSlots', () => {
     ['a single-label host', file(entry({ host: 'localhost' }))],
     ['a host with a port', file(entry({ host: 'a.demo.example:443' }))],
     ['a bad slot', file(entry({ slot: '../0' }))],
-    ['a duplicate host', file(entry(), entry({ slot: '1' }))],
-    ['a duplicate slot', file(entry(), entry({ host: 'x.demo.example' }))],
     ['an ungated slot', file(entry({ gate: { kind: 'none' } }))],
     ['a gate that is not an object', file(entry({ gate: 'passphrase' }))],
     [
@@ -62,8 +66,62 @@ describe('parseSlots', () => {
       'a clear-text passphrase',
       file(entry({ gate: { kind: 'passphrase', argon2idHash: 'demo-pass-1234' } })),
     ],
-  ])('refuses the whole file for %s', (_label, text) => {
-    expect(() => parseSlots(text)).toThrow(SlotsFormatError);
+  ])('skips only the entry with %s, and keeps the good one beside it', (_label, bad) => {
+    const good = entry({ host: 'good.demo.example', slot: '7' });
+    const log: string[] = [];
+    const slots = parseSlots(JSON.stringify({ slots: [good, JSON.parse(bad).slots[0]] }), (l) =>
+      log.push(l)
+    );
+    expect([...slots.keys()]).toEqual(['good.demo.example']);
+    expect(log).toEqual([expect.stringMatching(/^slots entry 1 skipped: /)]);
+  });
+
+  it('refuses both of a duplicate host pair, and keeps an unrelated entry', () => {
+    const log: string[] = [];
+    const slots = parseSlots(
+      file(entry(), entry({ slot: '1' }), entry({ host: 'other.demo.example', slot: '2' })),
+      (l) => log.push(l)
+    );
+    expect([...slots.keys()]).toEqual(['other.demo.example']);
+    expect(log).toHaveLength(2);
+    expect(log.every((l) => l.includes('host named twice'))).toBe(true);
+  });
+
+  it('refuses both of a duplicate slot pair', () => {
+    const log: string[] = [];
+    const slots = parseSlots(file(entry(), entry({ host: 'x.demo.example' })), (l) => log.push(l));
+    expect(slots.size).toBe(0);
+    expect(log).toHaveLength(2);
+    expect(log.every((l) => l.includes('slot named twice'))).toBe(true);
+  });
+
+  it('does not count a skipped entry as a duplicate of a good one', () => {
+    const log: string[] = [];
+    const slots = parseSlots(
+      file(entry({ gate: { kind: 'none' } }), entry({ host: 'c3d4.demo.example' })),
+      (l) => log.push(l)
+    );
+    expect([...slots.keys()]).toEqual(['c3d4.demo.example']);
+    expect(log).toEqual(['slots entry 0 skipped: bad gate']);
+  });
+
+  it('writes one line per skip, with no name and no hash in it', () => {
+    const log: string[] = [];
+    parseSlots(
+      file(
+        entry({
+          host: 'secret-name.demo.example',
+          gate: { kind: 'passphrase', argon2idHash: 'demo-pass-1234' },
+        }),
+        entry({ host: 'other-name.demo.example' }),
+        entry({ host: 'other-name.demo.example', slot: '3' })
+      ),
+      (l) => log.push(l)
+    );
+    expect(log).toHaveLength(3);
+    for (const line of log) {
+      expect(line).not.toMatch(/secret-name|other-name|demo-pass|argon2id|\$/);
+    }
   });
 });
 
@@ -85,7 +143,7 @@ describe('files on disk', () => {
     expect((await source()).has('a1b2.demo.example')).toBe(false);
   });
 
-  it('throws on a slots file that turned malformed, or too large, or vanished', async () => {
+  it('throws on a slots file that turned malformed or too large', async () => {
     const path = join(dir, 'slots.json');
     writeFileSync(path, file(entry()));
     const source = createSlotsSource(path);
@@ -94,19 +152,28 @@ describe('files on disk', () => {
     await expect(source()).rejects.toThrow(SlotsFormatError);
     writeFileSync(path, ' '.repeat(256 * 1024 + 1));
     await expect(source()).rejects.toThrow(/too large/);
-    rmSync(path);
-    await expect(source()).rejects.toThrow();
   });
 
-  it('reads the current lease and hashId from the broker record', async () => {
+  it('reads a slots file that does not exist as naming no host', async () => {
+    const source = createSlotsSource(join(dir, 'missing.json'));
+    expect((await source()).size).toBe(0);
+  });
+
+  it('logs a skipped entry once per file version, not on every read', async () => {
+    const path = join(dir, 'slots.json');
     writeFileSync(
-      join(dir, '0.json'),
-      JSON.stringify({ slot: '0', lease: LEASE, hashId: HASH_ID })
+      path,
+      file(
+        entry({ host: 'a.demo.example' }),
+        entry({ host: 'b.demo.example', slot: '4' }),
+        entry({ host: 'bad.demo.example', slot: '5', gate: 'x' })
+      )
     );
-    expect(await createLeaseReader(dir)(validateSlotName('0'))).toEqual({
-      lease: LEASE,
-      hashId: HASH_ID,
-    });
+    const log: string[] = [];
+    const source = createSlotsSource(path, (l) => log.push(l));
+    expect((await source()).size).toBe(2);
+    await source();
+    expect(log).toEqual(['slots entry 2 skipped: bad gate']);
   });
 
   it('throws on a missing, malformed, misplaced or symlinked record', async () => {

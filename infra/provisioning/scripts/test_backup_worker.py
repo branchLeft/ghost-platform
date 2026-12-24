@@ -933,6 +933,66 @@ class BackupAgeMetricRecordingTests(unittest.TestCase):
             )  # must not raise
 
 
+class ConfiguredTenantMetricTests(unittest.TestCase):
+    """The configured-tenant gauge: its text, its whole-file replacement, its
+    mode, and that neither it nor the age metric ever touches the other's file."""
+
+    def _read_configured(self, metrics_dir: str) -> str:
+        return pathlib.Path(metrics_dir, bw.BACKUP_CONFIGURED_METRIC_FILENAME).read_text()
+
+    def test_render_is_sorted_and_carries_help_type_and_one_line_per_tenant(self) -> None:
+        text = bw.render_configured_tenants_prometheus_text(["shop", "blog"])
+        self.assertTrue(text.startswith("# HELP backup_worker_tenant_configured "))
+        self.assertIn("# TYPE backup_worker_tenant_configured gauge\n", text)
+        self.assertEqual(
+            text.splitlines()[2:],
+            [
+                'backup_worker_tenant_configured{tenant="blog"} 1',
+                'backup_worker_tenant_configured{tenant="shop"} 1',
+            ],
+        )
+
+    def test_a_second_record_with_a_shorter_list_drops_the_missing_tenant(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bw.record_configured_tenants(tenants=["blog", "shop"], metrics_dir=tmp)
+            bw.record_configured_tenants(tenants=["blog"], metrics_dir=tmp)
+            text = self._read_configured(tmp)
+            self.assertIn('backup_worker_tenant_configured{tenant="blog"} 1', text)
+            self.assertNotIn("shop", text)
+
+    def test_the_file_is_mode_0644(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bw.record_configured_tenants(tenants=["blog"], metrics_dir=tmp)
+            path = os.path.join(tmp, bw.BACKUP_CONFIGURED_METRIC_FILENAME)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+
+    def test_an_unwritable_directory_is_reported_and_never_raises(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            blocked = os.path.join(tmp, "blocked")
+            with open(blocked, "w", encoding="utf-8") as handle:
+                handle.write("a file, not a directory")
+            # A file where the directory should be fails mkdir even as root,
+            # unlike a read-only mode, which root writes straight through.
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                bw.record_configured_tenants(tenants=["blog"], metrics_dir=os.path.join(blocked, "metrics"))
+            self.assertIn("could not write the configured-tenant metric", stderr.getvalue())
+
+    def test_a_success_record_leaves_the_configured_file_intact(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bw.record_configured_tenants(tenants=["blog", "shop"], metrics_dir=tmp)
+            before = self._read_configured(tmp)
+            bw.record_backup_age_metric(tenant="blog", metrics_dir=tmp, now=100.0)
+            self.assertEqual(self._read_configured(tmp), before)
+
+    def test_a_configured_record_leaves_the_age_file_intact(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bw.record_backup_age_metric(tenant="blog", metrics_dir=tmp, now=100.0)
+            age_before = pathlib.Path(tmp, bw.BACKUP_AGE_METRIC_FILENAME).read_text()
+            bw.record_configured_tenants(tenants=["blog", "shop"], metrics_dir=tmp)
+            self.assertEqual(pathlib.Path(tmp, bw.BACKUP_AGE_METRIC_FILENAME).read_text(), age_before)
+
+
 _FAKE_MYSQLDUMP_HAPPY_TENANT_B = """#!/bin/sh
 echo "-- MySQL dump 10.13"
 echo "INSERT INTO \\`users\\` VALUES ('u2','Owner');"

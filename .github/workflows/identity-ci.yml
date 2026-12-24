@@ -1,8 +1,8 @@
 name: Identity CI
 
 # Type-checks and unit-tests the Zitadel configuration service
-# (services/identity/). The proof against a real Zitadel and PostgreSQL runs
-# on a developer machine through services/identity/local/prove.sh.
+# (services/identity/). The `real-zitadel` job runs the proof against a real
+# Zitadel and PostgreSQL in containers, through services/identity/local/prove.sh.
 
 on:
   push:
@@ -66,3 +66,29 @@ jobs:
 
       - name: Test
         run: pnpm run coverage
+
+  real-zitadel:
+    name: Identity against a real Zitadel
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/identity
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm and Node
+        uses: ./.github/actions/setup-pnpm-node
+        with:
+          node-version-file: services/identity/.nvmrc
+          cache-dependency-path: services/identity/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prove against a real Zitadel
+        run: bash local/prove.sh

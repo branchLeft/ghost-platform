@@ -52,6 +52,13 @@ class NoSendingTests(unittest.TestCase):
                     with self.subTest(module=source.name, imported=name):
                         self.assertNotIn(name.split(".")[0], FORBIDDEN_IMPORTS)
 
+    def test_no_module_names_a_spool_path(self) -> None:
+        for source in sorted((HERE / "warmup_controller").glob("*.py")):
+            for node in ast.walk(ast.parse(source.read_text())):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    with self.subTest(module=source.name, text=node.value[:40]):
+                        self.assertNotIn("spool", node.value.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

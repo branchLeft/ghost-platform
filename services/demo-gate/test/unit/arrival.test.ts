@@ -69,7 +69,7 @@ describe('the arrival link', () => {
     const replay = await exchange(token);
     expect(replay.status).toBe(410);
     expect(replay.headers['set-cookie']).toBeUndefined();
-    expect(replay.body).toContain('DEMO_ARRIVAL_LINK_USED');
+    expect(replay.body).toContain('That link has already been used. A link works once.');
     // The confirmation page says so as well, instead of offering a form that cannot work.
     expect((await follow(token)).status).toBe(410);
   });
@@ -91,7 +91,9 @@ describe('the arrival link', () => {
     const stale = mint({ host: HOST, iat: NOW_S - 400, exp: NOW_S - 100 });
     const reply = await exchange(stale);
     expect(reply.status).toBe(401);
-    expect(reply.body).toContain('DEMO_ARRIVAL_LINK_EXPIRED');
+    expect(reply.body).toContain(
+      'That link has expired. A link to your site lasts a short time and works once.'
+    );
 
     const token = mint({ host: HOST, exp: NOW_S + 120 });
     expect((await follow(token)).status).toBe(200);
@@ -112,7 +114,9 @@ describe('the arrival link', () => {
     for (const [index, token] of tokens.entries()) {
       const reply = await exchange(token, HOST, { 'x-forwarded-for': `203.0.113.${20 + index}` });
       expect(reply.status).toBe(401);
-      expect(reply.body).toContain('DEMO_ARRIVAL_LINK_INVALID');
+      expect(reply.body).toContain(
+        'That link did not work. Part of it may be missing: open it again from our email.'
+      );
       expect(reply.headers['set-cookie']).toBeUndefined();
     }
   });
@@ -126,7 +130,9 @@ describe('the arrival link', () => {
     const token = mint();
     const page = await follow(token);
     expect(page.status).toBe(503);
-    expect(page.body).toContain('DEMO_ARRIVAL_NOT_READY');
+    expect(page.body).toContain(
+      'Your site is not ready yet. Wait a minute, then open the link again: it has not been used up.'
+    );
     expect(page.body).not.toContain('DEMO_ARRIVAL_READY');
     expect(page.headers['retry-after']).toBe('30');
     const refused = await exchange(token);

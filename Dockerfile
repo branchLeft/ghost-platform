@@ -13,7 +13,7 @@
 # The Ghost base, the one line a version bump changes. Both stages below name it
 # as ${GHOST_BASE}, so a bump is one diff hunk. The release watcher rewrites this
 # ARG and nothing else (services/release-watcher).
-ARG GHOST_BASE=ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e
+ARG GHOST_BASE=ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb
 
 # The themes stage. Its one RUN runs Node, and under arm64 emulation Node dies
 # at random with "Illegal instruction" (exit 132). Everything it writes is a
@@ -110,19 +110,6 @@ RUN set -eux; \
 # Inert until a tenant's config sets adapters__sso__active=BreakGlassSSO.
 COPY --chown=node:node adapters/sso/src/BreakGlassSSO.js adapters/sso/src/break-glass.js /var/lib/ghost/current/core/server/adapters/sso/
 
-# Ghost-core overlay (adapters/stripe-connect-limit/ghost-core-overlay/README.md):
-# one file, one change, so a demo slot cannot store a Stripe key by any route.
-# Inert unless the host limit limitStripeConnect is set, so this one image
-# still serves every tenant. Built like the layer above: the build fails if
-# a Ghost version bump moved the patched lines, or the result differs from
-# the pinned hash. `patch` is installed, used and removed in this one layer.
-COPY adapters/ghost-core-overlay/apply-patch.sh adapters/stripe-connect-limit/ghost-core-overlay/stripe-connect-limit.patch adapters/stripe-connect-limit/ghost-core-overlay/stripe-connect-limit.patched.sha256 /tmp/stripe-connect-limit-overlay/
-RUN apk add --no-cache patch \
-    && /tmp/stripe-connect-limit-overlay/apply-patch.sh /var/lib/ghost/current/core/server/models settings.js /tmp/stripe-connect-limit-overlay/stripe-connect-limit.patch /tmp/stripe-connect-limit-overlay/stripe-connect-limit.patched.sha256 \
-    && chown node:node /var/lib/ghost/current/core/server/models/settings.js \
-    && apk del patch \
-    && rm -rf /tmp/stripe-connect-limit-overlay
-
 # The scanning storage decorator (adapters/scanning-storage/README.md). It
 # goes into Ghost's own storage adapters directory, alongside the built-in
 # LocalImagesStorage/LocalMediaStorage/LocalFilesStorage/S3Storage it wraps
@@ -161,20 +148,6 @@ RUN set -eux; \
     test -s /opt/branchleft/adapters/scanning-storage/verdict-host/generated/signed-request.cjs; \
     chown -R node:node /opt/branchleft; \
     cd /; rm -rf /tmp/esbuild /tmp/verdict-host-build
-
-# The theme gate (adapters/scanning-storage/ghost-core-overlay/README.md).
-# Ghost writes an uploaded theme with a ThemeStorage it constructs itself, so
-# no storage__* setting can put the decorator in front of it. Guard first,
-# then move the upstream file aside and put a subclass that scans the whole
-# tree through the images decorator in its place: if the upstream file has
-# changed (a Ghost version bump) the build fails rather than wrapping a
-# different class, and re-deriving the pin is a deliberate step.
-COPY adapters/scanning-storage/ghost-core-overlay/theme-storage.upstream.sha256 /tmp/theme-storage.upstream.sha256
-RUN cd /var/lib/ghost/current/core/server/services/themes \
-    && sha256sum -c /tmp/theme-storage.upstream.sha256 \
-    && mv theme-storage.js theme-storage.upstream.js \
-    || (echo "ERROR: upstream Ghost core file theme-storage.js no longer matches the theme gate's pinned hash -- re-derive adapters/scanning-storage/ghost-core-overlay/ (see its README) before rebuilding" >&2 && exit 1)
-COPY --chown=node:node adapters/scanning-storage/ghost-core-overlay/theme-storage.js /var/lib/ghost/current/core/server/services/themes/theme-storage.js
 
 # The export colour's no-op scheduler (services/export-bundler/README.md). Ghost
 # has no setting that stops its scheduler; this adapter is the off switch, and
@@ -238,8 +211,6 @@ COPY --from=themes /var/lib/ghost/bundled-theme-pins.txt /var/lib/ghost/bundled-
 #   behaviour, and the base's own entrypoint still finds it as `gosu`.
 # - pnpm's content store: a build-time download cache (about 560 MB). The
 #   running tree under versions/ does not read it.
-# - TypeScript's native compiler: a Go binary in a peer dependency tree that
-#   nothing loads at runtime (Ghost ships its core compiled).
 # - npm: the Node image's own package manager, with its own bundled
 #   dependency tree. Nothing in this image runs it: Ghost starts with
 #   `node current/index.js`, and the entrypoint never calls npm or npx.
@@ -250,7 +221,6 @@ COPY --from=themes /var/lib/ghost/bundled-theme-pins.txt /var/lib/ghost/bundled-
 RUN apk add --no-cache 'zlib>=1.4' su-exec \
     && ln -sf /sbin/su-exec /usr/local/bin/gosu \
     && rm -rf /var/lib/ghost/.pnpm-store \
-    && find /var/lib/ghost/versions -type d -path '*/node_modules/.pnpm/@typescript+typescript-*' -prune -exec rm -rf '{}' + \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
     && rm -rf /usr/local/lib/ghost-cli /usr/local/bin/ghost
 

@@ -89,9 +89,11 @@ describe('planOnboarding', () => {
     const deploy = plan.steps.find((s) => s.id === 'first-deploy');
     expect(deploy?.inputs).toEqual({ slot: 'SLOT_PLACEHOLDER' });
     const media = plan.steps.find((s) => s.id === 'mint-media-credential');
+    // The slot is sent with the request for the app host's status question; it is not digested.
     expect(media?.inputs).toEqual({
       bucket: 'BUCKET_PLACEHOLDER',
       prefix: 'MEDIA_FOLDER_PLACEHOLDER',
+      slot: 'SLOT_PLACEHOLDER',
     });
     const by = (id: string): (typeof plan.steps)[number] | undefined =>
       plan.steps.find((s) => s.id === id);

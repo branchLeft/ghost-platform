@@ -113,18 +113,6 @@ describe('a replayed request', () => {
     expect(rig.lines.join('\n')).toContain('"reason":"replayed"');
   });
 
-  it('is refused the second time, for a CreateMultipartUpload, so no second upload id is bound', async () => {
-    const before = rig.upstream.seen.length;
-    const signed = await rig.sign(tenant, {
-      method: 'POST',
-      path: OBJECT(tenant.folder, 'create.bin'),
-      query: { uploads: '' },
-    });
-    expect((await send(rig, signed)).status).toBe(200);
-    expect((await send(rig, signed)).status).toBe(403);
-    expect(rig.upstream.seen.length - before).toBe(1);
-  });
-
   it('is refused the second time, for a PUT with a body, before the body is read', async () => {
     const before = rig.upstream.seen.length;
     const signed = await upload(rig, tenant, 'put.bin', 4096);

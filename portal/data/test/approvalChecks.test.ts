@@ -4,15 +4,17 @@ import {
   TenantNameMissingError,
   TenantNotPaidError,
   TenantSignInNotReadyError,
+  TenantTrialError,
   failedChecks,
   signInOf,
+  signInRefusalOf,
 } from '../src/approvalChecks.js';
 import { isPendingOrganisation } from '../src/signup.js';
 import type { EstateSettings } from '../src/estatePlacement.js';
 import { OwnerDb } from '../src/owner/index.js';
 import { TenantNotBillableError } from '../src/billing.js';
 import { account } from '../src/schema.js';
-import { createFixture, TENANT_B, type Fixture, seedApproval } from './helpers.js';
+import { createFixture, linkTrial, seedApproval, TENANT_B, type Fixture } from './helpers.js';
 
 // What the owner's approval needs of a real tenant before it is recorded: it has paid, and its
 // identity organisation is a real id or a well-formed placeholder. Every refusal records nothing
@@ -59,6 +61,7 @@ async function newTenant(organisation?: string, named = true): Promise<string> {
     kind: 'REAL',
     ...(named ? { tenantName: `check-${String(counter)}` } : {}),
   });
+  await linkTrial(fx, tenantId);
   return tenantId;
 }
 
@@ -98,18 +101,32 @@ describe('the rules, as pure functions', () => {
     zitadelOrgId: string,
     tenantName: string | null = 'site',
     slot: number | null = null,
-    signupKey: string | null = null
+    signupKey: string | null = null,
+    demoId: string | null = 'trial'
   ) => ({
     zitadelOrgId,
     tenantName,
     slot,
     signupKey,
+    demoId,
   });
 
-  it('reads an organisation as real, pending, exempt or refused', () => {
+  it('refuses a tenant that came from no trial, before anything else', () => {
+    expect(failedChecks(tenant('org-1', 'site', null, null, null), 'paid')).toEqual(['no-trial']);
+    expect(failedChecks(tenant('org-1', 'site', null, null, null), null)).toEqual([
+      'no-trial',
+      'not-paid',
+    ]);
+    // The estate's own demo-tenant came from none and is held to no rule.
+    expect(failedChecks(tenant('none:demo-tenant', 'demo-tenant', 0, null, null), null)).toEqual(
+      []
+    );
+  });
+
+  it('reads an organisation as ready, exempt or refused', () => {
     expect(signInOf(tenant('org-12'))).toBe('ready');
     expect(signInOf(tenant('291834756102'))).toBe('ready');
-    expect(signInOf(tenant(PENDING, 'site', null, KEY))).toBe('after-approval');
+    expect(signInOf(tenant(PENDING, 'site', null, KEY))).toBe('ready');
     // A placeholder its account does not vouch for can never be matched to anyone.
     expect(signInOf(tenant(PENDING))).toBe('refused');
     expect(signInOf(tenant(PENDING, 'site', null, 'cd'.repeat(32)))).toBe('refused');
@@ -157,6 +174,16 @@ describe('the rules, as pure functions', () => {
     expect(failedChecks(tenant('org-1'), 'unpaid')).toEqual(['not-paid']);
     expect(failedChecks(tenant('org-1'), 'overdue')).toEqual(['not-paid']);
     expect(failedChecks(tenant('org-1'), 'paid')).toEqual([]);
+  });
+
+  it('names which kind of refused sign-in a tenant is: no-sign-in, left, or broken', () => {
+    const key = 'cd'.repeat(32);
+    expect(signInRefusalOf('none:site-7')).toBe('no-sign-in');
+    expect(signInRefusalOf(`erased:${key}`)).toBe('left');
+    expect(signInRefusalOf(`pending:${key}`)).toBe('broken');
+    expect(signInRefusalOf('pending:')).toBe('broken');
+    expect(signInOf(tenant('none:site-7'))).toBe('refused');
+    expect(signInOf(tenant(`erased:${key}`))).toBe('refused');
   });
 
   it('knows a placeholder only in its exact form', () => {
@@ -237,9 +264,14 @@ describe('payment', () => {
     expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
   });
 
-  it('records a demo slot approval with no payment', async () => {
-    const result = await owner.approveAndPlace(approvalFor(TENANT_B), estate());
-    expect(result.placement).toBeNull();
+  it('refuses a demo slot, and replays one approved before the rule as it was', async () => {
+    const approval = approvalFor(TENANT_B);
+    await expect(owner.approveAndPlace(approval, estate())).rejects.toBeInstanceOf(
+      TenantTrialError
+    );
+    expect(await owner.approvalsOf(TENANT_B)).toEqual([]);
+    await seedApproval(owner, approval);
+    expect((await owner.approveAndPlace(approval, estate())).placement).toBeNull();
     expect(await owner.approvalsOf(TENANT_B)).toHaveLength(1);
   });
 });
@@ -303,13 +335,15 @@ describe('with no estate settings: the file decides only whether a place is give
     });
   });
 
-  it('still records a departure and a demo slot', async () => {
+  it('still records a departure, and still refuses a demo slot', async () => {
     const tenantId = await newTenant();
     await owner.approveAndPlace(approvalFor(tenantId, ['departure']));
     expect(await owner.approvalsOf(tenantId)).toHaveLength(1);
     const before = (await owner.approvalsOf(TENANT_B)).length;
-    await owner.approveAndPlace(approvalFor(TENANT_B));
-    expect(await owner.approvalsOf(TENANT_B)).toHaveLength(before + 1);
+    await expect(owner.approveAndPlace(approvalFor(TENANT_B))).rejects.toBeInstanceOf(
+      TenantTrialError
+    );
+    expect(await owner.approvalsOf(TENANT_B)).toHaveLength(before);
   });
 });
 
@@ -351,7 +385,7 @@ describe('the identity organisation', () => {
     await nothingHappened(tenantId);
     expect(await owner.approvalReadinessOf(tenantId, estate())).toMatchObject({
       signIn: 'refused',
-      blockers: ['sign-in-not-ready'],
+      blockers: ['sign-up-broken'],
     });
   });
 
@@ -386,7 +420,7 @@ describe('what the owner sees before approving', () => {
     expect(await owner.approvalReadinessOf(tenantId, settings)).toEqual({
       payment: 'unpaid',
       billingReference: null,
-      signIn: 'after-approval',
+      signIn: 'ready',
       place: 'free',
       blockers: ['not-paid'],
     });
@@ -394,7 +428,7 @@ describe('what the owner sees before approving', () => {
     expect(await owner.approvalReadinessOf(tenantId, settings)).toEqual({
       payment: 'paid',
       billingReference: 'INV-7',
-      signIn: 'after-approval',
+      signIn: 'ready',
       place: 'free',
       blockers: [],
     });
@@ -410,7 +444,7 @@ describe('what the owner sees before approving', () => {
     expect(await owner.approvalReadinessOf(tenantId, full)).toMatchObject({
       signIn: 'refused',
       place: 'full',
-      blockers: ['not-paid', 'sign-in-not-ready', 'no-free-place'],
+      blockers: ['not-paid', 'no-sign-in', 'no-free-place'],
     });
   });
 
@@ -429,9 +463,11 @@ describe('what the owner sees before approving', () => {
     });
   });
 
-  it('is null for a tenant that is not registered and empty for a demo slot', async () => {
+  it('is null for a tenant that is not registered, and a demo slot has no trial to promote', async () => {
     expect(await owner.approvalReadinessOf(uuidOf('ffffffff', 1), estate())).toBeNull();
-    expect(await owner.approvalReadinessOf(TENANT_B, estate())).toMatchObject({ blockers: [] });
+    expect(await owner.approvalReadinessOf(TENANT_B, estate())).toMatchObject({
+      blockers: ['no-trial'],
+    });
   });
 });
 

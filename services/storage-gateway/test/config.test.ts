@@ -180,6 +180,7 @@ describe('loadConfig', () => {
       host: '127.0.0.1',
       port: 8444,
       replayWindowSeconds: 60,
+      erasureCallerAbsent: false,
     });
     expect(() =>
       loadConfig({
@@ -188,6 +189,30 @@ describe('loadConfig', () => {
         [ENV.adminListenHost]: '0.0.0.0',
       })
     ).toThrow(ENV.adminListenHost);
+  });
+
+  it('reads the erasure-caller-absent setting as true or false, and refuses anything else', () => {
+    const keys = { ...GOOD, [ENV.adminKeysFile]: '/etc/gw/admin-keys.json' };
+    expect(
+      loadConfig({ ...keys, [ENV.adminErasureCallerAbsent]: 'true' }).admin?.erasureCallerAbsent
+    ).toBe(true);
+    expect(
+      loadConfig({ ...keys, [ENV.adminErasureCallerAbsent]: 'false' }).admin?.erasureCallerAbsent
+    ).toBe(false);
+    for (const bad of ['yes', 'TRUE', '1', ' true']) {
+      expect(() => loadConfig({ ...keys, [ENV.adminErasureCallerAbsent]: bad })).toThrow(
+        ENV.adminErasureCallerAbsent
+      );
+      expect(() => loadConfig({ ...GOOD, [ENV.adminErasureCallerAbsent]: bad })).toThrow(
+        ENV.adminErasureCallerAbsent
+      );
+    }
+  });
+
+  it('refuses the erasure-caller-absent setting without an admin keys file', () => {
+    expect(() => loadConfig({ ...GOOD, [ENV.adminErasureCallerAbsent]: 'true' })).toThrow(
+      ENV.adminKeysFile
+    );
   });
 
   it('binds the admin interface to loopback unless the host is told, in so many words, that it may leave it', () => {

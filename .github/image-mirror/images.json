@@ -31,6 +31,15 @@
     {
       "name": "ghost",
       "source": "docker.io/library/ghost",
+      "digest": "sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb",
+      "upstreamTags": ["6.85.0-alpine"],
+      "licence": "MIT",
+      "redistribution": "permitted",
+      "licenceSource": "https://github.com/TryGhost/Ghost/blob/main/LICENSE"
+    },
+    {
+      "name": "ghost",
+      "source": "docker.io/library/ghost",
       "digest": "sha256:db4c56c196d6d5ed8ef9c0e80012792c16c51d4c23adb1683279506f525212b5",
       "upstreamTags": ["6-alpine"],
       "licence": "MIT",
@@ -395,8 +404,8 @@
     {
       "name": "node",
       "source": "docker.io/library/node",
-      "digest": "sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c",
-      "upstreamTags": ["26.13.1-alpine"],
+      "digest": "sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33",
+      "upstreamTags": ["26.15.1-alpine"],
       "licence": "MIT (plus bundled third-party notices)",
       "redistribution": "permitted",
       "licenceSource": "https://github.com/nodejs/node/blob/main/LICENSE"

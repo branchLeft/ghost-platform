@@ -73,6 +73,7 @@ export async function startDocumentsRig(
         listSupportRequests: () => Promise.resolve([]),
         countProfessionalEnquiries: () => Promise.resolve(0),
         listErasureRequests: () => Promise.resolve([]),
+        erasuresWaiting: () => Promise.resolve({ count: 0, oldest: null }),
         publishDocument: db.publishDocument.bind(db),
       } as unknown as OwnerDb,
       secureCookies: false,

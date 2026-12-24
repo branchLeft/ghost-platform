@@ -11,9 +11,11 @@ is read past its end.
 
 Only bytes the detector positively recognises as video or audio are
 `video-or-audio`. Everything else, including bytes it cannot place, is
-`other`. The decorator sends `other` to the existing check on every tier, so
-unrecognised bytes are never refused for being unrecognised and never skipped
-by the check (`tier-policy.md` and the README say what follows).
+`other`. The decorator does not decide video or audio by `other`: a file that
+is not video or audio is judged by `image-kind.js`. An `other` that is an
+image goes to the existing check on every tier; an `other` that is not an image
+is refused on a tier that takes only images, and stored unchecked on
+Professional (`tier-policy.md` and the README say what follows).
 
 ## What it recognises
 

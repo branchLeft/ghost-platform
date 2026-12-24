@@ -11,6 +11,8 @@ import type {
 import { makeTempDir } from '../../src/atomicFile.js';
 import { adminApiConfigFromEnv } from '../../src/config.js';
 import {
+  ABOUT_PAGE_BODY,
+  ABOUT_PAGE_TITLE,
   AdminAccessLostError,
   createGhostAdminClient,
   OWNER_NAME_PLACEHOLDER,
@@ -111,7 +113,20 @@ describe('the Ghost admin client', () => {
       expect(ghost.settings.get('members_support_address')).toBe(
         `demo-1@${TEST_ZONES.demoMailDomain}`
       );
+      expect(ghost.settings.get('description')).toBeNull();
+      expect(ghost.settings.get('twitter')).toBeNull();
+      expect(ghost.settings.get('facebook')).toBeNull();
       expect(ghost.sessionsOpen()).toBe(0);
+    });
+
+    it("a fresh site's Ghost default tagline and social links are blanked, not left showing", async () => {
+      ghost.settings.set('description', 'Thoughts, stories and ideas');
+      ghost.settings.set('twitter', '@ghost');
+      ghost.settings.set('facebook', 'ghost');
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      expect(ghost.settings.get('description')).toBeNull();
+      expect(ghost.settings.get('twitter')).toBeNull();
+      expect(ghost.settings.get('facebook')).toBeNull();
     });
 
     it('addresses Ghost as the site itself over loopback, and signs in with an Origin', async () => {
@@ -150,6 +165,91 @@ describe('the Ghost admin client', () => {
         'Ghost refused site setup: 500'
       );
       expect(await store.read('0')).toBeNull();
+    });
+
+    it('deletes the Coming soon post and sets the About page to the two placeholders', async () => {
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      expect(ghost.posts).toEqual([]);
+      expect(ghost.pages).toHaveLength(1);
+      expect(ghost.pages[0]?.title).toBe(ABOUT_PAGE_TITLE);
+      const lexical = JSON.parse(String(ghost.pages[0]?.lexical)) as {
+        root: { children: { children: { text: string }[] }[] };
+      };
+      expect(lexical.root.children[0]?.children[0]?.text).toBe(ABOUT_PAGE_BODY);
+    });
+
+    it('runs the fixture steps after the settings and before the owner reader, with the staff token', async () => {
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      expect(ghost.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+        'GET /authentication/setup/',
+        'POST /authentication/setup/',
+        'POST /session/',
+        'GET /users/me/',
+        `GET /users/${'a'.repeat(24)}/token/`,
+        'DELETE /session/',
+        'PUT /settings/',
+        'GET /posts/',
+        `DELETE /posts/${'b'.repeat(24)}/`,
+        'GET /pages/',
+        `PUT /pages/${'c'.repeat(24)}/`,
+        'GET /members/',
+        'POST /members/',
+      ]);
+      for (const r of ghost.requests.filter((q) => /^\/(posts|pages)\//.test(q.path))) {
+        expect(r.headers.authorization).toMatch(/^Ghost /);
+        expect(r.headers.cookie).toBeUndefined();
+      }
+    });
+
+    it('a Coming soon post already gone is not an error, and the About page is still set', async () => {
+      ghost.posts.length = 0;
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      const deletes = ghost.requests.filter(
+        (r) => r.method === 'DELETE' && r.path.startsWith('/posts/')
+      );
+      expect(deletes).toEqual([]);
+      expect(ghost.pages[0]?.title).toBe(ABOUT_PAGE_TITLE);
+    });
+
+    it('a missing About page is not an error, and nothing is written to a page', async () => {
+      ghost.pages.length = 0;
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      expect(ghost.requests.some((r) => r.method === 'PUT' && r.path.startsWith('/pages/'))).toBe(
+        false
+      );
+      expect(ghost.posts).toEqual([]);
+    });
+
+    it('refuses, and sends no page edit, when the About page lookup has no updated_at', async () => {
+      ghost.overrides.set('GET /pages/', {
+        status: 200,
+        body: { pages: [{ id: 'c'.repeat(24) }] },
+      });
+      await expect(client().configure(baseUrl(), demoDescriptor(), SLOT)).rejects.toThrow(
+        'Ghost returned no usable updated_at for the About page'
+      );
+      expect(ghost.requests.some((r) => r.method === 'PUT' && r.path.startsWith('/pages/'))).toBe(
+        false
+      );
+      expect(ghost.pages[0]?.title).toBe('About this site');
+    });
+
+    it('refuses, and adds no owner reader, when deleting the Coming soon post fails', async () => {
+      ghost.overrides.set(`DELETE /posts/${'b'.repeat(24)}/`, {
+        status: 500,
+        body: { errors: [{ message: 'boom' }] },
+      });
+      await expect(client().configure(baseUrl(), demoDescriptor(), SLOT)).rejects.toThrow(
+        'Ghost refused deleting the Coming soon post: 500 (boom)'
+      );
+      expect(ghost.members).toEqual([]);
+    });
+
+    it('fails safe the way applySettings does when Ghost refuses the About page token', async () => {
+      ghost.overrides.set('GET /pages/', { status: 403, body: { errors: [{ message: 'no' }] } });
+      await expect(client().configure(baseUrl(), demoDescriptor(), SLOT)).rejects.toBeInstanceOf(
+        AdminAccessLostError
+      );
     });
 
     it('waits out Ghost booting before it starts', async () => {
@@ -251,6 +351,30 @@ describe('the Ghost admin client', () => {
         'PUT /settings/',
         'GET /members/',
       ]);
+    });
+
+    it('a later configure never overwrites a tagline or social link the publisher has since set', async () => {
+      ghost.settings.set('description', "The publisher's own line");
+      ghost.settings.set('twitter', '@publisher');
+      ghost.settings.set('facebook', 'publisherpage');
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      expect(ghost.settings.get('description')).toBe("The publisher's own line");
+      expect(ghost.settings.get('twitter')).toBe('@publisher');
+      expect(ghost.settings.get('facebook')).toBe('publisherpage');
+    });
+
+    it("a publisher's own About page survives a later configure: no page edit is sent", async () => {
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      expect(ghost.pages[0]?.title).toBe(ABOUT_PAGE_TITLE);
+      const page = ghost.pages[0];
+      if (page === undefined) throw new Error('the fake Ghost has no About page');
+      page.title = 'Our own About';
+      page.lexical = JSON.stringify({ root: { children: [] } });
+      const before = ghost.requests.length;
+      await client().configure(baseUrl(), demoDescriptor(), SLOT);
+      const later = ghost.requests.slice(before);
+      expect(later.some((r) => r.method === 'PUT' && r.path.startsWith('/pages/'))).toBe(false);
+      expect(ghost.pages[0]?.title).toBe('Our own About');
     });
 
     it('applies managed code injection verbatim', async () => {

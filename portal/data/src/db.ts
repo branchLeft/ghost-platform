@@ -16,6 +16,7 @@ export type PortalRole =
   | 'portal_provisioner'
   | 'portal_prospect'
   | 'portal_controller'
+  | 'portal_provisioning_api'
   | 'portal_documents_reader';
 
 /**
