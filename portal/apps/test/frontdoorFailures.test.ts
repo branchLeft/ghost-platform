@@ -54,8 +54,10 @@ async function start(overrides: {
       ownRequest: () => Promise.resolve(undefined),
       requestEnd: () => Promise.resolve({ demoId: 'demo-id' }),
       signUp: overrides.signUp ?? (() => Promise.resolve('created')),
+      requestAccount: () => Promise.resolve(),
     },
-    choices: { themes: [], fonts: [], outletTypes: [] },
+    acceptsAccount: () => true,
+    choices: { themes: [], fonts: [], outletTypes: [], platforms: [], logos: false },
     logo: { verdicts: { getVerdict: () => Promise.resolve(undefined) } },
     ...(overrides.onError === null ? {} : { onError: overrides.onError ?? record }),
   });
