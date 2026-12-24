@@ -416,15 +416,23 @@ describe('collector loop with the Sweego client', () => {
       start({ mx1, sweego });
       // A 15 s budget, not the helper's 5 s: on a loaded CI runner the loop can
       // be starved for seconds. The assertions below are unchanged.
-      await until(() => {
-        shim.simulateLostAck();
-        return sweego.calls.length >= 2;
-      }, 'a retry at sweego', 15_000);
+      await until(
+        () => {
+          shim.simulateLostAck();
+          return sweego.calls.length >= 2;
+        },
+        'a retry at sweego',
+        15_000,
+      );
       sweego.behaviour = () => undefined;
-      await until(() => {
-        shim.simulateLostAck();
-        return acked().length === 1;
-      }, 'acked', 15_000);
+      await until(
+        () => {
+          shim.simulateLostAck();
+          return acked().length === 1;
+        },
+        'acked',
+        15_000,
+      );
       expect(mx1.calls).toEqual([]);
       expect(sweego.calls.every((id) => id === 'm-1')).toBe(true);
     });
