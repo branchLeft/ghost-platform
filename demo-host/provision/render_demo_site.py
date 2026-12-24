@@ -6,6 +6,8 @@ Usage: render_demo_site.py --base DOMAIN --site SLOT=EDGE_JSON [--site ...]
                            (--dns-directive DIRECTIVE | --tls DIRECTIVE)
                            [--out FILE] [--gate-env-out FILE]
        render_demo_site.py --print-upload-guard
+       render_demo_site.py --front-door --base DOMAIN --slots SLOT[,SLOT...] --policy EDGE_JSON
+                           (--dns-directive DIRECTIVE | --tls DIRECTIVE) [--out FILE]
 
 `EDGE_JSON` is the JSON of render-core's `EdgeSiteBlock` (the shape of
 `render-core/test/golden/demo.edge.json`). Exactly one TLS source is
@@ -320,6 +322,19 @@ def render_slot_body(slot: str, edge: Mapping[str, Any]) -> list[str]:
     login and arrival forms, which carry a body and are the gate's to answer,
     and the public font, which needs no session."""
     rde._validate_slot_name(slot)
+    return [
+        *render_policy(edge),
+        "",
+        "\troute {",
+        *routing_lines(slot),
+        "\t}",
+    ]
+
+
+def render_policy(edge: Mapping[str, Any]) -> list[str]:
+    """The policy every site shares, indented one tab: the gate kind, the
+    upload limit and the response headers. Read only from the edge's policy
+    fields, so the front door and each per-slot block render the same text."""
     gate = edge.get("gate") or {}
     _require(gate.get("kind") == "passphrase",
              "every demo is gated: a gate kind other than passphrase is a rendering mistake")
@@ -345,10 +360,6 @@ def render_slot_body(slot: str, edge: Mapping[str, Any]) -> list[str]:
         "\t}",
         f"\trequest_body {{",
         f"\t\tmax_size {max_size}",
-        "\t}",
-        "",
-        "\troute {",
-        *routing_lines(slot),
         "\t}",
     ]
 
@@ -382,14 +393,7 @@ def routing_lines(slot: str) -> list[str]:
         *render_federation_refusal(),
         "",
         *render_landing(),
-        "\t# The login form and the arrival link's form carry a body, which forward_auth does",
-        "\t# not forward, and neither can hold a session yet: both are the gate's to answer.",
-        "\t# The font is public, so a visitor with no passphrase still gets it from the gate.",
-        f"\t@gateOwn path {' '.join(GATE_OWN_PATHS)}",
-        "\thandle @gateOwn {",
-        f"\t\treverse_proxy {GATE_UPSTREAM}",
-        "\t}",
-        "",
+        *render_gate_own(),
         "\t# Everything else, /ghost/ and /ghost/api/admin/ included, is asked of",
         "\t# the gate first. `route` fixes the order: auth, then the upload",
         "\t# refusal, then the slot.",
@@ -398,6 +402,35 @@ def routing_lines(slot: str) -> list[str]:
         f"\t\t\tforward_auth {GATE_UPSTREAM} {{",
         f"\t\t\t\turi {GATE_VERIFY_URI}",
         "\t\t\t}",
+        *render_refusals(),
+        f"\t\t\timport {rde.snippet_name(slot)}",
+        "\t\t}",
+        "\t}",
+    ]
+
+
+def render_gate_own() -> list[str]:
+    """The gate's own paths, one tab deep: the login and arrival forms (bodies
+    forward_auth does not forward) and the public font. The gate answers these,
+    never forward_auth. Ends with a blank line."""
+    return [
+        "\t# The login form and the arrival link's form carry a body, which forward_auth does",
+        "\t# not forward, and neither can hold a session yet: both are the gate's to answer.",
+        "\t# The font is public, so a visitor with no passphrase still gets it from the gate.",
+        f"\t@gateOwn path {' '.join(GATE_OWN_PATHS)}",
+        "\thandle @gateOwn {",
+        f"\t\treverse_proxy {GATE_UPSTREAM}",
+        "\t}",
+        "",
+    ]
+
+
+def render_refusals() -> list[str]:
+    """The refusals that follow the gate, three tabs deep: the members import,
+    theme install and upload, the Admin API addresses the demo never serves,
+    and the uploaded active-content guard. Each answers 403 only after the
+    gate has let the visitor through, so a visitor with no cookie gets 401."""
+    return [
         "\t\t\t@membersImportByPath {",
         "\t\t\t\tmethod POST",
         f"\t\t\t\tpath {' '.join(MEMBERS_UPLOAD_PATH_GLOBS)}",
@@ -415,9 +448,6 @@ def routing_lines(slot: str) -> list[str]:
         "\t\t\trespond @themeInstall 403",
         *render_admin_refusals(),
         *render_upload_guard(),
-        f"\t\t\timport {rde.snippet_name(slot)}",
-        "\t\t}",
-        "\t}",
     ]
 
 
@@ -525,6 +555,116 @@ def render_caddyfile(
     return rde.render() + "\n" + "\n".join(lines) + "\n"
 
 
+# The front door: one static site for every trial, rendered from a slot list
+# and a policy, never from a name. The gate maps the visitor's host to a slot
+# and answers 200 with that slot in this header; Caddy takes the header only
+# from that answer and proxies to the slot's upstream.
+FRONT_DOOR_SLOT_HEADER = "X-Demo-Slot"
+
+
+class InvalidFrontDoor(InvalidEdgeBlock):
+    """Raised for a front-door slot list the renderer refuses."""
+
+
+def parse_front_door_slots(text: str) -> list[str]:
+    """`--slots` as a list: comma-separated, with nothing for an empty text."""
+    if text == "":
+        return []
+    return text.split(",")
+
+
+def validate_front_door_slots(slots: Sequence[str]) -> list[str]:
+    """Raises InvalidFrontDoor for a slot outside the slot table (SLOT_NAMES, the
+    broker's own seven) or a slot given twice. An empty list is allowed: it is
+    the front door before any slot is listed, and it refuses every trial request
+    (render_front_door_caddyfile). A missing list is the command line's refusal."""
+    for slot in slots:
+        _require(slot in SLOT_NAMES, f"slot {slot!r} is not in the slot table", InvalidFrontDoor)
+    _require(len(set(slots)) == len(slots), "the front door's slot list names a slot twice", InvalidFrontDoor)
+    return list(slots)
+
+
+def _indent(lines: Sequence[str]) -> list[str]:
+    return [f"\t{line}" if line else line for line in lines]
+
+
+def render_front_door_slot_routes(slots: Sequence[str]) -> list[str]:
+    """One match per listed slot on the header the gate set, then a catch-all
+    403. The catch-all is what refuses a request with no header, a header the
+    gate did not send, and a slot not in the list. Four tabs deep."""
+    lines: list[str] = []
+    if not slots:
+        lines.append("\t\t\t\t# No slot is listed: a trial request is refused here, and the gate is not asked.")
+    for slot in slots:
+        lines += [
+            f"\t\t\t\t@frontSlot{slot} header {FRONT_DOOR_SLOT_HEADER} {slot}",
+            f"\t\t\t\thandle @frontSlot{slot} {{",
+            f"\t\t\t\t\timport {rde.snippet_name(slot)}",
+            "\t\t\t\t}",
+        ]
+    lines += ["\t\t\t\thandle {", "\t\t\t\t\trespond 403", "\t\t\t\t}"]
+    return lines
+
+
+def render_front_door_caddyfile(
+    base: str,
+    slots: Sequence[str],
+    policy: Mapping[str, Any],
+    tls: str | None = None,
+    dns_directive: str | None = None,
+) -> str:
+    """The static front door: one `*.<base>` site with no host matcher. Every
+    request passes the policy, the federation refusal and the gate's own paths
+    as the per-slot site does; the rest is `forward_auth`, which names the
+    slot. Caddy strips the visitor's `X-Demo-Slot` (both spellings: hyphen and
+    underscore) before the gate sees the request, copies the header from the
+    gate's 200 only, and routes that slot alone. The upload and admin
+    refusals run after the gate, as before. The site carries no `abort`: a
+    name the gate does not know is the gate's to answer.
+
+    `policy` is any edge JSON of the release: only its policy fields are read
+    (gate kind, requestBodyMaxSize, contentSecurityPolicy and its mode), and the
+    same validation as a per-slot block applies. Raises InvalidBaseDomain,
+    InvalidTlsSource, InvalidDnsDirective, InvalidFrontDoor, or InvalidEdgeBlock."""
+    validate_base(base)
+    slot_list = validate_front_door_slots(slots)
+    tls_lines = render_tls_lines(tls, dns_directive)
+    # With no slot listed the gate is not asked about a trial request at all:
+    # the route is the refusal alone, so no header from anyone can name a slot.
+    gated_lines = [] if not slot_list else [
+        "\t\t\t\t# The visitor's own slot header is removed before the gate sees the request:",
+        "\t\t\t\t# only the gate's 200 can name a slot. Both spellings are removed.",
+        f"\t\t\t\trequest_header -{FRONT_DOOR_SLOT_HEADER}",
+        "\t\t\t\trequest_header -X_Demo_Slot",
+        f"\t\t\t\tforward_auth {GATE_UPSTREAM} {{",
+        f"\t\t\t\t\turi {GATE_VERIFY_URI}",
+        f"\t\t\t\t\tcopy_headers {FRONT_DOOR_SLOT_HEADER}",
+        "\t\t\t\t}",
+        *_indent(render_refusals()),
+    ]
+    lines = [
+        f"*.{base} {{",
+        *tls_lines,
+        "\troute {",
+        *_indent(render_policy(policy)),
+        "",
+        *_indent(render_federation_refusal()),
+        "",
+        *_indent(render_landing()),
+        *_indent(render_gate_own()),
+        "\t\thandle {",
+        "\t\t\troute {",
+        *gated_lines,
+        *render_front_door_slot_routes(slot_list),
+        "\t\t\t}",
+        "\t\t}",
+        "\t}",
+        *render_error_headers(),
+        "}",
+    ]
+    return rde.render(slot_list) + "\n" + "\n".join(lines) + "\n"
+
+
 def render_gate_environment() -> str:
     """The gate's environment file (`KEY=value` lines, no quoting): where it
     listens and which peer it trusts to forward the visitor's address.
@@ -558,9 +698,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tls", help="the local-CA proof's TLS source, e.g. `tls internal`; never for production")
     parser.add_argument("--out")
     parser.add_argument("--gate-env-out", help="also write the gate's environment file here")
+    parser.add_argument("--front-door", action="store_true",
+                        help="render the static front door for --slots instead of one site per --site; "
+                             "takes --base, --slots and --policy, and its output never names a trial")
+    parser.add_argument("--slots", help="--front-door: comma-separated slot numbers, e.g. 0,3")
+    parser.add_argument("--policy", help="--front-door: an edge JSON whose policy fields all slots share")
     args = parser.parse_args(argv)
     if args.print_upload_guard:
         sys.stdout.write("\n".join(render_upload_guard()) + "\n")
+        return 0
+    if args.front_door:
+        if args.site or args.gate_env_out is not None or args.base is None or args.slots is None or args.policy is None:
+            parser.error("--front-door takes --base, --slots and --policy, and not --site or --gate-env-out")
+        with open(args.policy, encoding="utf-8") as handle:
+            policy = json.load(handle)
+        _require(isinstance(policy, dict), "the --policy file is not a JSON object")
+        content = render_front_door_caddyfile(
+            args.base, parse_front_door_slots(args.slots), policy,
+            tls=args.tls, dns_directive=args.dns_directive)
+        if args.out is None:
+            sys.stdout.write(content)
+        else:
+            rde.write_generated_file(args.out, content)
         return 0
     if args.base is None or not args.site:
         parser.error("--base and at least one --site are required")
