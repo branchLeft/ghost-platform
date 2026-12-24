@@ -422,7 +422,7 @@ describe('collector loop with the Sweego client', () => {
           return sweego.calls.length >= 2;
         },
         'a retry at sweego',
-        15_000,
+        15_000
       );
       sweego.behaviour = () => undefined;
       await until(
@@ -431,7 +431,7 @@ describe('collector loop with the Sweego client', () => {
           return acked().length === 1;
         },
         'acked',
-        15_000,
+        15_000
       );
       expect(mx1.calls).toEqual([]);
       expect(sweego.calls.every((id) => id === 'm-1')).toBe(true);

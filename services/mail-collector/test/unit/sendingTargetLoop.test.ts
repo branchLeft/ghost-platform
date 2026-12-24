@@ -265,10 +265,13 @@ describe('collector loop with two sending targets', () => {
         // The lost ack is offered inside the wait, not once after it: a held row
         // re-claimed during the 5 ms pause is held without a call, and only a
         // later lost ack offers it again.
-        await until(() => {
-          shim.simulateLostAck();
-          return sweego.calls.length >= attempt + 1;
-        }, `sweego try ${attempt + 1}`);
+        await until(
+          () => {
+            shim.simulateLostAck();
+            return sweego.calls.length >= attempt + 1;
+          },
+          `sweego try ${attempt + 1}`
+        );
       }
       expect(sweego.calls.length).toBeGreaterThanOrEqual(6);
       expect(health.consecutiveFailures).toBe(0);
