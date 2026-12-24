@@ -10,6 +10,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -129,6 +131,79 @@ def check_trusted_root(path: Path) -> None:
         raise RefusedError(f"the trusted root cannot be read ({error.strerror})") from error
     if actual != TRUSTED_ROOT_SHA256:
         raise RefusedError("the trusted root does not match its pinned sha256; refusing to verify")
+
+
+# The OCI label an image build sets for the release it carries. The check reads it from the image's
+# own config, the one the signed digest names; nothing is run from the image.
+VERSION_LABEL = "org.opencontainers.image.version"
+
+
+def check_config_version(ghost_version: str, raw: bytes) -> None:
+    """Refuse unless every platform's image config carries exactly this Ghost version.
+
+    `raw` is the JSON that `docker buildx imagetools inspect --format '{{json .Image}}'` prints: one
+    image config, or a map of platform to image config. A missing label, a different version, or an
+    unreadable config is a refusal, so a false index cannot be written for the wrong version.
+    """
+    if not _GHOST_VERSION.fullmatch(ghost_version):
+        raise RefusedError(f"the release version is not a plain tag: {ghost_version!r}")
+    try:
+        data = json.loads(raw)
+    except ValueError as error:
+        raise RefusedError("the image config is not JSON") from error
+    if not isinstance(data, dict) or not data:
+        raise RefusedError("the image config is empty")
+    configs = [data] if "config" in data else list(data.values())
+    wanted = ghost_version.removeprefix("v")
+    for config in configs:
+        labels = (config.get("config") or {}).get("Labels") if isinstance(config, dict) else None
+        found = labels.get(VERSION_LABEL) if isinstance(labels, dict) else None
+        if not isinstance(found, str) or not found:
+            raise RefusedError("the image config carries no Ghost version label")
+        if found.removeprefix("v") != wanted:
+            raise RefusedError(f"the image config says {found}, not {ghost_version}")
+
+
+def check_single_tenant(values: Sequence[str]) -> ImageEntry:
+    """Accept exactly one image, and it must be ghost-tenant: nothing else may be stored by proof."""
+    if len(values) != 1:
+        raise RefusedError("store-proof takes exactly one image, ghost-tenant")
+    entry = parse_image(values[0])
+    if entry.name != "ghost-tenant":
+        raise RefusedError(f"store-proof takes only ghost-tenant, not {entry.name}")
+    return entry
+
+
+def record_url(endpoint: str, bucket: str, ghost_version: str, tenant_hex: str) -> str:
+    """The public address of a release record, path style, as the release record publish job writes it."""
+    key = f"release-records/v1/{ghost_version}-{tenant_hex}.json"
+    return f"{endpoint.rstrip('/')}/{bucket}/{key}"
+
+
+def http_status(url: str) -> int:
+    """The HTTP status of an unauthenticated HEAD; -1 when no answer came at all."""
+    request = urllib.request.Request(url, method="HEAD")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return int(response.status)
+    except urllib.error.HTTPError as error:
+        return int(error.code)
+    except (OSError, ValueError):
+        return -1
+
+
+def check_record_absent(url: str, status: Callable[[str], int] = http_status) -> None:
+    """Refuse when a release record already exists at this address, or when no answer says it does not.
+
+    Only a 404 is "not there". A record found, or any other answer, refuses, so an index is never
+    written beside a release record that may already name it.
+    """
+    code = status(url)
+    if code == 404:
+        return
+    if code == 200:
+        raise RefusedError("a release record already exists for this version and image; nothing is stored")
+    raise RefusedError(f"could not tell whether a release record exists (answer {code}); nothing is stored")
 
 
 def fetch_bundle(entry: ImageEntry, into: Path, run: Runner = subprocess.run) -> bytes:
@@ -396,11 +471,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     publish_parser.add_argument("--plan", required=True, type=Path, help="the plan's TSV file")
     publish_parser.add_argument("--endpoint", required=True)
     publish_parser.add_argument("--bucket", required=True)
+    config_parser = sub.add_parser("config-check", help="the image's own config carries this version")
+    config_parser.add_argument("--image", action="append", required=True, help="name=sha256:<64 hex>")
+    config_parser.add_argument("--ghost-version", required=True)
+    config_parser.add_argument("--config", required=True, type=Path, help="the config JSON file")
+    record_parser = sub.add_parser("record-absent", help="no release record is stored for this version")
+    record_parser.add_argument("--image", action="append", required=True, help="name=sha256:<64 hex>")
+    record_parser.add_argument("--ghost-version", required=True)
+    record_parser.add_argument("--endpoint", required=True)
+    record_parser.add_argument("--bucket", required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "publish":
             for line in publish_objects(read_plan(args.plan), AwsCliStore(args.endpoint, args.bucket)):
                 print(line, file=sys.stderr)
+            return 0
+        if args.command == "config-check":
+            tenant = check_single_tenant(args.image)
+            check_config_version(args.ghost_version, args.config.read_bytes())
+            print(f"config carries {args.ghost_version}: {tenant.digest}", file=sys.stderr)
+            return 0
+        if args.command == "record-absent":
+            tenant = check_single_tenant(args.image)
+            check_record_absent(record_url(args.endpoint, args.bucket, args.ghost_version, tenant.hex))
+            print("no release record stored for this version and image", file=sys.stderr)
             return 0
         entries = _entries(args.image)
         if args.command == "fetch":

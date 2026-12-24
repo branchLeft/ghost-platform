@@ -325,3 +325,86 @@ class StoredProof(unittest.TestCase):
         with patched, self.assertRaises(ob.RefusedError):
             ob.verify_one(self.entry, folder, run=run)
         run.assert_not_called()
+
+
+VERSION_LABEL = "org.opencontainers.image.version"
+
+
+def _config(version: str | None) -> bytes:
+    labels = {} if version is None else {VERSION_LABEL: version}
+    return json.dumps({"config": {"Labels": labels}}).encode()
+
+
+class ProofGate(unittest.TestCase):
+    """The checks that run before a proof is stored: the image's own version, one image, no record."""
+
+    def test_the_image_config_version_must_be_the_one_asked_for(self) -> None:
+        ob.check_config_version("v6.85.0", _config("6.85.0"))
+        ob.check_config_version("v6.85.0", _config("v6.85.0"))
+
+    def test_a_config_for_another_ghost_version_is_refused(self) -> None:
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.84.0", _config("6.85.0"))
+
+    def test_a_config_with_no_version_label_is_refused(self) -> None:
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.85.0", _config(None))
+
+    def test_every_platform_config_must_carry_the_version(self) -> None:
+        per_platform = json.dumps(
+            {
+                "linux/amd64": {"config": {"Labels": {VERSION_LABEL: "6.85.0"}}},
+                "linux/arm64": {"config": {"Labels": {VERSION_LABEL: "6.84.0"}}},
+            }
+        ).encode()
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.85.0", per_platform)
+
+    def test_an_unreadable_config_is_refused(self) -> None:
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.85.0", b"not json")
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("v6.85.0", b"{}")
+
+    def test_a_version_that_is_not_a_release_tag_is_refused(self) -> None:
+        with self.assertRaises(ob.RefusedError):
+            ob.check_config_version("6.85.0; rm", _config("6.85.0"))
+
+    def test_only_ghost_tenant_is_accepted_and_only_one(self) -> None:
+        tenant = f"ghost-tenant=sha256:{TENANT_HEX}"
+        ob.check_single_tenant([tenant])
+        with self.assertRaises(ob.RefusedError):
+            ob.check_single_tenant([f"portal-apps=sha256:{TENANT_HEX}"])
+        with self.assertRaises(ob.RefusedError):
+            ob.check_single_tenant([tenant, f"demo-edge=sha256:{TENANT_HEX}"])
+        with self.assertRaises(ob.RefusedError):
+            ob.check_single_tenant([])
+
+    def test_a_release_record_already_stored_is_refused(self) -> None:
+        with self.assertRaises(ob.RefusedError):
+            ob.check_record_absent("https://s3.example.invalid/b/k.json", status=lambda url: 200)
+
+    def test_a_record_not_there_passes(self) -> None:
+        ob.check_record_absent("https://s3.example.invalid/b/k.json", status=lambda url: 404)
+
+    def test_any_other_answer_about_a_record_is_a_refusal(self) -> None:
+        for code in (403, 500, -1):
+            with self.subTest(code=code), self.assertRaises(ob.RefusedError):
+                ob.check_record_absent(
+                    "https://s3.example.invalid/b/k.json", status=lambda url, c=code: c
+                )
+
+    def test_the_record_is_looked_up_under_its_own_key_at_the_public_address(self) -> None:
+        seen: list[str] = []
+
+        def status(url: str) -> int:
+            seen.append(url)
+            return 404
+
+        ob.check_record_absent(
+            ob.record_url("https://s3.example.invalid", "bucket", "v6.85.0", TENANT_HEX), status=status
+        )
+        self.assertEqual(
+            seen,
+            [f"https://s3.example.invalid/bucket/release-records/v1/v6.85.0-{TENANT_HEX}.json"],
+        )
