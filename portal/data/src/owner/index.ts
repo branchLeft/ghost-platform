@@ -59,7 +59,9 @@ import {
   tenantHistory,
   tenantRegister,
   approval,
+  demoStopRequest,
 } from '../schema.js';
+import { RUNNING_STATES } from '../demoStates.js';
 import { InvalidApprovalError, parseApproval, type RecordedApproval } from '../approvals.js';
 import {
   InvalidProvisioningFactError,
@@ -1419,6 +1421,25 @@ export class OwnerDb {
   /** Every demo with its current state, term and hostname: the console's read. It writes nothing. */
   listDemos(): Promise<DemoSummary[]> {
     return this.run(listDemos);
+  }
+
+  /** The trials running now (latest row LIVE or EXTENDED), by demo id: the owner's stop list. A read, it writes nothing. */
+  async runningDemos(): Promise<DemoSummary[]> {
+    return this.run(async (tx) =>
+      (await listDemos(tx)).filter((demo) => RUNNING_STATES.includes(demo.state))
+    );
+  }
+
+  /**
+   * Records the owner's stop of one trial: one row per demo, so a second stop of the same trial
+   * changes nothing. It writes the stop request and nothing else; the stop worker acts on it.
+   */
+  async requestDemoStop(demoId: string): Promise<void> {
+    if (!UUID_PATTERN.test(demoId))
+      throw new TypeError('requestDemoStop: the demo id is not a UUID');
+    await this.run(async (tx) => {
+      await tx.insert(demoStopRequest).values({ demoId }).onConflictDoNothing();
+    });
   }
 
   /** How many demos are on the waiting list now: a read, it writes nothing. */
