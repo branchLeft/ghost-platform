@@ -25,3 +25,4 @@ name is never reused for another meaning.
 | `tenant-upload-limit` | The tenant already has its share of uploads in flight. Retryable: the SDK retries a SlowDown. |
 | `body-too-large` | The body is larger than the tenant's upload ceiling. Not retryable as sent. |
 | `body-incomplete` | The body ended short of, ran past, or was cut off before its declared length. |
+| `file-kind-refused` | The upload is an SVG or an icon, judged by its bytes, its object name or its declared type. Nothing is stored. |

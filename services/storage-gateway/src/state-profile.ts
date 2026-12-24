@@ -22,6 +22,7 @@ import type {
 } from './contracts.js';
 import { credentialProfile } from './contracts.js';
 import type { GatewayLogger } from './admit.js';
+import { contentTypeOf, nameOrTypeKindReason } from './kind-refusal.js';
 import { refusal } from './refusal.js';
 import {
   BUCKET_NAME,
@@ -322,7 +323,7 @@ export async function admitState(
 ): Promise<AdmitStateResult> {
   const refuse = (
     code: RefusalCode,
-    context: { keyId?: string; folder?: string; operation?: string } = {}
+    context: { keyId?: string; folder?: string; operation?: string; reason?: string } = {}
   ): AdmitStateResult => {
     const r = refusal(code);
     deps.logger.refusal({
@@ -333,6 +334,7 @@ export async function admitState(
       ...(context.keyId === undefined ? {} : { keyId: context.keyId }),
       ...(context.folder === undefined ? {} : { folder: context.folder }),
       ...(context.operation === undefined ? {} : { operation: context.operation }),
+      ...(context.reason === undefined ? {} : { reason: context.reason }),
     });
     return { ok: false, refusal: r };
   };
@@ -369,6 +371,21 @@ export async function admitState(
   const denied = guardStateTenant(routed.route, credential);
   if (denied !== undefined) {
     return refuse(denied.code, { keyId, folder, operation: routed.route.operation });
+  }
+  // An SVG or icon upload is refused by its name or declared type before any body is read.
+  if (routed.route.operation === 'PutObject') {
+    const kindReason = nameOrTypeKindReason({
+      name: routed.route.key,
+      contentType: contentTypeOf(request.headers),
+    });
+    if (kindReason !== undefined) {
+      return refuse('file-kind-refused', {
+        keyId,
+        folder,
+        operation: routed.route.operation,
+        reason: kindReason,
+      });
+    }
   }
   return { ok: true, route: routed.route, tenant: { keyId, folder, bucket: credential.bucket } };
 }

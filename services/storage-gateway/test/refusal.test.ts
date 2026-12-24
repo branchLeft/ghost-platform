@@ -21,6 +21,7 @@ const CODES: RefusalCode[] = [
   'tenant-upload-limit',
   'body-too-large',
   'body-incomplete',
+  'file-kind-refused',
 ];
 
 describe('refusal', () => {

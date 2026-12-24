@@ -60,7 +60,8 @@ export type RefusalCode =
   | 'upstream-throttled'
   | 'tenant-upload-limit'
   | 'body-too-large'
-  | 'body-incomplete';
+  | 'body-incomplete'
+  | 'file-kind-refused';
 
 /** A refusal: always carries a code, a client-safe message and an HTTP status. */
 export interface Refusal {
