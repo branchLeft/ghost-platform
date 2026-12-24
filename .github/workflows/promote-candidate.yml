@@ -1,5 +1,9 @@
 name: Promote candidate
 
+# The run is titled with the candidate it promoted or held: "Promote candidate vX.Y.Z".
+# The promotion trigger reads its from-version from the newest successful run's title
+# (scripts/promote_baseline.py), so the title must stay this form.
+run-name: Promote candidate ${{ inputs.version }}
 # Independent classification attestation for one candidate image digest. It runs
 # the six gates on the digest, reads the migrations new since the pinned Ghost
 # tag, and signs the verdict onto the digest as a promotion attestation: version,

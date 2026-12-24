@@ -19,20 +19,20 @@ class LastPromotedTests(unittest.TestCase):
         self.assertIsNone(last_promoted([]))
 
     def test_newest_successful_record_is_the_baseline(self) -> None:
-        runs = [run("success", "Release record v6.84.0"), run("success", "Release record v6.83.0")]
+        runs = [run("success", "Promote candidate v6.84.0"), run("success", "Promote candidate v6.83.0")]
         self.assertEqual(last_promoted(runs), "v6.84.0")
 
     def test_failed_promotion_is_skipped(self) -> None:
-        # A promote that failed or was refused writes no record, so it never becomes a baseline.
-        runs = [run("failure", "Release record v6.85.0"), run("success", "Release record v6.84.0")]
+        # An errored promotion is not a baseline; a held one concludes success and is.
+        runs = [run("failure", "Promote candidate v6.85.0"), run("success", "Promote candidate v6.84.0")]
         self.assertEqual(last_promoted(runs), "v6.84.0")
 
     def test_unreadable_successful_record_fails_closed(self) -> None:
         with self.assertRaises(RecordUnreadable):
-            last_promoted([run("success", "Release record")])
+            last_promoted([run("success", "Promote candidate")])
 
     def test_unreadable_newest_success_is_not_skipped_past(self) -> None:
-        runs = [run("success", "Release record"), run("success", "Release record v6.84.0")]
+        runs = [run("success", "Promote candidate"), run("success", "Promote candidate v6.84.0")]
         with self.assertRaises(RecordUnreadable):
             last_promoted(runs)
 
@@ -40,7 +40,7 @@ class LastPromotedTests(unittest.TestCase):
 class DecideTests(unittest.TestCase):
     def test_failed_candidate_is_classified_from_the_promoted_release(self) -> None:
         # v6.85.0 was never promoted, so v6.86.0 is classified from v6.84.0 and covers both.
-        runs = [run("failure", "Release record v6.85.0"), run("success", "Release record v6.84.0")]
+        runs = [run("failure", "Promote candidate v6.85.0"), run("success", "Promote candidate v6.84.0")]
         decision = decide("v6.86.0", last_promoted(runs))
         assert decision is not None
         self.assertTrue(decision.changed)
@@ -48,14 +48,14 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(decision.to_version, "v6.86.0")
 
     def test_failed_candidate_can_be_tried_again(self) -> None:
-        runs = [run("success", "Release record v6.84.0")]
+        runs = [run("success", "Promote candidate v6.84.0")]
         decision = decide("v6.85.0", last_promoted(runs))
         assert decision is not None
         self.assertTrue(decision.changed)
         self.assertEqual(decision.from_version, "v6.84.0")
 
     def test_head_already_promoted_starts_nothing(self) -> None:
-        decision = decide("v6.84.0", last_promoted([run("success", "Release record v6.84.0")]))
+        decision = decide("v6.84.0", last_promoted([run("success", "Promote candidate v6.84.0")]))
         assert decision is not None
         self.assertFalse(decision.changed)
 

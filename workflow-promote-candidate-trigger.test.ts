@@ -70,13 +70,13 @@ test('the digest read and the dispatch run only when the pin changed', () => {
   }
 });
 
-// The from-version is the last promoted release, read from successful Release record runs on main
+// The from-version is the last promoted release, read from successful Promote candidate runs on main
 // and decided by scripts/promote_baseline.py (tested in test_promote_baseline.py). A trigger run
 // must never take its baseline from its own earlier runs, which is the bug this guards against.
-test('the decision is made by the promote_baseline script over successful Release record runs', () => {
+test('the decision is made by the promote_baseline script over successful Promote candidate runs', () => {
   assert.match(
     text,
-    /gh run list --workflow release-record\.yml --branch main --status success --limit 5/
+    /gh run list --workflow promote-candidate\.yml --branch main --status success --limit 5/
   );
   assert.match(text, /python3 scripts\/promote_baseline\.py --pin-line "\$head_pin"/);
   assert.doesNotMatch(text, /promote-candidate-trigger\.yml --branch main --status success/);

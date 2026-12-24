@@ -14,7 +14,6 @@ on:
       - services/release-classifier/**
       - .github/workflows/promote-ci.yml
       - .github/workflows/promote-candidate-trigger.yml
-      - .github/workflows/release-record.yml
       - scripts/promote_baseline.py
       - scripts/test_promote_baseline.py
       - .github/workflows/promote-candidate.yml
@@ -30,7 +29,6 @@ on:
       - services/release-classifier/**
       - .github/workflows/promote-ci.yml
       - .github/workflows/promote-candidate-trigger.yml
-      - .github/workflows/release-record.yml
       - scripts/promote_baseline.py
       - scripts/test_promote_baseline.py
       - .github/workflows/promote-candidate.yml

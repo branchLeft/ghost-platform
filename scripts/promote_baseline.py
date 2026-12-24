@@ -1,7 +1,7 @@
 """Decide the from-version the promotion trigger classifies from.
 
 The from-version is the last release that was actually promoted: a successful
-run of Release record on main, which only runs for an accepted fast-path
+run of Promote candidate on main, which only runs for an accepted fast-path
 promotion and writes the record. A promotion that failed or was refused leaves
 no such run, so it is never a baseline and its candidate can be tried again.
 
@@ -22,7 +22,7 @@ from typing import Any, Sequence
 PIN_RE = re.compile(
     r"^ARG GHOST_BASE=ghost:([0-9]+\.[0-9]+\.[0-9]+)-alpine@sha256:[0-9a-f]{64}$"
 )
-TITLE_RE = re.compile(r"^Release record (v[0-9]+\.[0-9]+\.[0-9]+)$")
+TITLE_RE = re.compile(r"^Promote candidate (v[0-9]+\.[0-9]+\.[0-9]+)$")
 
 
 class RecordUnreadable(Exception):
@@ -48,9 +48,9 @@ def version_of_pin(pin_line: str) -> str:
 
 
 def last_promoted(runs: Sequence[dict[str, Any]]) -> str | None:
-    """The release named by the newest successful Release record run, or None.
+    """The release named by the newest successful Promote candidate run, or None.
 
-    ``runs`` are Release record runs on main, newest first, each with its
+    ``runs`` are Promote candidate runs on main, newest first, each with its
     ``conclusion`` and ``displayTitle``. Only a run that concluded success wrote
     a record. If the newest such run's title does not name a release, the
     record is unreadable and this raises.
@@ -62,7 +62,7 @@ def last_promoted(runs: Sequence[dict[str, Any]]) -> str | None:
         match = TITLE_RE.match(title)
         if match is None:
             raise RecordUnreadable(
-                f"the newest successful Release record run has no release in its title (got: {title!r})"
+                f"the newest successful Promote candidate run has no release in its title (got: {title!r})"
             )
         return match.group(1)
     return None
@@ -84,7 +84,7 @@ def decide(head_version: str, promoted: str | None) -> Decision | None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pin-line", required=True, help="the Dockerfile's GHOST_BASE line at head")
-    parser.add_argument("--runs-json", required=True, type=Path, help="gh run list JSON of successful Release record runs")
+    parser.add_argument("--runs-json", required=True, type=Path, help="gh run list JSON of successful Promote candidate runs")
     parser.add_argument("--output", type=Path, help="GITHUB_OUTPUT file to write changed, from_version, to_version to")
     args = parser.parse_args(argv)
     try:

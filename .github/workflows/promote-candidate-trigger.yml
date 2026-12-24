@@ -2,12 +2,13 @@ name: Trigger candidate promotion
 
 # Starts Promote candidate for the tenant image on main when the Ghost pin on
 # main is not the last release that was promoted. The baseline is the release
-# named by the newest successful Release record run on main: a run only succeeds
-# when its promotion was accepted and the record written. A promotion that failed
-# or was refused leaves no such run, so its candidate is never a baseline and is
-# tried again, and a database change in it stays inside the next range. Nightly
+# named by the newest successful Promote candidate run on main. A held or refused
+# promotion concludes success and is a baseline, as its sites are protected one by
+# one; an errored promotion (no decision reached) fails its run, is never a
+# baseline, and is tried again, so a database change in it stays in the next
+# range. Nightly
 # at 02:43 UTC, and by hand from main. The decision is scripts/promote_baseline.py.
-# If the newest successful Release record run does not name its release, the
+# If the newest successful Promote candidate run does not name its release, the
 # record cannot be read and this run fails closed.
 #
 # It dispatches promote-candidate.yml and nothing else: it signs nothing, pushes
@@ -70,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           head_pin="$(git show "$HEAD_SHA:Dockerfile" | grep -E '^ARG GHOST_BASE=ghost:' | head -n 1)"
-          gh run list --workflow release-record.yml --branch main --status success --limit 5 \
+          gh run list --workflow promote-candidate.yml --branch main --status success --limit 5 \
             --json conclusion,displayTitle > "$RUNNER_TEMP/records.json"
           python3 scripts/promote_baseline.py --pin-line "$head_pin" \
             --runs-json "$RUNNER_TEMP/records.json" --output "$GITHUB_OUTPUT"
