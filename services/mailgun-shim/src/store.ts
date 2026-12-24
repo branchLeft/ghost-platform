@@ -143,6 +143,33 @@ const LEASE_ID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/;
  */
 export const REPEATED_TEMPORARY_FAILURE_LIMIT = 5;
 
+/**
+ * The longest a claimed row stays held before it is offered again, by mail
+ * kind: 5 minutes for a single email (no email id), 15 minutes for a newsletter.
+ */
+export const SINGLE_HOLD_CAP_SECONDS = 5 * 60;
+export const NEWSLETTER_HOLD_CAP_SECONDS = 15 * 60;
+
+/**
+ * The hold after the `drainCount`-th offer of a row: the caller's lease for the
+ * first offer, then doubling with each offer (30 s, 60 s, 120 s with a 30 s lease),
+ * never shorter than the lease and never longer than the kind's cap. A row a drainer
+ * keeps refusing is offered less and less often, so it cannot hold back the rows
+ * behind it. Pure.
+ */
+export function holdSecondsAfter(
+  drainCount: number,
+  leaseSeconds: number,
+  emailId: string | null
+): number {
+  if (drainCount <= 1) {
+    return leaseSeconds;
+  }
+  const cap =
+    emailId === null || emailId === '' ? SINGLE_HOLD_CAP_SECONDS : NEWSLETTER_HOLD_CAP_SECONDS;
+  return Math.max(leaseSeconds, Math.min(cap, leaseSeconds * 2 ** (drainCount - 1)));
+}
+
 const log = createLogger();
 
 /**
@@ -1001,11 +1028,14 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
                 and(eq(queueRecipients.status, 'held'), lte(queueRecipients.heldUntil, now))
               )
             )
-            // Login mail first, so it is never queued behind a bulk batch enqueued earlier;
+            // Login mail first, so it is never queued behind a bulk batch enqueued earlier.
+            // Within a class, a row never offered before (drainCount 0) goes ahead of any row
+            // offered before, so one refused recipient cannot hold back the rest of its class;
             // then oldest batch first. rowid is enqueue order within a batch; SQLite-only,
             // and the one ordering key the schema lacks. See store.md#claiming-for-drain.
             .orderBy(
               asc(MAIL_CLASS_RANK),
+              asc(sql`CASE WHEN ${queueRecipients.drainCount} = 0 THEN 0 ELSE 1 END`),
               asc(queueBatches.createdAt),
               asc(sql`${queueRecipients}.rowid`)
             )
@@ -1055,7 +1085,11 @@ export function createSqliteStore(filename = ':memory:'): ShimStore {
 
             const drainCount = row.drainCount + 1;
             tx.update(queueRecipients)
-              .set({ status: 'held', drainCount, heldUntil: now + leaseSeconds })
+              .set({
+                status: 'held',
+                drainCount,
+                heldUntil: now + holdSecondsAfter(drainCount, leaseSeconds, row.emailId),
+              })
               .where(eq(queueRecipients.id, row.id))
               .run();
             drained.push({

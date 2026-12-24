@@ -32,6 +32,7 @@ import {
   fakeClient,
   settle,
   until,
+  fastSweegoWaits,
 } from '../helpers/loopHarness.js';
 
 const RELAY_USER = 'RELAY_USER_PLACEHOLDER';
@@ -95,6 +96,7 @@ describe('collector loop with the Sweego client', () => {
     const sweegoThrottle =
       options.sweegoThrottle === null ? undefined : (options.sweegoThrottle ?? countingThrottle());
     const runtime = createCollectorRuntime({
+      sweegoWaits: fastSweegoWaits(),
       store,
       drainClient:
         options.drainClient ?? createDrainClient({ drainToken: DRAIN_TOKEN, drainTimeoutMs: 5000 }),
@@ -173,14 +175,17 @@ describe('collector loop with the Sweego client', () => {
       expect(sweegoThrottle.taken).toBe(0);
     });
 
-    it('sends nothing to Sweego without a throttle of its own: the relay is read as not configured', async () => {
+    it('sends nothing to Sweego without a throttle of its own: the relay is read as not configured, and the mail waits', async () => {
       const mx1 = fakeClient();
       const sweego = fakeClient();
       shim.enqueue(NEWSLETTER('news-1'));
       start({ mx1, sweego, sweegoThrottle: null });
-      await until(() => acked().length === 1, 'acked through mx1');
+      await settle();
+      shim.simulateLostAck();
+      await settle();
       expect(sweego.calls).toEqual([]);
-      expect(mx1.calls).toEqual(['news-1']);
+      expect(mx1.calls).toEqual([]);
+      expect(acked()).toEqual([]);
     });
   });
 
@@ -212,10 +217,10 @@ describe('collector loop with the Sweego client', () => {
     });
   });
 
-  describe('failures that let login mail fall back to mx1', () => {
+  describe('failures that hold login mail at Sweego: it is never sent through mx1', () => {
     // The relay refusing at each step the design names as a definite
-    // non-acceptance. If the client did not throw the classified error, none
-    // of these would reach mx1.
+    // non-acceptance. If the client did not throw the classified error, the
+    // message would be sent through mx1.
     const NOT_ACCEPTED: Array<[string, RelayBehaviour, CountedFailureReason]> = [
       ['login refused', { authReply: 535 }, 'auth'],
       ['a 4xx at MAIL', { mailFromReply: 451 }, 'deferred'],
@@ -226,29 +231,37 @@ describe('collector loop with the Sweego client', () => {
     ];
 
     it.each(NOT_ACCEPTED)(
-      'falls login mail back to mx1 once on %s, and counts the reason',
+      'holds login mail on %s, counts the reason, and tries Sweego again',
       async (_label, behaviour, reason) => {
         relay.behaviour = behaviour;
         const mx1 = fakeClient();
         shim.enqueue(LOGIN('login-1'));
         const { failures } = start({ mx1, sweego: realSweego() });
-        await until(() => acked().length === 1, 'login acked');
-        expect(mx1.calls).toEqual(['login-1']);
+        await until(() => {
+          shim.simulateLostAck();
+          return (failures.counts()[reason] ?? 0) >= 2;
+        }, 'a second try at sweego');
+        expect(mx1.calls).toEqual([]);
+        expect(acked()).toEqual([]);
         expect(relay.accepted).toEqual([]);
-        expect(failures.counts()).toEqual({ [reason]: 1 });
+        expect(Object.keys(failures.counts())).toEqual([reason]);
       }
     );
 
-    it('falls login mail back to mx1 when the relay cannot be reached', async () => {
+    it('holds login mail when the relay cannot be reached, and never sends it through mx1', async () => {
       const mx1 = fakeClient();
       shim.enqueue(LOGIN('login-1'));
       const { failures } = start({
         mx1,
         sweego: realSweego({ port: await closedLoopbackPort() }),
       });
-      await until(() => acked().length === 1, 'login acked');
-      expect(mx1.calls).toEqual(['login-1']);
-      expect(failures.counts()).toEqual({ unreachable: 1 });
+      await until(() => {
+        shim.simulateLostAck();
+        return (failures.counts().unreachable ?? 0) >= 2;
+      }, 'a second try at sweego');
+      expect(mx1.calls).toEqual([]);
+      expect(acked()).toEqual([]);
+      expect(Object.keys(failures.counts())).toEqual(['unreachable']);
     });
 
     it('leaves bulk unacked on the same failures and never tries mx1', async () => {
@@ -395,20 +408,23 @@ describe('collector loop with the Sweego client', () => {
       expect(acked()).toEqual([]);
     });
 
-    it('lets login mail that fell back to mx1 stay on mx1 although it was first tried at Sweego', async () => {
+    it('keeps login mail on Sweego from its first try to its last: a retry never goes to mx1', async () => {
       const mx1 = fakeClient();
       const sweego = fakeClient();
       sweego.behaviour = () => new SweegoSubmissionError('unreachable');
-      mx1.behaviour = () => new Error('mx1 down');
       shim.enqueue(LOGIN('m-1'));
       start({ mx1, sweego });
-      await until(() => mx1.calls.length >= 1, 'fell back to mx1');
+      await until(() => {
+        shim.simulateLostAck();
+        return sweego.calls.length >= 2;
+      }, 'a retry at sweego');
       sweego.behaviour = () => undefined;
-      mx1.behaviour = () => undefined;
-      shim.simulateLostAck();
-      await until(() => acked().length === 1, 'acked');
-      expect(sweego.calls).toEqual(['m-1']);
-      expect(mx1.calls).toEqual(['m-1', 'm-1']);
+      await until(() => {
+        shim.simulateLostAck();
+        return acked().length === 1;
+      }, 'acked');
+      expect(mx1.calls).toEqual([]);
+      expect(sweego.calls.every((id) => id === 'm-1')).toBe(true);
     });
   });
 
@@ -436,14 +452,20 @@ describe('collector loop with the Sweego client', () => {
       }
     );
 
-    it('never drops login mail on a temporary refusal: it falls back to mx1 and is delivered', async () => {
+    it('never drops login mail on a temporary refusal: it waits at Sweego and is delivered there', async () => {
       relay.behaviour = { dataCommandReply: 451 };
       const mx1 = fakeClient();
       shim.enqueue(LOGIN('login-1'));
       const { failures } = start({ mx1, sweego: realSweego() });
-      await until(() => acked().length === 1, 'login acked');
-      expect(mx1.calls).toEqual(['login-1']);
-      expect(failures.counts()).toEqual({ deferred: 1 });
+      await until(() => (failures.counts().deferred ?? 0) >= 1, 'first refusal counted');
+      relay.behaviour = {};
+      await until(() => {
+        shim.simulateLostAck();
+        return acked().includes('login-1');
+      }, 'login acked at sweego');
+      expect(mx1.calls).toEqual([]);
+      expect(relay.accepted).toHaveLength(1);
+      expect(failures.counts()['recipient-rejected']).toBeUndefined();
     });
   });
 
