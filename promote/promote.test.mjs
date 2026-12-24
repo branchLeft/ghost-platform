@@ -452,6 +452,47 @@ test('verify: a control that is accepted, or refused for a fault, fails the chec
   );
 });
 
+// What gh 2.106.0 prints when the wrong signer is refused (attestation/verification
+// sigstore.go and verify/attestation.go at v2.106.0): gh's own log line on the
+// Sigstore step and the wrapped error. The sigstore-go identity text is discarded.
+const GH_IDENTITY_LOG = '✗ Sigstore verification failed';
+const GH_IDENTITY_ERR = 'Error: verifying with issuer "sigstore.dev"';
+
+function controlWith(sabotageOut) {
+  const p = buildPredicate(base);
+  const run = (args) => {
+    if (args[args.indexOf('--signer-workflow') + 1].endsWith('.sabotage')) {
+      return { status: 1, ...sabotageOut };
+    }
+    return { status: 0, stdout: JSON.stringify([statement(p)]), stderr: '' };
+  };
+  return verifyPromotion(ask, run);
+}
+
+test('verify: gh 2.106.0 refusing the wrong signer for its identity passes the control', () => {
+  // gh logs the Sigstore step on stdout and its error on stderr.
+  assert.equal(
+    controlWith({ stdout: `${GH_IDENTITY_LOG}\n`, stderr: `${GH_IDENTITY_ERR}\n` }).ok,
+    true
+  );
+});
+
+test('verify: a control refused for a fault that gh 2.106.0 prints elsewhere still fails', () => {
+  // A missing attestation, an unreadable bundle, a trust-root or transport fault:
+  // none prints the Sigstore step line or the issuer error, so none may pass.
+  const faults = [
+    { stdout: '', stderr: '✗ No attestations found for subject sha256:abc\nError: no attestations found' },
+    { stdout: '', stderr: 'Error: failed to get bundle issuer: unsupported' },
+    { stdout: '', stderr: 'Error: error creating Sigstore verifier: failed to get trusted root' },
+    { stdout: '', stderr: 'Error: failed to get bundle verification content: boom' },
+    { stdout: '✗ Failed to fetch attestations', stderr: 'Error: dial tcp: i/o timeout' },
+    { stdout: '', stderr: '' },
+  ];
+  for (const out of faults) {
+    assert.equal(controlWith(out).reason, 'control-failed-for-another-reason', out.stderr);
+  }
+});
+
 test('verify CLI: 0 verified, 2 refused, 1 usage', () => {
   const p = buildPredicate(base);
   const flags = [

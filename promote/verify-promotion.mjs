@@ -14,10 +14,16 @@ import { PREDICATE_TYPE, checkPredicate } from './shape.mjs';
 
 const IMAGE_REF = /^[a-z0-9][a-z0-9.-]*(:[0-9]+)?\/[a-z0-9][a-z0-9._/-]*@(sha256:[0-9a-f]{64})$/;
 const REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-// The wording gh prints when the signer identity does not match. A network,
-// token or Sigstore fault prints none of it and must fail, not pass as a refusal.
+// What gh prints when the signer identity does not match. gh 2.106.0 discards the
+// Sigstore library's identity text and prints only its own step lines and the
+// issuer error (attestation/verify: "✗ Sigstore verification failed", and
+// verification/sigstore.go: `verifying with issuer "..."`). Those come from the
+// Sigstore step only, which runs after the attestation was fetched and parsed.
+// Fetch, registry, API, trust-root and bundle-parse faults print other text and
+// must still fail. Both reads passed just before the control, so the bundle is
+// known good and the signer is the one input that differs.
 const IDENTITY_REFUSAL =
-  /no matching CertificateIdentity|Subject Alternative Name|Policy verification failed/;
+  /no matching CertificateIdentity|Subject Alternative Name|Policy verification failed|✗ Sigstore verification failed|verifying with issuer "[^"]+"/;
 
 /** Runs `gh` with an argv list, never a shell. */
 export function runGh(args, env = process.env) {
@@ -122,11 +128,12 @@ export function verifyPromotion(
     if (got.status === 0) {
       return { ok: false, reason: 'control-accepted', detail: 'a wrong identity verified' };
     }
-    if (!IDENTITY_REFUSAL.test(got.stderr)) {
+    // gh 2.106.0 prints its Sigstore step line on stdout and the error on stderr.
+    if (!IDENTITY_REFUSAL.test(`${got.stdout}\n${got.stderr}`)) {
       return {
         ok: false,
         reason: 'control-failed-for-another-reason',
-        detail: got.stderr.slice(-400),
+        detail: `${got.stdout}${got.stderr}`.slice(-400),
       };
     }
   }
