@@ -59,15 +59,17 @@ Part B: what a removal leaves, and what blanking does.
   events can be read, and how many error lines the log has since the blanking.
   The removed address is not used in B4.
 - B5: it restarts the container and runs B4 again.
-- B6: it empties the projection tables and their state, so zitadel rebuilds
-  them from events, and runs B4 again.
-- B7: before the real upgrade, it upgrades a copy restored from the B2 dump
-  without any blanking, as a control. Then it upgrades the real service to
-  v4.23.2, prints the image digest, and runs B4 again.
+- B7: it first upgrades a copy restored from the B2 dump without any blanking,
+  as a control. Then it upgrades the blanked service to v4.23.2, prints the
+  image digest, and runs B4 again.
 - B10: after the upgrade, it asks once whether the removed address may sign up
   again. It is the only check that uses the removed address. Nothing is
-  searched on that database after it; B8 restores the older copy, which does
-  not contain the person B10 made.
+  searched on that database after it.
+- B6: it restores the database into v4.19.4, empties the working tables the
+  service fills from its events (not the instance's own), lets the service fill
+  them again, compares the row counts, lists the events it could not process,
+  and runs B4 again. It does so twice: on the copy from before the blanking, as
+  a control, and on the copy from after it.
 - B8: it restores the B2 dump into the v4.19.4 service, searches, blanks again
   from a list of event ids kept outside the database, and searches again.
 - B9: it lists the triggers, the rules and the columns of the event table.

@@ -78,6 +78,20 @@ SETTLE_SECONDS = 2
 # How long a sign-in is tried again after a restart, a rebuild or an upgrade.
 SIGN_IN_LIMIT_S = 120
 
+# The service's working tables that it fills from its events, and their rows.
+# A projection is reset when it has a table of its own name; its other tables
+# begin with that name. Left alone: the instance's own tables, without which the
+# service does not know its address, and everything that sends messages.
+REBUILT_SQL = (
+    "WITH p AS (SELECT DISTINCT projection_name AS n FROM projections.current_states "
+    "WHERE to_regclass(projection_name) IS NOT NULL "
+    "AND split_part(projection_name, '.', 2) !~ '^(instance|system)') "
+    "SELECT DISTINCT t.schemaname || '.' || t.tablename FROM pg_tables t JOIN p "
+    "ON t.schemaname || '.' || t.tablename = p.n "
+    "OR starts_with(t.schemaname || '.' || t.tablename, p.n || '_') ORDER BY 1;"
+)
+REBUILD_LIMIT_S = 240
+
 # Every column of every ordinary, partitioned and materialised table, with the
 # type facts classify_column needs. Views hold no rows of their own: not listed.
 CATALOG_SQL = (
@@ -1378,27 +1392,35 @@ class Trial:
         self.answer("B5", "zitadel restarted (same image, same config)")
         self.service_check("after-B5", self.base, subject, since, control)
 
-        def rebuild() -> None:
-            self.rebuild_projections()
-            self.service_check("after-B6", self.base, subject, since, control)
+        blanked_path = self.scratch / "blanked.dump"
+        self.dump(blanked_path)
 
         def upgraded() -> None:
             self.upgrade(subject, since, control)
             self.same_address_again(subject[1])
 
+        def rebuilt(name: str, path: Path) -> None:
+            """The same rebuild twice: only the blanking differs."""
+            self.restore_older(path)
+            started = datetime.now(UTC).isoformat(timespec="seconds")
+            self.rebuild_projections(name, subject_id)
+            self.service_check(f"after-{name}", self.base, subject, started, control)
+
         def restored() -> None:
             self.restore_older(dump_path)
+            self.answer("B8.restore", "older copy restored into the v4.19.4 service")
             self.search_all("restored", values)
             self.blank_from_ids(subject_addr, values)
             since_restore = datetime.now(UTC).isoformat(timespec="seconds")
             self.service_check("after-B8", self.base, subject, since_restore, control)
 
-        self.step("B6", rebuild)
         self.step(
             "B7.control",
             lambda: self.upgrade_control(dump_path, subject, since, control),
         )
         self.step("B7", upgraded)
+        self.step("B6.control", lambda: rebuilt("B6.control", dump_path))
+        self.step("B6", lambda: rebuilt("B6", blanked_path))
         self.step("B8", restored)
         self.step("B9", self.schema_facts)
 
@@ -1432,28 +1454,58 @@ class Trial:
     def login_name_of(self, user_id: str) -> str:
         return self.name_of(user_id, "userName")
 
-    def rebuild_projections(self) -> None:
-        """B6: empty the projection tables and their state, then let zitadel
-        rebuild them from the events. The source (internal/eventstore/handler/v2/
-        state.go) reads the per-projection cursor from projections.current_states
-        and, when there is no row, starts from nothing."""
+    def table_rows(self, tables: list[str]) -> dict[str, int]:
+        text = self.stack.psql(
+            " UNION ALL ".join(
+                f"SELECT {sql_text(name)}, count(*) FROM {name}" for name in tables
+            )
+            + ";"
+        )
+        pairs = [line.split("|") for line in text.splitlines() if line.strip()]
+        return {name: int(count) for name, count in pairs}
+
+    def rebuild_projections(self, name: str, subject_id: str) -> None:
+        """B6: empty the working tables and their place in the event log, so
+        the service fills them again from its events. It reads its place from
+        projections.current_states and, with no row there, starts at the first
+        event (internal/eventstore/handler/v2/state.go)."""
         self.stack.stop("zitadel")
-        names = self.stack.psql(
-            "SELECT string_agg(format('%I.%I', schemaname, tablename), ', ') FROM pg_tables WHERE schemaname = 'projections';"
-        ).strip()
-        if not names:
-            raise Broke("no projection tables were found")
-        count = self.stack.psql(
-            "SELECT count(*) FROM pg_tables WHERE schemaname = 'projections';"
-        ).strip()
+        tables = [line for line in self.stack.psql(REBUILT_SQL).splitlines() if line]
+        if not any(table.startswith("projections.users") for table in tables):
+            raise Broke(f"the people table is not among the {len(tables)} to rebuild")
+        before = self.table_rows(tables)
+        listed = ", ".join(sql_text(table) for table in tables)
         # Some tables carry a trigger that keeps a count and refuses a TRUNCATE.
-        # Its counts are emptied here too, so it is left out for this session.
-        self.stack.psql(f"SET session_replication_role = replica;\nTRUNCATE {names};")
+        self.stack.psql(
+            "SET session_replication_role = replica;\n"
+            f"TRUNCATE {', '.join(tables)};\n"
+            f"DELETE FROM projections.current_states WHERE projection_name IN ({listed});"
+        )
+        emptied = sum(self.table_rows(tables).values())
+        if emptied:
+            raise Broke(f"{emptied} row(s) were left after the emptying")
         self.stack.start(IMAGE_OLD)
+        started = time.monotonic()
         wait_ready(self.base)
+        after = self.table_rows(tables)
+        while after != before and time.monotonic() - started < REBUILD_LIMIT_S:
+            time.sleep(5)
+            after = self.table_rows(tables)
+        differ = [
+            f"{table} {before[table]} to {after[table]}"
+            for table in tables
+            if before[table] != after[table]
+        ]
+        failed = self.stack.psql(
+            "SELECT count(*), count(*) FILTER (WHERE aggregate_id = "
+            f"{sql_text(subject_id)}) FROM projections.failed_events2;"
+        ).strip()
+        total, of_subject = failed.split("|")
         self.answer(
-            "B6",
-            f"projection tables emptied ({count} tables, state included) and zitadel restarted to rebuild them from events",
+            name,
+            f"{len(tables)} working table(s) with {sum(before.values())} row(s) emptied and filled again from the events; "
+            f"after {int(time.monotonic() - started)} s {len(tables) - len(differ)} hold as many rows as before; "
+            f"different: {', '.join(differ) or 'none'}; events the service could not process: {total}, of the removed person: {of_subject}",
         )
 
     def upgrade_control(
@@ -1566,7 +1618,7 @@ class Trial:
         )
 
     def restore_older(self, dump_path: Path) -> None:
-        """B8: back to the v4.19.4 service on the dump taken before blanking."""
+        """Back to the v4.19.4 service on a dump taken earlier in this run."""
         self.stack.stop("zitadel")
         self.stack.compose(
             "exec",
@@ -1585,7 +1637,6 @@ class Trial:
         self.restore(dump_path, "zitadel", clean=False)
         self.stack.start(IMAGE_OLD)
         wait_ready(self.base)
-        self.answer("B8.restore", "older copy restored into the v4.19.4 service")
 
     def blank_from_ids(self, subject_addr: str, values: dict[str, str]) -> None:
         raw = json.loads((self.scratch / "event-ids.json").read_text(encoding="utf-8"))
