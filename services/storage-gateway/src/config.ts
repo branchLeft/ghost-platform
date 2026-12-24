@@ -51,6 +51,8 @@ export const ENV = {
   adminReplayWindowSeconds: 'STORAGE_GATEWAY_ADMIN_REPLAY_WINDOW_SECONDS',
   adminErasureCallerAbsent: 'STORAGE_GATEWAY_ADMIN_ERASURE_CALLER_ABSENT',
   pictureCheck: 'STORAGE_GATEWAY_PICTURE_CHECK',
+  localAnswerSocket: 'STORAGE_GATEWAY_LOCAL_ANSWER_SOCKET',
+  localAnswerTimeoutMs: 'STORAGE_GATEWAY_LOCAL_ANSWER_TIMEOUT_MS',
 } as const;
 
 /**
@@ -146,6 +148,11 @@ export interface GatewayConfig {
    * Media only: a state process holds no pictures.
    */
   readonly pictureCheck: boolean;
+  /**
+   * The safety service's socket and the time to wait for its answer. Present
+   * whenever the picture check is on: the check refuses to start without it.
+   */
+  readonly localAnswer?: { readonly socketPath: string; readonly timeoutMs: number };
   /** Absent: the admin interface is not served at all. */
   readonly admin?: AdminConfig;
 }
@@ -343,6 +350,23 @@ export function loadConfig(env: Env): GatewayConfig {
   if (pictureCheck && profile === 'state') {
     throw new ConfigError(`${ENV.pictureCheck} is only for ${ENV.profile}=media`);
   }
+  const localAnswerSocket = text(env, ENV.localAnswerSocket);
+  if (pictureCheck && localAnswerSocket === undefined) {
+    throw new ConfigError(
+      `${ENV.pictureCheck}=${TRUE} needs ${ENV.localAnswerSocket}: the safety service's socket path`
+    );
+  }
+  const localAnswer =
+    localAnswerSocket === undefined
+      ? undefined
+      : {
+          socketPath: absolutePath(env, ENV.localAnswerSocket),
+          timeoutMs: whole(env, ENV.localAnswerTimeoutMs, {
+            fallback: 2000,
+            min: 100,
+            max: 60_000,
+          }),
+        };
   const writeSwitchesFile =
     text(env, ENV.writeSwitchesFile) === undefined
       ? undefined
@@ -396,6 +420,7 @@ export function loadConfig(env: Env): GatewayConfig {
       max: 600_000,
     }),
     pictureCheck,
+    ...(localAnswer === undefined ? {} : { localAnswer }),
     ...(admin === undefined ? {} : { admin }),
   };
 }
