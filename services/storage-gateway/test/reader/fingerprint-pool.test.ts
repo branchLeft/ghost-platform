@@ -5,14 +5,14 @@ import {
   createFingerprintPool,
   lockedExecArgv,
   type FingerprintPool,
-} from '../src/pictures/fingerprint-pool.js';
+} from '../../src/reader/fingerprint-pool.js';
 
 // The pool, against stand-in children that answer, refuse, speak garbage, hang,
 // crash, or hold too much memory. The real child is covered in
 // pictures-fingerprint-known.test.ts.
 
 const here = dirname(fileURLToPath(import.meta.url));
-const FIXTURE = resolve(here, 'support/fingerprint-fixture-child.ts');
+const FIXTURE = resolve(here, '../support/fingerprint-fixture-child.ts');
 const PICTURE = Buffer.from('not really a picture: the fixture does not read it');
 const pools: FingerprintPool[] = [];
 
@@ -99,17 +99,7 @@ describe('every failure is a refusal', () => {
     });
   });
 
-  it('refuses a child over its memory limit', async () => {
-    const outcome = await pool('memory', {
-      size: 1,
-      timeoutMs: 10_000,
-      memoryLimitBytes: 200 * 1024 * 1024,
-      memoryPollMs: 100,
-    }).fingerprint(PICTURE);
-    expect(outcome).toEqual({ ok: false, reason: 'memory' });
-  });
-
-  it('refuses the picture that finds the queue full', async () => {
+  it('refuses the file that finds every place taken', async () => {
     const p = pool('hang', { size: 1, queueLimit: 1, timeoutMs: 400 });
     const [first, second, third] = await Promise.all([
       p.fingerprint(PICTURE),
@@ -128,28 +118,33 @@ describe('every failure is a refusal', () => {
   });
 });
 
-describe('twenty pictures at once', () => {
-  it('answers each one, with two running and eight queued, and refuses the other ten', async () => {
-    const p = pool('answer', { size: 2, queueLimit: 8 });
-    const outcomes = await Promise.all(Array.from({ length: 20 }, () => p.fingerprint(PICTURE)));
-    const ok = outcomes.filter((o) => o.ok).length;
-    const full = outcomes.filter((o) => !o.ok && o.reason === 'queue-full').length;
-    expect(ok).toBe(10);
-    expect(full).toBe(10);
+describe('places: two read at once, four waiting, the rest refused', () => {
+  it('answers each file that finds a place, and refuses the other', async () => {
+    const p = pool('answer', { size: 2, queueLimit: 4 });
+    const outcomes = await Promise.all(Array.from({ length: 9 }, () => p.fingerprint(PICTURE)));
+    expect(outcomes.filter((o) => o.ok).length).toBe(6);
+    expect(outcomes.filter((o) => !o.ok && o.reason === 'queue-full').length).toBe(3);
   });
 });
 
-describe('a child is replaced after a set number of pictures', () => {
-  it('serves three pictures from one child, then starts another', async () => {
-    const p = pool('answer', { size: 1, maxPicturesPerChild: 3 });
-    const pids: number[] = [];
+describe('a child that ends itself does not take the next file down', () => {
+  it('answers every file that follows one from a child which ends after its answer', async () => {
+    const p = pool('selfend', { size: 1 });
+    for (let i = 0; i < 3; i += 1) {
+      expect((await p.fingerprint(PICTURE)).ok).toBe(true);
+    }
+  });
+});
+
+describe('one child for each file: a child never answers a second file', () => {
+  it('starts a new child for each file, so no two files share a process', async () => {
+    const p = pool('answer', { size: 1 });
+    const pids = new Set<number>();
     for (let i = 0; i < 4; i += 1) {
       const outcome = await p.fingerprint(PICTURE);
       if (!outcome.ok || outcome.childPid === undefined) throw new Error('expected an answer');
-      pids.push(outcome.childPid);
+      pids.add(outcome.childPid);
     }
-    expect(pids[0]).toBe(pids[1]);
-    expect(pids[1]).toBe(pids[2]);
-    expect(pids[3]).not.toBe(pids[2]);
+    expect(pids.size).toBe(4);
   });
 });

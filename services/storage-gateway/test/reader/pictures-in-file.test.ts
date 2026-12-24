@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest';
+import {
+  fingerprintEveryPicture,
+  mpfListedOffsets,
+  type PictureAnswer,
+} from '../../src/reader/pictures-in-file.js';
+import { pictureEnd } from '../../src/pictures/readable.js';
+import { memorySource } from '../../src/pictures/source.js';
+import * as bytes from '../support/picture-bytes.js';
+
+// Every picture in a file gets its own print, in file order. The fingerprint of a
+// picture here is a stand-in that records the picture's length, so a test can see
+// exactly which slices were read. The real fingerprint is in compiled-reader.test.ts.
+
+const seen: number[] = [];
+async function stand(picture: Buffer): Promise<PictureAnswer> {
+  seen.push(picture.length);
+  return { ok: true, prints: [{ hash: `H${picture.length}`, quality: 1 }] };
+}
+
+function walk(file: Buffer) {
+  seen.length = 0;
+  return fingerprintEveryPicture(file, stand);
+}
+
+/** Bytes the APP2 segment with its MPF index takes, as phonePhoto builds it. */
+const APP2_BYTES = 90;
+/** The TIFF header of the MPF index starts this far into a phone photo. */
+const TIFF_AT = 10;
+
+/** A JPEG with an MPF index (APP2) that lists a second picture at `secondaryAt` bytes from the photo's start. */
+function phonePhoto(secondaryAt: number): Buffer {
+  const primary = bytes.jpeg();
+  const tiff = Buffer.alloc(8 + 2 + 3 * 12 + 4 + 32);
+  // TIFF header, offsets relative to its own start.
+  tiff.write('MM', 0, 'latin1');
+  tiff.writeUInt16BE(0x002a, 2);
+  tiff.writeUInt32BE(8, 4);
+  const ifd = 8;
+  tiff.writeUInt16BE(3, ifd);
+  const entry = (at: number, tag: number, type: number, count: number, value: number): void => {
+    tiff.writeUInt16BE(tag, at);
+    tiff.writeUInt16BE(type, at + 2);
+    tiff.writeUInt32BE(count, at + 4);
+    tiff.writeUInt32BE(value, at + 8);
+  };
+  const data = ifd + 2 + 3 * 12 + 4;
+  entry(ifd + 2, 0xb000, 7, 4, 0x30313030);
+  entry(ifd + 2 + 12, 0xb001, 4, 1, 2);
+  entry(ifd + 2 + 24, 0xb002, 7, 32, data);
+  tiff.writeUInt32BE(0, ifd + 2 + 36);
+  // Entry 0 is the primary (offset 0); entry 1 the secondary, offset from the TIFF header.
+  tiff.writeUInt32BE(secondaryAt - TIFF_AT, data + 16 + 8);
+  const body = Buffer.concat([Buffer.from('MPF\0', 'latin1'), tiff]);
+  const app2 = Buffer.concat([Buffer.from([0xff, 0xe2, 0, body.length + 2]), body]);
+  return Buffer.concat([primary.subarray(0, 2), app2, primary.subarray(2)]);
+}
+
+describe('the picture structure reader gives where a picture ends', () => {
+  it('ends a JPEG at its end-of-image marker, leaving what follows', async () => {
+    const jpeg = bytes.jpeg();
+    const file = Buffer.concat([jpeg, Buffer.from('trailing')]);
+    expect(await pictureEnd('jpeg', memorySource(file))).toBe(jpeg.length);
+  });
+
+  it('ends a PNG after its IEND chunk', async () => {
+    const png = bytes.png();
+    expect(await pictureEnd('png', memorySource(Buffer.concat([png, png])))).toBe(png.length);
+  });
+});
+
+describe('every picture in a file gets a print', () => {
+  it('fingerprints one picture', async () => {
+    const jpeg = bytes.jpeg();
+    expect(await walk(jpeg)).toEqual({
+      ok: true,
+      prints: [{ hash: `H${jpeg.length}`, quality: 1 }],
+    });
+  });
+
+  it('fingerprints a JPEG and the JPEG behind it, not only the first (sabotage target)', async () => {
+    const first = bytes.jpeg();
+    const second = Buffer.concat([bytes.jpeg(), Buffer.from([0x00, 0x11])]); // different length
+    const result = await walk(Buffer.concat([first, second]));
+    expect(seen).toEqual([first.length, second.length - 2]);
+    expect(result).toEqual({
+      ok: true,
+      prints: [
+        { hash: `H${first.length}`, quality: 1 },
+        { hash: `H${second.length - 2}`, quality: 1 },
+      ],
+    });
+  });
+
+  it('fingerprints a PNG followed by a JPEG', async () => {
+    const png = bytes.png();
+    const jpeg = bytes.jpeg();
+    const result = await walk(Buffer.concat([png, jpeg]));
+    expect(seen).toEqual([png.length, jpeg.length]);
+    expect(result.ok).toBe(true);
+  });
+
+  it('takes the MPF-listed picture of a phone photo, even with bytes between it and the first', async () => {
+    const photoLength = bytes.jpeg().length + APP2_BYTES;
+    const junk = Buffer.alloc(10, 0x42);
+    const second = bytes.jpeg();
+    const file = Buffer.concat([phonePhoto(photoLength + junk.length), junk, second]);
+    const result = await walk(file);
+    expect(result.ok).toBe(true);
+    expect(seen).toEqual([photoLength, second.length]);
+  });
+
+  it('takes a phone photo whose second picture directly follows it', async () => {
+    const photoLength = bytes.jpeg().length + APP2_BYTES;
+    const second = bytes.jpeg();
+    const result = await walk(Buffer.concat([phonePhoto(photoLength), second]));
+    expect(result.ok).toBe(true);
+    expect(seen).toEqual([photoLength, second.length]);
+  });
+
+  it('ignores bytes after the last picture that do not begin like one', async () => {
+    const jpeg = bytes.jpeg();
+    const result = await walk(Buffer.concat([jpeg, Buffer.from('a video follows the still')]));
+    expect(result).toEqual({ ok: true, prints: [{ hash: `H${jpeg.length}`, quality: 1 }] });
+  });
+
+  it('refuses the file when the bytes behind a picture begin like a picture and cannot be read', async () => {
+    const broken = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x00, 0x01]);
+    expect(await walk(Buffer.concat([bytes.jpeg(), broken]))).toEqual({
+      ok: false,
+      reason: 'unreadable',
+    });
+  });
+
+  it('refuses a JPEG behind a PNG that is cut short', async () => {
+    const cut = bytes.jpeg().subarray(0, 40);
+    expect(await walk(Buffer.concat([bytes.png(), cut]))).toEqual({
+      ok: false,
+      reason: 'unreadable',
+    });
+  });
+
+  it('refuses an MPF entry that names bytes which are not a picture', async () => {
+    const photoLength = bytes.jpeg().length + APP2_BYTES;
+    const result = await walk(Buffer.concat([phonePhoto(photoLength + 5), Buffer.alloc(40, 0x41)]));
+    expect(result).toEqual({ ok: false, reason: 'unreadable' });
+  });
+
+  it('refuses a file that is not a picture at its start', async () => {
+    expect(await walk(Buffer.from('plain text, not a picture'))).toEqual({
+      ok: false,
+      reason: 'not-an-image',
+    });
+  });
+
+  it('refuses a file of more than 300 pictures', async () => {
+    const png = bytes.png();
+    const file = Buffer.concat(Array.from({ length: 301 }, () => png));
+    expect(await walk(file)).toEqual({ ok: false, reason: 'too-many' });
+  });
+
+  it('refuses a picture whose frames the child will not take as too many', async () => {
+    const result = await fingerprintEveryPicture(bytes.jpeg(), async () => ({
+      ok: false,
+      reason: 'too-many-frames',
+    }));
+    expect(result).toEqual({ ok: false, reason: 'too-many' });
+  });
+});
+
+describe('the MPF index', () => {
+  it('lists the offsets after the first picture and nothing for a JPEG without one', () => {
+    const file = phonePhoto(150);
+    expect(mpfListedOffsets(file)).toEqual([150]);
+    expect(mpfListedOffsets(bytes.jpeg())).toEqual([]);
+  });
+
+  it('lists nothing for an index that does not parse', () => {
+    const file = phonePhoto(150);
+    const broken = Buffer.from(file);
+    broken.write('XX', broken.indexOf('MPF') + 4, 'latin1');
+    expect(mpfListedOffsets(broken)).toEqual([]);
+  });
+});

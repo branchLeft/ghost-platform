@@ -45,7 +45,7 @@ export interface GatewayServerDeps {
    */
   readonly pictureCheck?: boolean;
   /**
-   * Fingerprints a picture's bytes (the pool in pictures/fingerprint-pool.ts).
+   * Fingerprints a picture's bytes (the reader's pool, reader/fingerprint-pool.ts).
    * Used only when pictureCheck is on; absent while it is on, every picture is refused.
    */
   readonly fingerprint?: Fingerprinter;

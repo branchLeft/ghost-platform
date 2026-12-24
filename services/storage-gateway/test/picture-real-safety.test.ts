@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { askSafetyService, createNoAnswerCounter } from '../src/pictures/ask.js';
-import { createFingerprintPool } from '../src/pictures/fingerprint-pool.js';
+import { createFingerprintPool } from '../src/reader/fingerprint-pool.js';
 import type { Print } from '../src/pictures/prints.js';
 import { createRefusalCounters } from '../src/pictures/refusals.js';
 import * as bytes from './support/picture-bytes.js';

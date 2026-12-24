@@ -27,7 +27,7 @@ import {
 import { createLog, type GatewayLog, type LogSink } from './logging.js';
 import { readOwnerOnlyFile } from './secretFile.js';
 import { createGatewayListener } from './server.js';
-import { createFingerprintPool, POOL_HOLD_LIMIT } from './pictures/fingerprint-pool.js';
+import { createFingerprintPool, POOL_HOLD_LIMIT } from './reader/fingerprint-pool.js';
 import { createReadGate, type Fingerprinter } from './pictures/judge-prints.js';
 import type { PrintsCheck } from './pictures/prints.js';
 import { askSafetyService, createNoAnswerCounter, type NoAnswerCounter } from './pictures/ask.js';
