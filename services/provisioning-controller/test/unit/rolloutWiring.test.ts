@@ -1,55 +1,49 @@
 import { describe, expect, it } from 'vitest';
 import type { StateRecord, StateStore } from '../../src/executePorts.js';
 import type { RegisterEntry } from '../../src/ports.js';
-import { RunConfigError } from '../../src/runConfig.js';
 import { parseRolloutConfig, DEFAULT_WAIT_MS } from '../../src/rolloutConfig.js';
 import {
   emptyCounts,
   resolveRolloutSites,
   runLoggedRolloutPass,
   sshRolloutHost,
+  stateLine,
   type ListableRegister,
   type RolloutTransport,
 } from '../../src/rolloutWiring.js';
 import { TENANT_IMAGE, DEPLOY_ACCOUNT } from '../../src/slotDeployHost.js';
-import type { RolloutHost, RolloutPorts, RolloutSite } from '../../src/siteRollout.js';
-import type { NextMoveSettings, Release } from '../../src/nextMove.js';
+import type {
+  RolloutHost,
+  RolloutPorts,
+  RolloutSite,
+  RolloutSettings,
+} from '../../src/siteRollout.js';
+import type { TableRelease } from '../../src/nextMove.js';
+import type { ProofObjectStore } from '../../src/offlineProof.js';
 
 const F0 = `sha256:${'0'.repeat(64)}`;
 const F1 = `sha256:${'1'.repeat(64)}`;
 const T0 = Date.parse('2026-12-24T09:00:00Z');
-const WAIT = 100;
-const MAX_AGE = 1000;
-const SETTINGS: NextMoveSettings = { enabled: true, waitMs: WAIT, maxHealthAgeMs: MAX_AGE };
-const RELEASE: Release = { digest: F1, version: '6.85.1', releasedAt: T0 - 5000 };
+const SETTINGS: RolloutSettings = { enabled: true, goBackAfterMs: 100 };
+const RELEASE: TableRelease = { digest: F1, version: '6.85.1', releasedAt: T0 - 5000 };
 const SITES: RolloutSite[] = [
-  { slug: 'site-a', tenantId: 'tenant-a', firstDigest: F0 },
-  { slug: 'site-b', tenantId: 'tenant-b', firstDigest: F0 },
+  { slug: 'site-a', tenantId: 'tenant-a', status: 'ready', firstDigest: F0 },
+  { slug: 'site-b', tenantId: 'tenant-b', status: 'ready', firstDigest: F0 },
 ];
 
-/**
- * The fake world: two sites, each running F0 and healthy. A deploy of F1 takes, and the site is
- * healthy after it unless `badRelease` is set, in which case F1 answers unhealthy. The status reply
- * is the host's own two lines. Every deploy is recorded, so a test can see which site was touched.
- */
 class World implements RolloutHost {
   readonly running = new Map<string, string>(SITES.map((s) => [s.slug, F0]));
-  readonly health = new Map<string, string>(SITES.map((s) => [s.slug, 'healthy']));
   readonly deploys: string[] = [];
-  badRelease = false;
-
   async status(slug: string): Promise<string> {
-    return `claimed-here=yes\nhealth=${this.health.get(slug) ?? 'none'}\nrunning=${this.running.get(slug) ?? 'unknown'}\n`;
+    return `health=healthy\nrunning=${this.running.get(slug) ?? 'unknown'}\n`;
   }
-
+  async prepare(): Promise<void> {}
   async deploy(slug: string, digest: string): Promise<void> {
     this.deploys.push(`${slug}:${digest === F1 ? 'new' : 'old'}`);
     this.running.set(slug, digest);
-    this.health.set(slug, this.badRelease && digest === F1 ? 'unhealthy' : 'healthy');
   }
 }
 
-/** A state store that keeps its records across calls, as the file store does across a restart. */
 class Store implements StateStore {
   readonly records: StateRecord[] = [];
   async readAll(): Promise<readonly StateRecord[]> {
@@ -60,121 +54,49 @@ class Store implements StateStore {
   }
 }
 
-/** One controller run's rollout pass at a given time, with its own log lines. */
-function passAt(world: World, store: Store, now: number, release: Release | null = RELEASE) {
+function passAt(world: World, store: Store, now: number, settings: RolloutSettings = SETTINGS) {
   const lines: string[] = [];
   const ports: RolloutPorts = {
     host: world,
     state: store,
     now: () => new Date(now).toISOString(),
-    newestRelease: async () => release,
+    newestRelease: async () => RELEASE,
     writerProblem: async () => undefined,
   };
-  return runLoggedRolloutPass({ now, sites: SITES, settings: SETTINGS }, ports, (l) =>
-    lines.push(l)
-  ).then((result) => ({ result, lines }));
+  return runLoggedRolloutPass({ now, sites: SITES, settings }, ports, (l) => lines.push(l)).then(
+    (result) => ({ result, lines })
+  );
 }
 
-function firstDeploys(store: Store): void {
-  for (const s of SITES) {
-    store.records.push({
-      at: new Date(T0 - 10_000).toISOString(),
-      approvalId: 'a',
-      event: 'complete',
-      key: `${s.tenantId}/first-deploy`,
-      inputDigest: 'x',
-    });
-  }
-}
-
-const decisions = (lines: readonly string[]): unknown[] =>
-  lines
-    .filter((l) => l.startsWith('{"rollout":'))
-    .map((l) => (JSON.parse(l) as { rollout: unknown }).rollout);
-
-describe('the rollout in the fake world', () => {
-  it('moves two sites in order on a good release, one wait between them', async () => {
+describe('the rollout in the fake world, through the logging wrapper', () => {
+  it('prints the host line and the counts on each pass, and moves site A first', async () => {
     const world = new World();
     const store = new Store();
-    firstDeploys(store);
-
+    for (const s of SITES) {
+      store.records.push({
+        at: new Date(T0 - 10_000).toISOString(),
+        approvalId: 'a',
+        event: 'complete',
+        key: `${s.tenantId}/first-deploy`,
+        inputDigest: 'x',
+      });
+    }
     const first = await passAt(world, store, T0);
-    expect(first.result).toMatchObject({ kind: 'moved', site: 'site-a', from: F0, digest: F1 });
-    // The second site is not touched while the first one waits.
-    const during = await passAt(world, store, T0 + 10);
-    expect(during.result).toMatchObject({ kind: 'wait', site: 'site-a' });
-    const waiting = await passAt(world, store, T0 + 20);
-    expect(waiting.result).toMatchObject({ kind: 'wait', site: 'site-a' });
     expect(world.deploys).toEqual(['site-a:new']);
-
-    const after = await passAt(world, store, T0 + WAIT + 30);
-    expect(after.result).toMatchObject({ kind: 'moved', site: 'site-b', from: F0, digest: F1 });
-    expect(world.deploys).toEqual(['site-a:new', 'site-b:new']);
-
-    const done = await passAt(world, store, T0 + WAIT + 40);
-    expect(done.result.kind).toBe('idle');
-    expect(world.deploys).toEqual(['site-a:new', 'site-b:new']);
-    expect(decisions(first.lines)).toContainEqual({
-      decision: 'move',
-      site: 'site-a',
-      from: F0,
-      to: F1,
-      why: 'next-in-order',
-    });
-    expect(JSON.parse(done.lines.at(-1) as string)).toEqual({
-      rollout_counts: { ...emptyCounts(), rollout_moves_total: 0 },
-    });
-  });
-
-  it('on a bad release the first site goes back, the second is never touched, the gauge says stopped, and a restart moves nothing', async () => {
-    const world = new World();
-    world.badRelease = true;
-    const store = new Store();
-    firstDeploys(store);
-
-    const moved = await passAt(world, store, T0);
-    expect(moved.result).toMatchObject({ kind: 'moved', site: 'site-a' });
-
-    const back = await passAt(world, store, T0 + 10);
-    expect(back.result).toMatchObject({ kind: 'sent-back', site: 'site-a', from: F1, digest: F0 });
-    expect(back.lines).toContain(
-      JSON.stringify({
-        rollout: {
-          decision: 'send-back',
-          site: 'site-a',
-          from: F1,
-          to: F0,
-          why: 'unhealthy-after-move',
-        },
-      })
+    expect(first.lines[0]).toBe(
+      `rollout state=moving reason=- moved=1 skipped=0 release=${F1.slice(0, 12)}`
     );
-
-    // The release is refused for site A from now on: the pass stops, and says so.
-    const stopped = await passAt(world, store, T0 + 20);
-    expect(stopped.result).toEqual({ kind: 'stop', reason: 'release-refused', site: null });
-    expect(JSON.parse(stopped.lines.at(-1) as string)).toEqual({
-      rollout_counts: {
-        rollout_moves_total: 0,
-        rollout_sent_back_total: 0,
-        rollout_stopped_total: { 'release-refused': 1 },
-        rollout_stopped: 1,
-      },
+    expect(JSON.parse(first.lines[1] as string)).toEqual({
+      rollout_counts: { ...emptyCounts(), rollout_moves_total: 1 },
     });
-
-    // A restart: a new run, the same records, the same host. Nothing moves.
-    const restarted = await passAt(world, store, T0 + 10_000);
-    expect(restarted.result).toEqual({ kind: 'stop', reason: 'release-refused', site: null });
-    expect(world.deploys).toEqual(['site-a:new', 'site-a:old']);
-    expect(world.running.get('site-b')).toBe(F0);
   });
 
-  it('does nothing and logs nothing it did not decide when the switch is off', async () => {
+  it('does nothing and prints nothing when the switch is off', async () => {
     const world = new World();
     const store = new Store();
     const lines: string[] = [];
-    const off: NextMoveSettings = { ...SETTINGS, enabled: false };
-    const result = await runLoggedRolloutPass(
-      { now: T0, sites: SITES, settings: off },
+    await runLoggedRolloutPass(
+      { now: T0, sites: SITES, settings: { ...SETTINGS, enabled: false } },
       {
         host: world,
         state: store,
@@ -184,9 +106,29 @@ describe('the rollout in the fake world', () => {
       },
       (l) => lines.push(l)
     );
-    expect(result.kind).toBe('idle');
+    expect(lines).toEqual([]);
     expect(world.deploys).toEqual([]);
     expect(store.records).toEqual([]);
+  });
+});
+
+describe('stateLine', () => {
+  it('prints the four words and the release in the form the host reads', () => {
+    expect(
+      stateLine({
+        state: 'stopped',
+        reason: 'deploy-failed',
+        site: 'a',
+        moved: 0,
+        skipped: [{ slug: 'b', reason: 'held' }],
+        release: F1,
+      })
+    ).toBe(
+      `rollout state=stopped reason=deploy-failed moved=0 skipped=1 release=${F1.slice(0, 12)}`
+    );
+    expect(
+      stateLine({ state: 'idle', reason: null, site: null, moved: 0, skipped: [], release: null })
+    ).toBe('rollout state=idle reason=- moved=0 skipped=0 release=-');
   });
 });
 
@@ -216,18 +158,17 @@ describe('resolveRolloutSites', () => {
       ['site-a', 'site-b']
     );
     expect(sites).toEqual([
-      { slug: 'site-a', tenantId: 'ta', firstDigest: F0 },
-      { slug: 'site-b', tenantId: 'tb', firstDigest: F0 },
+      { slug: 'site-a', tenantId: 'ta', status: 'ready', firstDigest: F0 },
+      { slug: 'site-b', tenantId: 'tb', status: 'ready', firstDigest: F0 },
     ]);
   });
 
-  it('refuses to start, by slug only, for a slug the register does not know', async () => {
-    const attempt = resolveRolloutSites(register([entry('site-a', 'ta', F0)]), [
+  it('marks a slug the register does not list as erased: it never refuses to start', async () => {
+    const sites = await resolveRolloutSites(register([entry('site-a', 'ta', F0)]), [
       'site-a',
       'ghost-site',
     ]);
-    await expect(attempt).rejects.toBeInstanceOf(RunConfigError);
-    await expect(attempt).rejects.toThrow('ghost-site');
+    expect(sites[1]).toEqual({ slug: 'ghost-site', tenantId: '', status: 'erased' });
   });
 });
 
@@ -262,6 +203,12 @@ describe('parseRolloutConfig', () => {
 });
 
 describe('sshRolloutHost', () => {
+  const emptyProofs: ProofObjectStore = {
+    list: async () => [],
+    size: async () => 0,
+    get: async () => Buffer.alloc(0),
+  };
+
   it('sends the status verb for a slug and deploys the tenant image by digest with the slot key', async () => {
     const sent: string[] = [];
     const transport: RolloutTransport = {
@@ -273,13 +220,36 @@ describe('sshRolloutHost', () => {
         sent.push(`deploy ${keyFile} ${user} ${image}`);
         return 0;
       },
+      prefetchWithProof: async () => {
+        sent.push('prefetch');
+        return { code: 0, stdout: '', stderr: '' };
+      },
     };
-    const host = sshRolloutHost(transport, { privateKeyPath: async (slot) => `/keys/${slot}` });
+    const host = sshRolloutHost(
+      transport,
+      { privateKeyPath: async (slot) => `/keys/${slot}` },
+      emptyProofs
+    );
     expect(await host.status('site-a')).toContain('health=healthy');
     await host.deploy('site-a', F1);
     expect(sent).toEqual([
       'status site-a',
       `deploy /keys/site-a ${DEPLOY_ACCOUNT} ${TENANT_IMAGE}@${F1}`,
     ]);
+  });
+
+  it('refuses to prepare a digest whose offline proof is missing, and asks the host nothing', async () => {
+    const sent: string[] = [];
+    const transport: RolloutTransport = {
+      send: async () => ({ code: 0, stdout: '', stderr: '' }),
+      deploy: async () => 0,
+      prefetchWithProof: async () => {
+        sent.push('prefetch');
+        return { code: 0, stdout: 'prefetch=done\n', stderr: '' };
+      },
+    };
+    const host = sshRolloutHost(transport, { privateKeyPath: async () => '/k' }, emptyProofs);
+    await expect(host.prepare('site-a', F1)).rejects.toThrow();
+    expect(sent).toEqual([]);
   });
 });

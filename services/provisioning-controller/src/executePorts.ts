@@ -69,7 +69,7 @@ export interface ImageMove {
   readonly to: string;
   /** When the release of `to` was released (epoch ms). */
   readonly releasedAt: number;
-  readonly result: 'started' | 'healthy' | 'sent-back';
+  readonly result: 'started' | 'healthy' | 'going-back' | 'sent-back';
 }
 
 /**

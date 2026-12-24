@@ -1,183 +1,211 @@
 /**
- * The rule that decides what happens next on one pass, when a new Ghost release exists: move a
- * site, wait, go back, stop, or do nothing. A pure function. It reads no clock, no database and no
- * network: the time is an input, and the same input always gives the same answer.
+ * The decided table for one pass of the unattended Ghost upgrade (workspace#6140). A pure
+ * function: no clock, no database, no network. The time and every reading are inputs, and the
+ * same input always gives the same decision.
  *
- * Sites are in their order; our own test site is first. One site moves at a time. The next site
- * moves only when every site before it runs the release, its wait has passed, and a fresh healthy
- * answer was given after the move. A site unhealthy after its move goes back once; the release is
- * then refused for every site until a newer release exists.
+ * "To" is the newest accepted release; "from" is the digest a move started from. Each listed site
+ * is read once per pass (what it runs, its health) and the history of its move comes from the
+ * step file. The rows of the table are the cases of `decide` below; `test/unit/rolloutTable.test.ts`
+ * holds one case per row.
  */
 
-export const HEALTH_STATES = ['healthy', 'unhealthy', 'unknown'] as const;
-export type HealthState = (typeof HEALTH_STATES)[number];
+export type HealthState = 'healthy' | 'unhealthy' | 'unknown';
 
-/** The last health answer a site gave, and when it gave it (epoch ms; null when none). */
-export interface HealthAnswer {
-  readonly state: HealthState;
-  readonly at: number | null;
+/** Trouble with a site's own status in the rollout: a hold, a tenant being changed, or erased. */
+export type TableStatus = 'ready' | 'held' | 'busy' | 'erased';
+
+/**
+ * A move not yet closed. `kind: 'move'`: the site runs `from` or `to`; `from` is the digest it
+ * started from. `kind: 'back'`: a go-back of the move `from` -> `to`; the site is to return to
+ * `from`. `at` is when the open step was written (epoch ms); `starts` counts the deploys of it.
+ */
+export interface OpenMove {
+  readonly kind: 'move' | 'back';
+  readonly from: string;
+  readonly to: string;
+  readonly releasedAt: number;
+  readonly at: number;
+  readonly starts: number;
 }
 
-export interface SiteState {
+export interface TableSite {
   readonly slug: string;
-  /** The image digest the site runs now. */
-  readonly digest: string;
-  /** The digest the site ran before its last move; null when there is none to go back to. */
-  readonly previousDigest: string | null;
-  /** When the site was last moved (epoch ms). A site never moved reads 0. */
-  readonly movedAt: number;
-  /** When the release of the digest the site runs was released (epoch ms). */
+  readonly status: TableStatus;
+  /** The digest the site runs, read this pass; null when it cannot be read. */
+  readonly running: string | null;
+  /** The health read this pass. */
+  readonly health: HealthState;
+  /** When the release of the digest it runs was released (epoch ms); 0 when no record says. */
   readonly runningReleasedAt: number;
-  readonly health: HealthAnswer;
-  /** An owner's hold: the controller never moves or sends back a held site. */
-  readonly held: boolean;
-  /** Digests this site was sent back from. The release of one of them is never tried again. */
-  readonly refusedDigests: readonly string[];
+  readonly open: OpenMove | null;
+  /** Digests refused for this site. */
+  readonly refused: readonly string[];
 }
 
-export interface Release {
+export interface TableRelease {
   readonly digest: string;
   readonly version: string;
-  /** When the release was released (epoch ms). */
   readonly releasedAt: number;
 }
 
-export interface NextMoveSettings {
-  /** The switch. Off means nothing to do, whatever the sites say. */
+export interface TableSettings {
+  /** The switch. Off means nothing to do. */
   readonly enabled: boolean;
-  /** How long each site runs after its move before the next site may move (ms). */
-  readonly waitMs: number;
-  /** The longest age of a health answer that still counts as fresh (ms). */
-  readonly maxHealthAgeMs: number;
+  /** How long an unhealthy move is given before it goes back (ms). */
+  readonly goBackAfterMs: number;
 }
 
-export interface NextMoveInput {
-  /** The time of this pass (epoch ms). */
+export interface DecideInput {
   readonly now: number;
-  /** The newest accepted release, or null when there is none. */
-  readonly release: Release | null;
-  readonly sites: readonly SiteState[];
-  readonly settings: NextMoveSettings;
+  readonly release: TableRelease | null;
+  /** The listed sites, in their order. */
+  readonly sites: readonly TableSite[];
+  readonly settings: TableSettings;
 }
 
-export const STOP_REASONS = [
-  'bad-settings',
-  'duplicate-site',
-  'held',
-  'release-refused',
-  'release-older-than-running',
-  'health-limit',
-  'no-previous-digest',
-] as const;
-export type StopReason = (typeof STOP_REASONS)[number];
+export type SkipReason =
+  | 'held'
+  | 'busy'
+  | 'erased'
+  | 'newer-release'
+  | 'sick-or-unknown'
+  | 'other-digest'
+  | 'proof-unavailable';
 
-/**
- * Exactly one of: nothing to do; move a site to a digest; wait until a time, for a site; go a site
- * back to its previous digest; stopped, with the reason (and the site it concerns, or null).
- */
-export type NextMove =
+export type StopReason = 'release-refused' | 'deploy-failed';
+
+export const DEPLOY_ATTEMPTS = 3;
+
+export type TableAction =
   | { readonly kind: 'nothing' }
-  | { readonly kind: 'move'; readonly site: string; readonly digest: string }
-  | { readonly kind: 'wait'; readonly site: string; readonly until: number }
-  | { readonly kind: 'back'; readonly site: string; readonly digest: string }
-  | { readonly kind: 'stop'; readonly reason: StopReason; readonly site: string | null };
+  | { readonly kind: 'wait'; readonly site: string }
+  | { readonly kind: 'move'; readonly site: string; readonly from: string; readonly digest: string }
+  | {
+      readonly kind: 'back';
+      readonly site: string;
+      readonly from: string;
+      readonly digest: string;
+      /** Whether the going-back step is written first (false when it was written before). */
+      readonly record: boolean;
+    };
 
-const NOTHING: NextMove = { kind: 'nothing' };
-
-function stop(reason: StopReason, site: string | null = null): NextMove {
-  return { kind: 'stop', reason, site };
+export interface Decision {
+  readonly stop: { readonly reason: StopReason; readonly site: string | null } | null;
+  readonly action: TableAction;
+  /** Moves closed this pass, each written first: healthy, or sent-back. */
+  readonly closes: readonly { readonly slug: string; readonly result: 'healthy' | 'sent-back' }[];
+  readonly skipped: readonly { readonly slug: string; readonly reason: SkipReason }[];
 }
 
-function validSettings(settings: NextMoveSettings): boolean {
-  return (
-    Number.isFinite(settings.waitMs) &&
-    settings.waitMs >= 0 &&
-    Number.isFinite(settings.maxHealthAgeMs) &&
-    settings.maxHealthAgeMs >= 0
-  );
-}
+const NOTHING: Decision = { stop: null, action: { kind: 'nothing' }, closes: [], skipped: [] };
 
-/** Unhealthy, and the answer is after this site's move: the one case that sends a site back. */
-function unhealthyAfterMove(site: SiteState): boolean {
-  return (
-    site.health.state === 'unhealthy' && site.health.at !== null && site.health.at >= site.movedAt
-  );
-}
-
-/**
- * Healthy, given after this site's move, no older than the limit, and not in the future. Unknown
- * and stale health are never healthy.
- */
-function freshHealthyAfterMove(site: SiteState, now: number, maxAgeMs: number): boolean {
-  const at = site.health.at;
-  return (
-    site.health.state === 'healthy' &&
-    at !== null &&
-    at >= site.movedAt &&
-    at <= now &&
-    now - at <= maxAgeMs
-  );
-}
-
-function goBack(site: SiteState, held: boolean): NextMove {
-  if (held) return stop('held', site.slug);
-  if (site.previousDigest === null || site.previousDigest === site.digest) {
-    return stop('no-previous-digest', site.slug);
-  }
-  return { kind: 'back', site: site.slug, digest: site.previousDigest };
-}
-
-/**
- * The answer for one pass. The checks run in this order, and the first that applies decides:
- * the switch; the settings; no sites; a repeated site; no release; a refused release; a release
- * older than a site runs; the sites already on the release (only a sick last site is acted on);
- * the next site held; the first site (it moves at once); then the site before the next one: back
- * when unhealthy after its move, wait while its wait runs, move when healthy fresh after its move,
- * else wait for the health limit and stop when that passes.
- */
-export function nextMove(input: NextMoveInput): NextMove {
+/** The decision for one pass. The table's rows, in the order a site is read. */
+export function decide(input: DecideInput): Decision {
   const { now, release, sites, settings } = input;
-  if (!settings.enabled) return NOTHING;
-  if (!validSettings(settings)) return stop('bad-settings');
-  if (sites.length === 0) return NOTHING;
+  if (!settings.enabled || release === null || sites.length === 0) return NOTHING;
 
-  const seen = new Set<string>();
+  const closes: { slug: string; result: 'healthy' | 'sent-back' }[] = [];
+  const skipped: { slug: string; reason: SkipReason }[] = [];
+  let stop: Decision['stop'] = null;
+  const setStop = (reason: StopReason, site: string | null): void => {
+    if (stop === null) stop = { reason, site };
+  };
+  let back: TableAction | null = null;
+  let redeploy: TableAction | null = null;
+  let waitSite: string | null = null;
+  let firstCandidate: { slug: string; running: string } | null = null;
+  let firstOpen: string | null = null;
+
+  if (sites.some((s) => s.refused.includes(release.digest))) setStop('release-refused', null);
+
   for (const site of sites) {
-    if (seen.has(site.slug)) return stop('duplicate-site', site.slug);
-    seen.add(site.slug);
+    if (site.status !== 'ready') {
+      skipped.push({
+        slug: site.slug,
+        reason: site.status === 'held' ? 'held' : site.status === 'busy' ? 'busy' : 'erased',
+      });
+      continue;
+    }
+    const open = site.open;
+    if (open === null) {
+      if (site.running === null) {
+        skipped.push({ slug: site.slug, reason: 'sick-or-unknown' });
+      } else if (site.running === release.digest) {
+        // Runs the release: nothing to do. A sickness later is monitoring's, never a go-back.
+      } else if (site.runningReleasedAt > release.releasedAt) {
+        skipped.push({ slug: site.slug, reason: 'newer-release' });
+      } else if (site.health !== 'healthy') {
+        skipped.push({ slug: site.slug, reason: 'sick-or-unknown' });
+      } else if (firstCandidate === null) {
+        firstCandidate = { slug: site.slug, running: site.running };
+      }
+      continue;
+    }
+
+    if (open.kind === 'back') {
+      // A go-back in progress: back to `from` on every pass, never forward. Stopped until a newer release.
+      setStop('release-refused', site.slug);
+      firstOpen ??= site.slug;
+      if (site.running === open.from) {
+        if (site.health === 'healthy') closes.push({ slug: site.slug, result: 'sent-back' });
+        else firstOpen = site.slug;
+        continue;
+      }
+      back ??= {
+        kind: 'back',
+        site: site.slug,
+        from: site.running ?? open.to,
+        digest: open.from,
+        record: false,
+      };
+      continue;
+    }
+
+    // An open move.
+    firstOpen ??= site.slug;
+    if (site.running === open.from) {
+      if (open.starts < DEPLOY_ATTEMPTS) {
+        redeploy ??= { kind: 'move', site: site.slug, from: open.from, digest: open.to };
+      } else {
+        setStop('deploy-failed', site.slug);
+      }
+      continue;
+    }
+    if (site.running === open.to || site.running === null) {
+      const readable = site.running !== null;
+      if (readable && site.health === 'healthy') {
+        closes.push({ slug: site.slug, result: 'healthy' });
+        continue;
+      }
+      if (now - open.at < settings.goBackAfterMs) {
+        waitSite ??= site.slug;
+        continue;
+      }
+      back ??= { kind: 'back', site: site.slug, from: open.to, digest: open.from, record: true };
+      setStop('release-refused', site.slug);
+      continue;
+    }
+    skipped.push({ slug: site.slug, reason: 'other-digest' });
   }
-  if (release === null) return NOTHING;
 
-  const target = release.digest;
-  if (sites.some((site) => site.refusedDigests.includes(target))) {
-    return stop('release-refused');
+  const remaining = sites.filter((s) => s.open !== null && !closes.some((c) => c.slug === s.slug));
+  const anyOpenLeft = remaining.length > 0;
+  if (anyOpenLeft && firstOpen === null) firstOpen = remaining[0]?.slug ?? null;
+
+  let action: TableAction = { kind: 'nothing' };
+  if (back !== null) {
+    action = back;
+  } else if (stop === null && redeploy !== null) {
+    action = redeploy;
+  } else if (waitSite !== null || (anyOpenLeft && firstCandidate !== null)) {
+    action = { kind: 'wait', site: waitSite ?? firstOpen ?? '' };
+  } else if (stop === null && firstCandidate !== null && !anyOpenLeft) {
+    action = {
+      kind: 'move',
+      site: firstCandidate.slug,
+      from: firstCandidate.running,
+      digest: release.digest,
+    };
   }
-  const older = sites.find((site) => release.releasedAt < site.runningReleasedAt);
-  if (older !== undefined) return stop('release-older-than-running', older.slug);
-
-  const next = sites.findIndex((site) => site.digest !== target);
-  if (next === -1) {
-    // Every site runs the release: nothing moves next. Only a sick last site goes back.
-    const last = sites[sites.length - 1];
-    if (last !== undefined && unhealthyAfterMove(last)) return goBack(last, last.held);
-    return NOTHING;
-  }
-
-  const moving = sites[next];
-  if (moving === undefined) return NOTHING;
-  if (moving.held) return stop('held', moving.slug);
-  if (next === 0) return { kind: 'move', site: moving.slug, digest: target };
-
-  const before = sites[next - 1];
-  if (before === undefined) return NOTHING;
-  if (unhealthyAfterMove(before)) return goBack(before, before.held);
-
-  const waitEnds = before.movedAt + settings.waitMs;
-  if (now < waitEnds) return { kind: 'wait', site: before.slug, until: waitEnds };
-  if (freshHealthyAfterMove(before, now, settings.maxHealthAgeMs)) {
-    return { kind: 'move', site: moving.slug, digest: target };
-  }
-  const limit = waitEnds + settings.maxHealthAgeMs;
-  if (now > limit) return stop('health-limit', before.slug);
-  return { kind: 'wait', site: before.slug, until: limit };
+  return { stop, action, closes, skipped };
 }

@@ -1,0 +1,275 @@
+import { describe, expect, it } from 'vitest';
+import {
+  decide,
+  type Decision,
+  type OpenMove,
+  type TableRelease,
+  type TableSettings,
+  type TableSite,
+} from '../../src/nextMove.js';
+
+/**
+ * The decided table (workspace#6140, the lead's note of 09:20Z 24 Dec), one case per row. "From"
+ * is what the move started from, "to" the newest release. Times are epoch ms; the limit is 100.
+ */
+
+const OLD = `sha256:${'a'.repeat(64)}`;
+const NEW = `sha256:${'b'.repeat(64)}`;
+const OTHER = `sha256:${'d'.repeat(64)}`;
+const OLDER_REFUSED = `sha256:${'c'.repeat(64)}`;
+const NOW = 1000;
+const RELEASE: TableRelease = { digest: NEW, version: '6.90.0', releasedAt: 100 };
+const SETTINGS: TableSettings = { enabled: true, goBackAfterMs: 100 };
+
+function site(slug: string, over: Partial<TableSite> = {}): TableSite {
+  return {
+    slug,
+    status: 'ready',
+    running: OLD,
+    health: 'healthy',
+    runningReleasedAt: 50,
+    open: null,
+    refused: [],
+    ...over,
+  };
+}
+
+/** A site that runs the release. */
+function onNew(slug: string, over: Partial<TableSite> = {}): TableSite {
+  return site(slug, { running: NEW, runningReleasedAt: 100, ...over });
+}
+
+function move(over: Partial<OpenMove> = {}): OpenMove {
+  return { kind: 'move', from: OLD, to: NEW, releasedAt: 100, at: 900, starts: 1, ...over };
+}
+
+function pass(sites: TableSite[], settings: TableSettings = SETTINGS): Decision {
+  return decide({ now: NOW, release: RELEASE, sites, settings });
+}
+
+interface Row {
+  readonly row: string;
+  readonly decision: () => Decision;
+  readonly expected: Partial<Decision>;
+}
+
+const ROWS: Row[] = [
+  {
+    row: 'runs the release, healthy, nothing open: nothing to close; the next site may move',
+    decision: () => pass([onNew('a'), site('b')]),
+    expected: {
+      stop: null,
+      closes: [],
+      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
+    },
+  },
+  {
+    row: 'runs the release, healthy, move open: written healthy, then the next site moves',
+    decision: () => pass([onNew('a', { open: move() }), site('b')]),
+    expected: {
+      stop: null,
+      closes: [{ slug: 'a', result: 'healthy' }],
+      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
+    },
+  },
+  {
+    row: 'runs a release newer than this one: skipped, the others go on',
+    decision: () => pass([site('a', { runningReleasedAt: 200 }), site('b')]),
+    expected: {
+      stop: null,
+      skipped: [{ slug: 'a', reason: 'newer-release' }],
+      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
+    },
+  },
+  {
+    row: 'older, healthy, no move open: moves',
+    decision: () => pass([site('a')]),
+    expected: { stop: null, action: { kind: 'move', site: 'a', from: OLD, digest: NEW } },
+  },
+  {
+    row: 'older, healthy, but another site has a move open: waits on that site',
+    decision: () => pass([onNew('x', { health: 'unhealthy', open: move({ at: 990 }) }), site('a')]),
+    expected: { stop: null, action: { kind: 'wait', site: 'x' } },
+  },
+  {
+    row: 'older, unhealthy, nothing open: skipped before any move, the next site moves',
+    decision: () => pass([site('a', { health: 'unhealthy' }), site('b')]),
+    expected: {
+      stop: null,
+      skipped: [{ slug: 'a', reason: 'sick-or-unknown' }],
+      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
+    },
+  },
+  {
+    row: 'older, unknown health, nothing open: skipped, the next site moves',
+    decision: () => pass([site('a', { health: 'unknown' }), site('b')]),
+    expected: {
+      stop: null,
+      skipped: [{ slug: 'a', reason: 'sick-or-unknown' }],
+      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
+    },
+  },
+  {
+    row: 'held: skipped, the next site moves',
+    decision: () => pass([site('a', { status: 'held' }), site('b')]),
+    expected: {
+      stop: null,
+      skipped: [{ slug: 'a', reason: 'held' }],
+      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
+    },
+  },
+  {
+    row: 'being created, moved or erased: skipped, the next site moves',
+    decision: () => pass([site('a', { status: 'busy' }), site('b')]),
+    expected: {
+      stop: null,
+      skipped: [{ slug: 'a', reason: 'busy' }],
+      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
+    },
+  },
+  {
+    row: 'erased (or a slug the register no longer lists): skipped, the next site moves',
+    decision: () => pass([site('a', { status: 'erased' }), site('b')]),
+    expected: {
+      stop: null,
+      skipped: [{ slug: 'a', reason: 'erased' }],
+      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
+    },
+  },
+  {
+    row: 'cannot be read, nothing open: skipped, the next site moves',
+    decision: () => pass([site('a', { running: null, health: 'unknown' }), site('b')]),
+    expected: {
+      stop: null,
+      skipped: [{ slug: 'a', reason: 'sick-or-unknown' }],
+      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
+    },
+  },
+  {
+    row: 'the first healthy older site in order moves, after held and sick ones',
+    decision: () =>
+      pass([site('a', { status: 'held' }), site('b', { health: 'unknown' }), site('c'), site('d')]),
+    expected: { stop: null, action: { kind: 'move', site: 'c', from: OLD, digest: NEW } },
+  },
+  {
+    row: 'move open, runs from (deploy failed or stopped before it): the same deploy again',
+    decision: () => pass([site('a', { open: move({ starts: 1 }) }), site('b')]),
+    expected: { stop: null, action: { kind: 'move', site: 'a', from: OLD, digest: NEW } },
+  },
+  {
+    row: 'move open, runs from, second start: the same deploy again',
+    decision: () => pass([site('a', { open: move({ starts: 2 }) }), site('b')]),
+    expected: { stop: null, action: { kind: 'move', site: 'a', from: OLD, digest: NEW } },
+  },
+  {
+    row: 'move open, runs from, third start done: stopped deploy-failed, the release not blamed',
+    decision: () => pass([site('a', { open: move({ starts: 3 }) }), site('b')]),
+    expected: {
+      stop: { reason: 'deploy-failed', site: 'a' },
+      action: { kind: 'wait', site: 'a' },
+    },
+  },
+  {
+    row: 'move open, runs to, not healthy, under the limit: waits, nothing else moves',
+    decision: () => pass([onNew('a', { health: 'unhealthy', open: move({ at: 950 }) }), site('b')]),
+    expected: { stop: null, action: { kind: 'wait', site: 'a' } },
+  },
+  {
+    row: 'move open, runs to, not healthy past the limit: goes back, written first; release refused',
+    decision: () => pass([onNew('a', { health: 'unhealthy', open: move({ at: 800 }) }), site('b')]),
+    expected: {
+      stop: { reason: 'release-refused', site: 'a' },
+      action: { kind: 'back', site: 'a', from: NEW, digest: OLD, record: true },
+    },
+  },
+  {
+    row: 'going back open, runs to: goes back again, no new record, stopped',
+    decision: () =>
+      pass([onNew('a', { health: 'unhealthy', open: move({ kind: 'back', at: 800 }) }), site('b')]),
+    expected: {
+      stop: { reason: 'release-refused', site: 'a' },
+      action: { kind: 'back', site: 'a', from: NEW, digest: OLD, record: false },
+    },
+  },
+  {
+    row: 'going back open, nothing readable: goes back again, stopped, never forward',
+    decision: () =>
+      pass([
+        site('a', { running: null, health: 'unknown', open: move({ kind: 'back', at: 800 }) }),
+        site('b'),
+      ]),
+    expected: {
+      stop: { reason: 'release-refused', site: 'a' },
+      action: { kind: 'back', site: 'a', from: NEW, digest: OLD, record: false },
+    },
+  },
+  {
+    row: 'going back open, runs from and healthy: written sent-back, stopped',
+    decision: () => pass([site('a', { open: move({ kind: 'back', at: 800 }) }), site('b')]),
+    expected: {
+      stop: { reason: 'release-refused', site: 'a' },
+      closes: [{ slug: 'a', result: 'sent-back' }],
+      action: { kind: 'nothing' },
+    },
+  },
+  {
+    row: 'move open, cannot be read, under the limit: waits',
+    decision: () =>
+      pass([site('a', { running: null, health: 'unknown', open: move({ at: 950 }) }), site('b')]),
+    expected: { stop: null, action: { kind: 'wait', site: 'a' } },
+  },
+  {
+    row: 'move open, cannot be read, past the limit: treated as not healthy, goes back',
+    decision: () =>
+      pass([site('a', { running: null, health: 'unknown', open: move({ at: 800 }) }), site('b')]),
+    expected: {
+      stop: { reason: 'release-refused', site: 'a' },
+      action: { kind: 'back', site: 'a', from: NEW, digest: OLD, record: true },
+    },
+  },
+  {
+    row: 'a site refused this release for any site: stopped, nothing moves',
+    decision: () => pass([site('a', { refused: [NEW] }), site('b')]),
+    expected: { stop: { reason: 'release-refused', site: null }, action: { kind: 'nothing' } },
+  },
+  {
+    row: 'an older refusal does not refuse a newer release',
+    decision: () => pass([site('a', { refused: [OLDER_REFUSED] })]),
+    expected: { stop: null, action: { kind: 'move', site: 'a', from: OLD, digest: NEW } },
+  },
+  {
+    row: "runs a digest that is neither the open move's from nor to: skipped, not blamed",
+    decision: () =>
+      pass([site('a', { running: OTHER, runningReleasedAt: 0, open: move() }), site('b')]),
+    expected: { stop: null, skipped: [{ slug: 'a', reason: 'other-digest' }] },
+  },
+  {
+    row: 'the switch is off: nothing, whatever the sites say',
+    decision: () => pass([site('a')], { ...SETTINGS, enabled: false }),
+    expected: { stop: null, action: { kind: 'nothing' } },
+  },
+  {
+    row: 'every site runs the release and is healthy: nothing',
+    decision: () => pass([onNew('a'), onNew('b')]),
+    expected: { stop: null, action: { kind: 'nothing' } },
+  },
+];
+
+describe('the decided table: one case per row', () => {
+  it.each(ROWS.map((r) => [r.row, r] as const))('%s', (_name, r) => {
+    expect(r.decision()).toMatchObject(r.expected);
+  });
+});
+
+describe('the decided table: rows that need the whole decision', () => {
+  it('a closed healthy move is never taken back a week later', () => {
+    const d = pass([onNew('a', { health: 'unhealthy', open: null }), site('b')]);
+    expect(d.action.kind).not.toBe('back');
+    expect(d.stop).toBeNull();
+  });
+
+  it('is deterministic: the same input gives the same decision', () => {
+    const sites = [onNew('a', { open: move() }), site('b')];
+    expect(pass(sites)).toEqual(pass(sites));
+  });
+});

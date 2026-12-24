@@ -1,10 +1,9 @@
 import type { StateStore } from './executePorts.js';
 import type { RegisterEntry, TenantRegisterReader } from './ports.js';
-import { RunConfigError } from './runConfig.js';
-import type { ProofObjectStore } from './offlineProof.js';
+import { readOfflineProof, type OfflineProof, type ProofObjectStore } from './offlineProof.js';
 import { readNewestRelease } from './releaseSource.js';
 import type { KeyObject } from 'node:crypto';
-import type { NextMoveSettings, Release } from './nextMove.js';
+import type { TableRelease } from './nextMove.js';
 import { DEPLOY_ACCOUNT, TENANT_IMAGE } from './slotDeployHost.js';
 import type { SlotKeys } from './slotKeys.js';
 import type { SshEntryReply } from './sshEntryTransport.js';
@@ -13,6 +12,7 @@ import {
   type RolloutHost,
   type RolloutPorts,
   type RolloutResult,
+  type RolloutSettings,
   type RolloutSite,
 } from './siteRollout.js';
 
@@ -30,25 +30,21 @@ export interface ListableRegister extends TenantRegisterReader {
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 
 /**
- * The sites in their configured order. A slug the register does not know refuses to start: the
- * error names the slugs, never a tenant's id or name.
+ * The sites in their configured order. A slug the register does not list is an erased site: it is
+ * skipped by the rule, and never stops the controller. Only a site the register lists can move.
  */
 export async function resolveRolloutSites(
   register: ListableRegister,
   slugs: readonly string[]
 ): Promise<RolloutSite[]> {
   const entries = await register.list();
-  const unknown = slugs.filter((slug) => !entries.some((e) => e.slug === slug));
-  if (unknown.length > 0) {
-    throw new RunConfigError([
-      `rollout.sites names a slug the register does not know: ${unknown.join(', ')}`,
-    ]);
-  }
   return slugs.map((slug) => {
-    const entry = entries.find((e) => e.slug === slug) as RegisterEntry;
+    const entry = entries.find((e) => e.slug === slug);
+    if (entry === undefined) return { slug, tenantId: '', status: 'erased' };
     return {
       slug,
       tenantId: entry.tenantId,
+      status: 'ready',
       ...(entry.imageDigest !== undefined && { firstDigest: entry.imageDigest }),
     };
   });
@@ -58,6 +54,7 @@ export async function resolveRolloutSites(
 export interface RolloutTransport {
   send(verb: string, slug: string): Promise<SshEntryReply>;
   deploy(keyFile: string, user: string, image: string): Promise<number>;
+  prefetchWithProof(slot: string, image: string, proof: OfflineProof): Promise<SshEntryReply>;
 }
 
 /**
@@ -65,11 +62,39 @@ export interface RolloutTransport {
  * lines are read by the pass). `deploy` is the slot's own forced deploy command with the tenant
  * image pinned by digest; it is the same call the first deploy makes.
  */
+/** Trouble with the rollout's own settings or files, named by one word: the pass stops with it. */
+export class RolloutSettingsProblem extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
+
+/** The result when the rollout's settings could not be used at all: stopped, the controller goes on. */
+export const STOPPED_SETTINGS: RolloutResult = {
+  state: 'stopped',
+  reason: 'rollout-settings',
+  site: null,
+  moved: 0,
+  skipped: [],
+  release: null,
+};
+
 export function sshRolloutHost(
   transport: RolloutTransport,
-  keys: Pick<SlotKeys, 'privateKeyPath'>
+  keys: Pick<SlotKeys, 'privateKeyPath'>,
+  proofs: ProofObjectStore
 ): RolloutHost {
   return {
+    async prepare(slug: string, digest: string): Promise<void> {
+      if (!DIGEST.test(digest)) throw new Error('the digest is not sha256 with 64 hex digits');
+      const proof = await readOfflineProof(proofs, digest);
+      const reply = await transport.prefetchWithProof(slug, `${TENANT_IMAGE}@${digest}`, proof);
+      const lines = reply.stdout.split('\n').map((line) => line.replace(/\r$/, ''));
+      const passed = lines.includes(`attestation=pass digest=${digest}`);
+      if (reply.code !== 0 || !lines.includes('prefetch=done') || !passed) {
+        throw new Error(`the offline proof was not confirmed (exit ${String(reply.code)})`);
+      }
+    },
     async status(slug: string): Promise<string> {
       const reply = await transport.send('status', slug);
       if (reply.code !== 0) throw new Error(`status failed (exit ${String(reply.code)})`);
@@ -89,7 +114,7 @@ export function newestReleaseFrom(
   store: ProofObjectStore,
   trustedKeys: readonly KeyObject[],
   now: () => string
-): () => Promise<Release | null> {
+): () => Promise<TableRelease | null> {
   return async () => {
     const reading = await readNewestRelease({ store, trustedKeys, now: new Date(now()) });
     if (reading.kind !== 'offer') return null;
@@ -104,7 +129,7 @@ export function newestReleaseFrom(
 /** The counters one pass adds to, as its log line. They start at zero each run: a log reader sums them. */
 export interface RolloutCounts {
   rollout_moves_total: number;
-  rollout_sent_back_total: number;
+  rollout_skipped_total: number;
   rollout_stopped_total: Record<string, number>;
   /** 1 when this pass stopped, 0 otherwise. */
   rollout_stopped: 0 | 1;
@@ -113,71 +138,43 @@ export interface RolloutCounts {
 export function emptyCounts(): RolloutCounts {
   return {
     rollout_moves_total: 0,
-    rollout_sent_back_total: 0,
+    rollout_skipped_total: 0,
     rollout_stopped_total: {},
     rollout_stopped: 0,
   };
 }
 
-/**
- * One decision as one JSON line: the site, the digests it moved from and to, and why. Digests are
- * `sha256:` values; the only name in a line is the site's slug.
- */
-export function decisionLine(result: RolloutResult): string {
-  switch (result.kind) {
-    case 'idle':
-      return JSON.stringify({ rollout: { decision: 'idle', why: 'nothing-to-move' } });
-    case 'wait':
-      return JSON.stringify({
-        rollout: { decision: 'wait', site: result.site, why: 'waiting-for-health' },
-      });
-    case 'moved':
-      return JSON.stringify({
-        rollout: {
-          decision: 'move',
-          site: result.site,
-          from: result.from,
-          to: result.digest,
-          why: 'next-in-order',
-        },
-      });
-    case 'sent-back':
-      return JSON.stringify({
-        rollout: {
-          decision: 'send-back',
-          site: result.site,
-          from: result.from,
-          to: result.digest,
-          why: 'unhealthy-after-move',
-        },
-      });
-    case 'stop':
-      return JSON.stringify({
-        rollout: { decision: 'stop', site: result.site, why: result.reason },
-      });
-  }
-}
-
 /** Adds one pass's result to the counts. A stop sets the gauge; any other result clears it. */
 export function countResult(counts: RolloutCounts, result: RolloutResult): void {
-  counts.rollout_stopped = result.kind === 'stop' ? 1 : 0;
-  if (result.kind === 'moved') counts.rollout_moves_total += 1;
-  if (result.kind === 'sent-back') counts.rollout_sent_back_total += 1;
-  if (result.kind === 'stop') {
+  counts.rollout_stopped = result.state === 'stopped' ? 1 : 0;
+  counts.rollout_moves_total += result.moved;
+  counts.rollout_skipped_total += result.skipped.length;
+  if (result.state === 'stopped' && result.reason !== null) {
     counts.rollout_stopped_total[result.reason] =
       (counts.rollout_stopped_total[result.reason] ?? 0) + 1;
   }
 }
 
 /**
- * One pass, logged: a decision line, then the pass's counts as one line. A pass that throws is a
- * stop for reason `pass-error`, never an unhandled error in the run.
+ * The one line the host reads on each pass, exactly as the note decided:
+ * `rollout state=<idle|moving|stopped> reason=<word or -> moved=<n> skipped=<n> release=<12 or ->`.
+ * The release is the first 12 characters of its digest; no tenant name is printed.
+ */
+export function stateLine(result: RolloutResult): string {
+  const release = result.release === null ? '-' : result.release.slice(0, 12);
+  return `rollout state=${result.state} reason=${result.reason ?? '-'} moved=${String(result.moved)} skipped=${String(result.skipped.length)} release=${release}`;
+}
+
+/**
+ * One pass, logged: the host line, then the pass's counts as one JSON line. A pass that throws is a
+ * stop for reason `pass-error`, never an unhandled error in the run. With the rollout off nothing is
+ * printed and nothing is read.
  */
 export async function runLoggedRolloutPass(
   input: {
     readonly now: number;
     readonly sites: readonly RolloutSite[];
-    readonly settings: NextMoveSettings;
+    readonly settings: RolloutSettings;
   },
   ports: RolloutPorts,
   write: (line: string) => void
@@ -186,12 +183,15 @@ export async function runLoggedRolloutPass(
   let result: RolloutResult;
   try {
     result = await runRolloutPass(input, ports);
-  } catch {
-    result = { kind: 'stop', reason: 'pass-error', site: null };
+  } catch (e) {
+    const reason = e instanceof RolloutSettingsProblem ? e.reason : 'pass-error';
+    result = { state: 'stopped', reason, site: null, moved: 0, skipped: [], release: null };
   }
   countResult(counts, result);
-  write(decisionLine(result));
-  write(JSON.stringify({ rollout_counts: counts }));
+  if (input.settings.enabled) {
+    write(stateLine(result));
+    write(JSON.stringify({ rollout_counts: counts }));
+  }
   return result;
 }
 
@@ -200,7 +200,7 @@ export function rolloutPorts(input: {
   readonly host: RolloutHost;
   readonly state: StateStore;
   readonly now: () => string;
-  readonly newestRelease: () => Promise<Release | null>;
+  readonly newestRelease: () => Promise<TableRelease | null>;
   readonly stateFileProblem: () => Promise<string | undefined>;
 }): RolloutPorts {
   return {
@@ -212,10 +212,13 @@ export function rolloutPorts(input: {
   };
 }
 
-/** The settings a switched-on rollout gives the rule. */
-export function rolloutSettings(config: {
-  readonly waitMs: number;
-  readonly maxHealthAgeMs: number;
-}): NextMoveSettings {
-  return { enabled: true, waitMs: config.waitMs, maxHealthAgeMs: config.maxHealthAgeMs };
+/**
+ * The settings a switched-on rollout gives the table. The two timings in the configuration are read
+ * and kept; the table takes one timing: how long an unhealthy move is given before it goes back.
+ */
+export function rolloutSettings(config: { readonly goBackAfterMs: number }): RolloutSettings {
+  return { enabled: true, goBackAfterMs: config.goBackAfterMs };
 }
+
+/** How long an unhealthy move is given before it goes back (the note's 20 minutes). */
+export const GO_BACK_AFTER_MS = 20 * 60 * 1000;

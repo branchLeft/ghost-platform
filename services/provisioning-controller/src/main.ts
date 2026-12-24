@@ -61,15 +61,18 @@ import {
 } from './sshEntryTransport.js';
 import { stateFileWriterProblem, type RolloutSite } from './siteRollout.js';
 import {
+  GO_BACK_AFTER_MS,
   newestReleaseFrom,
   resolveRolloutSites,
   rolloutSettings,
+  RolloutSettingsProblem,
   runLoggedRolloutPass,
+  STOPPED_SETTINGS,
   sshRolloutHost,
+  stateLine,
   type ListableRegister,
 } from './rolloutWiring.js';
-import type { RolloutPorts } from './siteRollout.js';
-import type { NextMoveSettings } from './nextMove.js';
+import type { RolloutPorts, RolloutSettings } from './siteRollout.js';
 
 /** What the caller sees: 0 the run is complete, 1 it stopped, 2 the approval refused it, 3 bad input, 4 anything else. */
 export const EXIT = { complete: 0, stopped: 1, refused: 2, usage: 3, failed: 4 } as const;
@@ -102,7 +105,7 @@ const MESSAGE_LIMIT = 300;
 /** What a switched-on rollout pass needs, built once at start-up and used only after a complete onboarding. */
 interface RolloutRun {
   readonly sites: readonly RolloutSite[];
-  readonly settings: NextMoveSettings;
+  readonly settings: RolloutSettings;
   readonly ports: RolloutPorts;
 }
 
@@ -121,17 +124,23 @@ async function rolloutRunFor(
   const ssh = config.sshEntry as SshEntryConfig;
   const releaseRecord = ssh.releaseRecord as ReleaseRecordSettings;
   const sites = await resolveRolloutSites(register, rollout.sites);
-  const trustedKeys = await loadTrustedKeys(releaseRecord.trustedKeysFile);
   const keys = new FileSlotKeys(join(dirname(config.stateFile), 'slot-keys'));
   const now = (): string => new Date().toISOString();
+  const proofs = new AwsCliProofStore(releaseRecord.store);
+  // A key file that cannot be read stops the rollout's pass with a reason; the controller goes on.
+  const trustedKeys = await loadTrustedKeys(releaseRecord.trustedKeysFile).catch(() => undefined);
+  const newest = newestReleaseFrom(proofs, trustedKeys ?? [], now);
   return {
     sites,
-    settings: rolloutSettings(rollout),
+    settings: rolloutSettings({ goBackAfterMs: GO_BACK_AFTER_MS }),
     ports: {
-      host: sshRolloutHost(new SshEntryTransport(ssh, env), keys),
+      host: sshRolloutHost(new SshEntryTransport(ssh, env), keys, proofs),
       state,
       now,
-      newestRelease: newestReleaseFrom(new AwsCliProofStore(releaseRecord.store), trustedKeys, now),
+      newestRelease: async () => {
+        if (trustedKeys === undefined) throw new RolloutSettingsProblem('trusted-keys-unreadable');
+        return newest();
+      },
       writerProblem: () => stateFileWriterProblem(config.stateFile, rollout.controllerUid),
     },
   };
@@ -352,6 +361,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   let options: RunOptions;
   let database: OpenedPool | undefined;
   let rollout: RolloutRun | undefined;
+  let rolloutSettingsProblem = false;
   try {
     const config = parseRunConfig(await readTrustedJson(configPath));
     // The files unless the configuration switched to the database, so nothing changes until it is.
@@ -381,13 +391,18 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     );
     // The site rollout is off unless the configuration switches it on; then nothing of it is built otherwise.
     if (config.rollout !== undefined) {
-      rollout = await rolloutRunFor(
-        config,
-        config.rollout,
-        listable,
-        state,
-        childEnvironment(io.env)
-      );
+      try {
+        rollout = await rolloutRunFor(
+          config,
+          config.rollout,
+          listable,
+          state,
+          childEnvironment(io.env)
+        );
+      } catch {
+        // The rollout's own settings are unusable: its pass stops with a reason; the controller goes on.
+        rolloutSettingsProblem = true;
+      }
     }
     // The promotion is off unless the configuration says so, and then nothing of it is built.
     if (config.promotion !== undefined) {
@@ -442,6 +457,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         rollout.ports,
         io.stderr
       );
+    } else if (rolloutSettingsProblem && result.status === 'complete') {
+      io.stderr(stateLine(STOPPED_SETTINGS));
     }
     return result.status === 'complete' ? EXIT.complete : EXIT.stopped;
   } catch (e) {
