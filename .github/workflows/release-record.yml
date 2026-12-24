@@ -24,11 +24,13 @@ name: Release record
 # store-proof (a dispatch with store-proof: true) is a second, proof-only path for an image whose
 # release wrote no record, such as a consent route. It stores the attestation objects of the images
 # it is given, and nothing else: no promotion attestation, no signature, no record.
-#   proof-accept   checks each image's build attestation on main, then fetches and verifies the
-#                  objects offline. Holds no secret.
+#   proof-accept   accepts exactly one image, ghost-tenant; checks its build attestation on main, reads
+#                  the version from the image's own config, and must find it to be this release; then
+#                  fetches and verifies the objects offline. Holds no secret.
 #   proof-publish  holds the bucket key, with the same permissions and secrets as the record's publish
-#                  job. It verifies the objects offline again, and a failed check writes nothing; then it
-#                  stores them as publish does. A name is the sha256 of its bytes, so a write again is harmless.
+#                  job. It refuses if a release record already stands at this version and image (read at its
+#                  public address, with no credential), verifies the objects offline again, and a failed check
+#                  writes nothing; then it stores them as publish does. A name is the sha256 of its bytes.
 # `accept` and the record's jobs do not run in that mode, and the proof jobs do not run otherwise.
 
 # The secrets and variables live on two environments, each limited to main:
@@ -271,6 +273,17 @@ jobs:
           python3 services/release-record/attestation/offline_bundle.py fetch --dir "$RUNNER_TEMP/attestations" "${args[@]}"
           python3 services/release-record/attestation/offline_bundle.py verify --dir "$RUNNER_TEMP/attestations" "${args[@]}"
 
+      # The version the image's own config carries must be the one asked for, and only ghost-tenant is
+      # accepted. The config is read from the signed digest with the registry call this job already makes;
+      # nothing is run from the image. A refusal here stops the job before anything is kept or stored.
+      - name: Check the image's own config carries this Ghost version
+        shell: bash
+        run: |
+          args=()
+          for entry in $IMAGES; do args+=(--image "$entry"); done
+          docker buildx imagetools inspect --format '{{json .Image}}' "ghcr.io/branchleft/ghost-tenant@${IMAGES#ghost-tenant=}" > "$RUNNER_TEMP/config.json"
+          python3 services/release-record/attestation/offline_bundle.py config-check --ghost-version "$GHOST_VERSION" --config "$RUNNER_TEMP/config.json" "${args[@]}"
+
       - name: Keep the attestation objects
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -314,6 +327,18 @@ jobs:
           args=()
           for entry in $IMAGES; do args+=(--image "$entry"); done
           python3 services/release-record/attestation/offline_bundle.py plan --dir "$RUNNER_TEMP/attestations" --ghost-version "$GHOST_VERSION" "${args[@]}" > "$RUNNER_TEMP/proof-plan.tsv"
+
+      # No release record may already stand for this version and image: an index written beside one
+      # could name what the record does not. The record's public address is read with no credential.
+      - name: Refuse when a release record already exists for this version and image
+        shell: bash
+        env:
+          S3_ENDPOINT: ${{ vars.RELEASE_RECORD_S3_ENDPOINT }}
+          S3_BUCKET: ${{ vars.RELEASE_RECORD_S3_BUCKET }}
+        run: |
+          args=()
+          for entry in $IMAGES; do args+=(--image "$entry"); done
+          python3 services/release-record/attestation/offline_bundle.py record-absent --ghost-version "$GHOST_VERSION" --endpoint "$S3_ENDPOINT" --bucket "$S3_BUCKET" "${args[@]}"
 
       # The same store as the record's publish job: each object is named by the sha256 of its bytes, so
       # a write again writes the same bytes. A failed offline check above stops the job before this.

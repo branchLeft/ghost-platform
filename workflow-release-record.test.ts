@@ -31,6 +31,15 @@ function triggers(workflow: string): string[] {
   return names;
 }
 
+// Every job in the workflow, by name, with its own text.
+function jobsOf(workflow: string): Array<[string, string]> {
+  const jobsAt = workflow.indexOf('\njobs:');
+  const names = [...workflow.slice(jobsAt + 1).matchAll(/^ {2}([a-z][\w-]*):\n/gm)].map(
+    (m) => m[1] ?? ''
+  );
+  return names.map((name) => [name, jobBlock(workflow, name)]);
+}
+
 // Each way the workflow can drift, as a named problem; none for a sound one.
 export function problems(workflow: string): string[] {
   const found: string[] = [];
@@ -50,15 +59,12 @@ export function problems(workflow: string): string[] {
   if (!/cancel-in-progress: false/.test(workflow)) {
     found.push('a second dispatch must never cancel a run midway through writing');
   }
-  for (const [name, job] of [
-    ['accept', accept],
-    ['sign', sign],
-    ['publish', publish],
-  ] as const) {
+  // Every job, the proof jobs included: each refuses any ref but main, and each checkout keeps no token.
+  for (const [name, job] of jobsOf(workflow)) {
     if (!/\$GITHUB_REF" != "refs\/heads\/main"/.test(job)) {
       found.push(`${name} must refuse any ref other than main`);
     }
-    if (!/persist-credentials: false/.test(job))
+    if (/actions\/checkout/.test(job) && !/persist-credentials: false/.test(job))
       found.push(`${name} checkout must not keep its token`);
   }
 
@@ -143,6 +149,27 @@ export function problems(workflow: string): string[] {
   if (!/offline_bundle\.py verify/.test(proofAccept)) {
     found.push('proof-accept must verify the objects offline');
   }
+  // The image's own config must carry the asked-for version, and only ghost-tenant may be stored: the
+  // check runs in proof-accept, before the objects are kept, and the no-record check runs in
+  // proof-publish, before any write, with no credential.
+  const configCheck = proofAccept.indexOf('offline_bundle.py config-check');
+  if (configCheck === -1 || configCheck > proofAccept.indexOf('name: proof-objects')) {
+    found.push('proof-accept must check the image config version before it keeps the objects');
+  }
+  if (/offline_bundle\.py config-check[^\n]*(\|\||;|&)/.test(proofAccept)) {
+    found.push('the config version check may not be softened');
+  }
+  const recordAbsent = proofPublish.indexOf('offline_bundle.py record-absent');
+  if (recordAbsent === -1 || recordAbsent > proofPublish.indexOf('offline_bundle.py publish ')) {
+    found.push('proof-publish must refuse an existing release record before it writes');
+  }
+  if (/offline_bundle\.py record-absent[^\n]*(\|\||;|&)/.test(proofPublish)) {
+    found.push('the release record check may not be softened');
+  }
+  if (/vars\.RELEASE_RECORD_S3_(ENDPOINT|BUCKET)/.test(proofAccept)) {
+    found.push('proof-accept reads no record variable: the record check runs in proof-publish');
+  }
+
   // The proof path checks offline before it stores, and a failed check stops the job before any write.
   const planned = proofPublish.indexOf('offline_bundle.py plan');
   const stored = proofPublish.indexOf('offline_bundle.py publish');
@@ -195,19 +222,22 @@ export function problems(workflow: string): string[] {
   }
   // That step must run every time and must fail the job when it fails: a continue-on-error of any
   // value or an if: of any kind lets a tenant image nobody built on main through to the signature.
-  const buildStep = accept
-    .split(/^(?= {6}- )/m)
-    .find((s) => s.includes('verify-image-attestation.sh'));
-  if (buildStep !== undefined) {
-    if (/continue-on-error/.test(buildStep)) {
-      found.push('the build attestation step must not set continue-on-error');
+  // Over every job: a job that sets continue-on-error, or a build check that is skipped or waved through.
+  for (const [name, job] of jobsOf(workflow)) {
+    if (/^ {4}continue-on-error\s*:/m.test(job)) {
+      found.push(`${name} job must not set continue-on-error`);
     }
-    if (/^\s*(- )?if\s*:/m.test(buildStep)) {
-      found.push('the build attestation step must not carry an if');
+    const buildStep = job
+      .split(/^(?= {6}- )/m)
+      .find((s) => s.includes('verify-image-attestation.sh'));
+    if (buildStep !== undefined) {
+      if (/continue-on-error/.test(buildStep)) {
+        found.push(`${name}: the build attestation step must not set continue-on-error`);
+      }
+      if (/^\s*(- )?if\s*:/m.test(buildStep)) {
+        found.push(`${name}: the build attestation step must not carry an if`);
+      }
     }
-  }
-  if (/^ {4}continue-on-error\s*:/m.test(accept)) {
-    found.push('the accept job must not set continue-on-error');
   }
   if (!/route=fast-path/.test(accept) || !/grep -Fxq/.test(accept)) {
     found.push('accept must require the fast path');
@@ -281,6 +311,7 @@ test('has the three jobs, each needing the one before', () => {
 // The proof-only job's text, and the same job with its build check softened. The build check text
 // is the same in both jobs, so the sabotage is made inside this job's own block, not the first match.
 const proofAcceptText = jobBlock(text, 'proof-accept');
+const proofPublishText = jobBlock(text, 'proof-publish');
 const proofBuildLine =
   'sh scripts/verify-image-attestation.sh "ghcr.io/branchleft/$name@$digest" branchLeft/ghost-platform "branchLeft/ghost-platform/.github/workflows/$workflow"\n';
 assert.ok(proofAcceptText.includes(proofBuildLine), 'proof-accept runs the build check');
@@ -449,6 +480,39 @@ const sabotage: ReadonlyArray<readonly [string, string, string, RegExp]> = [
     '> "$RUNNER_TEMP/proof-plan.tsv"\n',
     '> "$RUNNER_TEMP/proof-plan.tsv" || true\n',
     /stop on a failed offline check/,
+  ],
+  [
+    'proof-publish drops its main refusal',
+    proofPublishText,
+    proofPublishText.replace('"$GITHUB_REF" != "refs/heads/main"', '"$GITHUB_REF" != "refs/heads/x"'),
+    /proof-publish must refuse any ref other than main/,
+  ],
+  [
+    'proof-accept drops its main refusal',
+    proofAcceptText,
+    proofAcceptText.replace('"$GITHUB_REF" != "refs/heads/main"', '"$GITHUB_REF" != "refs/heads/x"'),
+    /proof-accept must refuse any ref other than main/,
+  ],
+  [
+    'proof-accept sets continue-on-error on its job',
+    proofAcceptText,
+    proofAcceptText.replace('    timeout-minutes: 15\n', '    timeout-minutes: 15\n    continue-on-error: true\n'),
+    /proof-accept job must not set continue-on-error/,
+  ],
+  [
+    'proof-publish writes even when the release record check fails',
+    proofPublishText,
+    proofPublishText.replace(
+      '--endpoint "$S3_ENDPOINT" --bucket "$S3_BUCKET" "${args[@]}"\n',
+      '--endpoint "$S3_ENDPOINT" --bucket "$S3_BUCKET" "${args[@]}" || true\n'
+    ),
+    /release record check may not be softened/,
+  ],
+  [
+    'proof-accept reads the image config without the version check',
+    proofAcceptText,
+    proofAcceptText.replace('config-check --ghost-version', 'true --ghost-version'),
+    /check the image config version before it keeps/,
   ],
   [
     'the proof-only publish job holds a permission the record publish job does not',
