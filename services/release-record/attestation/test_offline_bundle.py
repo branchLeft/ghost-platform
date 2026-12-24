@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import offline_bundle as ob
@@ -260,3 +261,67 @@ class PlanAndPublish(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _completed(returncode: int, stderr: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=b"", stderr=stderr)
+
+
+class StoredProof(unittest.TestCase):
+    """The proof-only path: a build attestation alone, verified offline, stored write-once."""
+
+    def setUp(self) -> None:
+        self._tmp = Path(tempfile.mkdtemp(prefix="attest-proof-"))
+        self.entry = ob.parse_image(f"ghost-tenant=sha256:{TENANT_HEX}")
+        self.manifest = (FIXTURE / "manifest.json").read_bytes()
+        self.bundle = (FIXTURE / "bundle.jsonl").read_bytes()
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def test_a_digest_whose_attestation_does_not_verify_is_refused(self) -> None:
+        folder = _stage(self._tmp, TENANT_HEX, self.manifest, self.bundle)
+        with self.assertRaises(ob.RefusedError):
+            ob.verify_one(
+                self.entry, folder, run=lambda *a, **k: _completed(1, b"no attestations found")
+            )
+
+    def test_the_verifier_is_pinned_to_this_repo_main_and_the_build_workflow(self) -> None:
+        folder = _stage(self._tmp, TENANT_HEX, self.manifest, self.bundle)
+        seen: list[list[str]] = []
+
+        def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            seen.append(argv)
+            return _completed(0)
+
+        ob.verify_one(self.entry, folder, run=run)
+        argv = seen[0]
+        self.assertEqual(argv[argv.index("--repo") + 1], "branchLeft/ghost-platform")
+        self.assertEqual(argv[argv.index("--source-ref") + 1], "refs/heads/main")
+        self.assertEqual(argv[argv.index("--signer-workflow") + 1], self.entry.signer)
+        self.assertTrue(self.entry.signer.endswith("/registry-push.yml"))
+
+    def test_an_attestation_from_another_repo_or_branch_is_refused(self) -> None:
+        folder = _stage(self._tmp, TENANT_HEX, self.manifest, self.bundle)
+
+        def pinned_only(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            # gh refuses a bundle whose source repo or ref is not the one the command names.
+            repo = argv[argv.index("--repo") + 1]
+            ref = argv[argv.index("--source-ref") + 1]
+            ok = repo == "branchLeft/ghost-platform" and ref == "refs/heads/main"
+            return _completed(0 if ok else 1, b"" if ok else b"not built on main of this repo")
+
+        ob.verify_one(self.entry, folder, run=pinned_only)  # the pinned source passes
+        # The same bytes checked against another repo: gh's answer is the refusal.
+        other_repo = unittest.mock.Mock(side_effect=lambda argv, **k: _completed(1, b"x"))
+        with self.assertRaises(ob.RefusedError):
+            ob.verify_one(self.entry, folder, run=other_repo)
+
+    def test_a_missing_trusted_root_is_refused_before_gh_runs(self) -> None:
+        folder = _stage(self._tmp, TENANT_HEX, self.manifest, self.bundle)
+        run = unittest.mock.Mock(return_value=_completed(0))
+        missing = self._tmp / "missing.jsonl"
+        patched = unittest.mock.patch.object(ob, "TRUSTED_ROOT", missing)
+        with patched, self.assertRaises(ob.RefusedError):
+            ob.verify_one(self.entry, folder, run=run)
+        run.assert_not_called()

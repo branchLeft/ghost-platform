@@ -123,7 +123,10 @@ def check_manifest(manifest: bytes, digest_hex: str) -> None:
 
 
 def check_trusted_root(path: Path) -> None:
-    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    try:
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as error:
+        raise RefusedError(f"the trusted root cannot be read ({error.strerror})") from error
     if actual != TRUSTED_ROOT_SHA256:
         raise RefusedError("the trusted root does not match its pinned sha256; refusing to verify")
 
