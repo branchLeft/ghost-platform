@@ -423,3 +423,33 @@ describe('the invoice reference is recorded when the invoice is sent', () => {
     expect(r.approveCalls).toHaveLength(0);
   });
 });
+
+describe('two waiting requests show their own names and cannot swap', () => {
+  it("each row carries its own customer's names, not the row beside it", async () => {
+    const names = new Map([
+      [TENANT_ONE, { siteName: 'SWAP_SITE_ONE', publicationName: 'SWAP_PUB_ONE' }],
+      [TENANT_TWO, { siteName: 'SWAP_SITE_TWO', publicationName: 'SWAP_PUB_TWO' }],
+    ]);
+    const swap = await startRig({
+      estate: ESTATE,
+      registered: [TENANT_ONE, TENANT_TWO],
+      readiness: () => Promise.resolve(READY),
+      namesOf: (ids) =>
+        Promise.resolve(
+          new Map(ids.flatMap((id) => (names.has(id) ? [[id, names.get(id)!] as const] : [])))
+        ),
+    });
+    rig = swap;
+    swap.mock.store.createRequest(TENANT_ONE, 'essentials', ESSENTIALS_CONSENT);
+    swap.mock.store.createRequest(TENANT_TWO, 'essentials', ESSENTIALS_CONSENT);
+    const page = (await (await swap.ownerBrowser()).request('/requests')).body;
+    const rowOf = (n: number) => page.split('<tr>').find((row) => row.includes(requestId(n))) ?? '';
+    const one = rowOf(1);
+    const two = rowOf(2);
+    expect(one).toContain('SWAP_SITE_ONE');
+    expect(one).toContain('SWAP_PUB_ONE');
+    expect(one).not.toContain('SWAP_SITE_TWO');
+    expect(two).toContain('SWAP_SITE_TWO');
+    expect(two).not.toContain('SWAP_SITE_ONE');
+  });
+});
