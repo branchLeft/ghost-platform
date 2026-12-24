@@ -5,21 +5,18 @@
  * by its key (never by what it held) and the controller does not start.
  */
 export interface RolloutConfig {
-  /** The site slugs, in the order they move. Empty means the pass has nothing to do. */
+  /**
+   * The site slugs, in the order they move. Empty means the pass has nothing to do. A site left off
+   * this list is never touched: taking it off the list is how an owner holds it. Being created or
+   * moved, and being erased, are read from the controller's own steps and the register; those sites
+   * are skipped.
+   */
   readonly sites: readonly string[];
   /** The controller's own uid: the only user that may write the state file. */
   readonly controllerUid: number;
-  /** How long a site runs after its move before the next one may move (ms). */
-  readonly waitMs: number;
-  /** The longest age of a health answer that still counts as fresh (ms). */
-  readonly maxHealthAgeMs: number;
 }
 
-/** Defaults for the two timings, used when the configuration leaves them out. */
-export const DEFAULT_WAIT_MS = 15 * 60 * 1000;
-export const DEFAULT_MAX_HEALTH_AGE_MS = 10 * 60 * 1000;
-
-const KEYS = ['enabled', 'sites', 'controllerUid', 'waitMs', 'maxHealthAgeMs'];
+const KEYS = ['enabled', 'sites', 'controllerUid'];
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -53,17 +50,6 @@ export function parseRolloutConfig(raw: unknown, problems: string[]): RolloutCon
   }
   const uid = raw['controllerUid'];
   if (!isWhole(uid, 0)) problems.push('rollout.controllerUid is not a whole uid');
-  const waitMs = raw['waitMs'] ?? DEFAULT_WAIT_MS;
-  if (!isWhole(waitMs, 0)) problems.push('rollout.waitMs is not a whole number of milliseconds');
-  const maxHealthAgeMs = raw['maxHealthAgeMs'] ?? DEFAULT_MAX_HEALTH_AGE_MS;
-  if (!isWhole(maxHealthAgeMs, 0)) {
-    problems.push('rollout.maxHealthAgeMs is not a whole number of milliseconds');
-  }
   if (problems.length > 0) return undefined;
-  return {
-    sites: slugs,
-    controllerUid: uid as number,
-    waitMs: waitMs as number,
-    maxHealthAgeMs: maxHealthAgeMs as number,
-  };
+  return { sites: slugs, controllerUid: uid as number };
 }

@@ -12,8 +12,8 @@ import {
 /**
  * One pass of the rollout that moves each listed site to the newest accepted Ghost release. What a
  * site runs and how healthy it is are READ from its host on every pass; what the controller has
- * written (a move started, closed, or sent back) is read from the step file. The decision is
- * `decide` (the table); this module reads, writes the step records in order and performs the one
+ * written (a move started, deployed, closed, or sent back) is read from the step file. The decision
+ * is `decide` (the table); this module reads, writes the step records in order and performs the one
  * action the table gives. Each record is written before the step it announces.
  */
 
@@ -29,19 +29,18 @@ export const ROLLOUT_STOPS = [
   'no-first-digest',
   'pass-error',
 ] as const;
-export type RolloutStopWord = (typeof ROLLOUT_STOPS)[number];
 
 export interface RolloutSite {
   readonly slug: string;
   /** The tenant id the first deploy's step record is keyed by. */
   readonly tenantId: string;
-  /** The site's status in the register: a hold, a change in progress, or erased. */
+  /** Being created or moved (`busy`), or erased: read from the controller's steps and the register. */
   readonly status: TableStatus;
   /** The digest the site runs before any rollout move (the register's). */
   readonly firstDigest?: string;
 }
 
-/** The host's answers. `status` rejects when the host does not answer; `deploy` resolves on any exit code. */
+/** The host's answers. `status` rejects when the host does not answer; `deploy` rejects when it does not take the image. */
 export interface RolloutHost {
   status(slug: string): Promise<string>;
   /** Fetches and checks the offline proof of `digest` for the site, before any step is written. */
@@ -120,6 +119,7 @@ function moveShape(value: unknown): ImageMove | undefined {
   const result = v['result'];
   if (
     result !== 'started' &&
+    result !== 'deployed' &&
     result !== 'healthy' &&
     result !== 'going-back' &&
     result !== 'sent-back'
@@ -144,9 +144,10 @@ export type Fold =
 
 /**
  * Folds the step records of the listed sites into each one's open move. `started` opens a move
- * (or counts another deploy of it); `healthy` closes it and names the digest's release; `going-back`
- * opens a go-back (`from` is the bad digest, `to` the one returned to); `sent-back` closes it and
- * refuses the bad digest. A record of unknown shape stops the fold: the rollout runs nothing.
+ * (or counts another deploy of it, and clears `deployedAt`); `deployed` is written once a deploy
+ * returned well; `healthy` closes the move and names the digest's release; `going-back` opens a
+ * go-back (`from` is the bad digest, `to` the one returned to); `sent-back` closes it and refuses the
+ * bad digest. A record of unknown shape stops the fold: the rollout runs nothing.
  */
 export function foldHistory(records: readonly StateRecord[], sites: readonly RolloutSite[]): Fold {
   const out = new Map<string, SiteHistory>();
@@ -177,16 +178,16 @@ export function foldHistory(records: readonly StateRecord[], sites: readonly Rol
     }
     const history = out.get(move.slug);
     if (history === undefined) continue;
+    const open = history.open;
     switch (move.result) {
-      case 'started': {
-        const open = history.open;
+      case 'started':
         if (
           open !== null &&
           open.kind === 'move' &&
           open.from === move.from &&
           open.to === move.to
         ) {
-          history.open = { ...open, starts: open.starts + 1 };
+          history.open = { ...open, starts: open.starts + 1, deployedAt: null };
         } else {
           history.open = {
             kind: 'move',
@@ -194,11 +195,14 @@ export function foldHistory(records: readonly StateRecord[], sites: readonly Rol
             to: move.to,
             releasedAt: move.releasedAt,
             at,
+            deployedAt: null,
             starts: 1,
           };
         }
         break;
-      }
+      case 'deployed':
+        if (open !== null && sameStep(open, move)) history.open = { ...open, deployedAt: at };
+        break;
       case 'healthy':
         history.releasedAt.set(move.to, move.releasedAt);
         history.open = null;
@@ -210,6 +214,7 @@ export function foldHistory(records: readonly StateRecord[], sites: readonly Rol
           to: move.from,
           releasedAt: move.releasedAt,
           at,
+          deployedAt: null,
           starts: 1,
         };
         break;
@@ -220,6 +225,20 @@ export function foldHistory(records: readonly StateRecord[], sites: readonly Rol
     }
   }
   return { ok: true, sites: out };
+}
+
+/**
+ * The step a record names, in its own direction: a move goes from its `from` to its `to`; a go-back
+ * goes from the bad digest (its `to`) back to its `from`.
+ */
+function stepFrom(open: OpenMove): string {
+  return open.kind === 'move' ? open.from : open.to;
+}
+function stepTo(open: OpenMove): string {
+  return open.kind === 'move' ? open.to : open.from;
+}
+function sameStep(open: OpenMove, move: ImageMove): boolean {
+  return move.from === stepFrom(open) && move.to === stepTo(open);
 }
 
 /**
@@ -248,15 +267,6 @@ export async function stateFileWriterProblem(
   }
 }
 
-const SITE_STOP = (reason: string, site: string | null): RolloutResult => ({
-  state: 'stopped',
-  reason,
-  site,
-  moved: 0,
-  skipped: [],
-  release: null,
-});
-
 /** One rollout pass: the table's decision, written in order, then at most one deploy. */
 export async function runRolloutPass(
   input: RolloutInput,
@@ -271,30 +281,35 @@ export async function runRolloutPass(
     skipped: [],
     release: null,
   };
+  const stopWith = (reason: string, site: string | null): RolloutResult => ({
+    ...idle,
+    state: 'stopped',
+    reason,
+    site,
+  });
   if (!settings.enabled || sites.length === 0) return idle;
 
   const problem = await ports.writerProblem();
-  if (problem !== undefined) return SITE_STOP('state-file-shared', null);
+  if (problem !== undefined) return stopWith('state-file-shared', null);
 
   let records: readonly StateRecord[];
   try {
     records = await ports.state.readAll();
   } catch {
-    return SITE_STOP('state-unreadable', null);
+    return stopWith('state-unreadable', null);
   }
   const unnamed = sites.find((site) => site.status === 'ready' && site.firstDigest === undefined);
-  if (unnamed !== undefined) return SITE_STOP('no-first-digest', unnamed.slug);
+  if (unnamed !== undefined) return stopWith('no-first-digest', unnamed.slug);
   const fold = foldHistory(records, sites);
-  if (!fold.ok) return SITE_STOP(fold.reason, fold.site);
+  if (!fold.ok) return stopWith(fold.reason, fold.site);
 
   const release = await ports.newestRelease();
   if (release === null) return idle;
-  const releaseDigest = release.digest;
 
   const tableSites: TableSite[] = [];
   for (const site of sites) {
     const history = fold.sites.get(site.slug);
-    if (history === undefined) return SITE_STOP('bad-move-record', site.slug);
+    if (history === undefined) return stopWith('bad-move-record', site.slug);
     let answer: SiteAnswer = { health: 'unknown', running: null };
     if (site.status === 'ready') {
       try {
@@ -309,7 +324,7 @@ export async function runRolloutPass(
       running: answer.running,
       health: answer.health,
       runningReleasedAt:
-        answer.running === null ? 0 : (history.releasedAt.get(answer.running) ?? 0),
+        answer.running === null ? null : (history.releasedAt.get(answer.running) ?? null),
       open: history.open,
       refused: history.refused,
     });
@@ -328,7 +343,6 @@ export async function runRolloutPass(
   };
 
   // The offline proof is fetched and checked before the first write of a move or a go-back.
-  let moved = 0;
   let action = decision.action;
   if (action.kind === 'move' || action.kind === 'back') {
     try {
@@ -341,26 +355,29 @@ export async function runRolloutPass(
 
   for (const close of decision.closes) {
     const open = byslug(close.slug).open as OpenMove;
-    if (close.result === 'healthy') {
-      await record({
-        slug: close.slug,
-        from: open.from,
-        to: open.to,
-        releasedAt: open.releasedAt,
-        result: 'healthy',
-      });
-    } else {
-      await record({
-        slug: close.slug,
-        from: open.to,
-        to: open.from,
-        releasedAt: open.releasedAt,
-        result: 'sent-back',
-      });
-    }
+    await record({
+      slug: close.slug,
+      from: close.result === 'healthy' ? open.from : open.to,
+      to: close.result === 'healthy' ? open.to : open.from,
+      releasedAt: open.releasedAt,
+      result: close.result,
+    });
   }
 
-  let stateNow = false;
+  if (decision.stamp !== null) {
+    // The deploy ended before the controller stopped: its end is written now, and the limit counts from here.
+    const open = byslug(decision.stamp).open as OpenMove;
+    await record({
+      slug: decision.stamp,
+      from: stepFrom(open),
+      to: stepTo(open),
+      releasedAt: open.releasedAt,
+      result: 'deployed',
+    });
+  }
+
+  let moved = 0;
+  let deployed = false;
   if (action.kind === 'move') {
     // Written and synced before the deploy call, so a crash in between is seen by the next pass.
     await record({
@@ -370,9 +387,8 @@ export async function runRolloutPass(
       releasedAt: release.releasedAt,
       result: 'started',
     });
-    await deployQuietly(ports.host, action.site, action.digest);
+    deployed = await deployQuietly(ports.host, action.site, action.digest);
     moved = 1;
-    stateNow = true;
   } else if (action.kind === 'back') {
     const open = byslug(action.site).open as OpenMove;
     if (action.record) {
@@ -384,8 +400,18 @@ export async function runRolloutPass(
         result: 'going-back',
       });
     }
-    await deployQuietly(ports.host, action.site, action.digest);
-    stateNow = true;
+    deployed = await deployQuietly(ports.host, action.site, action.digest);
+  }
+  if (deployed && action.kind !== 'nothing' && action.kind !== 'wait') {
+    // Written once the deploy returned well; a crash before this line is seen on the next pass.
+    const open = byslug(action.site).open;
+    await record({
+      slug: action.site,
+      from: action.kind === 'move' ? action.from : (open as OpenMove).to,
+      to: action.digest,
+      releasedAt: action.kind === 'move' ? release.releasedAt : (open as OpenMove).releasedAt,
+      result: 'deployed',
+    });
   }
 
   const closedSlugs = new Set(decision.closes.map((c) => c.slug));
@@ -394,7 +420,7 @@ export async function runRolloutPass(
   const state: RolloutState =
     stopped !== null
       ? 'stopped'
-      : stateNow || openLeft || action.kind === 'wait'
+      : moved > 0 || action.kind === 'back' || action.kind === 'wait' || openLeft
         ? 'moving'
         : 'idle';
   return {
@@ -403,15 +429,16 @@ export async function runRolloutPass(
     site: stopped?.site ?? (action.kind === 'nothing' ? null : action.site),
     moved,
     skipped,
-    release: releaseDigest,
+    release: release.digest,
   };
 }
 
-/** A host that does not answer is no error here: the record stands, and the next pass reads the host. */
-async function deployQuietly(host: RolloutHost, slug: string, digest: string): Promise<void> {
+/** True when the host took the call: a host that does not answer or refuses is read on the next pass. */
+async function deployQuietly(host: RolloutHost, slug: string, digest: string): Promise<boolean> {
   try {
     await host.deploy(slug, digest);
+    return true;
   } catch {
-    // Read on the next pass.
+    return false;
   }
 }

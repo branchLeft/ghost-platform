@@ -40,7 +40,17 @@ function onNew(slug: string, over: Partial<TableSite> = {}): TableSite {
 }
 
 function move(over: Partial<OpenMove> = {}): OpenMove {
-  return { kind: 'move', from: OLD, to: NEW, releasedAt: 100, at: 900, starts: 1, ...over };
+  const at = over.at ?? 900;
+  return {
+    kind: 'move',
+    from: OLD,
+    to: NEW,
+    releasedAt: 100,
+    at,
+    deployedAt: at,
+    starts: 1,
+    ...over,
+  };
 }
 
 function pass(sites: TableSite[], settings: TableSettings = SETTINGS): Decision {
@@ -110,15 +120,6 @@ const ROWS: Row[] = [
     },
   },
   {
-    row: 'held: skipped, the next site moves',
-    decision: () => pass([site('a', { status: 'held' }), site('b')]),
-    expected: {
-      stop: null,
-      skipped: [{ slug: 'a', reason: 'held' }],
-      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
-    },
-  },
-  {
     row: 'being created, moved or erased: skipped, the next site moves',
     decision: () => pass([site('a', { status: 'busy' }), site('b')]),
     expected: {
@@ -148,7 +149,7 @@ const ROWS: Row[] = [
   {
     row: 'the first healthy older site in order moves, after held and sick ones',
     decision: () =>
-      pass([site('a', { status: 'held' }), site('b', { health: 'unknown' }), site('c'), site('d')]),
+      pass([site('a', { status: 'busy' }), site('b', { health: 'unknown' }), site('c'), site('d')]),
     expected: { stop: null, action: { kind: 'move', site: 'c', from: OLD, digest: NEW } },
   },
   {
@@ -238,10 +239,88 @@ const ROWS: Row[] = [
     expected: { stop: null, action: { kind: 'move', site: 'a', from: OLD, digest: NEW } },
   },
   {
-    row: "runs a digest that is neither the open move's from nor to: skipped, not blamed",
+    row: 'runs the release, sick, nothing open: skipped sick, the others go on',
+    decision: () => pass([onNew('a', { health: 'unhealthy' }), site('b')]),
+    expected: {
+      stop: null,
+      skipped: [{ slug: 'a', reason: 'sick' }],
+      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
+    },
+  },
+  {
+    row: 'going back, runs from, sick, under the limit from the end of the deploy: waits, no stop',
     decision: () =>
-      pass([site('a', { running: OTHER, runningReleasedAt: 0, open: move() }), site('b')]),
-    expected: { stop: null, skipped: [{ slug: 'a', reason: 'other-digest' }] },
+      pass([site('a', { health: 'unhealthy', open: move({ kind: 'back', at: 950 }) }), site('b')]),
+    expected: { stop: null, action: { kind: 'wait', site: 'a' } },
+  },
+  {
+    row: 'going back, runs from, sick, past the limit: stopped sent-back-sick',
+    decision: () =>
+      pass([site('a', { health: 'unhealthy', open: move({ kind: 'back', at: 800 }) }), site('b')]),
+    expected: { stop: { reason: 'sent-back-sick', site: 'a' } },
+  },
+  {
+    row: 'going back, runs from, sick, no end of deploy written: writes it now and waits',
+    decision: () =>
+      pass([
+        site('a', { health: 'unhealthy', open: move({ kind: 'back', at: 800, deployedAt: null }) }),
+        site('b'),
+      ]),
+    expected: { stop: null, stamp: 'a', action: { kind: 'wait', site: 'a' } },
+  },
+  {
+    row: 'move open, runs to, sick, no end of deploy written: writes it now and waits',
+    decision: () =>
+      pass([
+        onNew('a', { health: 'unhealthy', open: move({ at: 800, deployedAt: null }) }),
+        site('b'),
+      ]),
+    expected: { stop: null, stamp: 'a', action: { kind: 'wait', site: 'a' } },
+  },
+  {
+    row: 'move open, runs to, sick: the limit counts from the end of the deploy, not the step',
+    decision: () =>
+      pass([
+        onNew('a', { health: 'unhealthy', open: move({ at: 800, deployedAt: 950 }) }),
+        site('b'),
+      ]),
+    expected: { stop: null, stamp: null, action: { kind: 'wait', site: 'a' } },
+  },
+  {
+    row: 'move open, runs to, sick, past the limit from the end of the deploy: goes back',
+    decision: () =>
+      pass([
+        onNew('a', { health: 'unhealthy', open: move({ at: 100, deployedAt: 800 }) }),
+        site('b'),
+      ]),
+    expected: {
+      stop: { reason: 'release-refused', site: 'a' },
+      action: { kind: 'back', site: 'a', from: NEW, digest: OLD, record: true },
+    },
+  },
+  {
+    row: 'move open, runs neither from nor to: stopped unexpected-image, nothing deployed',
+    decision: () =>
+      pass([site('a', { running: OTHER, runningReleasedAt: null, open: move() }), site('b')]),
+    expected: { stop: { reason: 'unexpected-image', site: 'a' }, action: { kind: 'nothing' } },
+  },
+  {
+    row: 'going back open, runs neither from nor to: stopped unexpected-image, nothing deployed',
+    decision: () =>
+      pass([
+        site('a', { running: OTHER, runningReleasedAt: null, open: move({ kind: 'back' }) }),
+        site('b'),
+      ]),
+    expected: { stop: { reason: 'unexpected-image', site: 'a' }, action: { kind: 'nothing' } },
+  },
+  {
+    row: 'nothing open, a digest that is not a known release: skipped unknown-image, the next moves',
+    decision: () => pass([site('a', { running: OTHER, runningReleasedAt: null }), site('b')]),
+    expected: {
+      stop: null,
+      skipped: [{ slug: 'a', reason: 'unknown-image' }],
+      action: { kind: 'move', site: 'b', from: OLD, digest: NEW },
+    },
   },
   {
     row: 'the switch is off: nothing, whatever the sites say',

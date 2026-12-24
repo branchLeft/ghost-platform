@@ -212,13 +212,13 @@ export function rolloutPorts(input: {
   };
 }
 
-/**
- * The settings a switched-on rollout gives the table. The two timings in the configuration are read
- * and kept; the table takes one timing: how long an unhealthy move is given before it goes back.
- */
-export function rolloutSettings(config: { readonly goBackAfterMs: number }): RolloutSettings {
-  return { enabled: true, goBackAfterMs: config.goBackAfterMs };
-}
+/** How long an unhealthy move is given after its deploy ended, before it goes back (20 minutes). */
+const GO_BACK_AFTER_MS = 20 * 60 * 1000;
 
-/** How long an unhealthy move is given before it goes back (the note's 20 minutes). */
-export const GO_BACK_AFTER_MS = 20 * 60 * 1000;
+/**
+ * The settings a switched-on rollout gives the table. The one timing: how long an unhealthy move, or
+ * a sick go-back, is given (from when its deploy ended) before the rule goes back or stops.
+ */
+export function rolloutSettings(): RolloutSettings {
+  return { enabled: true, goBackAfterMs: GO_BACK_AFTER_MS };
+}

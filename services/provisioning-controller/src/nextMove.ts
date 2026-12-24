@@ -5,19 +5,23 @@
  *
  * "To" is the newest accepted release; "from" is the digest a move started from. Each listed site
  * is read once per pass (what it runs, its health) and the history of its move comes from the
- * step file. The rows of the table are the cases of `decide` below; `test/unit/rolloutTable.test.ts`
- * holds one case per row.
+ * step file. A site left off the list is never read here: taking it off the list is how an owner
+ * holds it. `test/unit/rolloutTable.test.ts` holds one case per row of the table.
  */
 
 export type HealthState = 'healthy' | 'unhealthy' | 'unknown';
 
-/** Trouble with a site's own status in the rollout: a hold, a tenant being changed, or erased. */
-export type TableStatus = 'ready' | 'held' | 'busy' | 'erased';
+/**
+ * A site's own status: being created or moved (`busy`), or erased. Read from the controller's own
+ * steps and the register.
+ */
+export type TableStatus = 'ready' | 'busy' | 'erased';
 
 /**
  * A move not yet closed. `kind: 'move'`: the site runs `from` or `to`; `from` is the digest it
  * started from. `kind: 'back'`: a go-back of the move `from` -> `to`; the site is to return to
- * `from`. `at` is when the open step was written (epoch ms); `starts` counts the deploys of it.
+ * `from`. `at` is when the open step was written (epoch ms); `deployedAt` when its deploy returned
+ * well (null until the controller has written it); `starts` counts the deploys of the move.
  */
 export interface OpenMove {
   readonly kind: 'move' | 'back';
@@ -25,6 +29,7 @@ export interface OpenMove {
   readonly to: string;
   readonly releasedAt: number;
   readonly at: number;
+  readonly deployedAt: number | null;
   readonly starts: number;
 }
 
@@ -35,8 +40,11 @@ export interface TableSite {
   readonly running: string | null;
   /** The health read this pass. */
   readonly health: HealthState;
-  /** When the release of the digest it runs was released (epoch ms); 0 when no record says. */
-  readonly runningReleasedAt: number;
+  /**
+   * When the release of the digest it runs was released (epoch ms); null when no record says
+   * what that digest is.
+   */
+  readonly runningReleasedAt: number | null;
   readonly open: OpenMove | null;
   /** Digests refused for this site. */
   readonly refused: readonly string[];
@@ -51,7 +59,7 @@ export interface TableRelease {
 export interface TableSettings {
   /** The switch. Off means nothing to do. */
   readonly enabled: boolean;
-  /** How long an unhealthy move is given before it goes back (ms). */
+  /** How long an unhealthy move, or a going-back that is sick, is given before the rule stops or goes back (ms). */
   readonly goBackAfterMs: number;
 }
 
@@ -64,15 +72,16 @@ export interface DecideInput {
 }
 
 export type SkipReason =
-  | 'held'
   | 'busy'
   | 'erased'
   | 'newer-release'
   | 'sick-or-unknown'
-  | 'other-digest'
+  | 'sick'
+  | 'unknown-image'
   | 'proof-unavailable';
 
-export type StopReason = 'release-refused' | 'deploy-failed';
+export type StopReason =
+  'release-refused' | 'deploy-failed' | 'unexpected-image' | 'sent-back-sick';
 
 export const DEPLOY_ATTEMPTS = 3;
 
@@ -95,43 +104,54 @@ export interface Decision {
   /** Moves closed this pass, each written first: healthy, or sent-back. */
   readonly closes: readonly { readonly slug: string; readonly result: 'healthy' | 'sent-back' }[];
   readonly skipped: readonly { readonly slug: string; readonly reason: SkipReason }[];
+  /** The site whose open step gets its `deployedAt` written now (the deploy ended before the controller stopped), or null. */
+  readonly stamp: string | null;
 }
 
-const NOTHING: Decision = { stop: null, action: { kind: 'nothing' }, closes: [], skipped: [] };
+const NOTHING: Decision = {
+  stop: null,
+  action: { kind: 'nothing' },
+  closes: [],
+  skipped: [],
+  stamp: null,
+};
 
 /** The decision for one pass. The table's rows, in the order a site is read. */
 export function decide(input: DecideInput): Decision {
   const { now, release, sites, settings } = input;
   if (!settings.enabled || release === null || sites.length === 0) return NOTHING;
+  const target = release.digest;
+  const limit = settings.goBackAfterMs;
 
   const closes: { slug: string; result: 'healthy' | 'sent-back' }[] = [];
   const skipped: { slug: string; reason: SkipReason }[] = [];
-  let stop: Decision['stop'] = null;
+  let stop = null as Decision['stop'];
   const setStop = (reason: StopReason, site: string | null): void => {
     if (stop === null) stop = { reason, site };
   };
+  let stamp: string | null = null;
   let back: TableAction | null = null;
   let redeploy: TableAction | null = null;
   let waitSite: string | null = null;
   let firstCandidate: { slug: string; running: string } | null = null;
   let firstOpen: string | null = null;
 
-  if (sites.some((s) => s.refused.includes(release.digest))) setStop('release-refused', null);
+  if (sites.some((s) => s.refused.includes(target))) setStop('release-refused', null);
 
   for (const site of sites) {
     if (site.status !== 'ready') {
-      skipped.push({
-        slug: site.slug,
-        reason: site.status === 'held' ? 'held' : site.status === 'busy' ? 'busy' : 'erased',
-      });
+      skipped.push({ slug: site.slug, reason: site.status === 'busy' ? 'busy' : 'erased' });
       continue;
     }
     const open = site.open;
     if (open === null) {
       if (site.running === null) {
         skipped.push({ slug: site.slug, reason: 'sick-or-unknown' });
-      } else if (site.running === release.digest) {
-        // Runs the release: nothing to do. A sickness later is monitoring's, never a go-back.
+      } else if (site.running === target) {
+        // Runs the release. Healthy: nothing to do. Sick: skipped; a sickness later is never a go-back.
+        if (site.health !== 'healthy') skipped.push({ slug: site.slug, reason: 'sick' });
+      } else if (site.runningReleasedAt === null) {
+        skipped.push({ slug: site.slug, reason: 'unknown-image' });
       } else if (site.runningReleasedAt > release.releasedAt) {
         skipped.push({ slug: site.slug, reason: 'newer-release' });
       } else if (site.health !== 'healthy') {
@@ -142,27 +162,41 @@ export function decide(input: DecideInput): Decision {
       continue;
     }
 
+    firstOpen ??= site.slug;
     if (open.kind === 'back') {
-      // A go-back in progress: back to `from` on every pass, never forward. Stopped until a newer release.
-      setStop('release-refused', site.slug);
-      firstOpen ??= site.slug;
       if (site.running === open.from) {
-        if (site.health === 'healthy') closes.push({ slug: site.slug, result: 'sent-back' });
-        else firstOpen = site.slug;
+        if (site.health === 'healthy') {
+          closes.push({ slug: site.slug, result: 'sent-back' });
+          setStop('release-refused', site.slug);
+        } else {
+          // Sick after the go-back: given the limit from when the deploy ended, then stopped for a person.
+          const clock = open.deployedAt ?? now;
+          if (open.deployedAt === null) stamp = site.slug;
+          if (now - clock < limit) {
+            waitSite ??= site.slug;
+          } else {
+            setStop('sent-back-sick', site.slug);
+          }
+        }
         continue;
       }
-      back ??= {
-        kind: 'back',
-        site: site.slug,
-        from: site.running ?? open.to,
-        digest: open.from,
-        record: false,
-      };
+      if (site.running === open.to || site.running === null) {
+        // A go-back in progress: back to `from` on every pass, never forward. Stopped until a newer release.
+        back ??= {
+          kind: 'back',
+          site: site.slug,
+          from: site.running ?? open.to,
+          digest: open.from,
+          record: false,
+        };
+        setStop('release-refused', site.slug);
+        continue;
+      }
+      setStop('unexpected-image', site.slug);
       continue;
     }
 
     // An open move.
-    firstOpen ??= site.slug;
     if (site.running === open.from) {
       if (open.starts < DEPLOY_ATTEMPTS) {
         redeploy ??= { kind: 'move', site: site.slug, from: open.from, digest: open.to };
@@ -171,13 +205,26 @@ export function decide(input: DecideInput): Decision {
       }
       continue;
     }
-    if (site.running === open.to || site.running === null) {
-      const readable = site.running !== null;
-      if (readable && site.health === 'healthy') {
+    if (site.running === null) {
+      // Cannot be read: given the limit from when the deploy ended (or the step, if it never did).
+      const clock = open.deployedAt ?? open.at;
+      if (now - clock < limit) {
+        waitSite ??= site.slug;
+      } else {
+        back ??= { kind: 'back', site: site.slug, from: open.to, digest: open.from, record: true };
+        setStop('release-refused', site.slug);
+      }
+      continue;
+    }
+    if (site.running === open.to) {
+      if (site.health === 'healthy') {
         closes.push({ slug: site.slug, result: 'healthy' });
         continue;
       }
-      if (now - open.at < settings.goBackAfterMs) {
+      // Not healthy: the limit counts from when the deploy ended; a deploy that ended but was not written gets written now.
+      const clock = open.deployedAt ?? now;
+      if (open.deployedAt === null) stamp = site.slug;
+      if (now - clock < limit) {
         waitSite ??= site.slug;
         continue;
       }
@@ -185,7 +232,7 @@ export function decide(input: DecideInput): Decision {
       setStop('release-refused', site.slug);
       continue;
     }
-    skipped.push({ slug: site.slug, reason: 'other-digest' });
+    setStop('unexpected-image', site.slug);
   }
 
   const remaining = sites.filter((s) => s.open !== null && !closes.some((c) => c.slug === s.slug));
@@ -193,7 +240,9 @@ export function decide(input: DecideInput): Decision {
   if (anyOpenLeft && firstOpen === null) firstOpen = remaining[0]?.slug ?? null;
 
   let action: TableAction = { kind: 'nothing' };
-  if (back !== null) {
+  if (stop?.reason === 'unexpected-image') {
+    action = { kind: 'nothing' };
+  } else if (back !== null) {
     action = back;
   } else if (stop === null && redeploy !== null) {
     action = redeploy;
@@ -204,8 +253,8 @@ export function decide(input: DecideInput): Decision {
       kind: 'move',
       site: firstCandidate.slug,
       from: firstCandidate.running,
-      digest: release.digest,
+      digest: target,
     };
   }
-  return { stop, action, closes, skipped };
+  return { stop, action, closes, skipped, stamp };
 }

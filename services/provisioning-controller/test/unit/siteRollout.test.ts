@@ -14,6 +14,7 @@ import { decide, type TableSite } from '../../src/nextMove.js';
 
 const F0 = `sha256:${'0'.repeat(64)}`;
 const F1 = `sha256:${'1'.repeat(64)}`;
+const OTHER = `sha256:${'d'.repeat(64)}`;
 const T0 = Date.parse('2026-12-24T09:00:00Z');
 const GO_BACK = 100;
 const SETTINGS: RolloutSettings = { enabled: true, goBackAfterMs: GO_BACK };
@@ -35,6 +36,14 @@ class World implements RolloutHost {
   readonly prepares: string[] = [];
   badRelease = false;
   keepOnDeploy = false;
+  /** The go-back's image (F0) is sick after it is put back. */
+  backSick = false;
+  /** A deploy of F1 leaves another image running: the host did not take the one asked for. */
+  runsOther = false;
+  deployCount = 0;
+  /** Kill the controller after this deploy call (its effect is applied, then it dies). */
+  killAfterDeploy: number | null = null;
+  killed = false;
   prepareFails = false;
   silent = new Set<string>();
 
@@ -50,9 +59,19 @@ class World implements RolloutHost {
 
   async deploy(slug: string, digest: string): Promise<void> {
     this.deploys.push(`${slug}:${digest === F1 ? 'new' : 'old'}`);
+    this.deployCount += 1;
     if (this.keepOnDeploy) return;
-    this.running.set(slug, digest);
-    this.health.set(slug, this.badRelease && digest === F1 ? 'unhealthy' : 'healthy');
+    if (this.runsOther && digest === F1) {
+      this.running.set(slug, OTHER);
+    } else {
+      this.running.set(slug, digest);
+      const sick = (digest === F1 && this.badRelease) || (digest === F0 && this.backSick);
+      this.health.set(slug, sick ? 'unhealthy' : 'healthy');
+    }
+    if (this.killAfterDeploy === this.deployCount) {
+      this.killed = true;
+      throw new Crash('killed after this deploy');
+    }
   }
 }
 
@@ -162,13 +181,13 @@ describe('runRolloutPass: the rollout in the fake world', () => {
     expect(world.deploys).toEqual(['site-b:new']);
   });
 
-  it('a held site is skipped and the others go on', async () => {
+  it('a site being created or moved is skipped and the others go on', async () => {
     const world = new World();
     const store = new Store();
     firstDeploys(store);
-    const sites: RolloutSite[] = [{ ...SITES[0]!, status: 'held' }, SITES[1]!];
+    const sites: RolloutSite[] = [{ ...SITES[0]!, status: 'busy' }, SITES[1]!];
     const result = await passAt(world, store, T0, sites);
-    expect(result.skipped).toEqual([{ slug: 'site-a', reason: 'held' }]);
+    expect(result.skipped).toEqual([{ slug: 'site-a', reason: 'busy' }]);
     expect(world.deploys).toEqual(['site-b:new']);
   });
 
@@ -244,70 +263,107 @@ describe('runRolloutPass: the rollout in the fake world', () => {
 });
 
 /**
- * Kills the controller after EVERY write of the step file, then starts it again on the same records
- * and host. After each restart the pass must give one row of the table, and the run must end on
- * the row the table names for the release: all sites on it, or site A back on its old digest and
- * the release refused.
+ * Kills the controller after EVERY write of the step file, and after EVERY deploy call, then starts
+ * it again on the same records and host. Each kill point is tried in turn, from the first until a
+ * run reaches no such point. The end state must be the row the table names for the scenario.
  */
-describe('a controller killed after every write of the step file', () => {
-  for (const release of ['good', 'bad'] as const) {
-    it(`ends on a row of the table on a ${release} release, for every write`, async () => {
-      const writesInGoodRun = 6;
-      for (let killAt = 1; killAt <= writesInGoodRun + 2; killAt += 1) {
-        const world = new World();
-        world.badRelease = release === 'bad';
-        const store = new Store();
-        firstDeploys(store);
-        store.crashAfter = killAt;
-        let now = T0;
-        // The first run is killed at write `killAt`; a restart is a new run with the same records.
-        let crashed = false;
-        for (let i = 0; i < 4; i += 1) {
-          try {
-            await passAt(world, store, now);
-          } catch (e) {
-            if (!(e instanceof Crash)) throw e;
-            crashed = true;
+const SCENARIOS: {
+  name: string;
+  setup: (w: World) => void;
+  runsA: string;
+  runsB: string;
+  reason: string | null;
+}[] = [
+  { name: 'a good release', setup: () => {}, runsA: F1, runsB: F1, reason: null },
+  {
+    name: 'a bad release',
+    setup: (w) => {
+      w.badRelease = true;
+    },
+    runsA: F0,
+    runsB: F0,
+    reason: 'release-refused',
+  },
+  {
+    name: 'a bad release whose go-back is sick',
+    setup: (w) => {
+      w.badRelease = true;
+      w.backSick = true;
+    },
+    runsA: F0,
+    runsB: F0,
+    reason: 'sent-back-sick',
+  },
+  {
+    name: 'a deploy that leaves another image',
+    setup: (w) => {
+      w.runsOther = true;
+    },
+    runsA: OTHER,
+    runsB: F0,
+    reason: 'unexpected-image',
+  },
+];
+
+describe('a controller killed after every write of the step file, and after every deploy', () => {
+  for (const sc of SCENARIOS) {
+    for (const kind of ['write', 'deploy'] as const) {
+      it(`ends on a row of the table on ${sc.name}, killed after each ${kind}`, async () => {
+        for (let n = 1; n < 60; n += 1) {
+          const world = new World();
+          sc.setup(world);
+          const store = new Store();
+          firstDeploys(store);
+          if (kind === 'write') store.crashAfter = n;
+          else world.killAfterDeploy = n;
+          let now = T0;
+          for (let i = 0; i < 12; i += 1) {
+            try {
+              await passAt(world, store, now);
+            } catch (e) {
+              if (!(e instanceof Crash)) throw e;
+            }
+            store.crashAfter = null;
+            now += 1000;
           }
-          store.crashAfter = null;
-          now += 1000;
+          world.killAfterDeploy = null;
+          let last: RolloutResult | null = null;
+          for (let i = 0; i < 8; i += 1) {
+            last = await passAt(world, store, now);
+            now += 1000;
+          }
+          const hit = kind === 'write' ? store.appends >= n : world.killed;
+          const end = `killed after ${kind} ${String(n)} (${sc.name})`;
+          expect([world.running.get('site-a'), world.running.get('site-b')], end).toEqual([
+            sc.runsA,
+            sc.runsB,
+          ]);
+          expect(last, end).toMatchObject({
+            state: sc.reason === null ? 'idle' : 'stopped',
+            reason: sc.reason,
+          });
+          if (!hit) break;
         }
-        // Restarted from here on, with no more kills: run to the end state.
-        let last: RolloutResult = {
-          state: 'idle',
-          reason: null,
-          site: null,
-          moved: 0,
-          skipped: [],
-          release: null,
-        };
-        for (let i = 0; i < 8; i += 1) {
-          last = await passAt(world, store, now);
-          now += 1000;
-        }
-        if (killAt === 1) expect(crashed, 'the first write is a kill').toBe(true);
-        const end = `kill after write ${String(killAt)} (${release}, crashed ${String(crashed)})`;
-        if (release === 'good') {
-          expect([world.running.get('site-a'), world.running.get('site-b')], end).toEqual([F1, F1]);
-          expect(last.state, end).toBe('idle');
-        } else {
-          expect(world.running.get('site-a'), end).toBe(F0);
-          expect(world.running.get('site-b'), end).toBe(F0);
-          expect(last, end).toMatchObject({ state: 'stopped', reason: 'release-refused' });
-        }
-      }
-    });
+      });
+    }
   }
 
   it('a restart in the middle of a going-back is never forward: the back is taken again until A runs F0', () => {
-    // Pure check of the row: going-back open, runs to, nothing readable: back again, no new record.
-    const open = { kind: 'back' as const, from: F0, to: F1, releasedAt: T0, at: T0, starts: 1 };
+    const open = {
+      kind: 'back' as const,
+      from: F0,
+      to: F1,
+      releasedAt: T0,
+      at: T0,
+      deployedAt: T0,
+      starts: 1,
+    };
     const site: TableSite = {
       slug: 'site-a',
       status: 'ready',
       running: null,
       health: 'unknown',
-      runningReleasedAt: 0,
+      runningReleasedAt: null,
       open,
       refused: [],
     };

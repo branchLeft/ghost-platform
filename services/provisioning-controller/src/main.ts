@@ -61,7 +61,6 @@ import {
 } from './sshEntryTransport.js';
 import { stateFileWriterProblem, type RolloutSite } from './siteRollout.js';
 import {
-  GO_BACK_AFTER_MS,
   newestReleaseFrom,
   resolveRolloutSites,
   rolloutSettings,
@@ -132,7 +131,7 @@ async function rolloutRunFor(
   const newest = newestReleaseFrom(proofs, trustedKeys ?? [], now);
   return {
     sites,
-    settings: rolloutSettings({ goBackAfterMs: GO_BACK_AFTER_MS }),
+    settings: rolloutSettings(),
     ports: {
       host: sshRolloutHost(new SshEntryTransport(ssh, env), keys, proofs),
       state,

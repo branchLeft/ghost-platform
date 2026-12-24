@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StateRecord, StateStore } from '../../src/executePorts.js';
 import type { RegisterEntry } from '../../src/ports.js';
-import { parseRolloutConfig, DEFAULT_WAIT_MS } from '../../src/rolloutConfig.js';
+import { parseRolloutConfig } from '../../src/rolloutConfig.js';
 import {
   emptyCounts,
   resolveRolloutSites,
@@ -179,16 +179,11 @@ describe('parseRolloutConfig', () => {
     expect(problems).toEqual([]);
   });
 
-  it('reads an enabled switch with its sites, uid and default timings', () => {
+  it('reads an enabled switch with its sites and uid', () => {
     const problems: string[] = [];
     expect(
       parseRolloutConfig({ enabled: true, sites: ['site-a'], controllerUid: 990 }, problems)
-    ).toEqual({
-      sites: ['site-a'],
-      controllerUid: 990,
-      waitMs: DEFAULT_WAIT_MS,
-      maxHealthAgeMs: 600000,
-    });
+    ).toEqual({ sites: ['site-a'], controllerUid: 990 });
     expect(problems).toEqual([]);
   });
 
