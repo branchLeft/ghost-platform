@@ -111,6 +111,28 @@ async function sshCalls(): Promise<string[]> {
   }
 }
 
+describe('composeHostPorts: the release key file is checked by the rollout, not at start (change 5)', () => {
+  it('an absent or empty trusted keys file does not stop the controller from starting', async () => {
+    const program = await fakeSsh(PINNED);
+    const store = {
+      endpoint: 'https://objects.example.test',
+      bucket: 'release-records',
+      region: 'eu-west-2',
+      credentialsFile: '/etc/controller/reader.credentials',
+    };
+    const config = parseRunConfig({
+      ...configBase,
+      sshEntry: {
+        ...sshEntry(program),
+        releaseRecord: { store, trustedKeysFile: join(dir, 'absent-release-keys.pem') },
+      },
+      dbEntry: dbEntry(),
+    });
+    const hosts = await composeHostPorts(config, ENV, WITH_INPUTS);
+    expect(hosts['app-host']).toBeInstanceOf(TenantEntryHost);
+  });
+});
+
 describe('composeHostPorts: ssh stays off unless configured', () => {
   it('uses the configured programs alone when there is no sshEntry section, and starts no ssh', async () => {
     const config = configWith();

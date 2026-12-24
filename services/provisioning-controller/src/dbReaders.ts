@@ -262,6 +262,21 @@ export class DbRegisterReader implements TenantRegisterReader {
     const [row] = rows;
     return row === undefined ? undefined : asEntry(row);
   }
+
+  /** Every tenant the register holds, each read through `read`. Used to find a site by its slug. */
+  async list(): Promise<RegisterEntry[]> {
+    const ids = await this.reader.read((query) =>
+      query('SELECT r.tenant_id FROM portal.tenant_register r ORDER BY r.tenant_id')
+    );
+    const entries: RegisterEntry[] = [];
+    for (const row of ids) {
+      const id = row['tenant_id'];
+      if (typeof id !== 'string') throw unexpected('a tenant id');
+      const entry = await this.read(id);
+      if (entry !== undefined) entries.push(entry);
+    }
+    return entries;
+  }
 }
 
 /**

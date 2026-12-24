@@ -13,6 +13,7 @@ import {
 } from './sshEntryConfig.js';
 import type { SshEntryConfig } from './sshEntryTransport.js';
 import { parsePromotionConfig, type PromotionConfig } from './promotionConfig.js';
+import { parseRolloutConfig, type RolloutConfig } from './rolloutConfig.js';
 import type { StackSize } from './tenantEntryHost.js';
 import { parseStorageGatewayConfig, type StorageGatewayConfig } from './storageGatewayConfig.js';
 
@@ -47,6 +48,8 @@ export interface RunConfig {
   readonly customerStack?: CustomerStack;
   /** Present only when the promotion switch is on (`promotion.enabled: true`). Absent, nothing of it runs. */
   readonly promotion?: PromotionConfig;
+  /** Present only when the rollout switch is on (`rollout.enabled: true`). Absent, no host is moved. */
+  readonly rollout?: RolloutConfig;
   /**
    * The storage gateway's admin interface for `mint-media-credential`. Needs `dbEntry`, whose
    * hand-over directory holds the gateway copies too. Absent, the `storage-gateway` entry point is
@@ -91,6 +94,7 @@ const TOP_KEYS = [
   'retry',
   'reportTimeoutMs',
   'promotion',
+  'rollout',
   'customerStack',
   'storageGateway',
 ];
@@ -339,6 +343,14 @@ export function parseRunConfig(value: unknown): RunConfig {
   if (promotion !== undefined && ssh === undefined)
     problems.push('promotion needs sshEntry: the tenant host is reached through it');
 
+  const rollout =
+    value['rollout'] === undefined ? undefined : parseRolloutConfig(value['rollout'], problems);
+  if (rollout !== undefined && (ssh === undefined || ssh.transport.releaseRecord === undefined)) {
+    problems.push(
+      'rollout needs sshEntry with releaseRecord: the release records are read through it'
+    );
+  }
+
   if (problems.length > 0) throw new RunConfigError(problems);
   return {
     stateFile: value['stateFile'] as string,
@@ -355,6 +367,7 @@ export function parseRunConfig(value: unknown): RunConfig {
     ...(retry !== undefined && { retry }),
     ...(reportTimeoutMs !== undefined && { reportTimeoutMs: reportTimeoutMs as number }),
     ...(promotion !== undefined && { promotion }),
+    ...(rollout !== undefined && { rollout }),
     ...(customerStack !== undefined && { customerStack }),
     ...(gateway !== undefined && { storageGateway: gateway }),
   };
