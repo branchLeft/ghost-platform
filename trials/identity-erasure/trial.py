@@ -212,11 +212,21 @@ def is_ready(base: str) -> bool:
         return False
 
 
+def takes_calls(base: str) -> bool:
+    """`/debug/ready` answers a moment before calls get through, so make one."""
+    try:
+        return http(base, "GET", "/management/v1/healthz", "").status < 500
+    except Broke:
+        return False
+
+
 def wait_ready(base: str, seconds: int = 240) -> None:
-    for _ in range(seconds // 2):
-        if is_ready(base):
+    answered = 0
+    for _ in range(seconds):
+        answered = answered + 1 if is_ready(base) and takes_calls(base) else 0
+        if answered == 3:
             return
-        time.sleep(2)
+        time.sleep(1)
     raise Broke(f"{base} did not become ready")
 
 
