@@ -80,10 +80,12 @@ const LOCAL = Object.freeze({ kind: 'local' });
 // `return` stand at the top, and parentheses stay nodes so `(a.b)()` is not `a.b()`.
 // A top-level `await` is read so its hits are reported; `vm.compileFunction`
 // refuses it, and the file routes to refusal as `syntax`.
-export function parseModule(source) {
+// A TypeScript migration, once its types are removed, is an ES module: it may
+// `import` and `export default`, so it is parsed as a module (`module: true`).
+export function parseModule(source, { module = false } = {}) {
   return parse(source, {
     ecmaVersion: 'latest',
-    sourceType: 'script',
+    sourceType: module ? 'module' : 'script',
     allowReturnOutsideFunction: true,
     allowAwaitOutsideFunction: true,
     preserveParens: true,
@@ -154,8 +156,40 @@ class Checker {
       }
       case 'LabeledStatement':
         throw new Reject(node.label.name);
+      case 'ImportDeclaration':
+        this.importDeclaration(node);
+        return;
+      case 'ExportDefaultDeclaration': {
+        // `export default <expression>` is the module's value, as `module.exports =` is.
+        // A default-exported function or class is a declaration, and is refused.
+        const d = node.declaration;
+        if (d.type === 'FunctionDeclaration' || d.type === 'ClassDeclaration') {
+          throw new Reject(REFUSED[d.type]);
+        }
+        this.expression(d);
+        return;
+      }
       default:
         throw new Reject(REFUSED[node.type] ?? node.type);
+    }
+  }
+
+  // A static `import` of a KNOWN module, bound as its `require` would be: a default
+  // import is the module, a named import is an allowlisted export of it. Type-only
+  // imports are removed before this walk, so they never arrive here.
+  importDeclaration(node) {
+    const mod = node.source.value;
+    if (!Object.hasOwn(KNOWN_MODULES, mod)) throw new Reject(`import:${mod}`);
+    for (const s of node.specifiers) {
+      if (s.type === 'ImportDefaultSpecifier' || s.type === 'ImportNamespaceSpecifier') {
+        this.declare(s.local.name, { kind: 'module' });
+      } else if (s.type === 'ImportSpecifier') {
+        const key = s.imported.type === 'Identifier' ? s.imported.name : s.imported.value;
+        if (!EXPORT_SET.has(key)) throw new Reject(key);
+        this.declare(s.local.name, { kind: 'helper', imported: key });
+      } else {
+        throw new Reject(s.type);
+      }
     }
   }
 
@@ -278,6 +312,8 @@ class Checker {
       return OTHER;
     }
     if (node.type === 'AwaitExpression') {
+      // A top-level await is valid in a module but not in a migration's function body.
+      if (this.fnDepth === 0) throw new Reject('await');
       this.unary(node.argument);
       return OTHER;
     }

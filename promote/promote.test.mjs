@@ -574,3 +574,58 @@ test('promote/policy.json names the gates the gate set requires, in its order, a
     'trigger',
   ]);
 });
+
+// ---- the fetch helper's versions path ----
+
+test('fetch: the versions path is the one the tag holds, and two or none is an error', async () => {
+  const {
+    locateVersions,
+    VERSIONS_PATHS,
+    main: fetchMainAgain,
+  } = await import('./fetch-ghost-migrations.mjs');
+  assert.deepEqual(VERSIONS_PATHS, [
+    'ghost/core/core/server/data/migrations/versions',
+    'ghost/core/server/data/migrations/versions',
+  ]);
+  const dir = tmp();
+  try {
+    const at = (p) => fs.mkdirSync(path.join(dir, p), { recursive: true });
+    assert.throws(() => locateVersions(dir), /found 0/);
+    at(VERSIONS_PATHS[1]);
+    assert.equal(locateVersions(dir), VERSIONS_PATHS[1]);
+    at(VERSIONS_PATHS[0]);
+    assert.throws(() => locateVersions(dir), /found 2/);
+    fs.rmSync(path.join(dir, VERSIONS_PATHS[0]), { recursive: true });
+    assert.equal(locateVersions(dir), VERSIONS_PATHS[1]);
+    assert.equal(typeof fetchMainAgain, 'function');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('fetch: prints the commit and the versions path, one per line, and sparse-checks both paths', async () => {
+  const { main: fetchMainPrint, VERSIONS_PATHS } = await import('./fetch-ghost-migrations.mjs');
+  const dir = tmp();
+  try {
+    const calls = [];
+    const dest = path.join(dir, 'tree');
+    const git = (args) => {
+      calls.push(args);
+      if (args[0] === 'rev-parse') return `${'a'.repeat(40)}\n`;
+      if (args[0] === 'checkout') {
+        fs.mkdirSync(path.join(dest, VERSIONS_PATHS[1]), { recursive: true });
+      }
+      return '';
+    };
+    const lines = [];
+    assert.equal(
+      fetchMainPrint(['--tag', 'v6.85.0', '--dest', dest], (l) => lines.push(l), git),
+      0
+    );
+    assert.deepEqual(lines, [`commit=${'a'.repeat(40)}`, `versions=${VERSIONS_PATHS[1]}`]);
+    const sparse = calls.find((a) => a[0] === 'sparse-checkout');
+    for (const p of VERSIONS_PATHS) assert.ok(sparse.includes(`/${p}/`), p);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
