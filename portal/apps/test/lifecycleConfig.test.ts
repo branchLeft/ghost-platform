@@ -125,8 +125,12 @@ describe('a valid environment', () => {
   );
 });
 
+/** Settings whose absence means nobody and no page: not asked of an environment. */
+const OPTIONAL: readonly string[] = [V.arrivalAccounts, V.arrivalAccountListFile, V.trialPageUrl];
+const REQUIRED = Object.values(V).filter((name) => !OPTIONAL.includes(name));
+
 describe('anything missing or malformed is refused, naming the variable and no value', () => {
-  it.each(Object.values(V))('refuses an environment without %s', (name) => {
+  it.each(REQUIRED)('refuses an environment without %s', (name) => {
     expect(failure(without(name)).variables).toEqual([name]);
   });
 
@@ -208,7 +212,7 @@ describe('anything missing or malformed is refused, naming the variable and no v
   });
 
   it('refuses an empty environment, naming all thirteen', () => {
-    expect(failure({}).variables).toHaveLength(Object.values(V).length);
+    expect(failure({}).variables).toHaveLength(REQUIRED.length);
   });
 
   it('carries no value, path or file content in the message or anywhere on the error', () => {
