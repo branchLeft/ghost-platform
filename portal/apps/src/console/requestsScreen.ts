@@ -78,6 +78,8 @@ export interface ApprovalChecks {
   /** `demoId` is the trial the request names, held against the one the tenant came from. */
   readinessOf(tenantId: string, demoId: string): Promise<ApprovalReadiness | null>;
   markPaid(tenantId: string, reference: string): Promise<unknown>;
+  /** Writes the invoice reference, leaving the payment state as it is or unpaid. */
+  recordReference(tenantId: string, reference: string): Promise<unknown>;
 }
 
 /** What the console's database writer offers an approval: the checked record, which places when given settings. */
@@ -218,6 +220,9 @@ export const SIGNUP_LAPSED_PATH = '/requests/signup-lapsed';
 /** Mark paid with the invoice reference, then approve. */
 export const PAY_AND_APPROVE_PATH = '/requests/pay-and-approve';
 export const REFERENCE_REFUSED_PATH = '/requests/reference-refused';
+/** Records the invoice reference of a waiting request, the invoice having been sent. */
+export const INVOICE_SENT_PATH = '/requests/invoice-sent';
+export const INVOICE_RECORDED_PATH = '/requests/invoice-recorded';
 export const RETURN_REFUSED_PATH = '/requests/return-refused';
 /** Where an approval lands when a rule stops it before the API is asked: nothing was sent. */
 export const BLOCKED_PATH = '/requests/blocked';
@@ -489,6 +494,19 @@ export function createRequestsScreen(
     return exclusive(() => approve(form.get('request_id') ?? '', reference));
   };
 
+  /** The owner sent the invoice: its reference is recorded now, so a late payment has a home. */
+  const invoiceSentAction: Action = async (_bound, identity, form) => {
+    if (identity.orgId !== ownerOrgId) throw new ProvisioningError('not-owner');
+    const reference = form.get('reference') ?? '';
+    if (checks === undefined) return NOT_APPROVABLE_PATH;
+    if (reference === '' || !referenceIsAcceptable(reference)) return REFERENCE_REFUSED_PATH;
+    const id = form.get('request_id') ?? '';
+    const waiting = (await list('pending')).find((request) => request.request_id === id);
+    if (waiting === undefined) return NOT_FOUND_PATH;
+    await checks.recordReference(waiting.tenant_id, reference);
+    return INVOICE_RECORDED_PATH;
+  };
+
   return {
     nav: [{ label: 'NAV_REQUESTS', href: QUEUE_PATH }],
     pages: {
@@ -497,6 +515,7 @@ export function createRequestsScreen(
       [NOT_APPROVABLE_PATH]: outcome('REQUEST_NOT_APPROVABLE'),
       [SIGNUP_LAPSED_PATH]: outcome('REQUEST_SIGNUP_LAPSED'),
       [REFERENCE_REFUSED_PATH]: outcome('REQUEST_REFERENCE_REFUSED'),
+      [INVOICE_RECORDED_PATH]: outcome('INVOICE_RECORDED'),
       [RETURN_REFUSED_PATH]: outcome('APPROVAL_RETURN_REFUSED'),
       ...Object.fromEntries(
         BLOCKERS.map((blocker) => [blockedPath(blocker), outcome(blockedLine(blocker))])
@@ -510,7 +529,11 @@ export function createRequestsScreen(
         kindCombinations().map((kinds) => [documentsRefusalPath(kinds), documentsRefusal(kinds)])
       ),
     },
-    actions: { [APPROVE_PATH]: approveAction, [PAY_AND_APPROVE_PATH]: payAndApproveAction },
+    actions: {
+      [APPROVE_PATH]: approveAction,
+      [PAY_AND_APPROVE_PATH]: payAndApproveAction,
+      [INVOICE_SENT_PATH]: invoiceSentAction,
+    },
   };
 }
 
@@ -620,7 +643,17 @@ function pendingRow(
               false
             )
           : '';
-        action = `${approveForm(APPROVE_PATH, '', 'APPROVE', true)}<ul>${reasons}</ul>${pay}`;
+        // An unpaid customer's invoice reference is recorded when the owner sends the invoice.
+        const invoice =
+          readiness.payment === 'unpaid'
+            ? `${approveForm(
+                INVOICE_SENT_PATH,
+                `<label>INVOICE_SENT_LABEL <input type="text" name="reference" required maxlength="64" value="${escapeHtml(readiness.billingReference ?? '')}"></label>`,
+                'INVOICE_SENT',
+                false
+              )}${readiness.billingReference === null ? '<p>INVOICE_NOT_RECORDED</p>' : ''}`
+            : '';
+        action = `${approveForm(APPROVE_PATH, '', 'APPROVE', true)}<ul>${reasons}</ul>${pay}${invoice}`;
       }
     }
   } else if (readiness !== undefined) {

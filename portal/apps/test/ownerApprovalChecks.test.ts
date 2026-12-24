@@ -405,3 +405,21 @@ describe('the reconcile and an approval that is waiting', () => {
     expect(page).not.toContain('APPROVALS_WAITING');
   });
 });
+
+describe('the invoice reference is recorded when the invoice is sent', () => {
+  it('says none is recorded for an unpaid customer, and writes the reference the owner gives', async () => {
+    const r = await start(UNPAID);
+    const page = (await (await r.ownerBrowser()).request('/requests')).body;
+    expect(page).toContain('INVOICE_NOT_RECORDED');
+    expect(page).toContain('action="/requests/invoice-sent"');
+    const browser = await r.ownerBrowser();
+    const reply = await r.post(browser, '/requests/invoice-sent', {
+      request_id: requestId(1),
+      reference: 'INV-2026-0042',
+    });
+    expect(reply.location).toBe('/requests/invoice-recorded');
+    expect(r.references).toEqual([{ tenantId: TENANT_ONE, reference: 'INV-2026-0042' }]);
+    expect(r.paid).toEqual([]);
+    expect(r.approveCalls).toHaveLength(0);
+  });
+});
