@@ -125,3 +125,20 @@ export interface ThemeObservation {
   readonly activateStatus: number | null;
   readonly vectors: readonly ThemeVector[];
 }
+
+/**
+ * One working-site check: a customer's own page, under the policy, with the
+ * script-src violations it caused. `works` is a pass, `broken` is the policy
+ * breaking the site, `not-covered` is a check the rig could not run.
+ */
+export interface SiteCheck {
+  readonly name: string;
+  readonly outcome: 'works' | 'broken' | 'not-covered';
+  readonly evidence: string;
+}
+
+export interface SiteObservation {
+  readonly checks: readonly SiteCheck[];
+  /** Hosts other than the tenant's own that the tenant's pages requested. */
+  readonly thirdPartyHosts: readonly string[];
+}
