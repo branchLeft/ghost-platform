@@ -157,7 +157,7 @@ export function createSlotsSource(
     try {
       text = await readFile(path, 'utf8');
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return new Map<string, GatedHost>();
+      if ((err as { code?: unknown }).code === 'ENOENT') return new Map<string, GatedHost>();
       throw err;
     }
     if (text.length > MAX_SLOTS_BYTES) throw new SlotsFormatError('slots file is too large.');
