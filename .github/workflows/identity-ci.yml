@@ -40,6 +40,8 @@ concurrency:
 jobs:
   test:
     name: Identity type check and test
+    # Not on the erasure trial's branch: that pull request runs only its own job.
+    if: github.head_ref != 'agent/identity-erasure-trial'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -69,6 +71,8 @@ jobs:
 
   real-zitadel:
     name: Identity against a real Zitadel
+    # Not on the erasure trial's branch: that pull request runs only its own job.
+    if: github.head_ref != 'agent/identity-erasure-trial'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -92,3 +96,22 @@ jobs:
 
       - name: Prove against a real Zitadel
         run: bash local/prove.sh
+
+  # A draft trial for the erasure question (trials/identity-erasure/). It runs
+  # only on the trial's own pull request, has no secrets and reads nothing but the public
+  # repository; it is never merged. It goes red only when the trial itself
+  # breaks; an unwelcome answer is printed as a RESULT line, not a failure.
+  identity-erasure-trial:
+    name: Identity erasure trial (draft, never merged)
+    if: github.head_ref == 'agent/identity-erasure-trial'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run the erasure trial
+        run: python3 trials/identity-erasure/trial.py

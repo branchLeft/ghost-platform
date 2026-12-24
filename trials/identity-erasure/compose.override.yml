@@ -1,0 +1,52 @@
+# Overrides services/identity/local/compose.yml for the erasure trial only.
+# The base file is not edited. Every value below is set by trial.py per run.
+#
+# - zitadel starts with a config file that replaces the role permission list
+#   (InternalAuthZ.RolePermissionMappings) and is given the image under test.
+# - zitadel-copy is a second instance on a copy of the database, used as the
+#   control for the upgrade: it is upgraded before any blanking is compared.
+# - sink is not started by trial.py: password reset here returns its code to
+#   the caller and sends no mail.
+services:
+  zitadel:
+    image: ${TRIAL_ZITADEL_IMAGE:?set by trial.py}
+    command: start-from-init --masterkeyFromEnv --tlsMode disabled --config /trial/roles.yaml
+    volumes:
+      - ${PROOF_STATE_DIR:?set by trial.py}:/state
+      - ${TRIAL_CONFIG_DIR:?set by trial.py}:/trial:ro
+
+  zitadel-copy:
+    image: ${TRIAL_COPY_IMAGE:?set by trial.py}
+    command: start-from-init --masterkeyFromEnv --tlsMode disabled --config /trial/roles.yaml
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 512m
+    cpus: 2.0
+    pids_limit: 100
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:${TRIAL_COPY_PORT:-18081}:${TRIAL_COPY_PORT:-18081}'
+    volumes:
+      - ${TRIAL_CONFIG_DIR:?set by trial.py}:/trial:ro
+    environment:
+      ZITADEL_MASTERKEY: ${PROOF_MASTERKEY:?set by trial.py}
+      ZITADEL_DATABASE_POSTGRES_HOST: db
+      ZITADEL_DATABASE_POSTGRES_PORT: 5432
+      ZITADEL_DATABASE_POSTGRES_DATABASE: zitadel_copy
+      ZITADEL_DATABASE_POSTGRES_USER_USERNAME: zitadel
+      ZITADEL_DATABASE_POSTGRES_USER_PASSWORD: ${PROOF_ZITADEL_DB_PASSWORD:?set by trial.py}
+      ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE: disable
+      ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: postgres
+      ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: ${PROOF_DB_PASSWORD:?set by trial.py}
+      ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE: disable
+      ZITADEL_EXTERNALSECURE: 'false'
+      ZITADEL_EXTERNALDOMAIN: localhost
+      ZITADEL_EXTERNALPORT: ${TRIAL_COPY_PORT:-18081}
+      ZITADEL_PORT: ${TRIAL_COPY_PORT:-18081}
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: 'true'
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: http://localhost:3000/ui/v2/login
