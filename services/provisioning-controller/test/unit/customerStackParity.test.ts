@@ -253,18 +253,18 @@ function checkMix(
 
 describe('customer stack parity: the same customer, built by render-core and by this builder', () => {
   it('s3 media, mail off: every key differs only as listed, with both values', () => {
-    checkMix('s3', false, { ...DIFFERENT, ...BUILDER_ONLY_FOLDER_PREFIX });
+    checkMix('s3', false, { ...NOT_BUILT, ...DIFFERENT, ...BUILDER_ONLY_FOLDER_PREFIX });
   });
 
   it('s3 media, mail on: every key differs only as listed, with both values', () => {
-    checkMix('s3', true, { ...DIFFERENT, ...BUILDER_ONLY_FOLDER_PREFIX });
+    checkMix('s3', true, { ...NOT_BUILT, ...DIFFERENT, ...BUILDER_ONLY_FOLDER_PREFIX });
   });
 
   it('gateway media, mail off: every key differs only as listed, with both values', () => {
-    checkMix('gateway', false, { ...DIFFERENT });
+    checkMix('gateway', false, { ...NOT_BUILT, ...DIFFERENT });
   });
 
   it('gateway media, mail on: every key differs only as listed, with both values', () => {
-    checkMix('gateway', true, { ...DIFFERENT });
+    checkMix('gateway', true, { ...NOT_BUILT, ...DIFFERENT });
   });
 });
