@@ -37,6 +37,8 @@ export function problems(workflow: string): string[] {
   const accept = jobBlock(workflow, 'accept');
   const sign = jobBlock(workflow, 'sign');
   const publish = jobBlock(workflow, 'publish');
+  const proofAccept = jobBlock(workflow, 'proof-accept');
+  const proofPublish = jobBlock(workflow, 'proof-publish');
 
   if (triggers(workflow).join() !== 'workflow_dispatch') {
     found.push('it must run by hand only: workflow_dispatch and no other trigger');
@@ -60,7 +62,8 @@ export function problems(workflow: string): string[] {
       found.push(`${name} checkout must not keep its token`);
   }
 
-  // The two keys never meet.
+  // The two keys never meet. The bucket key is read by the two publish jobs, the record's and the
+  // proof-only one, and nowhere else.
   if (
     workflow.split(`secrets.${SIGNING_SECRET}`).length !== 2 ||
     !sign.includes(`secrets.${SIGNING_SECRET}`)
@@ -68,7 +71,10 @@ export function problems(workflow: string): string[] {
     found.push('the signing key must be read in the sign job and nowhere else');
   }
   for (const name of BUCKET_SECRETS) {
-    if (workflow.split(`secrets.${name}`).length !== 2 || !publish.includes(`secrets.${name}`)) {
+    const reads = workflow.split(`secrets.${name}`).length - 1;
+    const inPublish = publish.includes(`secrets.${name}`);
+    const inProofPublish = proofPublish.includes(`secrets.${name}`);
+    if (reads !== 2 || !inPublish || !inProofPublish) {
       found.push(`${name} must be read in the publish job and nowhere else`);
     }
   }
@@ -77,6 +83,11 @@ export function problems(workflow: string): string[] {
     found.push('no secret but the signing key and the bucket key');
   }
   if (/secrets\./.test(accept)) found.push('accept holds no secret');
+  if (/secrets\./.test(proofAccept)) found.push('proof-accept holds no secret');
+  if (/^\s{4}environment:/m.test(proofAccept))
+    found.push('proof-accept must not run in a secret-bearing environment');
+  if (!/environment: release-record-publish\n/.test(proofPublish))
+    found.push('proof-publish must run in the publish environment');
   if (!/environment: release-record-signing\n/.test(sign))
     found.push('sign must run in its own environment');
   if (!/environment: release-record-publish\n/.test(publish))
@@ -88,6 +99,7 @@ export function problems(workflow: string): string[] {
   for (const [name, job] of [
     ['sign', sign],
     ['publish', publish],
+    ['proof-publish', proofPublish],
   ] as const) {
     if (/\b(pnpm|npm|npx|yarn|pip)\b/.test(job)) found.push(`${name} must install nothing`);
   }
@@ -96,6 +108,9 @@ export function problems(workflow: string): string[] {
   }
   if (/\baws\b/.test(sign)) found.push('sign must not reach the bucket');
   if (/cli\.ts sign\b/.test(publish)) found.push('publish must not sign');
+  if (/cli\.ts sign\b|\bsign\b.*--image/.test(proofAccept + proofPublish))
+    found.push('the proof-only jobs must not sign');
+  if (/\baws\b/.test(proofAccept)) found.push('proof-accept must not reach the bucket');
 
   // Accepted means attested on the fast path, for this version, by the promote workflow.
   if (
@@ -105,6 +120,53 @@ export function problems(workflow: string): string[] {
   ) {
     found.push('accept must verify the promotion attestation against the promote workflow');
   }
+  // The record path runs only for a dispatch that is not proof-only, so a consent route cannot reach
+  // it; the proof path runs only for one that is.
+  if (!/^ {4}if: \$\{\{ !inputs\.store-proof \}\}$/m.test(accept)) {
+    found.push('accept must not run in proof-only mode');
+  }
+  if (!/^ {4}if: \$\{\{ inputs\.store-proof \}\}$/m.test(proofAccept)) {
+    found.push('proof-accept must run only in proof-only mode');
+  }
+  if (!/^ {4}if: \$\{\{ inputs\.store-proof \}\}$/m.test(proofPublish)) {
+    found.push('proof-publish must run only in proof-only mode');
+  }
+  if (!/needs: proof-accept\n/.test(proofPublish)) found.push('proof-publish must need proof-accept');
+  // The proof path checks each image's build attestation on main before it fetches anything.
+  const proofBuilt = proofAccept.search(
+    /^ {12}sh scripts\/verify-image-attestation\.sh "ghcr\.io\/branchleft\/\$name@\$digest" branchLeft\/ghost-platform "branchLeft\/ghost-platform\/\.github\/workflows\/\$workflow"$/m
+  );
+  const proofFetched = proofAccept.indexOf('offline_bundle.py fetch');
+  if (proofBuilt === -1 || proofFetched === -1 || proofBuilt > proofFetched) {
+    found.push('proof-accept must verify every image was built on main before it fetches');
+  }
+  if (!/offline_bundle\.py verify/.test(proofAccept)) {
+    found.push('proof-accept must verify the objects offline');
+  }
+  // The proof path checks offline before it stores, and a failed check stops the job before any write.
+  const planned = proofPublish.indexOf('offline_bundle.py plan');
+  const stored = proofPublish.indexOf('offline_bundle.py publish');
+  if (planned === -1 || stored === -1 || planned > stored) {
+    found.push('proof-publish must verify the objects offline before it stores them');
+  }
+  if (planned !== -1 && /offline_bundle\.py plan[^\n]*(\|\||;|&)/.test(proofPublish)) {
+    found.push('proof-publish must stop on a failed offline check: the plan line may not be softened');
+  }
+  // Same permissions, secrets and variables as the record's publish job: the proof path adds no reach.
+  const permissionsOf = (job: string) => job.slice(job.indexOf('    permissions:'), job.indexOf('    steps:'));
+  const namesOf = (job: string, prefix: string) =>
+    [...new Set([...job.matchAll(new RegExp(`${prefix}\\.([A-Z0-9_]+)`, 'g'))].map((m) => m[1] ?? ''))].sort().join();
+  if (permissionsOf(proofPublish) !== permissionsOf(publish)) {
+    found.push('proof-publish must hold the same permissions as the publish job');
+  }
+  if (namesOf(proofPublish, 'secrets') !== namesOf(publish, 'secrets')) {
+    found.push('proof-publish must read the same secrets as the publish job');
+  }
+  const publishVars = namesOf(publish, 'vars').split(',');
+  if (namesOf(proofPublish, 'vars').split(',').some((v) => !publishVars.includes(v))) {
+    found.push('proof-publish must read no variable the publish job does not');
+  }
+
   // Every pair the record names is one its own build workflow built on main, checked before the
   // promotion read: a tag can be moved by any run holding packages: write, and a manual dispatch
   // can add pairs beyond the tenant image. A name with no known workflow is refused.
@@ -188,7 +250,7 @@ export function problems(workflow: string): string[] {
   for (const line of workflow.split('\n')) {
     if (
       /\$\{\{\s*inputs\./.test(line) &&
-      !/^ {2}[A-Z_]+: |^ {2}group: /.test(line) &&
+      !/^ {2}[A-Z_]+: |^ {2}group: |^ {4}if: /.test(line) &&
       !/^\s+description:/.test(line)
     ) {
       found.push(`an input is used outside the top-level env: ${line.trim()}`);
@@ -215,6 +277,13 @@ test('has the three jobs, each needing the one before', () => {
   assert.match(jobBlock(text, 'sign'), /\n {4}needs: accept\n/);
   assert.match(jobBlock(text, 'publish'), /\n {4}needs: \[accept, sign\]\n/);
 });
+
+// The proof-only job's text, and the same job with its build check softened. The build check text
+// is the same in both jobs, so the sabotage is made inside this job's own block, not the first match.
+const proofAcceptText = jobBlock(text, 'proof-accept');
+const proofBuildLine =
+  'sh scripts/verify-image-attestation.sh "ghcr.io/branchleft/$name@$digest" branchLeft/ghost-platform "branchLeft/ghost-platform/.github/workflows/$workflow"\n';
+assert.ok(proofAcceptText.includes(proofBuildLine), 'proof-accept runs the build check');
 
 // [what breaks, text to find, its replacement, the problem that must be named]
 const sabotage: ReadonlyArray<readonly [string, string, string, RegExp]> = [
@@ -358,8 +427,8 @@ const sabotage: ReadonlyArray<readonly [string, string, string, RegExp]> = [
   ],
   [
     'the publish job loses its environment',
-    'environment: release-record-publish\n',
-    '',
+    '    needs: [accept, sign]\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    environment: release-record-publish\n',
+    '    needs: [accept, sign]\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n',
     /own environment/,
   ],
   [
@@ -375,6 +444,45 @@ const sabotage: ReadonlyArray<readonly [string, string, string, RegExp]> = [
     /not reach the bucket/,
   ],
   ['the accept job stops requiring the fast path', 'route=fast-path', 'route=consent', /fast path/],
+  [
+    'the proof-only publish goes on after a failed offline check',
+    '> "$RUNNER_TEMP/proof-plan.tsv"\n',
+    '> "$RUNNER_TEMP/proof-plan.tsv" || true\n',
+    /stop on a failed offline check/,
+  ],
+  [
+    'the proof-only publish job holds a permission the record publish job does not',
+    '    needs: proof-accept\n    if: ${{ inputs.store-proof }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    environment: release-record-publish\n    permissions:\n      contents: read\n',
+    '    needs: proof-accept\n    if: ${{ inputs.store-proof }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    environment: release-record-publish\n    permissions:\n      contents: read\n      id-token: write\n',
+    /same permissions as the publish job/,
+  ],
+  [
+    'the proof-only path signs',
+    '          python3 services/release-record/attestation/offline_bundle.py publish \\\n            --plan "$RUNNER_TEMP/proof-plan.tsv"',
+    '          node services/release-record/src/cli.ts sign --image x\n          python3 services/release-record/attestation/offline_bundle.py publish \\\n            --plan "$RUNNER_TEMP/proof-plan.tsv"',
+    /must not sign/,
+  ],
+  [
+    'the proof-only path skips the build check',
+    proofAcceptText,
+    proofAcceptText.replace(proofBuildLine, proofBuildLine.replace(/\n$/, ' || true\n')),
+    /built on main before it fetches/,
+  ],
+  [
+    'the proof-only build job reads the bucket key',
+    proofAcceptText,
+    proofAcceptText.replace(
+      '    permissions:\n      contents: read\n      packages: read\n',
+      '    env:\n      K: ${{ secrets.RELEASE_RECORD_S3_SECRET_ACCESS_KEY }}\n    permissions:\n      contents: read\n      packages: read\n'
+    ),
+    /must be read in the publish job/,
+  ],
+  [
+    'the record path runs in proof-only mode too',
+    '    if: ${{ !inputs.store-proof }}\n',
+    '',
+    /must not run in proof-only mode/,
+  ],
   [
     'the accept job names another signer',
     'promote-candidate.yml \\',
