@@ -23,6 +23,12 @@ a field this version does not know is refused, so a new field is a new schema.
 | `images`          | Image name to its pushed digest, `sha256:` and 64 hex. Always holds `ghost-tenant`.              |
 | `releaseNotesUrl` | An https link, no credentials, no whitespace. Goes into the upgrade email.                       |
 | `acceptedAt`      | UTC, whole seconds, `2026-12-03T10:15:00Z`.                                                      |
+| `goesBackTo`      | Optional. A list (1 to 16, ascending, no repeats) of image digests a passed rollback proof showed this release can be sent back to. Written only by `cli.ts sign --write-goes-back-to --rollback-report FILE`, and only from a proof the verifier accepts clean (`outcome: accepted`), of this release's own tenant image. Absent otherwise. Signed with the rest: `encodePayload` in `src/record.ts` puts it in the signed bytes. |
+
+**Switch, off by default.** The writer names `goesBackTo` only when
+`--write-goes-back-to` is given. The release workflow does not pass it, so no
+record carries the field until the readers that must accept it are live on every
+host that reads records. A record without the field is the same bytes as before.
 
 The object is stored as `release-records/v1/<ghostVersion>-<tenant image hex>.json`
 (`recordObjectKey`). `release-records/v1/` is the one folder the writer's key may
