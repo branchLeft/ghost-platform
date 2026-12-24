@@ -482,7 +482,10 @@ test('verify: a control refused for a fault that gh 2.106.0 prints elsewhere sti
   // A missing attestation, an unreadable bundle, a trust-root or transport fault:
   // none prints the issuer error, so none may pass.
   const faults = [
-    { stdout: '', stderr: '✗ No attestations found for subject sha256:abc\nError: no attestations found' },
+    {
+      stdout: '',
+      stderr: '✗ No attestations found for subject sha256:abc\nError: no attestations found',
+    },
     { stdout: '', stderr: 'Error: failed to get bundle issuer: unsupported' },
     { stdout: '', stderr: 'Error: error creating Sigstore verifier: failed to get trusted root' },
     { stdout: '', stderr: 'Error: failed to get bundle verification content: boom' },
@@ -579,10 +582,7 @@ test('verify: the registry read is checked for its certificate as well', () => {
 test('verify: a certificate refusal is a content refusal and is never retried', () => {
   const p = buildPredicate(base);
   const { run } = fakeGh(p, { rows: [statement(p, {}, SAN_OTHER_REF)] });
-  assert.equal(
-    verifyWithRetry(ask, run, () => assert.fail('no wait')).reason,
-    'san-mismatch'
-  );
+  assert.equal(verifyWithRetry(ask, run, () => assert.fail('no wait')).reason, 'san-mismatch');
 });
 
 test('verify: a late attestation is retried, a wrong release and a control failure are not', () => {
