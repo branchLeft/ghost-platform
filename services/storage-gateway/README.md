@@ -37,6 +37,25 @@ a phone could show them (`src/pictures/admit-picture.ts`):
   or `heis`. A video brand (`isom`, `mp4`, ...) is not refused as a picture.
 - Windows bitmaps (`BM` with a known header size), SVG in any form, and icons.
 
+### A file with more than one picture
+
+Every picture in a file gets its own fingerprint, in file order
+(`src/reader/pictures-in-file.ts`): the first, then every later start of a
+picture the reader reads (JPEG, PNG, GIF, WebP), including the thumbnail a JPEG
+carries in its metadata and the picture an MPF index lists.
+
+- A later start with a readable header that does not end in a fingerprint of its
+  own (damaged, animated, too large, whatever the reason) refuses the whole file,
+  `unreadable`. A second picture cannot hide behind a broken one.
+- Bytes with no readable header are passed over: a video after a still, padding.
+  A JPEG header counts when its marker segments parse up to the start of scan
+  (a header cut short by the end of the file still counts). Compressed data can
+  hold `FF D8 FF` by chance; without a parsing header it is not a picture.
+- More than 300 pictures in one file is refused `too-many`.
+- False alarms: over the ordinary pictures in the test set (thumbnails in EXIF
+  included) none is refused (`test/reader/pictures-false-alarms.test.ts`), and
+  none of 40 MiB of compressed-looking bytes behind a picture is refused.
+
 ### Places, and whose they are
 
 Every picture a customer sends waits its turn, and no customer can take all of

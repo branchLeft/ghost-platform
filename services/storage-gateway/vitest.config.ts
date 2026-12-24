@@ -1,8 +1,18 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
+
+// The real-safety test needs the real reader and safety service's images and names. Only the real-safety
+// job runs it: that job sets STORAGE_GATEWAY_REAL_SAFETY=1 and names the file. Every other run leaves it out,
+// so the ordinary job never runs it without the names. With the flag set and the names missing, the test
+// itself fails (test/support/ci-guard.ts), so that job cannot go green by skipping.
+const REAL_SAFETY_TEST = 'test/picture-real-safety.test.ts';
+const runsRealSafety = process.env.STORAGE_GATEWAY_REAL_SAFETY === '1';
 
 export default defineConfig({
   test: {
     include: ['test/**/*.test.ts'],
+    exclude: runsRealSafety
+      ? configDefaults.exclude
+      : [...configDefaults.exclude, REAL_SAFETY_TEST],
     testTimeout: 15000,
     coverage: {
       provider: 'v8',
