@@ -4,7 +4,9 @@ import type { FingerprintFailure } from './prints.js';
  * Why a picture was refused, one kind each. A refusal counts in exactly one
  * kind's counter, and the kinds name no picture, name, folder or hash.
  *
- *   listed          the safety service matched a print (the one kind that is a match)
+ * A match is never counted, by design: no metric may change because of one,
+ * since the safety service's own sealed record is where a match is known.
+ *
  *   cannot-answer   the safety service said it could not answer
  *   timeout         the safety service, or a fingerprint child, took too long
  *   service-error   no socket, a cut or malformed answer, a child that could not start
@@ -15,7 +17,6 @@ import type { FingerprintFailure } from './prints.js';
  *                   file, too many frames or pixels, empty, SVG, an icon, TIFF, HEIF, animated PNG
  */
 export const REFUSAL_KINDS = [
-  'listed',
   'cannot-answer',
   'timeout',
   'service-error',

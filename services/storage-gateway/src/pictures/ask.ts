@@ -21,11 +21,9 @@ import type { RefusalCounters, RefusalKind } from './refusals.js';
  * What the owner's page may read: `NoAnswerCounter`, which counts only
  * questions that got no answer at all (a service that is down, slow, cut or
  * speaking nonsense). It holds no name, folder, hash or request number, and it
- * never counts `listed`. The per-picture log line is the same for every
- * outcome, and so is the refusal. Two limits remain. The counter moves for
- * no-answer and not for listed, so someone who watches it around one picture
- * can tell which it was; it is for the page's totals, not for a picture's
- * record. And the time to a refusal is the service's own time for an answer,
+ * never counts `listed`, and no metric changes because of a match. The per-picture
+ * log line is the same for every outcome, and so is the refusal. One limit remains:
+ * the counter is for the page's totals, not for a picture's record. And the time to a refusal is the service's own time for an answer,
  * and the time limit for no answer, so a fast refusal and a slow one differ.
  * Padding every answer to the time limit would cost every upload that much.
  */
@@ -66,7 +64,7 @@ export interface AskOptions {
   /** Time from sending the question to the answer. Past it, the answer is no answer. Keep a little over the service's own deadline. */
   readonly timeoutMs: number;
   readonly counter: NoAnswerCounter;
-  /** Every refusal is counted in its own kind here: listed, cannot-answer, timeout or service-error. */
+  /** The technical refusals are counted here in their own kind: cannot-answer, timeout or service-error. A match is not counted. */
   readonly counts?: RefusalCounters;
   /** Writes the same line for every outcome: it names no request, hash, count or reason. */
   readonly log: { service(entry: ServiceLogEntry): void };
@@ -100,7 +98,8 @@ interface Reply {
 }
 
 const CLEAN: Reply = { verdict: 'clean', noAnswer: false };
-const LISTED: Reply = { verdict: 'refused', noAnswer: false, kind: 'listed' };
+// A match is refused without a count: no metric may change because of one.
+const LISTED: Reply = { verdict: 'refused', noAnswer: false };
 const CANNOT_ANSWER: Reply = { verdict: 'refused', noAnswer: false, kind: 'cannot-answer' };
 const TIMED_OUT: Reply = { verdict: 'refused', noAnswer: true, kind: 'timeout' };
 const SERVICE_ERROR: Reply = { verdict: 'refused', noAnswer: true, kind: 'service-error' };

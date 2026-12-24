@@ -9,6 +9,7 @@ import {
   REFUSAL_KINDS,
 } from '../src/pictures/refusals.js';
 import type { FingerprintFailure } from '../src/pictures/prints.js';
+import { askSafetyService, createNoAnswerCounter } from '../src/pictures/ask.js';
 import * as bytes from './support/picture-bytes.js';
 import { BUCKET, nextFolder, startRig, type Rig } from './support/gateway-rig.js';
 
@@ -124,12 +125,12 @@ describe('the switch on: the safety service decides', () => {
   });
 
   it.each([
-    ['listed', 'listed', 'listed'],
+    ['listed', 'listed', 'none'],
     ['cannot-answer', 'cannot-answer', 'cannot-answer'],
     ['garbage', 'garbage', 'service-error'],
     ['hang (time-out)', 'hang', 'timeout'],
   ] as const)(
-    'refuses when the service says %s, stores nothing, counts %s',
+    'refuses when the service says %s, stores nothing, counts %s (none: no metric)',
     async (_n, mode, kind) => {
       const svc = await startService(mode);
       rig = await startRig({
@@ -142,7 +143,8 @@ describe('the switch on: the safety service decides', () => {
       });
       expect(await put(rig, 'a.png', bytes.png(), 'image/png')).toBe(415);
       expect(storedPuts(rig)).toBe(0);
-      expect(rig.gateway.pictureChecks?.refusals.value(kind)).toBe(1);
+      if (kind === 'none') expect(rig.gateway.pictureChecks?.refusals.snapshot()).toEqual(zeros());
+      else expect(rig.gateway.pictureChecks?.refusals.value(kind)).toBe(1);
       expect(await rig.spoolFiles()).toEqual([]);
     }
   );
@@ -158,7 +160,7 @@ describe('the switch on: the safety service decides', () => {
     expect(rig.gateway.pictureChecks?.noAnswer.value()).toBe(1);
   });
 
-  it('counts an unreadable picture and a listed one each in its own kind, and no no-answer', async () => {
+  it('counts an unreadable picture in its kind, and changes no metric for a listed one', async () => {
     const svc = await startService('listed');
     rig = await startRig({
       env: { ...ON, STORAGE_GATEWAY_LOCAL_ANSWER_SOCKET: svc.path },
@@ -168,7 +170,7 @@ describe('the switch on: the safety service decides', () => {
     expect(await put(rig, 'a.jpg', truncated, 'image/jpeg')).toBe(415);
     expect(rig.gateway.pictureChecks?.refusals.value('unreadable')).toBe(1);
     expect(await put(rig, 'b.png', bytes.png(), 'image/png')).toBe(415);
-    expect(rig.gateway.pictureChecks?.refusals.value('listed')).toBe(1);
+    expect(rig.gateway.pictureChecks?.refusals.snapshot()).toEqual({ ...zeros(), unreadable: 1 });
     expect(rig.gateway.pictureChecks?.noAnswer.value()).toBe(0);
     expect(storedPuts(rig)).toBe(0);
   });
@@ -183,6 +185,25 @@ describe('the switch on: the safety service decides', () => {
     expect(rig.gateway.pictureChecks?.refusals.value('queue-full')).toBe(1);
     expect(svc.connections).toBe(0);
     expect(storedPuts(rig)).toBe(0);
+  });
+});
+
+describe('a match changes no metric', () => {
+  it('leaves every counter where it was when the answer is listed', async () => {
+    const svc = await startService('listed');
+    const counts = createRefusalCounters();
+    const noAnswer = createNoAnswerCounter();
+    const ask = askSafetyService({
+      socketPath: svc.path,
+      timeoutMs: 2000,
+      counter: noAnswer,
+      counts,
+      log: { service(): void {} },
+    });
+    const before = { counts: counts.snapshot(), noAnswer: noAnswer.value() };
+    expect(await ask([{ hash: CLEAN_PRINT, quality: 1 }])).toBe('refused');
+    expect({ counts: counts.snapshot(), noAnswer: noAnswer.value() }).toEqual(before);
+    expect(svc.connections).toBe(1);
   });
 });
 

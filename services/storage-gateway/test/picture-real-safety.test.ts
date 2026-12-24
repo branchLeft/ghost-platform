@@ -147,7 +147,7 @@ describeReal('the real safety service answers the gateway over its socket', () =
     }
   }
 
-  it('refuses a listed picture, stores a clean one, and counts each in its own kind', async () => {
+  it('refuses a listed picture, answers a clean one, and changes no metric for the match', async () => {
     const listedPrints = await printsOf(bytes.png());
     const cleanPrints = await printsOf(bytes.jpeg());
     for (const print of listedPrints) listed.add(print.hash);
@@ -163,7 +163,7 @@ describeReal('the real safety service answers the gateway over its socket', () =
 
     expect(await ask(listedPrints)).toBe('refused');
     expect(await ask(cleanPrints)).toBe('clean');
-    expect(counts.value('listed')).toBe(1);
+    expect(Object.values(counts.snapshot()).every((n) => n === 0)).toBe(true);
     expect(noAnswer.value()).toBe(0);
   });
 
