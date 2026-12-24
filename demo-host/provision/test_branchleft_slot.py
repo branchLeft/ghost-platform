@@ -2574,6 +2574,7 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
             "branchleft_slot",
             SIDECAR_IMAGE_ENV_PATH=self._path("demo-sidecar.image.env"),
             GATE_IMAGE_ENV_PATH=self._path("demo-gate.image.env"),
+            EDGE_IMAGE_ENV_PATH=self._path("demo-edge.image.env"),
             SIDECAR_IMAGE_ENV_OWNER_UID=self._own_uid,
         )
         self._pin_patch.start()
@@ -3113,6 +3114,134 @@ class RealSlotOpsLoadImageTests(unittest.TestCase):
 
         self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.GATE_IMAGE_NAME)])
         self.assertEqual(self._systemctl_calls(), [])
+
+    # The front door's image is named from its own pin file by the gate's
+    # rules, after the sidecar, the gate and the spool. Reasons:
+    # branchleft_slot.md#a-loaded-image-is-tagged-by-the-reference-the-host-pins.
+    def _write_edge_pin(self, text: str, mode: int = 0o644) -> None:
+        path = self._path("demo-edge.image.env")
+        with open(path, "w", encoding="ascii") as handle:
+            handle.write(text)
+        os.chmod(path, mode)
+
+    def _edge_pin_line(self, image_id: str | None = None, name: str | None = None) -> str:
+        return (
+            f"{bs.EDGE_IMAGE_VARIABLE}="
+            f"{name or bs.EDGE_IMAGE_NAME}@{image_id or self.LOADED_ID}\n"
+        )
+
+    @_NEEDS_TIMEOUT
+    def test_the_image_the_host_pins_as_the_front_door_is_tagged_with_the_edge_name(self):
+        self._write_edge_pin(self._edge_pin_line())
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.EDGE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_the_edge_pin_file_without_a_trailing_newline_is_read(self):
+        self._write_edge_pin(self._edge_pin_line().rstrip("\n"))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.EDGE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_a_site_image_is_tagged_with_the_slot_name_whatever_the_edge_pin_says(self):
+        # A site's image is never the front door's: its digest is not the pin's.
+        self._write_edge_pin(self._edge_pin_line("sha256:" + "cd" * 32))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_an_edge_pin_never_names_the_gate_the_sidecar_or_the_spool(self):
+        # The edge pin holds the loaded digest, but the gate pins it too: the
+        # gate's name stands, and the edge pin is refused for that digest.
+        self._write_gate_pin(self._gate_pin_line())
+        self._write_edge_pin(self._edge_pin_line())
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.GATE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_two_pins_with_the_same_digest_refuse_the_edge_pin(self):
+        # The sidecar pins another digest, the gate and the edge pin the loaded
+        # one: the edge pin is refused, so the image is the gate's, not the edge's.
+        self._write_pin(self._pin_line("sha256:" + "cd" * 32))
+        self._write_gate_pin(self._gate_pin_line())
+        self._write_edge_pin(self._edge_pin_line())
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.GATE_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_an_edge_pin_that_is_not_the_exact_line_is_not_believed(self):
+        other = self._edge_pin_line("sha256:" + "cd" * 32)
+        for bad in (
+            self._edge_pin_line(name="ghcr.io/branchleft/demo-edge"),
+            self._edge_pin_line(name=bs.GATE_IMAGE_NAME),
+            self._edge_pin_line(name="branchleft/demo-edge-arrival"),
+            self._gate_pin_line(),
+            self._edge_pin_line() + other,
+            self._edge_pin_line() + "EXTRA=1\n",
+            self._edge_pin_line().upper(),
+            f"{bs.EDGE_IMAGE_VARIABLE}={bs.EDGE_IMAGE_NAME}:latest\n",
+            f"{bs.EDGE_IMAGE_VARIABLE}={bs.EDGE_IMAGE_NAME}@sha256:abc\n",
+            f" {self._edge_pin_line()}",
+            "",
+        ):
+            with self.subTest(bad=bad):
+                self._write_edge_pin(bad)
+                self.assertEqual(
+                    self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)]
+                )
+                os.remove(self._calls_file())
+
+    def test_an_edge_pin_whose_digest_another_pin_holds_is_refused(self):
+        self._write_edge_pin(self._edge_pin_line())
+        path = self._path("demo-edge.image.env")
+
+        self.assertEqual(bs._pinned_edge_id(path, frozenset()), self.LOADED_ID)
+        self.assertIsNone(bs._pinned_edge_id(path, frozenset({self.LOADED_ID})))
+
+    @_NEEDS_TIMEOUT
+    def test_an_edge_pin_file_not_owned_by_root_is_not_believed(self):
+        self._write_edge_pin(self._edge_pin_line())
+
+        with mock.patch.object(bs, "SIDECAR_IMAGE_ENV_OWNER_UID", self._own_uid + 1):
+            self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_a_group_or_world_writable_edge_pin_file_is_not_believed(self):
+        for mode in (0o664, 0o646, 0o666):
+            with self.subTest(mode=oct(mode)):
+                self._write_edge_pin(self._edge_pin_line(), mode)
+                self.assertEqual(
+                    self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)]
+                )
+                os.remove(self._calls_file())
+
+    @_NEEDS_TIMEOUT
+    def test_a_symlinked_edge_pin_file_is_not_followed(self):
+        target = self._path("real-edge.env")
+        with open(target, "w", encoding="ascii") as handle:
+            handle.write(self._edge_pin_line())
+        os.chmod(target, 0o644)
+        os.symlink(target, self._path("demo-edge.image.env"))
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.SLOT_IMAGE_NAME)])
+
+    @_NEEDS_TIMEOUT
+    def test_loading_the_front_door_restarts_nothing(self):
+        self._write_edge_pin(self._edge_pin_line())
+        self._write_spool_compose(id_="sha256:" + "cd" * 32)
+        self._write_fake_systemctl()
+
+        self.assertEqual(self._load_and_tag_calls(), [self._tag_call(bs.EDGE_IMAGE_NAME)])
+        self.assertEqual(self._systemctl_calls(), [])
+
+    def test_the_front_door_and_the_other_names_are_different_names_and_files(self):
+        names = {bs.EDGE_IMAGE_NAME, bs.GATE_IMAGE_NAME, bs.SIDECAR_IMAGE_NAME, bs.SPOOL_IMAGE_NAME}
+        paths = {bs.EDGE_IMAGE_ENV_PATH, bs.GATE_IMAGE_ENV_PATH, bs.SIDECAR_IMAGE_ENV_PATH}
+        variables = {bs.EDGE_IMAGE_VARIABLE, bs.GATE_IMAGE_VARIABLE, bs.SIDECAR_IMAGE_VARIABLE}
+        self.assertEqual(len(names), 4)
+        self.assertEqual(len(paths), 3)
+        self.assertEqual(len(variables), 3)
+        self.assertNotIn(bs.EDGE_IMAGE_NAME, {bs.SLOT_IMAGE_NAME})
 
     # The spool image. The host's Compose file (root-owned, delivered with the
     # signed commit) pins it by digest; a loaded image with that id is named
