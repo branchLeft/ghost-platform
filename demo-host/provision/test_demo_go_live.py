@@ -64,12 +64,15 @@ def front_door_caddyfile(*slots):
     return rde.render() + "\n" + "\n".join(body) + "\n"
 
 
+RENDERED = front_door_caddyfile()
+
+
 class GoLiveTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.src = pathlib.Path(self.tmp.name, "Caddyfile.rendered")
-        self.src.write_text("rendered\n", encoding="utf-8")
+        self.src.write_text(RENDERED, encoding="utf-8")
         self.dest = pathlib.Path(self.tmp.name, "Caddyfile")
 
     def attempt(self, fetch, clock=lambda: True):
@@ -77,7 +80,7 @@ class GoLiveTests(unittest.TestCase):
 
     def test_clean_broker_opens_the_demo(self):
         self.attempt(serve())
-        self.assertEqual(self.dest.read_text(encoding="utf-8"), "rendered\n")
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), RENDERED)
 
     def test_a_stand_in_refuses_and_writes_nothing(self):
         with self.assertRaisesRegex(dgl.GoLiveRefused, "noop-admin-api"):
@@ -468,7 +471,7 @@ class OwnTrialOnlyTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.src = pathlib.Path(self.tmp.name, "Caddyfile.rendered")
-        self.src.write_text("rendered\n", encoding="utf-8")
+        self.src.write_text(RENDERED, encoding="utf-8")
         self.dest = pathlib.Path(self.tmp.name, "Caddyfile")
 
     def attempt(self, fetch, clock=lambda: True, own=("3",)):
@@ -482,7 +485,7 @@ class OwnTrialOnlyTests(unittest.TestCase):
 
     def test_the_flag_opens_a_slot_with_no_picture_check_when_everything_else_is_clean(self):
         self.attempt(serve(**UNWIRED_EVERYWHERE), own=("3",))
-        self.assertEqual(self.dest.read_text(encoding="utf-8"), "rendered\n")
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), RENDERED)
 
     def test_without_the_flag_the_same_unwired_status_refuses(self):
         # Same status, no flag: the verdict condition refuses every unwired slot.
@@ -552,7 +555,7 @@ class OwnTrialOnlyTests(unittest.TestCase):
             with self.subTest(values=values), self.assertRaises(dgl.GoLiveRefused):
                 dgl.own_trial_slots(values)
 
-    def run_cli(self, argv_extra, status, candidate="rendered\n"):
+    def run_cli(self, argv_extra, status, candidate=RENDERED):
         self.src.write_text(candidate, encoding="utf-8")
         fetch, clock = dgl.fetch_status, dgl.clock_is_synchronised
         dgl.fetch_status = lambda _u, _s: status
@@ -573,7 +576,7 @@ class OwnTrialOnlyTests(unittest.TestCase):
         self.assertIn("demo open for slot 3 only", stdout)
         self.assertIn("no picture check stands behind it", stdout)
         self.assertIn("uploads are refused", stdout)
-        self.assertEqual(self.dest.read_text(encoding="utf-8"), "rendered\n")
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), RENDERED)
 
     def test_cli_with_no_slot_refuses(self):
         code, stdout, stderr = self.run_cli(["--own-trial-only"], UNWIRED)
@@ -681,12 +684,12 @@ class RoutedSlotsTests(unittest.TestCase):
 
     def test_an_import_inside_a_slot_snippet_is_refused(self):
         text = per_slot_caddyfile("1").replace("(slot1-upstream) {", "(slot1-upstream) {\n\timport slot5-upstream")
-        with self.assertRaisesRegex(dgl.GoLiveRefused, "inside a slot snippet names a route"):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "snippet slot1-upstream is not the one the renderer writes"):
             dgl.routed_slots(text)
 
     def test_a_direct_reverse_proxy_to_a_slot_outside_the_snippets_is_refused(self):
         text = front_door_caddyfile("1").replace("respond 403", "reverse_proxy 127.0.0.1:9310", 1)
-        with self.assertRaisesRegex(dgl.GoLiveRefused, "reaches a slot in a form the reader does not place"):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "reverse_proxy to 127.0.0.1:9310 is not the gate's address"):
             dgl.routed_slots(text)
 
     def test_an_unknown_import_is_refused(self):
@@ -709,6 +712,38 @@ class RoutedSlotsTests(unittest.TestCase):
             dgl.routed_slots("*.base {\n\tcopy_headers X_Demo_Slot\u202e\n}\n")
         self.assertIn("line 2", str(caught.exception))
         self.assertNotIn("\u202e", str(caught.exception))
+
+
+class SnippetAndFormTests(unittest.TestCase):
+    """Each slot snippet is exactly what render_slot_snippet writes, and the rest of the
+    file holds only the forms the renderers write. Each refusal is named."""
+
+    def test_a_snippet_pointing_at_another_slots_ports_is_refused(self):
+        text = per_slot_caddyfile("1").replace("127.0.0.1:9302 127.0.0.1:9303 {", "127.0.0.1:9306 127.0.0.1:9307 {", 1)
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "snippet slot1-upstream is not the one the renderer writes"):
+            dgl.routed_slots(text)
+
+    def test_a_snippet_changed_in_any_line_is_refused(self):
+        text = per_slot_caddyfile("1").replace(
+            "(slot1-upstream) {\n\treverse_proxy 127.0.0.1:9302 127.0.0.1:9303 {\n\t\tlb_policy first",
+            "(slot1-upstream) {\n\treverse_proxy 127.0.0.1:9302 127.0.0.1:9303 {\n\t\tlb_policy random", 1)
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "snippet slot1-upstream is not the one the renderer writes"):
+            dgl.routed_slots(text)
+
+    def test_forward_auth_to_a_slot_port_is_refused(self):
+        text = front_door_caddyfile("1").replace("respond 403", "forward_auth 127.0.0.1:9310 {\n}\nrespond 403", 1)
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "forward_auth to 127.0.0.1:9310 is not the gate's address"):
+            dgl.routed_slots(text)
+
+    def test_php_fastcgi_is_refused_by_name(self):
+        text = front_door_caddyfile("1").replace("respond 403", "php_fastcgi 127.0.0.1:9310\nrespond 403", 1)
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "names directive php_fastcgi, which the renderer does not write"):
+            dgl.routed_slots(text)
+
+    def test_an_environment_placeholder_is_refused(self):
+        text = front_door_caddyfile("1").replace("respond 403", "respond {$SLOT_ENV}", 1)
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "holds an environment placeholder"):
+            dgl.routed_slots(text)
 
 
 class OwnTrialRoutesTests(unittest.TestCase):

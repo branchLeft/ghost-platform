@@ -20,7 +20,7 @@ import sys
 import urllib.request
 from typing import Callable, Sequence
 
-from render_demo_edge import DEMO_EDGE_ADDR, write_generated_file
+from render_demo_edge import DEMO_EDGE_ADDR, render_slot_snippet, write_generated_file
 from render_slot_sudoers import SLOT_NAMES
 
 STATUS_TIMEOUT_SECONDS = 5
@@ -162,7 +162,6 @@ def check_seams(
 _SNIPPET_HEADER = re.compile(r"\(slot(\d+)-upstream\) \{")
 _SLOT_IMPORT = re.compile(r"import slot(\d+)-upstream")
 _FRONT_MATCH = re.compile(r"@frontSlot(\d+) header X-Demo-Slot (\d+)")
-_IMPORT = re.compile(r"import ")
 _SLOT_WORD = re.compile(r"slot\d|demo[-_]slot", re.IGNORECASE)
 # Lines that name a slot without routing one: a per-slot host matcher and its handle,
 # the front door's handle, and the removal or copy of the trial header.
@@ -172,53 +171,103 @@ _NO_ROUTE = re.compile(
     r"|request_header -X[-_]Demo[-_]Slot"
     r"|copy_headers X-Demo-Slot"
 )
+# The directives the renderers write outside a slot snippet (render_demo_site: the
+# gate's routes, the refusals, the policy, the per-slot host matcher and the front
+# door). A directive named elsewhere is refused by name.
+RENDERED_DIRECTIVES = frozenset({
+    "abort", "admin", "copy_headers", "dns", "forward_auth", "handle", "handle_errors",
+    "header", "import", "max_size", "method", "path", "path_regexp", "request_body",
+    "request_header", "respond", "reverse_proxy", "route", "tls", "uri",
+})
+ENV_PLACEHOLDER = "{$"
 
 
 def _unplaced(number: int, why: str) -> GoLiveRefused:
     return GoLiveRefused(f"the configuration cannot be read: line {number} {why}")
 
 
+def _read_outside_snippet(number: int, line: str, routed: set[str]) -> None:
+    """One line outside every slot snippet. It is a route, a line that routes nothing,
+    or a refusal naming what it is. Nothing here lets a line reach a slot unread."""
+    if ENV_PLACEHOLDER in line:
+        raise _unplaced(number, "holds an environment placeholder, which is not read")
+    if line in ("{", "}") or _NO_ROUTE.fullmatch(line):
+        return
+    if line.startswith("@frontSlot"):
+        match = _FRONT_MATCH.fullmatch(line)
+        if match is None:
+            raise _unplaced(number, "is a front-door match in a form the reader does not place")
+        named, value = match.group(1), match.group(2)
+        if named != value or named not in SLOT_NAMES:
+            raise _unplaced(number, f"matches slot {named} on the header value {value}")
+        routed.add(named)
+        return
+    if line.startswith("import "):
+        imported = _SLOT_IMPORT.fullmatch(line)
+        if imported is None:
+            raise _unplaced(number, f"imports {line.split()[1]}, which is not a slot upstream")
+        if imported.group(1) not in SLOT_NAMES:
+            raise _unplaced(number, f"imports slot{imported.group(1)}-upstream, not in the slot table")
+        routed.add(imported.group(1))
+        return
+    first = line.split()[0]
+    if not (line.startswith((">", "@", "*.")) or first in RENDERED_DIRECTIVES):
+        raise _unplaced(number, f"names directive {first}, which the renderer does not write")
+    if first in ("reverse_proxy", "forward_auth"):
+        args = line.split()
+        target = args[1] if len(args) > 1 else ""
+        if target != GATE_UPSTREAM:
+            raise _unplaced(number, f"{first} to {target or 'nothing'} is not the gate's address")
+    if _SLOT_WORD.search(line):
+        raise _unplaced(number, "names a slot or the trial header in a form the reader does not place")
+
+
 def routed_slots(caddyfile: str) -> frozenset[str]:
-    """The slots the finished configuration routes, read from its text. A route is an
-    `import slotN-upstream` outside a snippet definition, or a front-door match
-    `@frontSlotN header X-Demo-Slot N` (the header must name the same N). The per-slot
-    form and the front door are both read this way. Comments are not routes. Any line
-    that names a slot, an upstream or the trial header in another form, any other
-    import, any reverse proxy outside a snippet but the gate's own, and any unbalanced
-    brace is refused, with its line number, before anything is installed."""
+    """The slots the finished configuration routes, read from its text. Every slot
+    snippet must be exactly what render_slot_snippet writes for its slot (comments
+    included), so a snippet cannot point at another slot's ports. Outside the
+    snippets a line may hold only the forms the renderers write: a route is an
+    `import slotN-upstream`, or a front-door match `@frontSlotN header X-Demo-Slot N`
+    whose header value is the same N. A line naming another directive, an
+    environment placeholder, a reverse proxy or forward_auth to anything but the gate,
+    or a slot or trial header in another form is refused with its line number (never
+    its text), as is any unbalanced brace. Comments outside the snippets route nothing."""
+    lines = caddyfile.splitlines()
     routed: set[str] = set()
+    snippets: set[str] = set()
     depth = 0
-    in_snippet = False
-    for number, raw in enumerate(caddyfile.splitlines(), start=1):
+    index = 0
+    while index < len(lines):
+        raw = lines[index]
+        number = index + 1
+        index += 1
         line = " ".join(raw.split())
         if not line or line.startswith("#"):
             continue
-        if depth == 0 and not in_snippet and (header := _SNIPPET_HEADER.fullmatch(line)):
-            if header.group(1) not in SLOT_NAMES:
-                raise _unplaced(number, f"defines snippet slot{header.group(1)}-upstream, not in the slot table")
-            in_snippet = True
-        elif in_snippet:
-            if line.startswith("import ") or "@" in line or "handle" in line or _SLOT_WORD.search(line):
-                raise _unplaced(number, "inside a slot snippet names a route")
-        elif (imported := _SLOT_IMPORT.fullmatch(line)):
-            if imported.group(1) not in SLOT_NAMES:
-                raise _unplaced(number, f"imports slot{imported.group(1)}-upstream, not in the slot table")
-            routed.add(imported.group(1))
-        elif (match := _FRONT_MATCH.fullmatch(line)):
-            named, value = match.group(1), match.group(2)
-            if named != value or named not in SLOT_NAMES:
-                raise _unplaced(number, f"matches slot {named} on the header value {value}")
-            routed.add(named)
-        elif _NO_ROUTE.fullmatch(line) or line == f"reverse_proxy {GATE_UPSTREAM}":
-            pass
-        elif line.startswith("reverse_proxy ") or _IMPORT.match(line) or _SLOT_WORD.search(line):
-            raise _unplaced(number, "reaches a slot in a form the reader does not place")
+        if depth == 0 and (header := _SNIPPET_HEADER.fullmatch(line)):
+            slot = header.group(1)
+            if slot not in SLOT_NAMES:
+                raise _unplaced(number, f"defines snippet slot{slot}-upstream, not in the slot table")
+            if slot in snippets:
+                raise _unplaced(number, f"defines snippet slot{slot}-upstream twice")
+            snippets.add(slot)
+            block = [raw.rstrip()]
+            open_braces = 1
+            while open_braces > 0:
+                if index >= len(lines):
+                    raise GoLiveRefused("the configuration cannot be read: its braces do not balance")
+                body = lines[index].rstrip()
+                index += 1
+                block.append(body)
+                open_braces += body.count("{") - body.count("}")
+            if "\n".join(block) != render_slot_snippet(slot):
+                raise _unplaced(number, f"snippet slot{slot}-upstream is not the one the renderer writes")
+            continue
+        _read_outside_snippet(number, line, routed)
         depth += line.count("{") - line.count("}")
         if depth < 0:
             raise _unplaced(number, "closes a brace that is not open")
-        if in_snippet and depth == 0:
-            in_snippet = False
-    if depth != 0 or in_snippet:
+    if depth != 0:
         raise GoLiveRefused("the configuration cannot be read: its braces do not balance")
     return frozenset(routed)
 
