@@ -418,11 +418,19 @@ describe('collector loop with the Sweego client', () => {
         shim.simulateLostAck();
         return sweego.calls.length >= 2;
       }, 'a retry at sweego');
-      sweego.behaviour = () => undefined;
+      let accepted = 0;
+      sweego.behaviour = () => {
+        accepted += 1;
+        return undefined;
+      };
+      // `includes`, not a count of one: a lost ack offered between the claim and
+      // its ack is refused by the spool, and the collector rightly acks again.
       await until(() => {
         shim.simulateLostAck();
-        return acked().length === 1;
+        return acked().includes('m-1');
       }, 'acked');
+      await settle();
+      expect(accepted).toBe(1);
       expect(mx1.calls).toEqual([]);
       expect(sweego.calls.every((id) => id === 'm-1')).toBe(true);
     });
