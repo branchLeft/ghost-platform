@@ -341,7 +341,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -358,8 +358,14 @@ jobs:
         id: state
         env:
           STATE_WORKTREE: ${{ runner.temp }}/release-held-state
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # The checkout keeps no credentials; the token reaches git for this step only.
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0='http.https://github.com/.extraheader'
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          export GIT_CONFIG_VALUE_0
           if git ls-remote --exit-code --heads origin state/release-held > /dev/null; then
             git fetch origin state/release-held
             git worktree add "$STATE_WORKTREE" origin/state/release-held --detach
@@ -383,6 +389,7 @@ jobs:
         working-directory: ${{ runner.temp }}/release-held-state
         env:
           IMAGE_DIGEST: ${{ inputs.image-digest }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -397,6 +404,10 @@ jobs:
             exit 0
           fi
           git commit -m "release-held: record ${IMAGE_DIGEST}"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0='http.https://github.com/.extraheader'
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          export GIT_CONFIG_VALUE_0
           git push origin HEAD:refs/heads/state/release-held
 
   # Hands the attested digest to the release record, which verifies this
