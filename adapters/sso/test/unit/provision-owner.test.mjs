@@ -221,8 +221,8 @@ describe('provisionOwner', () => {
   });
 
   it('the About page words are the owner-approved ones, and the broker holds the same two strings', () => {
-    expect(ABOUT_PAGE_TITLE).toBe('About');
-    expect(ABOUT_PAGE_BODY).toBe('This site is new. This page has not been written yet.');
+    expect(ABOUT_PAGE_TITLE).toBe('ALL_CAPS_PLACEHOLDER_ABOUT_PAGE_TITLE');
+    expect(ABOUT_PAGE_BODY).toBe('ALL_CAPS_PLACEHOLDER_ABOUT_PAGE_BODY');
     const broker = readFileSync(
       fileURLToPath(
         new URL('../../../../services/broker/src/ghostAdmin/client.ts', import.meta.url)

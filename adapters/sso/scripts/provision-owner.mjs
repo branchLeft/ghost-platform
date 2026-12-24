@@ -87,8 +87,8 @@ export function parseArgs(argv) {
  * broker's copy (services/broker/src/ghostAdmin/client.ts) must match; a test
  * in test/unit/provision-owner.test.mjs compares the two.
  */
-export const ABOUT_PAGE_TITLE = 'About';
-export const ABOUT_PAGE_BODY = 'This site is new. This page has not been written yet.';
+export const ABOUT_PAGE_TITLE = 'ALL_CAPS_PLACEHOLDER_ABOUT_PAGE_TITLE';
+export const ABOUT_PAGE_BODY = 'ALL_CAPS_PLACEHOLDER_ABOUT_PAGE_BODY';
 
 const INNER_SCRIPT = `
 const ABOUT_PAGE_TITLE = ${JSON.stringify(ABOUT_PAGE_TITLE)};
