@@ -131,9 +131,10 @@ export async function fingerprintEveryPicture(
   let total = 0;
 
   const firstKind = recognisedImageKind(bytes.subarray(0, HEAD_BYTES));
-  const first = firstKind !== null && READABLE_KINDS.has(firstKind)
-    ? await openAt(bytes, 0, firstKind)
-    : undefined;
+  const first =
+    firstKind !== null && READABLE_KINDS.has(firstKind)
+      ? await openAt(bytes, 0, firstKind)
+      : undefined;
   if (first === undefined) {
     const kind = recognisedImageKind(bytes.subarray(0, HEAD_BYTES));
     return { ok: false, reason: kind === null ? 'not-an-image' : 'unreadable' };

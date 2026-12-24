@@ -263,7 +263,8 @@ function be32(n: number): Buffer {
 
 describe('a later picture that does not end in a fingerprint refuses the whole file', () => {
   const gap = (n: number): Buffer => Buffer.alloc(n, 0x00);
-  const refuseLength = (length: number) =>
+  const refuseLength =
+    (length: number) =>
     async (picture: Buffer): Promise<PictureAnswer> =>
       picture.length === length
         ? { ok: false, reason: 'unreadable' }
@@ -271,13 +272,19 @@ describe('a later picture that does not end in a fingerprint refuses the whole f
 
   // Each second picture is one that begins like a picture of a kind the reader knows and does not
   // end in a fingerprint: damaged (cut short), animated, or too large for the reader's pixel limit.
-  const broken: [string, () => { second: Buffer; refuse?: (p: Buffer) => Promise<PictureAnswer> }][] = [
+  const broken: [
+    string,
+    () => { second: Buffer; refuse?: (p: Buffer) => Promise<PictureAnswer> },
+  ][] = [
     ['a JPEG missing its last 2 bytes', () => ({ second: bytes.jpeg().subarray(0, -2) })],
     ['an animated PNG', () => ({ second: animatedPng() })],
-    ['a 101-megapixel JPEG', () => {
-      const second = bytes.jpeg();
-      return { second, refuse: refuseLength(second.length) };
-    }],
+    [
+      'a 101-megapixel JPEG',
+      () => {
+        const second = bytes.jpeg();
+        return { second, refuse: refuseLength(second.length) };
+      },
+    ],
     ['a PNG missing its last 2 bytes', () => ({ second: bytes.png().subarray(0, -2) })],
     ['a GIF missing its last 2 bytes', () => ({ second: bytes.gif(1).subarray(0, -2) })],
     ['a WebP missing its last 2 bytes', () => ({ second: bytes.webp().subarray(0, -2) })],
@@ -292,9 +299,10 @@ describe('a later picture that does not end in a fingerprint refuses the whole f
     for (const [, make] of broken) {
       const { second, refuse } = make();
       const file = Buffer.concat([bytes.jpeg(), gap(n), second]);
-      const result = refuse === undefined
-        ? await fingerprintEveryPicture(file, stand)
-        : await fingerprintEveryPicture(file, refuse);
+      const result =
+        refuse === undefined
+          ? await fingerprintEveryPicture(file, stand)
+          : await fingerprintEveryPicture(file, refuse);
       expect(result, `second picture: ${String(n)} bytes between`).toEqual({
         ok: false,
         reason: 'unreadable',
@@ -311,9 +319,10 @@ describe('a later picture that does not end in a fingerprint refuses the whole f
     for (const [, make] of broken) {
       const { second, refuse } = make();
       const file = Buffer.concat([bytes.png(), gap(n), second]);
-      const result = refuse === undefined
-        ? await fingerprintEveryPicture(file, stand)
-        : await fingerprintEveryPicture(file, refuse);
+      const result =
+        refuse === undefined
+          ? await fingerprintEveryPicture(file, stand)
+          : await fingerprintEveryPicture(file, refuse);
       expect(result, `second picture: ${String(n)} bytes between`).toEqual({
         ok: false,
         reason: 'unreadable',
@@ -326,9 +335,10 @@ describe('a later picture that does not end in a fingerprint refuses the whole f
       for (const [, make] of broken) {
         const { second, refuse } = make();
         const file = Buffer.concat([first, gap(1), second]);
-        const result = refuse === undefined
-          ? await fingerprintEveryPicture(file, stand)
-          : await fingerprintEveryPicture(file, refuse);
+        const result =
+          refuse === undefined
+            ? await fingerprintEveryPicture(file, stand)
+            : await fingerprintEveryPicture(file, refuse);
         expect(result).toEqual({ ok: false, reason: 'unreadable' });
       }
     }

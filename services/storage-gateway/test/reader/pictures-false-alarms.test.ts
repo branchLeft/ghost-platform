@@ -45,7 +45,12 @@ const ordinary: [string, Buffer][] = [
   ['animated webp', bytes.animatedWebp()],
   ['png 64x64', solidPng(64, 64, 1)],
   ['png 300x200', solidPng(300, 200, 2)],
-  ['repository fixture clean.png', readFileSync(new URL('../../../../adapters/scanning-storage/test/fixtures/clean.png', import.meta.url))],
+  [
+    'repository fixture clean.png',
+    readFileSync(
+      new URL('../../../../adapters/scanning-storage/test/fixtures/clean.png', import.meta.url)
+    ),
+  ],
 ];
 
 describe('ordinary pictures are never refused as a broken second picture', () => {
