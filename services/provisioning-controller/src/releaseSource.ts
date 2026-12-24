@@ -1,7 +1,7 @@
 import { createPublicKey } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import type { ProofObjectStore } from './offlineProof.js';
+import { readTrustedText } from './trustedFile.js';
 import {
   MAX_ENVELOPE_BYTES,
   RECORD_PREFIX,
@@ -166,9 +166,11 @@ export class TrustedKeysError extends Error {
 
 /** Reads every PEM public key in the file. Each must be Ed25519, and there must be at least one. */
 export async function loadTrustedKeys(file: string): Promise<KeyObject[]> {
+  // Read through the trusted-file check: a link, a file another user owns or could write, or one
+  // that is not a regular file is refused, as for every other file the controller takes orders from.
   let text: string;
   try {
-    text = await readFile(file, 'utf8');
+    text = await readTrustedText(file, { secret: false });
   } catch {
     throw new TrustedKeysError('unreadable');
   }

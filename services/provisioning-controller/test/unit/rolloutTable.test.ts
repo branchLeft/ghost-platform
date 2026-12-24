@@ -59,7 +59,7 @@ function move(over: Partial<OpenMove> = {}): OpenMove {
 }
 
 function pass(sites: TableSite[], settings: TableSettings = SETTINGS): Decision {
-  return decide({ now: NOW, release: RELEASE, sites, settings });
+  return decide({ now: NOW, release: RELEASE, sites, settings, heldElsewhere: false });
 }
 
 interface Row {
@@ -331,6 +331,7 @@ const ROWS: Row[] = [
     row: 'older, healthy, digest not on the list of "to": skipped no-way-back, waiting, nothing moves',
     decision: () =>
       decide({
+        heldElsewhere: false,
         now: NOW,
         release: { ...RELEASE, goesBackTo: [] },
         sites: [site('a'), site('b')],
@@ -360,6 +361,7 @@ const ROWS: Row[] = [
     row: 'a list naming only another digest: no site moves by itself, waiting',
     decision: () =>
       decide({
+        heldElsewhere: false,
         now: NOW,
         release: { ...RELEASE, goesBackTo: [OTHER] },
         sites: [site('a')],
@@ -418,6 +420,7 @@ describe('deploy-failed is not for ever (change 4)', () => {
   it('a newer release than the open move to: the old move is abandoned, and the site is a candidate for the newer', () => {
     const newer: TableRelease = { ...RELEASE, digest: NEWER, releasedAt: 300, goesBackTo: [OLD] };
     const d = decide({
+      heldElsewhere: false,
       now: NOW,
       release: newer,
       sites: [site('a', { open: move({ starts: 3, at: 900, deployedAt: null }) }), site('b')],
@@ -459,5 +462,71 @@ describe('the decided table: rows that need the whole decision', () => {
   it('is deterministic: the same input gives the same decision', () => {
     const sites = [onNew('a', { open: move() }), site('b')];
     expect(pass(sites)).toEqual(pass(sites));
+  });
+});
+
+/** Review of 9e2744d9: no release readable, and a release held by a site the list does not name. */
+describe('no release readable: open moves are still read (review, finding 2)', () => {
+  const noRelease = (sites: TableSite[]): Decision =>
+    decide({ now: NOW, release: null, sites, settings: SETTINGS, heldElsewhere: false });
+
+  it('a sick move past the limit goes back on the image it came from, with no release, and stops', () => {
+    const d = noRelease([onNew('a', { health: 'unhealthy', open: move({ at: 800 }) })]);
+    expect(d.action).toEqual({
+      kind: 'back',
+      site: 'a',
+      from: NEW,
+      digest: OLD,
+      record: true,
+    });
+    expect(d.stop).toEqual({ reason: 'release-refused', site: 'a' });
+  });
+
+  it('a move open that runs its from, with fewer than three starts, is deployed again with no release', () => {
+    const d = noRelease([site('a', { open: move({ at: 900 }) })]);
+    expect(d.action).toEqual({ kind: 'move', site: 'a', from: OLD, digest: NEW });
+    expect(d.stop).toBeNull();
+  });
+
+  it('a going-back that is healthy on its from is closed sent-back and stops, with no release', () => {
+    const d = noRelease([
+      site('a', {
+        open: {
+          kind: 'back',
+          from: OLD,
+          to: NEW,
+          releasedAt: 100,
+          at: 800,
+          deployedAt: 800,
+          starts: 1,
+        },
+      }),
+    ]);
+    expect(d.closes).toEqual([{ slug: 'a', result: 'sent-back' }]);
+    expect(d.stop).toEqual({ reason: 'release-refused', site: 'a' });
+  });
+
+  it('a site with nothing open and no release is left as it is: nothing to do, nothing skipped', () => {
+    const d = noRelease([site('a'), site('b')]);
+    expect(d.action).toEqual({ kind: 'nothing' });
+    expect(d.skipped).toEqual([]);
+    expect(d.stop).toBeNull();
+  });
+});
+
+describe('a release held by a site the list does not name (review, finding 3)', () => {
+  const held = (sites: TableSite[]): Decision =>
+    decide({ now: NOW, release: RELEASE, sites, settings: SETTINGS, heldElsewhere: true });
+
+  it('no listed site is moved to a release held elsewhere; the stop names no site', () => {
+    const d = held([site('a'), site('b')]);
+    expect(d.action).toEqual({ kind: 'nothing' });
+    expect(d.stop).toEqual({ reason: 'release-refused', site: null });
+  });
+
+  it('a site already running the release is still left as it is', () => {
+    const d = held([onNew('a'), site('b')]);
+    expect(d.action).toEqual({ kind: 'nothing' });
+    expect(d.skipped).toEqual([]);
   });
 });

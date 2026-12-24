@@ -102,10 +102,10 @@ describe('runRolloutPass: the pass stops, or does nothing, before it reads a hos
     expect(calls).toEqual([]);
   });
 
-  it('no accepted release on offer is idle: no host is asked about any site', async () => {
+  it('no accepted release on offer: no move is offered and nothing is written; a site is only read, to see any open move', async () => {
     const { p, calls } = ports({ newestRelease: async () => null });
-    expect(await run([SITE], p)).toMatchObject({ state: 'idle', release: null });
-    expect(calls).toEqual([]);
+    expect(await run([SITE], p)).toMatchObject({ state: 'idle', release: null, moved: 0 });
+    expect(calls).toEqual(['status site-a']);
   });
 });
 

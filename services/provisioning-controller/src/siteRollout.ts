@@ -6,6 +6,7 @@ import {
   type OpenMove,
   type TableRelease,
   type TableSite,
+  type SkipReason,
   type TableStatus,
 } from './nextMove.js';
 
@@ -339,8 +340,32 @@ export async function runRolloutPass(
   const fold = foldHistory(records, sites);
   if (!fold.ok) return stopWith(fold.reason, fold.site);
 
+  // No release is read as no offer, not as idle: the open moves below are still read and acted on.
   const release = await ports.newestRelease();
-  if (release === null) return idle;
+
+  // The history decides, not the list: a site the list does not name is held, never read, but its
+  // move to this release, or its going-back from it, or a `sent-back` of it, still says the release
+  // went sick there.
+  const listed = new Set(sites.map((s) => s.slug));
+  const unlisted = [
+    ...new Set(
+      records.flatMap((r) => {
+        const named = (r.imageMove as { slug?: unknown } | undefined)?.slug;
+        return typeof named === 'string' && !listed.has(named) ? [named] : [];
+      })
+    ),
+  ].map((slug) => ({ slug, tenantId: '', status: 'ready' as const }));
+  const whole = foldHistory(records, [...sites, ...unlisted]);
+  const heldElsewhere =
+    release !== null &&
+    whole.ok &&
+    unlisted.some(({ slug }) => {
+      const history = whole.sites.get(slug);
+      if (history === undefined) return false;
+      const open = history.open;
+      const sickHere = open !== null && (open.kind === 'move' ? open.to : open.from);
+      return history.refused.includes(release.digest) || sickHere === release.digest;
+    });
 
   const tableSites: TableSite[] = [];
   for (const site of sites) {
@@ -368,7 +393,7 @@ export async function runRolloutPass(
     });
   }
 
-  const decision = decide({ now, release, sites: tableSites, settings });
+  const decision = decide({ now, release, sites: tableSites, settings, heldElsewhere });
   const skipped = decision.skipped.map((s) => ({ slug: s.slug, reason: s.reason }));
   const byslug = (slug: string): TableSite => tableSites.find((s) => s.slug === slug) as TableSite;
   const record = async (move: ImageMove): Promise<void> => {
@@ -380,15 +405,34 @@ export async function runRolloutPass(
     });
   };
 
-  // The offline proof is fetched and checked before the first write of a move or a go-back.
+  // The offline proof is fetched and checked before the first write of a move or a go-back. A move
+  // needs the proof of both digests: the one it goes to, and the one it comes from, so that a sick
+  // site can always be put back. A go-back needs only the one it goes back to.
   let action = decision.action;
+  let goBackFailed: string | null = null;
   if (action.kind === 'move' || action.kind === 'back') {
-    try {
-      await ports.host.prepare(action.site, action.digest);
-    } catch (e) {
-      if (e instanceof OfflineProofOff) return stopWith(e.reason, action.site);
-      skipped.push({ slug: action.site, reason: 'proof-unavailable' });
-      action = { kind: 'nothing' };
+    const site = action.site;
+    const checks: { digest: string; onFail: SkipReason | 'go-back-unavailable' }[] =
+      action.kind === 'move'
+        ? [
+            { digest: action.digest, onFail: 'proof-unavailable' },
+            { digest: action.from, onFail: 'from-unproven' },
+          ]
+        : [{ digest: action.digest, onFail: 'go-back-unavailable' }];
+    for (const check of checks) {
+      try {
+        await ports.host.prepare(site, check.digest);
+      } catch (e) {
+        if (e instanceof OfflineProofOff) return stopWith(e.reason, site);
+        if (check.onFail === 'go-back-unavailable') {
+          // A going-back that cannot be done is a stop, on every pass until it can: never idle.
+          goBackFailed = site;
+        } else {
+          skipped.push({ slug: site, reason: check.onFail });
+        }
+        action = { kind: 'nothing' };
+        break;
+      }
     }
   }
 
@@ -419,7 +463,11 @@ export async function runRolloutPass(
 
   let moved = 0;
   let deployed = false;
+  let movedReleasedAt: number | null = null;
   if (action.kind === 'move') {
+    // A move is offered only with a release: the table never offers one without.
+    if (release === null) throw new Error('a move was offered without a release');
+    movedReleasedAt = release.releasedAt;
     // Written and synced before the deploy call, so a crash in between is seen by the next pass.
     await record({
       slug: action.site,
@@ -450,14 +498,15 @@ export async function runRolloutPass(
       slug: action.site,
       from: action.kind === 'move' ? action.from : (open as OpenMove).to,
       to: action.digest,
-      releasedAt: action.kind === 'move' ? release.releasedAt : (open as OpenMove).releasedAt,
+      releasedAt: movedReleasedAt ?? (open as OpenMove).releasedAt,
       result: 'deployed',
     });
   }
 
   const closedSlugs = new Set(decision.closes.map((c) => c.slug));
   const openLeft = tableSites.some((s) => s.open !== null && !closedSlugs.has(s.slug));
-  const stopped = decision.stop;
+  const stopped =
+    goBackFailed !== null ? { reason: 'go-back-unavailable', site: goBackFailed } : decision.stop;
   const state: RolloutState =
     stopped !== null
       ? 'stopped'
@@ -472,7 +521,7 @@ export async function runRolloutPass(
     site: stopped?.site ?? (action.kind === 'nothing' ? null : action.site),
     moved,
     skipped,
-    release: release.digest,
+    release: release?.digest ?? null,
   };
 }
 

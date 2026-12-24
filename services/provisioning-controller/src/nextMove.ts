@@ -69,11 +69,21 @@ export interface TableSettings {
 }
 
 export interface DecideInput {
+  /**
+   * The newest accepted release, or null when none can be read. Null changes nothing about a site
+   * that has a move open: a going-back never needs a new release. It only means no move is offered.
+   */
   readonly now: number;
   readonly release: TableRelease | null;
   /** The listed sites, in their order. */
   readonly sites: readonly TableSite[];
   readonly settings: TableSettings;
+  /**
+   * True when the history of a site the list does not name (taking a site off the list holds it, it
+   * is never read) shows this release went sick there: a `sent-back` of it, or a move to it or a
+   * going-back from it still open. Such a release moves no site until a newer one exists.
+   */
+  readonly heldElsewhere: boolean;
 }
 
 export type SkipReason =
@@ -84,10 +94,15 @@ export type SkipReason =
   | 'sick'
   | 'unknown-image'
   | 'no-way-back'
-  | 'proof-unavailable';
+  | 'proof-unavailable'
+  | 'from-unproven';
 
 export type StopReason =
-  'release-refused' | 'deploy-failed' | 'unexpected-image' | 'sent-back-sick';
+  | 'release-refused'
+  | 'deploy-failed'
+  | 'unexpected-image'
+  | 'sent-back-sick'
+  | 'go-back-unavailable';
 
 export const DEPLOY_ATTEMPTS = 3;
 
@@ -130,9 +145,11 @@ const NOTHING: Decision = {
 
 /** The decision for one pass. The table's rows, in the order a site is read. */
 export function decide(input: DecideInput): Decision {
-  const { now, release, sites, settings } = input;
-  if (!settings.enabled || release === null || sites.length === 0) return NOTHING;
-  const target = release.digest;
+  const { now, release, sites, settings, heldElsewhere } = input;
+  if (!settings.enabled || sites.length === 0) return NOTHING;
+  // With no release, no site is offered a move; open moves are still read, and a going-back never
+  // needs the newest release, so they go on as usual.
+  const target = release?.digest ?? '';
   const limit = settings.goBackAfterMs;
 
   const closes: { slug: string; result: 'healthy' | 'sent-back' | 'erased' | 'abandoned' }[] = [];
@@ -149,7 +166,9 @@ export function decide(input: DecideInput): Decision {
   let firstOpen: string | null = null;
   let noWayBack = false;
 
-  if (sites.some((s) => s.refused.includes(target))) setStop('release-refused', null);
+  // A release that went sick on any site moves no other site, listed or not (the history decides).
+  if (release !== null && (heldElsewhere || sites.some((s) => s.refused.includes(target))))
+    setStop('release-refused', null);
 
   for (const site of sites) {
     if (site.status !== 'ready') {
@@ -165,6 +184,7 @@ export function decide(input: DecideInput): Decision {
       open.kind === 'move' &&
       open.starts >= DEPLOY_ATTEMPTS &&
       site.running === open.from &&
+      release !== null &&
       release.digest !== open.to &&
       release.releasedAt > open.releasedAt
     ) {
@@ -174,6 +194,8 @@ export function decide(input: DecideInput): Decision {
       open = null;
     }
     if (open === null) {
+      // No release to offer: a site with no move open is left as it is this pass.
+      if (release === null) continue;
       if (site.running === null) {
         skipped.push({ slug: site.slug, reason: 'sick-or-unknown' });
       } else if (site.running === target) {

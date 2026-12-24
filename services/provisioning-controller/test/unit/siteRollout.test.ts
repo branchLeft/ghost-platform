@@ -62,10 +62,15 @@ class World implements RolloutHost {
     return `claimed-here=yes\nhealth=${this.health.get(slug) ?? 'none'}\nrunning=${this.running.get(slug) ?? 'unknown'}\n`;
   }
 
+  /** The digests whose offline proof is not stored: the host cannot confirm them. */
+  readonly missingProof = new Set<string>();
+
   async prepare(slug: string, digest: string): Promise<void> {
     this.prepares.push(`${slug}:${digest === F1 ? 'new' : 'old'}`);
     if (this.offlineOff) throw new OfflineProofOff();
-    if (this.prepareFails) throw new Error('the offline proof was not confirmed');
+    if (this.prepareFails || this.missingProof.has(digest)) {
+      throw new Error('the offline proof was not confirmed');
+    }
   }
 
   async deploy(slug: string, digest: string): Promise<void> {
@@ -411,6 +416,7 @@ describe('a controller killed after every write of the step file, and after ever
       refused: [],
     };
     const d = decide({
+      heldElsewhere: false,
       now: T0 + 1,
       release: RELEASE,
       sites: [site],
@@ -513,5 +519,88 @@ describe('the offline proof switched off on the host (change 7)', () => {
     expect(result).toMatchObject({ state: 'stopped', reason: 'offline-proof-off', moved: 0 });
     expect(world.deploys).toEqual([]);
     expect(store.appends).toBe(0);
+  });
+});
+
+/**
+ * Review of 9e2744d9 (workspace#6140): the kills for the findings. Each is red before the fix.
+ */
+describe('review kills: a move needs a proof of its from, and an open move is read with no release', () => {
+  it('a move is not opened when the image it comes from has no proof: from-unproven, nothing written, nothing deployed', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    const world = new World();
+    world.missingProof.add(F0);
+    const result = await passAt(world, store, T0);
+    expect(result).toMatchObject({
+      state: 'idle',
+      moved: 0,
+      skipped: [{ slug: 'site-a', reason: 'from-unproven' }],
+    });
+    expect(world.prepares).toEqual(['site-a:new', 'site-a:old']);
+    expect(world.deploys).toEqual([]);
+    expect(store.records.filter((r) => r.imageMove !== undefined)).toEqual([]);
+  });
+
+  it('a sick move is put back with no release readable: the going-back is written and the pass stops', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    const world = new World();
+    world.badRelease = true;
+    await passAt(world, store, T0);
+    await passAt(world, store, T0 + 10);
+    expect(world.running.get('site-a')).toBe(F1);
+    const result = await passAt(world, store, T0 + 500, SITES, null);
+    expect(result).toMatchObject({ state: 'stopped', reason: 'release-refused', site: 'site-a' });
+    expect(world.running.get('site-a')).toBe(F0);
+    expect(world.deploys.at(-1)).toBe('site-a:old');
+    const again = await passAt(world, store, T0 + 510, SITES, null);
+    expect(again.state).toBe('stopped');
+  });
+
+  it('a going-back whose proof is missing is stopped go-back-unavailable on every pass, and nothing is written for it', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    const world = new World();
+    world.badRelease = true;
+    await passAt(world, store, T0);
+    world.missingProof.add(F0);
+    const before = world.deploys.length;
+    for (const at of [T0 + 500, T0 + 510]) {
+      const result = await passAt(world, store, at);
+      expect(result).toMatchObject({
+        state: 'stopped',
+        reason: 'go-back-unavailable',
+        site: 'site-a',
+      });
+    }
+    expect(world.deploys.length).toBe(before);
+    expect(store.records.filter((r) => r.imageMove?.result === 'going-back')).toEqual([]);
+  });
+
+  it('a site taken off the list with a move to the release open holds it: no listed site is moved to it', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    const world = new World();
+    await passAt(world, store, T0);
+    expect(world.deploys).toEqual(['site-a:new']);
+    const result = await passAt(world, store, T0 + 5, [SITES[1]!]);
+    expect(result).toMatchObject({ state: 'stopped', reason: 'release-refused' });
+    expect(world.deploys).toEqual(['site-a:new']);
+  });
+
+  it('a site taken off the list after its release went sick and was sent back holds the release for the listed sites', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    const world = new World();
+    world.badRelease = true;
+    await passAt(world, store, T0);
+    await passAt(world, store, T0 + 500);
+    await passAt(world, store, T0 + 510);
+    expect(store.records.some((r) => r.imageMove?.result === 'sent-back')).toBe(true);
+    const deploysBefore = world.deploys.length;
+    const result = await passAt(world, store, T0 + 520, [SITES[1]!]);
+    expect(result).toMatchObject({ state: 'stopped', reason: 'release-refused' });
+    expect(world.deploys.length).toBe(deploysBefore);
   });
 });
