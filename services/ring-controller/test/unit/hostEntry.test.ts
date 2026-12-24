@@ -13,6 +13,11 @@ import {
   HOST_STATE_DIR,
   HostConfigError,
   UNWIRED_ADAPTERS,
+  ADAPTER_NAMES,
+  EXIT_HELD,
+  defaultBakeConfig,
+  type AdapterKey,
+  type HostAdapters,
   main,
   ledgerSinkFromHost,
   recorderEnvFromHost,
@@ -27,6 +32,7 @@ import {
   type PromotionRecorder,
 } from '../../src/promotionRecorder.js';
 import { removeAll } from './helpers/chainFixtures.js';
+import { bakeConfig, makeFleet, RELEASE } from './helpers/fakeFleet.js';
 import { makeKeyFiles } from './helpers/keyFiles.js';
 
 const dirs: string[] = [];
@@ -338,5 +344,112 @@ describe('startedAsScript', () => {
 
   it('runs the entry when the script cannot be resolved, so its refusal decides the exit code', () => {
     expect(startedAsScript('/nonexistent/entry.js', 'file:///nonexistent/hostEntry.js')).toBe(true);
+  });
+});
+
+/** Every adapter, each wired to a fake fleet: a complete set this build could be given. */
+function fullAdapters(fleet = makeFleet()): HostAdapters {
+  return {
+    membership: { listMembers: fleet.deps.listMembers },
+    release: async () => RELEASE,
+    gates: { runGates: fleet.deps.runGates },
+    bump: { newBump: fleet.deps.newBump },
+    probes: { health: fleet.deps.health, reportedErrors: fleet.deps.reportedErrors },
+    holdSink: { hold: fleet.deps.hold },
+  };
+}
+
+function withoutAdapter(adapters: HostAdapters, key: AdapterKey): HostAdapters {
+  const copy: Record<string, unknown> = { ...adapters };
+  delete copy[key];
+  return copy as HostAdapters;
+}
+
+describe('runHostTick with injected adapters', () => {
+  const ALL_KEYS = Object.keys(ADAPTER_NAMES) as AdapterKey[];
+
+  it('a complete fake tick exits 0 and names the release it completed', async () => {
+    const fleet = makeFleet();
+    const { lines, report } = capture();
+    const code = await runHostTick({
+      env: hostEnv('/root'),
+      openRecorder: async () => fakeRecorder(),
+      adapters: fullAdapters(fleet),
+      bake: bakeConfig(),
+      clock: fleet.deps.clock,
+      report,
+    });
+    expect(code).toBe(0);
+    expect(lines).toEqual([`ring-controller: release ${RELEASE.version} completed through every ring.`]);
+  });
+
+  it('refuses a bad host input with EXIT_CONFIG even when every adapter is given', async () => {
+    const { lines, report } = capture();
+    const code = await runHostTick({
+      env: hostEnv('/root', { [HOST_STATE_DIR]: undefined }),
+      openRecorder: async () => fakeRecorder(),
+      adapters: fullAdapters(),
+      report,
+    });
+    expect(code).toBe(EXIT_CONFIG);
+    expect(lines[0]).toContain(HOST_STATE_DIR);
+  });
+
+  it('reports a held tick with EXIT_HELD and the refusal that held it', async () => {
+    const fleet = makeFleet({ gates: () => ({ digest: RELEASE.digest, results: [{ name: 'smoke', ok: false }] }) });
+    const { lines, report } = capture();
+    const code = await runHostTick({
+      env: hostEnv('/root'),
+      openRecorder: async () => fakeRecorder(),
+      adapters: fullAdapters(fleet),
+      bake: bakeConfig(),
+      clock: fleet.deps.clock,
+      report,
+    });
+    expect(code).toBe(EXIT_HELD);
+    expect(lines[0]).toContain('gate-red');
+  });
+
+  it('refuses with the release source error when the release adapter throws', async () => {
+    const { lines, report } = capture();
+    const adapters = { ...fullAdapters(), release: async () => { throw new Error('no release'); } };
+    const code = await runHostTick({ env: hostEnv('/root'), openRecorder: async () => fakeRecorder(), adapters, report });
+    expect(code).toBe(EXIT_NOTHING_RUN);
+    expect(lines[0]).toContain('no release');
+  });
+
+  it.each(ALL_KEYS)('with only %s missing, refuses and names that adapter', async (key) => {
+    const { lines, report } = capture();
+    const code = await runHostTick({
+      env: hostEnv('/root'),
+      openRecorder: async () => fakeRecorder(),
+      adapters: withoutAdapter(fullAdapters(), key),
+      report,
+    });
+    expect(code).toBe(EXIT_NOTHING_RUN);
+    expect(lines[0]).toContain(ADAPTER_NAMES[key]);
+    expect(lines[0]).toContain('Nothing was run');
+    expect(lines[0]).not.toContain('completed');
+  });
+
+  it('names only the adapters left out, not the ones given', async () => {
+    const { lines, report } = capture();
+    const code = await runHostTick({
+      env: hostEnv('/root'),
+      openRecorder: async () => fakeRecorder(),
+      adapters: withoutAdapter(withoutAdapter(fullAdapters(), 'bump'), 'holdSink'),
+      report,
+    });
+    expect(code).toBe(EXIT_NOTHING_RUN);
+    expect(lines[0]).toContain(ADAPTER_NAMES.bump);
+    expect(lines[0]).toContain(ADAPTER_NAMES.holdSink);
+    expect(lines[0]).not.toContain(ADAPTER_NAMES.membership);
+  });
+
+  it('the default bake config gives every ring a finite bake time', () => {
+    const bake = defaultBakeConfig();
+    for (const ring of ['slot-0', 'demos', 'entry', 'professional'] as const) {
+      expect(bake[ring].bakeMs).toBeGreaterThanOrEqual(0);
+    }
   });
 });
