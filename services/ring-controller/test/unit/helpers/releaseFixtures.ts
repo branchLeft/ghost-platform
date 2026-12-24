@@ -1,171 +1,123 @@
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+/**
+ * A fake object store and signed release records for the release adapter's tests. Keys are
+ * generated at test time in throwaway directories. Nothing here names GitHub, and the fake
+ * store records every URL the adapter asks for, so a test can prove none is a GitHub host.
+ */
+import { sign } from 'node:crypto';
+import type { KeyObject } from 'node:crypto';
+import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  CANDIDATE_ASSET,
-  PROMOTION_PREDICATE_TYPE,
-  RELEASE_REPO,
-} from '../../../src/releaseSource.js';
-import type {
-  FetchText,
-  FetchTextOptions,
-  ReleaseSourceConfig,
-  VerifyRun,
-  VerifyRunOptions,
-} from '../../../src/releaseSource.js';
+import { keyIdOf, RECORD_PREFIX, recordObjectKey } from '../../../src/releaseRecord.js';
+import type { ReleaseRecord } from '../../../src/releaseRecord.js';
+import { makeKeys } from './chainFixtures.js';
+import type { TestKeys } from './chainFixtures.js';
 
-export const GATES = [
-  'core-untouched',
-  'smoke',
-  'storage',
-  'theme-scan',
-  'mail',
-  'content-policy',
-  'node-env',
-] as const;
+export const ENDPOINT = 'https://store.example.test';
+export const BUCKET = 'branchleft-release-records';
+export const NOW = new Date('2026-12-24T00:00:00Z');
+export const READER_KEY_BODY = 'RELEASEREADER0001\nreaderSecretValue0001\n';
 
-export const hex = (char: string): string => char.repeat(64);
-export const digestOf = (char: string): string => `sha256:${hex(char)}`;
-export const tagOf = (char: string): string => `promotion-${hex(char)}`;
+export const recordOf = (overrides: Partial<ReleaseRecord> = {}): ReleaseRecord => ({
+  schema: 'release-record/v1',
+  ghostVersion: 'v6.66.0',
+  images: { 'ghost-tenant': `sha256:${'a'.repeat(64)}`, 'portal-apps': `sha256:${'b'.repeat(64)}` },
+  releaseNotesUrl: 'https://notes.example.test/v6.66.0',
+  acceptedAt: '2026-12-03T10:15:00Z',
+  ...overrides,
+});
 
-export const LISTING_BASE = `https://api.github.com/repos/${RELEASE_REPO}/releases?per_page=100`;
-export const LISTING_URL = `${LISTING_BASE}&page=1`;
-
-let fakeBin: string | undefined;
-/** A directory holding one executable `gh`, the PATH the rig gives the verifier by default. The rig's runner never starts it. */
-export function fakeGhDir(): string {
-  if (fakeBin === undefined) {
-    fakeBin = mkdtempSync(join(tmpdir(), 'ring-release-gh-'));
-    const file = join(fakeBin, 'gh');
-    writeFileSync(file, '#!/bin/sh\nexit 0\n');
-    chmodSync(file, 0o755);
-  }
-  return fakeBin;
-}
-export const assetUrl = (char: string): string =>
-  `https://github.com/${RELEASE_REPO}/releases/download/${tagOf(char)}/${CANDIDATE_ASSET}`;
-
-export type Json = Record<string, unknown>;
-
-/** A well-formed fast-path predicate for the digest made from `char`. */
-export function fastPredicate(char: string, overrides: Json = {}): Json {
-  return {
-    schema: 'promotion/v1',
-    digest: digestOf(char),
-    version: 'v6.66.0',
-    fromVersion: 'v6.65.0',
-    route: 'fast-path',
-    policySha256: hex('c'),
-    classification: { ok: true },
-    gates: { ok: true, results: GATES.map((name) => ({ name, ok: true })) },
-    refusals: [],
-    ...overrides,
-  };
+/** The canonical payload, spelled as the writer spells it: fixed key order, images sorted. */
+export function canonicalPayload(record: ReleaseRecord): Buffer {
+  const images: Record<string, string> = {};
+  for (const name of Object.keys(record.images).sort()) images[name] = record.images[name] as string;
+  return Buffer.from(
+    JSON.stringify({
+      schema: record.schema,
+      ghostVersion: record.ghostVersion,
+      images,
+      releaseNotesUrl: record.releaseNotesUrl,
+      acceptedAt: record.acceptedAt,
+    }),
+    'utf8'
+  );
 }
 
-/** A well-formed consent predicate: the refused route. */
-export function consentPredicate(char: string, overrides: Json = {}): Json {
-  return {
-    ...fastPredicate(char),
-    route: 'consent',
-    classification: { ok: false },
-    refusals: [{ source: 'classification', reason: 'forward-only', detail: 'x' }],
-    ...overrides,
-  };
+/** The envelope the writer stores: Ed25519 over the label, the length and the payload bytes. */
+export function envelopeFor(payload: Buffer, key: KeyObject, publicKey: KeyObject): string {
+  const signedBytes = Buffer.concat([
+    Buffer.from(`branchleft-release-record/v1\n${payload.length}\n`, 'utf8'),
+    payload,
+  ]);
+  return `${JSON.stringify({
+    format: 'branchleft-release-record/v1',
+    keyId: keyIdOf(publicKey),
+    payload: payload.toString('base64'),
+    signature: sign(null, signedBytes, key).toString('base64'),
+  })}\n`;
 }
 
-/** One row of `gh attestation verify --format json`. */
-export function verifiedRow(
-  char: string,
-  predicate: unknown,
-  overrides: { predicateType?: string; subjects?: unknown } = {}
-): Json {
+export interface Signer {
+  keys: TestKeys;
+  /** A signed object for `record`, under its own object name. */
+  object(record: ReleaseRecord): { name: string; bytes: Buffer };
+}
+
+export function signer(keys: TestKeys = makeKeys()): Signer {
   return {
-    verificationResult: {
-      statement: {
-        predicateType: overrides.predicateType ?? PROMOTION_PREDICATE_TYPE,
-        subject: overrides.subjects ?? [{ digest: { sha256: hex(char) } }],
-        predicate,
-      },
+    keys,
+    object(record) {
+      const payload = canonicalPayload(record);
+      const name = recordObjectKey(record);
+      return { name, bytes: Buffer.from(envelopeFor(payload, keys.privateKey, keys.publicKey)) };
     },
   };
 }
 
-export function candidateEntry(char: string, publishedAt: string, overrides: Json = {}): Json {
-  return {
-    tag_name: tagOf(char),
-    draft: false,
-    prerelease: false,
-    published_at: publishedAt,
-    assets: [{ name: CANDIDATE_ASSET }],
-    ...overrides,
-  };
+export interface FakeStore {
+  objects: Map<string, Buffer>;
+  /** Every URL asked for, in order. */
+  requests: string[];
+  /** Every request's headers, in order. */
+  headers: Record<string, string>[];
+  fetch: typeof fetch;
 }
 
-export interface Rig {
-  config: ReleaseSourceConfig;
-  fetched: string[];
-  verified: { binary: string; args: readonly string[]; options: VerifyRunOptions }[];
-  fetchOptions: FetchTextOptions[];
-}
-
-export interface RigInput {
-  /** The listing body (page 1), or a function that throws to fail the read. */
-  listing: string | (() => string);
-  /** The body of each listing page, by page number from 1; a page with no body is an empty list. */
-  pageOf?: (page: number) => string;
-  /** Asset bodies by candidate char; a missing char fails the read. */
-  assets?: Record<string, string>;
-  exitCode?: number;
-  stdout?: string | (() => string);
-  runThrows?: boolean;
-  environment?: Readonly<Record<string, string | undefined>>;
-}
-
-/** A source with fake reads and a fake verifier. */
-export function rig(input: RigInput): Rig {
-  const fetched: string[] = [];
-  const fetchOptions: FetchTextOptions[] = [];
-  const verified: Rig['verified'] = [];
-  const fetchText: FetchText = async (url, options) => {
-    fetched.push(url);
-    fetchOptions.push(options);
-    if (url.startsWith(LISTING_BASE)) {
-      const page = Number(new URL(url).searchParams.get('page'));
-      if (input.pageOf !== undefined) return input.pageOf(page);
-      if (page !== 1) return '[]';
-      return typeof input.listing === 'function' ? input.listing() : input.listing;
+/** A store holding named objects. A listed name with no object answers 404 on read. */
+export function fakeStore(): FakeStore {
+  const objects = new Map<string, Buffer>();
+  const requests: string[] = [];
+  const headers: Record<string, string>[] = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    requests.push(url.href);
+    headers.push({ ...(init?.headers as Record<string, string>) });
+    if (url.searchParams.get('list-type') === '2') {
+      const keys = [...objects.keys()]
+        .filter((key) => key.startsWith(RECORD_PREFIX))
+        .map((key) => `<Contents><Key>${key}</Key></Contents>`)
+        .join('');
+      const body = `<?xml version="1.0"?><ListBucketResult><IsTruncated>false</IsTruncated>${keys}</ListBucketResult>`;
+      return new Response(body, { status: 200 });
     }
-    for (const [char, body] of Object.entries(input.assets ?? {})) {
-      if (url === assetUrl(char)) return body;
-    }
-    throw new Error('no such read');
-  };
-  const run: VerifyRun = async (binary, args, options) => {
-    verified.push({ binary: binary.path, args, options });
-    if (input.runThrows === true) throw new Error('could not run');
-    const stdout = typeof input.stdout === 'function' ? input.stdout() : (input.stdout ?? '[]');
-    return { exitCode: input.exitCode ?? 0, stdout };
-  };
-  return {
-    config: {
-      fetchText,
-      run,
-      environment: input.environment ?? { PATH: fakeGhDir() },
-    },
-    fetched,
-    verified,
-    fetchOptions,
-  };
+    const key = decodeURIComponent(url.pathname.slice(`/${BUCKET}/`.length));
+    const bytes = objects.get(key);
+    if (bytes === undefined) return new Response('', { status: 404 });
+    return new Response(bytes, { status: 200 });
+  }) as typeof fetch;
+  return { objects, requests, headers, fetch: fetchImpl };
 }
 
-/** The usual good world: one candidate whose verified verdict and asset agree. */
-export function goodRig(overrides: Partial<RigInput> = {}, char = 'a'): Rig {
-  const predicate = fastPredicate(char);
-  return rig({
-    listing: JSON.stringify([candidateEntry(char, '2026-11-20T10:00:00Z')]),
-    assets: { [char]: JSON.stringify(predicate) },
-    stdout: JSON.stringify([verifiedRow(char, predicate)]),
-    ...overrides,
-  });
+/** A reader key file and a public key file, in a throwaway directory, with the given mode for the reader key. */
+export async function keyPaths(
+  publicKey: KeyObject,
+  readerMode = 0o600
+): Promise<{ readerKeyFile: string; publicKeyFile: string }> {
+  const dir = await mkdtemp(join(tmpdir(), 'rc-release-'));
+  const readerKeyFile = join(dir, 'reader.key');
+  const publicKeyFile = join(dir, 'release-record.pub');
+  await writeFile(readerKeyFile, READER_KEY_BODY, { mode: 0o600 });
+  await chmod(readerKeyFile, readerMode);
+  await writeFile(publicKeyFile, publicKey.export({ type: 'spki', format: 'pem' }));
+  return { readerKeyFile, publicKeyFile };
 }

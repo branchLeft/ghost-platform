@@ -38,6 +38,7 @@ export type {
 export {
   KeyFileError,
   loadLedgerWriterKeyFile,
+  loadReaderKeyFile,
   loadPublicKeyFile,
   loadRsaPrivateKeyFile,
   loadSigningKeyFile,
@@ -178,24 +179,22 @@ export type {
   HoldItem,
 } from './holdFiler.js';
 export {
-  CANDIDATE_ASSET,
-  CANDIDATE_TAG_PATTERN,
-  PROMOTION_PREDICATE_TYPE,
-  PROMOTION_SIGNER_WORKFLOW,
-  RELEASE_IMAGE,
-  RELEASE_REPO,
-  createFetchText,
+  ENV_PUBLIC_KEY_FILE,
+  ENV_READER_KEY_FILE,
+  MAX_LISTED_RECORDS,
+  RELEASE_RECORDS_BUCKET,
+  ReleaseSourceConfigError,
   createReadRelease,
-  verifierEnvironment,
-  verifyArguments,
 } from './releaseSource.js';
-export type {
-  FetchText,
-  ReleaseReading,
-  ReleaseRefusal,
-  ReleaseSourceConfig,
-  VerifyRun,
-} from './releaseSource.js';
+export type { ReleaseReading, ReleaseRefusal, ReleaseSourceConfig } from './releaseSource.js';
+export {
+  ENVELOPE_FORMAT,
+  RECORD_PREFIX,
+  RECORD_SCHEMA,
+  recordObjectKey,
+  readReleaseRecord,
+} from './releaseRecord.js';
+export type { RecordRefusal, RecordReadResult, ReleaseRecord } from './releaseRecord.js';
 export {
   PROGRESS_FORMAT,
   ReleaseProgressCorruptError,

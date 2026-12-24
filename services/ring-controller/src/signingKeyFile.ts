@@ -158,17 +158,32 @@ export async function loadLedgerWriterKeyFile(
   path: string,
   options: SigningKeyFileOptions = {}
 ): Promise<LedgerWriterCredentials> {
-  return loadPrivateKeyFile(path, options, (content) => {
-    const match = /^([^\r\n]+)\n([^\r\n]+)\n?$/.exec(content.toString('utf8'));
-    const credentials = {
-      accessKeyId: match?.[1] ?? '',
-      secretAccessKey: match?.[2] ?? '',
-    };
-    if (match === null || !isLedgerWriterCredentials(credentials)) {
-      throw new KeyFileError('not-a-credential', path);
-    }
-    return credentials;
-  });
+  return loadPrivateKeyFile(path, options, (content) => parseCredentialFile(content, path));
+}
+
+/** The two-line credential file: an access key id, then a secret. Refuses anything else, naming only the path. */
+function parseCredentialFile(content: Buffer, path: string): LedgerWriterCredentials {
+  const match = /^([^\r\n]+)\n([^\r\n]+)\n?$/.exec(content.toString('utf8'));
+  const credentials = {
+    accessKeyId: match?.[1] ?? '',
+    secretAccessKey: match?.[2] ?? '',
+  };
+  if (match === null || !isLedgerWriterCredentials(credentials)) {
+    throw new KeyFileError('not-a-credential', path);
+  }
+  return credentials;
+}
+
+/**
+ * Loads the release reader's Object Storage key: the same two-line credential file and the same
+ * permission model as the ledger writer's key. Its policy allows reads and listing under the
+ * release records bucket only. A file that is not exactly that is refused with `not-a-credential`.
+ */
+export async function loadReaderKeyFile(
+  path: string,
+  options: SigningKeyFileOptions = {}
+): Promise<LedgerWriterCredentials> {
+  return loadPrivateKeyFile(path, options, (content) => parseCredentialFile(content, path));
 }
 
 /**

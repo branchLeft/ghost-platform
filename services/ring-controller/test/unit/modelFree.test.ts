@@ -548,11 +548,11 @@ describe('sabotage: each route to the environment off process is caught', () => 
     expect(flagsEnvironmentRead('someOtherFile.ts', source)).toBe(true);
   });
 
-  it('names the no-shell runner in exactly two files: its module, and the one module that calls it', () => {
+  it('names the no-shell runner in exactly one file: its module, since the release source reads records and runs no child', () => {
     const named = listSourceFiles(srcDir)
       .filter((name) => /\brunNoShellProcess\b/.test(readFileSync(join(srcDir, name), 'utf-8')))
       .sort();
-    expect(named).toEqual(['releaseGates.ts', 'releaseSource.ts']);
+    expect(named).toEqual(['releaseGates.ts']);
   });
 
   it('lets no module but the resolver construct a ResolvedBinary or export a runner', () => {
