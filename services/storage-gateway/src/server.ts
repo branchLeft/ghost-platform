@@ -14,6 +14,7 @@ import {
 import type { TenantLimits } from './limits/index.js';
 import { createManagedListener, type ListenerOptions, type ManagedListener } from './listener.js';
 import { requestContext, type GatewayLog } from './logging.js';
+import { admitPicture } from './pictures/admit-picture.js';
 import { refusal, refusalBody } from './refusal.js';
 import type { ReplayGuard } from './replay.js';
 import { contentTypeOf } from './kind-refusal.js';
@@ -33,6 +34,12 @@ export interface GatewayServerDeps {
    * signature verifies; then the smaller of this and the tenant's own ceiling applies.
    */
   readonly maxBodyBytes: number;
+  /**
+   * When true, a whole upload is judged from its bytes before it is forwarded:
+   * a PutObject that is not a picture the gateway can read is refused and
+   * never reaches storage. Off when absent, so the request path is unchanged.
+   */
+  readonly pictureCheck?: boolean;
   /** Most authenticated body-bearing requests at once; the next waits, then is answered 503 unread. */
   readonly maxConcurrentUploads: number;
   /**
@@ -344,6 +351,33 @@ export function createGatewayHandler(
           return outcome;
         }
         forwarded = { ...request, bodySha256: body.sha256 };
+
+        // Judged from the bytes before anything is sent on. The body is read
+        // from its own file in windows, never as one buffer.
+        if (deps.pictureCheck === true && route.operation === 'PutObject') {
+          const opened = await body.openSource();
+          let admitted: boolean;
+          try {
+            admitted = await admitPicture(opened.source, {
+              key: route.key,
+              contentType: req.headers['content-type'] ?? '',
+            });
+          } finally {
+            await opened.close();
+          }
+          if (!admitted) {
+            deps.log.refusal({
+              event: 'request-refused',
+              code: 'picture-refused',
+              status: refusal('picture-refused').status,
+              method,
+              keyId: tenant.keyId,
+              folder: tenant.folder,
+              operation: route.operation,
+            });
+            return refuse('picture-refused', { ...known, ...sized });
+          }
+        }
       }
 
       const answer = await deps.upstream.forward({

@@ -26,3 +26,4 @@ name is never reused for another meaning.
 | `body-too-large` | The body is larger than the tenant's upload ceiling. Not retryable as sent. |
 | `body-incomplete` | The body ended short of, ran past, or was cut off before its declared length. |
 | `file-kind-refused` | The upload is an SVG or an icon, judged by its bytes, its object name or its declared type. Nothing is stored. |
+| `picture-refused` | With the picture check on, the upload is not stored: its bytes are SVG or an icon, a picture the gateway cannot read, or a file that claims to be a picture and is not one. The message is one fixed sentence and never says what was found. Not retryable as sent. |

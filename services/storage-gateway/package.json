@@ -9,7 +9,7 @@
   "main": "dist/index.js",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && cp src/pictures/shared/*.cjs dist/pictures/shared/",
     "start": "node dist/main.js",
     "test:unit": "vitest run",
     "coverage": "vitest run --coverage",

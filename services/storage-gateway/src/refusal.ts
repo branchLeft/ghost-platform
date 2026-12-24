@@ -96,6 +96,11 @@ const REFUSALS: Readonly<Record<RefusalCode, Refusal>> = {
     message: 'This kind of file cannot be stored. SVG and icon files are not accepted.',
     status: 403,
   },
+  'picture-refused': {
+    code: 'picture-refused',
+    message: 'THIS FILE CANNOT BE ACCEPTED AS A PICTURE: MESSAGE WORDING PENDING FROM THE OWNER.',
+    status: 415,
+  },
 };
 
 /** The one refusal for a code. Messages never echo the bucket, key or folder. */
@@ -119,6 +124,7 @@ function s3CodeFor(r: Refusal): string {
   if (r.code === 'upstream-timeout') return 'RequestTimeout';
   if (r.code === 'body-too-large') return 'EntityTooLarge';
   if (r.code === 'body-incomplete') return 'IncompleteBody';
+  if (r.code === 'picture-refused') return 'InvalidRequest';
   if (r.status >= 500) return 'ServiceUnavailable';
   return r.status === 400 ? 'InvalidURI' : 'AccessDenied';
 }

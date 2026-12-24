@@ -7,6 +7,7 @@ import type { GatewayLogger } from './admit.js';
 import type { AllowedOperation, CredentialRecord, Refusal, RefusalCode } from './contracts.js';
 import { KIND_SNIFF_BYTES, kindProbe, type KindClaims, type KindVerdict } from './kind-refusal.js';
 import { refusal } from './refusal.js';
+import { fileSource, memorySource, type ByteSource } from './pictures/source.js';
 import type { UpstreamBody } from './upstream.js';
 
 const MIB = 1024 * 1024;
@@ -123,6 +124,17 @@ export class ReceivedBody implements UpstreamBody {
     if (this.#disposed) throw new Error('the body was disposed');
     if (this.#path !== undefined) return createReadStream(this.#path);
     return Readable.from([this.#memory ?? Buffer.alloc(0)], { objectMode: false });
+  }
+
+  /**
+   * Read access to the whole body, by offset, for the picture check. The
+   * caller closes it when done; a spooled body is read from its file, so the
+   * check holds a window of it at a time and never the whole body.
+   */
+  async openSource(): Promise<{ readonly source: ByteSource; close(): Promise<void> }> {
+    if (this.#disposed) throw new Error('the body was disposed');
+    if (this.#path !== undefined) return fileSource(this.#path, this.size);
+    return { source: memorySource(this.#memory ?? Buffer.alloc(0)), close: async () => undefined };
   }
 
   /** Frees the body and deletes its spool file. Safe to call more than once. */

@@ -61,7 +61,8 @@ export type RefusalCode =
   | 'tenant-upload-limit'
   | 'body-too-large'
   | 'body-incomplete'
-  | 'file-kind-refused';
+  | 'file-kind-refused'
+  | 'picture-refused';
 
 /** A refusal: always carries a code, a client-safe message and an HTTP status. */
 export interface Refusal {
