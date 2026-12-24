@@ -91,4 +91,45 @@ describe('admit refuses an upload that declares a content encoding, with the che
     );
     expect((await run(put('photo.jpg'))).result.ok).toBe(true);
   });
+
+  it('refuses when a later header line names an encoding after identity', async () => {
+    const { result, logged } = await run(
+      put('photo.jpg', { 'content-encoding': ['identity', 'br'] })
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.refusal.code).toBe('file-kind-refused');
+    expect(logged[0]?.reason).toBe('content-encoding');
+  });
+
+  it('refuses when an earlier header line names an encoding before identity', async () => {
+    const { result } = await run(put('photo.jpg', { 'content-encoding': ['gzip', 'identity'] }));
+    expect(result.ok).toBe(false);
+  });
+
+  it('refuses when a comma-separated list names an encoding beside identity', async () => {
+    expect((await run(put('photo.jpg', { 'content-encoding': 'identity, br' }))).result.ok).toBe(
+      false
+    );
+    expect(
+      (await run(put('photo.jpg', { 'content-encoding': [' IDENTITY , Gzip '] }))).result.ok
+    ).toBe(false);
+  });
+
+  it('admits when every line and every comma-separated token is identity in any case', async () => {
+    expect(
+      (await run(put('photo.jpg', { 'content-encoding': ['identity', 'IDENTITY'] }))).result.ok
+    ).toBe(true);
+    expect(
+      (await run(put('photo.jpg', { 'content-encoding': 'identity, Identity ,identity' }))).result
+        .ok
+    ).toBe(true);
+  });
+
+  it('with the picture check off, a multi-line encoding is admitted as main does', async () => {
+    const { result } = await run(
+      put('photo.jpg', { 'content-encoding': ['identity', 'br'] }),
+      false
+    );
+    expect(result.ok).toBe(true);
+  });
 });

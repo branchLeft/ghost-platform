@@ -32,11 +32,20 @@ export interface GatewayLogger {
   refusal(entry: RefusalLogEntry): void;
 }
 
-/** The declared Content-Encoding other than identity, or undefined. A repeated header yields its first value. */
-function contentEncodingOf(headers: GatewayRequest['headers']): string | undefined {
+/**
+ * True when the request declares any Content-Encoding other than identity. Every header
+ * line and every comma-separated token is checked, so a second line or a list cannot hide
+ * an encoding behind a leading identity. Empty tokens and identity, in any letter case, are absent.
+ */
+function declaresContentEncoding(headers: GatewayRequest['headers']): boolean {
   const raw = headers['content-encoding'];
-  const value = (Array.isArray(raw) ? raw[0] : raw)?.trim().toLowerCase();
-  return value === undefined || value === '' || value === 'identity' ? undefined : value;
+  const lines: readonly string[] = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
+  return lines.some((line) =>
+    line.split(',').some((token: string) => {
+      const value = token.trim().toLowerCase();
+      return value !== '' && value !== 'identity';
+    })
+  );
 }
 
 export interface AdmitDependencies {
@@ -154,8 +163,7 @@ export async function admit(
   // With the picture check on, an SVG or icon upload is refused by its name or
   // declared type, and a content-encoded upload by its header, before any body is read.
   if (deps.kindGate === true && routed.route.operation === 'PutObject') {
-    const encoding = contentEncodingOf(request.headers);
-    if (encoding !== undefined) {
+    if (declaresContentEncoding(request.headers)) {
       return refuse('file-kind-refused', {
         keyId,
         folder,
