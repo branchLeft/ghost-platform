@@ -217,6 +217,7 @@ function harness(
     uncleared?: readonly number[];
     timeoutMs?: number;
     queueLimit?: number;
+    onUnclearable?: () => void;
   } = {}
 ): Harness {
   const spawned: SpawnOptions[] = [];
@@ -237,6 +238,7 @@ function harness(
     childUids: options.childUids,
     timeoutMs: options.timeoutMs ?? 2_000,
     queueLimit: options.queueLimit,
+    onUnclearable: options.onUnclearable ?? ((): void => undefined),
     spawnChild,
     clearDeps: {
       list: (uid) => {

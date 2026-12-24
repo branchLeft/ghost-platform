@@ -58,6 +58,11 @@ export interface PoolOptions {
   readonly childUids?: readonly number[];
   /** Clears a child user after each file (child-users.ts). Default: /proc and SIGKILL. */
   readonly clearDeps?: ClearDeps;
+  /**
+   * Called when a child user cannot be cleared. The reader then ends its process, so the service
+   * restarts with every user; the default exits. Tests replace it.
+   */
+  readonly onUnclearable?: () => void;
   /** Starts a child. Default: child_process.spawn. A seam for tests only. */
   readonly spawnChild?: SpawnChild;
 }
@@ -117,6 +122,7 @@ export function createFingerprintPool(options: PoolOptions = {}): FingerprintPoo
   const execArgv = options.childExecArgv ?? lockedExecArgv(resolve(HERE, '..', '..'));
   const childArgs = options.childArgs ?? [];
   const clearDeps = options.clearDeps ?? procClearDeps();
+  const onUnclearable = options.onUnclearable ?? ((): void => process.exit(1));
   const spawnChild: SpawnChild =
     options.spawnChild ??
     ((command, args, spawnOptions) => spawn(command, [...args], spawnOptions));
@@ -176,6 +182,7 @@ export function createFingerprintPool(options: PoolOptions = {}): FingerprintPoo
           } else {
             retired += 1;
             job.resolve(failure('not-cleared'));
+            onUnclearable();
           }
           done();
         });

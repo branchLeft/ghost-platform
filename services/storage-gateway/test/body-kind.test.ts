@@ -139,7 +139,7 @@ describe('receiveBody still stores a PNG and a JPEG', () => {
 
 describe('receiveBody with no kind claims reads an svg as main does', () => {
   it('stores an svg body when the picture check is off', async () => {
-    const logged: unknown[] = [];
+    const logged: RefusalLogEntry[] = [];
     const result = await receiveBody(sourceOf(SVG), options({}, logged));
     expect(result.ok).toBe(true);
   });
