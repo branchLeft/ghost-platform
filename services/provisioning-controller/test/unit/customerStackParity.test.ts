@@ -161,12 +161,6 @@ interface Excused {
 
 /** Keys render-core renders that this builder does not, for every customer. Each is a deliberate gap. */
 const NOT_BUILT: Record<string, Excused> = {
-  sendWelcomeEmail: {
-    render: 'value:false',
-    builder: ABSENT,
-    reason:
-      'the host program refuses this name: its ENVIRONMENT_NAMES list does not hold it yet (another issue owns that list)',
-  },
   hostSettings__settingsOverrides__codeinjection_foot: {
     render: 'value:',
     builder: ABSENT,

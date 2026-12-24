@@ -15,6 +15,8 @@ import { loadConfig, type GatewayConfig } from '../../src/config.js';
 import { ADMIN_HEADERS, adminSigningPayload } from '../../src/credentials/adminAuth.js';
 import { MASTER_SECRET_FILE_ENV } from '../../src/credentials/masterSecret.js';
 import { startGateway, type RunningGateway } from '../../src/start.js';
+import type { PrintsCheck } from '../../src/pictures/prints.js';
+import type { ReaderCall } from '../../src/pictures/reader-client.js';
 import { referenceSign, sha256Hex, type SignSpec } from './reference-signer.js';
 
 export const REGION = 'nbg1';
@@ -181,7 +183,7 @@ export interface SignedCall {
   readonly method: string;
   readonly target: string;
   readonly headers: Record<string, string>;
-  readonly body: string;
+  readonly body: string | Buffer;
 }
 
 type S3Spec = Omit<SignSpec, 'headers' | 'payloadHash'> & {
@@ -225,6 +227,9 @@ export interface RigOptions {
   readonly replayLimit?: number;
   /** How long a waiting upload holds on for a place, in milliseconds; the service default when absent. */
   readonly uploadWaitMs?: number;
+  /** Test seams for the picture check: the picture reader and the prints check; absent by default. */
+  readonly reader?: ReaderCall;
+  readonly printsCheck?: PrintsCheck;
 }
 
 let folderCounter = 0;
@@ -295,6 +300,8 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     ...(options.replayLimit === undefined ? {} : { replayLimit: options.replayLimit }),
     ...(options.limits === undefined ? {} : { limits: options.limits }),
     ...(options.uploadWaitMs === undefined ? {} : { uploadWaitMs: options.uploadWaitMs }),
+    ...(options.reader === undefined ? {} : { reader: options.reader }),
+    ...(options.printsCheck === undefined ? {} : { printsCheck: options.printsCheck }),
   });
   const port = gateway.address.port;
   const adminPort = (gateway.adminAddress as AddressInfo).port;
