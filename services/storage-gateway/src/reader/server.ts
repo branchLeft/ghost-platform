@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { chmod } from 'node:fs/promises';
 import type { FingerprintOutcome } from './fingerprint-pool.js';
 
 /**
@@ -16,7 +17,8 @@ import type { FingerprintOutcome } from './fingerprint-pool.js';
  */
 
 export interface FingerprintSource {
-  fingerprint(bytes: Buffer): Promise<FingerprintOutcome>;
+  fingerprint(bytes: Buffer, signal?: AbortSignal): Promise<FingerprintOutcome>;
+  hasPlace(): boolean;
 }
 
 export interface ReaderServerOptions {
@@ -79,6 +81,16 @@ function fingerprintRequest(
     request.resume();
     return send(response, 200, { result: 'refused', kind: 'too-large' });
   }
+  // A place first, then the body: with no place free, no byte of the file is read.
+  if (!options.pool.hasPlace()) {
+    request.resume();
+    return send(response, 503, { result: 'busy' });
+  }
+  // The sender going away stops the file's child and gives its place back.
+  const gone = new AbortController();
+  response.on('close', () => {
+    if (!response.writableEnded) gone.abort();
+  });
 
   const chunks: Buffer[] = [];
   let received = 0;
@@ -91,7 +103,7 @@ function fingerprintRequest(
     if (received !== length) return send(response, 400, { result: 'error' });
     const bytes = Buffer.concat(chunks, length);
     options.pool
-      .fingerprint(bytes)
+      .fingerprint(bytes, gone.signal)
       .then((outcome) => send(response, ...answerOf(outcome)))
       .catch(() => send(response, 500, { result: 'error' }));
   });
@@ -111,6 +123,9 @@ export function answerOf(outcome: FingerprintOutcome): [number, unknown] {
   switch (outcome.reason) {
     case 'queue-full':
       return [503, { result: 'busy' }];
+    case 'abandoned':
+      // The sender has gone: nothing is read back to it.
+      return [499, { result: 'error' }];
     case 'no-child':
     case 'closed':
       return [500, { result: 'error' }];
@@ -135,4 +150,18 @@ function send(response: ServerResponse, status: number, body: unknown): void {
     connection: 'close',
   });
   response.end(text);
+}
+
+/**
+ * Listens on the unix socket and sets its mode to 0660 once it listens: the socket's owner and its
+ * group may connect, and nobody else. The gateway, a different user in the same group, connects so.
+ */
+export function listenAt(server: Server, path: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(path, () => {
+      server.off('error', reject);
+      chmod(path, 0o660).then(() => resolve(), reject);
+    });
+  });
 }

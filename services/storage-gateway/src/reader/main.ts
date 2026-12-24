@@ -7,7 +7,7 @@
 import { lstatSync, unlinkSync } from 'node:fs';
 import { createFingerprintPool } from './fingerprint-pool.js';
 import { readerSettings, ReaderConfigError } from './config.js';
-import { createReaderServer, selfTestSource } from './server.js';
+import { createReaderServer, listenAt, selfTestSource } from './server.js';
 import { samplePicture } from './self-test.js';
 
 /** The most bytes one file may carry: the gateway's picture limit (64 MiB). */
@@ -39,9 +39,13 @@ function main(): void {
     maxBytes: MAX_PICTURE_BYTES,
     selfTest: selfTestSource(pool, samplePicture()),
   });
-  server.listen(settings.socketPath, () => {
-    process.stdout.write('picture reader listening\n');
-  });
+  listenAt(server, settings.socketPath).then(
+    () => process.stdout.write('picture reader listening\n'),
+    (error: unknown) => {
+      process.stderr.write(`the picture reader cannot listen: ${String(error)}\n`);
+      process.exitCode = 1;
+    }
+  );
   const stop = (): void => {
     pool.close();
     server.close(() => process.exit(0));

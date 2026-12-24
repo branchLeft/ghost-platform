@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { requireInCi } from '../support/ci-guard.js';
 import {
   createFingerprintPool,
   defaultChildEntry,
@@ -77,6 +78,8 @@ describe('the names the build writes are the names the reader starts', () => {
     expect(dockerfile).toContain('RUN pnpm run build');
   });
 });
+
+requireInCi(sharpResolves(), 'the image decoder (sharp)');
 
 describe.runIf(!sharpResolves())(
   'without the picture library, the child answers that it has no decoder',

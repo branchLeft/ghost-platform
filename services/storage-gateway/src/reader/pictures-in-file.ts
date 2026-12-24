@@ -37,60 +37,91 @@ export type FileAnswer =
   | { readonly ok: true; readonly prints: readonly Print[] }
   | { readonly ok: false; readonly reason: 'not-an-image' | 'unreadable' | 'too-many' };
 
+/** The byte patterns a picture of an accepted format begins with. A start is only a candidate; it counts once it opens. */
+const START_PATTERNS: readonly Buffer[] = [
+  Buffer.from([0xff, 0xd8, 0xff]), // JPEG
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), // PNG
+  Buffer.from('GIF87a', 'latin1'),
+  Buffer.from('GIF89a', 'latin1'),
+  Buffer.from('RIFF', 'latin1'), // WebP: checked in full by recognisedImageKind
+];
+
+/** Every offset in the file, from `from` on, where a picture of an accepted format may begin. */
+function candidateStarts(bytes: Buffer, from: number): number[] {
+  const found = new Set<number>();
+  for (const pattern of START_PATTERNS) {
+    for (let at = bytes.indexOf(pattern, from); at !== -1; at = bytes.indexOf(pattern, at + 1)) {
+      found.add(at);
+    }
+  }
+  return [...found].sort((x, y) => x - y);
+}
+
 /**
- * Walks the file's pictures and fingerprints each through `one`. Pictures are
- * found from the start of the file, from the end of each picture, and from the
- * offsets an MPF index lists. A picture is never read twice.
+ * Walks the file's pictures and fingerprints each through `one`. The first picture starts the
+ * file and must open. After it, every byte of the rest of the file (and of the first picture's
+ * metadata, where a thumbnail sits) is looked at: each start of an accepted format that opens as
+ * a picture is fingerprinted, and a start that does not open is no picture and is passed over.
+ * Any number of other bytes between pictures is allowed. More than MAX_PICTURES_PER_FILE prints
+ * is refused, never cut.
  */
 export async function fingerprintEveryPicture(
   bytes: Buffer,
   one: (picture: Buffer) => Promise<PictureAnswer>
 ): Promise<FileAnswer> {
-  const starts: number[] = [0];
-  const seen = new Set<number>([0]);
   const found = new Map<number, readonly Print[]>();
   let total = 0;
 
-  for (let next = starts.shift(); next !== undefined; next = starts.shift()) {
-    const kind = recognisedImageKind(bytes.subarray(next, next + HEAD_BYTES));
-    if (kind === null) return { ok: false, reason: next === 0 ? 'not-an-image' : 'unreadable' };
-    if (!READABLE_KINDS.has(kind)) return { ok: false, reason: 'unreadable' };
-    const rest = memorySource(bytes.subarray(next));
-    const length = await pictureEnd(kind as RasterKind, rest);
-    if (length === undefined) return { ok: false, reason: 'unreadable' };
+  const first = await openAt(bytes, 0);
+  if (first === undefined) {
+    const kind = recognisedImageKind(bytes.subarray(0, HEAD_BYTES));
+    return { ok: false, reason: kind === null ? 'not-an-image' : 'unreadable' };
+  }
+  const firstAnswer = await one(bytes.subarray(0, first.length));
+  if (!firstAnswer.ok) {
+    return {
+      ok: false,
+      reason: firstAnswer.reason === 'too-many-frames' ? 'too-many' : 'unreadable',
+    };
+  }
+  found.set(0, firstAnswer.prints);
+  total += firstAnswer.prints.length;
+  if (total > MAX_PICTURES_PER_FILE) return { ok: false, reason: 'too-many' };
 
-    const picture = bytes.subarray(next, next + length);
-    const answer = await one(picture);
-    if (!answer.ok)
-      return { ok: false, reason: answer.reason === 'too-many-frames' ? 'too-many' : 'unreadable' };
-    found.set(next, answer.prints);
+  const starts = new Set<number>(candidateStarts(bytes, 1));
+  // A picture an MPF index lists is a candidate too, even where no start byte says so.
+  if (first.kind === 'jpeg') {
+    for (const offset of mpfListedOffsets(bytes.subarray(0, first.length))) starts.add(offset);
+  }
+  for (const offset of [...starts].sort((x, y) => x - y)) {
+    if (offset <= 0 || offset >= bytes.length) continue;
+    const picture = await openAt(bytes, offset);
+    if (picture === undefined) continue; // no picture here: passed over
+    const answer = await one(bytes.subarray(offset, offset + picture.length));
+    if (!answer.ok) {
+      if (answer.reason === 'too-many-frames') return { ok: false, reason: 'too-many' };
+      continue; // a start that does not read as a picture is passed over
+    }
+    found.set(offset, answer.prints);
     total += answer.prints.length;
     if (total > MAX_PICTURES_PER_FILE) return { ok: false, reason: 'too-many' };
-
-    // A picture that begins right after this one is a picture of the file.
-    const after = next + length;
-    if (
-      after < bytes.length &&
-      recognisedImageKind(bytes.subarray(after, after + HEAD_BYTES)) !== null
-    ) {
-      enqueue(after);
-    }
-    // A picture the MPF index lists must be readable: a listed offset that is not one is refused.
-    if (kind === 'jpeg') {
-      for (const offset of mpfListedOffsets(picture)) enqueue(next + offset);
-    }
   }
 
   const prints: Print[] = [];
   for (const start of [...found.keys()].sort((a, b) => a - b))
     prints.push(...(found.get(start) ?? []));
   return { ok: true, prints };
+}
 
-  function enqueue(offset: number): void {
-    if (offset >= bytes.length || seen.has(offset)) return;
-    seen.add(offset);
-    starts.push(offset);
-  }
+/** The picture that begins at `offset` and where it ends, or undefined when it does not open as one of the readable kinds. */
+async function openAt(
+  bytes: Buffer,
+  offset: number
+): Promise<{ kind: string; length: number } | undefined> {
+  const kind = recognisedImageKind(bytes.subarray(offset, offset + HEAD_BYTES));
+  if (kind === null || !READABLE_KINDS.has(kind)) return undefined;
+  const length = await pictureEnd(kind as RasterKind, memorySource(bytes.subarray(offset)));
+  return length === undefined ? undefined : { kind, length };
 }
 
 /**

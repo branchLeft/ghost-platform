@@ -22,15 +22,26 @@ describe('the reader asks for a place before it reads the body', () => {
   it('answers busy without calling the pool when no place is free', async () => {
     dir = await mkdtemp(join(tmpdir(), 'reader-place-'));
     const path = join(dir, 'r.sock');
-    const fingerprint = vi.fn(async (): Promise<FingerprintOutcome> => ({ ok: true, prints: [{ hash: 'LEsRNAAAggBVSyxLETSCABE0LEsRNFVLETQsS14BETQ=', quality: 1 }] }));
+    const fingerprint = vi.fn(async (): Promise<FingerprintOutcome> => ({
+      ok: true,
+      prints: [{ hash: 'LEsRNAAAggBVSyxLETSCABE0LEsRNFVLETQsS14BETQ=', quality: 1 }],
+    }));
     const pool: FingerprintSource = { fingerprint, hasPlace: () => false };
     server = createReaderServer({ pool, maxBytes: 1024, selfTest: async () => true });
     await new Promise<void>((done) => server?.listen(path, () => done()));
     const status = await new Promise<number>((resolve, reject) => {
-      const req = request({ socketPath: path, method: 'POST', path: '/v1/fingerprints', headers: { 'content-length': '10' } }, (res) => {
-        res.resume();
-        resolve(res.statusCode ?? 0);
-      });
+      const req = request(
+        {
+          socketPath: path,
+          method: 'POST',
+          path: '/v1/fingerprints',
+          headers: { 'content-length': '10' },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        }
+      );
       req.on('error', reject);
       req.end(Buffer.alloc(10, 0x41));
     });

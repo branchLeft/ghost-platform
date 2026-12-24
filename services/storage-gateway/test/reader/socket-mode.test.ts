@@ -22,7 +22,11 @@ describe('the reader socket', () => {
     dir = await mkdtemp(join(tmpdir(), 'reader-mode-'));
     const path = join(dir, 'reader.sock');
     const pool = createFingerprintPool({ childEntry: '-e', childExecArgv: [], childArgs: ['0'] });
-    server = createReaderServer({ pool, maxBytes: 1024, selfTest: selfTestSource(pool, Buffer.from('x')) });
+    server = createReaderServer({
+      pool,
+      maxBytes: 1024,
+      selfTest: selfTestSource(pool, Buffer.from('x')),
+    });
     await listenAt(server, path);
     expect((await stat(path)).mode & 0o777).toBe(0o660);
     pool.close();

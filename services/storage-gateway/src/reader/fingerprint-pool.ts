@@ -28,7 +28,8 @@ export type FingerprintFailure =
   | 'memory'
   | 'bad-answer'
   | 'closed'
-  | 'refused-by-child';
+  | 'refused-by-child'
+  | 'abandoned';
 
 /** One file's answer from the pool: every print of its pictures, or the reason it has none. */
 export type FingerprintOutcome =
@@ -40,7 +41,7 @@ export interface PoolOptions {
   readonly size?: number;
   /** Files that may wait for a place. Beyond it a file is refused as queue-full. Default 4. */
   readonly queueLimit?: number;
-  /** Wall-clock time one file may take. Default 15 s. */
+  /** Wall-clock time one file may take. Default 45 s: a 300-frame animation takes about 35 s. */
   readonly timeoutMs?: number;
   /** The file the child runs: dist/reader/fingerprint-child.js in the image. */
   readonly childEntry?: string;
@@ -50,7 +51,7 @@ export interface PoolOptions {
   readonly childArgs?: readonly string[];
 }
 
-const DEFAULTS = { size: 2, queueLimit: 4, timeoutMs: 15_000 } as const;
+const DEFAULTS = { size: 2, queueLimit: 4, timeoutMs: 45_000 } as const;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HASH = /^[A-Za-z0-9+/]{43}=$/;
@@ -78,10 +79,14 @@ export function defaultChildEntry(): string {
 interface Job {
   readonly bytes: Buffer;
   readonly resolve: (outcome: FingerprintOutcome) => void;
+  readonly signal?: AbortSignal;
 }
 
 export interface FingerprintPool {
-  fingerprint(bytes: Buffer): Promise<FingerprintOutcome>;
+  /** Reads one file. A signal that ends first stops its child and gives its place back at once. */
+  fingerprint(bytes: Buffer, signal?: AbortSignal): Promise<FingerprintOutcome>;
+  /** True when a file sent now would get a place (read or waiting), so the body need not be read to refuse it. */
+  hasPlace(): boolean;
   close(): void;
 }
 
@@ -96,6 +101,10 @@ export function createFingerprintPool(options: PoolOptions = {}): FingerprintPoo
   const live = new Set<ChildProcess>();
   let running = 0;
   let closed = false;
+
+  function hasPlace(): boolean {
+    return !closed && running + queue.length < size + queueLimit;
+  }
 
   function dispatch(): void {
     while (running < size && queue.length > 0) {
@@ -131,12 +140,15 @@ export function createFingerprintPool(options: PoolOptions = {}): FingerprintPoo
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        job.signal?.removeEventListener('abort', onAbort);
         live.delete(child);
         if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
         job.resolve(outcome);
         done();
       };
       const timer = setTimeout(() => settle(failure('timeout')), timeoutMs);
+      const onAbort = (): void => settle(failure('abandoned'));
+      job.signal?.addEventListener('abort', onAbort, { once: true });
 
       child.on('error', () => settle(failure('no-child')));
       // 'close' follows the last byte of the answer, so the answer is read in full before a crash is known.
@@ -162,17 +174,31 @@ export function createFingerprintPool(options: PoolOptions = {}): FingerprintPoo
   }
 
   return {
-    fingerprint(bytes: Buffer): Promise<FingerprintOutcome> {
+    fingerprint(bytes: Buffer, signal?: AbortSignal): Promise<FingerprintOutcome> {
       return new Promise((resolve) => {
-        const job: Job = { bytes, resolve };
+        const job: Job = signal === undefined ? { bytes, resolve } : { bytes, resolve, signal };
         if (closed) return resolve(failure('closed'));
+        if (signal?.aborted) return resolve(failure('abandoned'));
         if (bytes.length === 0) return resolve({ ok: false, reason: 'empty' });
         if (bytes.length > FRAME_LIMIT_BYTES) return resolve({ ok: false, reason: 'too-large' });
-        if (running + queue.length >= size + queueLimit) return resolve(failure('queue-full'));
+        if (!hasPlace()) return resolve(failure('queue-full'));
         queue.push(job);
+        // A file waiting for a place whose sender goes leaves the line at once.
+        signal?.addEventListener(
+          'abort',
+          () => {
+            const at = queue.indexOf(job);
+            if (at !== -1) {
+              queue.splice(at, 1);
+              resolve(failure('abandoned'));
+            }
+          },
+          { once: true }
+        );
         dispatch();
       });
     },
+    hasPlace,
     close(): void {
       closed = true;
       for (const job of queue.splice(0)) job.resolve(failure('closed'));

@@ -41,6 +41,7 @@ function start(
   healthy = true
 ): Promise<void> {
   const pool: FingerprintSource = {
+    hasPlace: () => true,
     fingerprint: () => {
       if (outcome === 'throw') return Promise.reject(new Error('child could not run'));
       if (outcome === 'hang') return new Promise<FingerprintOutcome>(() => undefined);

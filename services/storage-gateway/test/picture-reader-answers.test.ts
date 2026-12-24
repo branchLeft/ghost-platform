@@ -65,16 +65,29 @@ describe('an answer that is not a complete 200 settles at once', () => {
 describe('an answer larger than 300 prints can need is no answer', () => {
   it('refuses an answer with 301 fingerprints', async () => {
     const path = await raw(
-      answerWith({ result: 'read', fingerprints: Array.from({ length: 301 }, () => ({ hash: PRINT, quality: 1 })) })
+      answerWith({
+        result: 'read',
+        fingerprints: Array.from({ length: 301 }, () => ({ hash: PRINT, quality: 1 })),
+      })
     );
-    const outcome = await createReaderClient({ socketPath: path })(Buffer.from('x'), new AbortController().signal);
+    const outcome = await createReaderClient({ socketPath: path })(
+      Buffer.from('x'),
+      new AbortController().signal
+    );
     expect(outcome.kind).toBe('no-answer');
   });
 
   it('refuses an answer whose body is larger than 300 prints can need', async () => {
-    const padded = Array.from({ length: 300 }, () => ({ hash: PRINT, quality: 1, pad: 'x'.repeat(400) }));
+    const padded = Array.from({ length: 300 }, () => ({
+      hash: PRINT,
+      quality: 1,
+      pad: 'x'.repeat(400),
+    }));
     const path = await raw(answerWith({ result: 'read', fingerprints: padded }));
-    const outcome = await createReaderClient({ socketPath: path })(Buffer.from('x'), new AbortController().signal);
+    const outcome = await createReaderClient({ socketPath: path })(
+      Buffer.from('x'),
+      new AbortController().signal
+    );
     expect(outcome.kind).toBe('no-answer');
   });
 });
