@@ -20,6 +20,7 @@ import type {
   RolloutSettings,
 } from '../../src/siteRollout.js';
 import type { TableRelease } from '../../src/nextMove.js';
+import type { RolloutResult } from '../../src/siteRollout.js';
 import type { ProofObjectStore } from '../../src/offlineProof.js';
 
 const F0 = `sha256:${'0'.repeat(64)}`;
@@ -91,7 +92,7 @@ describe('the rollout in the fake world, through the logging wrapper', () => {
     const first = await passAt(world, store, T0);
     expect(world.deploys).toEqual(['site-a:new']);
     expect(first.lines[0]).toBe(
-      `rollout state=moving reason=- moved=1 skipped=0 release=${F1.slice(0, 12)}`
+      `rollout state=moving reason=- moved=1 skipped=0 release=${F1_HEX12}`
     );
     expect(JSON.parse(first.lines[1] as string)).toEqual({
       rollout_counts: { ...emptyCounts(), rollout_moves_total: 1 },
@@ -120,7 +121,47 @@ describe('the rollout in the fake world, through the logging wrapper', () => {
   });
 });
 
+/**
+ * The host's own pattern, copied from `ROLLOUT_LINE` in
+ * ansible/roles/provisioning_controller_host/files/provisioning_controller_pass.py (branchLeft/shared-infra,
+ * worktree si-6140-pass-timer). Every line the controller prints must fullmatch it.
+ */
+const HOST_LINE =
+  /rollout state=(idle|moving|stopped|waiting) reason=([a-z-]+|-) moved=[0-9]+ skipped=[0-9]+ release=([0-9a-f]{12}|-)/;
+const F1_HEX12 = F1.slice('sha256:'.length, 'sha256:'.length + 12);
+
 describe('stateLine', () => {
+  it('matches the host pattern in each state, with and without a release', () => {
+    const cases: RolloutResult[] = [
+      { state: 'idle', reason: null, site: null, moved: 0, skipped: [], release: null },
+      { state: 'idle', reason: null, site: null, moved: 0, skipped: [], release: F1 },
+      { state: 'moving', reason: null, site: 'a', moved: 1, skipped: [], release: F1 },
+      { state: 'waiting', reason: 'no-way-back', site: null, moved: 0, skipped: [], release: F1 },
+      {
+        state: 'stopped',
+        reason: 'rollout-settings',
+        site: null,
+        moved: 0,
+        skipped: [],
+        release: null,
+      },
+      {
+        state: 'stopped',
+        reason: 'release-refused',
+        site: 'a',
+        moved: 0,
+        skipped: [],
+        release: F1,
+      },
+    ];
+    for (const result of cases) {
+      const line = stateLine(result);
+      expect(line, line).toMatch(new RegExp(`^${HOST_LINE.source}$`));
+    }
+    expect(stateLine(cases[1]!)).toMatch(/ release=111111111111$/);
+    expect(stateLine(cases[0]!)).toMatch(/ release=-$/);
+  });
+
   it('prints the four words and the release in the form the host reads', () => {
     expect(
       stateLine({
@@ -131,9 +172,7 @@ describe('stateLine', () => {
         skipped: [{ slug: 'b', reason: 'held' }],
         release: F1,
       })
-    ).toBe(
-      `rollout state=stopped reason=deploy-failed moved=0 skipped=1 release=${F1.slice(0, 12)}`
-    );
+    ).toBe(`rollout state=stopped reason=deploy-failed moved=0 skipped=1 release=${F1_HEX12}`);
     expect(
       stateLine({ state: 'idle', reason: null, site: null, moved: 0, skipped: [], release: null })
     ).toBe('rollout state=idle reason=- moved=0 skipped=0 release=-');

@@ -161,11 +161,13 @@ export function countResult(counts: RolloutCounts, result: RolloutResult): void 
 
 /**
  * The one line the host reads on each pass, exactly as the note decided:
- * `rollout state=<idle|moving|stopped> reason=<word or -> moved=<n> skipped=<n> release=<12 or ->`.
- * The release is the first 12 characters of its digest; no tenant name is printed.
+ * `rollout state=<idle|moving|waiting|stopped> reason=<word or -> moved=<n> skipped=<n> release=<12 hex or ->`.
+ * The release is the first 12 hex digits of its digest; no tenant name is printed.
  */
 export function stateLine(result: RolloutResult): string {
-  const release = result.release === null ? '-' : result.release.slice(0, 12);
+  // The first 12 hex digits of the digest, without its `sha256:` prefix: the host's pattern.
+  const release =
+    result.release === null ? '-' : result.release.replace(/^sha256:/, '').slice(0, 12);
   return `rollout state=${result.state} reason=${result.reason ?? '-'} moved=${String(result.moved)} skipped=${String(result.skipped.length)} release=${release}`;
 }
 
