@@ -59,7 +59,7 @@ function move(over: Partial<OpenMove> = {}): OpenMove {
 }
 
 function pass(sites: TableSite[], settings: TableSettings = SETTINGS): Decision {
-  return decide({ now: NOW, release: RELEASE, sites, settings, heldElsewhere: false });
+  return decide({ now: NOW, release: RELEASE, sites, settings, heldBack: false });
 }
 
 interface Row {
@@ -331,7 +331,7 @@ const ROWS: Row[] = [
     row: 'older, healthy, digest not on the list of "to": skipped no-way-back, waiting, nothing moves',
     decision: () =>
       decide({
-        heldElsewhere: false,
+        heldBack: false,
         now: NOW,
         release: { ...RELEASE, goesBackTo: [] },
         sites: [site('a'), site('b')],
@@ -361,7 +361,7 @@ const ROWS: Row[] = [
     row: 'a list naming only another digest: no site moves by itself, waiting',
     decision: () =>
       decide({
-        heldElsewhere: false,
+        heldBack: false,
         now: NOW,
         release: { ...RELEASE, goesBackTo: [OTHER] },
         sites: [site('a')],
@@ -420,7 +420,7 @@ describe('deploy-failed is not for ever (change 4)', () => {
   it('a newer release than the open move to: the old move is abandoned, and the site is a candidate for the newer', () => {
     const newer: TableRelease = { ...RELEASE, digest: NEWER, releasedAt: 300, goesBackTo: [OLD] };
     const d = decide({
-      heldElsewhere: false,
+      heldBack: false,
       now: NOW,
       release: newer,
       sites: [site('a', { open: move({ starts: 3, at: 900, deployedAt: null }) }), site('b')],
@@ -468,7 +468,7 @@ describe('the decided table: rows that need the whole decision', () => {
 /** Review of 9e2744d9: no release readable, and a release held by a site the list does not name. */
 describe('no release readable: open moves are still read (review, finding 2)', () => {
   const noRelease = (sites: TableSite[]): Decision =>
-    decide({ now: NOW, release: null, sites, settings: SETTINGS, heldElsewhere: false });
+    decide({ now: NOW, release: null, sites, settings: SETTINGS, heldBack: false });
 
   it('a sick move past the limit goes back on the image it came from, with no release, and stops', () => {
     const d = noRelease([onNew('a', { health: 'unhealthy', open: move({ at: 800 }) })]);
@@ -516,7 +516,7 @@ describe('no release readable: open moves are still read (review, finding 2)', (
 
 describe('a release held by a site the list does not name (review, finding 3)', () => {
   const held = (sites: TableSite[]): Decision =>
-    decide({ now: NOW, release: RELEASE, sites, settings: SETTINGS, heldElsewhere: true });
+    decide({ now: NOW, release: RELEASE, sites, settings: SETTINGS, heldBack: true });
 
   it('no listed site is moved to a release held elsewhere; the stop names no site', () => {
     const d = held([site('a'), site('b')]);
@@ -528,5 +528,21 @@ describe('a release held by a site the list does not name (review, finding 3)', 
     const d = held([onNew('a'), site('b')]);
     expect(d.action).toEqual({ kind: 'nothing' });
     expect(d.skipped).toEqual([]);
+  });
+});
+
+/** Review of 3814a4ce (workspace#6140), finding 3: a busy site is not read, so its move is timed. */
+describe('a busy site with a move open (review, finding 3)', () => {
+  it('a move open longer than the limit is stopped move-too-long, naming the site, and nothing moves', () => {
+    const d = pass([site('a', { status: 'busy', open: move({ at: 800 }) }), site('b')]);
+    expect(d.stop).toEqual({ reason: 'move-too-long', site: 'a' });
+    expect(d.action.kind).not.toBe('move');
+    expect(d.action.kind).not.toBe('back');
+  });
+
+  it('a move open within the limit is skipped busy, with no stop', () => {
+    const d = pass([site('a', { status: 'busy', open: move({ at: 950 }) }), site('b')]);
+    expect(d.stop).toBeNull();
+    expect(d.skipped).toEqual([{ slug: 'a', reason: 'busy' }]);
   });
 });

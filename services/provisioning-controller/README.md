@@ -758,9 +758,15 @@ move. The rules the pass keeps (`src/siteRollout.ts`, `src/nextMove.ts`):
   release. A going-back uses the digest it returns to and that digest's proof, and it runs even when
   no release can be read. If it cannot be done (its proof is missing), the state is `stopped` with
   `go-back-unavailable` on every pass until it can.
-- **The history decides, not the list.** A release that went sick on any site, listed or not (a
-  `sent-back` of it, or a move to it or a going-back from it still open on a site the list does not
-  name), moves no listed site until a newer release exists. Taking a site off the list holds it; it
-  does not free its release.
+- **The history decides, not the list.** One function, `releasesHeldBack` in `src/siteRollout.ts`,
+  says which release is held back, from the step file alone: a `sent-back` of it; a going-back from
+  it still open, listed or not; a move to it still open on a site the list does not name. An
+  erasure does not free it: a going-back that began is a verdict on its release, whatever becomes of
+  the site. A held release moves no listed site until a newer release exists (stop `release-refused`).
+  Taking a site off the list holds it; it does not free its release.
+- **An open move is never left unread for ever.** A busy site (an unfinished step) is not read, so
+  its open move is timed instead: older than the limit, the pass stops `move-too-long`, and nothing
+  is deployed on that site. A ready site's open move is acted on by the rows, which already stop or
+  go back at the limit.
 - The release key file is read through the trusted-file check, as every other file the controller
   takes orders from.

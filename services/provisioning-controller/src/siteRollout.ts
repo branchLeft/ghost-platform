@@ -240,12 +240,38 @@ export function foldHistory(records: readonly StateRecord[], sites: readonly Rol
         history.open = null;
         break;
       case 'erased':
+        // A going-back that began is a verdict on its release, whatever becomes of the site.
+        if (open !== null && open.kind === 'back') history.refused.push(open.to);
+        history.open = null;
+        break;
       case 'abandoned':
         history.open = null;
         break;
     }
   }
   return { ok: true, sites: out };
+}
+
+/**
+ * The one derivation of which release is held back, from the history alone. Every caller uses it:
+ * a release is held when a site's history says it went sick there, whatever the site is now.
+ *  - a `sent-back` of it (`refused`), or a going-back from it still open, listed or not, erased or not;
+ *  - a move to it still open on a site the list does not name (the list holds that site, it does not
+ *    free the release: nothing reads its health).
+ * A move to it still open on a listed site is not a verdict: that site's own rows decide it. A move
+ * closed healthy, closed `abandoned`, or closed `erased` is not a verdict either.
+ */
+export function releasesHeldBack(
+  sites: readonly { readonly listed: boolean; readonly history: SiteHistory }[]
+): ReadonlySet<string> {
+  const held = new Set<string>();
+  for (const { listed, history } of sites) {
+    for (const digest of history.refused) held.add(digest);
+    const open = history.open;
+    if (open === null) continue;
+    if (open.kind === 'back' || !listed) held.add(open.to);
+  }
+  return held;
 }
 
 /**
@@ -356,16 +382,12 @@ export async function runRolloutPass(
     ),
   ].map((slug) => ({ slug, tenantId: '', status: 'ready' as const }));
   const whole = foldHistory(records, [...sites, ...unlisted]);
-  const heldElsewhere =
+  if (!whole.ok) return stopWith(whole.reason, whole.site);
+  const heldBack =
     release !== null &&
-    whole.ok &&
-    unlisted.some(({ slug }) => {
-      const history = whole.sites.get(slug);
-      if (history === undefined) return false;
-      const open = history.open;
-      const sickHere = open !== null && (open.kind === 'move' ? open.to : open.from);
-      return history.refused.includes(release.digest) || sickHere === release.digest;
-    });
+    releasesHeldBack(
+      [...whole.sites].map(([slug, history]) => ({ listed: listed.has(slug), history }))
+    ).has(release.digest);
 
   const tableSites: TableSite[] = [];
   for (const site of sites) {
@@ -393,7 +415,7 @@ export async function runRolloutPass(
     });
   }
 
-  const decision = decide({ now, release, sites: tableSites, settings, heldElsewhere });
+  const decision = decide({ now, release, sites: tableSites, settings, heldBack });
   const skipped = decision.skipped.map((s) => ({ slug: s.slug, reason: s.reason }));
   const byslug = (slug: string): TableSite => tableSites.find((s) => s.slug === slug) as TableSite;
   const record = async (move: ImageMove): Promise<void> => {
@@ -465,15 +487,18 @@ export async function runRolloutPass(
   let deployed = false;
   let movedReleasedAt: number | null = null;
   if (action.kind === 'move') {
-    // A move is offered only with a release: the table never offers one without.
-    if (release === null) throw new Error('a move was offered without a release');
-    movedReleasedAt = release.releasedAt;
+    // A deploy again of an open move (its own from) names the release the move was opened with; a
+    // new move names the newest release, which the table offers only when one is readable.
+    const openMove = byslug(action.site).open;
+    const releasedAt = openMove !== null ? openMove.releasedAt : release?.releasedAt;
+    if (releasedAt === undefined) return stopWith('pass-error', action.site);
+    movedReleasedAt = releasedAt;
     // Written and synced before the deploy call, so a crash in between is seen by the next pass.
     await record({
       slug: action.site,
       from: action.from,
       to: action.digest,
-      releasedAt: release.releasedAt,
+      releasedAt,
       result: 'started',
     });
     deployed = await deployQuietly(ports.host, action.site, action.digest);

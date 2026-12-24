@@ -79,11 +79,11 @@ export interface DecideInput {
   readonly sites: readonly TableSite[];
   readonly settings: TableSettings;
   /**
-   * True when the history of a site the list does not name (taking a site off the list holds it, it
-   * is never read) shows this release went sick there: a `sent-back` of it, or a move to it or a
-   * going-back from it still open. Such a release moves no site until a newer one exists.
+   * True when the history holds this release back (`releasesHeldBack` in `siteRollout.ts`, the one
+   * derivation): it went sick somewhere, listed or not, erased or not. It moves no site until a newer
+   * release exists.
    */
-  readonly heldElsewhere: boolean;
+  readonly heldBack: boolean;
 }
 
 export type SkipReason =
@@ -102,7 +102,8 @@ export type StopReason =
   | 'deploy-failed'
   | 'unexpected-image'
   | 'sent-back-sick'
-  | 'go-back-unavailable';
+  | 'go-back-unavailable'
+  | 'move-too-long';
 
 export const DEPLOY_ATTEMPTS = 3;
 
@@ -145,7 +146,7 @@ const NOTHING: Decision = {
 
 /** The decision for one pass. The table's rows, in the order a site is read. */
 export function decide(input: DecideInput): Decision {
-  const { now, release, sites, settings, heldElsewhere } = input;
+  const { now, release, sites, settings, heldBack } = input;
   if (!settings.enabled || sites.length === 0) return NOTHING;
   // With no release, no site is offered a move; open moves are still read, and a going-back never
   // needs the newest release, so they go on as usual.
@@ -166,8 +167,9 @@ export function decide(input: DecideInput): Decision {
   let firstOpen: string | null = null;
   let noWayBack = false;
 
-  // A release that went sick on any site moves no other site, listed or not (the history decides).
-  if (release !== null && (heldElsewhere || sites.some((s) => s.refused.includes(target))))
+  // A release refused for a listed site moves no site. The release held back by the history (any
+  // site, listed or not) is checked after the rows, so a stop that names a site keeps its name.
+  if (release !== null && sites.some((s) => s.refused.includes(target)))
     setStop('release-refused', null);
 
   for (const site of sites) {
@@ -175,6 +177,10 @@ export function decide(input: DecideInput): Decision {
       // An erased site's open move is closed for good; the others go on.
       if (site.status === 'erased' && site.open !== null)
         closes.push({ slug: site.slug, result: 'erased' });
+      // A busy site is not read, so its open move is never acted on: once the move is older than the
+      // limit, that is a stop, with nothing deployed on the site.
+      if (site.status === 'busy' && site.open !== null && now - site.open.at > limit)
+        setStop('move-too-long', site.slug);
       skipped.push({ slug: site.slug, reason: site.status === 'busy' ? 'busy' : 'erased' });
       continue;
     }
@@ -296,6 +302,10 @@ export function decide(input: DecideInput): Decision {
     }
     setStop('unexpected-image', site.slug);
   }
+
+  // The release the history holds back moves no site, listed or not, erased or not (the rows above
+  // have already named any site whose own going-back or sickness is the reason).
+  if (release !== null && heldBack) setStop('release-refused', null);
 
   const remaining = sites.filter((s) => s.open !== null && !closes.some((c) => c.slug === s.slug));
   const anyOpenLeft = remaining.length > 0;

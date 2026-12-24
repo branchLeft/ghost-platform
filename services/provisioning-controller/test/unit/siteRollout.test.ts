@@ -3,7 +3,9 @@ import type { StateRecord, StateStore } from '../../src/executePorts.js';
 import type { TableRelease } from '../../src/nextMove.js';
 import {
   OfflineProofOff,
+  foldHistory,
   parseSiteStatus,
+  releasesHeldBack,
   runRolloutPass,
   soleWriterProblem,
   type RolloutHost,
@@ -416,7 +418,7 @@ describe('a controller killed after every write of the step file, and after ever
       refused: [],
     };
     const d = decide({
-      heldElsewhere: false,
+      heldBack: false,
       now: T0 + 1,
       release: RELEASE,
       sites: [site],
@@ -603,4 +605,146 @@ describe('review kills: a move needs a proof of its from, and an open move is re
     expect(result).toMatchObject({ state: 'stopped', reason: 'release-refused' });
     expect(world.deploys.length).toBe(deploysBefore);
   });
+});
+
+/** Review of 3814a4ce (workspace#6140): the reader's inputs, one kill per finding. */
+describe('review kills: which release a going-back holds, erasure, a busy move, a redeploy', () => {
+  /** Site A moves to F1 at T0, goes back from F1 at T0 + 500 (F1 is sick): the going-back is open. */
+  async function goingBackFromF1(): Promise<{ store: Store; world: World }> {
+    const store = new Store();
+    firstDeploys(store);
+    const world = new World();
+    world.badRelease = true;
+    await passAt(world, store, T0);
+    await passAt(world, store, T0 + 500);
+    expect(store.records.some((r) => r.imageMove?.result === 'going-back')).toBe(true);
+    return { store, world };
+  }
+
+  it('a going-back holds its release when its site is taken off the list: no other site moves to it', async () => {
+    const { store, world } = await goingBackFromF1();
+    const deploysBefore = world.deploys.length;
+    const result = await passAt(world, store, T0 + 510, [SITES[1]!]);
+    expect(result).toMatchObject({ state: 'stopped', reason: 'release-refused' });
+    expect(world.deploys.length).toBe(deploysBefore);
+  });
+
+  it('erasing a site in the middle of its going-back still holds its release: no other site moves to it', async () => {
+    const { store, world } = await goingBackFromF1();
+    const deploysBefore = world.deploys.length;
+    const erased: RolloutSite[] = [{ ...SITES[0]!, status: 'erased' }, SITES[1]!];
+    const result = await passAt(world, store, T0 + 510, erased);
+    expect(store.records.some((r) => r.imageMove?.result === 'erased')).toBe(true);
+    expect(result).toMatchObject({ state: 'stopped', reason: 'release-refused' });
+    expect(world.deploys.length).toBe(deploysBefore);
+  });
+
+  it('a busy site with a move open longer than the limit is stopped move-too-long, and nothing is deployed on it', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    store.records.push({
+      at: new Date(T0 - 1000).toISOString(),
+      approvalId: 'site-rollout',
+      event: 'image-move',
+      imageMove: { slug: 'site-a', from: F0, to: F1, releasedAt: T0 - 5000, result: 'started' },
+    } as StateRecord);
+    store.records.push({
+      at: new Date(T0 - 1000).toISOString(),
+      approvalId: 'a',
+      event: 'complete',
+      key: 'tenant-a/erase-media',
+    } as StateRecord);
+    store.records.push({
+      at: new Date(T0 - 900).toISOString(),
+      approvalId: 'a',
+      event: 'started',
+      key: 'tenant-a/erase-media',
+    } as StateRecord);
+    const world = new World();
+    const result = await passAt(world, store, T0 + 500);
+    expect(result).toMatchObject({ state: 'stopped', reason: 'move-too-long', site: 'site-a' });
+    expect(world.deploys).toEqual([]);
+  });
+
+  it('a move open on its from with no release readable is deployed again: no pass error', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    store.records.push({
+      at: new Date(T0 - 10).toISOString(),
+      approvalId: 'site-rollout',
+      event: 'image-move',
+      imageMove: { slug: 'site-a', from: F0, to: F1, releasedAt: T0 - 5000, result: 'started' },
+    } as StateRecord);
+    const world = new World();
+    const result = await passAt(world, store, T0, SITES, null);
+    expect(result.reason).not.toBe('pass-error');
+    expect(world.deploys).toEqual(['site-a:new']);
+    expect(result.state).toBe('moving');
+  });
+});
+
+/**
+ * The one derivation of the held release, from the history, for every kind of open move and closed
+ * move, listed or not, erased or not. Each row is a fold of the records a real pass writes.
+ */
+describe('releasesHeldBack: one derivation of the held release, every kind', () => {
+  const at = new Date(T0).toISOString();
+  const rec = (result: string, from: string, to: string): StateRecord =>
+    ({
+      at,
+      approvalId: 'site-rollout',
+      event: 'image-move',
+      imageMove: { slug: 'site-a', from, to, releasedAt: T0 - 5000, result },
+    }) as unknown as StateRecord;
+  // F0 is the first digest, F1 the release. A move F0 -> F1; a going-back F1 -> F0 (F1 is bad).
+  const kinds: { kind: string; records: StateRecord[]; erasedAt: [string, string] }[] = [
+    { kind: 'none', records: [], erasedAt: [F0, F1] },
+    { kind: 'move open', records: [rec('started', F0, F1)], erasedAt: [F0, F1] },
+    {
+      kind: 'going-back open',
+      records: [rec('started', F0, F1), rec('going-back', F1, F0)],
+      erasedAt: [F1, F0],
+    },
+    {
+      kind: 'sent-back',
+      records: [rec('started', F0, F1), rec('going-back', F1, F0), rec('sent-back', F1, F0)],
+      erasedAt: [F1, F0],
+    },
+    {
+      kind: 'healthy',
+      records: [rec('started', F0, F1), rec('healthy', F0, F1)],
+      erasedAt: [F0, F1],
+    },
+    {
+      kind: 'abandoned',
+      records: [rec('started', F0, F1), rec('abandoned', F0, F1)],
+      erasedAt: [F0, F1],
+    },
+  ];
+  /**
+   * Whether F1 is held. A going-back open, or a `sent-back`, is a verdict whatever the site is (listed
+   * or not, erased or not). An open move holds F1 only on a site the list does not name, and only
+   * while it is open: erasing it closes it. Nothing else holds it.
+   */
+  const expectHeld = (kind: string, listed: boolean, erased: boolean): boolean => {
+    if (kind === 'going-back open' || kind === 'sent-back') return true;
+    if (kind === 'move open') return !listed && !erased;
+    return false;
+  };
+  for (const { kind, records, erasedAt } of kinds) {
+    for (const listed of [true, false]) {
+      for (const erased of [false, true]) {
+        const holds = expectHeld(kind, listed, erased);
+        const label = `${kind}, ${listed ? 'listed' : 'not listed'}, ${erased ? 'erased' : 'not erased'}`;
+        it(`${label}: F1 is ${holds ? 'held back' : 'not held'}`, () => {
+          const all = erased ? [...records, rec('erased', erasedAt[0], erasedAt[1])] : records;
+          const fold = foldHistory(all, [SITES[0]!]);
+          if (!fold.ok) throw new Error('the fold refused the records');
+          const site = fold.sites.get('site-a');
+          if (site === undefined) throw new Error('site A is not folded');
+          expect(releasesHeldBack([{ listed, history: site }]).has(F1)).toBe(holds);
+        });
+      }
+    }
+  }
 });
