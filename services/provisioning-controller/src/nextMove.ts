@@ -166,6 +166,8 @@ export function decide(input: DecideInput): Decision {
   let firstCandidate: { slug: string; running: string } | null = null;
   let firstOpen: string | null = null;
   let noWayBack = false;
+  // The sites a row is waiting on inside its own limit: their clock is the deploy's, not the move's.
+  const waitingSites = new Set<string>();
 
   // A release refused for a listed site moves no site. The release held back by the history (any
   // site, listed or not) is checked after the rows, so a stop that names a site keeps its name.
@@ -177,10 +179,6 @@ export function decide(input: DecideInput): Decision {
       // An erased site's open move is closed for good; the others go on.
       if (site.status === 'erased' && site.open !== null)
         closes.push({ slug: site.slug, result: 'erased' });
-      // A busy site is not read, so its open move is never acted on: once the move is older than the
-      // limit, that is a stop, with nothing deployed on the site.
-      if (site.status === 'busy' && site.open !== null && now - site.open.at > limit)
-        setStop('move-too-long', site.slug);
       skipped.push({ slug: site.slug, reason: site.status === 'busy' ? 'busy' : 'erased' });
       continue;
     }
@@ -242,6 +240,7 @@ export function decide(input: DecideInput): Decision {
           if (open.deployedAt === null) stamp = site.slug;
           if (now - clock < limit) {
             waitSite ??= site.slug;
+            waitingSites.add(site.slug);
           } else {
             setStop('sent-back-sick', site.slug);
           }
@@ -278,6 +277,7 @@ export function decide(input: DecideInput): Decision {
       const clock = open.deployedAt ?? open.at;
       if (now - clock < limit) {
         waitSite ??= site.slug;
+        waitingSites.add(site.slug);
       } else {
         back ??= { kind: 'back', site: site.slug, from: open.to, digest: open.from, record: true };
         setStop('release-refused', site.slug);
@@ -294,6 +294,7 @@ export function decide(input: DecideInput): Decision {
       if (open.deployedAt === null) stamp = site.slug;
       if (now - clock < limit) {
         waitSite ??= site.slug;
+        waitingSites.add(site.slug);
         continue;
       }
       back ??= { kind: 'back', site: site.slug, from: open.to, digest: open.from, record: true };
@@ -303,12 +304,25 @@ export function decide(input: DecideInput): Decision {
     setStop('unexpected-image', site.slug);
   }
 
-  // The release the history holds back moves no site, listed or not, erased or not (the rows above
-  // have already named any site whose own going-back or sickness is the reason).
-  if (release !== null && heldBack) setStop('release-refused', null);
+  // Every open move past the limit that no row above closes or sends back is stopped: nothing counts
+  // its attempts (a prepare that fails before its step, or a busy site that is never read), so it
+  // would say moving for good. The clock is the one the sick rows use: from the end of the deploy.
+  for (const site of sites) {
+    const open = site.open;
+    if (open === null || open.kind !== 'move') continue;
+    if (now - (open.deployedAt ?? open.at) <= limit) continue;
+    if (closes.some((c) => c.slug === site.slug)) continue;
+    if (waitingSites.has(site.slug)) continue;
+    if (back !== null && back.kind === 'back' && back.site === site.slug) continue;
+    setStop('move-too-long', site.slug);
+  }
 
   const remaining = sites.filter((s) => s.open !== null && !closes.some((c) => c.slug === s.slug));
   const anyOpenLeft = remaining.length > 0;
+  // The release the history holds back moves no site, listed or not, erased or not. While a listed
+  // site's own going-back is still open (a wait the rows name), the other sites wait with it, and the
+  // stop comes when that site is closed: a sent-back, or an erasure, which is what this check then sees.
+  if (release !== null && heldBack && !anyOpenLeft) setStop('release-refused', null);
   if (anyOpenLeft && firstOpen === null) firstOpen = remaining[0]?.slug ?? null;
 
   let action: TableAction = { kind: 'nothing' };

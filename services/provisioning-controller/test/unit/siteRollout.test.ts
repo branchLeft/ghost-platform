@@ -358,6 +358,8 @@ const SCENARIOS: {
   },
 ];
 
+// The passes run 10 ms apart, the limit is 100 ms (the scenario's own scale): a move open past the
+// limit is stopped move-too-long, so a move must be closed or sent back within the limit, as the rows say.
 describe('a controller killed after every write of the step file, and after every deploy', () => {
   for (const sc of SCENARIOS) {
     for (const kind of ['write', 'deploy'] as const) {
@@ -377,13 +379,14 @@ describe('a controller killed after every write of the step file, and after ever
               if (!(e instanceof Crash)) throw e;
             }
             store.crashAfter = null;
-            now += 1000;
+            now += 10;
           }
           world.killAfterDeploy = null;
           let last: RolloutResult | null = null;
-          for (let i = 0; i < 8; i += 1) {
+          // Settle long enough for a clock started by the last stamp to run out (the limit is 100 ms).
+          for (let i = 0; i < 40; i += 1) {
             last = await passAt(world, store, now);
-            now += 1000;
+            now += 10;
           }
           const hit = kind === 'write' ? store.appends >= n : world.killed;
           const end = `killed after ${kind} ${String(n)} (${sc.name})`;
@@ -560,7 +563,7 @@ describe('review kills: a move needs a proof of its from, and an open move is re
     expect(again.state).toBe('stopped');
   });
 
-  it('a going-back whose proof is missing is stopped go-back-unavailable on every pass, and nothing is written for it', async () => {
+  it('a going-back whose proof is missing is stopped go-back-unavailable on every pass; its verdict is written once, nothing is deployed', async () => {
     const store = new Store();
     firstDeploys(store);
     const world = new World();
@@ -577,7 +580,8 @@ describe('review kills: a move needs a proof of its from, and an open move is re
       });
     }
     expect(world.deploys.length).toBe(before);
-    expect(store.records.filter((r) => r.imageMove?.result === 'going-back')).toEqual([]);
+    // The verdict is written once, before the proof was checked; the next passes write nothing more.
+    expect(store.records.filter((r) => r.imageMove?.result === 'going-back')).toHaveLength(1);
   });
 
   it('a site taken off the list with a move to the release open holds it: no listed site is moved to it', async () => {
@@ -747,4 +751,39 @@ describe('releasesHeldBack: one derivation of the held release, every kind', () 
       }
     }
   }
+
+  it('a ready site on from whose proof is gone is stopped move-too-long once its move is past the limit, nothing deployed', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    store.records.push({
+      at: new Date(T0 - 50).toISOString(),
+      approvalId: 'site-rollout',
+      event: 'image-move',
+      imageMove: { slug: 'site-a', from: F0, to: F1, releasedAt: T0 - 5000, result: 'started' },
+    } as StateRecord);
+    const world = new World();
+    world.missingProof.add(F0);
+    const within = await passAt(world, store, T0);
+    expect(within.state).toBe('moving');
+    expect(world.deploys).toEqual([]);
+    const past = await passAt(world, store, T0 + 100);
+    expect(past).toMatchObject({ state: 'stopped', reason: 'move-too-long', site: 'site-a' });
+    expect(world.deploys).toEqual([]);
+  });
+
+  it('a sick move whose going-back cannot be done still holds its release when its site is erased: no other site moves to it', async () => {
+    const store = new Store();
+    firstDeploys(store);
+    const world = new World();
+    world.badRelease = true;
+    await passAt(world, store, T0);
+    world.missingProof.add(F0);
+    const back = await passAt(world, store, T0 + 500);
+    expect(back).toMatchObject({ state: 'stopped', reason: 'go-back-unavailable', site: 'site-a' });
+    const deploysBefore = world.deploys.length;
+    const erased: RolloutSite[] = [{ ...SITES[0]!, status: 'erased' }, SITES[1]!];
+    const result = await passAt(world, store, T0 + 510, erased);
+    expect(result).toMatchObject({ state: 'stopped', reason: 'release-refused' });
+    expect(world.deploys.length).toBe(deploysBefore);
+  });
 });

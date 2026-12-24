@@ -540,6 +540,12 @@ describe('a busy site with a move open (review, finding 3)', () => {
     expect(d.action.kind).not.toBe('back');
   });
 
+  it('a ready site on its from, a move open past the limit that no row closes or sends back, is stopped move-too-long, not redeployed', () => {
+    const d = pass([site('a', { open: move({ at: 800 }) }), site('b')]);
+    expect(d.stop).toEqual({ reason: 'move-too-long', site: 'a' });
+    expect(d.action.kind).not.toBe('move');
+  });
+
   it('a move open within the limit is skipped busy, with no stop', () => {
     const d = pass([site('a', { status: 'busy', open: move({ at: 950 }) }), site('b')]);
     expect(d.stop).toBeNull();

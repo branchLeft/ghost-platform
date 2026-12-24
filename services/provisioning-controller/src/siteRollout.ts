@@ -432,6 +432,19 @@ export async function runRolloutPass(
   // site can always be put back. A go-back needs only the one it goes back to.
   let action = decision.action;
   let goBackFailed: string | null = null;
+  // The verdict comes first: a going-back that is due is written before its proof is checked, so the
+  // release that went wrong here is held even when the going-back cannot be done. The proof check
+  // below stops the deploy, not the verdict.
+  if (action.kind === 'back' && action.record) {
+    const open = byslug(action.site).open as OpenMove;
+    await record({
+      slug: action.site,
+      from: open.to,
+      to: open.from,
+      releasedAt: open.releasedAt,
+      result: 'going-back',
+    });
+  }
   if (action.kind === 'move' || action.kind === 'back') {
     const site = action.site;
     const checks: { digest: string; onFail: SkipReason | 'go-back-unavailable' }[] =
@@ -504,16 +517,7 @@ export async function runRolloutPass(
     deployed = await deployQuietly(ports.host, action.site, action.digest);
     moved = 1;
   } else if (action.kind === 'back') {
-    const open = byslug(action.site).open as OpenMove;
-    if (action.record) {
-      await record({
-        slug: action.site,
-        from: open.to,
-        to: open.from,
-        releasedAt: open.releasedAt,
-        result: 'going-back',
-      });
-    }
+    // The going-back was written above, before its proof was checked.
     deployed = await deployQuietly(ports.host, action.site, action.digest);
   }
   if (deployed && action.kind !== 'nothing' && action.kind !== 'wait') {
