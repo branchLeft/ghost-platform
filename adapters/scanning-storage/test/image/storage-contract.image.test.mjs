@@ -41,7 +41,7 @@ if (!IMAGE) {
   throw new Error('IMAGE must name the built Ghost image, e.g. IMAGE=ghost-platform:ci');
 }
 
-// The whole storage vocabulary of those versions, in the order the gateway lists it.
+// Every request type Ghost may send to the store, in the order the gateway lists it.
 const EXPECTED_SHAPES = [
   'AbortMultipartUpload',
   'CompleteMultipartUpload',

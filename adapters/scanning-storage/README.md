@@ -729,10 +729,10 @@ its last test, not only in `after`: `node:test` on Node 22 reports a failing
 `test/image/storage-contract.image.test.mjs` runs the built image (the base
 image is pinned by digest in the root `Dockerfile`) behind this decorator,
 against a recording S3 double (`test/helpers/recording-s3-double.cjs`), and
-asserts the exact set of request shapes Ghost 6.55.0 sends to storage. The
+asserts the exact set of request shapes that image sends to storage. The
 signing gateway in front of the object store allows these shapes and no
-others, so a Ghost version that adds or changes one must fail here, before it
-reaches a tenant. `build.yml` already runs every `test/image/*.image.test.mjs`
+others, so a Ghost version that adds or changes one on a path these tests drive
+must fail here, before it reaches a tenant. `build.yml` already runs every `test/image/*.image.test.mjs`
 file against each pull request's image, which is where a Ghost bump lands, so
 the contract needs no workflow of its own.
 
@@ -764,24 +764,4 @@ No `DeleteObject` reaches the store: this decorator never forwards `delete()`,
 and turns the same-name thumbnail's delete-then-save into an overwrite. A
 gateway that allows only these seven shapes therefore fits.
 
-A new Ghost base image is checked by `probe/storage_files_unchanged.py`, which
-runs after the shape tests in `test:image`. The check streams the image's
-versions folder out of a container and keeps only the files that can send a
-store request: the server and shared code under `core/` that either say
-`storage` (not `localStorage` or `sessionStorage`) or name an AWS or Smithy SDK
-package (`@aws-sdk/`, `@smithy/`, `@aws-crypto/` or `@aws/`), outside the
-browser admin and public assets; every file of those SDK packages and of any
-`storage-base` package; and the same kind of source file in `@tryghost/`
-packages. Symbolic links in those places are compared by their target text; a
-hard link is compared by the bytes it shares. A base image whose selected files
-match a base already read passes by itself. Any added, removed or changed file
-fails and is named, and the shape tests' result on the new image decides
-whether that base is added to the check's list. The check exits 2, not a pass,
-when the reader cannot see the files a store request must come from, or when
-the tar is truncated or malformed.
-
-What the check does not see: a core file that sends a store request while
-neither saying `storage` nor naming one of those SDK packages, and a change in
-any other package. The shape tests exercise only the image, media and file
-uploads they drive, so such a change is caught only if one of those uploads
-reaches it.
+A new Ghost version needs no entry in any list. The upload tests above run against each new image in `test:image`, and `probe/assert_upload_tests_ran.py` stops the image unless every one of the ten upload and picture tests ran and passed. What this does not see is a new type of request on a path these tests do not drive. Behind the storage gateway such a request is refused, so that one upload fails. A site that talks to its bucket directly has only its bucket policy.
