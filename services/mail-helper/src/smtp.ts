@@ -273,9 +273,7 @@ async function sendViaSpool(
   // The spool gets the fixed mail only: nothing of the incoming message, its headers or its parts.
   // From and MAIL FROM are the same configured address: the spool checks both against the site's sending domain.
   const from = deps.senderAddress;
-  const raw = Buffer.from(
-    buildMail(found.value, { from, host: new URL(deps.siteUrl).host, to })
-  );
+  const raw = Buffer.from(buildMail(found.value, { from, host: new URL(deps.siteUrl).host, to }));
   const outcome = await deps.spool.send({ from, to }, raw);
   if (outcome.kind === 'accepted')
     return {

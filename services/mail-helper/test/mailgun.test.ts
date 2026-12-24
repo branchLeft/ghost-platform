@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_MAILGUN_BASE, parseBaseUrl, sendViaMailgun } from '../src/mailgun.js';
 
+type RequestInit = NonNullable<Parameters<typeof fetch>[1]>;
+
 const base = parseBaseUrl('https://api.mailgun.net')!;
 
 function request(fetchImpl: typeof fetch, budgetMs = 2000) {

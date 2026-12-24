@@ -6,6 +6,8 @@ import { SETTINGS_SQL, STAFF_SQL, type Db } from '../src/store.js';
 import type { VerdictLine } from '../src/log.js';
 import { SENDER, SITE } from './fixtures.js';
 
+type RequestInit = NonNullable<Parameters<typeof fetch>[1]>;
+
 const MAIL_KEYS = ['mailgun_api_key', 'mailgun_domain', 'mailgun_base_url'];
 
 /** A stand-in for the two tables the helper reads; `down` makes every read fail, as a lost connection would. */

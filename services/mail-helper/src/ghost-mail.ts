@@ -18,13 +18,19 @@ export type RecipientVerdict =
   | { ok: true; address: string }
   | { ok: false; reason: 'recipient_not_ascii' | 'recipient_malformed' };
 
-const NON_ASCII = /[^\x00-\x7f]/;
+/** True when any character is past ASCII (code point above 0x7f). */
+function hasNonAscii(text: string): boolean {
+  for (const ch of text) {
+    if ((ch.codePointAt(0) ?? 0) > 0x7f) return true;
+  }
+  return false;
+}
 const ONE_ADDRESS = /^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63}){1,8}$/;
 
 /** One plain ASCII address, lower-cased. Whether it is a staff row is checked against the database by the caller. */
 export function checkRecipient(raw: string): RecipientVerdict {
   if (raw.length > 320) return { ok: false, reason: 'recipient_malformed' };
-  if (NON_ASCII.test(raw)) return { ok: false, reason: 'recipient_not_ascii' };
+  if (hasNonAscii(raw)) return { ok: false, reason: 'recipient_not_ascii' };
   const lower = raw.toLowerCase();
   if (!ONE_ADDRESS.test(lower)) return { ok: false, reason: 'recipient_malformed' };
   return { ok: true, address: lower };

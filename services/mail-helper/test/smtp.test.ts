@@ -31,7 +31,12 @@ afterEach(async () => {
  * It accepts only a From mailbox whose domain is the sending domain and whose local part is the bound one, and
  * an envelope sender that is the same address. Keep it in step with the spool's rule.
  */
-function boundSenderCopy(raw: string, envelopeFrom: string | false, domain: string, local: string): boolean {
+function boundSenderCopy(
+  raw: string,
+  envelopeFrom: string | false,
+  domain: string,
+  local: string
+): boolean {
   const header = raw.split('\r\n').find((line) => line.startsWith('From: '));
   const m = header?.match(/^From: ([^\s<>",@]+)@([^\s<>",@]+)$/);
   if (!m || envelopeFrom === false) return false;
