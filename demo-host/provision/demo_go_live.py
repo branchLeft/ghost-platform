@@ -14,12 +14,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.request
 from typing import Callable, Sequence
 
-from render_demo_edge import write_generated_file
+from render_demo_edge import DEMO_EDGE_ADDR, write_generated_file
 from render_slot_sudoers import SLOT_NAMES
 
 STATUS_TIMEOUT_SECONDS = 5
@@ -34,9 +35,16 @@ class GoLiveRefused(Exception):
     """The demo must not be opened; the message says why, in one line."""
 
 
-# With --own-trial-only SLOT the production verdict source is not required; every
-# other check still runs over every slot.
+# With --own-trial-only the production verdict source is not required; every other
+# check still runs over every slot, and the finished configuration must route no slot
+# but the ones named: one or two different slots of the table, or `none` (a front door
+# that refuses every trial request).
 OWN_TRIAL_FLAG = "--own-trial-only"
+OWN_TRIAL_NONE = "none"
+OWN_TRIAL_MAX_SLOTS = 2
+# The gate's address, as render_demo_site.GATE_UPSTREAM: the only reverse proxy the
+# configuration may name outside a slot snippet.
+GATE_UPSTREAM = f"{DEMO_EDGE_ADDR}:8080"
 
 
 def fetch_status(broker_url: str, slot: str) -> object:
@@ -151,6 +159,81 @@ def check_seams(
         raise GoLiveRefused("; ".join(reasons))
 
 
+_SNIPPET_HEADER = re.compile(r"\(slot(\d+)-upstream\) \{")
+_SLOT_IMPORT = re.compile(r"import slot(\d+)-upstream")
+_FRONT_MATCH = re.compile(r"@frontSlot(\d+) header X-Demo-Slot (\d+)")
+_IMPORT = re.compile(r"import ")
+_SLOT_WORD = re.compile(r"slot\d|demo[-_]slot", re.IGNORECASE)
+# Lines that name a slot without routing one: a per-slot host matcher and its handle,
+# the front door's handle, and the removal or copy of the trial header.
+_NO_ROUTE = re.compile(
+    r"@slot\d+ host \S+"
+    r"|handle @(?:frontSlot|slot)\d+ \{"
+    r"|request_header -X[-_]Demo[-_]Slot"
+    r"|copy_headers X-Demo-Slot"
+)
+
+
+def _unplaced(number: int, why: str) -> GoLiveRefused:
+    return GoLiveRefused(f"the configuration cannot be read: line {number} {why}")
+
+
+def routed_slots(caddyfile: str) -> frozenset[str]:
+    """The slots the finished configuration routes, read from its text. A route is an
+    `import slotN-upstream` outside a snippet definition, or a front-door match
+    `@frontSlotN header X-Demo-Slot N` (the header must name the same N). The per-slot
+    form and the front door are both read this way. Comments are not routes. Any line
+    that names a slot, an upstream or the trial header in another form, any other
+    import, any reverse proxy outside a snippet but the gate's own, and any unbalanced
+    brace is refused, with its line number, before anything is installed."""
+    routed: set[str] = set()
+    depth = 0
+    in_snippet = False
+    for number, raw in enumerate(caddyfile.splitlines(), start=1):
+        line = " ".join(raw.split())
+        if not line or line.startswith("#"):
+            continue
+        if depth == 0 and not in_snippet and (header := _SNIPPET_HEADER.fullmatch(line)):
+            if header.group(1) not in SLOT_NAMES:
+                raise _unplaced(number, f"defines snippet slot{header.group(1)}-upstream, not in the slot table")
+            in_snippet = True
+        elif in_snippet:
+            if line.startswith("import ") or "@" in line or "handle" in line or _SLOT_WORD.search(line):
+                raise _unplaced(number, "inside a slot snippet names a route")
+        elif (imported := _SLOT_IMPORT.fullmatch(line)):
+            if imported.group(1) not in SLOT_NAMES:
+                raise _unplaced(number, f"imports slot{imported.group(1)}-upstream, not in the slot table")
+            routed.add(imported.group(1))
+        elif (match := _FRONT_MATCH.fullmatch(line)):
+            named, value = match.group(1), match.group(2)
+            if named != value or named not in SLOT_NAMES:
+                raise _unplaced(number, f"matches slot {named} on the header value {value}")
+            routed.add(named)
+        elif _NO_ROUTE.fullmatch(line) or line == f"reverse_proxy {GATE_UPSTREAM}":
+            pass
+        elif line.startswith("reverse_proxy ") or _IMPORT.match(line) or _SLOT_WORD.search(line):
+            raise _unplaced(number, "reaches a slot in a form the reader does not place")
+        depth += line.count("{") - line.count("}")
+        if depth < 0:
+            raise _unplaced(number, "closes a brace that is not open")
+        if in_snippet and depth == 0:
+            in_snippet = False
+    if depth != 0 or in_snippet:
+        raise GoLiveRefused("the configuration cannot be read: its braces do not balance")
+    return frozenset(routed)
+
+
+def check_routes(caddyfile: str, named: tuple[str, ...]) -> None:
+    """Refuses unless the finished configuration routes no slot outside `named`. It is
+    the configuration's own routes that are compared, not the list the option gave."""
+    extra = sorted(routed_slots(caddyfile) - set(named), key=int)
+    if extra:
+        allowed = ", ".join(named) if named else OWN_TRIAL_NONE
+        raise GoLiveRefused(
+            f"the configuration routes slot {', '.join(extra)}, which {OWN_TRIAL_FLAG} does not name (named: {allowed})"
+        )
+
+
 def go_live(
     broker_url: str,
     caddyfile_src: str,
@@ -158,33 +241,63 @@ def go_live(
     *,
     fetch: Callable[[str, str], object] | None = None,
     clock: Callable[[], bool] | None = None,
-    own_trial_slot: str | None = None,
+    own_trial: tuple[str, ...] | None = None,
 ) -> None:
     # Resolved at call time, so a caller (or a test) that replaces the module's
-    # own reader is honoured. With an own-trial slot, only the verdict-source
-    # condition is skipped.
+    # own reader is honoured. With an own-trial door, only the verdict-source
+    # condition is skipped; the routes are read before anything is installed.
     check_seams(
         broker_url,
         fetch=fetch or fetch_status,
-        require_verdict=own_trial_slot is None,
+        require_verdict=own_trial is None,
     )
     if not (clock or clock_is_synchronised)():
         raise GoLiveRefused("the host clock is not synchronised (gate cookies and break-glass tokens expire)")
     with open(caddyfile_src, encoding="utf-8") as handle:
         content = handle.read()
+    if own_trial is not None:
+        check_routes(content, own_trial)
     write_generated_file(install_path, content)
 
 
-def own_trial_slot(values: list[str] | None) -> str | None:
-    """The slot named with --own-trial-only: None when the flag is absent, else
-    the one slot number. Anything but exactly one known slot is a refusal."""
+def own_trial_slots(values: list[str] | None) -> tuple[str, ...] | None:
+    """The slots named with --own-trial-only: None when the flag is absent; `()` for
+    `none`; else one or two different known slot numbers. Anything else is a refusal."""
     if values is None:
         return None
-    if len(values) != 1:
-        raise GoLiveRefused(f"{OWN_TRIAL_FLAG} takes exactly one slot number, got {len(values)}")
-    if values[0] not in SLOT_NAMES:
-        raise GoLiveRefused(f"{OWN_TRIAL_FLAG}: slot {_clean(values[0])} is not one of {', '.join(SLOT_NAMES)}")
-    return values[0]
+    if values == [OWN_TRIAL_NONE]:
+        return ()
+    if OWN_TRIAL_NONE in values:
+        raise GoLiveRefused(f"{OWN_TRIAL_FLAG}: {OWN_TRIAL_NONE} stands alone, not with a slot number")
+    if not 1 <= len(values) <= OWN_TRIAL_MAX_SLOTS:
+        raise GoLiveRefused(
+            f"{OWN_TRIAL_FLAG} takes one or two different slot numbers, or {OWN_TRIAL_NONE}; got {len(values)} values"
+        )
+    for value in values:
+        if value not in SLOT_NAMES:
+            raise GoLiveRefused(f"{OWN_TRIAL_FLAG}: slot {_clean(value)} is not one of {', '.join(SLOT_NAMES)}")
+    if len(set(values)) != len(values):
+        raise GoLiveRefused(f"{OWN_TRIAL_FLAG} names a slot twice")
+    return tuple(values)
+
+
+def own_trial_line(named: tuple[str, ...]) -> str:
+    """The one line printed on an own-trial success."""
+    if not named:
+        return (
+            "demo open for no slot (own trial): the front door refuses every trial request, "
+            "so no trial is routed"
+        )
+    if len(named) == 1:
+        return (
+            f"demo open for slot {named[0]} only (own trial): no picture check stands behind it, "
+            "because uploads are refused for it"
+        )
+    names = f"{', '.join(named[:-1])} and {named[-1]}"
+    return (
+        f"demo open for slots {names} only (own trial): no picture check stands behind them, "
+        "because uploads are refused for them"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -194,21 +307,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install", required=True)
     parser.add_argument(
         OWN_TRIAL_FLAG, nargs="*", default=None, metavar="SLOT",
-        help="open the demo for exactly one slot (our own trial) without the production verdict source check",
+        help="open the demo for one or two different slots (our own trials) without the production "
+             f"verdict source check, or `{OWN_TRIAL_NONE}` for a front door that refuses every trial",
     )
     args = parser.parse_args(argv)
-    own_slot: str | None = None
+    own: tuple[str, ...] | None = None
     try:
-        own_slot = own_trial_slot(args.own_trial_only)
-        go_live(args.broker_url, args.caddyfile, args.install, own_trial_slot=own_slot)
+        own = own_trial_slots(args.own_trial_only)
+        go_live(args.broker_url, args.caddyfile, args.install, own_trial=own)
     except GoLiveRefused as refusal:
         print(f"REFUSED: {refusal}", file=sys.stderr)
         return 1
-    if own_slot is not None:
-        print(
-            f"demo open for slot {own_slot} only (own trial): no picture check stands behind it, "
-            "because uploads are refused for it"
-        )
+    if own is not None:
+        print(own_trial_line(own))
         return 0
     print(f"demo opened: {os.path.abspath(args.install)}")
     return 0

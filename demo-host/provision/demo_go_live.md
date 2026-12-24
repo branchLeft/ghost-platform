@@ -22,19 +22,53 @@ prints one `REFUSED:` line and writes nothing (a previous file is untouched).
 3. **The host clock is synchronised** (`timedatectl`'s `NTPSynchronized`),
    because gate cookies and break-glass tokens both expire.
 
-## The own-trial door: `--own-trial-only SLOT`
+## The own-trial door: `--own-trial-only`
 
-`--own-trial-only` skips **only** check 2 (the production verdict source). It
-takes exactly one slot number. With the flag and no slot, two or more slots,
-or a slot that is not one of the seven, the step refuses before it reads the
-broker. Checks 1 and 3 still run over every slot and the clock, exactly as
-without the flag, so a stand-in, an interim module, an unreadable or malformed
-status, or an unsynchronised clock still refuses (`test_demo_go_live.py`,
-`OwnTrialOnlyTests`).
+`--own-trial-only` takes **one or two different slot numbers** of the slot table
+(0 to 6), or the word `none`. It skips **only** check 2 (the production verdict
+source). Three or more values, a repeated slot, a slot outside the table, `none`
+with a slot number, or the flag with no value refuse before the broker is read.
+
+`none` is the front door before its first trial: it routes no slot, so every trial
+request is refused at the route and the gate is not asked. It is the way to prove
+the certificate and the configuration before any slot is named.
+
+Before anything is installed, the step reads the **finished** configuration (the
+text it would place, not the list it was rendered from) and works out which slots
+it routes. Any slot routed beyond the named ones refuses, and so does any line it
+cannot place. A route is:
+
+- `import slotN-upstream` outside a snippet definition (the per-slot form and the
+  front door both use it);
+- a front-door match `@frontSlotN header X-Demo-Slot N`, whose header value must be
+  the same N.
+
+Comments route nothing. Lines the reader accepts without routing a slot: the
+per-slot host matcher `@slotN host ...` and its handle, the front door's
+`handle @frontSlotN`, `request_header -X-Demo-Slot` and `-X_Demo_Slot`,
+`copy_headers X-Demo-Slot`, and `reverse_proxy` to the gate's own address. Any other
+line that names a slot, an upstream or the trial header, any other `import`, a
+`reverse_proxy` to anything else outside a snippet, an import inside a snippet, a
+snippet for a slot outside the table, and unbalanced braces all refuse with the line
+number (never its text).
+
+Checks the own-trial door still runs, over every slot and the clock:
+
+| Condition | Own-trial door | Without the flag |
+|---|---|---|
+| Broker status readable, an object, for each of the seven slots | asked | asked |
+| `notReal` present and empty, each slot | asked | asked |
+| `interim` present and empty, each slot | asked | asked |
+| `productionVerdictSource` exactly `true`, each slot | **skipped** | asked |
+| Host clock synchronised | asked | asked |
+| Configuration readable; routes only the named slots | asked (new) | not read |
+| Option values: one or two different known slots, or `none` | asked (new) | not applicable |
 
 On success with the flag, the one line printed is:
 
 `demo open for slot N only (own trial): no picture check stands behind it, because uploads are refused for it`
+
+For two slots: `demo open for slots A and B only (own trial): ...`. For `none`: `demo open for no slot (own trial): ...`.
 
 Why no picture check is needed for the slot: a demo's descriptor may not name
 the production verdict source (`render-core/src/validate.ts`, `checkSafety`),
