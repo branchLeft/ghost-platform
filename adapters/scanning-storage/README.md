@@ -729,10 +729,10 @@ its last test, not only in `after`: `node:test` on Node 22 reports a failing
 `test/image/storage-contract.image.test.mjs` runs the built image (the base
 image is pinned by digest in the root `Dockerfile`) behind this decorator,
 against a recording S3 double (`test/helpers/recording-s3-double.cjs`), and
-asserts the exact set of request shapes Ghost 6.55.0 sends to storage. The
+asserts the exact set of request shapes that image sends to storage. The
 signing gateway in front of the object store allows these shapes and no
-others, so a Ghost version that adds or changes one must fail here, before it
-reaches a tenant. `build.yml` already runs every `test/image/*.image.test.mjs`
+others, so a Ghost version that adds or changes one on a path these tests drive
+must fail here, before it reaches a tenant. `build.yml` already runs every `test/image/*.image.test.mjs`
 file against each pull request's image, which is where a Ghost bump lands, so
 the contract needs no workflow of its own.
 
@@ -764,7 +764,4 @@ No `DeleteObject` reaches the store: this decorator never forwards `delete()`,
 and turns the same-name thumbnail's delete-then-save into an overwrite. A
 gateway that allows only these seven shapes therefore fits.
 
-A Ghost version that is not in the test's `READ_GHOST_VERSIONS` fails on
-purpose. Read the shape tests' result first: if they pass on the new version,
-it still fits the gateway, and the version is added to that list before the
-base image moves.
+A new Ghost version needs no entry in any list. The upload tests above run against each new image in `test:image`, and `probe/assert_upload_tests_ran.py` stops the image unless every one of the ten upload and picture tests ran and passed. What this does not see is a new type of request on a path these tests do not drive. Behind the storage gateway such a request is refused, so that one upload fails. A site that talks to its bucket directly has only its bucket policy.
