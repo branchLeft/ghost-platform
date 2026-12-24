@@ -30,6 +30,11 @@ export const DEPARTURES: Target = {
   folder: 'console',
 };
 
+export const TRIALS: Target = {
+  file: fileURLToPath(new URL('../src/console/trialsScreen.ts', import.meta.url)),
+  folder: 'console',
+};
+
 export const TICKETS: Target = {
   file: fileURLToPath(new URL('../src/console/ticketsScreen.ts', import.meta.url)),
   folder: 'console',
