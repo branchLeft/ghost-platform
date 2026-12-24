@@ -42,6 +42,62 @@ render_demo_site.py --base BASE --site 0=EDGE0.json --site 1=EDGE1.json \
   there is no default. Without one the renderer refuses; it never falls back
   to a per-name certificate, HTTP-01 or `tls internal`.
 
+## The front door (`--front-door`)
+
+The per-slot form above needs one `--site` per trial, so a trial's name would
+have to reach the edge's config. `--front-door` renders one static site for the
+whole demo from a slot list and a policy, and nothing else:
+
+```text
+render_demo_site.py --front-door --base BASE --slots 0,3 --policy EDGE_JSON \
+    (--dns-directive 'dns PROVIDER {file./ABSOLUTE/PATH}' | --tls 'tls internal') [--out FILE]
+```
+
+- **No name in the output.** There is no host matcher and no trial's name, so
+  the text is the same whatever the trial. `--policy` is any edge JSON of the
+  release; only its policy fields are read (gate kind, `requestBodyMaxSize`,
+  the content policy and its mode), and the output does not change with its
+  `displayHostname`.
+- **Slots.** `--slots` is comma-separated. Refused: a missing `--slots`, a slot
+  given twice, and any number outside the slot table, `render_slot_sudoers.SLOT_NAMES`
+  (`0` to `6`, the broker's seven). Only the listed slots' upstream snippets are
+  rendered.
+- **An empty list** (`--slots ""`) is allowed: the front door is then only the
+  refusal. Every trial request gets a 403 from the route itself and the gate is
+  not asked about it; the gate's own paths and the start page still answer. It
+  is the first front door to run, to prove the certificate with nothing behind
+  it. Its sabotage (an empty list falling back to every slot) is in
+  `sabotage_render_demo_site.py`, and `FrontDoorEmptyCaddyTests` runs it on real
+  Caddy.
+- **The routing.** Caddy removes the visitor's slot header (the hyphen and the
+  underscore spelling, so every case and repeat goes) before the gate is asked.
+  `forward_auth` copies the slot header from the gate's 200 only. Each listed slot
+  is one header match. Anything else (no header, a header the gate did not send,
+  a slot not in the list) reaches a final `respond 403`.
+- **The gate down.** `forward_auth` returns the gate's own status (a 401 or a
+  503), or 502 when the gate drops the connection. No slot is proxied.
+- **The gate's own paths and the start page** are answered before the gate, as
+  in the per-slot form. The site has no `abort`: a name the gate does not know is
+  the gate's to answer.
+- **The refusals** after the gate (members import, theme install and upload,
+  Admin API addresses, uploaded active content), the federation refusal, nosniff,
+  noindex, the upload limit and the policy header are the same text as the
+  per-slot form. Both forms render them through `render_policy`,
+  `render_refusals`, `render_gate_own`, `render_federation_refusal` and
+  `render_error_headers`, so they cannot drift apart.
+
+No caller on main uses `--front-door`. `demo1_build` still calls the per-slot
+form (`ansible/roles/demo1_build/tasks/_site_candidates.yml` in shared-infra), so the per-slot form stays until the carry
+moves to `--front-door`.
+
+Proof: `test_render_demo_site.py` holds `FrontDoorTests` (the text and its order),
+`FrontDoorSlotListTests` and `FrontDoorCommandLineTests`, and `FrontDoorCaddyTests`,
+which runs a real Caddy on the host network against a stub gate and stub colours
+in the test process. The Docker classes run in the `repo-tooling-ci` step on the
+Ubuntu runner, as `FederationCaddyTests` does. The sabotages `front door: the
+visitor's own slot header is not removed` (both spellings) are in
+`sabotage_render_demo_site.py`.
+
 ## The TLS source
 
 - **`--dns-directive`, the production source.** One DNS-challenge directive,

@@ -1,3 +1,4 @@
+import { fastSweegoWaits } from '../helpers/loopHarness.js';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -163,7 +164,7 @@ describe('the drain target carries the descriptor mail route', () => {
   });
 });
 
-describe('with no sweego delivery client the drain output is byte-identical whatever the route is', () => {
+describe('with no sweego delivery client: an mx1 or a legacy target is unchanged, and a sweego customer waits', () => {
   const MESSAGES: QueuedMessage[] = ['m1', 'm2', 'm3'].map((id, index) => ({
     id,
     domain: 'tenant.example',
@@ -198,6 +199,7 @@ describe('with no sweego delivery client the drain output is byte-identical what
       transporterFactory: () => stub,
     });
     const runtime = createCollectorRuntime({
+      sweegoWaits: fastSweegoWaits(),
       store: createFakeTargetStore([target(baseUrl)]),
       drainClient: createDrainClient({ drainToken: DRAIN_TOKEN, drainTimeoutMs: 5000 }),
       deliveryClient,
@@ -220,15 +222,18 @@ describe('with no sweego delivery client the drain output is byte-identical what
     return JSON.stringify({ sent, acks: shim.ackRequests });
   }
 
-  it('submits and acks exactly the same for mx1, for sweego, and for a target built before the field existed', async () => {
+  it('submits and acks exactly the same for mx1 and for a target built before the field existed', async () => {
     const mx1 = await emittedFor((baseUrl) => ({ id: 'tenant-a', baseUrl, route: 'mx1' }));
-    const sweego = await emittedFor((baseUrl) => ({ id: 'tenant-a', baseUrl, route: 'sweego' }));
     const before = await emittedFor(
       (baseUrl) => ({ id: 'tenant-a', baseUrl }) as unknown as DrainTarget
     );
     expect(JSON.parse(mx1).sent).toHaveLength(MESSAGES.length);
     expect(JSON.parse(mx1).acks.flat()).toHaveLength(MESSAGES.length);
-    expect(sweego).toBe(mx1);
     expect(before).toBe(mx1);
+  });
+
+  it('for a sweego customer with no client: nothing is sent through mx1 and nothing is acked', async () => {
+    const sweego = await emittedFor((baseUrl) => ({ id: 'tenant-a', baseUrl, route: 'sweego' }));
+    expect(sweego).toBe('{"sent":[],"acks":[]}');
   });
 });

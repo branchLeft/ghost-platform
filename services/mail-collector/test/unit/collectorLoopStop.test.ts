@@ -166,13 +166,13 @@ describe('collector loop stop -- against real local shim servers and a real SMTP
     });
     let calls = 0;
     const heldFirst: DeliveryClient = {
-      async deliver(msg, targetId, opts) {
+      async deliver(msg, targetId) {
         calls += 1;
         if (calls === 1) {
           firstStarted();
           await firstGate;
         }
-        return real.deliver(msg, targetId, opts);
+        return real.deliver(msg, targetId);
       },
       close: () => real.close(),
     };

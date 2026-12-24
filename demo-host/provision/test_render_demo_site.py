@@ -8,6 +8,8 @@ exactly that test red (see render_demo_site.md, "Sabotage").
 from __future__ import annotations
 
 import contextlib
+import http.client
+import http.server
 import copy
 import http.client
 import io
@@ -19,6 +21,7 @@ import re
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -323,7 +326,7 @@ A = rds.AdminRefusal
 # test_the_rows_are_the_listed_addresses red.
 EXPECTED_ADMIN_REFUSALS = (
     A("db-content", ("GET", "POST"), "/db"),
-    A("posts-csv-import", ("POST",), "/posts/upload"),
+    A("posts-csv-upload", ("POST",), "/posts/upload"),
     A("routes-file-upload", ("POST",), "/settings/routes/yaml"),
     A("redirects-file-upload", ("POST",), "/redirects/upload"),
     A("integrations", ("POST", "PUT", "DELETE"), "/integrations"),
@@ -1359,6 +1362,546 @@ class AdminRefusalCaddyTests(unittest.TestCase):
                 status, body = self._send(method, path)
                 self.assertEqual(status, 200)
                 self.assertEqual(body, self.REACHED)
+
+
+# The front door: one static site for every trial. Its text names no trial, so
+# the tests below read it as text, then run it on a real Caddy against a stub
+# gate and stub colours.
+FRONT_SLOTS = ("0", "3")
+VISITOR_HOST = f"k7m-vale-bright.{BASE}"
+SLOT_HEADER = "X-Demo-Slot"
+
+
+def front_door(slots: tuple[str, ...] | list[str] = FRONT_SLOTS, policy: dict[str, Any] | None = None) -> str:
+    return rds.render_front_door_caddyfile(BASE, list(slots), EDGE if policy is None else policy, tls=LOCAL_TLS)
+
+
+def front_door_site(text: str) -> list[str]:
+    """The lines of the one site block, from its opening line to the end."""
+    lines = text.splitlines()
+    return lines[lines.index(f"*.{BASE} {{"):]
+
+
+class FrontDoorTests(unittest.TestCase):
+    """The front door as text: each rule, and the order Caddy runs it in."""
+
+    def setUp(self) -> None:
+        self.text = front_door()
+        self.lines = self.text.splitlines()
+
+    def index(self, line: str) -> int:
+        self.assertIn(line, self.lines, f"missing line: {line!r}")
+        return self.lines.index(line)
+
+    def test_the_site_is_the_wildcard_and_names_no_slot_host(self):
+        self.assertIn(f"*.{BASE} {{", self.lines)
+        self.assertNotIn(EDGE["displayHostname"], self.text)
+        for line in self.lines:
+            self.assertNotRegex(line, r"^\s*@\w+ host ", "a per-host matcher is back")
+
+    def test_the_output_does_not_depend_on_the_policy_hostname(self):
+        other = edge_for(f"someone-else.{BASE}")
+        self.assertEqual(front_door(policy=other), self.text)
+
+    def test_the_visitors_slot_header_is_removed_before_the_gate_is_asked(self):
+        # Both spellings: the hyphen form the gate sends, and the underscore form.
+        self.assertLess(self.index(f"\t\t\t\trequest_header -{SLOT_HEADER}"),
+                        self.index(f"\t\t\t\tforward_auth {rds.GATE_UPSTREAM} {{"))
+        self.index("\t\t\t\trequest_header -X_Demo_Slot")
+
+    def test_the_slot_header_is_copied_only_from_the_gates_answer(self):
+        start = self.index(f"\t\t\t\tforward_auth {rds.GATE_UPSTREAM} {{")
+        self.assertEqual(self.lines[start:start + 4], [
+            f"\t\t\t\tforward_auth {rds.GATE_UPSTREAM} {{",
+            f"\t\t\t\t\turi {rds.GATE_VERIFY_URI}",
+            f"\t\t\t\t\tcopy_headers {SLOT_HEADER}",
+            "\t\t\t\t}",
+        ])
+
+    def test_each_listed_slot_is_matched_on_the_gates_header_and_nothing_else_is(self):
+        for slot in FRONT_SLOTS:
+            self.index(f"\t\t\t\t@frontSlot{slot} header {SLOT_HEADER} {slot}")
+            self.index(f"\t\t\t\t\timport {rde.snippet_name(slot)}")
+        self.assertEqual(self.text.count("header X-Demo-Slot "), len(FRONT_SLOTS))
+        self.assertNotIn("(slot1-upstream)", self.text)
+        self.assertNotIn("(slot2-upstream)", self.text)
+
+    def test_an_unlisted_slot_or_no_header_is_refused_by_the_catch_all(self):
+        last_match = self.index(f"\t\t\t\t\timport {rde.snippet_name(FRONT_SLOTS[-1])}")
+        catch_all = self.index("\t\t\t\thandle {")
+        self.assertLess(last_match, catch_all)
+        self.assertEqual(self.lines[catch_all:catch_all + 3], [
+            "\t\t\t\thandle {", "\t\t\t\t\trespond 403", "\t\t\t\t}"])
+
+    def test_there_is_no_abort_so_an_unknown_name_is_the_gates_to_answer(self):
+        self.assertNotIn("abort", self.text)
+
+    def test_every_request_is_asked_of_the_gate_except_the_gates_own_paths_and_the_start_page(self):
+        forward = self.index(f"\t\t\t\tforward_auth {rds.GATE_UPSTREAM} {{")
+        self.assertLess(self.index("\t\t@landing {"), forward)
+        self.assertLess(self.index(f"\t\t@gateOwn path {' '.join(rds.GATE_OWN_PATHS)}"), forward)
+        self.assertLess(self.index(f"\t\t@federationPaths path {' '.join(rds.FEDERATION_PATHS)}"), forward)
+
+    def test_the_refusals_run_after_the_gate_and_before_any_slot(self):
+        forward = self.index(f"\t\t\t\tforward_auth {rds.GATE_UPSTREAM} {{")
+        slot = self.index(f"\t\t\t\t@frontSlot{FRONT_SLOTS[0]} header {SLOT_HEADER} {FRONT_SLOTS[0]}")
+        for line in ("\t\t\t\t@membersImportByPath {", "\t\t\t\t@themeInstall {",
+                     "\t\t\t\t@adminRefusal1ByPath {", "\t\t\t\t@activeUploadByPattern {"):
+            with self.subTest(refusal=line):
+                self.assertGreater(self.index(line), forward)
+                self.assertLess(self.index(line), slot)
+
+    def test_the_policy_headers_and_upload_limit_are_the_per_slot_ones(self):
+        policy = "\n".join(f"\t{line}" if line else line for line in rds.render_policy(EDGE))
+        self.assertIn(policy, self.text)
+        self.assertIn("\t\t\t>X-Robots-Tag \"noindex, nofollow\"", self.text)
+
+    def test_the_error_response_header_is_the_same_at_the_site_level(self):
+        self.assertIn("\n".join(rds.render_error_headers()), self.text)
+
+    def test_the_slot_snippets_are_only_the_listed_ones(self):
+        self.assertIn("(slot0-upstream)", self.text)
+        self.assertIn("(slot3-upstream)", self.text)
+        self.assertNotIn("(slot5-upstream)", self.text)
+        self.assertNotIn("(slot6-upstream)", self.text)
+
+    def test_every_listed_slot_order_is_accepted_and_each_is_a_full_site(self):
+        for slots in (("0",), ("6",), ("1", "2", "3", "4", "5", "6", "0"), ("5", "0")):
+            with self.subTest(slots=slots):
+                text = front_door(slots)
+                self.assertEqual(front_door_site(text)[0], f"*.{BASE} {{")
+                for slot in slots:
+                    self.assertIn(f"\t\t\t\t@frontSlot{slot} header {SLOT_HEADER} {slot}", text)
+
+
+class FrontDoorEmptyTests(unittest.TestCase):
+    """The front door before any slot is listed: no trial can name a slot, and
+    the gate is not asked about a trial request."""
+
+    def setUp(self) -> None:
+        self.text = front_door([])
+
+    def test_no_slot_is_named_and_the_gate_is_not_asked_about_a_trial(self):
+        self.assertNotIn(f"forward_auth {rds.GATE_UPSTREAM}", self.text)
+        self.assertNotIn("copy_headers", self.text)
+        self.assertNotIn("header X-Demo-Slot", self.text)
+        self.assertNotIn("import slot", self.text)
+        self.assertNotIn("(slot", self.text)
+        self.assertIn("\t\t\t\thandle {\n\t\t\t\t\trespond 403\n\t\t\t\t}\n", self.text)
+
+    def test_the_policy_and_the_gates_own_paths_still_render(self):
+        policy = "\n".join(f"\t{line}" if line else line for line in rds.render_policy(EDGE))
+        self.assertIn(policy, self.text)
+        self.assertIn(f"\t\t@gateOwn path {' '.join(rds.GATE_OWN_PATHS)}", self.text)
+
+
+class FrontDoorSlotListTests(unittest.TestCase):
+    REFUSED = {
+        "a duplicate": ["0", "0"],
+        "a slot after a duplicate": ["3", "1", "3"],
+        "the slot table's last-plus-one": ["7"],
+        "a negative slot": ["-1"],
+        "a word": ["x"],
+        "a padded slot": ["03"],
+        "a space": [" 3"],
+        "an empty entry": ["3", ""],
+    }
+
+    def test_an_empty_duplicate_or_unknown_slot_is_refused(self):
+        for reason, slots in self.REFUSED.items():
+            with self.subTest(slots=reason):
+                with self.assertRaises(rds.InvalidFrontDoor):
+                    rds.render_front_door_caddyfile(BASE, slots, EDGE, tls=LOCAL_TLS)
+
+    def test_an_empty_slot_text_is_an_empty_list(self):
+        self.assertEqual(rds.parse_front_door_slots(""), [])
+        self.assertEqual(rds.parse_front_door_slots("0,3"), ["0", "3"])
+
+    def test_an_empty_list_is_accepted(self):
+        self.assertEqual(rds.validate_front_door_slots([]), [])
+
+    def test_a_bad_policy_is_refused(self):
+        with self.assertRaises(rds.InvalidEdgeBlock):
+            rds.render_front_door_caddyfile(BASE, ["3"], edge_for(f"x.{BASE}", gate={"kind": "basic"}),
+                                            tls=LOCAL_TLS)
+        with self.assertRaises(rds.InvalidTlsSource):
+            rds.render_front_door_caddyfile(BASE, ["3"], EDGE)
+
+    def test_a_bad_base_is_refused(self):
+        with self.assertRaises(rds.InvalidBaseDomain):
+            rds.render_front_door_caddyfile("Demo.test", ["3"], EDGE, tls=LOCAL_TLS)
+
+
+class FrontDoorCommandLineTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = pathlib.Path(self.directory.name)
+        self.policy = self.root / "policy.json"
+        self.policy.write_text(json.dumps(EDGE), encoding="utf-8")
+        self.out = self.root / "Caddyfile"
+
+    def test_an_empty_slot_list_is_accepted_on_the_command_line(self):
+        code = rds.main(["--front-door", "--base", BASE, "--slots", "", "--policy", str(self.policy),
+                         "--tls", LOCAL_TLS, "--out", str(self.out)])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.out.read_text(encoding="utf-8"), front_door([]))
+
+    def test_main_writes_the_front_door_for_its_slots(self):
+        code = rds.main(["--front-door", "--base", BASE, "--slots", "0,3", "--policy", str(self.policy),
+                         "--tls", LOCAL_TLS, "--out", str(self.out)])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.out.read_text(encoding="utf-8"), front_door())
+
+    def test_the_front_door_refuses_a_site_or_a_gate_environment_beside_it(self):
+        base = ["--front-door", "--base", BASE, "--slots", "3", "--policy", str(self.policy), "--tls", LOCAL_TLS]
+        with self.assertRaises(SystemExit):
+            rds.main([*base, "--site", f"3={self.policy}"])
+        with self.assertRaises(SystemExit):
+            rds.main([*base, "--gate-env-out", str(self.root / "gate.env")])
+        with self.assertRaises(SystemExit):
+            rds.main(["--front-door", "--base", BASE, "--policy", str(self.policy), "--tls", LOCAL_TLS])
+
+    def test_a_policy_that_is_not_an_object_is_refused(self):
+        self.policy.write_text("[]", encoding="utf-8")
+        with self.assertRaises(rds.InvalidEdgeBlock):
+            rds.main(["--front-door", "--base", BASE, "--slots", "3", "--policy", str(self.policy),
+                      "--tls", LOCAL_TLS, "--out", str(self.out)])
+        self.assertFalse(self.out.exists())
+
+    def test_the_per_slot_form_still_renders_unchanged(self):
+        self.assertIn("\thandle @slot0 {", caddyfile())
+
+
+# ---- real Caddy: the front door against a stub gate and stub colours ----
+
+class _Stand:
+    """What the stub gate answers next, and what the stub gate and colours saw."""
+
+    def __init__(self) -> None:
+        self.mode = "slot3"
+        self.gate_slot_headers: list[str] = []
+        self.gate_paths: list[str] = []
+        self.hits: list[str] = []
+
+
+GATE_ANSWERS = {"slot0": ("0", 200), "slot3": ("3", 200), "none": (None, 200),
+                "slot1": ("1", 200), "unlisted5": ("5", 200), "unlisted6": ("6", 200), "denied": (None, 401),
+                "error": (None, 503), "dead": (None, None)}
+
+
+def _stub_handler(stand: _Stand, role: str, slot: str = "", colour: str = "") -> type:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args: Any) -> None:
+            pass
+
+        def _answer(self) -> None:
+            if role == "gate":
+                stand.gate_slot_headers += self.headers.get_all(SLOT_HEADER) or []
+                stand.gate_paths.append(self.path)
+                if self.path.startswith(rds.GATE_VERIFY_URI):
+                    value, status = GATE_ANSWERS[stand.mode]
+                    if status is None:
+                        return  # the gate drops the connection without an answer
+                    self.send_response(status)
+                    if value is not None:
+                        self.send_header(SLOT_HEADER, value)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.end_headers()
+                return
+            if self.path == "/healthz":
+                self.send_response(200)
+                self.end_headers()
+                return
+            stand.hits.append(f"slot{slot}:{colour}")
+            body = f"slot{slot} colour-{colour} {self.path}\n".encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _answer_any(self) -> None:
+            self._answer()
+
+    for verb in ("GET", "POST", "PUT", "DELETE", "HEAD"):
+        setattr(Handler, f"do_{verb}", Handler._answer_any)
+    return Handler
+
+
+@contextlib.contextmanager
+def _stub_servers(stand: _Stand) -> Iterator[None]:
+    """The gate on its port and each listed slot's colours and health port, on loopback."""
+    servers: list[http.server.ThreadingHTTPServer] = []
+    try:
+        servers.append(_listen(rds.GATE_PORT, _stub_handler(stand, "gate")))
+        for slot in FRONT_SLOTS:
+            servers.append(_listen(rde.slot_health_port(slot), _stub_handler(stand, "health", slot, "a")))
+            servers.append(_listen(rde.slot_app_port(slot, "a"), _stub_handler(stand, "colour", slot, "a")))
+            servers.append(_listen(rde.slot_app_port(slot, "b"), _stub_handler(stand, "colour", slot, "b")))
+        yield
+    finally:
+        for server in servers:
+            server.shutdown()
+            server.server_close()
+
+
+def _listen(port: int, handler: type) -> http.server.ThreadingHTTPServer:
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+@contextlib.contextmanager
+def front_door_serving(config: dict[str, Any], port: int) -> Iterator[None]:
+    """A running Caddy with the front door's config on 127.0.0.1:`port`, over
+    plain HTTP. Docker runs it on the host network, so its upstreams are the stubs
+    on loopback, as on the demo host."""
+    with tempfile.TemporaryDirectory() as tmp:
+        payload = pathlib.Path(tmp, "config.json")
+        payload.write_text(json.dumps(config), encoding="utf-8")
+        if CADDY_BIN:
+            process = subprocess.Popen([CADDY_BIN, "run", "--config", str(payload)],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                yield
+            finally:
+                process.terminate()
+                process.wait(timeout=10)
+        else:
+            name = f"front-door-proof-{port}"
+            try:
+                _docker_create(["--network", "host", "--entrypoint", "caddy", CADDY_IMAGE,
+                                "run", "--config", "/config.json"], name)
+                _docker_copy_in(name, payload, "/config.json")
+                subprocess.run(["docker", "start", name], check=True, capture_output=True, text=True)
+                yield
+            finally:
+                subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
+
+
+class _LiveFrontDoor:
+    """Starts the front door for SLOTS on real Caddy, against a stub gate and
+    stub colours, and sends visitor requests to it. Needs CADDY_BIN or Docker
+    with the Caddy image; it fails rather than skips, as FederationCaddyTests does."""
+
+    SLOTS: tuple[str, ...] = FRONT_SLOTS
+    port: int
+    stand: _Stand
+
+    @classmethod
+    def setUpClass(cls: Any) -> None:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            cls.port = sock.getsockname()[1]
+        cls.stand = _Stand()
+        stack = contextlib.ExitStack()
+        cls.addClassCleanup(stack.close)
+        stack.enter_context(_stub_servers(cls.stand))
+        config = caddy_adapt(front_door(cls.SLOTS))
+        for server in config["apps"]["http"]["servers"].values():
+            server["listen"] = [f":{cls.port}"]
+            server["automatic_https"] = {"disable": True}
+        stack.enter_context(front_door_serving(config, cls.port))
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                if cls._send("GET", "/start")[0] == 200:
+                    return
+            except OSError:
+                pass
+            if time.monotonic() > deadline:
+                raise AssertionError("the front door did not start listening")
+            time.sleep(0.5)
+
+    @classmethod
+    def _send(cls, method: str, path: str, headers: tuple[tuple[str, str], ...] = ()) -> tuple[int, str]:
+        connection = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=10)
+        try:
+            connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            connection.putheader("Host", VISITOR_HOST)
+            for name, value in headers:
+                connection.putheader(name, value)
+            connection.endheaders()
+            response = connection.getresponse()
+            return response.status, response.read().decode("utf-8", "replace")
+        finally:
+            connection.close()
+
+    def setUp(self) -> None:
+        self.stand.hits.clear()
+        self.stand.gate_slot_headers.clear()
+        self.stand.gate_paths.clear()
+
+    def _visit(self, mode: str, headers: tuple[tuple[str, str], ...] = (), method: str = "GET",
+               path: str = "/") -> tuple[int, str]:
+        self.stand.mode = mode
+        return self._send(method, path, headers)
+
+class FrontDoorCaddyTests(_LiveFrontDoor, unittest.TestCase):
+    """The listed slots on real Caddy: the gate names the slot, and nothing else reaches one."""
+
+    def test_slot_3_reaches_only_slot_3(self):
+        status, body = self._visit("slot3")
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith("slot3 colour-a"), body)
+        self.assertEqual(set(self.stand.hits), {"slot3:a"})
+
+    def test_the_gate_chooses_the_slot_and_the_other_listed_slot_is_reachable_only_by_it(self):
+        status, body = self._visit("slot0")
+        self.assertTrue(body.startswith("slot0 colour-a"), body)
+        self.assertEqual(set(self.stand.hits), {"slot0:a"})
+
+    def test_the_visitors_header_is_ignored_when_the_gate_sends_none(self):
+        status, body = self._visit("none", ((SLOT_HEADER, "3"),))
+        self.assertEqual(status, 403)
+        self.assertEqual(self.stand.hits, [])
+
+    def test_the_visitors_header_never_reaches_the_gate(self):
+        self._visit("slot3", ((SLOT_HEADER, "0"),))
+        self.assertEqual(self.stand.gate_slot_headers, [])
+
+    def test_a_slot_outside_the_list_is_refused(self):
+        for mode in ("unlisted5", "unlisted6"):
+            with self.subTest(mode=mode):
+                status, _ = self._visit(mode)
+                self.assertEqual(status, 403)
+        self.assertEqual(self.stand.hits, [])
+
+    def test_the_odd_spellings_of_the_visitors_header_are_removed(self):
+        spellings = (
+            (("x-demo-slot", "3"),),
+            (("X_DEMO_SLOT", "3"),),
+            (("X-Demo-Slot", "3"), ("X-Demo-Slot", "3")),
+        )
+        for headers in spellings:
+            with self.subTest(headers=headers):
+                self.stand.hits.clear()
+                status, body = self._visit("slot0", headers)
+                self.assertTrue(body.startswith("slot0 colour-a"), body)
+                self.assertEqual(set(self.stand.hits), {"slot0:a"})
+                status, _ = self._visit("none", headers)
+                self.assertEqual(status, 403)
+
+    def test_the_gate_being_down_refuses_and_never_proxies(self):
+        for mode, expected in (("error", 503), ("dead", 502)):
+            with self.subTest(mode=mode):
+                status, _ = self._visit(mode, ((SLOT_HEADER, "3"),))
+                self.assertNotEqual(status, 200)
+                self.assertEqual(status, expected)
+        self.assertEqual(self.stand.hits, [])
+
+    def test_a_visitor_with_no_passphrase_gets_the_gates_401(self):
+        status, _ = self._visit("denied")
+        self.assertEqual(status, 401)
+        self.assertEqual(self.stand.hits, [])
+
+    def test_the_start_page_is_public_and_needs_no_gate(self):
+        status, body = self._visit("error", path="/start")
+        self.assertEqual(status, 200)
+        self.assertIn("<h1>HEADLINE_TEXT</h1>", body)
+
+    def test_the_policy_headers_are_on_a_routed_response(self):
+        self.stand.mode = "slot3"
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            connection.putrequest("GET", "/", skip_host=True, skip_accept_encoding=True)
+            connection.putheader("Host", VISITOR_HOST)
+            connection.endheaders()
+            response = connection.getresponse()
+            response.read()
+            self.assertEqual(response.getheader("X-Robots-Tag"), "noindex, nofollow")
+            self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
+            self.assertIsNotNone(response.getheader("Content-Security-Policy-Report-Only"))
+        finally:
+            connection.close()
+
+    def test_federation_is_refused_before_the_gate(self):
+        status, _ = self._visit("error", path="/.well-known/webfinger")
+        self.assertEqual(status, 404)
+
+    def test_the_members_import_and_active_uploads_are_refused_after_the_gate(self):
+        status, _ = self._visit("slot3", method="POST", path="/ghost/api/admin/members/upload/")
+        self.assertEqual(status, 403)
+        status, _ = self._visit("slot3", path="/content/files/2026/11/x.js")
+        self.assertEqual(status, 403)
+        status, _ = self._visit("denied", method="POST", path="/ghost/api/admin/members/upload/")
+        self.assertEqual(status, 401)
+        self.assertEqual(self.stand.hits, [])
+
+
+class FrontDoorEmptyCaddyTests(_LiveFrontDoor, unittest.TestCase):
+    """The front door with no slot listed, on real Caddy: it refuses every trial
+    request, and the gate is not asked about one. A sabotage that lists all seven
+    slots answers the valid-cookie request from slot 3 and turns this red."""
+
+    SLOTS: tuple[str, ...] = ()
+
+    def test_a_valid_cookie_is_refused_and_the_gate_is_not_asked(self):
+        status, _ = self._visit("slot3", (("Cookie", "passphrase=valid"),))
+        self.assertEqual(status, 403)
+        self.assertEqual(self.stand.gate_paths, [])
+        self.assertEqual(self.stand.hits, [])
+
+    def test_a_forged_slot_header_is_refused_with_a_valid_cookie(self):
+        status, _ = self._visit("slot3", ((SLOT_HEADER, "1"), ("Cookie", "passphrase=valid")))
+        self.assertEqual(status, 403)
+        self.assertEqual(self.stand.hits, [])
+
+    def test_a_forged_slot_header_with_no_cookie_is_refused(self):
+        status, _ = self._visit("none", ((SLOT_HEADER, "1"),))
+        self.assertEqual(status, 403)
+        self.assertEqual(self.stand.hits, [])
+
+    def test_the_start_page_and_the_federation_refusal_still_answer(self):
+        status, _ = self._visit("error", path="/start")
+        self.assertEqual(status, 200)
+        status, _ = self._visit("error", path="/.well-known/webfinger")
+        self.assertEqual(status, 404)
+
+
+class JudgedWordTests(unittest.TestCase):
+    """The rendered text, read as the server's judge reads raw text. A comment
+    holds no word the judge looks for: its refusal names the whole file, and a
+    comment is the one place a row's name is written."""
+
+    # The judge's word rules (judge_caddy_config.py, judge_text). Kept out of the
+    # comments because the judge reads the raw text, comments included.
+    COMMENT_WORDS = (
+        r"\{\$",
+        r"\{env\.",
+        r"\{file\.",
+        r"ph\s*\(",
+        r"(?<![\w.-])(?:expression|file_server|templates|root)(?![\w.-])",
+    )
+    IMPORT_LINE = re.compile(r"import[ \t]+([A-Za-z0-9_-]+)[ \t]*(?:\r?\n|\Z)")
+
+    def rendered(self):
+        # Each text is a whole file: an import names a snippet the file defines, and the
+        # judge reads the file, never a single block.
+        return {
+            "occupied slot": caddyfile(),
+            "free slot": rds.render_caddyfile(BASE, [], tls=LOCAL_TLS),
+            "whole file": two_slots(),
+        }
+
+    def test_import_appears_only_as_a_defined_snippet_import(self):
+        for label, text in self.rendered().items():
+            with self.subTest(text=label):
+                for found in re.finditer(r"\bimport\b", text):
+                    line = self.IMPORT_LINE.match(text, found.start())
+                    self.assertIsNotNone(line, "a bare import word, not an import line")
+                    defined = rf"^[ \t]*\({re.escape(line.group(1))}\)[ \t]*\{{"
+                    self.assertIsNotNone(re.search(defined, text, re.MULTILINE))
+
+    def test_no_judged_word_is_in_a_comment(self):
+        for label, text in self.rendered().items():
+            with self.subTest(text=label):
+                comments = [line for line in text.splitlines() if line.lstrip().startswith("#")]
+                for word in self.COMMENT_WORDS:
+                    for line in comments:
+                        self.assertIsNone(re.search(word, line), f"{word!r} in {line!r}")
 
 
 if __name__ == "__main__":
