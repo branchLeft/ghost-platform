@@ -764,7 +764,19 @@ No `DeleteObject` reaches the store: this decorator never forwards `delete()`,
 and turns the same-name thumbnail's delete-then-save into an overwrite. A
 gateway that allows only these seven shapes therefore fits.
 
-A Ghost version that is not in the test's `READ_GHOST_VERSIONS` fails on
-purpose. Read the shape tests' result first: if they pass on the new version,
-it still fits the gateway, and the version is added to that list before the
-base image moves.
+A new Ghost base image is checked by `probe/storage_files_unchanged.py`, which
+runs after the shape tests in `test:image`. The check streams the image's
+versions folder out of a container and keeps only the files that can send a
+storage request: the server and shared code under `core/` that mention
+`storage` (not `localStorage` or `sessionStorage`, and not the browser admin or
+public assets), every file of the AWS and Smithy SDK packages and of any
+`storage-base` package, and the source files of `@tryghost/` packages that
+mention `storage`. Symbolic links in those places are compared by their target
+text; a hard link is compared by the bytes it shares. A base image whose
+selected files match a base already read passes by itself; any added, removed
+or changed file fails and is named, and the shape tests' result on the new
+image decides whether that base is added to the check's list. Bases already
+read are listed in the same script, and the check fails if the reader cannot
+see the files a storage request must come from. It does not see a store request
+changed by a file that never says `storage` and sits in none of those packages;
+the shape tests cover that, which is why they still run on every version.

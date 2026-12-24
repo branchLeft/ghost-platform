@@ -41,11 +41,6 @@ if (!IMAGE) {
   throw new Error('IMAGE must name the built Ghost image, e.g. IMAGE=ghost-platform:ci');
 }
 
-// A Ghost version not listed fails on purpose: the shape tests below say whether
-// it still fits the gateway's allowlist. Add a version here once they have passed
-// on it, before the base image moves: the change that moves it may touch no test.
-const READ_GHOST_VERSIONS = ['6.78.0', '6.85.0'];
-
 // The whole storage vocabulary of those versions, in the order the gateway lists it.
 const EXPECTED_SHAPES = [
   'AbortMultipartUpload',
@@ -195,14 +190,6 @@ describe('the storage request contract, against the real Ghost image', () => {
   // The backstop for a run whose `before` failed. The last test below is what
   // fails the step: node:test on Node 22 does not count a failed hook.
   after(teardown);
-
-  it('runs a Ghost version these shapes were read on', () => {
-    const version = ghost.ghostVersion();
-    assert.ok(
-      READ_GHOST_VERSIONS.includes(version),
-      `Ghost ${version} is new here: read the shape tests below, then add it to READ_GHOST_VERSIONS`
-    );
-  });
 
   let imageUrl;
 
