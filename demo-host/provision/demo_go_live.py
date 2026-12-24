@@ -34,6 +34,11 @@ class GoLiveRefused(Exception):
     """The demo must not be opened; the message says why, in one line."""
 
 
+# With --own-trial-only SLOT the production verdict source is not required; every
+# other check still runs over every slot.
+OWN_TRIAL_FLAG = "--own-trial-only"
+
+
 def fetch_status(broker_url: str, slot: str) -> object:
     url = f"{broker_url.rstrip('/')}/status/{slot}"
     with urllib.request.urlopen(url, timeout=STATUS_TIMEOUT_SECONDS) as response:  # noqa: S310
@@ -116,12 +121,16 @@ def check_seams(
     broker_url: str,
     slots: Sequence[str] = SLOT_NAMES,
     fetch: Callable[[str, str], object] = None,  # type: ignore[assignment]
+    *,
+    require_verdict: bool = True,
 ) -> None:
     """Refuses unless every slot's status reports both seam lists present and
     empty, and a production verdict source. Fails closed: an unreachable
     broker, a body that is not an object, or a list or the verdict field that
     is missing is a refusal, never an assumption of clean. Every offending
-    slot is reported in the one refusal, so a single run names every stand-in."""
+    slot is reported in the one refusal, so a single run names every stand-in.
+    With `require_verdict=False` (the own-trial door only) the verdict source
+    is not checked; nothing else is relaxed."""
     fetch = fetch or fetch_status
     reasons: list[str] = []
     if not slots:
@@ -136,7 +145,8 @@ def check_seams(
                 reasons.append(f"slot {slot}: broker status carries no usable {key} list")
             elif names:
                 reasons.append(f"slot {slot}: {why}: {', '.join(_clean(n) for n in sorted(names))}")
-        reasons.extend(verdict_source_reasons(slot, status))
+        if require_verdict:
+            reasons.extend(verdict_source_reasons(slot, status))
     if reasons:
         raise GoLiveRefused("; ".join(reasons))
 
@@ -148,10 +158,16 @@ def go_live(
     *,
     fetch: Callable[[str, str], object] | None = None,
     clock: Callable[[], bool] | None = None,
+    own_trial_slot: str | None = None,
 ) -> None:
     # Resolved at call time, so a caller (or a test) that replaces the module's
-    # own reader is honoured.
-    check_seams(broker_url, fetch=fetch or fetch_status)
+    # own reader is honoured. With an own-trial slot, only the verdict-source
+    # condition is skipped.
+    check_seams(
+        broker_url,
+        fetch=fetch or fetch_status,
+        require_verdict=own_trial_slot is None,
+    )
     if not (clock or clock_is_synchronised)():
         raise GoLiveRefused("the host clock is not synchronised (gate cookies and break-glass tokens expire)")
     with open(caddyfile_src, encoding="utf-8") as handle:
@@ -159,17 +175,41 @@ def go_live(
     write_generated_file(install_path, content)
 
 
+def own_trial_slot(values: list[str] | None) -> str | None:
+    """The slot named with --own-trial-only: None when the flag is absent, else
+    the one slot number. Anything but exactly one known slot is a refusal."""
+    if values is None:
+        return None
+    if len(values) != 1:
+        raise GoLiveRefused(f"{OWN_TRIAL_FLAG} takes exactly one slot number, got {len(values)}")
+    if values[0] not in SLOT_NAMES:
+        raise GoLiveRefused(f"{OWN_TRIAL_FLAG}: slot {_clean(values[0])} is not one of {', '.join(SLOT_NAMES)}")
+    return values[0]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--broker-url", required=True)
     parser.add_argument("--caddyfile", required=True)
     parser.add_argument("--install", required=True)
+    parser.add_argument(
+        OWN_TRIAL_FLAG, nargs="*", default=None, metavar="SLOT",
+        help="open the demo for exactly one slot (our own trial) without the production verdict source check",
+    )
     args = parser.parse_args(argv)
+    own_slot: str | None = None
     try:
-        go_live(args.broker_url, args.caddyfile, args.install)
+        own_slot = own_trial_slot(args.own_trial_only)
+        go_live(args.broker_url, args.caddyfile, args.install, own_trial_slot=own_slot)
     except GoLiveRefused as refusal:
         print(f"REFUSED: {refusal}", file=sys.stderr)
         return 1
+    if own_slot is not None:
+        print(
+            f"demo open for slot {own_slot} only (own trial): no picture check stands behind it, "
+            "because uploads are refused for it"
+        )
+        return 0
     print(f"demo opened: {os.path.abspath(args.install)}")
     return 0
 

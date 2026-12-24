@@ -427,5 +427,159 @@ class ClockReaderTests(unittest.TestCase):
         self.assertFalse(dgl.clock_is_synchronised())
 
 
+
+UNWIRED_EVERYWHERE = {slot: UNWIRED for slot in dgl.SLOT_NAMES}
+
+
+class OwnTrialOnlyTests(unittest.TestCase):
+    """--own-trial-only SLOT skips ONLY the production verdict source condition.
+    Every other condition still refuses, over every slot, with the flag on."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.src = pathlib.Path(self.tmp.name, "Caddyfile.rendered")
+        self.src.write_text("rendered\n", encoding="utf-8")
+        self.dest = pathlib.Path(self.tmp.name, "Caddyfile")
+
+    def attempt(self, fetch, clock=lambda: True, own="3"):
+        dgl.go_live("http://broker.invalid", str(self.src), str(self.dest),
+                    fetch=fetch, clock=clock, own_trial_slot=own)
+
+    def assertRefusedAndNothingWritten(self, pattern, fetch, clock=lambda: True):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, pattern):
+            self.attempt(fetch, clock=clock)
+        self.assertFalse(self.dest.exists())
+
+    def test_the_flag_opens_a_slot_with_no_picture_check_when_everything_else_is_clean(self):
+        self.attempt(serve(**UNWIRED_EVERYWHERE), own="3")
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), "rendered\n")
+
+    def test_without_the_flag_the_same_unwired_status_refuses(self):
+        # Same status, no flag: the verdict condition refuses every unwired slot.
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "no production verdict source"):
+            dgl.go_live("http://broker.invalid", str(self.src), str(self.dest),
+                        fetch=serve(**UNWIRED_EVERYWHERE), clock=lambda: True)
+        self.assertFalse(self.dest.exists())
+
+    def test_a_stand_in_on_any_slot_still_refuses_with_the_flag(self):
+        for slot in dgl.SLOT_NAMES:
+            with self.subTest(slot=slot):
+                fetch = serve(**{**UNWIRED_EVERYWHERE, slot: {**UNWIRED, "notReal": ["noop-admin-api"]}})
+                self.assertRefusedAndNothingWritten("noop-admin-api", fetch)
+
+    def test_a_stand_in_on_the_named_slot_itself_still_refuses_with_the_flag(self):
+        fetch = serve(**{**UNWIRED_EVERYWHERE, "3": {**UNWIRED, "notReal": ["noop-drain-source"]}})
+        self.assertRefusedAndNothingWritten("slot 3: test stand-in loaded: noop-drain-source", fetch)
+
+    def test_an_interim_module_on_any_slot_still_refuses_with_the_flag(self):
+        for slot in dgl.SLOT_NAMES:
+            with self.subTest(slot=slot):
+                fetch = serve(**{**UNWIRED_EVERYWHERE, slot: {**UNWIRED, "interim": ["adminApi"]}})
+                self.assertRefusedAndNothingWritten(f"slot {slot}: interim module loaded", fetch)
+
+    def test_an_unreachable_slot_still_refuses_with_the_flag(self):
+        for slot in dgl.SLOT_NAMES:
+            with self.subTest(slot=slot):
+                fetch = serve(**{**UNWIRED_EVERYWHERE, slot: OSError("down")})
+                self.assertRefusedAndNothingWritten(f"slot {slot}: broker status unreadable", fetch)
+
+    def test_a_status_that_is_not_an_object_still_refuses_with_the_flag(self):
+        fetch = serve(**{**UNWIRED_EVERYWHERE, "2": ["not", "an", "object"]})
+        self.assertRefusedAndNothingWritten("slot 2: broker status is not an object", fetch)
+
+    def test_missing_or_malformed_lists_still_refuse_with_the_flag(self):
+        bodies = (
+            {k: v for k, v in UNWIRED.items() if k != "notReal"},
+            {**UNWIRED, "notReal": "x"},
+            {**UNWIRED, "interim": None},
+            {**UNWIRED, "interim": [1]},
+        )
+        for body in bodies:
+            with self.subTest(body=body):
+                fetch = serve(**{**UNWIRED_EVERYWHERE, "5": body})
+                self.assertRefusedAndNothingWritten("slot 5: broker status carries no usable", fetch)
+
+    def test_an_unsynchronised_clock_still_refuses_with_the_flag(self):
+        self.assertRefusedAndNothingWritten("clock", serve(**UNWIRED_EVERYWHERE), clock=lambda: False)
+
+    def test_an_empty_slot_list_still_refuses_with_the_flag(self):
+        with self.assertRaisesRegex(dgl.GoLiveRefused, "no slots"):
+            dgl.check_seams("http://broker.invalid", slots=(), fetch=serve(), require_verdict=False)
+
+    def test_a_refusal_with_the_flag_leaves_a_previous_file_untouched(self):
+        self.dest.write_text("old\n", encoding="utf-8")
+        with self.assertRaises(dgl.GoLiveRefused):
+            self.attempt(serve(**{**UNWIRED_EVERYWHERE, "0": {**UNWIRED, "notReal": ["x"]}}))
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), "old\n")
+
+    def test_the_flag_needs_exactly_one_known_slot(self):
+        self.assertIsNone(dgl.own_trial_slot(None))
+        self.assertEqual(dgl.own_trial_slot(["4"]), "4")
+        for values in ([], ["1", "2"], ["0", "1", "2"], ["9"], ["x"], ["1\nREFUSED"]):
+            with self.subTest(values=values):
+                with self.assertRaises(dgl.GoLiveRefused):
+                    dgl.own_trial_slot(values)
+
+    def run_cli(self, argv_extra, status):
+        fetch, clock = dgl.fetch_status, dgl.clock_is_synchronised
+        dgl.fetch_status = lambda _u, _s: status
+        dgl.clock_is_synchronised = lambda: True
+        stdout, stderr = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = dgl.main(["--broker-url", "http://x", "--caddyfile", str(self.src),
+                                 "--install", str(self.dest), *argv_extra])
+        finally:
+            dgl.fetch_status, dgl.clock_is_synchronised = fetch, clock
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_cli_with_one_slot_opens_and_says_so_in_one_line(self):
+        code, stdout, stderr = self.run_cli(["--own-trial-only", "3"], UNWIRED)
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertEqual(stdout.count("\n"), 1)
+        self.assertIn("demo open for slot 3 only", stdout)
+        self.assertIn("no picture check stands behind it", stdout)
+        self.assertIn("uploads are refused", stdout)
+        self.assertEqual(self.dest.read_text(encoding="utf-8"), "rendered\n")
+
+    def test_cli_with_no_slot_refuses(self):
+        code, stdout, stderr = self.run_cli(["--own-trial-only"], UNWIRED)
+        self.assertEqual(code, 1)
+        self.assertIn("exactly one slot number, got 0", stderr)
+        self.assertEqual(stdout, "")
+        self.assertFalse(self.dest.exists())
+
+    def test_cli_with_two_slots_refuses(self):
+        code, _, stderr = self.run_cli(["--own-trial-only", "1", "2"], UNWIRED)
+        self.assertEqual(code, 1)
+        self.assertIn("exactly one slot number, got 2", stderr)
+        self.assertFalse(self.dest.exists())
+
+    def test_cli_with_an_unknown_slot_refuses(self):
+        code, _, stderr = self.run_cli(["--own-trial-only", "9"], UNWIRED)
+        self.assertEqual(code, 1)
+        self.assertIn("slot 9 is not one of", stderr)
+        self.assertFalse(self.dest.exists())
+
+    def test_cli_with_the_flag_still_refuses_a_stand_in(self):
+        code, _, stderr = self.run_cli(["--own-trial-only", "3"], {**UNWIRED, "notReal": ["noop-admin-api"]})
+        self.assertEqual(code, 1)
+        self.assertIn("noop-admin-api", stderr)
+        self.assertFalse(self.dest.exists())
+
+    def test_cli_without_the_flag_keeps_its_output_and_exit_codes(self):
+        code, stdout, stderr = self.run_cli([], CLEAN)
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertEqual(stdout, f"demo opened: {os.path.abspath(self.dest)}\n")
+        self.dest.unlink()
+        code, stdout, stderr = self.run_cli([], UNWIRED)
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("no production verdict source is rendered", stderr)
+        self.assertNotIn("own trial", stderr)
+        self.assertFalse(self.dest.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

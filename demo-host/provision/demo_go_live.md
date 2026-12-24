@@ -22,6 +22,32 @@ prints one `REFUSED:` line and writes nothing (a previous file is untouched).
 3. **The host clock is synchronised** (`timedatectl`'s `NTPSynchronized`),
    because gate cookies and break-glass tokens both expire.
 
+## The own-trial door: `--own-trial-only SLOT`
+
+`--own-trial-only` skips **only** check 2 (the production verdict source). It
+takes exactly one slot number. With the flag and no slot, two or more slots,
+or a slot that is not one of the seven, the step refuses before it reads the
+broker. Checks 1 and 3 still run over every slot and the clock, exactly as
+without the flag, so a stand-in, an interim module, an unreadable or malformed
+status, or an unsynchronised clock still refuses (`test_demo_go_live.py`,
+`OwnTrialOnlyTests`).
+
+On success with the flag, the one line printed is:
+
+`demo open for slot N only (own trial): no picture check stands behind it, because uploads are refused for it`
+
+Why no picture check is needed for the slot: a demo's descriptor may not name
+the production verdict source (`render-core/src/validate.ts`, `checkSafety`),
+so `render-core/src/environment.ts` renders no `storage__<feature>__verdictSource`
+for a demo, and `adapters/scanning-storage/src/verdict-source.js` (`unconfigured()`)
+gives the adapter `refuseUploadsReason = SCANNER_UNCONFIGURED`.
+`adapters/scanning-storage/src/scanning-storage.js` then calls
+`#refuseIfNoVerdictSource()` (lines 540-551), which throws, from `saveRaw`
+(line 557), `save` (line 574) and `screenTree` (line 732). Uploads are refused.
+
+The owner has not yet ruled that the door may open for our own trial
+(workspace#1229). Until then the flag is not used on any host.
+
 ## Fails closed
 
 An unreachable broker, a body that is not an object, a missing or malformed
