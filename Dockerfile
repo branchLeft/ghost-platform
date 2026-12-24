@@ -149,6 +149,28 @@ RUN set -eux; \
     chown -R node:node /opt/branchleft; \
     cd /; rm -rf /tmp/esbuild /tmp/verdict-host-build
 
+# Own Mailgun. A site whose customer chose their own Mailgun sends its single
+# emails through the key saved on Ghost's settings page. The module beside Ghost's mailer is one
+# typed source (ghost-own-mailgun/branchleft-own-mailgun.ts); the patch program (patch.ts) adds
+# one call to the mailer's send() and one mark to each of the two allowed callers, in Ghost's
+# compiled core. It fails the build when a file is not the one it expects: not found, found more
+# than once, already patched, or not parsing afterwards. Both are compiled by the same pinned
+# esbuild as the broker bundle above, and both are removed in this layer.
+COPY ghost-own-mailgun/branchleft-own-mailgun.ts ghost-own-mailgun/patch.ts /tmp/ownmailgun/
+RUN set -eux; \
+    mkdir -p /tmp/esbuild; \
+    cd /tmp/esbuild; \
+    wget -q -O esbuild.tgz https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.2.tgz; \
+    echo "e314d9af5154992a105b85c85a68addedcd0ad44d933e3773f45d5f3144e298179d177c8ef178ef74fb56d9bcdc3122e7d0f610d0551247e588603d517c03f1d  esbuild.tgz" | sha512sum -c -; \
+    tar -xzf esbuild.tgz; \
+    chmod +x /tmp/esbuild/package/bin/esbuild; \
+    /tmp/esbuild/package/bin/esbuild /tmp/ownmailgun/branchleft-own-mailgun.ts --platform=node --format=cjs --target=node22 --outfile=/var/lib/ghost/current/core/server/lib/mail/branchleft-own-mailgun.js --log-level=warning; \
+    test -s /var/lib/ghost/current/core/server/lib/mail/branchleft-own-mailgun.js; \
+    /tmp/esbuild/package/bin/esbuild /tmp/ownmailgun/patch.ts --platform=node --format=cjs --target=node22 --outfile=/tmp/ownmailgun/patch.cjs --log-level=warning; \
+    node /tmp/ownmailgun/patch.cjs /var/lib/ghost/current/core; \
+    chown node:node /var/lib/ghost/current/core/server/lib/mail/branchleft-own-mailgun.js; \
+    cd /; rm -rf /tmp/esbuild /tmp/ownmailgun
+
 # The export colour's no-op scheduler (services/export-bundler/README.md). Ghost
 # has no setting that stops its scheduler; this adapter is the off switch, and
 # it is inert until a colour's config sets
