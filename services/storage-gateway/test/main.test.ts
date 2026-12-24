@@ -29,7 +29,10 @@ beforeAll(async () => {
   // The build's own step copies the picture readers (package.json "build"); tsc does not emit them.
   await mkdir(join(built, 'dist/pictures/shared'), { recursive: true });
   for (const name of ['image-kind.cjs', 'media-kind.cjs', 'content-type.cjs']) {
-    await copyFile(join(pkg, 'src/pictures/shared', name), join(built, 'dist/pictures/shared', name));
+    await copyFile(
+      join(pkg, 'src/pictures/shared', name),
+      join(built, 'dist/pictures/shared', name)
+    );
   }
   // The layout the image has: dist, drizzle and node_modules beside package.json.
   await copyFile(join(pkg, 'package.json'), join(built, 'package.json'));

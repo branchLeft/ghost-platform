@@ -28,8 +28,17 @@ const SCAN_OVERLAP_BYTES = 32;
 /** How much of a compressed (svgz) upload is inflated to look for the root element. */
 const INFLATE_LIMIT_BYTES = 1024 * 1024;
 
-/** An SVG root element, with or without a namespace prefix, in one byte each or UTF-16. */
-const SVG_TAG = /<(?:[a-z][\w.-]*:)?svg[\s/>]|<\x00s\x00v\x00g|\x00<\x00s\x00v\x00g/i;
+/** An SVG root element, with or without a namespace prefix, in one byte each. */
+const SVG_TAG = /<(?:[a-z][\w.-]*:)?svg[\s/>]/i;
+/** The same root element in UTF-16 (either byte order), matched as text rather than by a pattern. */
+const NUL = String.fromCharCode(0);
+const SVG_UTF16: readonly string[] = [`<${NUL}s${NUL}v${NUL}g`, `${NUL}<${NUL}s${NUL}v${NUL}g`];
+
+function hasSvgTag(text: string): boolean {
+  if (SVG_TAG.test(text)) return true;
+  const lower = text.toLowerCase();
+  return SVG_UTF16.some((pattern) => lower.includes(pattern));
+}
 
 const PICTURE_EXTENSIONS: ReadonlySet<string> = new Set([
   'jpg',
@@ -88,12 +97,12 @@ async function isIcon(source: ByteSource, head: Buffer): Promise<boolean> {
 async function containsSvg(source: ByteSource, head: Buffer): Promise<boolean> {
   if (head.length >= 2 && head.readUInt8(0) === 0x1f && head.readUInt8(1) === 0x8b) {
     const inflated = await inflatePrefix(head, INFLATE_LIMIT_BYTES);
-    return SVG_TAG.test(inflated.toString('latin1'));
+    return hasSvgTag(inflated.toString('latin1'));
   }
   for (let pos = 0; pos < source.size; pos += SCAN_CHUNK_BYTES) {
     const window = await source.read(pos, SCAN_CHUNK_BYTES + SCAN_OVERLAP_BYTES);
     if (window.length === 0) return false;
-    if (SVG_TAG.test(window.toString('latin1'))) return true;
+    if (hasSvgTag(window.toString('latin1'))) return true;
     if (window.length < SCAN_CHUNK_BYTES + SCAN_OVERLAP_BYTES) return false;
   }
   return false;

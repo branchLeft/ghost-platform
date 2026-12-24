@@ -82,7 +82,9 @@ export function buildQuery(
 }
 
 export function sha256Hex(body: string | Buffer): string {
-  return createHash('sha256').update(body, typeof body === 'string' ? 'utf8' : undefined).digest('hex');
+  return createHash('sha256')
+    .update(body, typeof body === 'string' ? 'utf8' : undefined)
+    .digest('hex');
 }
 
 export interface SignedRequest {
