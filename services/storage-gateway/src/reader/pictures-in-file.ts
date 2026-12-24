@@ -10,8 +10,11 @@ import type { Print } from '../pictures/prints.js';
  * one is fingerprinted, and a picture the reader cannot read is the file's refusal.
  *
  * Bytes after the last picture that do not begin like a picture are not part of
- * any picture (a video after a still, padding) and are left alone. Bytes that do
- * begin like one are a picture: if they cannot be read, the whole file is refused.
+ * any picture (a video after a still, padding) and are left alone. A later start
+ * that begins a readable picture header (a kind the reader reads) is a picture of
+ * the file: if it does not end in a fingerprint of its own (damaged, animated, too
+ * large, whatever the reason), the whole file is refused. Never "not readable, so
+ * ignore": a second picture must not be able to hide behind a broken one.
  */
 
 /** Most pictures one file may hold. Above it the file is refused, never cut. */
@@ -36,6 +39,61 @@ export type PictureAnswer =
 export type FileAnswer =
   | { readonly ok: true; readonly prints: readonly Print[] }
   | { readonly ok: false; readonly reason: 'not-an-image' | 'unreadable' | 'too-many' };
+
+/**
+ * The JPEG markers that may follow FF D8 FF: APPn, DQT, DHT, SOF0-2, DRI, COM. Compressed data
+ * can hold the three bytes by chance; a start followed by any other byte is no JPEG header.
+ */
+function isJpegMarker(marker: number): boolean {
+  return (
+    (marker >= 0xe0 && marker <= 0xef) ||
+    marker === 0xdb ||
+    marker === 0xc4 ||
+    marker === 0xdd ||
+    marker === 0xfe ||
+    (marker >= 0xc0 && marker <= 0xc2)
+  );
+}
+
+/**
+ * Whether the JPEG signature at `offset` begins a JPEG header: marker segments, each with a known
+ * marker and a sane length, up to the start of scan. A header cut short by the end of the file is
+ * still a picture (a damaged one, to be refused); bytes that merely hold FF D8 FF then fail the chain.
+ */
+function jpegHeaderIsPicture(bytes: Buffer, offset: number): boolean {
+  const MAX_SEGMENTS = 64;
+  let pos = offset + 2;
+  let segments = 0;
+  for (;;) {
+    if (pos + 2 > bytes.length) return true; // the file ends inside the header
+    if (bytes[pos] !== 0xff) return false;
+    const marker = bytes[pos + 1] ?? 0;
+    if (marker === 0xff) {
+      pos += 1;
+      continue;
+    }
+    if (marker === SOS) return segments >= 1;
+    if (!isJpegMarker(marker)) return false;
+    if (pos + 4 > bytes.length) return true; // cut short inside the segment's length
+    const length = bytes.readUInt16BE(pos + 2);
+    if (length < 2) return false;
+    pos += 2 + length;
+    segments += 1;
+    if (segments >= MAX_SEGMENTS) return true;
+  }
+}
+
+/**
+ * The readable kind of a picture header that begins at `offset`, or undefined when the bytes
+ * there are no readable header (none of the kinds the reader reads, or a JPEG signature whose
+ * marker chain is not a JPEG's).
+ */
+function readableHeaderKind(bytes: Buffer, offset: number): string | undefined {
+  const kind = recognisedImageKind(bytes.subarray(offset, offset + HEAD_BYTES));
+  if (kind === null || !READABLE_KINDS.has(kind)) return undefined;
+  if (kind === 'jpeg' && !jpegHeaderIsPicture(bytes, offset)) return undefined;
+  return kind;
+}
 
 /** The byte patterns a picture of an accepted format begins with. A start is only a candidate; it counts once it opens. */
 const START_PATTERNS: readonly Buffer[] = [
@@ -72,7 +130,10 @@ export async function fingerprintEveryPicture(
   const found = new Map<number, readonly Print[]>();
   let total = 0;
 
-  const first = await openAt(bytes, 0);
+  const firstKind = recognisedImageKind(bytes.subarray(0, HEAD_BYTES));
+  const first = firstKind !== null && READABLE_KINDS.has(firstKind)
+    ? await openAt(bytes, 0, firstKind)
+    : undefined;
   if (first === undefined) {
     const kind = recognisedImageKind(bytes.subarray(0, HEAD_BYTES));
     return { ok: false, reason: kind === null ? 'not-an-image' : 'unreadable' };
@@ -95,12 +156,15 @@ export async function fingerprintEveryPicture(
   }
   for (const offset of [...starts].sort((x, y) => x - y)) {
     if (offset <= 0 || offset >= bytes.length) continue;
-    const picture = await openAt(bytes, offset);
-    if (picture === undefined) continue; // no picture here: passed over
+    const kind = readableHeaderKind(bytes, offset);
+    if (kind === undefined) continue; // no readable header here: no picture, passed over
+    // A readable header is a picture of the file: it must end in a fingerprint, or the file is refused.
+    const picture = await openAt(bytes, offset, kind);
+    if (picture === undefined) return { ok: false, reason: 'unreadable' };
     const answer = await one(bytes.subarray(offset, offset + picture.length));
     if (!answer.ok) {
       if (answer.reason === 'too-many-frames') return { ok: false, reason: 'too-many' };
-      continue; // a start that does not read as a picture is passed over
+      return { ok: false, reason: 'unreadable' };
     }
     found.set(offset, answer.prints);
     total += answer.prints.length;
@@ -116,10 +180,9 @@ export async function fingerprintEveryPicture(
 /** The picture that begins at `offset` and where it ends, or undefined when it does not open as one of the readable kinds. */
 async function openAt(
   bytes: Buffer,
-  offset: number
+  offset: number,
+  kind: string
 ): Promise<{ kind: string; length: number } | undefined> {
-  const kind = recognisedImageKind(bytes.subarray(offset, offset + HEAD_BYTES));
-  if (kind === null || !READABLE_KINDS.has(kind)) return undefined;
   const length = await pictureEnd(kind as RasterKind, memorySource(bytes.subarray(offset)));
   return length === undefined ? undefined : { kind, length };
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { crc32 } from 'node:zlib';
 import {
   fingerprintEveryPicture,
   mpfListedOffsets,
@@ -125,16 +126,20 @@ describe('every picture in a file gets a print', () => {
     expect(result).toEqual({ ok: true, prints: [{ hash: `H${jpeg.length}`, quality: 1 }] });
   });
 
-  it('passes over bytes behind a picture that begin like a picture and do not open as one', async () => {
+  it('refuses the file when bytes behind a picture begin like a picture and do not open as one', async () => {
     const broken = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x00, 0x01]);
-    const result = await walk(Buffer.concat([bytes.jpeg(), broken]));
-    expect(result.ok && result.prints.length).toBe(1);
+    expect(await walk(Buffer.concat([bytes.jpeg(), broken]))).toEqual({
+      ok: false,
+      reason: 'unreadable',
+    });
   });
 
-  it('passes over a JPEG behind a PNG that is cut short: it does not open', async () => {
+  it('refuses the file when a JPEG behind a PNG is cut short: it does not open', async () => {
     const cut = bytes.jpeg().subarray(0, 40);
-    const result = await walk(Buffer.concat([bytes.png(), cut]));
-    expect(result.ok && result.prints.length).toBe(1);
+    expect(await walk(Buffer.concat([bytes.png(), cut]))).toEqual({
+      ok: false,
+      reason: 'unreadable',
+    });
   });
 
   it('passes over an MPF entry that names bytes which are not a picture', async () => {
@@ -206,21 +211,18 @@ describe('every start of a picture after the first is found, wherever the gap is
     expect(result.ok).toBe(true);
   });
 
-  it('finds a third picture behind a second start that does not open', async () => {
+  it('refuses the file when a second start does not open, even with a third picture behind it', async () => {
     const first = bytes.jpeg();
-    const broken = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x41, 0x42, 0x43]);
+    // A JPEG whose header parses but whose end is missing: a damaged picture, not a stray signature.
+    const broken = bytes.jpeg().subarray(0, -2);
     const third = bytes.png();
-    const result = await walk(Buffer.concat([first, gap(3), broken, third]));
-    expect(result).toEqual({
-      ok: true,
-      prints: [
-        { hash: `H${first.length}`, quality: 1 },
-        { hash: `H${third.length}`, quality: 1 },
-      ],
+    expect(await walk(Buffer.concat([first, gap(3), broken, third]))).toEqual({
+      ok: false,
+      reason: 'unreadable',
     });
   });
 
-  it('finds a third picture behind a second start the reader refuses as unreadable', async () => {
+  it('refuses the file when a second picture is refused as unreadable, even with a third behind it', async () => {
     const first = bytes.jpeg();
     const second = bytes.png();
     const third = bytes.gif(1);
@@ -228,17 +230,9 @@ describe('every start of a picture after the first is found, wherever the gap is
       picture.length === second.length
         ? { ok: false, reason: 'unreadable' }
         : { ok: true, prints: [{ hash: `H${picture.length}`, quality: 1 }] };
-    const result = await fingerprintEveryPicture(
-      Buffer.concat([first, second, third]),
-      refuseSecond
-    );
-    expect(result).toEqual({
-      ok: true,
-      prints: [
-        { hash: `H${first.length}`, quality: 1 },
-        { hash: `H${third.length}`, quality: 1 },
-      ],
-    });
+    expect(
+      await fingerprintEveryPicture(Buffer.concat([first, second, third]), refuseSecond)
+    ).toEqual({ ok: false, reason: 'unreadable' });
   });
 
   it('fingerprints the thumbnail a JPEG carries in its metadata, as a picture of its own', async () => {
@@ -250,5 +244,108 @@ describe('every start of a picture after the first is found, wherever the gap is
     const result = await walk(outer);
     expect(seen).toEqual([outer.length, thumb.length]);
     expect(result.ok).toBe(true);
+  });
+});
+
+/** An animated PNG: the same picture with an acTL chunk, so the reader's structure walk does not take it. */
+function animatedPng(): Buffer {
+  const base = bytes.png();
+  const body = Buffer.concat([Buffer.from('acTL', 'latin1'), be32(2), be32(0)]);
+  const acTL = Buffer.concat([be32(8), body, be32(crc32(body))]);
+  const at = base.indexOf(Buffer.from('IDAT', 'latin1')) - 4;
+  return Buffer.concat([base.subarray(0, at), acTL, base.subarray(at)]);
+}
+function be32(n: number): Buffer {
+  const b = Buffer.alloc(4);
+  b.writeUInt32BE(n, 0);
+  return b;
+}
+
+describe('a later picture that does not end in a fingerprint refuses the whole file', () => {
+  const gap = (n: number): Buffer => Buffer.alloc(n, 0x00);
+  const refuseLength = (length: number) =>
+    async (picture: Buffer): Promise<PictureAnswer> =>
+      picture.length === length
+        ? { ok: false, reason: 'unreadable' }
+        : { ok: true, prints: [{ hash: `H${picture.length}`, quality: 1 }] };
+
+  // Each second picture is one that begins like a picture of a kind the reader knows and does not
+  // end in a fingerprint: damaged (cut short), animated, or too large for the reader's pixel limit.
+  const broken: [string, () => { second: Buffer; refuse?: (p: Buffer) => Promise<PictureAnswer> }][] = [
+    ['a JPEG missing its last 2 bytes', () => ({ second: bytes.jpeg().subarray(0, -2) })],
+    ['an animated PNG', () => ({ second: animatedPng() })],
+    ['a 101-megapixel JPEG', () => {
+      const second = bytes.jpeg();
+      return { second, refuse: refuseLength(second.length) };
+    }],
+    ['a PNG missing its last 2 bytes', () => ({ second: bytes.png().subarray(0, -2) })],
+    ['a GIF missing its last 2 bytes', () => ({ second: bytes.gif(1).subarray(0, -2) })],
+    ['a WebP missing its last 2 bytes', () => ({ second: bytes.webp().subarray(0, -2) })],
+  ];
+
+  it.each([
+    ['directly behind', 0],
+    ['1 byte between', 1],
+    ['100 bytes between', 100],
+    ['100,000 bytes between', 100_000],
+  ])('refuses a JPEG first, %s', async (_gapName, n) => {
+    for (const [, make] of broken) {
+      const { second, refuse } = make();
+      const file = Buffer.concat([bytes.jpeg(), gap(n), second]);
+      const result = refuse === undefined
+        ? await fingerprintEveryPicture(file, stand)
+        : await fingerprintEveryPicture(file, refuse);
+      expect(result, `second picture: ${String(n)} bytes between`).toEqual({
+        ok: false,
+        reason: 'unreadable',
+      });
+    }
+  });
+
+  it.each([
+    ['directly behind', 0],
+    ['1 byte between', 1],
+    ['100 bytes between', 100],
+    ['100,000 bytes between', 100_000],
+  ])('refuses a PNG first, %s', async (_gapName, n) => {
+    for (const [, make] of broken) {
+      const { second, refuse } = make();
+      const file = Buffer.concat([bytes.png(), gap(n), second]);
+      const result = refuse === undefined
+        ? await fingerprintEveryPicture(file, stand)
+        : await fingerprintEveryPicture(file, refuse);
+      expect(result, `second picture: ${String(n)} bytes between`).toEqual({
+        ok: false,
+        reason: 'unreadable',
+      });
+    }
+  });
+
+  it('refuses a broken second picture of each kind behind a GIF and behind a WebP', async () => {
+    for (const first of [bytes.gif(1), bytes.webp()]) {
+      for (const [, make] of broken) {
+        const { second, refuse } = make();
+        const file = Buffer.concat([first, gap(1), second]);
+        const result = refuse === undefined
+          ? await fingerprintEveryPicture(file, stand)
+          : await fingerprintEveryPicture(file, refuse);
+        expect(result).toEqual({ ok: false, reason: 'unreadable' });
+      }
+    }
+  });
+
+  it('does not refuse bytes that carry the JPEG signature without a JPEG marker after it', async () => {
+    // Compressed data can hold FF D8 FF by chance; a JPEG marker after it is what makes a start a picture.
+    const chance = Buffer.from([0xff, 0xd8, 0xff, 0x00, 0x11, 0x22, 0x33, 0x44]);
+    const jpeg = bytes.jpeg();
+    const result = await walk(Buffer.concat([jpeg, chance]));
+    expect(result).toEqual({ ok: true, prints: [{ hash: `H${jpeg.length}`, quality: 1 }] });
+  });
+
+  it('does not refuse a whole picture behind a picture of another kind with the signature bytes inside its data', async () => {
+    const png = bytes.png();
+    const chance = Buffer.concat([png, Buffer.from([0xff, 0xd8, 0xff, 0x00])]);
+    const result = await walk(chance);
+    expect(result).toEqual({ ok: true, prints: [{ hash: `H${png.length}`, quality: 1 }] });
   });
 });
