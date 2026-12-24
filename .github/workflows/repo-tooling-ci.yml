@@ -203,6 +203,16 @@ jobs:
       - name: CSP checkout gate runner tests
         run: python3 -m unittest discover -s csp/gate -p 'test_*.py' -v
 
+      # The customer content policy's checker (csp/customer-policy/): the header must
+      # match its script list, and the checker is typed (mypy strict) and tested. The
+      # image check itself runs in build.yml, where the image is built.
+      - name: Customer content policy tests and type check
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary :all: mypy==2.4.1
+          python3 -m mypy --strict csp/customer-policy/customer_policy.py csp/customer-policy/test_customer_policy.py
+          python3 -m unittest discover -s csp/customer-policy -p 'test_*.py' -v
+          python3 -I csp/customer-policy/customer_policy.py render --check
+
       # The magic-link gate's TypeScript (csp/proof/*.ts: the browser capture, the
       # mail-link reader, the widget-address printer): type-checked, then the mail
       # reader's tests. Needs render-core built (the step above) for its types. The
