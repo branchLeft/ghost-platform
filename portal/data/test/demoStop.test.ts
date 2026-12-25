@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SLOT_COUNT } from '../src/demoStates.js';
 import { ProspectDb } from '../src/prospect/index.js';
 import { ProvisionerDb } from '../src/provisioner/index.js';
 import { demoStopRequest, demoStateEvent } from '../src/schema.js';
@@ -14,7 +15,13 @@ import { createFixture, type Fixture } from './helpers.js';
 let fx: Fixture;
 let prospect: ProspectDb;
 let provisioner: ProvisionerDb;
-let nextSlot = 1;
+/** Cycles through the valid slots (0..SLOT_COUNT-1); demo_slot_binding bounds slot to 0-5. */
+let nextSlot = 0;
+function takeSlot(): number {
+  const slot = nextSlot;
+  nextSlot = (nextSlot + 1) % SLOT_COUNT;
+  return slot;
+}
 
 beforeAll(async () => {
   fx = await createFixture();
@@ -38,8 +45,7 @@ async function liveDemo(): Promise<{ demoId: string; slot: number }> {
     consentWording: 'CONSENT_CONTACT_WORDING',
     explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
   });
-  const slot = nextSlot;
-  nextSlot += 1;
+  const slot = takeSlot();
   await provisioner.beginDemo(demoId);
   await provisioner.transition(demoId, 'CLAIMED');
   await provisioner.allocateHostname(demoId);
@@ -101,8 +107,7 @@ describe('the stop claim before any reset', () => {
       consentWording: 'CONSENT_CONTACT_WORDING',
       explainerWording: 'SIGN_IN_LIMITATION_EXPLAINER',
     });
-    const slot = nextSlot;
-    nextSlot += 1;
+    const slot = takeSlot();
     await provisioner.beginDemo(demoId);
     await provisioner.transition(demoId, 'CLAIMED');
     await provisioner.allocateHostname(demoId);
