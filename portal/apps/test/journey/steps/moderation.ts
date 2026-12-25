@@ -116,9 +116,9 @@ export const moderationSaved: JourneyStep = {
 export const moderationForDemo: JourneyStep = {
   id: 'moderation-demo',
   actor: 'tenant',
-  go: async ({ pages }) => {
-    await pages.tenant.getByRole('link', { name: 'NAV_MODERATION', exact: true }).click();
-    await pages.tenant.waitForURL(/\/moderation$/);
+  // A trial's navigation does not offer moderation, so the slot's page is reached by its address.
+  go: async ({ pages, portalOrigin }) => {
+    await pages.tenant.goto(`${portalOrigin}/moderation`);
   },
   expect: ['MODERATION_TITLE', 'DEMO_NO_MODERATION_SETTINGS'],
   forbid: ['FLOOR_HEADING', 'COMMENT_HEADING', 'ARTICLE_HEADING', 'SAVE_SETTINGS', 'MEDIA_HASH'],
