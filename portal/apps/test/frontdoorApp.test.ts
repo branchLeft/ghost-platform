@@ -42,6 +42,7 @@ function options(
 ): FrontDoorOptions {
   return {
     publicOrigin,
+    allowPlaceholderCopy: true,
     session: () => session(),
     demo: {
       submit: (input) => {

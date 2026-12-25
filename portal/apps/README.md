@@ -656,6 +656,11 @@ place the slots become markup, so no screen can show a slot by forgetting one. T
 screen around the block is unchanged. At start the process writes one stderr line,
 `portal.copy_withheld`, naming each withheld slot and no value.
 
+The front door applies the same variable (`PORTAL_ALLOW_PLACEHOLDER_COPY`, on the front
+door's process). Every page is checked as it leaves: one with an unfilled slot is refused
+(404, or 401 for a signed-out caller on a form), `/healthz` still answers 200, and the first
+refusal logs `frontdoor.copy_withheld` once with the slot names and no value.
+
 A ring under inspection can ask to see the placeholders: `PORTAL_ALLOW_PLACEHOLDER_COPY=1`
 (`0` or unset is off; any other value stops the process). Set it only where nobody
 who is paying signs in. The browser journey sets it, so its screenshots of

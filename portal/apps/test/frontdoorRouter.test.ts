@@ -34,6 +34,7 @@ function exchange(payload: string): Promise<{ status: number; body: string }> {
 beforeAll(async () => {
   const frontDoor = createFrontDoor({
     publicOrigin: PUBLIC_ORIGIN,
+    allowPlaceholderCopy: true,
     session: () => Promise.resolve(undefined),
     demo: {
       submit: () => Promise.resolve({ demoId: 'unused' }),

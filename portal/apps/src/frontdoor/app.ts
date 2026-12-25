@@ -8,6 +8,7 @@ import { handleEnd, type EndPorts } from './endRoute.js';
 import { handleProvision, type ProvisionPorts } from './provisionRoute.js';
 import { handleSignup, type SignupPorts } from './signupRoute.js';
 import type { LogoCheckOptions } from './logoCheck.js';
+import { unfilledSlots } from './placeholderGuard.js';
 
 /**
  * The front door's HTTP surface: six paths, one origin check on every post,
@@ -34,6 +35,11 @@ export interface FrontDoorOptions {
   readonly wait?: AccountDeps['wait'] | undefined;
   readonly choices: DemoRequestChoices;
   readonly logo: LogoCheckOptions;
+  /**
+   * Set by `PORTAL_ALLOW_PLACEHOLDER_COPY=1`, for a ring under inspection. Otherwise a page
+   * with an unfilled placeholder is never sent: it is refused, and the slot names are logged once.
+   */
+  readonly allowPlaceholderCopy?: boolean;
   /** Receives one line per swallowed error: the step and the error's name only. */
   readonly onError?: (line: string) => void;
 }
@@ -82,6 +88,14 @@ export function createFrontDoor(options: FrontDoorOptions) {
     } catch {
       // Logging must not change an answer.
     }
+  };
+
+  // The slot names are logged once per process, and only the names.
+  let loggedWithheld = false;
+  const withheld = (slots: readonly string[]): void => {
+    if (loggedWithheld || options.onError === undefined) return;
+    loggedWithheld = true;
+    options.onError(JSON.stringify({ event: 'frontdoor.copy_withheld', slots }));
   };
 
   return async function frontDoor(
@@ -171,9 +185,7 @@ export function createFrontDoor(options: FrontDoorOptions) {
                   },
                   { ports: options.demo, choices: options.choices, logo: options.logo }
                 );
-      return send(
-        response,
-        result.status,
+      const page =
         result.body === ''
           ? ''
           : renderPage({
@@ -181,8 +193,16 @@ export function createFrontDoor(options: FrontDoorOptions) {
               nav: [],
               signOutLabel: 'Log out',
               body: result.body,
-            })
-      );
+            });
+      const slots = unfilledSlots(page);
+      if (slots.length > 0 && options.allowPlaceholderCopy !== true) {
+        withheld(slots);
+        // A signed-out caller keeps its 401; every other refusal is a 404, never a 5xx.
+        return result.status === 401
+          ? send(response, 401, 'UNAUTHORIZED')
+          : send(response, 404, 'NOT_FOUND');
+      }
+      return send(response, result.status, page);
     } catch (error) {
       report('route', error);
       return send(response, 500, 'FAILED');

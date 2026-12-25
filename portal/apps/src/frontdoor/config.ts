@@ -24,6 +24,15 @@ export interface FrontDoorConfig {
   /** Whether an address, in lower case, may ask for an account. */
   readonly acceptsAccount: (address: string) => boolean;
   readonly port: number;
+  /** Set by `PORTAL_ALLOW_PLACEHOLDER_COPY=1`; otherwise a page with an unfilled placeholder is refused. */
+  readonly allowPlaceholderCopy: boolean;
+}
+
+/** Off unless the variable is exactly `1`; `0`, empty and unset are off, anything else stops the process. */
+export function parseAllowPlaceholderCopy(value: string | undefined): boolean {
+  if (value === undefined || value === '' || value === '0') return false;
+  if (value === '1') return true;
+  throw new ConfigError('PORTAL_ALLOW_PLACEHOLDER_COPY must be 1 or 0');
 }
 
 /**
@@ -63,5 +72,6 @@ export function loadFrontDoorConfig(
     databaseUrl: read(requireEnv(env, 'FRONTDOOR_DATABASE_URL_FILE')).trim(),
     acceptsAccount: parseAccepted(env, read),
     port: parsePort(env['PORT'], 8082),
+    allowPlaceholderCopy: parseAllowPlaceholderCopy(env['PORTAL_ALLOW_PLACEHOLDER_COPY']),
   };
 }
