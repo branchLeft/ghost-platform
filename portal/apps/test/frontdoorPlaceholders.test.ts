@@ -1,15 +1,25 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createFrontDoor, type FrontDoorOptions, type FrontDoorSession } from '../src/frontdoor/app.js';
+import {
+  createFrontDoor,
+  type FrontDoorOptions,
+  type FrontDoorSession,
+} from '../src/frontdoor/app.js';
 import { parseAllowPlaceholderCopy } from '../src/frontdoor/config.js';
 import { unfilledSlots } from '../src/frontdoor/placeholderGuard.js';
 
 // Every front-door page a visitor can reach, walked signed in and signed out.
 const PAGES = ['/', '/request', '/provision', '/end', '/signup', '/account'];
-const SIGNED_IN: FrontDoorSession = { subject: 'subject-prospect', address: 'prospect@example.test' };
+const SIGNED_IN: FrontDoorSession = {
+  subject: 'subject-prospect',
+  address: 'prospect@example.test',
+};
 // Any port answers nothing, so each route renders its first page.
-const demo = new Proxy({}, { get: () => () => Promise.resolve(undefined) }) as unknown as FrontDoorOptions['demo'];
+const demo = new Proxy(
+  {},
+  { get: () => () => Promise.resolve(undefined) }
+) as unknown as FrontDoorOptions['demo'];
 
 interface Walk {
   readonly status: number;
@@ -61,7 +71,9 @@ describe('unfilled placeholders in front-door copy', () => {
     expect(parseAllowPlaceholderCopy(undefined)).toBe(false);
     expect(parseAllowPlaceholderCopy('0')).toBe(false);
     expect(parseAllowPlaceholderCopy('1')).toBe(true);
-    expect(() => parseAllowPlaceholderCopy('yes')).toThrow('PORTAL_ALLOW_PLACEHOLDER_COPY must be 1 or 0');
+    expect(() => parseAllowPlaceholderCopy('yes')).toThrow(
+      'PORTAL_ALLOW_PLACEHOLDER_COPY must be 1 or 0'
+    );
   });
 });
 
@@ -88,9 +100,9 @@ describe('the placeholder gate', () => {
     const withSlots = shown.filter((page) => unfilledSlots(page.body).length > 0);
     expect(withSlots.length).toBeGreaterThan(0);
     for (const page of withSlots) {
-      expect(refused.find((r) => r.path === page.path && r.signedIn === page.signedIn)?.status).toBe(
-        page.status === 401 ? 401 : 404
-      );
+      expect(
+        refused.find((r) => r.path === page.path && r.signedIn === page.signedIn)?.status
+      ).toBe(page.status === 401 ? 401 : 404);
     }
   });
 

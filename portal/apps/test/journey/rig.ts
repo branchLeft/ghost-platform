@@ -482,6 +482,8 @@ async function startContainerRig(target: Target, options: ContainerRigOptions): 
         FRONTDOOR_ISSUER_URL: idp.issuer,
         FRONTDOOR_OUTPUTS_FILE: outputs,
         FRONTDOOR_DATABASE_URL_FILE: prospectDatabase,
+        // The same ring switch as the tenant portal: a ring under inspection may show the placeholders.
+        ...(options.allowPlaceholderCopy === false ? {} : { PORTAL_ALLOW_PLACEHOLDER_COPY: '1' }),
       },
     };
     const portal = startApp(target, tenant);
