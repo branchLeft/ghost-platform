@@ -25,8 +25,10 @@ export type Verdict =
       readonly ok: true;
       readonly orgId: string;
       readonly subject: string;
-      /** The confirmed address, present only from `withConfirmedAddress`: no token carries one. */
+      /** The confirmed address, present only from `withConfirmedAddress` or `withOptionalIdentity`: no token carries one. */
       readonly address?: string;
+      /** The person's name as the sign-in service gives it, present only from `withOptionalIdentity`. */
+      readonly name?: string;
     }
   | { readonly ok: false; readonly reason: string };
 
