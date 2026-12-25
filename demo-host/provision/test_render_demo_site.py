@@ -1729,7 +1729,7 @@ class _LiveFrontDoor:
         deadline = time.monotonic() + 60
         while True:
             try:
-                if cls._send("GET", "/start")[0] == 200:
+                if cls._send("GET", "/start")[0] == 302:
                     return
             except OSError:
                 pass
