@@ -216,7 +216,8 @@ export async function runRolloutOnly(
     readonly settings: RolloutSettings;
   },
   ports: RolloutPorts,
-  write: (line: string) => void
+  write: (line: string) => void,
+  writeMetrics?: (text: string) => void
 ): Promise<RolloutResult> {
   let result: RolloutResult;
   try {
@@ -226,6 +227,7 @@ export async function runRolloutOnly(
     result = { state: 'stopped', reason, site: null, moved: 0, skipped: [], release: null };
   }
   write(stateLine(result));
+  writeMetrics?.(rolloutMetricText(result, input.now / 1000));
   return result;
 }
 

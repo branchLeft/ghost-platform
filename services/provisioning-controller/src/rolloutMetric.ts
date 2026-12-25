@@ -1,3 +1,4 @@
+import { renameSync, writeFileSync } from 'node:fs';
 import type { RolloutResult } from './siteRollout.js';
 
 /**
@@ -20,4 +21,14 @@ export function rolloutMetricText(result: RolloutResult, nowSeconds: number): st
     );
   }
   return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Writes the textfile atomically: the body goes to a sibling temporary file, which is then renamed
+ * over the target, so node_exporter never reads half a file. A failed write throws to the caller.
+ */
+export function writeRolloutMetricsFile(path: string, text: string): void {
+  const temporary = `${path}.tmp`;
+  writeFileSync(temporary, text, { mode: 0o644 });
+  renameSync(temporary, path);
 }

@@ -52,6 +52,7 @@ import type { PromotionConfig } from './promotionConfig.js';
 import { PromotionStoreError } from './promotionStores.js';
 import { BrokerAddressError } from './brokerDrainClient.js';
 import type { RolloutConfig } from './rolloutConfig.js';
+import { writeRolloutMetricsFile } from './rolloutMetric.js';
 import {
   loadTrustedKeys,
   releaseRecordStartupProblems,
@@ -111,6 +112,8 @@ interface RolloutRun {
   readonly sites: readonly RolloutSite[];
   readonly settings: RolloutSettings;
   readonly ports: RolloutPorts;
+  /** Writes the pass's textfile, when the configuration names one. */
+  readonly writeMetrics?: (text: string) => void;
 }
 
 /**
@@ -134,9 +137,13 @@ async function rolloutRunFor(
   // A key file that cannot be read stops the rollout's pass with a reason; the controller goes on.
   const trustedKeys = await loadTrustedKeys(releaseRecord.trustedKeysFile).catch(() => undefined);
   const newest = newestReleaseFrom(proofs, trustedKeys ?? [], now);
+  const metricsFile = rollout.metricsFile;
   return {
     sites,
     settings: rolloutSettings(),
+    ...(metricsFile !== undefined && {
+      writeMetrics: (text: string) => writeRolloutMetricsFile(metricsFile, text),
+    }),
     ports: {
       host: sshRolloutHost(
         new SshEntryTransport(ssh, env),
@@ -360,7 +367,8 @@ async function rolloutOnly(configPath: string, io: CliIo): Promise<number> {
     await runRolloutOnly(
       { now: Date.now(), sites: run.sites, settings: run.settings },
       run.ports,
-      io.stderr
+      io.stderr,
+      run.writeMetrics
     );
     return EXIT.complete;
   } catch (e) {
@@ -522,7 +530,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       await runLoggedRolloutPass(
         { now: Date.now(), sites: rollout.sites, settings: rollout.settings },
         rollout.ports,
-        io.stderr
+        io.stderr,
+        rollout.writeMetrics
       );
     } else if (rolloutSettingsProblem && result.status === 'complete') {
       io.stderr(stateLine(STOPPED_SETTINGS));
