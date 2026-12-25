@@ -91,6 +91,40 @@ def read_first_held(path: Path, version: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def predicate_version(predicate: dict[str, Any]) -> str:
+    """Return the release tag a predicate is about, refusing anything that is not one."""
+    version = predicate.get("version")
+    if not isinstance(version, str) or not _is_release_tag(version):
+        raise PredicateError("version must be a plain release tag")
+    return version
+
+
+def standing_hold(text: str) -> tuple[str, int] | None:
+    """Return (version, first-held time) of the hold a gauge file records, or None."""
+    match = re.search(rf'^{re.escape(TIMESTAMP_METRIC)}\{{version="([^"]+)"\}} (\d+)$', text, re.M)
+    if match is None:
+        return None
+    return match.group(1), int(match.group(2))
+
+
+def promotes(held: str, promoted: str) -> bool:
+    """True when a promotion of `promoted` clears a hold on `held`: the same version or a newer one."""
+    return _version_key(promoted) >= _version_key(held)
+
+
+def _version_key(tag: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in tag[1:].split("."))
+
+
+def _read_text(path: Path | None) -> str | None:
+    if path is None:
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
 def _is_release_tag(value: str) -> bool:
     return re.match(VERSION_RE, value) is not None
 
@@ -146,6 +180,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::cannot read the promotion predicate: {error}", file=sys.stderr)
         return 1
     now = args.now if args.now is not None else int(time.time())
+    if hold is None:
+        # A fast-path predicate clears the gauge only when it promotes the held version, or a newer one.
+        # Any other run leaves the standing hold exactly as it is, first-held time included.
+        standing_text = _read_text(args.previous)
+        standing = standing_hold(standing_text) if standing_text is not None else None
+        try:
+            promoted = predicate_version(predicate)
+        except PredicateError as error:
+            print(f"::error::cannot read the promotion predicate: {error}", file=sys.stderr)
+            return 1
+        if standing is not None and not promotes(standing[0], promoted):
+            args.out.write_text(standing_text or "", encoding="utf-8")
+            print(f"HOLD kept {standing[0]} (promotion of {promoted} does not clear it)")
+            return 0
     first_held = None
     if hold is not None and args.previous is not None:
         first_held = read_first_held(args.previous, hold.version)

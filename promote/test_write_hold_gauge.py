@@ -113,6 +113,70 @@ class HoldGaugeTest(unittest.TestCase):
             self.assertEqual(main(["--predicate", str(base / "predicate.json"), "--out", str(later), "--now", "700", "--previous", str(cleared)]), 0)
             self.assertIn(f"{TIMESTAMP_METRIC}{{version=\"v6.85.0\"}} 700", later.read_text(encoding="utf-8"))
 
+    def _run(self, tmp: Path, predicate: dict[str, Any], out: Path, previous: Path | None, now: str) -> int:
+        predicate_path = tmp / f"predicate-{now}.json"
+        predicate_path.write_text(json.dumps(predicate), encoding="utf-8")
+        args = ["--predicate", str(predicate_path), "--out", str(out), "--now", now]
+        if previous is not None:
+            args += ["--previous", str(previous)]
+        return main(args)
+
+    def _fast(self, version: str) -> dict[str, Any]:
+        return consent_predicate(version=version, route="fast-path", refusals=[])
+
+    def test_fast_path_for_a_different_older_version_leaves_the_hold(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            held = self._held_once(base, "v6.85.0", "100", None)
+            before = held.read_text(encoding="utf-8")
+            out = base / "after.prom"
+            self.assertEqual(self._run(base, self._fast("v6.84.0"), out, held, "500"), 0)
+            self.assertEqual(out.read_text(encoding="utf-8"), before)
+            self.assertIn(f"{TIMESTAMP_METRIC}{{version=\"v6.85.0\"}} 100", out.read_text(encoding="utf-8"))
+
+    def test_fast_path_for_an_unrelated_version_leaves_the_hold(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            held = self._held_once(base, "v6.85.0", "100", None)
+            before = held.read_text(encoding="utf-8")
+            out = base / "after.prom"
+            self.assertEqual(self._run(base, self._fast("v6.83.1"), out, held, "500"), 0)
+            self.assertEqual(out.read_text(encoding="utf-8"), before)
+
+    def test_fast_path_for_the_held_version_clears_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            held = self._held_once(base, "v6.85.0", "100", None)
+            out = base / "after.prom"
+            self.assertEqual(self._run(base, self._fast("v6.85.0"), out, held, "500"), 0)
+            self.assertNotIn(HELD_METRIC + "{", out.read_text(encoding="utf-8"))
+            self.assertNotIn(TIMESTAMP_METRIC + "{", out.read_text(encoding="utf-8"))
+
+    def test_fast_path_for_a_newer_promoted_version_supersedes_the_hold(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            held = self._held_once(base, "v6.85.0", "100", None)
+            out = base / "after.prom"
+            self.assertEqual(self._run(base, self._fast("v6.86.0"), out, held, "500"), 0)
+            self.assertNotIn(HELD_METRIC + "{", out.read_text(encoding="utf-8"))
+
+    def test_newer_version_compares_numerically_not_as_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            held = self._held_once(base, "v6.85.0", "100", None)
+            out = base / "after.prom"
+            self.assertEqual(self._run(base, self._fast("v6.100.0"), out, held, "500"), 0)
+            self.assertNotIn(HELD_METRIC + "{", out.read_text(encoding="utf-8"))
+
+    def test_consent_for_another_version_restarts_the_clock_for_that_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            held = self._held_once(base, "v6.85.0", "100", None)
+            out = base / "after.prom"
+            self.assertEqual(self._run(base, consent_predicate(version="v6.86.0"), out, held, "500"), 0)
+            text = out.read_text(encoding="utf-8")
+            self.assertIn(f"{TIMESTAMP_METRIC}{{version=\"v6.86.0\"}} 500", text)
+
     def test_main_fails_on_unreadable_predicate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bad = Path(tmp) / "bad.json"
