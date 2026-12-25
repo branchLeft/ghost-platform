@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  ACCEPTED_IDENTITY_MAX_CHARS,
-  normaliseAcceptedClaim,
-} from '../src/acceptedIdentity.js';
+import { ACCEPTED_IDENTITY_MAX_CHARS, normaliseAcceptedClaim } from '../src/acceptedIdentity.js';
 
 describe('the name and address held with an acceptance', () => {
   it('keeps a plain value, trimmed', () => {

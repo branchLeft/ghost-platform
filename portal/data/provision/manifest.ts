@@ -2456,11 +2456,11 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
         lines: [
           `column accepted_name text notnull=false ${PLAIN}`,
           `column accepted_address text notnull=false ${PLAIN}`,
-          "constraint document_acceptance_accepted_address_shape CHECK (((accepted_address IS NULL) OR " +
-            "(((char_length(accepted_address) >= 1) AND (char_length(accepted_address) <= 200)) AND " +
+          'constraint document_acceptance_accepted_address_shape CHECK (((accepted_address IS NULL) OR ' +
+            '(((char_length(accepted_address) >= 1) AND (char_length(accepted_address) <= 200)) AND ' +
             "(accepted_address !~ '[[:cntrl:]]'::text))))",
-          "constraint document_acceptance_accepted_name_shape CHECK (((accepted_name IS NULL) OR " +
-            "(((char_length(accepted_name) >= 1) AND (char_length(accepted_name) <= 200)) AND " +
+          'constraint document_acceptance_accepted_name_shape CHECK (((accepted_name IS NULL) OR ' +
+            '(((char_length(accepted_name) >= 1) AND (char_length(accepted_name) <= 200)) AND ' +
             "(accepted_name !~ '[[:cntrl:]]'::text))))",
         ],
       },

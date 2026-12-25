@@ -4,7 +4,12 @@ import type { Verdict } from '../src/tokens.js';
 
 const ISSUER = 'https://id.example.test/';
 const PASSED: Verdict = { ok: true, orgId: 'org-1', subject: 'user-1' };
-const WHO = { sub: 'user-1', name: 'Ada Lovelace', email: 'ada@example.test', email_verified: true };
+const WHO = {
+  sub: 'user-1',
+  name: 'Ada Lovelace',
+  email: 'ada@example.test',
+  email_verified: true,
+};
 
 /** What the verifier says when the token check says `verdict` and the service answers `answer`. */
 async function asked(answer: typeof fetch, verdict: Verdict = PASSED): Promise<Verdict> {

@@ -6,7 +6,15 @@ import { documentAcceptance } from '../../data/src/schema.js';
 import { createFixture, ORG_A, ORG_B, type Fixture } from '../../data/test/helpers.js';
 import { createTenantPortal } from '../src/tenant/app.js';
 import { Browser, serve, type Running } from './browser.js';
-import { CLIENT_PORTAL, FakeIssuer, ISSUER, jwks, mint, PROJECT_ID, type TokenSpec } from './idp.js';
+import {
+  CLIENT_PORTAL,
+  FakeIssuer,
+  ISSUER,
+  jwks,
+  mint,
+  PROJECT_ID,
+  type TokenSpec,
+} from './idp.js';
 
 const at = (seconds: number): Date => new Date(seconds * 1000);
 const DAY = 86_400;
@@ -231,7 +239,14 @@ describe('a new version', () => {
 describe('the name and address held with an acceptance', () => {
   // The token, and what the sign-in service answers about the person when asked with it.
   const tokenWith = (org: string, subject: string, extra: Partial<TokenSpec>): string =>
-    mint({ org, client: CLIENT_PORTAL, role: 'tenant-admin', subject, exp: BASE + 200 * DAY, ...extra });
+    mint({
+      org,
+      client: CLIENT_PORTAL,
+      role: 'tenant-admin',
+      subject,
+      exp: BASE + 200 * DAY,
+      ...extra,
+    });
 
   async function signedInWith(org: string, subject: string, extra: Partial<TokenSpec>) {
     const browser = new Browser(app.origin);
@@ -256,7 +271,7 @@ describe('the name and address held with an acceptance', () => {
   // The error codes down a failure's chain: the driver's own code sits under the ORM's wrapper.
   function codesOf(failure: unknown): string[] {
     const codes: string[] = [];
-    for (let node: unknown = failure; node !== undefined && node !== null; ) {
+    for (let node: unknown = failure; node !== undefined && node !== null;) {
       const record = node as { code?: unknown; cause?: unknown };
       if (typeof record.code === 'string') codes.push(record.code);
       node = record.cause;
