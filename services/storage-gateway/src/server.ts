@@ -14,8 +14,16 @@ import {
 import type { TenantLimits } from './limits/index.js';
 import { createManagedListener, type ListenerOptions, type ManagedListener } from './listener.js';
 import { requestContext, type GatewayLog } from './logging.js';
+import { admitPicture } from './pictures/admit-picture.js';
+import { judgePrints } from './pictures/judge-prints.js';
+import type { FairPlaces } from './pictures/fair-places.js';
+import type { PrintsCheck } from './pictures/prints.js';
+import type { RefusalCounters } from './pictures/refusals.js';
+import type { ReaderCall } from './pictures/reader-client.js';
+import type { NoAnswerCounter } from './pictures/ask.js';
 import { refusal, refusalBody } from './refusal.js';
 import type { ReplayGuard } from './replay.js';
+import { contentTypeOf } from './kind-refusal.js';
 import { requestIdentity } from './sigv4-verifier.js';
 import { createUploadQueue, type Place } from './upload-queue.js';
 import type { Upstream, UpstreamAnswer } from './upstream.js';
@@ -32,6 +40,32 @@ export interface GatewayServerDeps {
    * signature verifies; then the smaller of this and the tenant's own ceiling applies.
    */
   readonly maxBodyBytes: number;
+  /**
+   * When true, a whole upload is judged from its bytes before it is forwarded:
+   * a PutObject that is not a picture the gateway can read is refused and
+   * never reaches storage. Off when absent, so the request path is unchanged.
+   */
+  readonly pictureCheck?: boolean;
+  /**
+   * Asks the picture reader (a separate program, reader-client.ts) for a
+   * picture's prints. Used only when pictureCheck is on; absent while it is on, every picture is refused.
+   */
+  readonly reader?: ReaderCall;
+  /**
+   * Decides on a picture's prints (the safety service's answer, in start.ts).
+   * Used only when pictureCheck is on; absent while it is on, every picture is refused.
+   */
+  readonly printsCheck?: PrintsCheck;
+  /** The time limit for one picture's whole check, in ms: reader, busy retries and safety questions. */
+  readonly pictureDeadlineMs?: number;
+  /** Reader requests that got no answer. */
+  readonly readerNoAnswer?: NoAnswerCounter;
+  /** Every picture refusal is counted here in its own kind. Read by the owner's page; holds no picture detail. */
+  readonly pictureCounts?: RefusalCounters;
+  /** The picture bytes held whole for judgement, shared fairly between customers (bytes, by size). */
+  readonly pictureGate?: FairPlaces;
+  /** The reader's places, shared fairly between customers. */
+  readonly pictureReaderPlaces?: FairPlaces;
   /** Most authenticated body-bearing requests at once; the next waits, then is answered 503 unread. */
   readonly maxConcurrentUploads: number;
   /**
@@ -62,6 +96,8 @@ export interface GatewayServerDeps {
 
 export const BODY_METHODS: ReadonlySet<string> = new Set(['PUT', 'POST', 'PATCH']);
 export const XML = { 'content-type': 'application/xml' } as const;
+/** One picture's whole check (reader, busy retries, safety questions) may take this long; past it the upload is refused. */
+export const DEFAULT_PICTURE_DEADLINE_MS = 60_000;
 const SIGNED_PREFIX = 'AWS4-HMAC-SHA256 ';
 
 /** The signature a request holds in the replay guard, once it has claimed one. */
@@ -205,6 +241,7 @@ export function createGatewayHandler(
         verifier: deps.verifier,
         credentials: deps.credentials,
         logger: deps.log,
+        kindGate: deps.pictureCheck === true,
       });
       // A refused request's body is never read, so the connection cannot be reused.
       if (!admitted.ok) return refuse(admitted.refusal.code, { closeAfter: expectsBody });
@@ -310,6 +347,9 @@ export function createGatewayHandler(
         const received = await receiveBody(guardedBody(req), {
           ceilingBytes: capBytes,
           spoolDir: deps.spoolDir,
+          ...(deps.pictureCheck === true
+            ? { kind: { name: route.key, contentType: contentTypeOf(request.headers) } }
+            : {}),
           ...(deps.spoolThresholdBytes === undefined
             ? {}
             : { thresholdBytes: deps.spoolThresholdBytes }),
@@ -342,6 +382,42 @@ export function createGatewayHandler(
           return outcome;
         }
         forwarded = { ...request, bodySha256: body.sha256 };
+
+        // Judged from the bytes before anything is sent on. The body is read
+        // from its own file in windows, never as one buffer.
+        if (deps.pictureCheck === true && route.operation === 'PutObject') {
+          const opened = await body.openSource();
+          let admitted: boolean;
+          try {
+            admitted = await admitPicture(opened.source, {
+              key: route.key,
+              contentType: req.headers['content-type'] ?? '',
+            });
+            // A picture the gateway does not take is counted as not-taken, as a match is.
+            if (!admitted) deps.pictureCounts?.count('not-taken');
+            // Judged while the source is still open: the reader and the check read it here.
+            if (admitted) {
+              admitted =
+                (await judgePrints(opened.source, {
+                  reader: deps.reader,
+                  check: deps.printsCheck,
+                  counts: deps.pictureCounts,
+                  readerNoAnswer: deps.readerNoAnswer,
+                  gate: deps.pictureGate,
+                  places: deps.pictureReaderPlaces,
+                  customer: tenant.folder,
+                  deadlineMs: deps.pictureDeadlineMs ?? DEFAULT_PICTURE_DEADLINE_MS,
+                  signal,
+                })) === 'clean';
+            }
+          } finally {
+            await opened.close();
+          }
+          if (!admitted) {
+            // No log line for a picture refusal: a line would pair a folder with a match. The counters are the record.
+            return refuse('picture-refused', { ...known, ...sized });
+          }
+        }
       }
 
       const answer = await deps.upstream.forward({

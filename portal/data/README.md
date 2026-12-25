@@ -756,8 +756,13 @@ slot and nobody is waiting (a demo holds one in a state from `CLAIMED` to
 the worker retires a failed demo's hostname only once its slot is free, so an
 unretired hostname on a `FAILED` demo is the record that the slot still needs a
 reset or a person), so a later request never passes an earlier one; a
-slot that frees while someone waits is for the front of the list, offered by a
-later step that is not built here (the move is `WAITING` to `CLAIMED`). The
+slot that frees while someone waits is for the front of the list:
+`ProvisionerDb.promoteWaiting` moves the longest-waiting request to `CLAIMED` for
+each free place, under the same advisory lock. The lifecycle worker runs it at
+the start of each pass, and the reaper runs it after each purge, so a cleared
+place is filled at once and a missed run mends itself at the next pass. A
+reserved test address is never queued, so a real person on the list is never
+passed by one. The
 decision is made under one advisory lock held to the end of the transaction, so
 simultaneous requests are decided one at a time and the seventh can never also
 take the sixth slot. A demo that is not at `VERIFIED`, or that has no recorded

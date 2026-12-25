@@ -2,8 +2,8 @@
   "cases": [
     {
       "case": "accepted",
-      "old": "ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e",
-      "new": "ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e",
+      "old": "ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb",
+      "new": "ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb",
       "expect": "0",
       "outcome": "accepted"
     },
@@ -11,6 +11,13 @@
       "case": "warned",
       "old": "ghost:6.55.0-alpine@sha256:de23ea18e09f1f6e94dd323c831c3821494fa054b7a55984a5bd0b817fcab918",
       "new": "ghost:6.69.0-alpine@sha256:db4c56c196d6d5ed8ef9c0e80012792c16c51d4c23adb1683279506f525212b5",
+      "expect": "0",
+      "outcome": "warned"
+    },
+    {
+      "case": "warned-6.78-to-6.85",
+      "old": "ghost:6.78.0-alpine@sha256:baa6dbff91a28ba36c526d1f6e761deb2efe3c238c630c3f318b62f258c2d76e",
+      "new": "ghost:6.85.0-alpine@sha256:da2b390ea846189117828a85531ce9720ae25823e179815c1e2dbe6241945ceb",
       "expect": "0",
       "outcome": "warned"
     }

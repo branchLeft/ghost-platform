@@ -34,8 +34,11 @@ demo1 takes a `docker save` tar through the broker and never pulls from GHCR.
 ## Endpoints
 
 - `GET`/`HEAD /__gate/verify` — the `forward_auth` target. `200` only when a
-  request cookie names the host's current slot and its current lease;
-  everything else, including any internal error, is a non-2xx.
+  request cookie names the host's current slot and its current lease, and that
+  `200` carries `X-Demo-Slot` with the slot the host name maps to in the slots
+  file (never a value the request sent). A host that names no slot, or a
+  missing slots file, answers `404`; every other refusal is `401`; any internal
+  error is `500`. All of these are non-2xx, which is all the edge admits on.
 - `GET`/`HEAD /__gate/jost.woff2` — the one font the gate's pages use, WOFF2,
   `Cache-Control: public, max-age=86400`. It is answered to a visitor with no
   passphrase, so the edge routes this path past `forward_auth` (the edge's
@@ -149,12 +152,19 @@ the file's permissions.
 }
 ```
 
-One entry per gated host. `slot` and `host` must each be unique across the
-file; `gate.kind` must be `"passphrase"` — a `"none"` gate reaching this
-service is a rendering mistake upstream, since every host sent here is gated
-by definition, and admitting on it would open the host rather than refuse
-it. The whole file is parsed or the whole file is refused: one malformed
-entry never leaves the others half-loaded. Capped at 256 KiB.
+One entry per gated host. `gate.kind` must be `"passphrase"` — a `"none"` gate
+reaching this service is a rendering mistake upstream, since every host sent
+here is gated by definition, and admitting on it would open the host rather
+than refuse it. Capped at 256 KiB.
+
+Each entry stands or falls alone. The file as a whole is refused only when it
+is not JSON or has no `slots` array (every trial is then refused). Within a
+valid file, an entry that is malformed (a bad host, slot or gate, an unknown
+key) is skipped, and so is every entry whose `host` or `slot` another valid
+entry also names: both members of a duplicate pair are refused, never one of
+them. The other entries are loaded. Each skip writes one log line giving the
+entry's index and the reason only; it never carries a host name, a slot or a
+hash. A file that does not exist names no host.
 
 ## The lease directory
 

@@ -50,6 +50,7 @@ import {
 } from '../demoLifecycle.js';
 import {
   claimedDemoIdsOldestFirst,
+  waitingDemoIdsOldestFirst,
   countDemosIn,
   countFailedHoldingSlot,
   dueSlotHolder,
@@ -512,6 +513,35 @@ export class ProvisionerDb {
    */
   claimedDemoIds(): Promise<string[]> {
     return this.run((tx) => claimedDemoIdsOldestFirst(tx));
+  }
+
+  /**
+   * Gives each free place to the longest-waiting request: moves the oldest
+   * WAITING demos to CLAIMED, one per free place, under the same advisory
+   * lock `admit` takes, so a place is never given twice and nobody waiting is
+   * passed by a request made later. A place is free when fewer than `places`
+   * (never more than `SLOT_COUNT`) demos hold one, counting a FAILED demo
+   * whose hostname is not yet retired. Returns the ids moved, oldest first.
+   * The term is not issued here: it starts when the demo enters PROVISIONING.
+   *
+   * @throws ConcurrentTransitionError
+   */
+  async promoteWaiting(places: number = SLOT_COUNT): Promise<string[]> {
+    return this.run(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
+      const holding =
+        (await countDemosIn(tx, SLOT_HOLDING_STATES)) + (await countFailedHoldingSlot(tx));
+      const free = Math.min(places, SLOT_COUNT) - holding;
+      if (free <= 0) return [];
+      const promoted: string[] = [];
+      for (const demoId of (await waitingDemoIdsOldestFirst(tx)).slice(0, free)) {
+        const latest = await this.latestOrThrow(tx, demoId);
+        assertTransitionAllowed({ state: latest.toState, origin: latest.fromState }, 'CLAIMED');
+        await this.append(tx, latest, 'CLAIMED', carried(tx, latest), 0);
+        promoted.push(demoId);
+      }
+      return promoted;
+    });
   }
 
   /**

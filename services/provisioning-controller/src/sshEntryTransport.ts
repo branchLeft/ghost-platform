@@ -92,6 +92,18 @@ export interface SshEntryConfig {
    * proof from this release-records bucket and sends it to the host). Absent, nothing is read.
    */
   readonly offlineAttestation?: AttestationStoreSettings;
+  /**
+   * The release-record reader's switch: present turns it on. The reader lists the release records
+   * through the storage in `store` and verifies each against the public keys in `trustedKeysFile`.
+   * Absent, nothing is read.
+   */
+  readonly releaseRecord?: ReleaseRecordSettings;
+}
+
+/** The `releaseRecord` section: the storage it reads and the file of trusted Ed25519 public keys. */
+export interface ReleaseRecordSettings {
+  readonly store: AttestationStoreSettings;
+  readonly trustedKeysFile: string;
 }
 
 export type SshTransportFailure =
@@ -146,6 +158,33 @@ const IMAGE_REFERENCE = /^[a-z0-9][a-z0-9./_-]{0,200}@sha256:[0-9a-f]{64}$/;
 const HOST = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
 /** Absolute, no space, no `%` (ssh expands it), no `=`, `,` or quote; made only of path-safe characters. */
 const SAFE_PATH = /^\/[A-Za-z0-9._@+/-]+$/;
+
+/** The names of what is wrong with a storage section (`endpoint`, `bucket`, `region`, `credentialsFile`). */
+export function invalidStoreSettings(value: unknown, name: string): string[] {
+  if (typeof value !== 'object' || value === null) return [name];
+  const o = value as Partial<Record<keyof AttestationStoreSettings, unknown>>;
+  const bad: string[] = [];
+  if (
+    typeof o.endpoint !== 'string' ||
+    !/^https:\/\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?$/.test(o.endpoint)
+  ) {
+    bad.push(`${name}.endpoint`);
+  }
+  if (typeof o.bucket !== 'string' || !/^[a-z0-9][a-z0-9.-]{2,62}$/.test(o.bucket)) {
+    bad.push(`${name}.bucket`);
+  }
+  if (typeof o.region !== 'string' || !/^[a-z0-9-]{2,32}$/.test(o.region)) {
+    bad.push(`${name}.region`);
+  }
+  if (
+    typeof o.credentialsFile !== 'string' ||
+    !SAFE_PATH.test(o.credentialsFile) ||
+    o.credentialsFile.split('/').includes('..')
+  ) {
+    bad.push(`${name}.credentialsFile`);
+  }
+  return bad;
+}
 const HOST_KEY_FAILURE =
   /host key verification failed|remote host identification has changed|no (?:\w+ )?host key is known/i;
 
@@ -211,27 +250,18 @@ export function invalidSshSettings(config: SshEntryConfig): string[] {
     bad.push('requireImageBeforeDeploy');
   }
   if (config.offlineAttestation !== undefined) {
-    const o = config.offlineAttestation;
-    if (typeof o !== 'object' || o === null) bad.push('offlineAttestation');
+    bad.push(...invalidStoreSettings(config.offlineAttestation, 'offlineAttestation'));
+  }
+  if (config.releaseRecord !== undefined) {
+    const r: unknown = config.releaseRecord;
+    if (typeof r !== 'object' || r === null) bad.push('releaseRecord');
     else {
-      if (
-        typeof o.endpoint !== 'string' ||
-        !/^https:\/\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?$/.test(o.endpoint)
-      ) {
-        bad.push('offlineAttestation.endpoint');
-      }
-      if (typeof o.bucket !== 'string' || !/^[a-z0-9][a-z0-9.-]{2,62}$/.test(o.bucket)) {
-        bad.push('offlineAttestation.bucket');
-      }
-      if (typeof o.region !== 'string' || !/^[a-z0-9-]{2,32}$/.test(o.region)) {
-        bad.push('offlineAttestation.region');
-      }
-      if (
-        typeof o.credentialsFile !== 'string' ||
-        !SAFE_PATH.test(o.credentialsFile) ||
-        o.credentialsFile.split('/').includes('..')
-      ) {
-        bad.push('offlineAttestation.credentialsFile');
+      const extra = Object.keys(r).filter((k) => k !== 'store' && k !== 'trustedKeysFile');
+      if (extra.length > 0) bad.push(`releaseRecord has unknown keys: ${extra.join(', ')}`);
+      bad.push(...invalidStoreSettings(config.releaseRecord.store, 'releaseRecord.store'));
+      const f = config.releaseRecord.trustedKeysFile as unknown;
+      if (typeof f !== 'string' || !SAFE_PATH.test(f) || f.split('/').includes('..')) {
+        bad.push('releaseRecord.trustedKeysFile');
       }
     }
   }

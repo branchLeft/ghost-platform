@@ -49,6 +49,9 @@ function store(): { store: Reaper.ReaperStore; writes: string[] } {
       async boundSlot() {
         return 2;
       },
+      async promoteWaiting() {
+        return [];
+      },
       async unbindSlot() {},
       async exclusive(work) {
         return work();
@@ -60,6 +63,7 @@ function store(): { store: Reaper.ReaperStore; writes: string[] } {
 async function sweep(module: typeof Reaper): Promise<string[]> {
   const { store: s, writes } = store();
   await module.sweepOnce({
+    places: 6,
     store: s,
     broker: { reset: async () => 'free' },
     slotOf: async () => SLOT,

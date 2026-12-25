@@ -184,7 +184,9 @@ async function verify(deps: GateDeps, req: IncomingMessage, res: ServerResponse)
 
   const host = hostOf(req);
   const gated = host === null ? undefined : (await deps.slots()).get(host);
-  if (!gated) return deny();
+  // An unknown host names no slot, so there is nothing to prompt for: a trial
+  // that has ended (or never was) answers 404, not the passphrase page.
+  if (!gated) return send(res, 404);
 
   const nowSeconds = Math.floor(deps.nowMs() / 1000);
   const claims = readGateCookies(req.headers.cookie)
@@ -198,7 +200,10 @@ async function verify(deps: GateDeps, req: IncomingMessage, res: ServerResponse)
   const current = await currentLease(deps, gated.slot);
   if (current === null || !claims.some((claim) => claim.lease === current.lease)) return deny();
 
-  send(res, 200);
+  // The slot is the one the host name maps to in the slots file -- never a
+  // value the request sent. A cookie made for another host's slot fails the
+  // claim check above, so it cannot reach this line with a different slot.
+  send(res, 200, '', { 'X-Demo-Slot': gated.slot });
   // After the response, never before it (F10's own ordering reason,
   // applied here): a crash between these two lines undercounts a real
   // admitted request rather than counting one Caddy never actually

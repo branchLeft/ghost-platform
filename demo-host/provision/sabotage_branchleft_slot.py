@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Sabotage proof for branchleft_slot: loosen one control at a time (the mount-point
-refusal, the reset's stopped-unit ruling, the reset's held-evidence check, the volumes `start` creates, the tag `load` gives a loaded image, the sidecar and gate pins it reads) in a scratch copy and require the suite red, then the untouched copy green.
+refusal, the reset's stopped-unit ruling, the reset's held-evidence check, the volumes `start` creates, the tag `load` gives a loaded image, the sidecar, gate and front-door pins it reads) in a scratch copy and require the suite red, then the untouched copy green.
 
 Usage: sabotage_branchleft_slot.py
 
@@ -223,6 +223,15 @@ SABOTAGES = [
     ("the gate pin is read without the root-owned file checks",
      '    text = _read_root_owned_text(path, _SIDECAR_IMAGE_ENV_READ_BYTES)\n    if text is None:\n        return None\n    match = _GATE_PIN_LINE',
      '    try:\n        text = open(path, encoding="utf-8").read()\n    except OSError:\n        return None\n    match = _GATE_PIN_LINE'),
+    ("load names the image the front door's without its pin file (a site image is the edge's)",
+     '    if _pinned_edge_id(EDGE_IMAGE_ENV_PATH, _pinned_digests_of_other_names()) == image_id:\n',
+     '    if True:\n'),
+    ("a front-door pin whose digest another pin holds is believed",
+     '    if match is None or match.group(1) in taken:\n',
+     '    if match is None:\n'),
+    ("the front-door pin is read without the root-owned file checks",
+     '    text = _read_root_owned_text(path, _SIDECAR_IMAGE_ENV_READ_BYTES)\n    if text is None:\n        return None\n    match = _EDGE_PIN_LINE',
+     '    try:\n        text = open(path, encoding="utf-8").read()\n    except OSError:\n        return None\n    match = _EDGE_PIN_LINE'),
     # The occupancy record: a second start keeps the same key.
     ("a later start mints a new occupancy instead of reading the record",
      '    occupancy = ops.read_occupancy(slot)\n    if occupancy is None:\n        # Read before anything',

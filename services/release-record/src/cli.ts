@@ -1,10 +1,13 @@
+import { spawnSync } from 'node:child_process';
 import { createPrivateKey } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { goesBackToFromProof, refsOf } from './goesBackTo.ts';
 import { loadPublicKey, readReleaseRecord, signRecord } from './envelope.ts';
 import { HOLD_SCHEMA, checkHold, holdObjectKey, readConsentHold, signHold } from './hold.ts';
-import { checkRecord, recordObjectKey, RECORD_SCHEMA } from './record.ts';
+import { TENANT_IMAGE, checkRecord, recordObjectKey, RECORD_SCHEMA } from './record.ts';
 
 /**
  * The command line the release workflow runs, on Node's own type stripping, so
@@ -26,6 +29,57 @@ import { checkRecord, recordObjectKey, RECORD_SCHEMA } from './record.ts';
 export interface CliIo {
   readonly out: (line: string) => void;
   readonly err: (line: string) => void;
+  /**
+   * Runs the rollback proof's own verifier on a report and returns its exit code.
+   * Omitted in production: the default runs `rollback-proof/cli.mjs verify`.
+   */
+  readonly verifyProof?: (
+    reportFile: string,
+    refs: { old: string; new: string }
+  ) => number | undefined;
+}
+
+/** The proof's own verifier, run as its gate runs it. Undefined when it cannot run at all. */
+export function defaultVerifyProof(
+  reportFile: string,
+  refs: { old: string; new: string }
+): number | undefined {
+  const cli = fileURLToPath(new URL('../../../rollback-proof/cli.mjs', import.meta.url));
+  const run = spawnSync(
+    process.execPath,
+    [cli, 'verify', '--report', reportFile, '--old', refs.old, '--new', refs.new],
+    { encoding: 'utf8' }
+  );
+  return run.status ?? undefined;
+}
+
+/**
+ * The digests the release may name in `goesBackTo`, read from every report given.
+ * A report that is missing, unreadable or not a passed proof of this tenant image
+ * adds nothing; it is never an error, because the release does not need a proof.
+ */
+function goesBackToFromReports(
+  files: readonly string[],
+  tenantDigest: string,
+  io: CliIo
+): string[] {
+  const digests = new Set<string>();
+  for (const file of files) {
+    let report: unknown;
+    try {
+      report = JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      io.err(`goesBackTo: ${basename(file)} is not a readable report, so it names nothing`);
+      continue;
+    }
+    const refs = refsOf(report);
+    const verifyProof = io.verifyProof ?? defaultVerifyProof;
+    const verifierExit = refs === undefined ? undefined : verifyProof(file, refs);
+    for (const digest of goesBackToFromProof(report, { tenantDigest, verifierExit })) {
+      digests.add(digest);
+    }
+  }
+  return [...digests].sort();
 }
 
 const USAGE = 'usage: cli.ts sign|verify|sign-hold|verify-hold (see the header of src/cli.ts)';
@@ -62,6 +116,8 @@ function runSign(
       'accepted-at': { type: 'string' },
       'from-version': { type: 'string' },
       'held-at': { type: 'string' },
+      'rollback-report': { type: 'string', multiple: true },
+      'write-goes-back-to': { type: 'boolean' },
     },
     strict: true,
   });
@@ -70,7 +126,9 @@ function runSign(
   const foreign =
     kind === 'release'
       ? ['from-version', 'held-at'].filter((name) => values[name as 'held-at'] !== undefined)
-      : ['accepted-at'].filter((name) => values[name as 'accepted-at'] !== undefined);
+      : ['accepted-at', 'rollback-report', 'write-goes-back-to'].filter(
+          (name) => values[name as 'accepted-at'] !== undefined
+        );
   if (foreign.length > 0) {
     io.err(`--${foreign[0]} is not an option of ${kind === 'release' ? 'sign' : 'sign-hold'}`);
     return 1;
@@ -90,12 +148,20 @@ function runSign(
   let objectKey: string;
   try {
     if (kind === 'release') {
+      const tenantDigest = images[TENANT_IMAGE] ?? '';
+      // Off by default: the field is written only when the switch is given, so no record
+      // carries it until every reader that must accept it is live (see services/release-record/README.md).
+      const goesBack =
+        values['write-goes-back-to'] === true
+          ? goesBackToFromReports(values['rollback-report'] ?? [], tenantDigest, io)
+          : [];
       const checked = checkRecord({
         schema: RECORD_SCHEMA,
         ghostVersion: values['ghost-version'],
         images,
         releaseNotesUrl: values['release-notes-url'],
         acceptedAt: values['accepted-at'] ?? now(),
+        ...(goesBack.length > 0 ? { goesBackTo: goesBack } : {}),
       });
       if (!checked.ok) {
         io.err(`the record is not valid: ${checked.detail}`);

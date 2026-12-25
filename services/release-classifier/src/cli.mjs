@@ -11,14 +11,23 @@ import { classifyRange } from './classify.mjs';
 
 const FOLDER_NAME = /^\d+\.\d+$/;
 
-// The runner loads every entry not starting with a dot, whatever its extension.
-// Accept only regular .js files; throw on any other entry, since one the
-// classifier did not read could still be loaded and run.
+// Ghost's `versions/next` is the folder for the next release's migrations. At the tags
+// read so far it holds only a .gitkeep, so it contributes no migration. It is skipped
+// only while it holds nothing but dot-entries; with any other entry it is refused.
+const HOLDING_FOLDER = 'next';
+
+// The runner loads every entry not starting with a dot. Accept regular .js and .ts
+// files (a .ts is read with its types removed, see typescript.mjs); throw on any other
+// entry, since one the classifier did not read could still be loaded and run.
 export function readTree(versionsDir) {
   const folders = [];
   const migrations = [];
   for (const entry of readdirSync(versionsDir, { withFileTypes: true })) {
     if (entry.name.startsWith('.')) continue;
+    if (entry.isDirectory() && entry.name === HOLDING_FOLDER) {
+      const dir = join(versionsDir, entry.name);
+      if (readdirSync(dir).every((n) => n.startsWith('.'))) continue;
+    }
     if (!entry.isDirectory() || !FOLDER_NAME.test(entry.name)) {
       throw new Error(`unexpected entry in the versions directory: ${entry.name}`);
     }
@@ -26,15 +35,17 @@ export function readTree(versionsDir) {
     const dir = join(versionsDir, entry.name);
     for (const file of readdirSync(dir, { withFileTypes: true })) {
       if (file.name.startsWith('.')) continue;
-      if (!file.isFile() || !file.name.endsWith('.js')) {
+      const kind = file.name.endsWith('.ts') ? 'ts' : file.name.endsWith('.js') ? 'js' : null;
+      if (!file.isFile() || kind === null) {
         throw new Error(
-          `entry the runner would load is not a regular .js file: ${relative(versionsDir, join(dir, file.name))}`
+          `entry the runner would load is not a regular .js or .ts file: ${relative(versionsDir, join(dir, file.name))}`
         );
       }
       const full = join(dir, file.name);
       migrations.push({
         folder: entry.name,
         path: relative(versionsDir, full),
+        kind,
         source: readFileSync(full, 'utf8'),
       });
     }

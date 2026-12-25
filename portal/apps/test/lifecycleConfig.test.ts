@@ -115,10 +115,22 @@ describe('a valid environment', () => {
     );
     expect(config.brokerUrl).toBe('https://broker.example.org');
   });
+
+  it.each(['hello@example.org', 'hello@EXAMPLE.org'])(
+    'takes the sender %s for another login of the same mail domain, and keeps both',
+    (sender) => {
+      const { smtp } = loadLifecycleConfig({ ...VALID, [V.smtpSender]: sender }, files().read);
+      expect({ user: smtp.user, sender: smtp.sender }).toEqual({ user: SENDER, sender });
+    }
+  );
 });
 
+/** Settings whose absence means nobody and no page: not asked of an environment. */
+const OPTIONAL: readonly string[] = [V.arrivalAccounts, V.arrivalAccountListFile, V.trialPageUrl];
+const REQUIRED = Object.values(V).filter((name) => !OPTIONAL.includes(name));
+
 describe('anything missing or malformed is refused, naming the variable and no value', () => {
-  it.each(Object.values(V))('refuses an environment without %s', (name) => {
+  it.each(REQUIRED)('refuses an environment without %s', (name) => {
     expect(failure(without(name)).variables).toEqual([name]);
   });
 
@@ -184,12 +196,15 @@ describe('anything missing or malformed is refused, naming the variable and no v
     }
   );
 
-  it('refuses a sender that is not the account that logs in, naming both', () => {
-    expect(failure({ ...VALID, [V.smtpSender]: 'other@example.org' }).variables).toEqual([
-      V.smtpSender,
-      V.smtpUser,
-    ]);
-  });
+  it.each(['sender@example.com', 'sender@mail.example.org', 'sender@notexample.org'])(
+    'refuses the sender %s, outside the mail domain of the login, naming both',
+    (sender) => {
+      expect(failure({ ...VALID, [V.smtpSender]: sender }).variables).toEqual([
+        V.smtpSender,
+        V.smtpUser,
+      ]);
+    }
+  );
 
   it('names every bad variable at once, once each', () => {
     const error = failure({ ...VALID, [V.slots]: '9', [V.stateDir]: 'x', [V.smtpPort]: '0' });
@@ -197,7 +212,7 @@ describe('anything missing or malformed is refused, naming the variable and no v
   });
 
   it('refuses an empty environment, naming all thirteen', () => {
-    expect(failure({}).variables).toHaveLength(Object.values(V).length);
+    expect(failure({}).variables).toHaveLength(REQUIRED.length);
   });
 
   it('carries no value, path or file content in the message or anywhere on the error', () => {

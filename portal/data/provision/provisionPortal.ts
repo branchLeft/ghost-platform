@@ -1066,14 +1066,13 @@ const DOCUMENTS_READER_TABLES: Record<string, ControllerProbe> = {
           version: documentAcceptance.version,
         })
         .from(documentAcceptance),
+    // An explicit column list, as the demo request probe has: the ORM's insert names every column
+    // in the schema, and the name and address columns come with a later migration.
     insert: (tx) =>
-      tx.insert(documentAcceptance).values({
-        tenantId: PROBE_TENANT,
-        kind: 'terms',
-        version: 1,
-        acceptedBy: '',
-        acceptedAt: new Date(0),
-      }),
+      tx.execute(
+        sql`INSERT INTO portal.document_acceptance (tenant_id, kind, version, accepted_by, accepted_at)
+          VALUES (${PROBE_TENANT}, 'terms', 1, '', ${new Date(0)})`
+      ),
     update: (tx) =>
       tx
         .update(documentAcceptance)

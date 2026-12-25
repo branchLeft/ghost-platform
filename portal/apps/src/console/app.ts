@@ -99,6 +99,8 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     readinessOf: (tenantId: string, demoId: string) =>
       options.db.approvalReadinessOf(tenantId, estate, demoId),
     markPaid: (tenantId: string, reference: string) => options.db.markPaid(tenantId, reference),
+    recordReference: (tenantId: string, reference: string) =>
+      options.db.setBillingReference(tenantId, reference),
   };
   const requests = createRequestsScreen(
     options.provisioning,
@@ -107,7 +109,8 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
     recorder,
     (tenantIds) => options.db.registeredAmong(tenantIds),
     signupLock,
-    checks
+    checks,
+    (tenantIds) => options.db.namesOf(tenantIds)
   );
   const tickets = createTicketsScreen(options.provisioning, options.ownerOrgId);
   const departures = createDeparturesScreen(
