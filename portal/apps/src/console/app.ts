@@ -128,6 +128,7 @@ export function createOwnerConsole(options: OwnerConsoleOptions) {
         hostname: demo.hostname,
         leaseEndsAt: demo.leaseEndsAt,
       })),
+    () => options.db.movedDemoIds(),
     (demoId) => options.db.requestDemoStop(demoId)
   );
   const documents = createDocumentsScreen(options.db, options.ownerOrgId);
