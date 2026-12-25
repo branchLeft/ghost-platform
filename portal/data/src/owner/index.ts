@@ -60,6 +60,7 @@ import {
   tenantRegister,
   approval,
   demoStopRequest,
+  moveApproval,
 } from '../schema.js';
 import { RUNNING_STATES } from '../demoStates.js';
 import { InvalidApprovalError, parseApproval, type RecordedApproval } from '../approvals.js';
@@ -1473,6 +1474,21 @@ export class OwnerDb {
       throw new TypeError('requestDemoStop: the demo id is not a UUID');
     await this.run(async (tx) => {
       await tx.insert(demoStopRequest).values({ demoId }).onConflictDoNothing();
+    });
+  }
+
+  /**
+   * The demos whose tenant has a move approval, live or ended. A trial that has one is never
+   * stopped, so the console shows it as not stoppable. A read: it reads the register's demo and
+   * the approval's tenant, both of which the owner role may read.
+   */
+  movedDemoIds(): Promise<Set<string>> {
+    return this.run(async (tx) => {
+      const rows = await tx
+        .select({ demoId: tenantRegister.demoId })
+        .from(tenantRegister)
+        .innerJoin(moveApproval, eq(moveApproval.tenantId, tenantRegister.tenantId));
+      return new Set(rows.flatMap((row) => (row.demoId === null ? [] : [row.demoId])));
     });
   }
 

@@ -97,6 +97,8 @@ export interface RigOptions {
   readonly recordApproval?: (approval: Rig['recorded'][number]) => Promise<unknown>;
   /** The trials the console's stop list shows, by demo id; none when left out. */
   readonly running?: readonly string[];
+  /** The running trials that have a move approval, live or ended: not stoppable. */
+  readonly approved?: readonly string[];
   /** Replaces the console's read of a trial's verified address, e.g. with the real owner role's. */
   readonly demoRequest?: OwnerDb['demoRequest'];
   /** The estate's placement settings the console is given; left out, it only records approvals. */
@@ -252,6 +254,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
               hostname: 'trial-host',
             }))
           ),
+        movedDemoIds: () => Promise.resolve(new Set(options.approved ?? [])),
         requestDemoStop: (demoId: string) => {
           stops.push(demoId);
           return Promise.resolve();

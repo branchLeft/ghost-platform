@@ -222,6 +222,56 @@ describe('the TypeScript guards, sabotaged one at a time', () => {
   });
 });
 
+describe('the stop claim guards, sabotaged one at a time', () => {
+  it('RED (g): claimStop without its stop-table check claims a trial that is not on the stop table', async () => {
+    const mutant = await mutantProvisioner(
+      'if (!(await stopRequestExists(tx, demoId))) return false;',
+      'if (false) return false;'
+    );
+    const demo = await liveDemo('sabotage-g');
+    await goesRed(/claimStop must refuse a trial that is not on the stop table/, async () => {
+      expect(
+        await mutant.claimStop(demo.demoId, String(demo.slot)),
+        'claimStop must refuse a trial that is not on the stop table'
+      ).toBe(false);
+    });
+  });
+
+  it('RED (h): claimStop without its slot match resets a slot the trial does not hold', async () => {
+    const mutant = await mutantProvisioner(
+      'return bound !== undefined && String(bound.slot) === slot;',
+      'return bound !== undefined;'
+    );
+    const demo = await liveDemo('sabotage-h');
+    await askStop(demo.demoId);
+    await goesRed(/claimStop must refuse a slot the trial does not hold/, async () => {
+      for (const wrong of [demo.slot + 1000, (demo.slot + 1) % SLOT_COUNT]) {
+        expect(
+          await mutant.claimStop(demo.demoId, String(wrong)),
+          'claimStop must refuse a slot the trial does not hold'
+        ).toBe(false);
+      }
+    });
+  });
+
+  it('RED (i): claimStop without its running-state check resets a promoted trial', async () => {
+    const mutant = await mutantProvisioner(
+      'if (latest === undefined || !RUNNING_STATES.includes(latest.toState)) return false;',
+      'if (latest === undefined) return false;'
+    );
+    const demo = await liveDemo('sabotage-i');
+    await askStop(demo.demoId);
+    await provisioner.transition(demo.demoId, 'PROMOTING');
+    await provisioner.transition(demo.demoId, 'PROMOTED');
+    await goesRed(/claimStop must refuse a trial that is no longer running/, async () => {
+      expect(
+        await mutant.claimStop(demo.demoId, String(demo.slot)),
+        'claimStop must refuse a trial that is no longer running'
+      ).toBe(false);
+    });
+  });
+});
+
 describe('the trigger guard, sabotaged one at a time on the fixture database', () => {
   it('RED (c): the trigger without its stop refusal approves a demo that has a stop on record', async () => {
     await goesRed(/the trigger must refuse a move approval for a demo with a stop on record/, () =>
