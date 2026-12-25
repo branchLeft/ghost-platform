@@ -267,6 +267,8 @@ const CONTROLLER_FACT_FIRST = '0031_controller_fact';
 const CONTROLLER_FACT = '0032_controller_fact';
 /** The customer's own words for their site, from the sign-up: its name and tagline. */
 const SITE_WORDS = '0036_signup_site_words';
+/** The name and the confirmed address the sign-in gave an acceptance: two nullable columns and their checks. */
+const DOCUMENT_ACCEPTANCE_IDENTITY = '0042_document_acceptance_identity';
 const ACCEPT_SIGNUP_WITH_WORDS =
   'portal.accept_signup(pg_catalog.text,pg_catalog.text,pg_catalog.text,pg_catalog.text)';
 
@@ -2445,6 +2447,23 @@ export const TABLE_SHAPES: Record<string, TableShape> = {
       'index portal.document_acceptance_tenant_id_kind_version_pk CREATE UNIQUE INDEX ' +
         'document_acceptance_tenant_id_kind_version_pk ON portal.document_acceptance ' +
         'USING btree (tenant_id, kind, version)',
+    ],
+    // The name and the address the sign-in gave, added by the identity migration. The check
+    // text is as PostgreSQL 14 prints it; the run step in the run file compares it with a server.
+    added: [
+      {
+        since: DOCUMENT_ACCEPTANCE_IDENTITY,
+        lines: [
+          `column accepted_name text notnull=false ${PLAIN}`,
+          `column accepted_address text notnull=false ${PLAIN}`,
+          "constraint document_acceptance_accepted_address_shape CHECK ((accepted_address IS NULL OR " +
+            "((char_length(accepted_address) >= 1) AND (char_length(accepted_address) <= 200) AND " +
+            "(accepted_address !~ '[[:cntrl:]]'::text))))",
+          "constraint document_acceptance_accepted_name_shape CHECK ((accepted_name IS NULL OR " +
+            "((char_length(accepted_name) >= 1) AND (char_length(accepted_name) <= 200) AND " +
+            "(accepted_name !~ '[[:cntrl:]]'::text))))",
+        ],
+      },
     ],
   },
   'portal.moderation_setting': {

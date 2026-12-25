@@ -147,6 +147,9 @@ describe('accepting a document', () => {
     const pageA = await a.request('/documents');
     expect(pageA.body).toContain('TERMS VERSION 1 ACCEPTED_BY');
     expect(pageA.body).toContain('user-a');
+    // The acceptance held no name and no address, so the page says so in placeholder words.
+    expect(pageA.body).toContain('ACCEPTED_BY_NAME_NOT_RECORDED');
+    expect(pageA.body).toContain('ACCEPTED_BY_ADDRESS_NOT_RECORDED');
     expect(pageA.body).not.toContain('ACCEPT_THIS_VERSION');
     expect((await a.request('/')).body).not.toContain('DOCUMENTS_AWAIT_ACCEPTANCE');
 
